@@ -72,6 +72,14 @@ def _arrival(device: Device, identity: tuple[str, str], version: str, *, at: dat
     return DeviceChange(observed_at=at, collected_at=at, trigger="sweep", level="normal", policy_version="v1", **subject, **entry)
 
 
+async def test_a_large_finding_set_opens_every_carrier_and_id(db, mac) -> None:
+    ids = [f"CVE-2026-{1000 + index}" for index in range(50)]
+    apps = [_app((f"App {index}", f"example.app{index}"), "1.0", ids) for index in range(100)]
+    with statements(check_bind_budget=True):
+        await _sync(db, mac, apps, DAY1, new=True)
+    assert (await _ledger(db, mac)).keys() == {(app.key_title, finding_id) for app in apps for finding_id in ids}
+
+
 async def test_a_build_bump_still_carrying_the_id_keeps_the_row_and_its_clock(db, mac) -> None:
     await _sync(db, mac, [_app(WIRESHARK, "4.2.0", [CVE])], DAY1, new=True)  # nothing to backfill
     await _sync(db, mac, [_app(WIRESHARK, "4.6.0", [CVE])], DAY2)
