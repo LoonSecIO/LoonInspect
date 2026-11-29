@@ -45,7 +45,8 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
 
         await observe(canonicalize_smart_group({"id": 7, "name": "Old"}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Selected", "siteId": "1", "criteria": criteria[::-1]}), 24)
-        await observe(canonicalize_static_group({"id": 8, "name": "Static"}))
+        await observe(canonicalize_static_group({"id": 8, "name": "Static"}), 96)
+        await observe(canonicalize_static_group({"id": 9, "name": "Seen in inventory first"}), 96)
         for subject in ("changing", "missing", "unmanaged"):
             db.add(
                 Device(
@@ -58,7 +59,10 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
                 )
             )
             await observe(canonicalize_computer({"id": subject}, ["general"]))
-        for hours, groups in [(1, []), (25, [{"groupId": "7"}]), (26, []), (49, [{"groupId": "7"}])]:
+        for hour, version in [(1, "1"), (2, "2")]:
+            await observe(canonicalize_computer({"id": "unmanaged", "operatingSystem": {"version": version}}), hour)
+        for hours, groups in [(49, []), (73, [{"groupId": "7"}]), (74, []), (97, [{"groupId": "7"}])]:
+            groups.append({"groupId": "9"})
             await observe(canonicalize_computer({"id": "changing", "groupMemberships": groups}, ["group_memberships"]), hours)
         await db.commit()
 
@@ -97,8 +101,14 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         assert (await get(f"/api/attributes/{attr}/breakdown", foreign_scope))["total"] == 0
         history = await get(f"/api/attributes/{attr}/history")
         days = {row["day"]: dict(zip(history["values"], row["counts"], strict=True)) for row in history["days"]}
-        for day, inside in [(1, 0), (2, 1), (5, 1)]:
+        assert days[(start + timedelta(days=1)).date().isoformat()]["unknown"] == 2
+        for day, inside in [(2, 0), (3, 0), (4, 1), (5, 1)]:
             assert days[(start + timedelta(days=day)).date().isoformat()] == {"in": inside, "not_in": 1 - inside, "unknown": 1}
+        later = await get(f"/api/attributes/group:{cid}:8/history")
+        unknown = later["values"].index("unknown")
+        assert [row["counts"][unknown] for row in later["days"][-4:]] == [2, 2, 1, 1]
+        positive = await get(f"/api/attributes/group:{cid}:9/history")
+        assert [row["counts"][positive["values"].index("in")] for row in positive["days"][-5:]] == [0, 1, 1, 1, 1]
         async with session_for_tenant(owner["tenant_id"]) as db:
             await merge_policy_settings(db, {"mutedGroups": ["7"]})
             await db.commit()

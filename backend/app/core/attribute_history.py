@@ -6,7 +6,7 @@ from itertools import groupby
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, literal, select
 
 from app.changes.derive import load_policy
 from app.core.attribute_breakdown import chart_policy
@@ -173,8 +173,17 @@ async def history(db, key, scope, days):
         )
 
     span = ObservationSpan
+    coverage = (
+        func.min(span.first_observed_at).filter(span.section_digests.has_key("group_memberships")) if group else literal(None)
+    )
+    if group:
+        first_definition = await db.scalar(
+            select(func.min(span.first_observed_at)).where(
+                span.subject_kind == "computer_group", span.mdm_connection_id == int(connection), span.subject_id == gid
+            )
+        )
     first = (
-        select(mac.id, func.min(span.first_observed_at).label("enrolled"))
+        select(mac.id, func.min(span.first_observed_at).label("enrolled"), coverage.label("covered"))
         .join_from(pop, span, same_subject(span))
         .group_by(mac.id)
         .cte()
@@ -182,7 +191,7 @@ async def history(db, key, scope, days):
     answers = current_answers(pop, key).subquery()
     fleet = (
         await db.execute(
-            select(mac.mdm_connection_id, mac.external_id, first.c.enrolled, answers.c.answer).select_from(
+            select(mac.mdm_connection_id, mac.external_id, first.c.enrolled, first.c.covered, answers.c.answer).select_from(
                 pop.join(first, first.c.id == mac.id).join(answers, answers.c.id == mac.id)
             )
         )
@@ -212,7 +221,17 @@ async def history(db, key, scope, days):
         for cid in {r.mdm_connection_id for r in fleet}
     }
     runs = Counter()
-    for cid, subject, enrolled, current in fleet:
+    for cid, subject, enrolled, covered, current in fleet:
         absent = [(gone.date(), returned.date() if returned else stop) for gone, returned in windows[cid].get(subject, ())]
-        runs.update(intervals(max(enrolled.date(), start), stop, current, edits.get((cid, subject), ()), absent, ea))
+        for lo, hi, answer in intervals(max(enrolled.date(), start), stop, current, edits.get((cid, subject), ()), absent, ea):
+            if group:
+                known = covered.date() if covered else stop
+                # A positive inventory answer is direct evidence even before the first catalog observation.
+                if answer == members("not_in", False):
+                    known = max(known, first_definition.date())
+                if lo < known:
+                    runs[lo, min(hi, known), members("unknown", False)] += 1
+                    lo = known
+            if lo < hi:
+                runs[lo, hi, answer] += 1
     return chart(runs, start, stop, since, changed)
