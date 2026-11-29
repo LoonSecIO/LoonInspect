@@ -14,7 +14,7 @@ export const de: Translations = {
     departedHelp: "Ein Gerätefilter umfasst nur aktuelle Macs. Löschen Sie den Gerätefilter, um „Ausgeschiedene anzeigen“ zu verwenden.",
     matchingDevices: (n: number) => `${n.toLocaleString("de")} ${n === 1 ? "passendes Gerät" : "passende Geräte"}`,
     matches: (n: number) => `${n.toLocaleString("de")} ${n === 1 ? "passender Mac" : "passende Macs"}`, all: "UND", any: "ODER", managedOnly: "Nur verwaltete Geräte",
-    fields: { managed: "Verwaltet", supervised: "Betreut", group: "Jamf-Gruppe", contact: "Letzter Kontakt", inventory: "Letzte Inventur",
+    fields: { attribute: "Attribut", managed: "Verwaltet", supervised: "Betreut", group: "Jamf-Gruppe", contact: "Letzter Kontakt", inventory: "Letzte Inventur",
       ea: "Erweiterungsattribut", site: "Standort", department: "Abteilungs-ID", building: "Gebäude-ID", os_version: "macOS-Version" },
     ops: { is: "ist", is_not: "ist nicht", contains: "enthält", like: "entspricht", not_like: "entspricht nicht", matches_regex: "passt zum regulären Ausdruck",
       does_not_match_regex: "passt nicht zum regulären Ausdruck", before: "vor Datum", after: "nach Datum", within: "innerhalb von Tagen", older: "älter als Tage", unknown: "ist unbekannt" },

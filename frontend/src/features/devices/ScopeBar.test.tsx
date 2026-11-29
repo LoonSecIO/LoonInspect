@@ -85,3 +85,10 @@ it("pages a near-limit Unicode link unchanged, then restores Show departed and t
   expect(request().get("includeDeparted")).toBe("true");
   expect(request().has("deviceScope")).toBe(false);
 });
+
+it("names a registry chip from its URL key, comparison and value", () => {
+  const rule = { field: "attribute", key: "ea:7:19", operator: "is_not", value: "Pilot" };
+  visit(new URLSearchParams({ deviceScope: JSON.stringify({ rules: [rule] }) }));
+  click("Remove condition Attribute ea:7:19 is not Pilot");
+  expect(scopeFromSearchParams(url())?.rules ?? []).toEqual([]);
+});

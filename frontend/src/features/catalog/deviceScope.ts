@@ -1,4 +1,4 @@
-export type ScopeField = "managed" | "supervised" | "contact" | "inventory" | "group" | "ea" | "site" | "department" | "building" | "os_version";
+export type ScopeField = "managed" | "supervised" | "contact" | "inventory" | "group" | "ea" | "attribute" | "site" | "department" | "building" | "os_version";
 export type ScopeOperator = "is" | "is_not" | "contains" | "like" | "not_like" | "matches_regex" | "does_not_match_regex" | "before" | "after" | "within" | "older" | "unknown";
 export type ScopeRule = { field: ScopeField; operator: ScopeOperator; value: string; key: string };
 export type ScopeGroup = { match: "all" | "any"; rules: ScopeNode[] };
@@ -16,7 +16,7 @@ export function scopeJson(scope: DeviceScope | string): string {
 export const defaultScope: DeviceScope = { match: "all", rules: [] };
 export const scopeFields: [ScopeField, string][] = [["managed", "Managed"], ["supervised", "Supervised"], ["group", "Jamf group"], ["contact", "Last contact"],
   ["inventory", "Last inventory"], ["ea", "Extension attribute"], ["site", "Site"], ["department", "Department ID"],
-  ["building", "Building ID"], ["os_version", "macOS version"]];
+  ["building", "Building ID"], ["os_version", "macOS version"], ["attribute", "Attribute"]];
 export const comparisonLabels: Record<ScopeOperator, string> = {
   before: "before date", after: "after date", like: "like", not_like: "not like", matches_regex: "matches regex", does_not_match_regex: "does not match regex",
   is: "is", is_not: "is not", contains: "contains", within: "within days", older: "older than days", unknown: "is unknown",
@@ -101,7 +101,8 @@ export function readScope(raw: string): DeviceScope | null {
       const { field, operator = "is", value: ruleValue = "", key = "" } = item;
       if (!scopeFields.some(([name]) => name === field) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
       if (!boundedText(ruleValue, 255) || !boundedText(key, 255)) return fail();
-      if (operator !== "unknown" && !hasText.test(ruleValue)) return fail();
+      if (field === "attribute" && !/^(field:|ea:)/.test(key)) return fail();
+      if (operator !== "unknown" && !(field === "attribute" ? ruleValue.length : hasText.test(ruleValue))) return fail();
       if ((field === "managed" || field === "supervised") && operator !== "unknown" && !["true", "false"].includes(ruleValue)) return fail();
       if ((field === "contact" || field === "inventory") && (operator === "within" || operator === "older")
         && !positiveDigits(ruleValue, 3650)) return fail();

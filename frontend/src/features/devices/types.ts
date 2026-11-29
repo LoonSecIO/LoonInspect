@@ -107,6 +107,7 @@ export interface DeviceListResponse {
 export type VersionOperator = "eq" | "lt" | "lte" | "gt" | "gte" | "regex";
 
 export interface DeviceFilters {
+  withAttribute?: string;
   deviceScope?: DeviceScope | string;
   q?: string;
   osVersion?: string;

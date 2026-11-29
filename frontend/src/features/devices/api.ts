@@ -27,6 +27,7 @@ export function deviceFilterParams(filters: DeviceFilters): URLSearchParams {
 
 export function listDevices(filters: DeviceFilters): Promise<DeviceListResponse> {
   const params = deviceFilterParams(filters);
+  if (filters.withAttribute !== undefined) params.set("withAttribute", filters.withAttribute);
   params.set("page", String(filters.page ?? 1));
   params.set("pageSize", String(filters.pageSize ?? 50));
 

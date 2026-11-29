@@ -31,6 +31,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
   const supervised = params.get("supervised");
 
   return {
+    withAttribute: params.get("withAttribute") ?? undefined,
     deviceScope: params.get("deviceScope") ?? undefined,
     q: params.get("q") ?? undefined,
     osVersion: params.get("osVersion") ?? undefined,
@@ -52,6 +53,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
 
 function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
+  if (filters.withAttribute !== undefined) params.set("withAttribute", filters.withAttribute);
   if (filters.deviceScope) params.set("deviceScope", scopeJson(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
   if (filters.osVersion) {

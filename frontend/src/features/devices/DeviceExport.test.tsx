@@ -23,7 +23,7 @@ function open(canRead = true, extra = "") {
 
 it("previews the full filtered count and downloads the named attachment without pagination", async () => {
   const scope = JSON.stringify({ match: "all", rules: [], connectionId: 7 });
-  const fetch = open(true, "&" + new URLSearchParams({ deviceScope: scope, includeDeparted: "true" }));
+  const fetch = open(true, "&" + new URLSearchParams({ deviceScope: scope, withAttribute: "ea:7:19", includeDeparted: "true" }));
   expect((screen.getByRole("button", { name: en.devices.exportCsv }) as HTMLButtonElement).disabled).toBe(true);
   const ready = await screen.findByRole("button", { name: en.devices.exportCount(64) });
   let finish!: (response: Response) => void;
@@ -39,6 +39,8 @@ it("previews the full filtered count and downloads the named attachment without 
   const exported = new URL(fetch.mock.calls[1][0], location.origin);
   expect(exported.pathname).toBe("/api/devices/export.csv");
   expect(list.searchParams.get("page")).toBe("2");
+  expect(list.searchParams.get("withAttribute")).toBe("ea:7:19");
+  list.searchParams.delete("withAttribute");
   list.searchParams.delete("page");
   list.searchParams.delete("pageSize");
   expect(exported.search).toBe(list.search);
