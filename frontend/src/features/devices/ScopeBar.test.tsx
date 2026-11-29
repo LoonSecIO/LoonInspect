@@ -17,7 +17,7 @@ function Page() {
   const filter = useDeviceScopeBar();
   const [params] = useSearchParams();
   return <><ScopeBar key={params.get("deviceScope")} filter={filter} total={12} />
-    <button onClick={() => filter.addRule(site)}>Chart</button><output>{params.toString()}</output></>;
+    <button onClick={() => filter.addRule(newRule("supervised"))}>Chart</button><output>{params.toString()}</output></>;
 }
 function visit(params: URLSearchParams, page = <Page />) {
   render(<MemoryRouter initialEntries={[`/devices?${params}`]}><LocaleProvider>{page}</LocaleProvider></MemoryRouter>);
@@ -26,20 +26,22 @@ function url() { return new URLSearchParams(document.querySelector("output")!.te
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 it("round trips nested chips, clears them and applies editor and chart rules", () => {
-  const scope = { ...defaultScope, connectionId: 9, rules: [newRule(), { match: "any" as const, rules: [site] }] };
+  const scope = { match: "any" as const, connectionId: 9, rules: [newRule(), { match: "any" as const, rules: [site] }] };
   const params = searchParamsFromScope(new URLSearchParams("q=mac&page=3"), scope);
   expect(params.has("page")).toBe(false);
   visit(params);
   expect(screen.getByText("12 matching Macs")).toBeTruthy();
+  const alternatives = { match: scope.match, rules: scope.rules };
+  click("Chart");
+  expect(scopeFromSearchParams(url())).toEqual({ ...defaultScope, connectionId: 9, rules: [alternatives, newRule("supervised")] });
   click("Remove condition Site is North & West");
-  expect(scopeFromSearchParams(url())).toEqual({ ...scope, rules: [newRule()] });
+  expect(scopeFromSearchParams(url())?.rules).toEqual([{ ...alternatives, rules: [newRule()] }, newRule("supervised")]);
   click("Clear device scope");
   expect(url().toString()).toBe("q=mac");
   click("Add condition");
   fireEvent.change(screen.getByLabelText("Condition 1 field"), { target: { value: "supervised" } });
   click("Apply condition");
-  click("Chart");
-  expect(scopeFromSearchParams(url())).toEqual({ ...defaultScope, rules: [newRule("supervised"), site] });
+  expect(scopeFromSearchParams(url())).toEqual({ ...defaultScope, rules: [newRule("supervised")] });
 });
 
 it.each(["{", "", '{"match":null,"rules":[]}'])("holds a malformed Devices link (%s) until cleared", async raw => {

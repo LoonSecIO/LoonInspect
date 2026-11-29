@@ -1,5 +1,5 @@
 import { scopeJson } from "@/features/catalog/deviceScope";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { Button } from "@/components/ui/button";
@@ -77,7 +77,7 @@ export function DevicesPage() {
   const { t } = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = useDeviceScopeBar();
-  const filters = filtersFromSearchParams(searchParams);
+  const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
 
   function renderActions({ corpusAsOf, total }: DeviceTableAnswer) {
     return <>

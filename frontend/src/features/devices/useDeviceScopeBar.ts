@@ -18,14 +18,15 @@ export function useDeviceScopeBar() {
   const [params, setParams] = useSearchParams();
   const scope = scopeFromSearchParams(params);
   const setScope = (next?: DeviceScope) => setParams(searchParamsFromScope(params, next));
-  // Chart clicks and the editor use the same bounded, validated append operation.
-  function withRule(rule: ScopeRule) {
+  function withRule(rule: ScopeRule, intersect = false) {
     if (scope === null) return null;
     const current = scope ?? defaultScope;
-    return readScope(scopeJson({ ...current, rules: [...current.rules, rule] }));
+    const { match, rules } = current;
+    const previous = intersect && match === "any" && rules.length > 1 ? [{ match, rules }] : rules;
+    return readScope(scopeJson({ ...current, match: intersect ? "all" : match, rules: [...previous, rule] }));
   }
   function addRule(rule: ScopeRule) {
-    const next = withRule(rule);
+    const next = withRule(rule, true);
     if (next) setScope(next);
     return !!next;
   }
