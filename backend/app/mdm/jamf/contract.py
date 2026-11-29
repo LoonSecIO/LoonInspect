@@ -872,6 +872,15 @@ def canonicalize_smart_group(raw: Mapping) -> Observation:
         criteria.sort(key=lambda c: c.get("priority") if isinstance(c.get("priority"), int) else 0)
 
     body = canonical_document({**raw, "criteria": criteria}, _GROUP_DEFINITION)
+    return _group_observation(raw, body)
+
+
+def canonicalize_static_group(raw: Mapping) -> Observation:
+    body = canonical_document(raw, {"name": True, "siteId": True})
+    return _group_observation(raw, {**body, "smartGroup": False})
+
+
+def _group_observation(raw: Mapping, body: dict) -> Observation:
     content = SectionContent(
         name=GROUP_DEFINITION_SECTION,
         digest=digest(f"section:{GROUP_DEFINITION_SECTION}", canonical_json(body)),
@@ -879,7 +888,7 @@ def canonicalize_smart_group(raw: Mapping) -> Observation:
     )
     return Observation(
         subject_kind=SUBJECT_COMPUTER_GROUP,
-        subject_id=str(group_id),
+        subject_id=str(raw["id"]),
         sections={GROUP_DEFINITION_SECTION: content},
         label=_optional_string(raw.get("name")),
     )
