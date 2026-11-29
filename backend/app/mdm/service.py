@@ -61,6 +61,7 @@ from app.core.wire import ENVELOPE, envelope, instance_label
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
+from app.mdm.definition_script import input_and_body, write_definition_script
 from app.mdm.factory import get_mdm_client
 from app.mdm.jamf.client import (
     DEFAULT_SWEEP_PAGE_SIZE,
@@ -70,6 +71,8 @@ from app.mdm.jamf.client import (
     parse_webhook_event,
 )
 from app.mdm.jamf.contract import (
+    DEFINITION_SCRIPT_DIGEST,
+    DEFINITION_SECTION,
     SUBJECT_COMPUTER_GROUP,
     SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
     V0_SECTIONS,
@@ -93,6 +96,8 @@ from app.models.schema import (
     InstalledApp,
     MdmConnection,
     MdmSyncState,
+    ObservationSection,
+    ObservationSpan,
     Run,
 )
 from app.observations.departure import gone_for_good
@@ -568,6 +573,9 @@ async def _observe_extension_attribute_definitions(
     aperture_digest: str,
     trigger: str,
     outcomes: Counter[str],
+    *,
+    collect_scripts: bool = False,
+    quarantine: Iterable[str] = (),
 ) -> list[str] | None:
     """The extension-attribute census (#178), the mirror of `_observe_groups`: every
     definition Jamf holds, recorded as its own subject in the ledger, so a definition's
@@ -575,20 +583,47 @@ async def _observe_extension_attribute_definitions(
     the reason group definitions are — definitions are then never older than the values
     that reference them.
 
-    Spans only, no derived change rows: what a SIEM receives about a definition that
-    moved or departed is #179's shape, and the ledger is what that seam reads.
+    Only a script edit derives a field change here.
 
     None when the definitions could not be read at all — a missing privilege, an older
     Jamf Pro — which the caller logs as a skipped census. It is deliberately not zero.
     """
-    definitions = await client.fetch_computer_extension_attributes(http)
-    if definitions is None:
+    # Serialize catalog and device sweeps from the read through departure reconciliation.
+    await db.execute(select(MdmConnection.id).where(MdmConnection.id == connection.id).with_for_update(key_share=True))
+    census = await client.fetch_computer_extension_attributes(http)
+    if census is None:
         return None
+    definitions, complete = census
     # The same one-select-per-census seam as `_observe_groups` (#569), for the same reason.
     spans = await current_spans(db, connection_id=connection.id, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
+    span = ObservationSpan
+    tracked_scripts = (
+        select(span.subject_id)
+        .join(ObservationSection, ObservationSection.digest == span.section_digests[DEFINITION_SECTION].astext)
+        .where(
+            span.mdm_connection_id == connection.id,
+            span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+            span.is_current,
+            ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST),
+        )
+    )
+    tracked_subjects = set(await db.scalars(tracked_scripts))
+    blocked = set(quarantine)
+    for ids in await db.scalars(
+        select(Collection.quarantined_extension_attributes).where(Collection.mdm_connection_id == connection.id)
+    ):
+        blocked.update(ids or ())
     observed: list[str] = []
     for raw_definition in definitions:
-        observation = canonicalize_extension_attribute_definition(raw_definition)
+        subject = str(raw_definition["id"])
+        observed.append(subject)  # Present even when its contents could not be observed.
+        tracked = subject in tracked_subjects
+        if subject in blocked or (not collect_scripts and tracked):
+            continue
+        script, body = input_and_body(raw_definition)
+        if (script and body is None) or (script is None and tracked):
+            continue
+        observation = canonicalize_extension_attribute_definition(raw_definition, script_body=body if collect_scripts else None)
         current, current_loaded = spans.take(observation.subject_id)
         result = await record_observation(
             db,
@@ -600,8 +635,18 @@ async def _observe_extension_attribute_definitions(
             current_loaded=current_loaded,
         )
         outcomes[f"ea_definition_{result.outcome}"] += 1
-        observed.append(observation.subject_id)
-    return observed
+        if collect_scripts and result.outcome != "stale" and (script or tracked):
+            await write_definition_script(db, connection.id, subject, body)
+            if result.outcome == "changed":
+                await derive_and_record(
+                    db,
+                    connection=connection,
+                    observation=observation,
+                    result=result,
+                    trigger=trigger,
+                    definition_script_only=True,
+                )
+    return observed if complete else None
 
 
 async def _log_definition_census(db: AsyncSession, run: Run, observed: list[str] | None) -> None:
@@ -747,13 +792,19 @@ async def _stream_jamf_fleet(
             # (#178): the definitions a device's values reference are never older than
             # the values.
             definitions = await _observe_extension_attribute_definitions(
-                db, connection, client, http, aperture_digest, trigger, outcomes
+                db,
+                connection,
+                client,
+                http,
+                aperture_digest,
+                trigger,
+                outcomes,
+                collect_scripts="extension_attributes" in sections,
+                quarantine=quarantine,
             )
-            await db.commit()
+            await _reconcile_departures(db, connection, run, groups=groups, definitions=definitions)
             if run is not None:
                 await _log_definition_census(db, run, definitions)
-            # And what the two censuses did not name (#181).
-            await _reconcile_departures(db, connection, run, groups=groups, definitions=definitions)
         if run is not None:
             await beat(db, run)
 

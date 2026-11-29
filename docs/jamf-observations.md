@@ -263,6 +263,11 @@ path inherits the latest aperture recorded on its connection.
 
 ## 7. Extension attributes
 
+An EA-enabled device sweep reads script contents from the Jamf definition list. Its
+definition stores an internal edit marker. The encrypted current body is replaced on
+each successful read, including an explicitly empty string. An unreadable or missing
+script leaves the preceding observation intact. The first readable script is a baseline.
+
 Jamf reports EAs in **six** places — a top-level array and one nested inside each of the
 five sections an admin can choose as an EA's "inventory display": `general`, `hardware`,
 `operatingSystem`, `userAndLocation`, `purchasing`. One helper,
@@ -363,7 +368,7 @@ absent from. `extension_attribute_definition`, observed once per catalog pass fr
 `/v1/computer-extension-attributes`, with a single `definition` section over what decides
 what a value *means* — `dataType`, `enabled`, `inventoryDisplayType`, the input type and its
 popup choices. The definition id is the subject id — the identity the device-side entries
-(§7) hash on — and the name is a label, so a rename moves nothing. Spans only: what a SIEM
+(§7) hash on — and the name is a label, so a rename moves nothing. Script edits are also recorded as value-free changes. What a SIEM
 receives when a definition moves or departs is a separate ruling (#179), and the census is
 what that emission reads. A tenant whose client cannot read the endpoint yields *no* census
 rather than an empty one, because an empty census would say every definition departed at

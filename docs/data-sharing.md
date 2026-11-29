@@ -773,14 +773,13 @@ Fleet text that holds secrets, an extension attribute's script first, has a dedi
 tenant-isolated store. Bodies are encrypted with the instance key and take part in its
 ordinary rotation. The store holds one current body for each owner: a kind of object and
 its id on one connection. Deleting the connection clears its bodies, and no observation
-holds a script body. **Not built: nothing writes to the store yet.** #977 builds the
-collector, which is to replace a script when it is edited and clear it when the script or
-its definition goes, in the same transaction as the definition update.
+holds a script body. An EA-enabled sweep replaces the encrypted current body on a successful read. A type
+change or confirmed departure clears it in the same transaction. The Definition panel
+requires connection editing permission to reveal the current script.
 
 A script edit is recorded as "script changed" with empty old and new values, so the change
 lists, reports, exports and outbound events that read that record receive neither the
-script nor its digest. The same restriction applies to sharing and MCP. The rule is ahead
-of #977: until it lands, no extension attribute definition produces a change record.
+script nor its digest. The same restriction applies to sharing and MCP.
 
 Sensitive text inference requires trusted runtime evidence that this request executes
 on the device. The current adapters supply no such evidence, so every configured
