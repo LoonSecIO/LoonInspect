@@ -749,9 +749,30 @@ class JamfClient:
         from is how a departure is detected (#181), and an empty list is exactly what must
         not stand in for a refusal — it would read as "every definition departed at once".
         """
-        return await self._fetch_definitions(
-            client, "/api/v1/computer-extension-attributes", "extension attribute definitions", page_size
-        )
+        definitions: list[dict] = []
+        page = 0
+        while True:
+            response = await self._get(
+                client,
+                "/api/v1/computer-extension-attributes",
+                comment="extension attribute definitions",
+                params={"page": page, "page-size": page_size, "sort": "id:asc"},
+            )
+            if response.status_code in (401, 403, 404):
+                logger.info(
+                    "computer extension attributes not readable; definitions not observed",
+                    extra={"status": response.status_code},
+                )
+                return None
+            response.raise_for_status()
+            results = response.json().get("results", [])
+            definitions.extend(
+                {**item, "id": str(item["id"])} for item in results if isinstance(item, dict) and item.get("id") is not None
+            )
+            if len(results) < page_size:
+                break
+            page += 1
+        return definitions
 
     async def fetch_static_groups(
         self,
@@ -761,43 +782,54 @@ class JamfClient:
         between_waves: Callable[[], Awaitable[None]] | None = None,
     ) -> list[dict] | None:
         """Static definitions are complete on the paged list. Membership comes from inventory."""
-        return await self._fetch_definitions(client, "/api/v3/computer-groups/static-groups", "groups", page_size, between_waves)
+        return await self._group_list(client, "/api/v3/computer-groups/static-groups", page_size, between_waves)
 
-    async def _fetch_definitions(
-        self,
-        client: httpx.AsyncClient,
-        path: str,
-        comment: str,
-        page_size: int,
-        between_waves: Callable[[], Awaitable[None]] | None = None,
+    async def _group_list(
+        self, client: httpx.AsyncClient, path: str, page_size: int, between_waves: Callable[[], Awaitable[None]] | None
     ) -> list[dict] | None:
-        definitions: list[dict] = []
+        """Only a complete list can be compared with the previous census for departures."""
+        groups: dict[str, dict] = {}
+        total = None
         page = 0
         while True:
             response = await self._get(
                 client,
                 path,
-                comment=comment,
+                comment="groups",
                 params={"page": page, "page-size": page_size, "sort": "id:asc"},
             )
             if response.status_code in (401, 403, 404):
-                logger.info(
-                    "Jamf definitions not readable at %s; census skipped",
-                    path,
-                    extra={"status": response.status_code},
-                )
                 return None
             response.raise_for_status()
-            results = response.json().get("results", [])
-            definitions.extend(
-                {**item, "id": str(item["id"])} for item in results if isinstance(item, dict) and item.get("id") is not None
-            )
+            try:
+                payload = response.json()
+            except ValueError:
+                return None
+            if not isinstance(payload, dict):
+                return None
+            count, rows = payload.get("totalCount"), payload.get("results")
+            if type(count) is not int or count < 0 or (total is not None and count != total):
+                return None
+            total = count
+            if not isinstance(rows, list) or len(rows) != min(page_size, total - len(groups)):
+                return None
+            for row in rows:
+                if not isinstance(row, dict):
+                    return None
+                group_id = computer_id(row.get("id"))
+                if group_id is None:
+                    logger.warning("Jamf Pro returned an invalid group id at %s; check the group list in Jamf Pro.", path)
+                    return None
+                if group_id in groups or not isinstance(row.get("name"), str) or not row["name"].strip():
+                    return None
+                if row.get("siteId") is not None and not isinstance(row["siteId"], str):
+                    return None
+                groups[group_id] = {**row, "id": group_id}
             if between_waves is not None:
                 await between_waves()
-            if len(results) < page_size:
-                break
+            if len(rows) < page_size:
+                return list(groups.values())
             page += 1
-        return definitions
 
     async def fetch_smart_groups(
         self,
@@ -820,62 +852,45 @@ class JamfClient:
         caller passes its run's heartbeat: past a thousand groups, or under throttling, this
         read alone can outlast the stale window, and nothing here may touch the database.
         """
-        groups: list[dict] = []
-        page = 0
-        while True:
-            response = await self._get(
-                client,
-                "/api/v3/computer-groups/smart-groups",
-                comment="groups",
-                params={"page": page, "page-size": page_size, "sort": "id:asc"},
-            )
-            if response.status_code in (401, 403, 404):
-                logger.info(
-                    "smart groups not readable; group definitions not observed",
-                    extra={"status": response.status_code},
-                )
-                return None
-            response.raise_for_status()
-            results = response.json().get("results", [])
-            groups.extend(item for item in results if isinstance(item, dict))
-            if between_waves is not None:
-                await between_waves()
-            if len(results) < page_size:
-                break
-            page += 1
+        groups = await self._group_list(client, "/api/v3/computer-groups/smart-groups", page_size, between_waves)
+        if groups is None:
+            return None
 
-        detail_denied = False
+        incomplete = False
 
         async def fetch_detail(group: dict) -> dict | None:
-            nonlocal detail_denied
-            group_id = computer_id(group.get("id"))
-            if group_id is None:
-                value = group.get("id")
-                logger.warning(
-                    "Jamf Pro returned an invalid smart-group id; group skipped. Check the smart-group list in Jamf Pro.",
-                    extra={"id_type": type(value).__name__, "id_length": len(value) if isinstance(value, str) else None},
-                )
-                return None
+            nonlocal incomplete
+            group_id = group["id"]
             response = await self._get(client, f"/api/v3/computer-groups/smart-groups/{group_id}", comment="groups")
             if response.status_code in (401, 403):
-                detail_denied = True
+                incomplete = True
                 return None
             if response.status_code == 404:
                 return None  # deleted between the list and the read
             response.raise_for_status()
-            detail = response.json()
-            if not isinstance(detail, dict):
+            try:
+                detail = response.json()
+            except ValueError:
+                detail = None
+            if (
+                not isinstance(detail, dict)
+                or computer_id(detail.get("id", group_id)) != group_id
+                or not isinstance(detail.get("name"), str)
+                or not detail["name"].strip()
+                or not isinstance(detail.get("criteria"), list)
+                or not all(isinstance(criterion, dict) for criterion in detail["criteria"])
+            ):
+                incomplete = True
                 return None
-            return {"id": str(group_id), **group, **detail}
+            return {**group, **detail, "id": group_id}
 
-        with_ids = [group for group in groups if group.get("id") is not None]
         detailed: list[dict] = []
         start = 0
-        while start < len(with_ids):
-            wave = with_ids[start : start + self.adaptive.width]
+        while start < len(groups):
+            wave = groups[start : start + self.adaptive.width]
             throttled_before = self.throttle.throttled_429
             details = await self._wave([fetch_detail(group) for group in wave])
-            if detail_denied:
+            if incomplete:
                 return None
             detailed.extend(detail for detail in details if detail is not None)
             self.adaptive.after_wave(self.throttle.throttled_429 > throttled_before)

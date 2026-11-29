@@ -521,6 +521,10 @@ async def _observe_groups(
     heartbeat = None if run is None else lambda: beat(db, run)
     smart = await client.fetch_smart_groups(http, between_waves=heartbeat)
     static = await client.fetch_static_groups(http, between_waves=heartbeat)
+    if smart and static and {row["id"] for row in smart}.intersection(row["id"] for row in static):
+        if run is not None:
+            await run_log(db, run, "warning", "Group ID appears in both Jamf lists; check group types and rerun the catalog.")
+        return None, 0
     if run is not None:
         for kind, records in (("Smart", smart), ("Static", static)):
             if records is None:
@@ -529,14 +533,12 @@ async def _observe_groups(
                     run,
                     "warning",
                     f"{kind} group definitions unreadable; group departures skipped. "
-                    f"Check Read {kind} Computer Groups on the Jamf API role and the v3 groups endpoint.",
+                    f"Check Read {kind} Computer Groups on the Jamf API role and verify the v3 group pages are complete.",
                 )
     # One select for the whole census, not one per group (#569): at 300 groups and the
     # default 25 passes a day, asking per object was 7,500 selects a day for objects that
     # rarely move. `ingest_computer` already hands `record_observation` the span it loaded;
     # a census can load them all at once because it names every subject of the kind.
-    # `take` is what keeps a list that names one group twice — an offset-paginated read of
-    # a tenant being edited — reading as it did before the batch: see `CensusSpans`.
     spans = await current_spans(db, connection_id=connection.id, subject_kind=SUBJECT_COMPUTER_GROUP)
     observations = [canonicalize_smart_group(group) for group in smart or []]
     observations.extend(canonicalize_static_group(group) for group in static or [])

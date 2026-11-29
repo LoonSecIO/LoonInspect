@@ -150,8 +150,16 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
     costs = await smart_group_cost(db)
     assert [item.id for item in costs.items if item.mdm_connection_id == connection.id] == ["1"]
 
-    for denied in ("static-groups?", "smart-groups?", "smart-groups/1"):
-        jamf.transient = [(f"/computer-groups/{denied}", 403, {})]
+    # The fake's transient 200 is an object with no results array or group detail.
+    for endpoint, status in (
+        ("static-groups?", 403),
+        ("smart-groups?", 403),
+        ("smart-groups/1", 403),
+        ("static-groups?", 200),
+        ("smart-groups?", 200),
+        ("smart-groups/1", 200),
+    ):
+        jamf.transient = [(f"/computer-groups/{endpoint}", status, {})]
         sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
         assert sweep.ok and sweep.group_count == 1 and sweep.devices_processed == len(jamf.computers)
         assert await _departures(db, connection.id, GROUP) == []
@@ -164,9 +172,14 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
             .order_by(RunLogLine.id)
         )
     ).all()
-    assert len(warnings) == 3
-    for line, kind in zip(warnings, ("Static", "Smart", "Smart"), strict=True):
+    assert len(warnings) == 6
+    for line, kind in zip(warnings, ("Static", "Smart", "Smart") * 2, strict=True):
         assert f"Read {kind} Computer Groups" in line
+
+    jamf.static_groups = [{"id": "1", "name": "Conflicting group kind"}]
+    conflicted = await run_jamf_catalog(db, connection, trigger="manual")
+    assert conflicted.ok and conflicted.group_count == 0
+    assert await _departures(db, connection.id, GROUP) == []
 
     jamf.static_groups = []
     catalog = await run_jamf_catalog(db, connection, trigger="manual")

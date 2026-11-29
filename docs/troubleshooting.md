@@ -1442,8 +1442,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `invalid computer inventory` with `unexpected shape` names the malformed section;
    `invalid token response from /api/oauth/token` names a malformed sign-in reply. Check
    the connection base URL and run **Test connection**. `rejected computer id` logs only
-   presence, type and length: check the sender’s id format. `invalid smart-group id`
-   means that group was skipped; inspect the smart-group list in Jamf Pro.
+   presence, type and length: check the sender’s id format. `invalid group id`
+   means group departures were skipped; inspect the indicated group list in Jamf Pro.
 
    `408` with `Webhook body timed out` means the authenticated body did not arrive within
    five seconds. Check the sender and proxy connection; this request opened no run.
@@ -2179,7 +2179,7 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
 
-**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Verify that Jamf serves the v3 static-groups endpoint, then rerun the catalog. A successful read includes groups with zero members.
+**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each readable detail names the requested group and includes its criteria. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
