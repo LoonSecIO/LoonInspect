@@ -2753,7 +2753,7 @@ export const de: Translations = {
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",
     verifiedContext: "Bestätigtes Kontextlimit (Token)",
-    verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
+    verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",
     prompt: "Prompt",

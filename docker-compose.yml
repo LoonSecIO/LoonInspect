@@ -54,6 +54,7 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env — see backend/.env.example}
       ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       APPLE_FM_HOST_ENDPOINT: ${APPLE_FM_HOST_ENDPOINT:-}
+      APPLE_FM_HOST_REACH: ${APPLE_FM_HOST_REACH:-docker_desktop}
       APPLE_FM_HOST_VERSION: ${APPLE_FM_HOST_VERSION:-}
       # MCP binds to the app listener but accepts only these Host/Origin values.
       # Add the HTTPS hostname in .env when connecting to a hosted deployment.

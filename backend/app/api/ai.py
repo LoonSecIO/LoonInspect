@@ -47,6 +47,7 @@ from app.ai.providers import (
     Wire,
     apple_model_refused,
     default_base_url,
+    effective_reach,
     hostname_for,
     presented_host,
 )
@@ -190,7 +191,7 @@ async def judged_endpoint(
     if defaults.key == "required" and not carries_key:
         raise HTTPException(status_code=422, detail=f"{provider.value} needs an API key")
 
-    reach = host_reach or (HostReach.docker_desktop if defaults.uses_host_reach else HostReach.custom)
+    reach = effective_reach(provider, host_reach)
     if reach not in IMPLEMENTED_REACH:
         try:
             hostname_for(reach)
@@ -219,11 +220,17 @@ async def selected_window(db, config, selection, base, destination, host, transp
     if window is not None:
         return window
     if provider is Provider.apple_fm:
+        if host != presented_host(HostReach(deployment.apple_fm_host_reach), base):
+            return None
         return apple_system_window(base, deployment.apple_fm_host_endpoint, deployment.apple_fm_host_version)
+    return (matching_window(config, base, model, host) or {}).get("tokens")
+
+
+def matching_window(config, base, model, host):
     confirmed = config.verified_window or {}
-    if confirmed.get("base_url") == base and confirmed.get("model") == model:
-        return confirmed["tokens"]
-    return None
+    bound_host = presented_host(effective_reach(config.provider, confirmed.get("host_reach")), base)
+    identity = (confirmed.get("base_url"), confirmed.get("model"), bound_host)
+    return confirmed if identity == (base, model, host) else None
 
 
 @router.get(
@@ -458,6 +465,7 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
 
 
 def config_out(config: SavedConfig) -> AIConfigOut:
+    host = presented_host(effective_reach(config.provider, config.host_reach), config.base_url)
     return AIConfigOut(
         provider=config.provider,
         service_id=str(config.service_id) if config.service_id else None,
@@ -470,7 +478,7 @@ def config_out(config: SavedConfig) -> AIConfigOut:
         has_key=config.has_key,
         updated_at=config.updated_at,
         updated_by=config.updated_by,
-        verified_window=config.verified_window,
+        verified_window=matching_window(config, config.base_url, config.model, host),
         ollama_policy=config.ollama_policy,
     )
 
@@ -511,8 +519,13 @@ async def save_provider_config(
 
     validate_policy(provider, base_url, payload.ollama_policy)
     window = payload.verified_window
-    if window and (provider is Provider.apple_fm or window.base_url.rstrip("/") != base_url or window.model != payload.model):
-        raise HTTPException(422, "Confirm the context limit for the exact non-Apple endpoint and model shown on this card.")
+    if window and (
+        provider is Provider.apple_fm
+        or window.base_url.strip().rstrip("/") != base_url
+        or window.model != payload.model
+        or effective_reach(provider, window.host_reach) != effective_reach(provider, payload.host_reach)
+    ):
+        raise HTTPException(422, "Confirm the context limit for the non-Apple endpoint, host reach and model on this card.")
     config = await save_config(
         db,
         provider,

@@ -94,7 +94,7 @@ export interface ModelsResponse {
 
 /** A card's settings as saved on this server — what the Changes Prompt bar dials. The
  *  key never comes back; `hasKey` is the only thing the page learns about it. */
-export interface VerifiedWindow { baseUrl: string; model: string; tokens: number }
+export interface VerifiedWindow { baseUrl: string; model: string; hostReach?: HostReach | null; tokens: number }
 
 export interface SavedConfig {
   verifiedWindow?: VerifiedWindow | null;

@@ -234,7 +234,9 @@ export function AISettingsPage() {
     setProvider(next);
     setBaseUrl(kept?.baseUrl ?? defaults.baseUrl);
     setModel(kept?.model ?? defaults.model);
-    setWindowTokens(kept?.verifiedWindow ? String(kept.verifiedWindow.tokens) : "");
+    const reach = entry.usesHostReach ? "docker_desktop" : "custom";
+    const window = kept?.verifiedWindow;
+    setWindowTokens(window && (kept.hostReach ?? reach) === reach && (window.hostReach ?? reach) === reach ? String(window.tokens) : "");
     setServiceLabel(kept?.serviceLabel ?? "");
     setServiceKind(kept?.serviceKind ?? "auto");
     setPreferLoaded(Boolean(kept?.ollamaPolicy));
@@ -277,6 +279,11 @@ export function AISettingsPage() {
     followOffer();
   }
 
+  function editEndpoint(setField: (value: string) => void, value: string) {
+    setField(value);
+    setWindowTokens("");
+  }
+
   async function handleSave() {
     if (!providers) return;
     const entry = providers.entries.find((e) => e.provider === provider);
@@ -284,12 +291,13 @@ export function AISettingsPage() {
     setConfigError(null);
     setConfigNotice(null);
     try {
+      const hostReach = entry?.usesHostReach ? "docker_desktop" : "custom";
       const config = await saveConfig(provider, {
-        verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, tokens: Number(windowTokens) } : null,
+        verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
         ollamaPolicy,
-        hostReach: entry?.usesHostReach ? "docker_desktop" : "custom",
+        hostReach,
         baseUrl,
         model,
         // Left out on the Apple card, which takes none (`effortToSend`).
@@ -601,14 +609,7 @@ export function AISettingsPage() {
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input
-            value={baseUrl}
-            onChange={(e) => {
-              setBaseUrl(e.target.value);
-              setWindowTokens("");
-            }}
-            spellCheck={false}
-          />
+          <Input value={baseUrl} onChange={(e) => editEndpoint(setBaseUrl, e.target.value)} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
@@ -713,10 +714,7 @@ export function AISettingsPage() {
           <Input
             id="ai-model"
             value={model}
-            onChange={(e) => {
-              setModel(e.target.value);
-              setWindowTokens("");
-            }}
+            onChange={(e) => editEndpoint(setModel, e.target.value)}
             list="ai-models"
             spellCheck={false}
           />

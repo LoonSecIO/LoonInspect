@@ -146,6 +146,7 @@ class VerifiedWindow(BaseModel):
 
     base_url: str = Field(min_length=1, max_length=512)
     model: ModelName
+    host_reach: HostReach | None = Field(default=None, exclude_if=lambda value: value is None)
     tokens: int = Field(strict=True, gt=0, le=2147483647)
 
 

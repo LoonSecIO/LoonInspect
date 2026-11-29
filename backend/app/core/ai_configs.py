@@ -23,7 +23,7 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.providers import Provider
+from app.ai.providers import Provider, effective_reach
 from app.models.schema import AIProviderConfig
 
 # The order the cards are shown in, and the order a feature falls back through when it
@@ -165,7 +165,10 @@ async def save_config(
         same_pair = (AIProviderConfig.base_url == statement.excluded.base_url) & (
             AIProviderConfig.model == statement.excluded.model
         )
-        updates["verified_window"] = case((same_pair, AIProviderConfig.verified_window), else_=None)
+        same_reach = func.coalesce(AIProviderConfig.host_reach, effective_reach(provider, None)) == effective_reach(
+            provider, host_reach
+        )
+        updates["verified_window"] = case((same_pair & same_reach, AIProviderConfig.verified_window), else_=None)
     updates["service_id"] = case(
         (or_(*changed), statement.excluded.service_id),
         else_=func.coalesce(AIProviderConfig.service_id, statement.excluded.service_id),

@@ -108,7 +108,6 @@ class CompletionResult:
 class ModelInfo:
     id: str
     label: str | None
-    context_tokens: int | None = None
 
 
 class AdapterError(Exception):
@@ -302,10 +301,7 @@ def parse_models_response(wire: Wire, payload: Any) -> list[ModelInfo]:
         if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > MAX_MODEL_ID_CHARS:
             continue
         label = item.get("display_name") if wire is Wire.anthropic_messages else None
-        field = "max_input_tokens" if wire is Wire.anthropic_messages else "max_model_len"
-        seen.setdefault(
-            model_id, ModelInfo(model_id, label if isinstance(label, str) else None, positive_window(item.get(field)))
-        )
+        seen.setdefault(model_id, ModelInfo(id=model_id, label=label if isinstance(label, str) else None))
         if len(seen) >= MAX_MODELS_LISTED:
             break
     return sorted(seen.values(), key=lambda m: m.id)
@@ -539,18 +535,21 @@ def positive_window(value):
 
 async def pinned_window(wire, base, model, *, key, host, transport):
     """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
+    if wire is Wire.anthropic_messages and model in {".", ".."}:
+        return None
+    anthropic = wire is Wire.anthropic_messages
+    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
     try:
-        if wire is Wire.anthropic_messages:
-            if model in {".", ".."}:
-                return None
-            url = _joined_base(base, "/v1/models/" + quote(model, safe=""))
-            reply = await _request("GET", url, headers=_headers(wire, key, host), transport=transport, timeout_seconds=5)
-            item = _json_or_raise(reply)
-            if isinstance(item, dict) and item.get("id") == model:
-                return positive_window(item.get("max_input_tokens"))
-            return None
-        models = await list_models(wire, base, key, host_header=host, transport=transport, timeout_seconds=5)
-        return next((item.context_tokens for item in models if item.id == model), None)
+        reply = await _request(
+            "GET", _joined_base(base, path), headers=_headers(wire, key, host), transport=transport, timeout_seconds=5
+        )
+        data = _json_or_raise(reply)
+        if isinstance(data, dict):
+            rows = [data] if anthropic else data.get("data")
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("id") == model:
+                        return positive_window(row.get("max_input_tokens" if anthropic else "max_model_len"))
     except AdapterError as exc:
         if exc.kind in {"timeout", "unreachable"}:
             raise

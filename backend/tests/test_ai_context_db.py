@@ -29,7 +29,7 @@ async def resolve(session, provider, respond):
     config = await get_config(session, provider)
     transport = httpx.MockTransport(respond)
     key = config.api_key_encrypted
-    _, base, destination, host = await judged_endpoint(provider, None, config.base_url, carries_key=bool(key))
+    _, base, destination, host = await judged_endpoint(provider, config.host_reach, config.base_url, carries_key=bool(key))
     selection = await select_model(
         session,
         provider=provider,
@@ -47,8 +47,13 @@ async def resolve(session, provider, respond):
 @pytest.mark.parametrize("provider", [Provider.openai_compatible, Provider.anthropic])
 async def test_pinned_input_window_and_exact_confirmation(db, client, provider):  # noqa: F811
     anthropic = provider is Provider.anthropic
-    base = BASE.removesuffix("/v1") if anthropic else BASE
-    card = {"baseUrl": base, "model": "fixture", "apiKey": "synthetic-key"}
+    base = BASE.removesuffix("/v1") if anthropic else "https://host.docker.internal:11434/v1"
+    card = {
+        "baseUrl": base,
+        "model": "fixture",
+        "apiKey": "synthetic-key",
+        "hostReach": "custom" if anthropic else "docker_desktop",
+    }
     path = f"/api/system/ai/configs/{provider.value}"
     assert (await client.put(path, json=card)).status_code == 200
     metadata = {"id": "fixture", "max_tokens": 9999}
@@ -57,47 +62,69 @@ async def test_pinned_input_window_and_exact_confirmation(db, client, provider):
     def respond(req):
         assert req.method == "GET" and not req.content
         assert req.url.path == ("/v1/models/fixture" if anthropic else "/v1/models")
-        calls.append(req.method)
-        return httpx.Response(200, json=metadata if anthropic else {"data": [metadata]})
+        calls.append(req.headers["host"])
+        display_page = [{"id": f"other-{i}"} for i in range(500)]
+        return httpx.Response(200, json=metadata if anthropic else {"data": [*display_page, metadata]})
 
     assert await resolve(db, provider, respond) is None
     window = {"baseUrl": base, "model": "fixture", "tokens": 4096}
-    assert (await client.put(path, json=card | {"verifiedWindow": window})).json()["verifiedWindow"] == window
+    pasted = {"baseUrl": " " + base + "/ "}
+    assert (await client.put(path, json=card | pasted | {"verifiedWindow": window | pasted})).json()["verifiedWindow"] == window
     assert (await client.put(path, json=card)).json()["verifiedWindow"] == window
     assert await resolve(db, provider, respond) == 4096
     metadata["max_input_tokens" if anthropic else "max_model_len"] = 2048
     assert await resolve(db, provider, respond) == 2048
     metadata["id"] = "unselected"
     assert await resolve(db, provider, respond) == 4096
-    for edit in ({"model": "another"}, {"baseUrl": base + "/other"}):
-        assert (await client.put(path, json=card | edit | {"verifiedWindow": window})).status_code == 422
-        assert (await client.put(path, json=card | edit)).json()["verifiedWindow"] is None
-        assert (await client.put(path, json=card | {"verifiedWindow": window})).status_code == 200
-    assert (await client.put(path, json=card | {"verifiedWindow": None})).json()["verifiedWindow"] is None
-    assert len(calls) == 4
     assert [r.payload for r in await _ai_rows(db)] == [{"feature": "ai_model_listing", "fields": []}] * 4
+    for edit in ({"model": "another"}, {"baseUrl": base + "/other"}, {"hostReach": "docker_desktop" if anthropic else "custom"}):
+        changed = card | edit
+        assert (await client.put(path, json=changed | {"verifiedWindow": window})).status_code == 422
+        assert (await client.put(path, json=changed)).json()["verifiedWindow"] is None
+        if "hostReach" in edit:
+            assert await resolve(db, provider, respond) is None
+            if not anthropic:
+                assert calls[-2:] == ["127.0.0.1:11434", "host.docker.internal:11434"]
+            confirmed = window | edit
+            assert (await client.put(path, json=changed | {"verifiedWindow": confirmed})).json()["verifiedWindow"] == confirmed
+            assert await resolve(db, provider, respond) == 4096
+        assert (await client.put(path, json=card | {"verifiedWindow": window})).status_code == 200
+    old_writer = await get_config(db, provider)
+    old_writer.model = "changed-by-older-version"
+    await db.commit()
+    assert (await client.get("/api/system/ai/configs")).json()["configs"][0]["verifiedWindow"] is None
+    assert (await client.put(path, json=card | {"verifiedWindow": None})).json()["verifiedWindow"] is None
     await _switches(db, flag=True, consent=False)
     with pytest.raises(AIConsentMissing):
         await resolve(db, provider, respond)
-    assert len(calls) == 4
+    assert len(calls) == 6
 
 
 @pytest.mark.parametrize(("reported", "version", "expected"), [(2048, "27.3", 2048), (None, "27.3", 8192), (None, "26.4", 4096)])
 async def test_apple_uses_the_selected_system_window_then_its_serving_mac(db, client, monkeypatch, reported, version, expected):  # noqa: F811
-    card = {"baseUrl": BASE, "model": "system"}
+    base = "http://host.docker.internal:1976/v1"
+    card = {"baseUrl": base, "model": "system"}
     path = "/api/system/ai/configs/apple_fm"
     assert (await client.put(path, json=card)).status_code == 200
     assert (await client.put(path, json=card | {"verifiedWindow": card | {"tokens": 4096}})).status_code == 422
-    monkeypatch.setattr(settings, "apple_fm_host_endpoint", BASE)
+    monkeypatch.setattr(settings, "apple_fm_host_endpoint", base)
     monkeypatch.setattr(settings, "apple_fm_host_version", version)
 
+    hosts = []
+
     def respond(req):
+        hosts.append(req.headers["host"])
         assert req.method == "GET" and req.url.path == "/v1/models" and not req.content
         models = [{"id": "pcc", "max_model_len": 9999}, {"id": "system", "max_model_len": reported}]
         return httpx.Response(200, json={"data": models})
 
     assert await resolve(db, Provider.apple_fm, respond) == expected
     assert (await _ai_rows(db))[0].payload == {"feature": "ai_model_listing", "fields": []}
+    assert (await client.put(path, json=card | {"hostReach": "custom"})).status_code == 200
+    assert await resolve(db, Provider.apple_fm, respond) == reported
+    assert hosts == ["127.0.0.1:1976", "host.docker.internal:1976"]
+    monkeypatch.setattr(settings, "apple_fm_host_reach", "custom")
+    assert await resolve(db, Provider.apple_fm, respond) == expected
 
 
 @pytest.mark.parametrize(("active", "expected"), [(2048, 2048), (None, None), (False, None), ("8192", None)])

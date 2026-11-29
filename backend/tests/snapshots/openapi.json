@@ -14067,6 +14067,16 @@
             "title": "Baseurl",
             "type": "string"
           },
+          "hostReach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostReach"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model": {
             "maxLength": 200,
             "minLength": 1,
