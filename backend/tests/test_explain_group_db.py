@@ -165,3 +165,88 @@ async def test_documented_criterion_aliases():
     ):
         assert CRITERION_FIELDS[name] == "field:" + path
     assert {"UDID", "Total RAM", "Number of Cores", "PO Number", "Department"}.isdisjoint(CRITERION_FIELDS)
+
+
+async def test_nested_group_uses_selected_mac_and_bounds_definition_evidence(fleet):  # noqa: F811
+    from app.models.schema import Collection
+
+    db, _, previous = fleet
+    conn = await db.get(MdmConnection, previous.mdm_connection_id)
+    peer = MdmConnection(name="Peer", provider="jamf", base_url="https://peer.invalid")
+    db.add(peer)
+    await db.flush()
+    device = await mac(db, conn, "21")
+
+    def criterion(name, value, operator="is"):
+        return {"name": name, "searchType": operator, "value": value}
+
+    async def group(source, gid, label, criteria, stamp=NOW):
+        await record(db, source, contract.canonicalize_smart_group({"id": gid, "name": label, "criteria": criteria}), stamp)
+
+    async def evidence():
+        copy = await build_evidence("group_membership", db, device.id, f"group:{conn.id}:7")
+        return copy.for_reader(), copy.for_model(context_tokens=8192, reserve_tokens=512)
+
+    child = "Private group alice@example.invalid"
+    operand = criterion("Computer Group", child, "not member of")
+    await group(conn, 7, "Parent", [operand, operand])
+    await group(peer, 8, child, [])
+    await record(db, conn, contract.canonicalize_extension_attribute_definition({"id": "9", "name": "Private EA"}), NOW)
+    db.add(Collection(mdm_connection_id=conn.id, name="Hidden", kind="webhook", quarantined_extension_attributes=["9"]))
+    db.add(
+        DeviceExtensionAttribute(device_id=device.id, definition_id="9", values=["private quarantined answer"], source="general")
+    )
+    await group(
+        conn,
+        8,
+        child,
+        [
+            criterion("Operating System Version", "14.2"),
+            criterion("Private EA", "private threshold") | {"andOr": "OR", "openingParen": True},
+            criterion("Serial Number", "private serial"),
+            criterion("Computer Group", "Parent", "member of"),
+            criterion("Model Identifier", "Not read"),
+        ],
+    )
+    raw = {"id": "21", "operatingSystem": {"version": "14.3"}, "hardware": {"serialNumber": "private serial"}}
+    await record(db, conn, contract.canonicalize_computer(raw, ["hardware", "operating_system"]), NOW)
+    reader, model = await evidence()
+    assert "observed membership: unknown" in model.data
+    for offset, ids, state in ((1, [], "not_in"), (2, [8], "in")):
+        snapshot = raw | {"groupMemberships": [{"groupId": str(gid)} for gid in ids]}
+        await record(db, conn, contract.canonicalize_computer(snapshot), NOW + offset * HOUR)
+        reader, model = await evidence()
+        assert {"nested_membership": f"Criterion 1 · not member of; observed membership: {state}"} in json.loads(model.data)[
+            "facts"
+        ]
+    assert {"membership": "not_in"} in json.loads(model.data)["facts"]
+    assert "Criterion 1.1 · Operating System Version: 14.3" in model.data
+    assert "Criterion 1.1 · Operating System Version: is 14.2" in model.data
+    assert "Further group reference not followed" in model.data and "Additional criteria not read" in model.data
+    assert "Additional group not read" in model.data
+    assert next(f["reference"]["key"] for f in reader if f["kind"] == "nested_membership") == f"group:{conn.id}:8"
+    grouped = next(f for f in reader if f["kind"] == "criterion" and f["label"] == "Criterion 1.2")
+    assert json.loads(grouped["value"]) == {"andOr": "or", "openingParen": True}
+    assert all(value not in str(reader) for value in ("private threshold", "private quarantined answer", "Not read"))
+    assert all(value not in model.data for value in (child, "private serial", "Private EA", "Parent"))
+    await group(conn, 10, child, [])
+    assert "no unambiguous current group" in (await evidence())[1].data
+    await reconcile_census(db, connection_id=conn.id, subject_kind="computer_group", observed_ids=["7"], at=NOW + 3 * HOUR)
+    assert "no unambiguous current group" in (await evidence())[1].data
+    await group(conn, 7, "Parent", [criterion("Computer Group", "Parent", "member of")], NOW + 4 * HOUR)
+    assert "Self-reference" in (await evidence())[1].data
+    await record(db, conn, contract.canonicalize_static_group({"id": 11, "name": "Manual"}), NOW + 5 * HOUR)
+    await group(conn, 7, "Parent", [criterion("Computer Group", "Manual", "member of")], NOW + 5 * HOUR)
+    assert "Referenced group is assigned by hand" in (await evidence())[1].data
+    await group(conn, 11, "Manual", [criterion("Operating System Version", "z" * 8192)], NOW + 6 * HOUR)
+    oversized_reader, oversized = await evidence()
+    assert "missing or oversized operand" in oversized.data and "zzzz" not in str(oversized_reader)
+    await record(db, conn, contract.canonicalize_extension_attribute_definition({"id": 12, "name": "Computer Group"}), NOW)
+    ambiguous = (await evidence())[1]
+    assert "no unambiguous current group" in ambiguous.data and "nested_membership" not in ambiguous.fields
+    await save(ExplainOptions(sources=["inventory"]), db)
+    assert (await evidence())[1].fields == ("membership",)
+    with pytest.raises(ValueError, match="group_subject_unavailable"):
+        await build_evidence(
+            "group_membership", db, device.id, f"group:{conn.id}:7", device_scope=DeviceScope(connection_id=peer.id)
+        )

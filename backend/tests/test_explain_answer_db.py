@@ -295,3 +295,24 @@ async def test_related_definition_row_is_readable_outside_the_mac_scope(db, admi
         feed = await admin.get("/api/changes", params={"changeId": row.id, **filters})
         assert feed.status_code == 200
         assert [item["id"] for item in feed.json()["items"]] == expected
+
+
+async def test_nested_group_observation_and_disclosure(db, admin, connection, click):  # noqa: F811
+    _, provider = click
+    target = await group_subject(db, connection)
+    child_name = "Private child group"
+    for gid, name, criterion in [
+        (7, "Fixture", {"name": "Computer Group", "searchType": "member of", "value": child_name}),
+        (8, child_name, {"name": "Linked answer", "searchType": "is", "value": "private target"}),
+    ]:
+        raw = {"id": gid, "name": name, "criteria": [criterion]}
+        await record(db, connection, contract.canonicalize_smart_group(raw), NOW + HOUR)
+    await db.commit()
+    provider.body = _reply('{"summary":"Membership was observed.","inference":null}')
+    response = await admin.post(URL, json=target | {"deviceScope": {"connectionId": connection.id, "rules": []}})
+    assert response.status_code == 200 and response.json()["reason"] is None
+    assert "reader-only sample" in str(response.json()["facts"])
+    assert {"nested_definition", "nested_membership"} <= await disclosed_fields(db, provider)
+    wire = provider.requests[0].content.decode()
+    assert "observed membership: not_in" in wire
+    assert all(value not in wire for value in (child_name, "Linked answer", "reader-only sample", "private target"))
