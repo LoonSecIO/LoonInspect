@@ -4840,3 +4840,9 @@ fix by a version it does not name (`fix_dated_by` with `how: fix` or `next_dated
 (`how: next_dated`, step 12). Report the sentence as worded (or the CVE row), the refusal's
 `facts`, the app, track, source and window asked for (the page's address carries all four), and
 the build (§8).
+
+### An extension attribute cannot be approved for charts
+
+If saving EA chartability returns “Extension attribute unavailable”, check that the
+definition appears in the current tenant’s attribute registry for that connection.
+Check the collection quarantine and whether a sweep has observed the definition.
