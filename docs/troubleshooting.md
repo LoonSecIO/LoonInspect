@@ -2203,6 +2203,8 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 
 If the group is still missing, open the latest catalog or device sweep run log for its connection. Look for “Smart group definitions unreadable” or “Static group definitions unreadable”. Check that the Jamf API role has **Read Smart Computer Groups** or **Read Static Computer Groups** for the missing kind. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
 
+If a group detail request says “Group unavailable”, check its connection and group ID, then check that the catalog collection observed its definition. Membership counts use the Macs in scope on that connection. A Mac without a membership observation counts as unknown.
+
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
 LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a

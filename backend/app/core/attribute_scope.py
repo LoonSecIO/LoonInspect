@@ -8,6 +8,7 @@ from sqlalchemy import select, tuple_
 from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES_BY_KEY
 from app.core.attribute_registry import visible_definitions
 from app.core.attribute_values import answer_members, current_answers
+from app.core.group_membership import definitions
 from app.models.schema import Device, ObservationSpan
 
 
@@ -17,15 +18,16 @@ class ScopeAttribute(NamedTuple):
 
 
 async def resolve_attributes(db, keys):
-    found, ea_ids = {}, []
+    found, ea_ids, group_ids = {}, [], []
     for key in keys:
         field = key.removeprefix("field:")
         if key.startswith("field:") and field in FIELD_DATA_TYPES:
             found[key] = ScopeAttribute(FIELD_RULES_BY_KEY[field].label, FIELD_DATA_TYPES[field])
-        elif key.startswith("ea:"):
-            connection, separator, definition = key[3:].partition(":")
+        elif key.startswith(("ea:", "group:")):
+            kind, _, identity = key.partition(":")
+            connection, separator, definition = identity.partition(":")
             if separator and connection.isascii() and connection.isdecimal() and 0 < int(connection) <= 2147483647:
-                ea_ids.append((int(connection), definition))
+                (ea_ids if kind == "ea" else group_ids).append((int(connection), definition))
     if ea_ids:
         identity = tuple_(ObservationSpan.mdm_connection_id, ObservationSpan.subject_id)
         query = visible_definitions().where(identity.in_(ea_ids))
@@ -33,6 +35,11 @@ async def resolve_attributes(db, keys):
             found[f"ea:{connection_id}:{definition}"] = ScopeAttribute(
                 label or definition, data_type.lower() if data_type else None
             )
+    if group_ids:
+        span = ObservationSpan
+        query = definitions().with_only_columns(span.mdm_connection_id, span.subject_id, span.label)
+        for conn, group, label in await db.execute(query.where(tuple_(span.mdm_connection_id, span.subject_id).in_(group_ids))):
+            found[f"group:{conn}:{group}"] = ScopeAttribute(label or group, "string")
     if found.keys() != keys:
         raise HTTPException(422, "Inventory attribute unavailable. Check the registry key, connection and collection quarantine.")
     return found
@@ -44,10 +51,10 @@ def device_answers(key, device_ids=None):
     )
     if device_ids is not None:
         population = population.where(Device.id.in_(device_ids))
-    if key.startswith("ea:"):
+    if key.startswith(("ea:", "group:")):
         _, connection, definition = key.split(":", 2)
         population = population.where(
-            visible_definitions()
+            (definitions() if key.startswith("group:") else visible_definitions())
             .where(ObservationSpan.mdm_connection_id == int(connection), ObservationSpan.subject_id == definition)
             .exists()
         )
@@ -58,6 +65,8 @@ def attribute_predicate(rule):
     members = answer_members(device_answers(rule.key).subquery()).subquery()
     known = select(members.c.id)
     if rule.operator == "unknown":
+        if rule.key.startswith("group:"):
+            return Device.id.in_(known.where(members.c.value[()].astext == "unknown"))
         return Device.id.not_in(known)
     # Extract scalar text, so booleans compare as true/false and string IDs keep leading zeros.
     value = members.c.value[()].astext

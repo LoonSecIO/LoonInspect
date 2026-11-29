@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES, EffectivePolicy, Overrides
+from app.core.group_membership import definitions, membership_tracked
 from app.mdm.jamf.contract import DEFINITION_SECTION, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import ChangePolicy, Collection, ObservationSection, ObservationSpan
 from app.observations.departure import open_departures
@@ -108,6 +109,25 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
                 classification="plain",
                 chartable=ea_chartable(settings, f"ea:{connection}:{definition}"),
                 departed=(connection, definition) in departures,
+            )
+        )
+    departed_groups = await open_departures(db, subject_kind="computer_group")
+    span = ObservationSpan
+    for conn, group, label in await db.execute(
+        definitions().with_only_columns(span.mdm_connection_id, span.subject_id, span.label)
+    ):
+        entries.append(
+            Attribute(
+                key=f"group:{conn}:{group}",
+                label=label or group,
+                origin="jamf_group",
+                section="group_memberships",
+                dataType="string",
+                level=policy.entry_level("group_membership", "added"),
+                tracked=membership_tracked(policy, group),
+                classification="plain",
+                chartable=True,
+                departed=(conn, group) in departed_groups,
             )
         )
     return entries

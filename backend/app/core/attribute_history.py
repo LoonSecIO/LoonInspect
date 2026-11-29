@@ -6,13 +6,14 @@ from itertools import groupby
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 
 from app.changes.derive import load_policy
 from app.core.attribute_breakdown import chart_policy
 from app.core.attribute_values import current_answers
 from app.core.config import settings
 from app.core.device_scope import scoped_devices
+from app.core.group_membership import membership_tracked
 from app.models.schema import DeviceChange, ObservationSpan
 from app.observations.departure import departure_windows
 
@@ -121,7 +122,20 @@ async def history(db, key, scope, days):
     policy = await load_policy(db)
     ea = key.startswith("ea:")
     change = DeviceChange
-    if ea:
+    group = key.startswith("group:")
+    if group:
+        _, connection, gid = key.split(":", 2)
+        if policy.group_muted(gid):
+            return History(reason="muted")
+        tracked = membership_tracked(policy, gid)
+        predicate = and_(
+            change.section == "group_memberships",
+            change.entry_kind == "group_membership",
+            change.mdm_connection_id == int(connection),
+            change.entry_identity["groupId"].astext == gid,
+            change.change.in_(("added", "removed")),
+        )
+    elif ea:
         _, connection, definition = key.split(":", 2)
         if policy.extension_attribute_muted(definition):
             return History(reason="muted")
@@ -176,6 +190,10 @@ async def history(db, key, scope, days):
     edits = defaultdict(list)
     stamp = change.observed_at.label("stamp")
     before, after = change.old_value.label("before"), change.new_value.label("after")
+    if group:
+        added = change.change == "added"
+        before = func.jsonb_build_object("value", case((added, "not_in"), else_="in")).label("before")
+        after = func.jsonb_build_object("value", case((added, "in"), else_="not_in")).label("after")
     query = (
         select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
         .join_from(pop, change, same_subject(change))
