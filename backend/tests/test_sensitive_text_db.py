@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import session_for_tenant
-from app.core.rekey import RekeySummary, rekey_session
+from app.core.rekey import RekeySummary, encrypted_columns, rekey_session
 from app.core.sensitive_text import read_current_text, replace_current_text
 from app.core.tenancy import OPERATIONAL_TENANT_ID, ROOT_TENANT_ID
 from app.mdm.jamf.contract import SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION as EA
@@ -86,6 +86,12 @@ async def test_encryption_rotation_and_isolation(db, monkeypatch):
         await db.commit()
 
 
+async def _stored_values(db) -> int:
+    """How many encrypted values this session can see, which is how many one rotation pass reads."""
+    count = 'SELECT count(*) FROM "{}" WHERE "{}" IS NOT NULL'
+    return sum([await db.scalar(text(count.format(table.name, column.name))) for table, column in encrypted_columns()])
+
+
 @pytest.mark.parametrize("case", ["writer on the current key", "writer still on the old key", "no rewrite ever takes"])
 async def test_rotation_cannot_restore_a_concurrently_replaced_script(db, monkeypatch, case):
     """Another process replaces a value between rotation's read and its rewrite. The replacement survives and ends
@@ -119,10 +125,11 @@ async def test_rotation_cannot_restore_a_concurrently_replaced_script(db, monkey
 
     try:
         monkeypatch.setattr(settings, "encryption_key_previous", previous_key)
+        read_by_the_pass, summary = await _stored_values(db), RekeySummary()
         monkeypatch.setattr(db, "execute", replace_after_rotation_read)
         with pytest.raises(RuntimeError, match=r"sensitive_text\.body") if stuck else nullcontext():
-            await rekey_session(db, RekeySummary())
-        assert replaced
+            await rekey_session(db, summary)
+        assert replaced and (stuck or summary.rewritten + summary.current + summary.unreadable == read_by_the_pass)
         monkeypatch.setattr(settings, "encryption_key_previous", previous_key if stuck else None)
         assert await read_current_text(db, connection_id, EA, "a") == "replacement"
     finally:

@@ -612,9 +612,9 @@ the run `jobID`, the token's index settings, and the search you ran.
      key in `ENCRYPTION_KEY_PREVIOUS` and restart, or re-enter those secrets
      ([`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md) §5). *did not run* → the database was not
      reachable at start; every value still opens under either key, and the rewrite runs again
-     at the next start — step 1. Where the lines under it end *a value kept changing while
-     rotation was rewriting it*, they name a table and column that another process wrote through
-     the whole pass: stop any process still running with the old key, then `docker compose up -d`.
+     at the next start — step 1. Where that line ends *a value kept changing while rotation was
+     rewriting it* (in its `exception` field), it names a table and column another process
+     rewrote five times running: stop any process still on the old key, then `docker compose restart app`.
    - *The database role this instance connected as is a superuser* (or *a role with
      BYPASSRLS*) *, so row-level security would not apply to it* → `DATABASE_URL` names the
      master or `postgres` user, and the app refuses before any migration. Prepare the
