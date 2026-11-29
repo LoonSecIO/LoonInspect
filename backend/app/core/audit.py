@@ -60,6 +60,7 @@ class AuditAction(StrEnum):
     CONNECTION_CREDENTIALS_UPDATED = "connection.credentials.updated"
     CONNECTION_TESTED = "connection.tested"
     CONNECTION_SYNC_TRIGGERED = "connection.sync.triggered"
+    DEVICE_EXPORTED = "device.exported"
     DEVICE_REFRESH_REQUESTED = "device.refresh.requested"
     CONNECTION_RE_EMIT_TRIGGERED = "connection.re-emit.triggered"
 
