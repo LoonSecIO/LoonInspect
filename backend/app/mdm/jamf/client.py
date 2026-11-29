@@ -749,18 +749,41 @@ class JamfClient:
         from is how a departure is detected (#181), and an empty list is exactly what must
         not stand in for a refusal — it would read as "every definition departed at once".
         """
+        return await self._fetch_definitions(
+            client, "/api/v1/computer-extension-attributes", "extension attribute definitions", page_size
+        )
+
+    async def fetch_static_groups(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        page_size: int = _PAGE_SIZE,
+        between_waves: Callable[[], Awaitable[None]] | None = None,
+    ) -> list[dict] | None:
+        """Static definitions are complete on the paged list. Membership comes from inventory."""
+        return await self._fetch_definitions(client, "/api/v3/computer-groups/static-groups", "groups", page_size, between_waves)
+
+    async def _fetch_definitions(
+        self,
+        client: httpx.AsyncClient,
+        path: str,
+        comment: str,
+        page_size: int,
+        between_waves: Callable[[], Awaitable[None]] | None = None,
+    ) -> list[dict] | None:
         definitions: list[dict] = []
         page = 0
         while True:
             response = await self._get(
                 client,
-                "/api/v1/computer-extension-attributes",
-                comment="extension attribute definitions",
+                path,
+                comment=comment,
                 params={"page": page, "page-size": page_size, "sort": "id:asc"},
             )
             if response.status_code in (401, 403, 404):
                 logger.info(
-                    "computer extension attributes not readable; definitions not observed",
+                    "Jamf definitions not readable at %s; census skipped",
+                    path,
                     extra={"status": response.status_code},
                 )
                 return None
@@ -769,6 +792,8 @@ class JamfClient:
             definitions.extend(
                 {**item, "id": str(item["id"])} for item in results if isinstance(item, dict) and item.get("id") is not None
             )
+            if between_waves is not None:
+                await between_waves()
             if len(results) < page_size:
                 break
             page += 1
@@ -780,7 +805,7 @@ class JamfClient:
         *,
         page_size: int = _PAGE_SIZE,
         between_waves: Callable[[], Awaitable[None]] | None = None,
-    ) -> list[dict]:
+    ) -> list[dict] | None:
         """Every smart computer group with its criteria.
 
         The v3 list endpoint returns ids and names; criteria come from the per-group
@@ -788,7 +813,7 @@ class JamfClient:
         catalog read rather than a sweep, fetched _CONCURRENCY at a time because
         hundreds of serial round-trips was the slowest part of a group-heavy tenant's
         refresh. Needs "Read Smart Computer Groups"; a tenant without the privilege
-        (or an older Jamf Pro without the v3 endpoint) yields an empty list and a log
+        (or an older Jamf Pro without the v3 endpoint) yields None and a log
         line rather than failing the device sweep it rides along with.
 
         `between_waves` is awaited after each list page and each wave of detail reads. The
@@ -809,7 +834,7 @@ class JamfClient:
                     "smart groups not readable; group definitions not observed",
                     extra={"status": response.status_code},
                 )
-                return []
+                return None
             response.raise_for_status()
             results = response.json().get("results", [])
             groups.extend(item for item in results if isinstance(item, dict))
@@ -819,7 +844,10 @@ class JamfClient:
                 break
             page += 1
 
+        detail_denied = False
+
         async def fetch_detail(group: dict) -> dict | None:
+            nonlocal detail_denied
             group_id = computer_id(group.get("id"))
             if group_id is None:
                 value = group.get("id")
@@ -829,6 +857,9 @@ class JamfClient:
                 )
                 return None
             response = await self._get(client, f"/api/v3/computer-groups/smart-groups/{group_id}", comment="groups")
+            if response.status_code in (401, 403):
+                detail_denied = True
+                return None
             if response.status_code == 404:
                 return None  # deleted between the list and the read
             response.raise_for_status()
@@ -844,6 +875,8 @@ class JamfClient:
             wave = with_ids[start : start + self.adaptive.width]
             throttled_before = self.throttle.throttled_429
             details = await self._wave([fetch_detail(group) for group in wave])
+            if detail_denied:
+                return None
             detailed.extend(detail for detail in details if detail is not None)
             self.adaptive.after_wave(self.throttle.throttled_429 > throttled_before)
             start += len(wave)

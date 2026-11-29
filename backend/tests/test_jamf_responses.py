@@ -166,3 +166,23 @@ async def test_invalid_smart_group_id_is_skipped_before_detail_request(caplog):
         assert await client.fetch_smart_groups(http) == []
     assert len(paths) == 1 and "invalid smart-group id" in caplog.text
     assert "invalid-private-value" not in caplog.text
+
+
+async def test_static_group_paging_discards_partial_census_on_denial():
+    client = JamfClient("https://jamf.test", "id", "secret")
+    client._tokens.token = "token"
+    groups = [{"id": "1", "name": "First"}, {"id": "2", "name": "Second"}]
+    denied = False
+
+    def answer(request):
+        assert request.url.path == "/api/v3/computer-groups/static-groups"
+        page = int(request.url.params["page"])
+        assert request.url.params["sort"] == "id:asc" and request.url.params["page-size"] == "1"
+        if denied and page == 1:
+            return httpx.Response(403)
+        return httpx.Response(200, json={"results": groups[page : page + 1]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+        assert await client.fetch_static_groups(http, page_size=1) == groups
+        denied = True
+        assert await client.fetch_static_groups(http, page_size=1) is None

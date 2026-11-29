@@ -2179,6 +2179,8 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
 
+**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Verify that Jamf serves the v3 static-groups endpoint, then rerun the catalog. A successful read includes groups with zero members.
+
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
 LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a
