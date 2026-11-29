@@ -74,7 +74,8 @@ async def rekey_session(db: AsyncSession, summary: RekeySummary) -> None:
         held = _quoted(column.name)
         rows = await db.execute(text(f"SELECT {key_list}, {held} AS stored FROM {_quoted(table.name)} WHERE {held} IS NOT NULL"))
         where = " AND ".join(f"{_quoted(k)} = :{k}" for k in keys)
-        rewrite = text(f"UPDATE {_quoted(table.name)} SET {_quoted(column.name)} = :value WHERE {where}")
+        # A collector can replace this value after our SELECT and before our UPDATE.
+        rewrite = text(f"UPDATE {_quoted(table.name)} SET {held} = :value WHERE {where} AND {held} = :original")
         for row in rows.mappings():
             try:
                 plaintext, opened_with = open_stored(row["stored"])
@@ -87,8 +88,10 @@ async def rekey_session(db: AsyncSession, summary: RekeySummary) -> None:
             if opened_with == "current":
                 summary.current += 1
                 continue
-            await db.execute(rewrite, {"value": encrypt_value(plaintext), **{k: row[k] for k in keys}})
-            summary.rewritten += 1
+            result = await db.execute(
+                rewrite, {"value": encrypt_value(plaintext), "original": row["stored"], **{k: row[k] for k in keys}}
+            )
+            summary.rewritten += result.rowcount
         await db.commit()
 
 

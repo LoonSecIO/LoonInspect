@@ -62,7 +62,11 @@ def diff_scalar(section: str, old: Mapping | None, new: Mapping | None) -> list[
     changes: list[FieldChange] = []
     for path in sorted(set(before) | set(after)):
         if before.get(path) != after.get(path):
-            changes.append(FieldChange(section=section, field=path, old=before.get(path), new=after.get(path)))
+            if section == "definition" and path == "scriptDigest":
+                # Reports and exports read the stored change directly.
+                changes.append(FieldChange(section=section, field="script", old=None, new=None))
+            else:
+                changes.append(FieldChange(section=section, field=path, old=before.get(path), new=after.get(path)))
     return changes
 
 
