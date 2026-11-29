@@ -69,7 +69,7 @@ async def smart_group_cost(db: AsyncSession = Depends(get_db)) -> SmartGroupCost
             )
             .where(
                 ObservationSpan.subject_kind == SUBJECT_COMPUTER_GROUP,
-                ObservationSpan.is_current.is_(True),
+                ObservationSpan.is_current,
                 ObservationSection.section == GROUP_DEFINITION_SECTION,
             )
         )

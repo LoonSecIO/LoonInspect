@@ -445,7 +445,7 @@ async def _describe(db: AsyncSession, row: ChangePolicy | None) -> ChangePolicyO
     groups = (
         await db.execute(
             select(ObservationSpan.subject_id, ObservationSpan.label)
-            .where(ObservationSpan.subject_kind == "computer_group", ObservationSpan.is_current.is_(True))
+            .where(ObservationSpan.subject_kind == "computer_group", ObservationSpan.is_current)
             .order_by(ObservationSpan.label)
         )
     ).all()

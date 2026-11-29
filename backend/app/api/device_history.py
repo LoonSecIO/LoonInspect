@@ -236,7 +236,7 @@ async def context(db, device, key, principal):
             Span.mdm_connection_id == device.mdm_connection_id,
             Span.subject_kind == "computer",
             Span.subject_id == device.external_id,
-            Span.is_current.is_(True),
+            Span.is_current,
         )
     )
     current_docs = docs if current and current.id == span.id else await documents(db, current)

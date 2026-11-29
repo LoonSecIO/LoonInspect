@@ -27,7 +27,7 @@ def _group_sections():
             span.mdm_connection_id == Device.mdm_connection_id,
             span.subject_id == Device.external_id,
             span.subject_kind == "computer",
-            span.is_current.is_(True),
+            span.is_current,
             section.section == "group_memberships",
         )
         .correlate(Device)

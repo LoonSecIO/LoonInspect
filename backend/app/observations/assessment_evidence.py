@@ -110,7 +110,7 @@ async def capture_release_transition(db, signature, *, now=None):
                         ObservationSpan.mdm_connection_id == Device.mdm_connection_id,
                         ObservationSpan.subject_kind == "computer",
                         ObservationSpan.subject_id == Device.external_id,
-                        ObservationSpan.is_current.is_(True),
+                        ObservationSpan.is_current,
                     ),
                 )
                 .where(Device.id > cursor, ObservationSpan.section_digests.has_key("applications"))
