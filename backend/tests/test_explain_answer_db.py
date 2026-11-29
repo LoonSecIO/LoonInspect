@@ -300,19 +300,64 @@ async def test_related_definition_row_is_readable_outside_the_mac_scope(db, admi
 async def test_nested_group_observation_and_disclosure(db, admin, connection, click):  # noqa: F811
     _, provider = click
     target = await group_subject(db, connection)
+    from app.core.sensitive_text import replace_current_text
+
+    script = "synthetic private EA script"
+    definition = contract.canonicalize_extension_attribute_definition(
+        {"id": "9", "name": "Linked answer", "inputType": "SCRIPT"}, script_body=script
+    )
+    await record(db, connection, definition, NOW + HOUR)
+    await replace_current_text(db, connection.id, definition.subject_kind, "9", script)
     child_name = "Private child group"
-    for gid, name, criterion in [
-        (7, "Fixture", {"name": "Computer Group", "searchType": "member of", "value": child_name}),
-        (8, child_name, {"name": "Linked answer", "searchType": "is", "value": "private target"}),
+    for gid, name, criteria in [
+        (
+            7,
+            "Fixture",
+            [{"name": "Computer Group", "searchType": "member of", "value": child_name, "andOr": "AND", "openingParen": True}],
+        ),
+        (
+            8,
+            child_name,
+            [
+                {
+                    "name": "Linked answer",
+                    "searchType": "custom operator",
+                    "value": "private target",
+                    "andOr": "OR",
+                    "openingParen": False,
+                    "closingParen": True,
+                },
+                {"name": "Unknown private field", "andOr": "custom conjunction", "openingParen": "true", "closingParen": 1},
+                {"name": "Another unknown"},
+            ],
+        ),
     ]:
-        raw = {"id": gid, "name": name, "criteria": [criterion]}
+        raw = {"id": gid, "name": name, "criteria": criteria}
         await record(db, connection, contract.canonicalize_smart_group(raw), NOW + HOUR)
     await db.commit()
     provider.body = _reply('{"summary":"Membership was observed.","inference":null}')
     response = await admin.post(URL, json=target | {"deviceScope": {"connectionId": connection.id, "rules": []}})
     assert response.status_code == 200 and response.json()["reason"] is None
     assert "reader-only sample" in str(response.json()["facts"])
-    assert {"nested_definition", "nested_membership"} <= await disclosed_fields(db, provider)
+    assert {"nested_definition", "nested_membership", "criterion_structure"} <= await disclosed_fields(db, provider)
     wire = provider.requests[0].content.decode()
+    facts = json.loads(json.loads(wire)["messages"][-1]["content"])["facts"]
+    assert [f["criterion_structure"] for f in facts if "criterion_structure" in f] == [
+        "Criterion 1 · AND, open=true",
+        "Criterion 1.1 · OR, open=false, close=true, extension attribute",
+    ]
     assert "observed membership: not_in" in wire
-    assert all(value not in wire for value in (child_name, "Linked answer", "reader-only sample", "private target"))
+    for private in (
+        script,
+        contract.digest("ea-script", script),
+        contract.DEFINITION_SCRIPT_DIGEST,
+        child_name,
+        "Linked answer",
+        "reader-only sample",
+        "private target",
+        "custom operator",
+        "custom conjunction",
+        "Unknown private field",
+        "Another unknown",
+    ):
+        assert private not in wire

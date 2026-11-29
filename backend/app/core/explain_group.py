@@ -23,7 +23,14 @@ FIELDS_BY_SOURCE = {
     "inventory": frozenset({"membership", "criterion_device_value", "nested_membership"}),
     "change_log": frozenset({"membership_since"}),
     "definitions": frozenset(
-        {"membership_basis", "criteria_changed", "criterion_field", "criterion_comparison", "nested_definition"}
+        {
+            "membership_basis",
+            "criteria_changed",
+            "criterion_field",
+            "criterion_comparison",
+            "criterion_structure",
+            "nested_definition",
+        }
     ),
 }
 
@@ -263,6 +270,23 @@ async def _nested_group(db, pop, conn, item, label, ref):
     return facts
 
 
+def _criterion_structure(label, item, key, ref):
+    """Only recorded, allowlisted syntax and an authorized operand class enter this fact."""
+    tokens = []
+    conjunction = item.get("andOr")
+    if conjunction in ("and", "or"):
+        tokens.append("AND" if conjunction == "and" else "OR")
+    for field, marker in (("openingParen", "open"), ("closingParen", "close")):
+        value = item.get(field)
+        if type(value) is bool:
+            tokens.append(f"{marker}={'true' if value else 'false'}")
+    if key and key.startswith("ea:"):
+        tokens.append("extension attribute")
+    if tokens:
+        return Fact("criterion_structure", label + " · Structure", f"{label} · {', '.join(tokens)}", ref, model_eligible=True)
+    return None
+
+
 async def _criterion_facts(db, pop, conn, criteria, ref, *, parent=None):
     keys = await criterion_keys(db, conn, criteria)
     facts, answers = [], {}
@@ -272,6 +296,10 @@ async def _criterion_facts(db, pop, conn, criteria, ref, *, parent=None):
         name = name if isinstance(name, str) else ""
         key = keys.get(name)
         label = f"{parent}.{position}" if parent else f"Criterion {position}"
+        # Computer Group is resolved separately and may collide with a same-name EA.
+        structure = _criterion_structure(label, item, key if name != "Computer Group" else None, ref)
+        if structure:
+            facts.append(structure)
         if parent and not item:
             facts.append(
                 Fact("nested_definition", label, f"{label} · Unknown: missing or oversized operand", ref, model_eligible=True)

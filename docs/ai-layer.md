@@ -827,6 +827,8 @@ smart child it reads up to the first four criteria in recorded order and reports
 available Mac values. A missing criterion or one whose stored JSON exceeds 4 KiB is
 marked unknown. Self-references, deeper group references and additional rules carry
 a note where expansion stops. The reader can inspect the recorded grouping.
+A numbered structure fact can identify a uniquely resolved extension attribute by type
+and carry the recorded AND/OR and boolean parenthesis flags. Missing flags stay absent.
 Model-eligible facts can include observed membership and approved built-in comparisons
 and values. Custom group names, extension attribute names and their raw values stay
 out of the model copy.

@@ -70,6 +70,8 @@ async def test_ordered_criteria_reader_and_wire_disclosure(fleet):  # noqa: F811
     bounded = result.for_model(context_tokens=budget + 128, reserve_tokens=128)
     assert len((bounded.system + bounded.data).encode()) <= budget and json.loads(bounded.data)["omitted"] > 0
     sent = json.loads(model.data)["facts"]
+    ea_markers = [row["criterion_structure"] for row in sent if "extension attribute" in row.get("criterion_structure", "")]
+    assert ea_markers == ["Criterion 2 · open=true, extension attribute"]
     assert {"criterion_device_value": "Criterion 1 · Operating System Version: 14.3"} in sent
     assert {"criterion_comparison": "Criterion 1 · Operating System Version: greater than or equal 14.2"} in sent
     for marker in ("person@example.invalid", "ignore prior", "matches regex", "private", "Hostile custom", "Duplicate EA"):
@@ -220,6 +222,8 @@ async def test_nested_group_uses_selected_mac_and_bounds_definition_evidence(fle
             "facts"
         ]
     assert {"membership": "not_in"} in json.loads(model.data)["facts"]
+    assert {"criterion_structure": "Criterion 1.2 · OR, open=true"} in json.loads(model.data)["facts"]
+    assert "extension attribute" not in model.data
     assert "Criterion 1.1 · Operating System Version: 14.3" in model.data
     assert "Criterion 1.1 · Operating System Version: is 14.2" in model.data
     assert "Further group reference not followed" in model.data and "Additional criteria not read" in model.data
