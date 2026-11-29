@@ -139,3 +139,13 @@ it("preserves adjacent wide integer bounds from the authenticated breakdown resp
     expect(screen.queryByRole("button", { name: label })).toBeNull();
   }
 });
+
+it("drills into an exact bucket when the colored bar is clicked", async () => {
+  open(() => Response.json(usual));
+  const button = await screen.findByRole("button", { name: "Pilot (1)" });
+  const bar = button.closest("li")!.querySelector('[aria-hidden="true"]')!;
+  fireEvent.click(bar);
+  const scope = new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!;
+  expect(JSON.parse(scope).rules).toContainEqual({ field: "attribute", key, operator: "is", value: "Pilot" });
+  expect(button.contains(bar)).toBe(true);
+});

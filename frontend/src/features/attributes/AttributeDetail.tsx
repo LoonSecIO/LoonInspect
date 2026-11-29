@@ -51,11 +51,15 @@ function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string
     {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
     <ul className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
       const next = rule && filter.withRule(rule, true);
-      return <li key={i} className={special ? "border-t pt-2" : ""}>
+      const content = <>
         {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
-        {next ? <button className="underline" onClick={() => filter.setScope(next)}>{label} ({count})</button> :
-          <span>{label} ({count}) · {w.noExact}</span>}
-        {!chartPie && <div aria-hidden="true" className="h-2 rounded bg-blue-600" style={{ width: count / data.total * 100 + "%" }} />}
+        <span>{label} ({count}){!next && " · " + w.noExact}</span>
+        {!chartPie && <span aria-hidden="true" className="block h-2 rounded bg-blue-600" style={{ width: count / data.total * 100 + "%" }} />}
+      </>;
+      return <li key={i} className={special ? "border-t pt-2" : ""}>
+        {next ? <button type="button" className="block w-full text-left underline" onClick={() => filter.setScope(next)}>
+          {content}
+        </button> : content}
       </li>;
     })}</ul>
   </section>;
