@@ -595,18 +595,18 @@ async def _observe_extension_attribute_definitions(
         return None
     # The same one-select-per-census seam as `_observe_groups` (#569), for the same reason.
     spans = await current_spans(db, connection_id=connection.id, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
-    tracked = set(
-        await db.scalars(
-            select(ObservationSpan.subject_id)
-            .join(ObservationSection, ObservationSection.digest == ObservationSpan.section_digests[DEFINITION_SECTION].astext)
-            .where(
-                ObservationSpan.mdm_connection_id == connection.id,
-                ObservationSpan.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-                ObservationSpan.is_current,
-                ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST),
-            )
+    span = ObservationSpan
+    tracked_scripts = (
+        select(span.subject_id)
+        .join(ObservationSection, ObservationSection.digest == span.section_digests[DEFINITION_SECTION].astext)
+        .where(
+            span.mdm_connection_id == connection.id,
+            span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+            span.is_current,
+            ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST),
         )
     )
+    tracked_subjects = set(await db.scalars(tracked_scripts))
     blocked = set(quarantine)
     for ids in await db.scalars(
         select(Collection.quarantined_extension_attributes).where(Collection.mdm_connection_id == connection.id)
@@ -616,10 +616,11 @@ async def _observe_extension_attribute_definitions(
     for raw_definition in definitions:
         subject = str(raw_definition["id"])
         observed.append(subject)  # Present even when its contents could not be observed.
-        if subject in blocked or (not collect_scripts and subject in tracked):
+        tracked = subject in tracked_subjects
+        if subject in blocked or (not collect_scripts and tracked):
             continue
         script, body = input_and_body(raw_definition)
-        if (script and body is None) or (script is None and subject in tracked):
+        if (script and body is None) or (script is None and tracked):
             continue
         observation = canonicalize_extension_attribute_definition(raw_definition, script_body=body if collect_scripts else None)
         current, current_loaded = spans.take(observation.subject_id)
@@ -633,7 +634,7 @@ async def _observe_extension_attribute_definitions(
             current_loaded=current_loaded,
         )
         outcomes[f"ea_definition_{result.outcome}"] += 1
-        if collect_scripts and result.outcome != "stale" and (script or subject in tracked):
+        if collect_scripts and result.outcome != "stale" and (script or tracked):
             await write_definition_script(db, connection.id, subject, body)
             if result.outcome == "changed":
                 await derive_and_record(
@@ -644,10 +645,6 @@ async def _observe_extension_attribute_definitions(
                     trigger=trigger,
                     definition_script_only=True,
                 )
-            if script:
-                tracked.add(subject)
-            else:
-                tracked.discard(subject)
     return observed
 
 

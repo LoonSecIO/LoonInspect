@@ -88,13 +88,8 @@ async def get_definition(key: str, db: AsyncSession = Depends(get_db)) -> Attrib
 async def current_script(key: str, response: Response, db: AsyncSession = Depends(get_snapshot_db)) -> str:
     query = definition_query(key)
     if query is not None:
-        owner = (
-            await db.execute(
-                query.with_only_columns(ObservationSpan.mdm_connection_id, ObservationSpan.subject_id).where(
-                    ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST)
-                )
-            )
-        ).one_or_none()
+        query = query.where(ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST))
+        owner = (await db.execute(query)).one_or_none()
         if owner is not None:
             try:
                 body = await read_current_text(db, owner[0], SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, owner[1])

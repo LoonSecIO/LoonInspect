@@ -40,7 +40,7 @@ search head; take the URL from the token's own page rather than assuming the sha
 - *Source type*: set one explicitly, but know that most of what arrives ignores it.
   Since 2026-09-03 the events carry their own `sourcetype`, which overrides the input's:
   the `device.inventory` snapshot arrives as sub-events under the fourteen section strings
-  (`loon:jamf:mac:app`, …), the change stream under its fifteen `:change` strings,
+  (`loon:jamf:mac:app`, …), the change stream under its sixteen `:change` strings,
   `run.completed` / `run.failed` under `loon:run`, and the inventory delta,
   `device.inventory.changed`, under `loon:inventory:changed` (§6). What still lands under
   the name you set here is the test event. Set one anyway: it is what that gets for ever,
@@ -224,7 +224,7 @@ the input's for that event.
   What one sub-event looks like is in [`runs.md`](runs.md) §4.
 - `device.change` — the change stream — is delivered under
   `loon:jamf:mac:<entity>:change`, one string per entity a change can name: the fourteen
-  sections plus `computerGroup`. Fifteen strings.
+  sections plus `computerGroup` and `extensionAttributeDefinition`. Sixteen strings.
 - `run.completed` and `run.failed` arrive under `loon:run` — LoonInspect's own assertion
   about a run, with no vendor segment.
 - `device.inventory.changed` arrives under `loon:inventory:changed` — LoonInspect's own
@@ -240,8 +240,8 @@ the input's for that event.
   passing.
 
 The stanza below keys on the input's name and so covers the test event only; the same
-three lines belong under each of the thirty-three minted strings, and the section after it
-says how to avoid writing them thirty-three times. It assumes you called the input
+three lines belong under each of the thirty-four minted strings, and the section after it
+says how to avoid writing them thirty-four times. It assumes you called the input
 `loon:inspect`, so substitute your own.
 
 ```ini
@@ -282,7 +282,7 @@ is fine — each line is inert where it does not apply.
 **The thirty-four-stanza question.** `[<sourcetype>]` accepts no wildcards, so covering
 every minted string the same way means repeating these three lines under each of the
 fourteen section strings, `loon:run`, `loon:inventory:changed`, `loon:departure`, `loon:inventory:summary`, and the
-fifteen `loon:jamf:mac:*:change` strings — thirty-three, plus the input's own stanza above.
+sixteen `loon:jamf:mac:*:change` strings — thirty-four, plus the input's own stanza above.
 `loon:departure` is one stanza and not two: both departure event types arrive under it.
 Two ways out, in order of preference:
 
@@ -293,7 +293,7 @@ Two ways out, in order of preference:
 2. **Check whether you need `KV_MODE` at all.** Splunk's default search-time extraction
    already reads pure-JSON events on recent versions; the line above is belt-and-braces.
    If `deviceMeta.serialNumber` resolves in a search against an unconfigured sourcetype on
-   your version, the thirty-three stanzas are a convenience, not a requirement.
+   your version, the thirty-four stanzas are a convenience, not a requirement.
 
 Neither claim has been tested against a real Splunk here, which is exactly why the count
 is written down rather than glossed: it is the argument for shipping a LoonInspect TA, and

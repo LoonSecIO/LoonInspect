@@ -981,6 +981,13 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
         await sweep()
         assert (await client.get(chart, params=params)).json()["rows"] == [{"value": "Updated", "count": 0}]
         assert (await client.get(chart.removesuffix("/breakdown"))).json()["popupChoices"] == ["Updated"]
+        assert (await client.get(detail)).json()["inputType"] == "SCRIPT"
+        assert (await client.get(detail + "/script")).json() == secret
+        script.update(inputType="TEXT")
+        await sweep()
+        assert (await client.get(detail + "/script")).status_code == 404
+        script.update(inputType="__proto__")
+        await sweep()
         odd = (await client.get(detail)).json()
         assert (odd["inputType"], odd["dataType"]) == ("__proto__", "constructor")
     rows = await changes()
@@ -1014,12 +1021,14 @@ async def test_derive_flat_definition_baseline_preserves_other_edits(db, connect
     ]
 
 
-async def test_current_script_through_sweep_and_permission_revocation(db, jamf, connection):
+async def test_current_script_through_sweep_and_permission_revocation(db, jamf, connection, monkeypatch):
     from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
 
     from sqlalchemy import text
 
     from app.core.bootstrap import create_account
+    from app.core.outbox import _build_body, hec_request_bodies
     from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, digest
     from app.mdm.service import sweep_jamf_connection
     from app.models.schema import AccountRole, Collection, Device, DeviceChange, EventOutbox, ObservationSpan, SensitiveText
@@ -1051,6 +1060,20 @@ async def test_current_script_through_sweep_and_permission_revocation(db, jamf, 
         assert (await client.post("/api/auth/login", json={"email": account.email, "password": ADMIN[1]})).is_success
         response = await client.get(path)
         assert response.json() == original and response.headers["cache-control"] == "no-store"
+        handler = jamf.handler
+        for incomplete in ([sibling], [sibling, {}], [sibling, sibling], [sibling, {"id": False}]):
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    jamf,
+                    "handler",
+                    lambda req, incomplete=incomplete: (
+                        httpx.Response(200, json={"totalCount": 2, "results": incomplete})
+                        if req.url.path.endswith("/computer-extension-attributes")
+                        else handler(req)
+                    ),
+                )
+                await sweep()
+            assert (await client.get(path)).json() == original
         for unreadable in ({}, {"scriptContents": None}, {"scriptContents": "bad\ud800"}):
             raw.update(unreadable)
             await sweep()
@@ -1101,7 +1124,13 @@ async def test_current_script_through_sweep_and_permission_revocation(db, jamf, 
                 )
             )
         ).all()
-        surfaces = [report.text, json.dumps(wire)]
+        (encoded,) = hec_request_bodies(wire, max_bytes=100000)
+        envelope = json.loads(encoded)
+        assert envelope["sourcetype"] == "loon:jamf:mac:extensionAttributeDefinition:change"
+        canonical = _build_body(SimpleNamespace(type="generic_webhook"), wire)
+        assert envelope["event"] == canonical and canonical["event"] == "device.change"
+        assert {"sourcetype", "old", "new"}.isdisjoint(canonical)
+        surfaces = [report.text, json.dumps(wire), encoded.decode()]
         for url in (
             "/api/devices",
             "/api/devices/export.csv",

@@ -541,6 +541,8 @@ If rotation names `sensitive_text.body` or the script endpoint reports “Stored
 opened”, run a device sweep with extension attributes selected. A successful readable
 definition replaces the encrypted body, including when its script has not changed.
 Check Read Computer Extension Attributes and collection quarantine if it stays unavailable.
+If the run says “extension attribute definitions not readable; census skipped”, also check that
+every Jamf list page has the same total and all expected rows have distinct valid IDs.
 
 1. **Which container?** `docker compose ps`.
    - `docker build` (or `docker compose up --build`) refused with `failed to parse platform :
