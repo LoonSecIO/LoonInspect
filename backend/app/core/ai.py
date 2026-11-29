@@ -89,6 +89,14 @@ async def ai_features_enabled(db: AsyncSession) -> bool:
     return flag is not None and flag.enabled
 
 
+async def prune_ai_share_log(db: AsyncSession) -> None:
+    expired = (
+        select(ShareLog.id).where(ShareLog.occurred_at < datetime.now(UTC) - _LOG_RETENTION).with_for_update(skip_locked=True)
+    )
+    # retention-clock: share-log — locked rows remain eligible on the next write.
+    await db.execute(delete(ShareLog).where(ShareLog.id.in_(expired)).execution_options(synchronize_session=False))
+
+
 async def require_ai(
     db: AsyncSession,
     *,
@@ -97,6 +105,7 @@ async def require_ai(
     fields: Sequence[str] = (),
     model: str | None = None,
     carries_no_fleet_data: bool = False,
+    retention_checked: bool = False,
 ) -> None:
     """The one call every AI feature makes before doing anything.
 
@@ -158,10 +167,8 @@ async def require_ai(
             payload=payload,
         )
     )
-    # The same 90-day retention the exchange enforces, applied here too so a tenant
-    # with community sharing off but AI on still keeps the log's pruning promise.
-    # retention-clock: share-log — named in README.md and KNOWN_ISSUES.md §1; check-readme-claims.sh reads this token.
-    await db.execute(delete(ShareLog).where(ShareLog.occurred_at < now - _LOG_RETENTION))
+    if not retention_checked:
+        await prune_ai_share_log(db)
     await db.commit()
 
 
@@ -172,6 +179,10 @@ def metadata_admission(db, feature, destination):
 
     async def admit():
         nonlocal recorded
+        if not recorded:
+            async with session_for_tenant(tenant) as maintenance:
+                await prune_ai_share_log(maintenance)
+                await maintenance.commit()
         async with session_for_tenant(tenant) as live:
             await live.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             if recorded:
@@ -180,7 +191,9 @@ def metadata_admission(db, feature, destination):
                 if not settings.ai_inference:
                     raise AIConsentMissing.for_destination(feature, destination)
             else:
-                await require_ai(live, feature=feature, destination=destination, carries_no_fleet_data=True)
+                await require_ai(
+                    live, feature=feature, destination=destination, carries_no_fleet_data=True, retention_checked=True
+                )
                 recorded = True
 
     return admit

@@ -221,3 +221,62 @@ async def test_ollama_rechecks_between_discovery_exchanges(db, client):  # noqa:
     assert exc.value.status_code == 409
     assert paths == ["/api/ps"]
     assert len(await _ai_rows(db)) == 1
+
+
+@pytest.mark.parametrize("dynamic", [False, True], ids=["pinned", "ollama"])
+async def test_discovery_checks_consent_after_retention(db, client, monkeypatch, dynamic):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.core import ai
+    from app.models.schema import ShareLog
+
+    card = {"baseUrl": BASE, "model": "fixture", "apiKey": "synthetic-key"}
+    if dynamic:
+        card["ollamaPolicy"] = {"preferences": ["loaded"]}
+    assert (await client.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+    expired = {
+        "occurred_at": datetime.now(UTC) - timedelta(days=91),
+        "tier": "off",
+        "endpoint": "fixture",
+        "outcome": "sent",
+        "payload": {},
+    }
+    locked, available = ShareLog(**expired), ShareLog(**expired)
+    db.add_all([locked, available])
+    await db.commit()
+    locked_id, available_id = locked.id, available.id
+    tenant = bound_tenant_id(db)
+    prune = ai.prune_ai_share_log
+    calls = []
+
+    async with session_for_tenant(tenant) as holder, session_for_tenant(tenant) as admin:
+        await holder.scalar(select(ShareLog.id).where(ShareLog.id == locked_id).with_for_update())
+
+        async def withdraw_during_maintenance(maintenance):
+            await prune(maintenance)
+            await _switches(admin, flag=True, consent=False)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ai, "prune_ai_share_log", withdraw_during_maintenance)
+            with pytest.raises(HTTPException if dynamic else AIConsentMissing) as exc:
+                await resolve(db, Provider.openai_compatible, calls.append)
+            if dynamic:
+                assert exc.value.status_code == 409
+        assert not calls and not await _ai_rows(admin)
+        assert await admin.get(ShareLog, available_id) is None
+        assert await admin.get(ShareLog, locked_id) is not None
+
+    await _switches(db, flag=True, consent=True)
+    transport_reply = {"models": []} if dynamic else {"data": []}
+    if dynamic:
+        card["ollamaPolicy"]["fallback"] = "fixture"
+        assert (await client.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+
+    def respond(request):
+        return httpx.Response(200, json={"capabilities": ["completion"]} if request.method == "POST" else transport_reply)
+
+    assert await resolve(db, Provider.openai_compatible, respond) is None
+    assert await db.scalar(select(ShareLog.id).where(ShareLog.id == locked_id)) is None
+    assert len(await _ai_rows(db)) == 1
