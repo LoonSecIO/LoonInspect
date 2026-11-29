@@ -18,6 +18,10 @@ the connection hides that definition. Value tracking follows the effective chang
 policy, including per-definition mutes.
 
 Devices › Attributes lists built-ins and extension attributes. Its URL preserves the label search, origin, section and tracked-only filters.
+The Jamf definition census reads flat and nested input metadata. The first recovery
+of previously unread input metadata establishes a baseline. Later pop-up choice edits
+update the ledger and the configured choices returned by the chart.
+
 EA charting defaults off. An administrator can select **Allow value charts** for the connection and definition shown in the row, or use
 `PUT /api/attributes/ea/{connectionId}/{definitionId}/chartability` with
 `{"chartable": true}` or `{"chartable": false}`. The response echoes the saved choice.

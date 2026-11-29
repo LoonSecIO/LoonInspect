@@ -365,7 +365,20 @@ async def derive_and_record(
             identity = rule.identity if rule else ("name",)
             entry_changes.extend(diff_entries(name, kind, identity, old_entries, _entries_of(content)))
         else:
-            field_changes.extend(diff_scalar(name, old_body, content.body))
+            changes = diff_scalar(name, old_body, content.body)
+            if (
+                observation.flat_definition_input
+                and name == "definition"
+                and not (old_body or {}).get("inputType", {}).get("type")
+            ):
+                # The previous collector dropped flat input metadata. Baseline only newly
+                # recovered leaves. Keep siblings and edits to already observed choices.
+                changes = [
+                    change
+                    for change in changes
+                    if change.old is not None or change.field not in {"inputType.type", "inputType.popupChoices"}
+                ]
+            field_changes.extend(changes)
     kind = observation.subject_kind
     field_changes = [kept for change in field_changes if (kept := _recordable(kind, change)) is not None]
 
