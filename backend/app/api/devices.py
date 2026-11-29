@@ -1,5 +1,3 @@
-"""Device inventory reads, filtered list and CSV export, and single-device refresh."""
-
 from __future__ import annotations
 
 import re
@@ -9,6 +7,7 @@ from typing import Annotated, Literal, NamedTuple, TypeVar
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.dependencies.utils import get_dependant
 from fastapi.responses import StreamingResponse
 from sqlalchemy import ARRAY, ColumnElement, Integer, Select, and_, any_, cast, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +23,7 @@ from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_snapshot_db, get_scope_vuln_read_db, prepare_scope
 from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.core.permissions import Permission
-from app.core.runs import LOCK_DEVICE_SWEEP, STATUS_SUCCEEDED
+from app.core.runs import successful_device_sweep
 from app.core.vuln import VulnCorpus
 from app.core.vuln_answer import counted, served, stored_corpus
 from app.core.vuln_library import earned_corpus, loaded_epoch_signature
@@ -404,6 +403,7 @@ async def list_devices(
 
 
 _CSV_BATCH = 256
+_EXPORT_FILTER_KEYS = {p.alias for p in get_dependant(path="", call=device_selection).query_params} - {"page", "pageSize"}
 
 
 async def _export_population(db: AsyncSession, selection: DeviceSelection, cap: int) -> tuple[int, set[int]]:
@@ -433,8 +433,7 @@ async def _sweep_checkpoints(db: AsyncSession, connections: set[int]) -> dict[st
             select(Run.mdm_connection_id, Run.id)
             .where(
                 Run.mdm_connection_id == any_(cast(list(connections), ARRAY(Integer))),
-                Run.lock_class == LOCK_DEVICE_SWEEP,
-                Run.status == STATUS_SUCCEEDED,
+                successful_device_sweep(),
                 Run.finished_at.is_not(None),
             )
             .distinct(Run.mdm_connection_id)
@@ -516,30 +515,7 @@ async def export_devices(
         finally:
             await result.close()
 
-    # Only recognised filter keys belong in the audit trail, including repeated EA terms.
-    keys = [
-        "q",
-        "osVersion",
-        "osVersionOperator",
-        "site",
-        "building",
-        "department",
-        "managed",
-        "supervised",
-        "platform",
-        "lastCheckInAfter",
-        "lastCheckInBefore",
-        "lastInventoryAfter",
-        "lastInventoryBefore",
-        "mdmConnectionId",
-        "appHash",
-        "versionHash",
-        "ea",
-        "vuln",
-        "includeDeparted",
-        "deviceScope",
-    ]
-    filters = {key: request.query_params.getlist(key) for key in keys if key in request.query_params}
+    filters = {key: request.query_params.getlist(key) for key in _EXPORT_FILTER_KEYS if key in request.query_params}
     at = datetime.now(UTC)
     checkpoints = await _sweep_checkpoints(db, connections)
     checkpoint = "multiple" if len(connections) > 1 else next(iter(checkpoints.values()), None) or "none"

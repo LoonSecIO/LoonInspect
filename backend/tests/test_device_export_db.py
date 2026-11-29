@@ -92,16 +92,18 @@ async def test_export_cap_applies_to_matches_before_paging(db, inventory, viewer
     assert empty.status_code == 200 and len(list(csv.reader(StringIO(empty.text)))) == 1
 
 
-async def test_checkpoints_follow_only_represented_connections(db, inventory, viewer, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("newer_run", [{"coverage_scope": {"kind": "recent_activity"}}, {"trigger": "webhook"}])
+async def test_checkpoints_follow_only_represented_connections(db, inventory, viewer, monkeypatch, newer_run):  # noqa: F811
     source, _, _ = inventory
     name = await db.scalar(select(MdmConnection.name).where(MdmConnection.id == source))
     other = await db.scalar(select(MdmConnection.id).where(MdmConnection.name == name + "-other"))
     now = datetime.now(UTC)
 
-    def run(minutes, lock="device_sweep", status="succeeded"):
+    def run(minutes, lock="device_sweep", status="succeeded", trigger="manual", coverage_scope=None):
         return Run(
             mdm_connection_id=source,
-            trigger="manual",
+            trigger=trigger,
+            coverage_scope=coverage_scope,
             comparison="delta",
             lock_class=lock,
             status=status,
@@ -110,7 +112,7 @@ async def test_checkpoints_follow_only_represented_connections(db, inventory, vi
         )
 
     latest = run(1)
-    db.add_all([run(0), latest, run(2, "webhook"), run(3, status="failed")])
+    db.add_all([run(0), latest, run(2, "webhook"), run(3, status="failed"), run(4, **newer_run)])
     await db.execute(update(Device).where(Device.mdm_connection_id.in_([source, other])).values(site=name))
     await db.execute(update(Device).where(Device.mdm_connection_id == source).values(os_version="14.10"))
     await db.commit()
