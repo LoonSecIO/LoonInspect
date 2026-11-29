@@ -2084,6 +2084,13 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
+6. **Explain evidence was refused.** `unknown_explain_kind` names a subject this
+   version cannot explain. Check that the installed version supports that subject.
+   For `budget_exhausted`, check the selected model’s context size. Facts remain
+   available to the reader. A count of omitted facts means lower-priority facts
+   did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
+   report the code, subject type and installed version to support.
+
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
 shows, what the page says word for word, the output of
