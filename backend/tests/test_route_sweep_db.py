@@ -150,6 +150,7 @@ KNOWN: dict[tuple[str, str], str] = {}
 # The own lane's routes that end at a designed refusal, by what the second tenant lacks for their main path.
 # Asserted both ways: a route that starts refusing, or stops, moves in or out of this table.
 STOPS = {
+    "the shared key is not an inventory attribute": ["GET /api/attributes/{key}/breakdown"],
     "the connection has no observed EA definition": ["PUT /api/attributes/ea/{connection_id}/{definition_id}/chartability"],
     "a credential the sweep does not hold: a password, code, sign-in challenge or webhook secret": [
         "POST /api/auth/login",  # the second tenant signs in by a minted session only (tests/test_tenancy_sweep.py)

@@ -1,14 +1,17 @@
 """Browse the tenant's inventory attribute registry."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.derive import merge_policy_settings
+from app.core.attribute_breakdown import Breakdown, breakdown
 from app.core.attribute_registry import Attribute, attributes, visible_definitions
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
+from app.core.device_scope import parse_scope
+from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
 from app.core.permissions import Permission
 from app.models.schema import ObservationSpan
 
@@ -38,3 +41,15 @@ async def set_chartability(
     await db.commit()
     audit(AuditAction.EA_CHARTABILITY_UPDATED, target_type="extension_attribute", target_id=key, chartable=payload.chartable)
     return payload
+
+
+@router.get("/{key}/breakdown", dependencies=[Depends(require(Permission.DEVICE_READ))])
+async def attribute_breakdown(
+    key: str,
+    device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
+    limit: int = Query(25, ge=1, le=1000),
+    db: AsyncSession = Depends(get_scope_snapshot_db),
+) -> Breakdown:
+    scope = parse_scope(device_scope)
+    await prepare_scope(db, scope)
+    return await breakdown(db, key, scope, limit)

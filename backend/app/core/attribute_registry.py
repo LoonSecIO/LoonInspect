@@ -86,6 +86,10 @@ def visible_definitions():
     )
 
 
+def ea_chartable(settings: dict, key: str) -> bool:
+    return settings.get(key) is True
+
+
 async def attributes(db: AsyncSession) -> list[Attribute]:
     settings = await db.scalar(select(ChangePolicy.overrides)) or {}
     policy = EffectivePolicy(Overrides.from_document(settings))
@@ -102,7 +106,7 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
                 level=policy.entry_level("extension_attribute", "updated", ("values",)),
                 tracked=policy.extension_attribute_summarised(definition),
                 classification="plain",
-                chartable=settings.get(f"ea:{connection}:{definition}") is True,
+                chartable=ea_chartable(settings, f"ea:{connection}:{definition}"),
                 departed=(connection, definition) in departures,
             )
         )
