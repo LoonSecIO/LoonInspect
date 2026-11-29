@@ -156,6 +156,7 @@ STOPS = {
         "GET /api/attributes/{key}",
         "GET /api/attributes/{key}/breakdown",
         "GET /api/attributes/{key}/history",
+        "GET /api/attributes/{key}/script",
     ],
     "the connection has no observed EA definition": ["PUT /api/attributes/ea/{connection_id}/{definition_id}/chartability"],
     "a credential the sweep does not hold: a password, code, sign-in challenge or webhook secret": [

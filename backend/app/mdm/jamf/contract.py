@@ -902,8 +902,8 @@ def _group_observation(raw: Mapping, body: dict) -> Observation:
 # produces it, the section it is displayed under, and whether the definition is live. The
 # name is a label — names of Jamf objects are labels, not content (§2.2) — so a rename is
 # one label change on this subject and never a digest move. `description` is
-# documentation, and a script's text is how a value is computed rather than what it
-# means; both stay out. Popup choices are the value's vocabulary, and are content.
+# documentation. A readable script contributes only the internal edit marker below.
+# Popup choices are the value's vocabulary, and are content.
 _EXTENSION_ATTRIBUTE_DEFINITION: Allow = {
     "dataType": True,
     "enabled": True,
@@ -918,7 +918,7 @@ _EXTENSION_ATTRIBUTE_DEFINITION: Allow = {
 DEFINITION_SCRIPT_DIGEST = "scriptDigest"
 
 
-def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
+def canonicalize_extension_attribute_definition(raw: Mapping, *, script_body: str | None = None) -> Observation:
     """One /v1/computer-extension-attributes object → an Observation with a single
     `definition` section, the mirror of `canonicalize_smart_group` (#178). The
     definition id is the subject id — the same identity the device-side entries hash on
@@ -936,6 +936,8 @@ def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
             options["popupChoices"] = [choice for choice in choices if isinstance(choice, str)]
         raw = {**raw, "inputType": options}
     body = canonical_document(raw, _EXTENSION_ATTRIBUTE_DEFINITION)
+    if script_body is not None:
+        body[DEFINITION_SCRIPT_DIGEST] = digest("ea-script", script_body)
     content = SectionContent(
         name=DEFINITION_SECTION,
         digest=digest(f"section:{DEFINITION_SECTION}", canonical_json(body)),

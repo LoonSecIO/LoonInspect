@@ -409,6 +409,12 @@ export const en = {
     reload: "Reload the page"
   },
   attributeDetail: {
+    showScript: "Show current script",
+    hideScript: "Hide script",
+    scriptPermission: "An EA-enabled sweep collects the current script. Accounts that can edit connections can read it.",
+    emptyScript: "The current script is empty.",
+    scriptFailed: "Could not load the current script. Check connection permissions, EA collection and quarantine.",
+
     definition: "Definition", description: "Description", reason: "Reason", input: "Input type", choices: "Pop-up choices", enabled: "Enabled", definitionFailed: "Could not load the definition. Reload and check its connection and collection quarantine.",
     inputs: {"SCRIPT": "Script", "POPUP": "Pop-up menu", "TEXT": "Text field", "LDAP": "Directory mapping", "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING": "Directory mapping"} as Record<string, string>,
     reasons: {} as Record<string, string>,

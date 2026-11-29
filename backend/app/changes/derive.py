@@ -330,6 +330,7 @@ async def derive_and_record(
     result: RecordResult,
     trigger: str,
     collected_at: datetime | None = None,
+    definition_script_only: bool = False,
 ) -> list[DeviceChange]:
     """Diff the previous span against this observation and record what the policy keeps.
     Returns the rows written (not yet committed — the caller owns the transaction)."""
@@ -366,6 +367,8 @@ async def derive_and_record(
             entry_changes.extend(diff_entries(name, kind, identity, old_entries, _entries_of(content)))
         else:
             changes = diff_scalar(name, old_body, content.body)
+            if definition_script_only:
+                changes = [change for change in changes if change.field == DEFINITION_SCRIPT_DIGEST]
             if (
                 observation.flat_definition_input
                 and name == "definition"

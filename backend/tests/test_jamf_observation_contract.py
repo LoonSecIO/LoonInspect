@@ -413,12 +413,12 @@ def test_a_definitions_script_enters_the_section_only_as_its_declared_digest(key
 
     def body(script: str) -> dict:
         raw = {**EA_DEFINITION, "inputType": {"type": "SCRIPT", key: script}, key: script}
-        return c.canonicalize_extension_attribute_definition(raw).sections["definition"].body
+        return c.canonicalize_extension_attribute_definition(raw, script_body=script).sections["definition"].body
 
     first, second = body("echo canary-one"), body("echo canary-two")
     assert "canary" not in json.dumps(first)
     moved = [change.field for change in diff_scalar("definition", first, second)]
-    assert all(field.rpartition(".")[2] == c.DEFINITION_SCRIPT_DIGEST for field in moved), moved
+    assert moved == [c.DEFINITION_SCRIPT_DIGEST]
 
 
 def test_group_rename_is_a_definition_change() -> None:

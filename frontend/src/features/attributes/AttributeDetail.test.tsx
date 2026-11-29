@@ -191,3 +191,20 @@ it.each([
   fireEvent.click(await screen.findByRole("button", {name: /Pilot \(1\)/}));
   expect(JSON.parse(new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!).rules[0].value).toBe("Pilot");
 });
+
+it("reveals script text only on request and forgets it when permission is revoked", async () => {
+  const { useAuthStore } = await import("@/features/auth/store");
+  const { act } = await import("@testing-library/react");
+  const user = {id: "a", email: "", displayName: "", roles: [], permissions: ["connection:write"],
+    isBreakGlass: false, tenant: null, tenants: [], mfaEnrolmentRequired: false};
+  const calls = open(url => Response.json(url.pathname.endsWith("/script") ? "<img onerror=fixture>" : usual), key, "", false, {inputType: "SCRIPT"});
+  await screen.findByText(w.scriptPermission);
+  act(() => useAuthStore.setState({user}));
+  const button = await screen.findByRole("button", {name: w.showScript});
+  expect(calls().some(url => url.pathname.endsWith("/script"))).toBe(false);
+  fireEvent.click(button);
+  expect((await screen.findByText("<img onerror=fixture>")).tagName).toBe("PRE");
+  act(() => useAuthStore.setState({user: null}));
+  await screen.findByText(w.scriptPermission);
+  expect(screen.queryByText("<img onerror=fixture>")).toBeNull();
+});
