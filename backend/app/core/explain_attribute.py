@@ -99,7 +99,10 @@ async def _definition_facts(db, definition, ref, provider):
     query = definition.with_only_columns(
         ObservationSpan.label, ObservationSpan.description, body["dataType"], input_field["type"], input_field["popupChoices"]
     )
-    label, description, data_type, input_type, choices = (await db.execute(query)).one()
+    row = (await db.execute(query)).one_or_none()
+    if row is None:
+        raise ValueError("attribute_subject_unavailable")
+    label, description, data_type, input_type, choices = row
     input_type = (input_type.strip() if isinstance(input_type, str) else "") or "Unknown"
     facts = [Fact("attribute_label", "Attribute", label or ref.key, ref, model_eligible=bool(label))]
     if description:
@@ -138,10 +141,12 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
         definition = visible_definitions().where(
             ObservationSpan.mdm_connection_id == mac.mdm_connection_id, ObservationSpan.subject_id == parts[2]
         )
-        if await db.scalar(definition.with_only_columns(ObservationSpan.id)) is None:
+        metadata = []
+        if "definitions" in settings.sources:
+            metadata = await _definition_facts(db, definition, ref, settings.provider)
+        elif await db.scalar(definition.with_only_columns(ObservationSpan.id)) is None:
             raise ValueError("attribute_subject_unavailable")
         chartable = ea_chartable(await db.scalar(select(ChangePolicy.overrides)) or {}, key)
-        metadata = await _definition_facts(db, definition, ref, settings.provider) if "definitions" in settings.sources else []
         origin = "Jamf extension attribute"
     else:
         attribute = next((item for item in inventory_attributes(EffectivePolicy()) if item.key == key), None)
