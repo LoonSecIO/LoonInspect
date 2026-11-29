@@ -50,6 +50,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import MAX_MODEL_ID_CHARS
+from app.core.database import bound_tenant_id, session_for_tenant
 from app.core.feature_flags import AI_FEATURES_FLAG
 from app.core.sharing import get_or_create_settings
 from app.models.schema import FeatureFlag, ShareLog
@@ -75,6 +76,10 @@ class AIFeaturesDisabled(AIRefused):
 class AIConsentMissing(AIRefused):
     """The flag is on but AI-inference consent is not granted — nothing may leave
     the pod, though on-device work may proceed."""
+
+    @classmethod
+    def for_destination(cls, feature, destination):
+        return cls(f"AI-inference consent is off; {feature} may not send bytes to {destination}")
 
 
 async def ai_features_enabled(db: AsyncSession) -> bool:
@@ -135,7 +140,7 @@ async def require_ai(
 
     settings_row = await get_or_create_settings(db)
     if not settings_row.ai_inference:
-        raise AIConsentMissing(f"AI-inference consent is off; {feature} may not send bytes to {destination}")
+        raise AIConsentMissing.for_destination(feature, destination)
 
     # Field names, destination and model only, never payload contents: the log's job is
     # disclosure, and contents would make it a second copy of the very data whose leaving
@@ -158,3 +163,24 @@ async def require_ai(
     # retention-clock: share-log — named in README.md and KNOWN_ISSUES.md §1; check-readme-claims.sh reads this token.
     await db.execute(delete(ShareLog).where(ShareLog.occurred_at < now - _LOG_RETENTION))
     await db.commit()
+
+
+def metadata_admission(db, feature, destination):
+    """One disclosure per discovery operation. Recheck both switches on every exchange."""
+    tenant = bound_tenant_id(db)
+    recorded = False
+
+    async def admit():
+        nonlocal recorded
+        async with session_for_tenant(tenant) as live:
+            await live.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            if recorded:
+                await require_ai(live, feature=feature)
+                settings = await get_or_create_settings(live)
+                if not settings.ai_inference:
+                    raise AIConsentMissing.for_destination(feature, destination)
+            else:
+                await require_ai(live, feature=feature, destination=destination, carries_no_fleet_data=True)
+                recorded = True
+
+    return admit

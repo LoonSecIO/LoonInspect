@@ -1,14 +1,19 @@
 """Provider context provenance through an authenticated card save, real selection and the bounded adapter."""
 
+import asyncio
+
 import httpx
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 
+from app.ai import adapters
 from app.ai.providers import Provider
 from app.api.ai import judged_endpoint, selected_window
-from app.core.ai import AIConsentMissing
+from app.core.ai import AIConsentMissing, AIFeaturesDisabled
 from app.core.ai_configs import get_config
 from app.core.config import settings
+from app.core.database import bound_tenant_id, session_for_tenant
 from app.core.ollama import select_model
 from tests.test_ai_configs_db import accounts, client, db, pytestmark  # noqa: F401
 from tests.test_changes_prompt_db import _ai_rows, _reset, _switches
@@ -40,6 +45,7 @@ async def resolve(session, provider, respond):
         host=host,
         key=key,
         transport=transport,
+        gate_at_admission=True,
     )
     return await selected_window(session, config, selection, base, destination, host, transport)
 
@@ -140,4 +146,78 @@ async def test_loaded_window_belongs_to_the_selected_model(db, client, active, e
         return httpx.Response(200, json={"capabilities": ["completion"]})
 
     assert await resolve(db, Provider.openai_compatible, respond) == expected
-    assert (await _ai_rows(db))[0].payload == {"feature": "ollama_model_discovery", "fields": []}
+    assert [r.payload for r in await _ai_rows(db)] == [{"feature": "ollama_model_discovery", "fields": []}]
+
+
+@pytest.mark.parametrize("dynamic", [False, True], ids=["pinned", "ollama"])
+@pytest.mark.parametrize("outcome", ["consent_off", "flag_off", "timeout"])
+async def test_queued_discovery(db, client, monkeypatch, dynamic, outcome):  # noqa: F811
+    from app.api.feature_flags import update_feature_flag
+    from app.core.feature_flags import AI_FEATURES_FLAG
+    from app.schemas.feature_flags import FeatureFlagUpdate
+
+    card = {"baseUrl": BASE, "model": "fixture", "apiKey": "synthetic-key"}
+    if dynamic:
+        card["ollamaPolicy"] = {"preferences": ["loaded"]}
+    assert (await client.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+
+    slots = adapters._wire_slots()
+    queued = asyncio.Event()
+
+    def shared_slots():
+        queued.set()
+        return slots
+
+    monkeypatch.setattr(adapters, "_wire_slots", shared_slots)
+    calls = []
+    async with asyncio.timeout(8):
+        for _ in range(adapters.MAX_CONCURRENT_CALLS):
+            await slots.acquire()
+        task = asyncio.create_task(resolve(db, Provider.openai_compatible, calls.append))
+        try:
+            await queued.wait()
+            async with session_for_tenant(bound_tenant_id(db)) as admin:
+                assert not await _ai_rows(admin)
+                if outcome == "timeout":
+                    expected = HTTPException if dynamic else adapters.AdapterError
+                    with pytest.raises(expected) as exc:
+                        await task
+                    if dynamic:
+                        assert exc.value.status_code == 409
+                    else:
+                        assert exc.value.kind == "timeout"
+                elif outcome == "consent_off":
+                    await _switches(admin, flag=True, consent=False)
+                else:
+                    await update_feature_flag(AI_FEATURES_FLAG, FeatureFlagUpdate(enabled=False), admin)
+        finally:
+            for _ in range(adapters.MAX_CONCURRENT_CALLS):
+                slots.release()
+        if outcome != "timeout":
+            refused = AIConsentMissing if outcome == "consent_off" else AIFeaturesDisabled
+            with pytest.raises(HTTPException if dynamic else refused) as exc:
+                await task
+            if dynamic:
+                assert exc.value.status_code == 409
+    assert calls == []
+    assert not await _ai_rows(db)
+
+
+async def test_ollama_rechecks_between_discovery_exchanges(db, client):  # noqa: F811
+    card = {"baseUrl": BASE, "model": "fixture", "apiKey": "synthetic-key", "ollamaPolicy": {"preferences": ["loaded"]}}
+    assert (await client.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+    paths = []
+
+    async def respond(req):
+        paths.append(req.url.path)
+        assert req.headers["authorization"] == "Bearer synthetic-key"
+        async with session_for_tenant(bound_tenant_id(db)) as admin:
+            assert [r.payload for r in await _ai_rows(admin)] == [{"feature": "ollama_model_discovery", "fields": []}]
+            await _switches(admin, flag=True, consent=False)
+        return httpx.Response(200, json={"models": [{"name": "loaded"}]})
+
+    with pytest.raises(HTTPException) as exc:
+        await resolve(db, Provider.openai_compatible, respond)
+    assert exc.value.status_code == 409
+    assert paths == ["/api/ps"]
+    assert len(await _ai_rows(db)) == 1
