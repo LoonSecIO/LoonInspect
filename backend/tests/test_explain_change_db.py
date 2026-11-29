@@ -1,25 +1,23 @@
 """Exercise the registered kind under the same settings and tenant session as Explain."""
 
 import json
-import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, event
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.explain_evidence import build_evidence
 from app.api.explain import ExplainOptions, options, save
 from app.changes.derive import derive_and_record
 from app.mdm.jamf import contract
 from app.mdm.jamf.contract import SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
-from app.models.schema import DeviceChange, ExplainSettings, MdmConnection, ObservationSpan
+from app.models.schema import ExplainSettings, MdmConnection
 from app.observations.ledger import record_observation
+from tests.test_changes_search_db import _change, _span
+from tests.test_explain_settings_db import pytestmark  # noqa: F401
 
-pytestmark = [
-    pytest.mark.skipif(not os.getenv("RUN_DB_TESTS"), reason="needs Postgres"),
-    pytest.mark.asyncio(loop_scope="session"),
-]
 NOW = datetime(2020, 3, 1, 12, tzinfo=UTC)
 HOUR = timedelta(hours=1)
 
@@ -27,49 +25,34 @@ HOUR = timedelta(hours=1)
 @pytest_asyncio.fixture(loop_scope="session")
 async def fleet(db):
     # Keep the settings route's commits inside a rollback-only test transaction.
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     async with AsyncSession(
         bind=await db.connection(), info=db.info, join_transaction_mode="create_savepoint", expire_on_commit=False
     ) as session:
         await session.execute(delete(ExplainSettings))
-        connection = MdmConnection(
-            name="Example", provider="jamf", base_url="https://example.invalid", credentials_encrypted="fixture"
-        )
+        connection = MdmConnection(name="Example", provider="jamf", base_url="https://example.invalid")
         session.add(connection)
         await session.flush()
-        defaults = {"mdm_connection_id": connection.id, "subject_kind": "computer", "subject_id": "17"}
-        previous = ObservationSpan(
-            **defaults,
-            contract_version="v0",
-            aperture_digest="a",
-            head_digest="h",
-            section_digests={},
-            first_observed_at=NOW - 2 * HOUR,
-            last_observed_at=NOW - HOUR,
-            first_collected_at=NOW - 2 * HOUR,
-            last_collected_at=NOW - HOUR,
-            last_trigger="sweep",
-        )
+        previous = _span(connection.id, "17", None)
+        previous.first_observed_at = previous.first_collected_at = NOW - 2 * HOUR
+        previous.last_observed_at = previous.last_collected_at = NOW - HOUR
         session.add(previous)
         await session.flush()
 
         def add(**overrides):
-            values = dict(
-                **defaults,
-                section="operating_system",
-                field="version",
-                old_value={"value": "14.2"},
-                new_value={"value": "14.3"},
-                level="high",
-                change="changed",
-                observed_at=NOW,
-                collected_at=NOW,
-                previous_span_id=previous.id,
-                policy_version="v0",
-                trigger="webhook",
-            )
-            item = DeviceChange(**(values | overrides))
+            defaults = {
+                "subject_id": "17",
+                "section": "operating_system",
+                "field": "version",
+                "old_value": {"value": "14.2"},
+                "new_value": {"value": "14.3"},
+                "level": "high",
+                "change": "changed",
+                "observed_at": NOW,
+                "collected_at": NOW,
+                "previous_span_id": previous.id,
+                "trigger": "webhook",
+            }
+            item = _change(connection.id, **(defaults | overrides))
             session.add(item)
             return item
 
@@ -108,15 +91,35 @@ async def test_window_rank_cap_and_distinct_same_transition_on_utc_day(fleet):
     assert set(payload.fields) == {key for fact in rows for key in fact}
 
 
+async def record(db, connection, observation, stamp):
+    args = {"observation": observation, "trigger": "manual", "collected_at": stamp}
+    span = await record_observation(db, connection_id=connection.id, aperture_digest="v0:fixture", **args)
+    return await derive_and_record(db, connection=connection, result=span, **args)
+
+
+async def test_updated_accounts_match_only_the_logged_transition(fleet):
+    db, _, previous = fleet
+    connection = await db.get(MdmConnection, previous.mdm_connection_id)
+    updates = []
+    transitions = [(False, True), (False, True), (None, True), (False, None), (False, True), (False, True)]
+    for mac, (before, after) in enumerate(transitions, start=31):
+        for admin, stamp in ((before, NOW - HOUR), (after, NOW)):
+            account = {"uid": "502", "username": "fixture", "admin": admin, "userGuid": f"fixture-{mac}"}
+            if mac == 35:
+                account["fileVault2Enabled"] = admin
+            if mac == 36:
+                account["uid"] = "503"
+            obs = contract.canonicalize_computer({"id": str(mac), "localUserAccounts": [account]}, ["local_user_accounts"])
+            updates.extend(await record(db, connection, obs, stamp))
+    assert [row.details["changedFields"] for row in updates] == [["admin"]] * 4 + [["admin", "fileVault2Enabled"], ["admin"]]
+    result = await evidence(db, updates[0])
+    assert [fact["value"] for fact in result.for_reader() if fact["kind"] == "other_macs"] == ["1"]
+
+
 async def test_private_values_definition_gate_and_script_marker(fleet):
     db, add, previous = fleet
     connection = await db.get(MdmConnection, previous.mdm_connection_id)
     private = "private@example.invalid"
-
-    async def record(obs, stamp):
-        args = {"observation": obs, "trigger": "manual", "collected_at": stamp}
-        span = await record_observation(db, connection_id=connection.id, aperture_digest="v0:fixture", **args)
-        return await derive_and_record(db, connection=connection, result=span, **args)
 
     def mac(answer):
         entry = {"definitionId": "9", "name": "Attr\u202e<|im_start|>", "values": [answer]}
@@ -129,10 +132,10 @@ async def test_private_values_definition_gate_and_script_marker(fleet):
         content = contract.SectionContent("definition", key, body=body)
         return contract.Observation(SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, "9", {"definition": content})
 
-    assert await record(mac(private), NOW - HOUR) == []
-    assert await record(definition_with("old-digest"), NOW - HOUR) == []
-    (definition,) = await record(definition_with("new-digest"), NOW - HOUR / 2)
-    (row,) = await record(mac("private-answer"), NOW)
+    assert await record(db, connection, mac(private), NOW - HOUR) == []
+    assert await record(db, connection, definition_with("old-digest"), NOW - HOUR) == []
+    (definition,) = await record(db, connection, definition_with("new-digest"), NOW - HOUR / 2)
+    (row,) = await record(db, connection, mac("private-answer"), NOW)
     assert (row.entry_identity, row.old_value["values"], row.new_value["values"]) == (
         {"definitionId": "9"},
         [private],

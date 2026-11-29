@@ -31,16 +31,11 @@ def _values(row):
         if raw is None:
             continue
         value = raw["value"] if isinstance(raw, dict) and raw.keys() == {"value"} else raw
-        safe = (
-            row.section == "operating_system"
-            and row.field == "version"
-            and isinstance(value, str)
-            and re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}", value) is not None
-        ) or (
-            row.section == "general"
-            and row.field in {"remoteManagement.managed", "supervised", "mdmCapable.capable"}
-            and isinstance(value, bool)
-        )
+        safe = False
+        if (row.section, row.field) == ("operating_system", "version") and isinstance(value, str):
+            safe = re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}", value) is not None
+        elif row.section == "general" and isinstance(value, bool):
+            safe = row.field in {"remoteManagement.managed", "supervised", "mdmCapable.capable"}
         yield name, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), safe
 
 
@@ -102,6 +97,15 @@ async def _other_macs(db, row):
     day = row.observed_at.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     target = aliased(Change)
     device = tuple_(Change.mdm_connection_id, Change.subject_id)
+    compare = [(Change.old_value, target.old_value), (Change.new_value, target.new_value)]
+    fields = (row.details or {}).get("changedFields") if row.entry_kind and row.change == "updated" else None
+    same_fields = []
+    if isinstance(fields, list) and fields and all(isinstance(key, str) for key in fields):
+        changed = Change.details["changedFields"]
+        same_fields = [changed.contains(fields), changed.contained_by(fields)]
+        compare = [(side[key], other[key]) for side, other in compare for key in fields]
+    elif row.entry_kind and row.change == "updated":
+        same_fields = [Change.details["changedFields"].is_not_distinct_from(target.details["changedFields"])]
     query = (
         select(func.count(distinct(device)))
         .select_from(Change)
@@ -113,10 +117,11 @@ async def _other_macs(db, row):
             Change.observed_at < day + timedelta(days=1),
             Change.section == target.section,
             Change.change == target.change,
-            *(
-                getattr(Change, key).is_not_distinct_from(getattr(target, key))
-                for key in ("field", "entry_kind", "entry_identity", "old_value", "new_value")
-            ),
+            Change.field.is_not_distinct_from(target.field),
+            Change.entry_kind.is_not_distinct_from(target.entry_kind),
+            Change.entry_identity.is_not_distinct_from(target.entry_identity),
+            *same_fields,
+            *(side.is_not_distinct_from(other) for side, other in compare),
         )
     )
     # Jamf entry identities (e.g. group or EA definition IDs) are connection-local.
@@ -139,16 +144,13 @@ async def change_facts(db: AsyncSession, change_id: int, sources: list[str]) -> 
     collected = False
     previous = None
     if "inventory" in sources and row.previous_span_id:
-        previous = (
-            await db.execute(
-                select(ObservationSpan.last_observed_at, ObservationSpan.last_collected_at).where(
-                    ObservationSpan.id == row.previous_span_id,
-                    ObservationSpan.mdm_connection_id == row.mdm_connection_id,
-                    ObservationSpan.subject_kind == row.subject_kind,
-                    ObservationSpan.subject_id == row.subject_id,
-                )
-            )
-        ).one_or_none()
+        clocks = select(ObservationSpan.last_observed_at, ObservationSpan.last_collected_at).filter_by(
+            id=row.previous_span_id,
+            mdm_connection_id=row.mdm_connection_id,
+            subject_kind=row.subject_kind,
+            subject_id=row.subject_id,
+        )
+        previous = (await db.execute(clocks)).one_or_none()
     start = previous.last_observed_at if previous else None
     if start and start >= stamp:
         start, stamp, collected = previous.last_collected_at, row.collected_at, True
