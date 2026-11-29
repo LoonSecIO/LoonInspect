@@ -4913,6 +4913,59 @@
         "title": "ExplainOptions",
         "type": "object"
       },
+      "ExplainSettingsView": {
+        "properties": {
+          "disclosure": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ]
+            },
+            "title": "Disclosure",
+            "type": "object"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "items": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ],
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "disclosure"
+        ],
+        "title": "ExplainSettingsView",
+        "type": "object"
+      },
       "ExplainStatus": {
         "properties": {
           "available": {
@@ -17793,20 +17846,20 @@
     },
     "/api/explain/settings": {
       "get": {
-        "operationId": "options_api_explain_settings_get",
+        "operationId": "read_settings_api_explain_settings_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ExplainOptions"
+                  "$ref": "#/components/schemas/ExplainSettingsView"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Options",
+        "summary": "Read Settings",
         "tags": [
           "explain"
         ]
