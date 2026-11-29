@@ -2097,10 +2097,13 @@ shows, what the page says word for word, the output of
 `curl -sk -o /dev/null -w '%{http_code}\n' <address>/api/system/ai/providers` run with your
 session's cookies, and `docker compose logs app --since 30m`.
 
-If a sensitive text body is withheld, check the selected provider and model. An unsupported
-provider, an off-host model, or an endpoint outside host loopback and the container host
-alias cannot receive it. Verify the saved endpoint and its DNS answers on the LoonInspect
-host. A model on another machine on the same LAN is outside the allowed boundary.
+Current adapters withhold script text because they cannot verify on-device execution
+for the request. A local endpoint alone cannot supply that verification.
+
+For Explain, check `GET /api/explain/status`. For `flag_off`, enable AI features.
+For `consent_off`, review AI inference consent under Settings › Data Sharing.
+For `setting_off`, enable Explain through `PUT /api/explain/settings`. For
+`no_provider`, save a connection in Settings › AI and select it in Explain settings.
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 

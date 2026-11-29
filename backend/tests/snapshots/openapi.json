@@ -4802,6 +4802,81 @@
         "title": "ExclusionGlobCountOut",
         "type": "object"
       },
+      "ExplainOptions": {
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "items": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ],
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "ExplainOptions",
+        "type": "object"
+      },
+      "ExplainStatus": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "flag_off",
+                  "consent_off",
+                  "setting_off",
+                  "no_provider"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "provider",
+          "reason"
+        ],
+        "title": "ExplainStatus",
+        "type": "object"
+      },
       "ExtensionAttributeOut": {
         "description": "An extension attribute as the device last reported it \u2014 keyed by Jamf's definition\nid with the name as its label (#197), so a rename in Jamf changes the label and never\nthe identity; `values` is the whole list; `source` is the inventory-display section\nthe value was found under; `enabled` is the definition's flag, carried rather than\nfiltered on.",
         "properties": {
@@ -17164,6 +17239,87 @@
         "summary": "Download Evidence Page",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/explain/settings": {
+      "get": {
+        "operationId": "options_api_explain_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Options",
+        "tags": [
+          "explain"
+        ]
+      },
+      "put": {
+        "operationId": "save_api_explain_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainOptions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save",
+        "tags": [
+          "explain"
+        ]
+      }
+    },
+    "/api/explain/status": {
+      "get": {
+        "operationId": "status_api_explain_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Status",
+        "tags": [
+          "explain"
         ]
       }
     },

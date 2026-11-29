@@ -289,9 +289,8 @@ stored or applied: it only picks which of the report's own counts lead (P5). `te
 
 ## Explain boundary (#984, 2026-11-28)
 
-**This section is a contract, and nothing in it is built yet.** The only Explain code on
-`main` is its name in AI Activity's list of purposes. #985 to #995 build the slot and are
-held to what follows, and each kind lands with the tests §6 asks for.
+Explain exposes tenant settings and availability. The evidence and answer paths in
+#986 to #995 follow this contract and each kind lands with the tests §6 asks for.
 
 A request declares a kind and its subject. The server checks access to the subject and
 reads the enabled evidence sources. Page text, selections and free-form questions are
