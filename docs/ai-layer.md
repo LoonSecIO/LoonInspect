@@ -822,6 +822,8 @@ The membership fact gives the selected Mac’s last reported membership in the c
 group. Even for `not member of`, `in` means the inventory listed the Mac in that group.
 Jamf determines whether the parent rule matches.
 
+A conflict between the smart and static catalogs leaves nested references on that connection unresolved.
+Explain omits a child Mac operand whose JSON exceeds 4 KiB and reports the size limit.
 Explain expands one level. For a static child it reports manual assignment. For a
 smart child it reads up to the first four criteria in recorded order and reports
 available Mac values. A missing criterion or one whose stored JSON exceeds 4 KiB is

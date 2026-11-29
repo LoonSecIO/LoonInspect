@@ -4937,8 +4937,9 @@ did not return that field. Descriptions first populate on a successful census af
 If Explain shows no evidence for a nested group, check the sources on **Settings › AI**.
 Turning off Inventory removes the Mac’s membership evidence. Turning off Definitions
 omits the nested lookup. For an ambiguous reference, check the spelling and duplicate
-group names on the same Jamf connection, and whether an extension attribute is named
-`Computer Group`. If the child resolves but membership is unknown, check the Mac’s last
+group names on the same Jamf connection and check for a current EA named `Computer Group`,
+including quarantined EAs. If the smart and static catalogs conflict, check for an ID
+listed in both catalogs and rerun the census after correcting it. If the child resolves but membership is unknown, check the Mac’s last
 reported group memberships. Explain follows one child, one level deep, and reads up to
 four rules. Open the child definition in Jamf to inspect the remaining rules.
 

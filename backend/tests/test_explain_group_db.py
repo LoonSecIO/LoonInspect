@@ -242,12 +242,30 @@ async def test_nested_group_uses_selected_mac_and_bounds_definition_evidence(fle
     await record(db, conn, contract.canonicalize_static_group({"id": 11, "name": "Manual"}), NOW + 5 * HOUR)
     await group(conn, 7, "Parent", [criterion("Computer Group", "Manual", "member of")], NOW + 5 * HOUR)
     assert "Referenced group is assigned by hand" in (await evidence())[1].data
+    conn.group_catalog_status = {"smart": "ambiguous", "static": "ambiguous"}
+    await db.flush()
+    conflicted = (await evidence())[1]
+    assert "conflicting smart and static group catalogs" in conflicted.data
+    assert "nested_membership" not in conflicted.fields and "assigned by hand" not in conflicted.data
+    conn.group_catalog_status = {}
+    await db.flush()
     await group(conn, 11, "Manual", [criterion("Operating System Version", "z" * 8192)], NOW + 6 * HOUR)
     oversized_reader, oversized = await evidence()
     assert "missing or oversized operand" in oversized.data and "zzzz" not in str(oversized_reader)
     await record(db, conn, contract.canonicalize_extension_attribute_definition({"id": 12, "name": "Computer Group"}), NOW)
+    assert "no unambiguous current group" in (await evidence())[1].data
+    db.add(Collection(mdm_connection_id=conn.id, name="Collision", kind="webhook", quarantined_extension_attributes=["12"]))
+    await db.flush()
     ambiguous = (await evidence())[1]
     assert "no unambiguous current group" in ambiguous.data and "nested_membership" not in ambiguous.fields
+    await reconcile_census(
+        db,
+        connection_id=conn.id,
+        subject_kind=contract.SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+        observed_ids=["9"],
+        at=NOW + 7 * HOUR,
+    )
+    assert "nested_membership" in (await evidence())[1].fields
     await save(ExplainOptions(sources=["inventory"]), db)
     assert (await evidence())[1].fields == ("membership",)
     with pytest.raises(ValueError, match="group_subject_unavailable"):

@@ -15,8 +15,8 @@ from app.core.device_scope_queries import prepare_scope, scoped_read
 from app.core.explain_attribute import display_value, shareable_value
 from app.core.group_membership import group_rows, membership_answers, membership_transitions
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
-from app.models.schema import DeviceChange, ObservationSection, ObservationSpan, SubjectDeparture
-from app.observations.departure import open_departures, still_gone_under_this_id
+from app.models.schema import DeviceChange, MdmConnection, ObservationSection, ObservationSpan, SubjectDeparture
+from app.observations.departure import still_gone_under_this_id
 from app.schemas.patch_plans import DeviceScope
 
 FIELDS_BY_SOURCE = {
@@ -148,6 +148,23 @@ async def _since(db, pop, mac, conn, gid, state):
     return Fact("membership_since", "Membership since", "No confirming membership change recorded")
 
 
+def _current_named(conn, kind, names):
+    span, departure = ObservationSpan, SubjectDeparture
+    gone = (
+        select(departure.id)
+        .where(
+            departure.mdm_connection_id == span.mdm_connection_id,
+            departure.subject_kind == span.subject_kind,
+            func.coalesce(departure.prior_jamf_pro_id, departure.subject_id) == span.subject_id,
+            still_gone_under_this_id(),
+        )
+        .exists()
+    )
+    return select(span.subject_id).where(
+        span.is_current, span.mdm_connection_id == conn, span.subject_kind == kind, span.label.in_(names), ~gone
+    )
+
+
 async def criterion_keys(db, conn, criteria):
     """Resolve only unambiguous Jamf criterion names on this connection."""
     if not criteria:
@@ -161,16 +178,11 @@ async def criterion_keys(db, conn, criteria):
         .with_only_columns(span.id)
         .correlate(None)
     )
-    rows = select(span.label, span.subject_id, span.id.in_(visible)).where(
-        span.is_current,
-        span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-        span.mdm_connection_id == conn,
-        span.label.in_(names),
+    rows = _current_named(conn, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, names).with_only_columns(
+        span.label, span.subject_id, span.id.in_(visible)
     )
-    departed = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, connection_id=conn)
     for label, definition, eligible in await db.execute(rows):
-        key = f"ea:{conn}:{definition}" if eligible and (conn, definition) not in departed else None
-        candidates[label].append(key)
+        candidates[label].append(f"ea:{conn}:{definition}" if eligible else None)
     for name in names.intersection(CRITERION_FIELDS):
         candidates[name].append(CRITERION_FIELDS[name])
     return {name: keys[0] for name, keys in candidates.items() if len(keys) == 1 and keys[0] is not None}
@@ -189,41 +201,12 @@ async def _nested_group(db, pop, conn, item, label, ref):
     if not isinstance(name, str) or not name.strip() or operator not in ("member of", "not member of"):
         return [status("Unknown: unsupported group criterion")]
     span = ObservationSpan
-    ea_collision = (
-        select(span.id)
-        .where(
-            span.is_current,
-            span.mdm_connection_id == conn,
-            span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-            span.label == "Computer Group",
-        )
-        .correlate(None)
-        .exists()
-    )
-    gone = (
-        select(SubjectDeparture.id)
-        .where(
-            SubjectDeparture.mdm_connection_id == conn,
-            SubjectDeparture.subject_kind == SUBJECT_COMPUTER_GROUP,
-            func.coalesce(SubjectDeparture.prior_jamf_pro_id, SubjectDeparture.subject_id) == span.subject_id,
-            still_gone_under_this_id(),
-        )
-        .exists()
-    )
-    matches = (
-        await db.scalars(
-            select(span.subject_id)
-            .where(
-                span.is_current,
-                span.mdm_connection_id == conn,
-                span.subject_kind == SUBJECT_COMPUTER_GROUP,
-                span.label == name,
-                ~gone,
-                ~ea_collision,
-            )
-            .limit(2)
-        )
-    ).all()
+    catalog = await db.scalar(select(MdmConnection.group_catalog_status).where(MdmConnection.id == conn))
+    if "ambiguous" in (catalog or {}).values():
+        return [status("Unknown: conflicting smart and static group catalogs")]
+    ea_collision = _current_named(conn, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, ["Computer Group"]).correlate(None).exists()
+    groups = _current_named(conn, SUBJECT_COMPUTER_GROUP, [name]).where(~ea_collision).limit(2)
+    matches = (await db.scalars(groups)).all()
     if len(matches) != 1:
         return [status("Unknown: no unambiguous current group")]
     gid = matches[0]
@@ -326,8 +309,13 @@ async def _criterion_facts(db, pop, conn, criteria, ref, *, parent=None):
             continue
         if key not in answers:
             query = current_answers(pop, key).subquery()
-            answers[key] = await scoped_read(db, db.scalar(select(query.c.answer)))
-        value = answers[key]
+            if parent:
+                large = func.octet_length(query.c.answer.cast(Text)) > NESTED_OPERAND_BYTES
+                bounded = select(case((large, None), else_=query.c.answer).label("bounded_operand"), large.label("too_large"))
+                answers[key] = (await scoped_read(db, db.execute(bounded))).one_or_none() or (None, False)
+            else:
+                answers[key] = await scoped_read(db, db.scalar(select(query.c.answer))), False
+        value, too_large = answers[key]
         target = Reference("attribute", key)
         attribute = BUILTINS.get(key)
         plain = attribute is not None and attribute.classification == "plain"
@@ -345,6 +333,17 @@ async def _criterion_facts(db, pop, conn, criteria, ref, *, parent=None):
         ):
             comparison = f"{label} · {name}: {operator.casefold()} {threshold}"
             facts.append(Fact("criterion_comparison", label + " · Comparison", comparison, target, model_eligible=True))
+        if too_large:
+            facts.append(
+                Fact(
+                    "criterion_device_value",
+                    label + " · Mac",
+                    f"{label} · Not read: Mac value exceeds 4 KiB",
+                    target,
+                    model_eligible=True,
+                )
+            )
+            continue
         shown = display_value(value, key.startswith("ea:") and value is not None)
         # Preserve the pairing in the model JSON, which deliberately drops reader labels.
         share = shareable_value(attribute, value)

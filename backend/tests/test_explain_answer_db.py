@@ -4,12 +4,12 @@ import asyncio
 import json
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select, update
 
 from app.ai.explain_evidence import SYSTEM
 from app.api import explain
 from app.mdm.jamf import contract
-from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings
+from app.models.schema import AIUsageAttempt, AIUsageWork, DeviceExtensionAttribute, ExplainSettings, SubjectDeparture
 from tests.explain_http_fixtures import click, disclosed_fields, disconnect_when_queued, observe_handoff  # noqa: F401
 from tests.explain_reader_fixtures import attribute_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_changes_prompt_db import _ai_rows, _reply
@@ -297,7 +297,8 @@ async def test_related_definition_row_is_readable_outside_the_mac_scope(db, admi
         assert [item["id"] for item in feed.json()["items"]] == expected
 
 
-async def test_nested_group_observation_and_disclosure(db, admin, connection, click):  # noqa: F811
+@pytest.mark.parametrize("oversized", [False, True])
+async def test_nested_group_observation_and_disclosure(db, admin, connection, click, oversized):  # noqa: F811
     _, provider = click
     target = await group_subject(db, connection)
     from app.core.sensitive_text import replace_current_text
@@ -334,11 +335,52 @@ async def test_nested_group_observation_and_disclosure(db, admin, connection, cl
     ]:
         raw = {"id": gid, "name": name, "criteria": criteria}
         await record(db, connection, contract.canonicalize_smart_group(raw), NOW + HOUR)
+    if oversized:
+        await db.execute(
+            update(DeviceExtensionAttribute)
+            .where(
+                DeviceExtensionAttribute.device_id == target["subject"]["deviceId"], DeviceExtensionAttribute.definition_id == "9"
+            )
+            .values(values=["secret-prefix".ljust(128 * 1024, "x")])
+        )
+        db.add_all(
+            [
+                SubjectDeparture(
+                    mdm_connection_id=connection.id,
+                    subject_kind=definition.subject_kind,
+                    subject_id=str(100 + i),
+                    departed_at=NOW,
+                )
+                for i in range(51)
+            ]
+        )
     await db.commit()
     provider.body = _reply('{"summary":"Membership was observed.","inference":null}')
-    response = await admin.post(URL, json=target | {"deviceScope": {"connectionId": connection.id, "rules": []}})
+    from sqlalchemy.orm import Session
+
+    operands, loaded_departures = [], []
+
+    def capture(state):
+        if "bounded_operand" in getattr(state.statement, "selected_columns", ()):
+            rows = state.invoke_statement().freeze()
+            operands.extend(rows.data)
+            return rows()
+
+    def departure_loaded(obj, context):
+        loaded_departures.append(obj.subject_id)
+
+    event.listen(Session, "do_orm_execute", capture, retval=True)
+    event.listen(SubjectDeparture, "load", departure_loaded)
+    try:
+        response = await admin.post(URL, json=target | {"deviceScope": {"connectionId": connection.id, "rules": []}})
+    finally:
+        event.remove(Session, "do_orm_execute", capture)
+        event.remove(SubjectDeparture, "load", departure_loaded)
     assert response.status_code == 200 and response.json()["reason"] is None
-    assert "reader-only sample" in str(response.json()["facts"])
+    assert operands and not loaded_departures
+    assert all(tuple(row) == ((None, True) if oversized else (["reader-only sample"], False)) for row in operands)
+    reader = str(response.json()["facts"])
+    assert ("Mac value exceeds 4 KiB" if oversized else "reader-only sample") in reader and "secret-prefix" not in reader
     assert {"nested_definition", "nested_membership", "criterion_structure"} <= await disclosed_fields(db, provider)
     wire = provider.requests[0].content.decode()
     facts = json.loads(json.loads(wire)["messages"][-1]["content"])["facts"]
@@ -346,6 +388,7 @@ async def test_nested_group_observation_and_disclosure(db, admin, connection, cl
         "Criterion 1 · AND, open=true",
         "Criterion 1.1 · OR, open=false, close=true, extension attribute",
     ]
+    assert ("Mac value exceeds 4 KiB" in wire) == oversized and "secret-prefix" not in wire
     assert "observed membership: not_in" in wire
     for private in (
         script,
