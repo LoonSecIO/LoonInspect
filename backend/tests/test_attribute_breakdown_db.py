@@ -1,8 +1,10 @@
 """Exercise the current answer reader, admin gate and SQL aggregates through HTTP."""
 
+import csv
 import json
 import os
 import uuid
+from io import StringIO
 
 import pytest
 
@@ -52,7 +54,12 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
                 {
                     "id": subject,
                     "general": {"remoteManagement": {"managed": i % 2 == 0}},
-                    "hardware": {"serialNumber": subject, **model_field, "openRamSlots": 0},
+                    "hardware": {
+                        "serialNumber": subject,
+                        **model_field,
+                        "openRamSlots": 0,
+                        "modelIdentifier": 1 if i == 0 else "1",
+                    },
                     "userAndLocation": {"email": f"{subject}@example.invalid"},
                 }
             )
@@ -110,6 +117,15 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         single = await read(key, half)
         assert single["total"] == 2 and not single["multiValued"]
         assert single["rows"][0] == {"value": "A", "count": 1}
+        # Distinct JSON values share the same deviceScope text predicate, even with one bucket folded away.
+        mixed = await read("field:hardware.modelIdentifier", params | {"limit": 1})
+        assert mixed["rows"] == [{"value": "1", "count": 3, "filterValue": None}]
+        mixed_scope = {
+            "connectionId": cid,
+            "rules": [{"field": "attribute", "key": "field:hardware.modelIdentifier", "value": "1"}],
+        }
+        matched = await client.get("/api/devices", params={"deviceScope": json.dumps(mixed_scope)})
+        assert matched.json()["total"] == 4
         boolean = await read("field:general.remoteManagement.managed")
         assert boolean["rows"] == [{"value": False, "count": 2}, {"value": True, "count": 2}]
         assert isinstance(boolean["rows"][0]["value"], bool)
@@ -123,6 +139,8 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         assert scoped["notReported"] == scoped["total"] == devices.json()["total"] == 3
         slots = await read("field:hardware.openRamSlots")
         assert slots["rows"] == [{"from": 0, "to": 0, "count": 4}] and type(slots["rows"][0]["from"]) is int
+        exact_slots = await read("field:hardware.openRamSlots", params | {"exact": "true"})
+        assert exact_slots["rows"] == [{"value": 0, "count": 4, "filterValue": "0"}]
         for private_key in ("field:hardware.serialNumber", "field:user_and_location.email"):
             private = await read(private_key)
             assert private["unique"] and private["distinctCount"] == 4 and private["rows"] == []
@@ -157,6 +175,7 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
             ("n", "INTEGER", {}),
             ("wide", "INTEGER", {}),
             ("d", "DATE_TIME", {}),
+            ("flat", "INTEGER", "POPUP"),
             ("p", "INTEGER", {"type": "POPUP", "popupChoices": ["001", "002"]}),
         ):
             await observe(
@@ -166,6 +185,7 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
                         "name": definition,
                         "dataType": declared,
                         "inputType": options,
+                        **({"popupMenuChoices": ["001", "002"]} if options == "POPUP" else {}),
                     }
                 )
             )
@@ -181,7 +201,13 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
             )
             db.add(mac)
             await db.flush()
-            for definition, answers in (("n", values), ("wide", [str(2**53 - 1 + i)]), ("d", stamps), ("p", ["001"])):
+            for definition, answers in (
+                ("n", values),
+                ("wide", [str(2**53 - 1 + i)]),
+                ("d", stamps),
+                ("p", ["001"]),
+                ("flat", ["001"]),
+            ):
                 db.add(DeviceExtensionAttribute(device_id=mac.id, definition_id=definition, values=answers, source="general"))
             await observe(canonicalize_computer({"id": subject, "purchasing": {"warrantyDate": date}}))
         await db.commit()
@@ -194,7 +220,7 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
             assert response.status_code == 200, response.text
             return response.json()
 
-        for definition in ("n", "d", "p", "wide"):
+        for definition in ("n", "d", "p", "flat", "wide"):
             path = f"/api/attributes/ea:{cid}:{definition}/breakdown"
             assert (await client.get(path)).status_code == 403
             assert (await client.get(path, params={"exact": "true"})).status_code == 403
@@ -231,5 +257,21 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
         daily = await get(f"ea:{cid}:d")
         assert daily["rows"] == [{"from": day, "to": day, "count": 1} for day in ("2024-01-01", "2024-03-30", "2024-03-31")]
         assert daily["unparsed"] == 1
-        popup = await get(f"ea:{cid}:p")
-        assert popup["rows"] == [{"value": "001", "count": 4}, {"value": "002", "count": 0}]
+        for definition in ("flat", "p"):
+            key = f"ea:{cid}:{definition}"
+            popup = await get(key)
+            assert popup["rows"] == [{"value": "001", "count": 4}, {"value": "002", "count": 0}]
+            assert (await get(key, exact="true"))["rows"] == popup["rows"]
+            for bucket in popup["rows"]:
+                rule = {"field": "attribute", "key": key, "value": bucket["value"]}
+                scope = {"connectionId": cid, "rules": [rule]}
+                query = {"deviceScope": json.dumps(scope)}
+                listed = await client.get("/api/devices", params=query | {"withAttribute": key})
+                exported = await client.get("/api/devices/export.csv", params=query)
+                assert listed.status_code == exported.status_code == 200
+                assert listed.json()["total"] == bucket["count"]
+                items = listed.json()["items"]
+                assert all(item["attributeValues"] == [bucket["value"]] for item in items)
+                csv_rows = csv.DictReader(StringIO(exported.text))
+                assert len(csv_rows.fieldnames) == 14
+                assert [row["Serial number"] for row in csv_rows] == [item["serialNumber"] for item in items]

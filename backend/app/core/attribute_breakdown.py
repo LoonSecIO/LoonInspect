@@ -19,6 +19,7 @@ from app.models.schema import ChangePolicy, ObservationSection, ObservationSpan
 class Bucket(BaseModel):
     value: str | bool | int | float
     count: int
+    filterValue: str | None = None  # Omitted for ordinary values. Null means no exact text predicate.
 
 
 class RangeBucket(BaseModel):
@@ -50,6 +51,13 @@ _SUMMARY = """
         SELECT value, count(*) AS n FROM bucket_members GROUP BY value
     ), choices AS (
         SELECT jsonb_array_elements(CAST(:choices AS jsonb)) AS value
+    ), spellings AS (
+        SELECT DISTINCT value, value #>> '{{}}' AS spelling FROM members WHERE NOT :ranged
+        UNION SELECT value, value #>> '{{}}' FROM choices
+    ), filters AS (
+        SELECT value, CASE WHEN count(*) = 1 AND max(kinds) = 1 THEN min(spelling) END AS token
+        FROM (SELECT *, count(*) OVER (PARTITION BY spelling) AS kinds FROM spellings) typed
+        GROUP BY value
     ), ranked AS (
         SELECT value, coalesce(n, 0) AS n, choices.value IS NOT NULL AS configured,
             row_number() OVER (ORDER BY n DESC NULLS LAST, value) AS rank
@@ -58,9 +66,13 @@ _SUMMARY = """
         SELECT value, n FROM ranked WHERE :show AND (:ranged OR rank <= :limit OR configured)
     )
     SELECT jsonb_build_object(
-        'rows', coalesce((SELECT jsonb_agg((CASE WHEN :ranged THEN value ELSE jsonb_build_object('value', value) END)
-                            || jsonb_build_object('count', n) ORDER BY CASE WHEN NOT :ranged THEN n END DESC, value)
-                          FROM shown), '[]'::jsonb),
+        'rows', coalesce((SELECT jsonb_agg(
+                    (CASE WHEN :ranged THEN value ELSE jsonb_build_object('value', value) END)
+                    || jsonb_build_object('count', n)
+                    || CASE WHEN NOT :ranged AND (token IS NULL OR jsonb_typeof(value) = 'number')
+                            THEN jsonb_build_object('filterValue', token) ELSE '{{}}'::jsonb END
+                    ORDER BY CASE WHEN NOT :ranged THEN n END DESC, value)
+                  FROM shown LEFT JOIN filters USING (value)), '[]'::jsonb),
         'unparsed', {unparsed},
         'total', total,
         'notReported', total - CASE WHEN :ea THEN reported ELSE answered END,

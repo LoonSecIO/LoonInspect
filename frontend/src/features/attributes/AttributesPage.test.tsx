@@ -34,7 +34,7 @@ it("lists registry metadata and restores the combined bookmark filters on Back",
   const row = (await screen.findByText("Serial number")).closest("tr")!;
   for (const text of ["Jamf inventory", "Hardware", "Text", "High · Tracked"]) expect(within(row).getByText(text)).toBeTruthy();
   expect(screen.queryByText("Rollout")).toBeNull();
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByRole("link", { name: "Serial number" }).getAttribute("href")).toContain("deviceScope=keep");
   expect(screen.queryByLabelText(/Allow value charts/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Origin"), { target: { value: "jamf_extension_attribute" } });
   expect(screen.getByText("No attributes match these filters.")).toBeTruthy();

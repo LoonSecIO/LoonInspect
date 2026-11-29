@@ -1,3 +1,4 @@
+import { AttributeDetail } from "@/features/attributes/AttributeDetail";
 import { AttributesPage } from "@/features/attributes/AttributesPage";
 import { Navigate, Route, Routes } from "react-router";
 import { App } from "@/App";
@@ -92,6 +93,7 @@ export function AppRoutes() {
             <Route index element={<GroupList />} />
             <Route path="cost" element={<SmartGroupCostPage />} />
           </Route>
+          <Route path="devices/attributes/:key" element={<AttributeDetail />} />
           <Route path="devices/attributes" element={<AttributesPage />} />
         </Route>
         <Route path="devices/changes" element={<ChangesPage />} />

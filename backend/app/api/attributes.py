@@ -44,7 +44,7 @@ async def set_chartability(
     return payload
 
 
-@router.get("/{key}/breakdown", dependencies=[Depends(require(Permission.DEVICE_READ))])
+@router.get("/{key}/breakdown", response_model_exclude_unset=True, dependencies=[Depends(require(Permission.DEVICE_READ))])
 async def attribute_breakdown(
     key: str,
     device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
