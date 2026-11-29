@@ -2,14 +2,14 @@ import os
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.providers import Provider
 from app.api.explain import ExplainOptions, options, save, status
 from app.core.feature_flags import AI_FEATURES_FLAG
 from app.core.sharing import get_or_create_settings
-from app.models.schema import AIProviderConfig, ExplainSettings, FeatureFlag
+from app.models.schema import AIProviderConfig, DataSharingSettings, ExplainSettings, FeatureFlag
 
 pytestmark = [
     pytest.mark.skipif(not os.getenv("RUN_DB_TESTS"), reason="needs Postgres"),
@@ -28,6 +28,9 @@ async def test_explain_defaults_and_status(db):
         assert not (await options(session)).enabled
         assert (await status(session)).reason == "flag_off"
         session.add(FeatureFlag(key=AI_FEATURES_FLAG, enabled=True))
+        await session.execute(delete(DataSharingSettings))
+        assert (await status(session)).reason == "consent_off"
+        assert await session.scalar(select(DataSharingSettings.tenant_id)) is None
         consent = await get_or_create_settings(session)
         consent.ai_inference = False
         assert (await status(session)).reason == "consent_off"

@@ -15,8 +15,7 @@ from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
 from app.core.permissions import Permission
-from app.core.sharing import get_or_create_settings
-from app.models.schema import ExplainSettings
+from app.models.schema import DataSharingSettings, ExplainSettings
 
 router = APIRouter(prefix="/api/explain", tags=["explain"])
 Source = Literal["inventory", "change_log", "definitions"]
@@ -59,7 +58,7 @@ async def status(db: AsyncSession = Depends(get_db)) -> ExplainStatus:
     reason = None
     if not await ai_features_enabled(db):
         reason = "flag_off"
-    elif not (await get_or_create_settings(db)).ai_inference:
+    elif not await db.scalar(select(DataSharingSettings.ai_inference)):
         reason = "consent_off"
     elif not selected.enabled:
         reason = "setting_off"
