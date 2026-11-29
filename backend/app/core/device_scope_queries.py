@@ -1,5 +1,6 @@
 """Validate EA regex with the query engine and bound its work on inventory routes."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, HTTPException
@@ -30,6 +31,17 @@ async def guard_scope_queries(db):
         if db.info.get("scope_regex") and state == "57014":
             raise HTTPException(408, REGEX_TIMEOUT) from exc
         raise
+
+
+async def scoped_read(db, operation):
+    """Translate failures only while an Explain query evaluates the device scope."""
+    async with guard_scope_queries(db):
+        try:
+            return await operation
+        except asyncio.CancelledError:
+            if db.info.get("scope_regex"):
+                db.info["scope_query_cancelled"] = True
+            raise
 
 
 async def prepare_scope(db, scope):

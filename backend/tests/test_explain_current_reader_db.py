@@ -4,13 +4,13 @@ import asyncio
 
 import pytest
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 
 from app.api import explain
 from app.core import auth, explain_attribute
 from app.core.database import bound_tenant_id, session_for_tenant
 from app.core.tenancy import OPERATIONAL_TENANT_ID, get_tenant_id
-from app.models.schema import ExplainSettings, MdmConnection
+from app.models.schema import DeviceExtensionAttribute, ExplainSettings, MdmConnection
 from app.schemas.explain import AttributeRequest, ChangeRequest, GroupRequest
 from tests.explain_reader_fixtures import attribute_subject, change_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_departure_db import connection  # noqa: F401
@@ -85,11 +85,13 @@ async def test_row_wait_precedes_credential_and_missing_subject(db, admin, conne
         assert denied.value.status_code == 401
 
 
-@pytest.mark.parametrize("regex", [True, False])
-async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkeypatch, regex):  # noqa: F811
+@pytest.mark.parametrize("stage", ["regex", "plain", "history"])
+async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkeypatch, stage):  # noqa: F811
     data = await attribute_subject(db, connection, {"id": "9", "name": "Filter"})
+    db.add(DeviceExtensionAttribute(device_id=data["subject"]["deviceId"], definition_id="9", values=["x"], source="general"))
+    await db.commit()
     scope = {"connectionId": connection.id, "rules": [{"field": "ea", "key": "9", "operator": "matches_regex", "value": "x"}]}
-    payload = AttributeRequest(**data, deviceScope=scope if regex else None)
+    payload = AttributeRequest(**data, deviceScope=None if stage == "plain" else scope)
     await explain.save(explain.ExplainOptions(), db)
     prepare = explain_attribute.prepare_scope
 
@@ -97,11 +99,17 @@ async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkey
         await prepare(reader, criteria)
         await reader.execute(text("SELECT pg_sleep(2)"))
 
-    monkeypatch.setattr(explain_attribute, "prepare_scope", slow_scope)
+    async def slow_history(reader, *args):
+        await reader.execute(text("SELECT pg_sleep(2)"))
+
+    if stage == "history":
+        monkeypatch.setattr(explain_attribute, "_last_change", slow_history)
+    else:
+        monkeypatch.setattr(explain_attribute, "prepare_scope", slow_scope)
     monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", 0.3)
-    with pytest.raises(HTTPException if regex else explain.LocalReadTimeout) as timeout:
+    with pytest.raises(HTTPException if stage == "regex" else explain.LocalReadTimeout) as timeout:
         await read(db, admin, payload)
-    if regex:
+    if stage == "regex":
         assert timeout.value.status_code == 408 and "Simplify" in timeout.value.detail
     assert not db.info.get("scope_regex") and await db.scalar(text("SHOW statement_timeout")) == "0"
 
@@ -127,3 +135,18 @@ async def test_cancelled_home_lookup_restores_switched_tenant(db, admin, second_
         assert get_tenant_id() == bound_tenant_id(caller) == second_tenant
         _, evidence, _, _ = await read(caller, admin, target)
         assert any(fact.reference and fact.reference.key == str(target.subject.changeId) for fact in evidence.facts)
+
+
+async def test_reset_at_database_checkout_has_a_safe_diagnostic(db, admin):  # noqa: F811
+    from app.core.database import engine
+
+    def lost_connection(*args):
+        raise ConnectionResetError("test database reset during checkout")
+
+    event.listen(engine.sync_engine, "checkout", lost_connection)
+    try:
+        with pytest.raises(HTTPException) as unavailable:
+            await read(db, admin, ChangeRequest(kind="change", subject={"changeId": 1}))
+        assert unavailable.value.status_code == 503 and "database health" in unavailable.value.detail
+    finally:
+        event.remove(engine.sync_engine, "checkout", lost_connection)

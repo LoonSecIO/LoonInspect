@@ -11,7 +11,7 @@ from app.changes.policy import EffectivePolicy
 from app.core.attribute_registry import inventory_attributes, visible_definitions
 from app.core.attribute_values import current_answers
 from app.core.device_scope import scoped_devices
-from app.core.device_scope_queries import prepare_scope
+from app.core.device_scope_queries import prepare_scope, scoped_read
 from app.core.explain_attribute import display_value, shareable_value
 from app.core.group_membership import group_rows, membership_answers, membership_transitions
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
@@ -181,7 +181,7 @@ async def _criterion_facts(db, pop, conn, criteria, ref):
             continue
         if key not in answers:
             query = current_answers(pop, key).subquery()
-            answers[key] = await db.scalar(select(query.c.answer))
+            answers[key] = await scoped_read(db, db.scalar(select(query.c.answer)))
         value = answers[key]
         target = Reference("attribute", key)
         attribute = BUILTINS.get(key)
@@ -212,10 +212,10 @@ async def group_facts(db, device_id, key, settings, device_scope):
     if "inventory" not in settings.sources:
         raise ValueError("inventory_disabled")
     scope = device_scope or DeviceScope()
-    await prepare_scope(db, scope)
+    await scoped_read(db, prepare_scope(db, scope))
     selected = scoped_devices(scope)
     pop = select(selected).where(selected.c.id == device_id).subquery()
-    mac = (await db.execute(select(pop))).one_or_none()
+    mac = (await scoped_read(db, db.execute(select(pop)))).one_or_none()
     prefix = f"group:{mac.mdm_connection_id}:" if mac else ""
     gid = key.removeprefix(prefix)
     if not mac or not gid or gid == key:
@@ -227,10 +227,10 @@ async def group_facts(db, device_id, key, settings, device_scope):
         raise ValueError("group_subject_unavailable")
     ref = Reference("group", key)
     answer = membership_answers(pop, conn, gid).subquery()
-    state = await db.scalar(select(answer.c.answer))
+    state = await scoped_read(db, db.scalar(select(answer.c.answer)))
     facts = [Fact("membership", "Membership at last inventory", state, ref, model_eligible=True)]
     if "change_log" in settings.sources:
-        facts.append(await _since(db, pop, mac, conn, gid, state))
+        facts.append(await scoped_read(db, _since(db, pop, mac, conn, gid, state)))
     if "definitions" not in settings.sources:
         return facts
     body = await db.scalar(group_rows(ObservationSection.body).where(*identity))

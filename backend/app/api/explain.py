@@ -17,7 +17,7 @@ from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
 from app.core.auth import authenticate, require
 from app.core.database import begin_snapshot, get_db, session_for_tenant
-from app.core.device_scope_queries import REGEX_TIMEOUT, guard_scope_queries
+from app.core.device_scope_queries import REGEX_TIMEOUT
 from app.core.explain_attribute import FIELDS_BY_SOURCE as ATTRIBUTE_FIELDS
 from app.core.explain_attribute import attribute_facts
 from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
@@ -163,10 +163,9 @@ async def current_reader(db, request: Request, response: Response, payload, tena
                 settings = await options(reader)
                 saved = await saved_config(reader, settings.provider) if settings.provider else None
                 try:
-                    async with guard_scope_queries(reader):
-                        evidence, reason = await subject_copy(reader, payload, settings)
+                    evidence, reason = await subject_copy(reader, payload, settings)
                 except asyncio.CancelledError:
-                    reading_scope = reader.info.get("scope_regex", False)
+                    reading_scope = reader.info.get("scope_query_cancelled", False)
                     raise
                 if evidence:
                     reason = (await availability(reader, settings)).reason
@@ -176,8 +175,8 @@ async def current_reader(db, request: Request, response: Response, payload, tena
         if reading_scope:
             raise HTTPException(408, REGEX_TIMEOUT) from exc
         raise LocalReadTimeout from exc
-    except DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) in {"55P03", "57014"}:
+    except (DBAPIError, OSError) as exc:
+        if isinstance(exc, DBAPIError) and getattr(exc.orig, "sqlstate", None) in {"55P03", "57014"}:
             raise LocalReadTimeout from exc
         raise HTTPException(503, "Explain could not read current inventory. Check database health and retry.") from exc
     finally:
