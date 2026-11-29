@@ -2,8 +2,7 @@
 /** Posture › Patch policy after its reads land (#614): which mode the page draws, what the source
  *  toggle offers and refuses, what the slider and the pager ask for, and every way a walk can fail
  *  to be shown, in English and German. The reads are stubbed (`/apps`, the walk, Jamf's catalog);
- *  the replays the fallback reads are the files that ship with the build, which count the old way
- *  until LoonVD-Internal#151's files replace them, so the fallback states their refusal. */
+ *  the replays the fallback reads are the files that ship with the build, generated from the local ledger under schema 3. */
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -11,11 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
 import { CHECK_DETAIL, DEFINITIONS_FIXTURE, FLAG_OFF_SENTENCE, NO_TITLE_SENTENCE, appFixture, appsFixture, openApp, walkFixture } from "@/features/patchPolicy/testing/walkFixtures";
-import { heldLineReplay } from "@/features/patchPolicy/testing/replayFixtures";
 import type { PatchPolicyWalk, WalkAnswer, WalkSource } from "@/features/patchPolicy/walk";
 import { patchPolicyEnglish, patchPolicyGerman } from "@/features/patchPolicy/copy";
 import { POLICY_DEFINITION_IDS } from "@/features/patchPolicy/definitions";
-import { SLIDER_STOPS, readReplay } from "@/features/patchPolicy/replay";
+import { SLIDER_STOPS } from "@/features/patchPolicy/replay";
 import { walkEnglish, walkGerman } from "@/features/patchPolicy/walkCopy";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
@@ -33,12 +31,7 @@ vi.mock("@/features/patchPolicy/walk", async (actual) => ({ ...(await actual<obj
 const jamfApi = vi.hoisted(() => ({ listJamfPatchTitles: vi.fn() }));
 vi.mock("@/features/jamfPatch/api", () => jamfApi);
 // The shipped replays load as they are, unless a test hands the fallback a hand-made schema-3 file.
-const replayApi = vi.hoisted(() => ({ loadReplay: vi.fn(), real: null as null | ((...args: unknown[]) => unknown) }));
-vi.mock("@/features/patchPolicy/replayIndex", async (actual) => {
-  const real = await actual<typeof import("@/features/patchPolicy/replayIndex")>();
-  replayApi.real = real.loadReplay as (...args: unknown[]) => unknown;
-  return { ...real, loadReplay: replayApi.loadReplay };
-});
+
 
 function Address() {
   return <output data-testid="address">{useLocation().search}</output>;
@@ -78,46 +71,33 @@ beforeEach(() => {
   jamfApi.listJamfPatchTitles.mockResolvedValue({ items: [{ name: "Example", bundleId: "com.example.app" }, { name: "Other App", bundleId: "com.example.other" }] });
   feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture());
   walkApi.getPatchPolicyWalk.mockResolvedValue({ walk: walkFixture() } satisfies WalkAnswer);
-  replayApi.loadReplay.mockImplementation((...args: unknown[]) => replayApi.real!(...args));
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-/** The fallback's sentence for a shipped replay that counts the old way, which every shipped file
- *  does until LoonVD-Internal#151's schema-3 files replace them: a refusal in words, never a drawing.
- *  Those files flip these tests back to the replay's own reference box. */
-const refusedOldCount = (name: string, copy = patchPolicyEnglish) => `${copy.refusedLead(name)} ${copy.refused({ why: "old_count" })}`;
-
 describe("without LoonSec's data, the page falls back to the reference replays", () => {
-  it("says the data has not arrived, in the feed's own sentence, and states why the build's replay is not drawn", async () => {
+  it("says the data has not arrived, in the feed's own sentence, and draws the build’s replay", async () => {
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
     await open();
     expect(text()).toContain(walkEnglish.fallback(en.support.patchPolicyFeed.states.never));
-    // The replay the build ships counts the old way: refused in words, with the check to make. The
-    // file is a chunk of its own, so the refusal lands when it lands.
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
-    expect(text()).toContain(patchPolicyEnglish.refusedCheck);
-    expect(text()).not.toContain("A reference analysis, not this organization's exposure");
-    expect(text()).not.toContain("vulnerabilities never seen");
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
+    expect(text()).toContain("Release dates: The wireshark/wireshark repository's tags on GitLab");
     expect(walkApi.getPatchPolicyWalk).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Public/ })).toBeNull();
   });
 
-  it("states the same refusal for every app the build ships a replay for, in English and German", async () => {
+  it.each([
+    ["firefox", "en"], ["chrome", "en"], ["thunderbird", "en"], ["chrome", "de"],
+  ] as const)("draws the shipped %s replay in %s", async (app, language) => {
+    locale.current = language;
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
-    for (const [id, name] of [["firefox", "Firefox"], ["chrome", "Google Chrome"], ["thunderbird", "Thunderbird"]]) {
-      cleanup();
-      await open(`?app=${id}`);
-      await waitFor(() => expect(text()).toContain(refusedOldCount(name)), { timeout: 5000 });
-    }
-    cleanup();
-    locale.current = "de";
-    await open("?app=chrome");
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Google Chrome", patchPolicyGerman)), { timeout: 5000 });
-    expect(text()).toContain(patchPolicyGerman.refusedCheck);
-  });
+    await open(`?app=${app}`);
+    const copy = language === "de" ? patchPolicyGerman : patchPolicyEnglish;
+    await screen.findByText(copy.referenceTitle, {}, { timeout: 15000 });
+    if (app === "chrome") expect(text()).toContain("Google Chrome");
+  }, 20000);
 
   it("says an exchange that named only patch_walk/1 needs no update here, and falls back", async () => {
     // patch_walk/1 is never published (ruled 2026-11-27): a build offered only it says so in words,
@@ -128,7 +108,7 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     expect(text()).toContain(walkEnglish.fallback(sentence));
     expect(text()).toContain("Nothing on this instance needs updating");
     expect(text()).not.toContain("update LoonInspect");
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
     expect(walkApi.getPatchPolicyWalk).not.toHaveBeenCalled();
   });
 
@@ -142,7 +122,7 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     feedApi.getPatchPolicyApps.mockRejectedValue(new ApiError(500, null));
     await open();
     expect(text()).toContain(walkEnglish.appsFailed(500));
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
     feedApi.getPatchPolicyApps.mockRejectedValue(new TypeError("Failed to fetch"));
     cleanup();
     await open();
@@ -155,7 +135,7 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     await open();
     expect(text()).toContain(en.patchPolicy.catalogFailed);
     expect(text()).not.toContain(walkEnglish.catalogFailed);
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
   });
 
   it("says it is reading before either answer lands", async () => {
@@ -934,9 +914,6 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
   });
 
   it("is not offered on the reference replays: an address naming one says why in one sentence and opens their first stop, in English and German", async () => {
-    // A hand-made schema-3 replay stands in for the shipped files, which are refused as the old count,
-    // so the first stop the fallback opens on is drawn.
-    replayApi.loadReplay.mockImplementation(() => Promise.resolve({ replay: readReplay(heldLineReplay()).replay }));
     for (const [language, words, copy] of [["en", walkEnglish, patchPolicyEnglish], ["de", walkGerman, patchPolicyGerman]] as const) {
       locale.current = language;
       feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
