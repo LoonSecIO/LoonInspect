@@ -1,0 +1,82 @@
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { ApiError, apiRequest } from "@/config/api";
+import { useLocale } from "@/i18n/LocaleContext";
+import { coverageColors, valueColor, type AttributeValue } from "./attributeColors";
+
+type Reason = "not_chartable" | "not_tracked" | "muted" | "too_many_values" | "no_changes_recorded";
+interface Day {
+  day: string; counts: number[]; total: number; other: number; noValue: number; notReported: number;
+}
+interface History {
+  since: string | null; reason: Reason | null; values: AttributeValue[]; days: Day[];
+}
+
+function DailyCounts({ history, currentValues }: { history: History; currentValues: AttributeValue[] }) {
+  const { t } = useLocale();
+  const w = t.attributeHistory;
+  const colors = new Map(currentValues.map((value, i) => [value, valueColor(i)]));
+  for (const value of history.values) if (!colors.has(value)) colors.set(value, valueColor(colors.size));
+  const columns = history.values.map(value => ({ label: String(value), color: colors.get(value)! }));
+  columns.push({ label: w.other, color: coverageColors.other }, { label: t.attributeDetail.noValue, color: coverageColors.noValue },
+    { label: t.attributeDetail.notReported, color: coverageColors.notReported });
+  const rows = history.days.map(day => ({ ...day, segments: [...day.counts, day.other, day.noValue, day.notReported] }));
+  const max = Math.max(1, ...rows.map(row => row.segments.reduce((sum, n) => sum + n, 0)));
+  return <>
+    <p>{w.counts}</p>
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">{columns.map(({ label, color }, i) =>
+      <li key={i}><span aria-hidden="true" className="mr-1 inline-block size-3" style={{ background: color }} />{label}</li>)}</ul>
+    <div className="overflow-x-auto" aria-hidden="true">
+      <span className="text-xs">{w.scale(max)}</span>
+      <div className="flex h-32 items-end gap-px border-b" style={{ minWidth: rows.length * 4 }}>
+        {rows.map(row => <div key={row.day} className="flex h-full flex-1 flex-col-reverse" title={row.day}>
+          {row.segments.map((n, i) => n > 0 && <div key={i} style={{ height: n / max * 100 + "%", background: columns[i].color }}
+            title={row.day + " · " + columns[i].label + " (" + n + ")"} />)}
+        </div>)}
+      </div>
+      <div className="flex justify-between text-xs"><span>{rows[0].day}</span><span>{rows.at(-1)?.day}</span></div>
+    </div>
+    <details><summary>{w.table}</summary><div className="max-h-96 overflow-auto">
+      <table className="text-left text-sm"><caption className="sr-only">{w.table}</caption><thead><tr>
+        <th scope="col">{w.day}</th><th scope="col">{w.devices}</th>
+        {columns.map((column, i) => <th scope="col" key={i} className="px-2">{column.label}</th>)}
+      </tr></thead><tbody>{rows.map(row => <tr key={row.day}><th scope="row">{row.day}</th><td>{row.total}</td>
+        {row.segments.map((n, i) => <td key={i} className="px-2">{n}</td>)}</tr>)}</tbody></table>
+    </div></details>
+  </>;
+}
+
+export function AttributeHistory({ attribute, scope, currentValues }: { attribute: string; scope: string; currentValues: AttributeValue[] }) {
+  const { t } = useLocale();
+  const w = t.attributeHistory;
+  const [params, setParams] = useSearchParams();
+  const range = params.get("historyDays");
+  const days = range === "90" || range === "365" ? range : "30";
+  const url = "/attributes/" + encodeURIComponent(attribute) + "/history?" + new URLSearchParams({ deviceScope: scope, days });
+  const [result, setResult] = useState<{ url: string; data?: History; error?: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest<History>(url, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setResult({ url, data });
+    }).catch(error => {
+      if (!controller.signal.aborted) setResult({ url, error: error instanceof ApiError && error.status === 403 && error.detail?.startsWith("Value charts are off") ? t.attributeDetail.off :
+        error instanceof ApiError && error.status === 404 ? t.attributeDetail.unavailable : w.failed });
+    });
+    return () => controller.abort();
+  }, [url, t, w]);
+  const state = result?.url === url ? result : undefined;
+  const data = state?.data;
+  const tracking = data?.reason === "not_tracked" || data?.reason === "muted";
+  return <section aria-label={w.title} className="space-y-2 rounded-lg border p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-semibold">{w.title}</h2>
+      <label>{w.period} <select value={days} onChange={e => {
+        const next = new URLSearchParams(params); next.set("historyDays", e.target.value); setParams(next);
+      }}>{[30, 90, 365].map(n => <option key={n} value={n}>{w.days(n)}</option>)}</select></label>
+    </div>
+    {state?.error ? <p role="alert">{state.error}</p> : !data ? <p>{t.auth.loading}</p> : <>
+      {data.since && <p>{w.coverage(data.since)}</p>}
+      {data.reason && <p>{w[data.reason]} {tracking && <Link className="underline" to="/settings/change-tracking">{t.nav.changeTracking}</Link>}</p>}
+      {data.days.length > 0 && <DailyCounts history={data} currentValues={currentValues} />}
+    </>}
+  </section>;
+}

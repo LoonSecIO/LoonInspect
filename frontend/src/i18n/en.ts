@@ -408,6 +408,19 @@ export const en = {
       "The technical detail is in the browser console. It is deliberately not shown here: a render error can quote fragments of this instance's data.",
     reload: "Reload the page"
   },
+  attributeHistory: {
+    scale: (n: number) => "Scale: 0–" + n + " counts",
+    title: "Daily attribute history", period: "Period", days: (n: number) => n + " days", table: "Daily counts table",
+    day: "UTC day", devices: "Macs present", other: "Other values",
+    coverage: (date: string) => "Retained change log begins " + date + " (UTC).",
+    counts: "End-of-day counts use the current device filter and each Mac’s recorded presence. A Mac with several values can count in several segments.",
+    not_chartable: "This attribute has no value history chart. Use the device table for individual values.",
+    not_tracked: "Change tracking is off for this attribute. Review its tracking settings.",
+    muted: "This extension attribute is muted. Review its mute setting.",
+    too_many_values: "The chart shows the top 12 values by device-days. See Other values for Macs with remaining answers.",
+    no_changes_recorded: "No changes were recorded for this selection in the available period. Try a longer period or check change tracking.",
+    failed: "History could not be loaded. Check the device filter and reload.",
+  },
   attributeDetail: {
     unique: "Identifier and personal attributes show per-device values only.", empty: "No Macs match this scope.",
     noValue: "No value", notReported: "Not reported", multi: "A Mac with two values is counted under both.",

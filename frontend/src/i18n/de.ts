@@ -375,6 +375,19 @@ export const de: Translations = {
       "Die technischen Details stehen in der Browser-Konsole. Sie werden hier bewusst nicht angezeigt: Ein Render-Fehler kann Fragmente der Daten dieser Instanz enthalten.",
     reload: "Seite neu laden"
   },
+  attributeHistory: {
+    scale: (n: number) => "Skala: 0–" + n + " Zählungen",
+    title: "Täglicher Attributverlauf", period: "Zeitraum", days: (n: number) => n + " Tage", table: "Tabelle der Tageswerte",
+    day: "UTC-Tag", devices: "Anwesende Macs", other: "Weitere Werte",
+    coverage: (date: string) => "Das aufbewahrte Änderungsprotokoll beginnt am " + date + " (UTC).",
+    counts: "Die Tagesendwerte berücksichtigen den aktuellen Gerätefilter und die erfasste Anwesenheit jedes Macs. Ein Mac mit mehreren Werten kann in mehreren Segmenten zählen.",
+    not_chartable: "Für dieses Attribut gibt es kein Verlaufsdiagramm. Einzelwerte stehen in der Gerätetabelle.",
+    not_tracked: "Die Änderungsverfolgung ist für dieses Attribut deaktiviert. Prüfen Sie die Einstellungen zur Änderungsverfolgung.",
+    muted: "Dieses Erweiterungsattribut ist stummgeschaltet. Prüfen Sie die Stummschaltung.",
+    too_many_values: "Das Diagramm zeigt die zwölf häufigsten Werte nach Gerätetagen. Macs mit übrigen Antworten stehen unter Weitere Werte.",
+    no_changes_recorded: "Für diese Auswahl wurden im verfügbaren Zeitraum keine Änderungen erfasst. Wählen Sie einen längeren Zeitraum oder prüfen Sie die Änderungsverfolgung.",
+    failed: "Der Verlauf konnte nicht geladen werden. Prüfen Sie den Gerätefilter und laden Sie die Seite neu.",
+  },
   attributeDetail: {
     unique: "Bei Kennungen und persönlichen Attributen erscheinen die Werte nur pro Gerät.", empty: "Kein Mac entspricht diesem Filter.",
     noValue: "Kein Wert", notReported: "Nicht gemeldet", multi: "Ein Mac mit zwei Werten wird bei beiden gezählt.",

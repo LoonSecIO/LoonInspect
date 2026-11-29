@@ -20,6 +20,7 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/attributes") return Response.json([key, builtin].map(id => ({ key: id, label: id, departed: id === key,
       chartable, origin: id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
+    if (url.pathname.endsWith("/history")) return Response.json({ since: null, reason: "no_changes_recorded", values: [], days: [] });
     if (url.pathname === "/api/devices") return Response.json({ total: 1, corpusAsOf: null,
       items: [{ id: 4, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] }] });
     return answer(url);

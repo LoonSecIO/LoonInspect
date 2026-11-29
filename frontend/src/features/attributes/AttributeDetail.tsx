@@ -8,6 +8,8 @@ import { deviceFilterParams } from "@/features/devices/api";
 import { ScopeBar } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import { useLocale } from "@/i18n/LocaleContext";
+import { AttributeHistory } from "./AttributeHistory";
+import { coverageColors, valueColor } from "./attributeColors";
 import type { Attribute } from "./AttributesPage";
 
 type Scalar = string | number | boolean;
@@ -17,7 +19,7 @@ interface Breakdown {
   total: number; distinctCount: number; unique: boolean; multiValued: boolean; unparsed?: number;
 }
 type Filter = ReturnType<typeof useDeviceScopeBar>;
-const colors = ["#2563eb", "#b45309", "#047857", "#9333ea", "#be123c", "#036973"];
+
 
 function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string; filter: Filter }) {
   const w = useLocale().t.attributeDetail;
@@ -26,35 +28,35 @@ function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string
   if (data.unique) return <p>{w.unique}</p>;
   const exact = (value: string, operator: ScopeRule["operator"] = "is"): ScopeRule =>
     ({ field: "attribute", key: attribute, operator, value });
-  const buckets = data.rows.map(row => {
-    if (!("value" in row)) return { label: w.range(row.from, row.to), count: row.count, special: false, rule: null };
+  const buckets = data.rows.map((row, i) => {
+    if (!("value" in row)) return { label: w.range(row.from, row.to), count: row.count, special: false, color: valueColor(i), rule: null };
     const token = row.filterValue === undefined ? String(row.value) : row.filterValue;
-    return { label: row.filterValue ?? String(row.value), count: row.count, special: false, rule: token === null ? null : exact(token) };
+    return { label: row.filterValue ?? String(row.value), count: row.count, special: false, color: valueColor(i), rule: token === null ? null : exact(token) };
   });
-  for (const [label, count, rule] of [
-    [w.other(data.otherValues), data.otherDevices, null], [w.unparsed, data.unparsed ?? 0, null],
-    [w.noValue, data.noValue, null], [w.notReported, data.notReported, attribute.startsWith("field:") ? exact("", "unknown") : null],
+  for (const [label, count, rule, color] of [
+    [w.other(data.otherValues), data.otherDevices, null, coverageColors.other], [w.unparsed, data.unparsed ?? 0, null, coverageColors.unparsed],
+    [w.noValue, data.noValue, null, coverageColors.noValue], [w.notReported, data.notReported, attribute.startsWith("field:") ? exact("", "unknown") : null, coverageColors.notReported],
   ] as const) {
-    if (count) buckets.push({ label, count, rule, special: true });
+    if (count) buckets.push({ label, count, rule, color, special: true });
   }
   const canPie = !data.multiValued && data.distinctCount <= 6 && buckets.length <= 6 && buckets.reduce((n, b) => n + b.count, 0) === data.total;
   const chartPie = pie && canPie;
   let end = 0;
-  const stops = chartPie && buckets.map(({ count }, i) => {
+  const stops = chartPie && buckets.map(({ count, color }) => {
     const start = end;
     end += count / data.total * 100;
-    return colors[i] + " " + start + "% " + end + "%";
+    return color + " " + start + "% " + end + "%";
   }).join(", ");
   return <section className="space-y-2" aria-label={w.breakdown}>
     {data.multiValued && <p>{w.multi}</p>}
     {canPie && <button className="underline" onClick={() => setPie(!pie)}>{chartPie ? w.bars : w.pie}</button>}
     {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
-    <ul className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
+    <ul className="space-y-2">{buckets.map(({ label, count, rule, special, color }, i) => {
       const next = rule && filter.withRule(rule, true);
       const content = <>
-        {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
+        {chartPie && <span className="mr-2 inline-block size-3" style={{ background: color }} />}
         <span>{label} ({count}){!next && " · " + w.noExact}</span>
-        {!chartPie && <span aria-hidden="true" className="block h-2 rounded bg-blue-600" style={{ width: count / data.total * 100 + "%" }} />}
+        {!chartPie && <span aria-hidden="true" className="block h-2 rounded" style={{ background: color, width: count / data.total * 100 + "%" }} />}
       </>;
       return <li key={i} className={special ? "border-t pt-2" : ""}>
         {next ? <button type="button" className="block w-full text-left underline" onClick={() => filter.setScope(next)}>
@@ -114,6 +116,7 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
     <h1 className="text-3xl font-bold">{title}</h1>
     {entry?.departed && <p>{w.departed}</p>}
     {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} /> : <p>{t.auth.loading}</p>}
+    {data && <AttributeHistory attribute={attribute} scope={raw} currentValues={data.rows.flatMap(row => "value" in row ? [row.value] : [])} />}
     {(data || error === "off") && <DeviceTable query={query} onPageChange={page => {
       const next = new URLSearchParams(params); next.set("page", String(page)); setParams(next);
     }} extraColumn={{ header: title, cell: device => device.attributeValues?.length ? device.attributeValues.map(String).join(", ") :
