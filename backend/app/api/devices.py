@@ -1,3 +1,5 @@
+"""Serve device inventory, scope-filtered lists and CSV exports using app.core.device_scope and app.core.device_csv."""
+
 from __future__ import annotations
 
 import re
