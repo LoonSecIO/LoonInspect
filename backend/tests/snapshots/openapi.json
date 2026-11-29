@@ -1414,7 +1414,14 @@
           },
           "rows": {
             "items": {
-              "$ref": "#/components/schemas/Bucket"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Bucket"
+                },
+                {
+                  "$ref": "#/components/schemas/RangeBucket"
+                }
+              ]
             },
             "title": "Rows",
             "type": "array"
@@ -1426,6 +1433,10 @@
           "unique": {
             "title": "Unique",
             "type": "boolean"
+          },
+          "unparsed": {
+            "title": "Unparsed",
+            "type": "integer"
           }
         },
         "required": [
@@ -1437,7 +1448,8 @@
           "otherValues",
           "rows",
           "total",
-          "unique"
+          "unique",
+          "unparsed"
         ],
         "title": "Breakdown",
         "type": "object"
@@ -6342,6 +6354,113 @@
           "count"
         ],
         "title": "Highlight",
+        "type": "object"
+      },
+      "History": {
+        "properties": {
+          "days": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HistoryDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_chartable",
+                  "not_tracked",
+                  "muted",
+                  "too_many_values",
+                  "no_changes_recorded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "values": {
+            "default": [],
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "title": "History",
+        "type": "object"
+      },
+      "HistoryDay": {
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "noValue": {
+            "title": "Novalue",
+            "type": "integer"
+          },
+          "notReported": {
+            "title": "Notreported",
+            "type": "integer"
+          },
+          "other": {
+            "title": "Other",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "counts",
+          "day",
+          "noValue",
+          "notReported",
+          "other",
+          "total"
+        ],
+        "title": "HistoryDay",
         "type": "object"
       },
       "HostDetectionOut": {
@@ -11499,6 +11618,43 @@
         "title": "ProvidersOut",
         "type": "object"
       },
+      "RangeBucket": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "From"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "count",
+          "from",
+          "to"
+        ],
+        "title": "RangeBucket",
+        "type": "object"
+      },
       "RankedGroup": {
         "properties": {
           "classification": {
@@ -15161,6 +15317,16 @@
           },
           {
             "in": "query",
+            "name": "exact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Exact",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -15195,6 +15361,77 @@
           }
         },
         "summary": "Attribute Breakdown",
+        "tags": [
+          "attributes"
+        ]
+      }
+    },
+    "/api/attributes/{key}/history": {
+      "get": {
+        "operationId": "attribute_history_api_attributes__key__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deviceScope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Devicescope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attribute History",
         "tags": [
           "attributes"
         ]

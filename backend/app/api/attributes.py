@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.derive import merge_policy_settings
 from app.core.attribute_breakdown import Breakdown, breakdown
+from app.core.attribute_history import History, history
 from app.core.attribute_registry import Attribute, attributes, visible_definitions
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
@@ -47,9 +48,22 @@ async def set_chartability(
 async def attribute_breakdown(
     key: str,
     device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
+    exact: bool = False,
     limit: int = Query(25, ge=1, le=1000),
     db: AsyncSession = Depends(get_scope_snapshot_db),
 ) -> Breakdown:
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
-    return await breakdown(db, key, scope, limit)
+    return await breakdown(db, key, scope, limit, exact)
+
+
+@router.get("/{key}/history", dependencies=[Depends(require(Permission.DEVICE_READ))])
+async def attribute_history(
+    key: str,
+    device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
+    days: int = Query(30, ge=1, le=365),
+    db: AsyncSession = Depends(get_scope_snapshot_db),
+) -> History:
+    scope = parse_scope(device_scope)
+    await prepare_scope(db, scope)
+    return await history(db, key, scope, days)

@@ -91,6 +91,7 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         result = await read(key, params | {"limit": 1})
         assert result == {
             "rows": [{"value": "A", "count": 2}, {"value": "Unused", "count": 0}],
+            "unparsed": 0,
             "noValue": 1,
             "notReported": 1,
             "total": 4,
@@ -121,11 +122,12 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         devices = await client.get("/api/devices", params=query | {"withAttribute": unknown["key"]})
         assert scoped["notReported"] == scoped["total"] == devices.json()["total"] == 3
         slots = await read("field:hardware.openRamSlots")
-        assert slots["rows"] == [{"value": 0, "count": 4}] and type(slots["rows"][0]["value"]) is int
+        assert slots["rows"] == [{"from": 0, "to": 0, "count": 4}] and type(slots["rows"][0]["from"]) is int
         for private_key in ("field:hardware.serialNumber", "field:user_and_location.email"):
             private = await read(private_key)
             assert private["unique"] and private["distinctCount"] == 4 and private["rows"] == []
             assert marker not in json.dumps(private)
+            assert await read(private_key, params | {"exact": "true"}) == private
         missing = await client.get("/api/attributes/unknown-key/breakdown")
         assert missing.status_code == 404 and "Unknown attribute 'unknown-key'" in missing.json()["detail"]
         assert (await client.put(toggle, json={"chartable": False})).is_success
@@ -135,3 +137,99 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
             db.add(Collection(mdm_connection_id=cid, name=marker, kind="webhook", quarantined_extension_attributes=[marker]))
             await db.commit()
         assert (await client.get(url)).status_code == 404
+
+
+async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
+    tenant = tenants["t1"]
+    numbers = [["-10", "0", "0", "bad", "also bad"], ["001", "+1"], ["109"], []]
+    dates = ["2020-02-29", "2024-03-01T00:15:00+01:00", "2024-02-30", "not a date"]
+    times = [["2024-01-01", "2024-01-01T23:30:00Z"], ["2024-03-31T01:00:00+02:00"], ["2024-03-31"], ["2024-00-01", "infinity"]]
+    async with session_for_tenant(tenant["tenant_id"]) as db:
+        conn = MdmConnection(name=uuid.uuid4().hex, provider="jamf", base_url="https://example.invalid")
+        db.add(conn)
+        await db.flush()
+        cid = conn.id
+
+        async def observe(obs):
+            await record_observation(db, connection_id=cid, observation=obs, aperture_digest="ranges", trigger="sweep")
+
+        for definition, declared, options in (
+            ("n", "INTEGER", {}),
+            ("wide", "INTEGER", {}),
+            ("d", "DATE_TIME", {}),
+            ("p", "INTEGER", {"type": "POPUP", "popupChoices": ["001", "002"]}),
+        ):
+            await observe(
+                canonicalize_extension_attribute_definition(
+                    {
+                        "id": definition,
+                        "name": definition,
+                        "dataType": declared,
+                        "inputType": options,
+                    }
+                )
+            )
+        for i, (values, date, stamps) in enumerate(zip(numbers, dates, times, strict=True)):
+            subject = str(i)
+            mac = Device(
+                mdm_connection_id=cid,
+                external_id=subject,
+                hostname="fixture",
+                serial_number=f"range-{i}",
+                mdm_provider="jamf",
+                managed=i < 2,
+            )
+            db.add(mac)
+            await db.flush()
+            for definition, answers in (("n", values), ("wide", [str(2**53 - 1 + i)]), ("d", stamps), ("p", ["001"])):
+                db.add(DeviceExtensionAttribute(device_id=mac.id, definition_id=definition, values=answers, source="general"))
+            await observe(canonicalize_computer({"id": subject, "purchasing": {"warrantyDate": date}}))
+        await db.commit()
+
+    async with _client(tenant) as client:
+
+        async def get(key, rules=(), **kwargs):
+            scope = json.dumps({"connectionId": cid, "rules": rules})
+            response = await client.get(f"/api/attributes/{key}/breakdown", params={"deviceScope": scope, **kwargs})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        for definition in ("n", "d", "p", "wide"):
+            path = f"/api/attributes/ea:{cid}:{definition}/breakdown"
+            assert (await client.get(path)).status_code == 403
+            assert (await client.get(path, params={"exact": "true"})).status_code == 403
+            toggle = f"/api/attributes/ea/{cid}/{definition}/chartability"
+            assert (await client.put(toggle, json={"chartable": True})).is_success
+
+        wide = await get(f"ea:{cid}:wide")
+        assert wide["rows"] == [
+            {"from": edge, "to": edge, "count": 1}
+            for edge in (9007199254740991, "9007199254740992", "9007199254740993", "9007199254740994")
+        ]
+        number = f"ea:{cid}:n"
+        numeric = await get(number)
+        assert numeric["rows"] == [
+            {"from": -10, "to": -1, "count": 1},
+            {"from": 0, "to": 9, "count": 2},
+            {"from": 100, "to": 109, "count": 1},
+        ]
+        assert numeric["unparsed"] == 1 and numeric["noValue"] == 1 and numeric["multiValued"]
+        half = await get(number, [{"field": "managed", "operator": "is", "value": "true"}])
+        assert half["total"] == 2 and all(row["from"] == row["to"] for row in half["rows"])
+        exact = await get(number, exact="true")
+        assert {row["value"] for row in exact["rows"]} == {"-10", "0", "001", "+1", "109", "bad", "also bad"}
+        assert exact["unparsed"] == 1
+        monthly = await get("field:purchasing.warrantyDate")
+        assert monthly["rows"] == [
+            {"from": "2020-02-01", "to": "2020-02-29", "count": 1},
+            {"from": "2024-02-01", "to": "2024-02-29", "count": 1},
+        ]
+        assert monthly["unparsed"] == 2 and monthly["notReported"] == 0
+        date_literals = await get("field:purchasing.warrantyDate", exact="true")
+        assert {row["value"] for row in date_literals["rows"]} == {dates[0], "2024-02-29T23:15:00Z", *dates[2:]}
+        assert date_literals["unparsed"] == 2
+        daily = await get(f"ea:{cid}:d")
+        assert daily["rows"] == [{"from": day, "to": day, "count": 1} for day in ("2024-01-01", "2024-03-30", "2024-03-31")]
+        assert daily["unparsed"] == 1
+        popup = await get(f"ea:{cid}:p")
+        assert popup["rows"] == [{"value": "001", "count": 4}, {"value": "002", "count": 0}]

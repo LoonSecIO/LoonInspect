@@ -2204,7 +2204,9 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
 
-**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
+**A group is missing from Devices › Groups.** If the scope bar shows a different Jamf connection from the one that owns the group, choose **Clear device scope** to see groups across connections. This also clears the other device conditions. Clear the name search, kind and site filters, and turn off the empty-groups filter. That filter shows a group only when both its member count and its unknown count are zero within the selected device scope.
+
+If the group is still missing, open the latest catalog or device sweep run log for its connection. Look for “Smart group definitions unreadable” or “Static group definitions unreadable”. Check that the Jamf API role has **Read Smart Computer Groups** or **Read Static Computer Groups** for the missing kind. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
@@ -3269,6 +3271,11 @@ complaints are the same check run in opposite directions.
    holds the evidence those rows were derived from, but the Changes page does not re-derive, and
    the artifact search reads only the rows that remain. A dump from before the purge is the way
    back ([`operations.md`](operations.md) §3); set the value you meant before restoring it.
+
+4. **The attribute chart starts later than expected.** Compare the requested UTC window with the
+   response’s `since` date. History starts at the later of the oldest retained change in this tenant
+   and the retention cutoff. A Mac contributes from its first observation until its departure.
+   The log cannot date when tracking was enabled or recover edits it never recorded.
 
 ## 25. "LoonInspect.app will not open, or opens and says it could not start"
 
@@ -4859,6 +4866,9 @@ the build (§8).
 ### An extension attribute cannot be approved for charts
 
 If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
+
+If an integer or date breakdown reports a nonzero `unparsed` count, repeat the request
+with `exact=true` and the same `deviceScope` to see the stored answers.
 
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.

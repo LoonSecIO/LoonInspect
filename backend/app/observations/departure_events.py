@@ -348,7 +348,7 @@ async def _current_spans(db: AsyncSession, connection_id: int, kind: str, ids: l
         select(ObservationSpan.subject_id, ObservationSpan.label, ObservationSpan.last_observed_at).where(
             ObservationSpan.mdm_connection_id == connection_id,
             ObservationSpan.subject_kind == kind,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
             ObservationSpan.subject_id.in_(ids),
         )
     )
@@ -402,7 +402,7 @@ async def _group_device_count(db: AsyncSession, connection_id: int, subject_id: 
         .where(
             ObservationSpan.mdm_connection_id == connection_id,
             ObservationSpan.subject_kind == SUBJECT_COMPUTER,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
             or_(*carries),
         )
     )

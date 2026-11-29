@@ -93,13 +93,14 @@ def group_predicate(group, now):
     )
 
 
-def scoped_devices(scope: DeviceScope, now: datetime | None = None):
+def scoped_devices(scope: DeviceScope, now: datetime | None = None, *, include_historical=False):
     now = now or datetime.now(UTC)
     stmt = select(Device.id, Device.mdm_connection_id, Device.external_id, Device.last_check_in, Device.last_inventory_at).where(
         Device.platform == "macos",
         Device.mdm_provider == "jamf",
-        ~gone_for_good(Device.mdm_connection_id, Device.external_id, at=now),
     )
+    if not include_historical:
+        stmt = stmt.where(~gone_for_good(Device.mdm_connection_id, Device.external_id, at=now))
     if scope.connection_id is not None:
         stmt = stmt.where(Device.mdm_connection_id == scope.connection_id)
     if scope.mode == "smart_group":

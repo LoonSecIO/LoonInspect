@@ -157,7 +157,7 @@ async def _returned_by_serial(
     for start in range(0, len(subject_ids), _DEPARTED_BATCH):
         mine = (
             ObservationSpan.mdm_connection_id == connection_id,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
             ObservationSpan.subject_id.in_(subject_ids[start : start + _DEPARTED_BATCH]),
         )
         keys = select(ObservationSpan.subject_id, ObservationSpan.serial_number, ObservationSpan.udid)
@@ -191,7 +191,7 @@ async def reconcile_census(
                 select(ObservationSpan.subject_id).where(
                     ObservationSpan.mdm_connection_id == connection_id,
                     ObservationSpan.subject_kind == subject_kind,
-                    ObservationSpan.is_current.is_(True),
+                    ObservationSpan.is_current,
                 )
             )
         )
