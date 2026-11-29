@@ -83,7 +83,7 @@ export function AttributeHistory({ attribute, scope, currentValues }: { attribut
       }}>{[30, 90, 365].map(n => <option key={n} value={n}>{w.days(n)}</option>)}</select></label>
     </div>
     {state?.error ? <p role="alert">{state.error}</p> : !data ? <p>{t.auth.loading}</p> : <>
-      {data.since && <p>{w.coverage(data.since)}</p>}
+      {data.since && <p>{(attribute.startsWith("group:") ? w.groupCoverage : w.coverage)(data.since)}</p>}
       {data.reason && <p>{w[data.reason]} {tracking && <Link className="underline" to="/settings/change-tracking">{t.nav.changeTracking}</Link>}</p>}
       {data.days.length > 0 && <DailyCounts history={data} currentValues={currentValues} dayUrl={day => changesUrl(attribute, scope, day)} />}
     </>}

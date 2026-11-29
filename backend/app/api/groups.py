@@ -1,7 +1,7 @@
 """Census definitions and their three-way membership counts in the selected Mac population."""
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -9,11 +9,12 @@ from app.api.smart_groups import group_definitions, ranked_groups
 from app.core.auth import require
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
+from app.core.group_membership import group_rows, membership_answers, projection_join
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
 from app.models.schema import DeviceGroupMembership, ObservationSpan
 from app.observations.departure import open_departures
-from app.schemas.smart_groups import GroupList, GroupOut
+from app.schemas.smart_groups import GroupDetail, GroupList, GroupOut
 
 router = APIRouter(tags=["groups"])
 
@@ -21,13 +22,7 @@ router = APIRouter(tags=["groups"])
 async def membership_counts(db, scope):
     devices = scoped_devices(scope)
     p = DeviceGroupMembership
-    population = (
-        select(devices.c.mdm_connection_id.label("connection"), p.group_ids)
-        .select_from(
-            devices.outerjoin(p, and_(p.mdm_connection_id == devices.c.mdm_connection_id, p.subject_id == devices.c.external_id))
-        )
-        .cte()
-    )
+    population = select(devices.c.mdm_connection_id.label("connection"), p.group_ids).select_from(projection_join(devices)).cte()
     totals = (
         select(population.c.connection, func.count().label("total"), func.count(population.c.group_ids).label("known"))
         .group_by(population.c.connection)
@@ -46,6 +41,11 @@ async def membership_counts(db, scope):
         if gid is not None:
             members[conn, gid] = count
     return populations, members
+
+
+def definition_changed(span, previous):
+    current = span.section_digests[GROUP_DEFINITION_SECTION].astext
+    return current.is_distinct_from(previous.section_digests[GROUP_DEFINITION_SECTION].astext)
 
 
 @router.get("/api/groups", dependencies=[Depends(require(Permission.DEVICE_READ))])
@@ -67,9 +67,7 @@ async def groups(
         .join(previous, previous.id == span.previous_id)
         .where(
             span.subject_kind == SUBJECT_COMPUTER_GROUP,
-            span.section_digests[GROUP_DEFINITION_SECTION].astext.is_distinct_from(
-                previous.section_digests[GROUP_DEFINITION_SECTION].astext
-            ),
+            definition_changed(span, previous),
         )
         .group_by(span.mdm_connection_id, span.subject_id)
     )
@@ -100,3 +98,50 @@ async def groups(
         )
     items.sort(key=lambda row: (row.name or "", row.mdm_connection_id, row.id))
     return GroupList(items=items, total=len(items))
+
+
+@router.get(
+    "/api/groups/{connection_id}/{group_id}",
+    dependencies=[Depends(require(Permission.DEVICE_READ))],
+    response_model_exclude_unset=True,
+)
+async def group_detail(
+    connection_id: int,
+    group_id: str,
+    device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
+    db: AsyncSession = Depends(get_scope_snapshot_db),
+) -> GroupDetail:
+    scope = parse_scope(device_scope)
+    await prepare_scope(db, scope)
+    span = ObservationSpan
+    identity = (span.mdm_connection_id == connection_id, span.subject_id == group_id)
+    definition = (await db.execute(group_rows().where(*identity))).one_or_none() if 0 < connection_id <= 2147483647 else None
+    if definition is None:
+        raise HTTPException(404, "Group unavailable. Check the connection, group ID and catalog collection.")
+    current, body = definition
+    answers = membership_answers(scoped_devices(scope), connection_id, group_id).subquery()
+    counts = dict((await db.execute(select(answers.c.answer, func.count()).group_by(answers.c.answer))).all())
+    previous = aliased(span)
+    revisions = (
+        select(span.first_observed_at)
+        .join(previous, previous.id == span.previous_id)
+        .where(*identity, span.subject_kind == SUBJECT_COMPUTER_GROUP, definition_changed(span, previous))
+    )
+    dates = await db.scalars(revisions.order_by(span.first_observed_at.desc()))
+    departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
+    smart = body.get("smartGroup") is not False
+    return GroupDetail(
+        mdm_connection_id=connection_id,
+        id=group_id,
+        name=current.label or body.get("name"),
+        kind="smart" if smart else "static",
+        site_id=str(body["siteId"]) if body.get("siteId") is not None else None,
+        criteria=body.get("criteria", []) if smart else [],
+        membership_basis="last_inventory" if smart else "manual_assignment",
+        definition_changes=list(dates),
+        departed_at=departed.get((connection_id, group_id)),
+        attribute_key=f"group:{connection_id}:{group_id}",
+        members=counts.get("in", 0),
+        not_members=counts.get("not_in", 0),
+        unknown=counts.get("unknown", 0),
+    )

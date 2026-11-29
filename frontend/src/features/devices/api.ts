@@ -5,6 +5,7 @@ import type { DeviceDetail, DeviceFilters, DeviceListResponse, DeviceObservation
 export function deviceFilterParams(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
 
+  if (filters.mdmConnectionId !== undefined) params.set("mdmConnectionId", String(filters.mdmConnectionId));
   if (filters.deviceScope) params.set("deviceScope", scopeJson(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
   if (filters.osVersion) {

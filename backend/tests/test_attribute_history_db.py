@@ -33,17 +33,13 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
         await db.flush()
         cid = source.id
 
-        async def observe(observation, stamp, connection=source):
+        async def observe(observation, stamp, source=source):
+            cid = source.id
             result = await record_observation(
-                db,
-                connection_id=connection.id,
-                observation=observation,
-                aperture_digest=marker,
-                collected_at=stamp,
-                trigger="sweep",
+                db, connection_id=cid, observation=observation, aperture_digest=marker, collected_at=stamp, trigger="sweep"
             )
             await derive_and_record(
-                db, connection=connection, observation=observation, result=result, collected_at=stamp, trigger="sweep"
+                db, connection=source, observation=observation, result=result, collected_at=stamp, trigger="sweep"
             )
 
         await observe(canonicalize_extension_attribute_definition({"id": marker, "name": "Choices"}), baseline)
@@ -131,9 +127,7 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
         }
 
         async def changes(**extra):
-            response = await client.get("/api/changes", params=query | extra)
-            assert response.status_code == 200, response.text
-            return response.json()
+            return (await client.get("/api/changes", params=query | extra)).raise_for_status().json()
 
         feed = await changes()
         assert {(r["mdmConnectionId"], r["subjectId"]) for r in feed["items"]} == {(cid, "gone"), (cid, "old")}

@@ -78,6 +78,7 @@ ALIASES = {
 # Parameters that name no tenant's row: one value any tenant may send.
 SHARED = {
     "definition_id": "route-sweep",
+    "group_id": "route-sweep",
     "revision": 1,
     "app": "route-sweep",  # an app in LoonSec's patch-policy data (#614): global, like the document itself
     "app_hash": "0" * 32,  # an installed app (#899): a hash of its name and bundle ID, alike in every tenant
@@ -150,6 +151,7 @@ KNOWN: dict[tuple[str, str], str] = {}
 # The own lane's routes that end at a designed refusal, by what the second tenant lacks for their main path.
 # Asserted both ways: a route that starts refusing, or stops, moves in or out of this table.
 STOPS = {
+    "the connection has no observed group definition": ["GET /api/groups/{connection_id}/{group_id}"],
     "the shared key is not an inventory attribute": ["GET /api/attributes/{key}/breakdown", "GET /api/attributes/{key}/history"],
     "the connection has no observed EA definition": ["PUT /api/attributes/ea/{connection_id}/{definition_id}/chartability"],
     "a credential the sweep does not hold: a password, code, sign-in challenge or webhook secret": [

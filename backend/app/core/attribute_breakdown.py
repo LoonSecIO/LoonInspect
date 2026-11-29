@@ -13,6 +13,7 @@ from app.core.attribute_ranges import value_relations
 from app.core.attribute_registry import ea_chartable, inventory_attributes, visible_definitions
 from app.core.attribute_values import answer_members, current_answers
 from app.core.device_scope import scoped_devices
+from app.core.group_membership import group_rows
 from app.models.schema import ChangePolicy, ObservationSection, ObservationSpan
 
 
@@ -93,6 +94,11 @@ async def chart_policy(db, key):
         for field in inventory_attributes(EffectivePolicy()):
             if field.key == key:
                 return field.chartable, field.dataType, None
+    group = re.fullmatch(r"group:([1-9][0-9]{0,9}):(.+)", key)
+    if group and int(group[1]) <= 2147483647:
+        query = group_rows().where(ObservationSpan.mdm_connection_id == int(group[1]), ObservationSpan.subject_id == group[2])
+        if await db.scalar(query.with_only_columns(ObservationSpan.id)) is not None:
+            return True, "string", ["in", "not_in", "unknown"]
     match = re.fullmatch(r"ea:([1-9][0-9]{0,9}):(.+)", key)
     if match and (connection := int(match[1])) <= 2147483647:
         definition = visible_definitions().where(

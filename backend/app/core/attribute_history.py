@@ -6,13 +6,14 @@ from itertools import groupby
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 
 from app.changes.derive import load_policy
 from app.core.attribute_breakdown import chart_policy
 from app.core.attribute_values import current_answers
 from app.core.config import settings
 from app.core.device_scope import scoped_devices
+from app.core.group_membership import membership_tracked, membership_transitions
 from app.models.schema import DeviceChange, ObservationSpan
 from app.observations.departure import departure_windows
 
@@ -117,16 +118,25 @@ def chart(runs, start, stop, since, changed):
 
 def attribute_change_predicate(key):
     change = DeviceChange
-    if key.startswith("ea:"):
-        _, connection, definition = key.split(":", 2)
+    if key.startswith("field:"):
+        section, field = key.removeprefix("field:").split(".", 1)
+        return and_(change.section == section, change.field == field)
+    kind, connection, identity = key.split(":", 2)
+    source = change.mdm_connection_id == int(connection)
+    if kind == "group":
         return and_(
-            change.section == "extension_attributes",
-            change.entry_kind == "extension_attribute",
-            change.mdm_connection_id == int(connection),
-            change.entry_identity["definitionId"].astext == definition,
+            source,
+            change.section == "group_memberships",
+            change.entry_kind == "group_membership",
+            change.entry_identity["groupId"].astext == identity,
+            change.change.in_(("added", "removed")),
         )
-    section, field = key.removeprefix("field:").split(".", 1)
-    return and_(change.section == section, change.field == field)
+    return and_(
+        source,
+        change.section == "extension_attributes",
+        change.entry_kind == "extension_attribute",
+        change.entry_identity["definitionId"].astext == identity,
+    )
 
 
 async def history(db, key, scope, days):
@@ -135,7 +145,13 @@ async def history(db, key, scope, days):
     policy = await load_policy(db)
     ea = key.startswith("ea:")
     change = DeviceChange
-    if ea:
+    group = key.startswith("group:")
+    if group:
+        _, connection, gid = key.split(":", 2)
+        if policy.group_muted(gid):
+            return History(reason="muted")
+        tracked = membership_tracked(policy, gid)
+    elif ea:
         _, _, definition = key.split(":", 2)
         if policy.extension_attribute_muted(definition):
             return History(reason="muted")
@@ -147,7 +163,13 @@ async def history(db, key, scope, days):
         return History(reason="not_tracked")
 
     now = datetime.now(UTC)
-    earliest = await db.scalar(select(func.min(change.observed_at)).where(change.observed_at <= now))
+    span = ObservationSpan
+    source = select(func.min(change.observed_at)).where(change.observed_at <= now)
+    if group:
+        source = select(func.min(span.first_observed_at)).where(
+            span.mdm_connection_id == int(connection), span.subject_kind == "computer", span.first_observed_at <= now
+        )
+    earliest = await db.scalar(source)
     if earliest is None:
         return History(reason="no_changes_recorded")
     since = earliest.date()
@@ -165,7 +187,12 @@ async def history(db, key, scope, days):
             table.subject_kind == "computer",
         )
 
-    span = ObservationSpan
+    if group:
+        first_definition = await db.scalar(
+            select(func.min(span.first_observed_at)).where(
+                span.subject_kind == "computer_group", span.mdm_connection_id == int(connection), span.subject_id == gid
+            )
+        )
     first = (
         select(mac.id, func.min(span.first_observed_at).label("enrolled"))
         .join_from(pop, span, same_subject(span))
@@ -183,17 +210,31 @@ async def history(db, key, scope, days):
     edits = defaultdict(list)
     stamp = change.observed_at.label("stamp")
     before, after = change.old_value.label("before"), change.new_value.label("after")
+    if group:
+        added = change.change == "added"
+        before = func.jsonb_build_object("value", case((added, "not_in"), else_="in")).label("before")
+        after = func.jsonb_build_object("value", case((added, "in"), else_="not_in")).label("after")
+    predicate = attribute_change_predicate(key)
     query = (
         select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
         .join_from(pop, change, same_subject(change))
-        .where(attribute_change_predicate(key))
+        .where(predicate)
     )
     cutoff = datetime.combine(start, time.min, UTC)
-    latest = (stamp.desc(), change.id.desc())
+    identity, latest = mac.id, (stamp.desc(), change.id.desc())
+    if group:
+        recorded_edits = query.add_columns(mac.id, change.collected_at, change.id.label("edit_id"))
+        recorded_spans = select(change.span_id).where(predicate, change.span_id.is_not(None))
+        observed = membership_transitions(pop, same_subject, int(connection), gid, recorded_spans)
+        events = recorded_edits.union_all(observed).subquery()
+        query = select(events)
+        identity, stamp = events.c.id, events.c.stamp
+        latest = (stamp.desc(), events.c.collected_at.desc(), events.c.edit_id.desc().nulls_last())
+    changed = False
     for row in await db.execute(query.where(stamp.between(cutoff, now)).order_by(*latest)):
         edits[row.mdm_connection_id, row.external_id].append(row)
-    changed = bool(edits)
-    prior = query.where(stamp < cutoff).distinct(mac.id).order_by(mac.id, *latest)
+        changed |= not group or row.edit_id is not None
+    prior = query.where(stamp < cutoff).distinct(identity).order_by(identity, *latest)
     for row in await db.execute(prior):
         edits[row.mdm_connection_id, row.external_id].append(row)
     windows = {
@@ -203,5 +244,12 @@ async def history(db, key, scope, days):
     runs = Counter()
     for cid, subject, enrolled, current in fleet:
         absent = [(gone.date(), returned.date() if returned else stop) for gone, returned in windows[cid].get(subject, ())]
-        runs.update(intervals(max(enrolled.date(), start), stop, current, edits.get((cid, subject), ()), absent, ea))
+        for lo, hi, answer in intervals(max(enrolled.date(), start), stop, current, edits.get((cid, subject), ()), absent, ea):
+            # A positive inventory answer is direct evidence even before the first catalog observation.
+            if group and answer == members("not_in", False) and lo < first_definition.date():
+                boundary = min(hi, first_definition.date())
+                runs[lo, boundary, members("unknown", False)] += 1
+                lo = boundary
+            if lo < hi:
+                runs[lo, hi, answer] += 1
     return chart(runs, start, stop, since, changed)

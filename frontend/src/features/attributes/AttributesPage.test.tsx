@@ -54,11 +54,12 @@ it("lists registry metadata and restores the combined bookmark filters on Back",
 });
 
 it("filters independently by section and origin from the address bar and controls", async () => {
-  open("?section=extension_attributes");
-  expect(await screen.findAllByText("Rollout")).toHaveLength(2);
+  open("?section=extension_attributes", false, "en", [builtIn, custom, { ...custom, key: "group:7:42", origin: "jamf_group", section: "group_memberships" }]);
+  expect(await screen.findAllByText("Rollout")).toHaveLength(1);
   expect(screen.queryByText("Serial number")).toBeNull();
   fireEvent.change(screen.getByLabelText("Section"), { target: { value: "" } });
   expect(screen.getByText("Serial number")).toBeTruthy();
+  expect(within(screen.getByText("group:7:42").closest("tr")!).getByText("Jamf group membership")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Origin"), { target: { value: "jamf_inventory" } });
   expect(screen.queryByText("Rollout")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("?origin=jamf_inventory");

@@ -124,10 +124,10 @@ def test_s1_the_ai_layer_imports_neither_the_wire_nor_the_database() -> None:
 
 # Who may touch the sensitive-text store (#976), by module: everything else is fenced, wherever its
 # author puts the file. A collector writes and never reads, since the first one lives in a file that
-# builds wire events. Both sets are empty until #977 (a writer) and #987 (a reader) register.
+# builds wire events. #987 registers the evidence reader; #977 owns the collector.
 _SENSITIVE_TEXT_STORE = "app.core.sensitive_text"
 _SENSITIVE_TEXT_WRITERS: frozenset[str] = frozenset()
-_SENSITIVE_TEXT_READERS: frozenset[str] = frozenset()
+_SENSITIVE_TEXT_READERS: frozenset[str] = frozenset({"app.core.explain_attribute"})
 
 
 def _sensitive_text_breaches(path: Path, module: str, writers: frozenset[str], readers: frozenset[str]) -> list[str]:
