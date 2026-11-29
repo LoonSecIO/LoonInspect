@@ -29,7 +29,7 @@ from sqlalchemy.pool import NullPool
 from app.core import database
 from app.core.config import settings
 from app.core.tenancy import OPERATIONAL_TENANT_ID, ROOT_TENANT_ID, ROOT_TENANT_SLUG, TENANT_GUC
-from app.models import schema  # noqa: F401 — registers every model on Base.metadata, as migrations/env.py does
+from app.models import schema
 
 ADMIN_URL = os.environ.get("ADMIN_DATABASE_URL", "")
 pytestmark = [
@@ -365,3 +365,68 @@ async def drift() -> set[str]:
 
 async def test_the_models_and_the_migrations_agree(drift):
     assert not drift, sorted(drift)
+
+
+@pytest.mark.parametrize("as_admin", [False, True])
+async def test_group_projection_upgrade_isolates_two_tenants(as_admin):
+    async with _database() as (url, engine):
+        await _alembic(url, "upgrade", "622130a0fbaf")
+        expected = []
+        async with engine.begin() as conn:
+            for gid in ("17", "23"):
+                owner = uuid.uuid4()
+                await conn.execute(insert(schema.Tenant).values(id=owner, slug=gid, name=gid, kind="operational"))
+                await conn.execute(text("SELECT set_config(:key,:owner,true)"), {"key": TENANT_GUC, "owner": str(owner)})
+                source = await conn.scalar(
+                    insert(schema.MdmConnection)
+                    .values(name=gid, provider="jamf", base_url="https://jamf.example.invalid")
+                    .returning(schema.MdmConnection.id)
+                )
+                await conn.execute(
+                    insert(schema.ObservationEntry).values(digest="shared-entry", kind="group_membership", body={"groupId": gid})
+                )
+                await conn.execute(
+                    insert(schema.ObservationSection).values(
+                        digest="shared-section", section="group_memberships", entry_digests=["shared-entry"]
+                    )
+                )
+                await conn.execute(
+                    insert(schema.ObservationSpan).values(
+                        mdm_connection_id=source,
+                        subject_kind="computer",
+                        subject_id="1",
+                        contract_version="v0",
+                        aperture_digest="a",
+                        head_digest="h",
+                        section_digests={"group_memberships": "shared-section"},
+                        first_observed_at=NOW,
+                        last_observed_at=NOW,
+                        first_collected_at=NOW,
+                        last_collected_at=NOW,
+                        last_trigger="sweep",
+                    )
+                )
+                expected.append((owner, source, "1", [gid]))
+        admin_url = make_url(ADMIN_URL).set(database=make_url(url).database)
+        admin = create_async_engine(admin_url)
+        try:
+            async with admin.begin() as conn:
+                assert await conn.scalar(text("SELECT NOT row_security_active('observation_spans')"))
+                # Verify the caller's binding inside the upgrade transaction, when Alembic stamps its version.
+                await conn.execute(
+                    text(f"""ALTER DATABASE "{admin_url.database}" SET looninspect.tenant_id = '{ROOT_TENANT_ID}'""")
+                )
+                await conn.execute(
+                    text(f"""ALTER TABLE alembic_version ADD CHECK
+                    (current_setting('looninspect.tenant_id', true) IS NOT DISTINCT FROM '{ROOT_TENANT_ID}') NOT VALID""")
+                )
+            await _alembic(admin_url.render_as_string(hide_password=False) if as_admin else url, "upgrade", "f9791a2b3c4d")
+            async with admin.connect() as conn:
+                rows = (
+                    await conn.execute(
+                        select(schema.DeviceGroupMembership.__table__).order_by(schema.DeviceGroupMembership.mdm_connection_id)
+                    )
+                ).all()
+                assert rows == expected
+        finally:
+            await admin.dispose()

@@ -57,7 +57,7 @@ async def groups(
     await prepare_scope(db, scope)
     definitions = await group_definitions(db)
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
-    ranked = await ranked_groups(db, [(s, b) for s, b in definitions if b.get("smartGroup") is not False], departed)
+    ranked = await ranked_groups(db, definitions, departed)
     ranks = {(r.mdm_connection_id, r.id): i for i, r in enumerate(ranked, 1)}
     totals, counts = await membership_counts(db, scope)
 

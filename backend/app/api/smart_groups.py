@@ -60,25 +60,27 @@ async def smart_group_cost(db: AsyncSession = Depends(get_db)) -> SmartGroupCost
     # and a hand-written `tenant_id ==` beside it is a second boundary that can drift
     # out of agreement with the first. `tests/test_smart_group_cost_db.py` is what
     # proves the one boundary holds, under a non-superuser role, for this join.
-    rows = await group_definitions(db, smart_only=True)
+    rows = await group_definitions(db)
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     ordered = await ranked_groups(db, rows, departed)
     return SmartGroupCostResponse(items=ordered, total=len(ordered), ranking=RANKING_VERSION, advisory=ADVISORY)
 
 
-async def group_definitions(db, *, smart_only=False):
-    stmt = (
-        select(ObservationSpan, ObservationSection.body)
-        .join(ObservationSection, ObservationSection.digest == ObservationSpan.section_digests[GROUP_DEFINITION_SECTION].astext)
-        .where(
-            ObservationSpan.subject_kind == SUBJECT_COMPUTER_GROUP,
-            ObservationSpan.is_current.is_(True),
-            ObservationSection.section == GROUP_DEFINITION_SECTION,
+async def group_definitions(db):
+    return (
+        await db.execute(
+            select(ObservationSpan, ObservationSection.body)
+            .join(
+                ObservationSection,
+                ObservationSection.digest == ObservationSpan.section_digests[GROUP_DEFINITION_SECTION].astext,
+            )
+            .where(
+                ObservationSpan.subject_kind == SUBJECT_COMPUTER_GROUP,
+                ObservationSpan.is_current.is_(True),
+                ObservationSection.section == GROUP_DEFINITION_SECTION,
+            )
         )
-    )
-    if smart_only:
-        stmt = stmt.where(ObservationSection.body["smartGroup"].as_boolean().is_distinct_from(False))
-    return (await db.execute(stmt)).all()
+    ).all()
 
 
 async def ranked_groups(db, rows, departed):
@@ -96,6 +98,8 @@ async def ranked_groups(db, rows, departed):
 
     items: list[tuple[tuple, SmartGroupCostOut]] = []
     for span, body in rows:
+        if body.get("smartGroup") is False:
+            continue
         cost = assess_criteria((body or {}).get("criteria"), extension_attributes=ea_names)
         out = SmartGroupCostOut(
             id=span.subject_id,

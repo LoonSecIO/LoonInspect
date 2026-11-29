@@ -25,20 +25,27 @@ def upgrade() -> None:
     op.execute(f"CREATE POLICY tenant_isolation ON device_group_memberships USING (tenant_id = {tenant}) WITH CHECK (tenant_id = {tenant})")
     op.execute("""
         DO $$ DECLARE owner uuid;
+          prior_tenant text := current_setting('looninspect.tenant_id', true);
+          needs_binding boolean := row_security_active('observation_spans');
         BEGIN
           FOR owner IN SELECT id FROM tenants LOOP
-            PERFORM set_config('looninspect.tenant_id',owner::text,true);
-            INSERT INTO device_group_memberships (mdm_connection_id, subject_id, group_ids)
-            SELECT s.mdm_connection_id, s.subject_id, ARRAY(
+            IF needs_binding THEN
+              PERFORM set_config('looninspect.tenant_id',owner::text,true);
+            END IF;
+            INSERT INTO device_group_memberships (tenant_id, mdm_connection_id, subject_id, group_ids)
+            SELECT s.tenant_id, s.mdm_connection_id, s.subject_id, ARRAY(
                 SELECT DISTINCT e.body->>'groupId'
                 FROM jsonb_array_elements_text(m.entry_digests) d(digest)
-                JOIN observation_entries e ON e.digest=d.digest AND e.kind='group_membership'
+                JOIN observation_entries e ON e.tenant_id=s.tenant_id AND e.digest=d.digest AND e.kind='group_membership'
                 WHERE e.body->>'groupId' IS NOT NULL ORDER BY 1
             )
             FROM observation_spans s JOIN observation_sections m
-              ON m.digest=s.section_digests->>'group_memberships' AND m.section='group_memberships'
-            WHERE s.subject_kind='computer' AND s.is_current;
+              ON m.tenant_id=s.tenant_id AND m.digest=s.section_digests->>'group_memberships' AND m.section='group_memberships'
+            WHERE s.tenant_id=owner AND s.subject_kind='computer' AND s.is_current;
           END LOOP;
+          IF needs_binding THEN
+            PERFORM set_config('looninspect.tenant_id',prior_tenant,true);
+          END IF;
         END $$;
     """)
 
