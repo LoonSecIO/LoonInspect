@@ -1,0 +1,119 @@
+import { useEffect, useState } from "react";
+import { Navigate, useParams, useSearchParams } from "react-router";
+import { ApiError, apiRequest } from "@/config/api";
+import { defaultScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
+import { DeviceTable } from "@/features/devices/DevicesPage";
+import { DeviceExport } from "@/features/devices/DeviceExport";
+import { deviceFilterParams } from "@/features/devices/api";
+import { ScopeBar } from "@/features/devices/ScopeBar";
+import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
+import { useLocale } from "@/i18n/LocaleContext";
+import type { Attribute } from "./AttributesPage";
+
+type Scalar = string | number | boolean;
+type Row = { value: Scalar; filterValue?: string | null; count: number } | { from: string | number; to: string | number; count: number };
+interface Breakdown {
+  rows: Row[]; noValue: number; notReported: number; otherValues: number; otherDevices: number;
+  total: number; distinctCount: number; unique: boolean; multiValued: boolean; unparsed?: number;
+}
+type Filter = ReturnType<typeof useDeviceScopeBar>;
+const colors = ["#2563eb", "#b45309", "#047857", "#9333ea", "#be123c", "#036973"];
+
+function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string; filter: Filter }) {
+  const w = useLocale().t.attributeDetail;
+  const [pie, setPie] = useState(false);
+  if (!data.total) return <p>{w.empty}</p>;
+  if (data.unique) return <p>{w.unique}</p>;
+  const exact = (value: string, operator: ScopeRule["operator"] = "is"): ScopeRule =>
+    ({ field: "attribute", key: attribute, operator, value });
+  const buckets = data.rows.map(row => {
+    if (!("value" in row)) return { label: w.range(row.from, row.to), count: row.count, special: false, rule: null };
+    const token = row.filterValue === undefined ? String(row.value) : row.filterValue;
+    return { label: row.filterValue ?? String(row.value), count: row.count, special: false, rule: token === null ? null : exact(token) };
+  });
+  for (const [label, count, rule] of [
+    [w.other(data.otherValues), data.otherDevices, null], [w.unparsed, data.unparsed ?? 0, null],
+    [w.noValue, data.noValue, null], [w.notReported, data.notReported, attribute.startsWith("field:") ? exact("", "unknown") : null],
+  ] as const) {
+    if (count) buckets.push({ label, count, rule, special: true });
+  }
+  const canPie = !data.multiValued && data.distinctCount <= 6 && buckets.length <= 6 && buckets.reduce((n, b) => n + b.count, 0) === data.total;
+  const chartPie = pie && canPie;
+  let end = 0;
+  const stops = chartPie && buckets.map(({ count }, i) => {
+    const start = end;
+    end += count / data.total * 100;
+    return colors[i] + " " + start + "% " + end + "%";
+  }).join(", ");
+  return <section className="space-y-2" aria-label={w.breakdown}>
+    {data.multiValued && <p>{w.multi}</p>}
+    {canPie && <button className="underline" onClick={() => setPie(!pie)}>{chartPie ? w.bars : w.pie}</button>}
+    {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
+    <ul className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
+      const next = rule && filter.withRule(rule, true);
+      return <li key={i} className={special ? "border-t pt-2" : ""}>
+        {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
+        {next ? <button className="underline" onClick={() => filter.setScope(next)}>{label} ({count})</button> :
+          <span>{label} ({count}) · {w.noExact}</span>}
+        {!chartPie && <div aria-hidden="true" className="h-2 rounded bg-blue-600" style={{ width: count / data.total * 100 + "%" }} />}
+      </li>;
+    })}</ul>
+  </section>;
+}
+
+export function AttributeDetail() {
+  const { key = "" } = useParams();
+  const [params] = useSearchParams();
+  const filter = useDeviceScopeBar();
+  const raw = params.get("deviceScope");
+  if (raw === null) {
+    const next = new URLSearchParams(params);
+    next.set("deviceScope", scopeJson(defaultScope));
+    return <Navigate replace to={{ search: next.toString() }} />;
+  }
+  return <>
+    <ScopeBar key={raw} filter={filter} total={null} />
+    {filter.scope !== null && <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} />}
+  </>;
+}
+
+function Selection({ attribute, raw, filter }: { attribute: string; raw: string; filter: Filter }) {
+  const { t } = useLocale();
+  const w = t.attributeDetail;
+  const [params, setParams] = useSearchParams();
+  const [entry, setEntry] = useState<Attribute>();
+  const [data, setData] = useState<Breakdown>();
+  const [error, setError] = useState<"unavailable" | "off" | "failed">();
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const query = new URLSearchParams({ deviceScope: raw });
+    async function load() {
+      const registry = await apiRequest<Attribute[]>("/attributes?" + query, options);
+      const row = registry.find(item => item.key === attribute);
+      if (controller.signal.aborted) return;
+      if (!row) { setError("unavailable"); return; }
+      setEntry(row);
+      if (attribute.startsWith("ea:") && row.chartable !== true) { setError("off"); return; }
+      const result = await apiRequest<Breakdown>("/attributes/" + encodeURIComponent(attribute) + "/breakdown?" + query, options);
+      if (!controller.signal.aborted) setData(result);
+    }
+    load().catch(reason => {
+      if (!controller.signal.aborted) setError(reason instanceof ApiError && reason.status === 404 ? "unavailable" :
+        reason instanceof ApiError && reason.status === 403 && reason.detail?.startsWith("Value charts are off") ? "off" : "failed");
+    });
+    return () => controller.abort();
+  }, [attribute, raw]);
+  const title = t.attributes.fieldLabels[attribute] ?? entry?.label ?? attribute;
+  const query = { deviceScope: raw, withAttribute: attribute, page: Number(params.get("page") ?? 1) };
+  return <section className="space-y-4">
+    <h1 className="text-3xl font-bold">{title}</h1>
+    {entry?.departed && <p>{w.departed}</p>}
+    {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} /> : <p>{t.auth.loading}</p>}
+    {(data || error === "off") && <DeviceTable query={query} onPageChange={page => {
+      const next = new URLSearchParams(params); next.set("page", String(page)); setParams(next);
+    }} extraColumn={{ header: title, cell: device => device.attributeValues?.length ? device.attributeValues.map(String).join(", ") :
+      device.attributeValues && attribute.startsWith("ea:") ? w.noValue : w.notReported }}
+      actions={({ total }, filters) => <DeviceExport query={deviceFilterParams(filters).toString()} total={total} />} />}
+  </section>;
+}

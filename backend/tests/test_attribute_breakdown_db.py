@@ -52,7 +52,12 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
                 {
                     "id": subject,
                     "general": {"remoteManagement": {"managed": i % 2 == 0}},
-                    "hardware": {"serialNumber": subject, **model_field, "openRamSlots": 0},
+                    "hardware": {
+                        "serialNumber": subject,
+                        **model_field,
+                        "openRamSlots": 0,
+                        "modelIdentifier": 1 if i == 0 else "1",
+                    },
                     "userAndLocation": {"email": f"{subject}@example.invalid"},
                 }
             )
@@ -109,6 +114,15 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         single = await read(key, half)
         assert single["total"] == 2 and not single["multiValued"]
         assert single["rows"][0] == {"value": "A", "count": 1}
+        # Distinct JSON values share the same deviceScope text predicate, even with one bucket folded away.
+        mixed = await read("field:hardware.modelIdentifier", params | {"limit": 1})
+        assert mixed["rows"] == [{"value": "1", "count": 3, "filterValue": None}]
+        mixed_scope = {
+            "connectionId": cid,
+            "rules": [{"field": "attribute", "key": "field:hardware.modelIdentifier", "value": "1"}],
+        }
+        matched = await client.get("/api/devices", params={"deviceScope": json.dumps(mixed_scope)})
+        assert matched.json()["total"] == 4
         boolean = await read("field:general.remoteManagement.managed")
         assert boolean["rows"] == [{"value": False, "count": 2}, {"value": True, "count": 2}]
         assert isinstance(boolean["rows"][0]["value"], bool)
@@ -121,7 +135,7 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         devices = await client.get("/api/devices", params=query | {"withAttribute": unknown["key"]})
         assert scoped["notReported"] == scoped["total"] == devices.json()["total"] == 3
         slots = await read("field:hardware.openRamSlots")
-        assert slots["rows"] == [{"value": 0, "count": 4}] and type(slots["rows"][0]["value"]) is int
+        assert slots["rows"] == [{"value": 0, "count": 4, "filterValue": "0"}] and type(slots["rows"][0]["value"]) is int
         for private_key in ("field:hardware.serialNumber", "field:user_and_location.email"):
             private = await read(private_key)
             assert private["unique"] and private["distinctCount"] == 4 and private["rows"] == []

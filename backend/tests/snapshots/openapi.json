@@ -1537,6 +1537,17 @@
             "title": "Count",
             "type": "integer"
           },
+          "filterValue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filtervalue"
+          },
           "value": {
             "anyOf": [
               {

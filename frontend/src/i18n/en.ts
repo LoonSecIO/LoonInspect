@@ -408,6 +408,16 @@ export const en = {
       "The technical detail is in the browser console. It is deliberately not shown here: a render error can quote fragments of this instance's data.",
     reload: "Reload the page"
   },
+  attributeDetail: {
+    unique: "Identifier and personal attributes show per-device values only.", empty: "No Macs match this scope.",
+    noValue: "No value", notReported: "Not reported", multi: "A Mac with two values is counted under both.",
+    other: (n: number) => "Other (" + n + " values)", unparsed: "Unparsed", noExact: "This count has no exact filter in this scope.",
+    departed: "This definition has departed. Check its connection in Jamf.", breakdown: "Value breakdown",
+    off: "Value charts are off. Ask an admin to review Allow value charts for this definition and connection.",
+    unavailable: "Attribute unavailable. Check its registry key, connection and collection quarantine.",
+    failed: "Could not load the breakdown. Check the device scope and reload.", pie: "Show pie chart", bars: "Show bars",
+    range: (from: string | number, to: string | number) => String(from) + " – " + to,
+  },
   attributes: {
     fieldLabels: {} as Record<string, string>,
     search: "Search by label", origin: "Origin", section: "Section", allOrigins: "All origins", allSections: "All sections",

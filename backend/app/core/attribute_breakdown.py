@@ -18,6 +18,7 @@ from app.models.schema import ChangePolicy, ObservationSection, ObservationSpan
 class Bucket(BaseModel):
     value: str | bool | int | float
     count: int
+    filterValue: str | None = None  # Omitted for ordinary values. Null means no exact text predicate.
 
 
 class Breakdown(BaseModel):
@@ -42,6 +43,13 @@ _SUMMARY = text("""
         SELECT value, count(*) AS n FROM members GROUP BY value
     ), choices AS (
         SELECT jsonb_array_elements(CAST(:choices AS jsonb)) AS value
+    ), spellings AS (
+        SELECT DISTINCT value, value #>> '{}' AS spelling FROM members
+        UNION SELECT value, value #>> '{}' FROM choices
+    ), filters AS (
+        SELECT value, CASE WHEN count(*) = 1 AND max(kinds) = 1 THEN min(spelling) END AS token
+        FROM (SELECT *, count(*) OVER (PARTITION BY spelling) AS kinds FROM spellings) typed
+        GROUP BY value
     ), ranked AS (
         SELECT value, coalesce(n, 0) AS n, choices.value IS NOT NULL AS configured,
             row_number() OVER (ORDER BY n DESC NULLS LAST, value) AS rank
@@ -50,8 +58,10 @@ _SUMMARY = text("""
         SELECT value, n FROM ranked WHERE :show AND (rank <= :limit OR configured)
     )
     SELECT jsonb_build_object(
-        'rows', coalesce((SELECT jsonb_agg(jsonb_build_object('value', value, 'count', n)
-                            ORDER BY n DESC, value) FROM shown), '[]'::jsonb),
+        'rows', coalesce((SELECT jsonb_agg(jsonb_build_object('value', value, 'count', n) ||
+                            CASE WHEN token IS NULL OR jsonb_typeof(value) = 'number'
+                                 THEN jsonb_build_object('filterValue', token) ELSE '{}'::jsonb END
+                            ORDER BY n DESC, value) FROM shown JOIN filters USING (value)), '[]'::jsonb),
         'total', total,
         'notReported', total - CASE WHEN :ea THEN reported ELSE answered END,
         'noValue', CASE WHEN :ea THEN reported - answered ELSE 0 END,

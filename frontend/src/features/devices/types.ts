@@ -4,6 +4,7 @@ import type { DeviceVulnRollup } from "@/features/vulnerabilities/deviceRollup";
 import type { AppTitleUpdate, AppUpdate, AppVulnerability } from "@/features/vulnerabilities/types";
 
 export interface Device {
+  attributeValues?: (string | number | boolean)[] | null;
   id: number;
   mdmProvider: string;
   mdmConnectionId: number | null;
