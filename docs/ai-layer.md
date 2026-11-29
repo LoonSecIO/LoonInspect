@@ -779,8 +779,9 @@ an answered call is closed `completed` or `unusable`, and a failed one under its
 
 ## Explain (registered 2026-11-28, #984)
 
-**Not built.** This section says what #985 to #995 are to build. Today the name `explain`
-in AI Activity's purposes is all there is, and nothing calls a model.
+Explain settings default off. Administrators select a saved provider and evidence sources
+at `/api/explain/settings`. Readers use `/api/explain/status` to check availability.
+The remaining evidence and answer paths are specified below.
 
 Explain reserves the feature code `explain` for the share log and AI Activity. Each click
 names a subject. The server assembles facts from the tenant's enabled sources
