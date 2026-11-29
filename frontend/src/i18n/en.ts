@@ -1219,6 +1219,7 @@ export const en = {
     setupHiddenForRole: "Setup for this pod is managed by an administrator."
   },
   devices: {
+    inventoryLinks: { attribute: "Open attribute", match: "Open attribute for Macs with all listed values", group: "Open group" },
     exportCsv: "Export CSV",
     exportCount: (count: number) => `Export CSV (${count} devices)`,
     preparingCsv: "Preparing CSV…",

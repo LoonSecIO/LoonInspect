@@ -170,7 +170,7 @@ it("renders the caller's column under its header, sends the whole query, and pag
   vi.mocked(apiRequest).mockResolvedValue(answer([device], 3));
   const onPageChange = vi.fn();
   const view = render(table(query, { extraColumn, onPageChange }));
-  expect((await screen.findByRole("link", { name: device.hostname })).getAttribute("href")).toBe("/devices/7");
+  expect((await screen.findByRole("link", { name: device.hostname })).getAttribute("href")).toBe("/devices/7?" + new URLSearchParams({ deviceScope: JSON.stringify(query.deviceScope) }));
   expect((screen.getByRole("columnheader", { name: "Value" }) as HTMLTableCellElement).cellIndex).toBe(8);
   expect((screen.getByRole("cell", { name: "7" }) as HTMLTableCellElement).cellIndex).toBe(8);
   expect(Object.fromEntries(requests()[0])).toEqual({ site: "Sample", deviceScope: JSON.stringify(query.deviceScope), page: "2", pageSize: "1" });

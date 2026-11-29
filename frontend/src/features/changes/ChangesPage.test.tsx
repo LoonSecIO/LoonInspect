@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { en } from "@/i18n/en";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
 import { Suspense, type ReactNode } from "react";
@@ -243,4 +244,18 @@ it.each([
   expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
   expect(screen.getByRole("heading", { name: definitions })).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /Static rollout/, checked: true })).toBeTruthy();
+});
+
+it("links What by the row's connection and identity, retaining the scope and artifact filter", async () => {
+  const entry = { ...row, field: null, section: "extension_attributes", entryKind: "extension_attribute", entryLabel: "Rollout", entryIdentity: { definitionId: 5 } };
+  const group = { ...entry, id: 871, mdmConnectionId: 8, section: "group_memberships", entryKind: "group_membership", entryLabel: "Group", entryIdentity: { groupId: "5" } };
+  vi.mocked(listChanges).mockResolvedValue({ items: [entry, group, { ...entry, id: 872, entryIdentity: null, entryLabel: "Missing" }], total: 3, devicesTotal: 1, page: 1, pageSize: 50 });
+  const scope = '{"rules":[{"field":"managed","value":"true"}]}';
+  const query = "?" + new URLSearchParams({ deviceScope: scope });
+  open(query);
+  expect((await screen.findByRole("link", { name: "Rollout" })).getAttribute("href")).toBe("/devices/attributes/ea%3A7%3A5" + query);
+  expect(screen.getByRole("link", { name: "Group" }).getAttribute("href")).toBe("/devices/groups/8/5" + query);
+  expect(screen.getByText("Missing").closest("a")).toBeNull();
+  fireEvent.click(screen.getByTitle(en.changes.filterTo("Rollout")));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)?.[0].artifact).toBe("Rollout"));
 });

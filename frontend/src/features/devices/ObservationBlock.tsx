@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { InventoryLink } from "./InventoryLink";
 import { getDeviceObservation } from "@/features/devices/api";
 import type { DeviceObservation, ObservedEntry, SectionObservation } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -31,18 +32,18 @@ function entryLabel(entry: ObservedEntry): string {
  * observed, outside the aperture — and the four never look alike; an absent section is a
  * statement, not a blank.
  */
-export function ObservationBlock({ deviceId }: { deviceId: number }) {
+export function ObservationBlock({ deviceId, connection }: { deviceId: number; connection: number | null }) {
   const { t } = useLocale();
   const [revealed, setRevealed] = useState(false);
   return (
     <details className="rounded-lg border bg-card px-4 py-3" onToggle={(event) => setRevealed(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm font-medium">{t.devices.detail.observation.heading}</summary>
-      {revealed && <div className="mt-4"><ObservationContents deviceId={deviceId} /></div>}
+      {revealed && <div className="mt-4"><ObservationContents connection={connection} deviceId={deviceId} /></div>}
     </details>
   );
 }
 
-function ObservationContents({ deviceId }: { deviceId: number }) {
+function ObservationContents({ deviceId, connection }: { deviceId: number; connection: number | null }) {
   const { t } = useLocale();
   const to = t.devices.detail.observation;
   const tc = t.changes;
@@ -126,7 +127,7 @@ function ObservationContents({ deviceId }: { deviceId: number }) {
               <ul className="mt-1 flex flex-wrap gap-2">
                 {observation.groups.map((group) => (
                   <li key={group.groupId} className="rounded-full border px-3 py-1 text-xs">
-                    {group.name ?? group.groupId}
+                    <InventoryLink target={{ kind: "group", connection, id: group.groupId }}>{group.name ?? group.groupId}</InventoryLink>
                     <span className="ml-1 text-muted-foreground">{group.smart === null ? "" : group.smart ? to.smart : to.static}</span>
                     {group.departedAt && (
                       <span className="ml-1 text-destructive">{to.gone(new Date(group.departedAt).toLocaleDateString())}</span>
@@ -166,7 +167,7 @@ function ObservationContents({ deviceId }: { deviceId: number }) {
                             {entryLabel(entry)}
                             {entry.kind === "extension_attribute" && (
                               <span className="ml-2 font-mono text-muted-foreground">
-                                ID {String(entry.body.definitionId)} · {scalar(Array.isArray(entry.body.values) ? entry.body.values[0] : null)}
+                                ID {String(entry.body.definitionId)} · {scalar(entry.body.values)}
                               </span>
                             )}
                           </li>

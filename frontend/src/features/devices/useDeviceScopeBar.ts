@@ -14,6 +14,12 @@ export function searchParamsFromScope(params: URLSearchParams, scope?: DeviceSco
   return next;
 }
 
+export function intersectRules(scope: DeviceScope, added: ScopeRule[]) {
+  const { match, rules } = scope;
+  const previous = match === "any" && rules.length > 1 ? [{ match, rules }] : rules;
+  return readScope(scopeJson({ ...scope, match: "all", rules: [...previous, ...added] }));
+}
+
 export function useDeviceScopeBar() {
   const [params, setParams] = useSearchParams();
   const scope = scopeFromSearchParams(params);
@@ -21,9 +27,7 @@ export function useDeviceScopeBar() {
   function withRule(rule: ScopeRule, intersect = false) {
     if (scope === null) return null;
     const current = scope ?? defaultScope;
-    const { match, rules } = current;
-    const previous = intersect && match === "any" && rules.length > 1 ? [{ match, rules }] : rules;
-    return readScope(scopeJson({ ...current, match: intersect ? "all" : match, rules: [...previous, rule] }));
+    return intersect ? intersectRules(current, [rule]) : readScope(scopeJson({ ...current, rules: [...current.rules, rule] }));
   }
   function addRule(rule: ScopeRule) {
     const next = withRule(rule, true);

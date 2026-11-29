@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { apiRequest } from "@/config/api";
+import { LocaleProvider } from "@/i18n/LocaleContext";
+import { DevicePage } from "./DevicePage";
+
+vi.mock("@/config/api", async (load) => ({ ...await load<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
+afterEach(cleanup);
+
+it("links from a Mac's inventory, observation and Changes using exact source IDs", async () => {
+  const base = { match: "any", rules: [{ field: "managed", value: "true" }, { field: "site", value: "Studio" }] };
+  const group = { groupId: "5", name: "Rollout group", smart: true, departedAt: null };
+  const attr = { definitionId: "5", name: "Labels", source: "general", enabled: true, values: ["Blue", "Green"] };
+  vi.mocked(apiRequest).mockImplementation(async path => {
+    if (path === "/devices/1") return { id: 1, externalId: "23", mdmConnectionId: 7, hostname: "Test Mac", corpusAsOf: null, apps: [],
+      extensionAttributes: [attr, { ...attr, definitionId: "6", name: "Empty", values: [] },
+        { ...attr, definitionId: "", name: "No identity" }, { ...attr, definitionId: "8", name: "Long", values: ["x".repeat(256)] }] };
+    if (String(path).includes("observation")) return { observed: true, groups: [group, { ...group, groupId: "", name: "Group without ID" }], sections: [] };
+    if (String(path).startsWith("/changes?")) return { items: [{ id: 1, mdmConnectionId: 11, subjectKind: "computer", subjectId: "23",
+      section: "extension_attributes", entryKind: "extension_attribute", entryLabel: "Changed labels", entryIdentity: { definitionId: 5 },
+      change: "added", details: {}, newValue: {}, observedAt: "2026-11-28", collectedAt: "2026-11-28" }] };
+    return { sections: [], entries: [] };
+  });
+  const raw = JSON.stringify(base);
+  render(<MemoryRouter initialEntries={["/devices/1?" + new URLSearchParams({ deviceScope: raw })]}>
+    <LocaleProvider><Routes><Route path="/devices/:deviceId" element={<DevicePage />} /></Routes></LocaleProvider></MemoryRouter>);
+  const link = async (name: string) => new URL((await screen.findByRole("link", { name }) as HTMLAnchorElement).href);
+  const ea = await link("Labels");
+  expect(ea.pathname).toBe("/devices/attributes/ea%3A7%3A5");
+  expect(JSON.parse(ea.searchParams.get("deviceScope")!)).toMatchObject({ match: "all", rules: [
+    base, ...attr.values.map(value => ({ field: "attribute", operator: "is", key: "ea:7:5", value })),
+  ] });
+  expect((await link("Empty")).searchParams.get("deviceScope")).toBe(raw);
+  expect((await link("Long")).searchParams.get("deviceScope")).toBe(raw);
+  expect(screen.getByText("No identity").closest("a")).toBeNull();
+  expect(screen.getAllByText("Green").length).toBeGreaterThan(0);
+  expect((await link("Changed labels")).pathname).toBe("/devices/attributes/ea%3A11%3A5");
+  fireEvent.click(screen.getByText("What the ledger holds"));
+  expect((await link("Rollout group")).pathname).toBe("/devices/groups/7/5");
+  expect(screen.getByText("Group without ID").closest("a")).toBeNull();
+});

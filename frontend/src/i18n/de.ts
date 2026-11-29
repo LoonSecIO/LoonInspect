@@ -1288,6 +1288,7 @@ export const de: Translations = {
     setupHiddenForRole: "Die Einrichtung dieses Pods wird von einer Administratorin oder einem Administrator verwaltet."
   },
   devices: {
+    inventoryLinks: { attribute: "Attribut öffnen", match: "Attribut für Macs mit allen aufgeführten Werten öffnen", group: "Gruppe öffnen" },
     exportCsv: "CSV exportieren",
     exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
     preparingCsv: "CSV wird vorbereitet…",
