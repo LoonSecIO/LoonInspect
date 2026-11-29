@@ -4855,6 +4855,9 @@ the build (§8).
 
 If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
 
+If an integer or date breakdown reports a nonzero `unparsed` count, repeat the request
+with `exact=true` and the same `deviceScope` to see the stored answers.
+
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.
 Check the collection quarantine and whether a sweep has observed the definition.

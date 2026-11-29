@@ -36,12 +36,23 @@ Built-ins use their current ledger section and nested field path. The ledger pru
 empty fields. Missing, null and empty built-in values all count as `notReported`. False and zero are values.
 
 Each Mac counts once per distinct answer. `multiValued` means at least one scoped Mac
-has multiple distinct answers. Rows are ordered by descending count and then value.
-`limit` defaults to 25 (1–1000). Configured pop-up choices always appear, even at zero.
+has multiple distinct answers. Exact value rows are ordered by descending count and then value.
+For exact rows, `limit` defaults to 25 (1–1000). Configured pop-up choices always appear, even at zero.
 `otherValues` counts omitted values and `otherDevices` counts distinct Macs holding
 any of them. `distinctCount` counts observed nonempty values. Identifier and personal
 attributes return `unique: true` and only aggregate counts. EA chart approval and
 quarantine are checked on every request, including saved links.
+
+Integer and date attributes default to occupied ranges ordered by ascending bounds.
+Each row has inclusive `from` and `to` bounds and a distinct Mac `count`. Signed
+64-bit integers use up to twelve equal-width ranges based on the scoped population.
+Dates use UTC days through a 90-day span and calendar months for longer spans.
+A timestamp without an offset uses UTC. A Mac with answers in several ranges counts
+once in each. Range counts have no equivalent exact-value device filter.
+
+`unparsed` counts distinct Macs with a nonempty answer that could not be parsed for
+the declared type. Use `exact=true` to see stored values, including malformed ones.
+Pop-ups always use exact rows and preserve unused choices.
 
 ## Device filters and the device list
 
