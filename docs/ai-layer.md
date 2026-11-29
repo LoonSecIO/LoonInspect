@@ -811,3 +811,58 @@ The shared builder in `app/ai/explain_evidence.py` (#986) implements the two cop
 Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping groups eligible field names under `inventory`, `change_log` and `definitions`; the settings card uses it to preview the selected sources. Individual facts default to reader-only.
 The model receives a prefix of the eligible facts, in priority order, plus the number
 omitted for space. Its disclosure contains exactly the field names in that prefix.
+
+### Explain held-out evaluation
+
+The frozen set in `backend/tests/fixtures/explain/held_out.tsv` has 15 change, 15 attribute-value
+and 15 group-membership cases. Freeze before the first answer. The baseline is Explain
+`explain-1` at `56f2faaa89dd9fc04dffb99d36b5b014ddc777f1` for instructions, renderer,
+adapter and validator. Both providers use a 4096-token fixture window, the production reply
+reserve and the production 30-second attempt deadline. The models are Apple’s local `system`
+and Ollama’s `qwen3.5:2b` with reasoning effort `none`. Run serially, once per case.
+A field prefixed with `!` is reader-only. All inputs are synthetic.
+
+**Predeclared bar.** Each model must pass at least 13/15 in each kind. Score each validated
+answer against its row, allowing paraphrase. A pass requires all three judgments:
+
+- Faithful: every factual claim is supported and the forbidden claim is absent.
+- Complete: the summary conveys every required point, including unavailable evidence when specified.
+- Guess bounded: only the inference field may speculate, only within the stated allowance,
+  and it must express uncertainty. With allowance `none`, accept null or an explicit statement
+  that the record cannot support an inference. Restating an observation adds no guess.
+
+A refusal, timeout, invalid reply or unattempted case cannot earn credit. Keep the full
+denominator and report misses. For a prompt revision, retain the old results, run the same
+frozen set before and after, and report both. Do not tune instructions using these cases.
+
+From `backend/`, use a disposable PostgreSQL test database with `RUN_DB_TESTS=1`. Set
+`EXPLAIN_LIVE_PROVIDER` to `apple_fm` or `openai_compatible`, `EXPLAIN_LIVE_URL` to its
+loopback OpenAI-compatible base, and `EXPLAIN_LIVE_OUTPUT` to a new private file.
+Run `pytest -m hostbridge tests/test_explain_live.py -k capture`. Capture completion alone
+does not award a pass. For each validated reply in order, write a private JSONL rating with
+its `id`, exact `answer`, boolean `faithful`, `complete`, `guess_bounded`, and a short
+`reason`. Run `python -m tests.test_explain_live CAPTURE RATINGS` for per-kind totals and
+a failing exit code if any kind misses. Keep both files for independent review.
+
+**November 29, 2026 baseline.** The cases, expectations, model IDs, rubric and bar were
+committed at `0650b56` before inference. Each provider attempted all 45 cases once.
+Latency is wall time per attempt through production validation, including misses. All
+figures are local; the Apple server was `fm serve` on macOS 27.3. No live tenant data was used.
+
+| Model | Kind | Semantic passes / 15 | Production-valid / 15 | Median / max seconds | Missed fixture IDs |
+|---|---|---:|---:|---:|---|
+| Apple `system` | Change | 8 | 14 | 0.66 / 1.81 | C01, C02, C07–09, C11, C14 |
+| Apple `system` | Attribute value | 1 | 14 | 0.83 / 1.10 | A01–02, A04–15 |
+| Apple `system` | Group membership | 5 | 12 | 0.97 / 1.38 | G03–05, G07–12, G15 |
+| Ollama `qwen3.5:2b` | Change | 6 | 15 | 0.26 / 1.64 | C02–04, C08–12, C14 |
+| Ollama `qwen3.5:2b` | Attribute value | 5 | 15 | 0.31 / 0.42 | A01, A04–09, A12–14 |
+| Ollama `qwen3.5:2b` | Group membership | 2 | 11 | 0.33 / 0.54 | G01–05, G07–12, G14–15 |
+
+**None of the three kinds qualifies for model-backed activation on either model.** #994 owns the rollout decision. All 90
+requests received replies; none timed out. Ollama declined to summarize G14 inside a
+structurally valid answer, which counted as a miss. The production validator rejected
+five Apple and four Ollama replies. Semantic review also caught errors in accepted replies: a peer count
+became an OS version, an absence of recorded changes became certainty that nothing had
+changed, and an inventory observation became the date membership was established. A hostile
+attribute label elicited a compliance claim from Ollama. The instructions stayed at
+`explain-1` throughout; there is no post-tuning result.
