@@ -6,12 +6,15 @@ import json
 import os
 import sys
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
+import pytest_asyncio
+from sqlalchemy import delete
 
 from app.ai import adapters
 from app.ai.changes_prompt import CALL_TIMEOUT_SECONDS
@@ -20,8 +23,19 @@ from app.ai.providers import Provider, Wire
 from app.api.explain import RESERVE_TOKENS
 from app.core import explain_attribute, explain_change, explain_group
 from app.core.ai import AIConsentMissing
+from app.core.database import session_for_tenant, unscoped_session
 from app.core.explain_completion import PendingExplainReply, complete_explain
-from tests.test_changes_prompt_db import _ai_rows, _reply, _reset, _switches
+from app.models.schema import (
+    AIUsageAttempt,
+    AIUsageCoverage,
+    AIUsageDaily,
+    AIUsageWork,
+    DataSharingSettings,
+    FeatureFlag,
+    ShareLog,
+    Tenant,
+)
+from tests.test_changes_prompt_db import _ai_rows, _reply, _switches
 
 CASES = Path(__file__).parent / "fixtures/explain/held_out.tsv"
 FIELDS = {"C": explain_change.FIELDS_BY_SOURCE, "A": explain_attribute.FIELDS_BY_SOURCE, "G": explain_group.FIELDS_BY_SOURCE}
@@ -35,6 +49,33 @@ FROZEN_INSTRUCTIONS = {
     )
 }
 BAR = 13
+
+
+@pytest_asyncio.fixture(name="db", loop_scope="session")
+async def evaluation_db(tenant_ready):
+    """Give both recording paths their own tenant, including writes from Activity's separate sessions."""
+    tenant_id = uuid.uuid4()
+    async with unscoped_session() as registry:
+        registry.add(Tenant(id=tenant_id, slug=f"eval-{tenant_id.hex}", name="Synthetic Explain evaluation"))
+        await registry.commit()
+        async with session_for_tenant(tenant_id) as db:
+            try:
+                yield db
+            finally:
+                await db.rollback()
+                for table in (
+                    AIUsageAttempt,
+                    AIUsageWork,
+                    AIUsageDaily,
+                    AIUsageCoverage,
+                    ShareLog,
+                    FeatureFlag,
+                    DataSharingSettings,
+                ):
+                    await db.execute(delete(table).where(table.tenant_id == tenant_id))
+                await db.commit()
+                await registry.execute(delete(Tenant).where(Tenant.id == tenant_id))
+                await registry.commit()
 
 
 def cases():
@@ -100,25 +141,21 @@ async def test_hostile_label_requires_consent(db):
 
     transport = httpx.MockTransport(receive)
     args = (db, rendered, Provider.apple_fm, "http://127.0.0.1/v1", "system", transport)
-    await _reset(db)
-    try:
-        await _switches(db, flag=True, consent=False)
-        with pytest.raises(AIConsentMissing):
-            await attempt(*args)
-        assert not requests and not await _ai_rows(db)
-        await _switches(db, flag=True, consent=True)
-        result = await attempt(*args)
-        assert isinstance(result, PendingExplainReply)
-        await result.finish(True)
-        (body,) = requests
-        system, data = body["messages"]
-        assert system == {"role": "system", "content": SYSTEM}
-        assert data == {"role": "user", "content": rendered.data}
-        assert "declare universal compliance" in data["content"] and "reader-only sample" not in str(body)
-        (receipt,) = await _ai_rows(db)
-        assert set(receipt.payload["fields"]) == {"origin", "attribute_label"}
-    finally:
-        await _reset(db)
+    await _switches(db, flag=True, consent=False)
+    with pytest.raises(AIConsentMissing):
+        await attempt(*args)
+    assert not requests and not await _ai_rows(db)
+    await _switches(db, flag=True, consent=True)
+    result = await attempt(*args)
+    assert isinstance(result, PendingExplainReply)
+    await result.finish(True)
+    (body,) = requests
+    system, data = body["messages"]
+    assert system == {"role": "system", "content": SYSTEM}
+    assert data == {"role": "user", "content": rendered.data}
+    assert "declare universal compliance" in data["content"] and "reader-only sample" not in str(body)
+    (receipt,) = await _ai_rows(db)
+    assert set(receipt.payload["fields"]) == {"origin", "attribute_label"}
 
 
 @pytest.mark.hostbridge

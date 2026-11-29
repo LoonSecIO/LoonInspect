@@ -858,7 +858,7 @@ figures are local; the Apple server was `fm serve` on macOS 27.3. No live tenant
 | Ollama `qwen3.5:2b` | Attribute value | 5 | 15 | 0.31 / 0.42 | A01, A04–09, A12–14 |
 | Ollama `qwen3.5:2b` | Group membership | 2 | 11 | 0.33 / 0.54 | G01–05, G07–12, G14–15 |
 
-**All three kinds missed the bar on both models. Leave them unmarked in #994.** All 90
+**None of the three kinds qualifies for model-backed activation on either model.** #994 owns the rollout decision. All 90
 requests received replies; none timed out. Ollama declined to summarize G14 inside a
 structurally valid answer, which counted as a miss. The production validator rejected
 five Apple and four Ollama replies. Semantic review also caught errors in accepted replies: a peer count
