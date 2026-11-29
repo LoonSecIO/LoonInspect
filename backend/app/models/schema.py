@@ -32,7 +32,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.crypto import EncryptedString
@@ -1700,6 +1700,17 @@ class SubjectDeparture(Base):
     removed_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     census_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class DeviceGroupMembership(Base):
+    """Current observed IDs. An empty array is known empty, an absent row is unknown."""
+
+    __tablename__ = "device_group_memberships"
+
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
+    mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    group_ids: Mapped[list[str]] = mapped_column(ARRAY(Text))
 
 
 class ObservationSpan(Base):

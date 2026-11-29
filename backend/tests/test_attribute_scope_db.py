@@ -33,7 +33,12 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
     for subject, managed in (("1", False), ("2", True)):
         await observe(
             canonicalize_computer(
-                {"id": subject, "general": {"remoteManagement": {"managed": managed}}, "hardware": {"openRamSlots": int(managed)}}
+                {
+                    "id": subject,
+                    "general": {"remoteManagement": {"managed": managed}},
+                    "hardware": {"openRamSlots": int(managed)},
+                    "groupMemberships": [{"groupId": "41"}] if subject == "1" else [],
+                }
             )
         )
     await observe(canonicalize_extension_attribute_definition({"id": "19", "name": "Update Ring", "dataType": "STRING"}))
@@ -52,6 +57,13 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
         return await viewer.get(
             "/api/devices", params={"deviceScope": json.dumps({"connectionId": connection, "rules": rules}), "withAttribute": key}
         )
+
+    async def assert_csv_parity(response):
+        exported = await viewer.get("/api/devices/export.csv", params=response.request.url.params)
+        assert exported.status_code == 200
+        assert [row["Serial number"] for row in csv.DictReader(StringIO(exported.text))] == [
+            row["serialNumber"] for row in response.json()["items"]
+        ]
 
     for key in (boolean, ea):
         with statements() as seen:
@@ -77,11 +89,13 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
             assert response.status_code == 200, response.text
             rows = {row["externalId"]: row["attributeValues"] for row in response.json()["items"]}
             assert rows == {i: expected[i] for i in ids}
-            exported = await viewer.get("/api/devices/export.csv", params=response.request.url.params)
-            assert exported.status_code == 200
-            assert [row["Serial number"] for row in csv.DictReader(StringIO(exported.text))] == [
-                row["serialNumber"] for row in response.json()["items"]
-            ]
+            await assert_csv_parity(response)
+    for operator, expected in (("is", "1"), ("is_not", "2")):
+        group = {"field": "group", "key": str(connection), "operator": operator, "value": "41"}
+        for answer, device in (("Pilot", "1"), ("Beta", "2")):
+            result = await listing(ea, [group, rule(ea, "is", answer)])
+            assert [row["externalId"] for row in result.json()["items"]] == ([device] if device == expected else [])
+            await assert_csv_parity(result)
     response = await listing(ea, [rule(ea, "contains", "%")])
     assert [row["externalId"] for row in response.json()["items"]] == ["1"]
     whitespace = await listing(ea, [rule(ea, "is", " ")])
