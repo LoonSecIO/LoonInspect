@@ -24,6 +24,10 @@ class Attribute(BaseModel):
 
 
 _IDENTIFIER = {
+    "general.name",
+    "purchasing.appleCareId",
+    "purchasing.poNumber",
+    "purchasing.purchasingAccount",
     "general.assetTag",
     "general.barcode1",
     "general.barcode2",

@@ -18,8 +18,18 @@ def test_every_device_rule_has_one_typed_classified_registry_entry():
     assert indexed["field:user_and_location.email"].classification == "personal"
 
 
-@pytest.mark.parametrize("field", ["assetTag", "barcode1", "barcode2"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "general.name",
+        "general.assetTag",
+        "general.barcode1",
+        "general.barcode2",
+        "purchasing.appleCareId",
+        "purchasing.poNumber",
+        "purchasing.purchasingAccount",
+    ],
+)
 def test_asset_identifiers_are_classified_for_breakdowns(field):
-    entries = inventory_attributes(EffectivePolicy())
-    entry = next(item for item in entries if item.key == f"field:general.{field}")
+    entry = next(item for item in inventory_attributes(EffectivePolicy()) if item.key == f"field:{field}")
     assert entry.model_dump(by_alias=True)["class"] == "identifier"
