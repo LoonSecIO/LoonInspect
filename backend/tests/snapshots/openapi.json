@@ -4316,6 +4316,33 @@
       "DeviceListItemOut": {
         "description": "A device as the LIST ships it.\n\n`vuln_apps` is here rather than on `DeviceOut` so the detail response cannot carry it as\na null: the Mac's own page computes the same three numbers from the app rows it already\nholds (\u00a74g), and a null there would be a third thing for a reader to interpret. On the\nlist it is null in exactly two cases, both rendered as words and never as numbers:\nnothing is answering for this organization, or this Mac has no apps recorded at all.",
         "properties": {
+          "attributeValues": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributevalues"
+          },
           "building": {
             "anyOf": [
               {
@@ -11852,6 +11879,7 @@
               "inventory",
               "group",
               "ea",
+              "attribute",
               "site",
               "department",
               "building",
@@ -16859,6 +16887,23 @@
               "minimum": 1,
               "title": "Pagesize",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "withAttribute",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Withattribute"
             }
           },
           {

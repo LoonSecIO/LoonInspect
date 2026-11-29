@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import and_, false, func, not_, or_, select
 
+from app.core.attribute_scope import attribute_predicate
 from app.models.schema import Device, DeviceExtensionAttribute, ObservationEntry, ObservationSection, ObservationSpan
 from app.observations.departure import gone_for_good
 from app.schemas.patch_plans import DeviceScope, ScopeGroup
@@ -35,6 +36,8 @@ def _group_sections():
 
 
 def rule_predicate(rule, now):
+    if rule.field == "attribute":
+        return attribute_predicate(rule)
     if rule.field in {"contact", "inventory"}:
         stamp = Device.last_check_in if rule.field == "contact" else Device.last_inventory_at
         if rule.operator == "unknown":
@@ -122,7 +125,7 @@ def scoped_devices(scope: DeviceScope, now: datetime | None = None):
     return stmt.cte("patch_plan_devices")
 
 
-def scope_description(scope: DeviceScope) -> list[str]:
+def scope_description(scope: DeviceScope, attributes=None) -> list[str]:
     lines = [f"Jamf connection: {scope.connection_id or 'all'}", f"Match {scope.match} conditions; current Jamf macOS inventory."]
     lines.append(
         "Smart group style: managed devices only."
@@ -139,6 +142,8 @@ def scope_description(scope: DeviceScope) -> list[str]:
             lines.append(f"{indent})")
             return
         key = f" [{rule.key}]" if rule.key else ""
+        if rule.field == "attribute" and attributes:
+            key = f" [{attributes[rule.key].label}]"
         suffix = (
             " days"
             if rule.operator in {"within", "older"}

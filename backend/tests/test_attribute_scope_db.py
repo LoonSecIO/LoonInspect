@@ -1,0 +1,102 @@
+"""Exercise registry comparisons through the device list and the saved report."""
+
+import json
+
+from sqlalchemy import select
+
+from app.mdm.jamf.contract import canonicalize_computer, canonicalize_extension_attribute_definition
+from app.models.schema import Collection, Device, DeviceExtensionAttribute, InstalledApp
+from app.observations.ledger import record_observation
+from tests.patch_plan_fixtures import accounts, admin, flag_off, github, inventory, pytestmark, viewer  # noqa: F401
+
+
+async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory, flag_off):  # noqa: F811
+    connection, app_hash, _ = inventory
+    devices = dict(
+        (
+            await db.execute(
+                select(Device.external_id, Device.id).where(Device.mdm_connection_id == connection, Device.platform == "macos")
+            )
+        ).all()
+    )
+
+    async def observe(observation):
+        await record_observation(
+            db, connection_id=connection, observation=observation, aperture_digest="fixture", trigger="sweep"
+        )
+
+    ea = f"ea:{connection}:19"
+    boolean = "field:general.remoteManagement.managed"
+    for subject, managed in (("1", False), ("2", True)):
+        await observe(
+            canonicalize_computer(
+                {"id": subject, "general": {"remoteManagement": {"managed": managed}}, "hardware": {"openRamSlots": int(managed)}}
+            )
+        )
+    await observe(canonicalize_extension_attribute_definition({"id": "19", "name": "Update Ring", "dataType": "STRING"}))
+    for subject, answers in (("1", ["Pilot", "50%", " "]), ("2", ["Beta"]), ("3", [])):
+        db.add(
+            DeviceExtensionAttribute(
+                device_id=devices[subject], definition_id="19", name="Update Ring", values=answers, source="general"
+            )
+        )
+    await db.commit()
+
+    def rule(key, operator, value):
+        return {"field": "attribute", "key": key, "operator": operator, "value": value}
+
+    async def listing(key, rules):
+        return await viewer.get(
+            "/api/devices", params={"deviceScope": json.dumps({"connectionId": connection, "rules": rules}), "withAttribute": key}
+        )
+
+    for key, target, expected in (
+        (boolean, "false", {"1": [False], "2": [True], "3": None}),
+        ("field:hardware.openRamSlots", "0", {"1": [0], "2": [1], "3": None}),
+        (ea, "Pilot", {"1": ["Pilot", "50%", " "], "2": ["Beta"], "3": []}),
+    ):
+        for operator, ids in ((None, "123"), ("is", "1"), ("is_not", "2"), ("unknown", "3")):
+            response = await listing(key, [rule(key, operator, target)] if operator else [])
+            assert response.status_code == 200, response.text
+            rows = {row["externalId"]: row["attributeValues"] for row in response.json()["items"]}
+            assert rows == {i: expected[i] for i in ids}
+    response = await listing(ea, [rule(ea, "contains", "%")])
+    assert [row["externalId"] for row in response.json()["items"]] == ["1"]
+    whitespace = await listing(ea, [rule(ea, "is", " ")])
+    assert whitespace.json()["total"] == 1
+    assert (await listing(boolean, [rule(boolean, "contains", "true")])).status_code == 422
+    assert (await listing("field:definition.scriptDigest", [])).status_code == 422
+
+    # The same ID on another Jamf connection cannot borrow an answer.
+    remote = await db.scalar(
+        select(Device).join(InstalledApp).where(InstalledApp.app_hash == app_hash, InstalledApp.version == "88")
+    )
+    db.add(DeviceExtensionAttribute(device_id=remote.id, definition_id="19", name="Other", values=["Pilot"], source="general"))
+    await db.commit()
+    response = await viewer.get(
+        "/api/devices",
+        params={
+            "deviceScope": json.dumps({"connectionId": remote.mdm_connection_id, "rules": [rule(ea, "unknown", "")]}),
+            "withAttribute": ea,
+        },
+    )
+    assert response.json()["items"] and all(row["attributeValues"] is None for row in response.json()["items"])
+    scope = {"connectionId": connection, "rules": [rule(ea, "is", "Pilot")]}
+    response = await admin.post("/api/application-patch-plans", json={"scope": scope, "appHashes": [app_hash]})
+    assert response.status_code == 201, response.text
+    assert "Update Ring" in response.json()["snapshot"]["scopeDescription"][-1]
+    response = await admin.post(
+        "/api/application-patch-plans/propose-scope", json={"question": "Use this filter", "scope": scope}
+    )
+    assert response.status_code == 422 and "Edit the device filter manually" in response.text
+    legacy = await listing(ea, [{"field": "ea", "key": "Update Ring", "value": "Pilot"}])
+    assert legacy.json()["total"] == 1
+    db.add(
+        Collection(
+            mdm_connection_id=connection, name="EA quarantine", kind="device_sweep", quarantined_extension_attributes=["19"]
+        )
+    )
+    await db.commit()
+    for key, rules in ((ea, []), (boolean, [rule(ea, "unknown", "")])):
+        denied = await listing(key, rules)
+        assert denied.status_code == 422 and "collection quarantine" in denied.json()["detail"]

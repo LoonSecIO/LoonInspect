@@ -1,4 +1,4 @@
-export type ScopeField = "managed" | "supervised" | "contact" | "inventory" | "group" | "ea" | "site" | "department" | "building" | "os_version";
+export type ScopeField = "managed" | "supervised" | "contact" | "inventory" | "group" | "ea" | "attribute" | "site" | "department" | "building" | "os_version";
 export type ScopeOperator = "is" | "is_not" | "contains" | "like" | "not_like" | "matches_regex" | "does_not_match_regex" | "before" | "after" | "within" | "older" | "unknown";
 export type ScopeRule = { field: ScopeField; operator: ScopeOperator; value: string; key: string };
 export type ScopeGroup = { match: "all" | "any"; rules: ScopeNode[] };
@@ -46,7 +46,7 @@ export function changeScope(scope: DeviceScope, path: number[], change: (node: S
 /** Match the bounded server vocabulary; invalid JSON never broadens into an applied empty scope. */
 export function readScope(raw: string): DeviceScope | null {
   try {
-    if (raw.length > 12000) return null;
+    if ([...raw].length > 12000) return null;
     let groups = 0, conditions = 0;
     const fail = () => { throw new Error("Invalid device scope"); };
     function node(value: unknown, depth: number, root = false): ScopeNode {
@@ -61,9 +61,10 @@ export function readScope(raw: string): DeviceScope | null {
       }
       if (++conditions > 20 || Object.keys(item).some(key => !["field", "operator", "value", "key"].includes(key))) return fail();
       const { field, operator = "is", value: ruleValue = "", key = "" } = item;
-      if (!scopeFields.some(([name]) => name === field) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
-      if (typeof ruleValue !== "string" || typeof key !== "string" || ruleValue.length > 255 || key.length > 255) return fail();
-      if (operator !== "unknown" && !ruleValue.trim()) return fail();
+      if ((field !== "attribute" && !scopeFields.some(([name]) => name === field)) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
+      if (typeof ruleValue !== "string" || typeof key !== "string" || [...ruleValue].length > 255 || [...key].length > 255) return fail();
+      if (field === "attribute" && !/^(field:|ea:)/.test(key)) return fail();
+      if (operator !== "unknown" && !(field === "attribute" ? ruleValue : ruleValue.trim())) return fail();
       if ((field === "managed" || field === "supervised") && operator !== "unknown" && !["true", "false"].includes(ruleValue)) return fail();
       if ((field === "contact" || field === "inventory") && (operator === "within" || operator === "older")
         && (!/^\d+$/.test(ruleValue) || +ruleValue < 1 || +ruleValue > 3650)) return fail();

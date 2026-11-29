@@ -1,3 +1,9 @@
+"""Device list and detail HTTP routes, including per-page inventory projections.
+
+app/core/device_scope.py selects the scoped population. app/core/attribute_values.py
+reads the observed answers, while app/mdm/service.py owns inventory writes.
+"""
+
 from __future__ import annotations
 
 import re
@@ -12,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.catalog.service import title_names
+from app.core.attribute_scope import device_answers, display_values, resolve_attributes
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db, get_vuln_read_db
@@ -237,6 +244,7 @@ async def list_devices(
     ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200, alias="pageSize"),
+    with_attribute: Annotated[str | None, Query(alias="withAttribute", max_length=255)] = None,
     device_scope: Annotated[
         str | None,
         Query(
@@ -249,6 +257,8 @@ async def list_devices(
         ),
     ] = None,
 ) -> DeviceListResponse:
+    if with_attribute is not None:
+        await resolve_attributes(db, {with_attribute})
     stmt = select(Device)
     if device_scope is not None:
         scope = parse_scope(device_scope)
@@ -368,10 +378,14 @@ async def list_devices(
     # and `corpusAsOf` is null, which is how the page knows there is no column to render
     # rather than a row of zeros to explain away (§4a).
     rollup = {} if corpus.as_of is None else await _vuln_apps(db, [device.id for device in devices], epoch=epoch)
+    values = {}
+    if with_attribute is not None and devices:
+        query = device_answers(with_attribute, [device.id for device in devices])
+        values = {device_id: display_values(answer) for device_id, answer in await db.execute(query)}
     return DeviceListResponse(
         items=[
             _stamped(DeviceListItemOut.model_validate(device), device, names, departed).model_copy(
-                update={"vuln_apps": rollup.get(device.id)}
+                update={"vuln_apps": rollup.get(device.id), "attribute_values": values.get(device.id)}
             )
             for device in devices
         ],

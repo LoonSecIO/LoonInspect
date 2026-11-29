@@ -180,6 +180,7 @@ class DeviceListItemOut(DeviceOut):
     nothing is answering for this organization, or this Mac has no apps recorded at all.
     """
 
+    attribute_values: list[str | int | bool | float] | None = None
     vuln_apps: DeviceVulnAppsOut | None = None
 
 

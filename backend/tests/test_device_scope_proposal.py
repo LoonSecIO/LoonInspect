@@ -37,6 +37,7 @@ def test_nested_proposal_preserves_brackets_and_connection():
         {"connectionId": None},
         {"connectionId": 7, "rules": [{"field": "group", "key": "7", "value": "invented"}]},
         {"connectionId": 7, "rules": [{"field": "ea", "key": "Secret", "value": "Pilot"}]},
+        {"connectionId": 7, "rules": [{"field": "attribute", "key": "field:user_and_location.email", "value": "invented"}]},
         {"connectionId": 7, "rules": [{"field": "shell", "value": "anything"}]},
         {"connectionId": 7, "rules": [{"match": "any", "rules": []}]},
     ],
