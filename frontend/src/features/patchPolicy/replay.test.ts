@@ -4,10 +4,7 @@
  *  changes them in a reviewed diff. The rules themselves are pinned on hand-made schema-3 files
  *  (`testing/replayFixtures.ts`), plainly synthetic: their numbers are invented and describe no app.
  *
- *  The four files that ship today are LoonVD's schema-2 output, on the old count (an N-day row is
- *  N - 1 days waited), so the page refuses each in words. LoonVD-Internal#151 writes them again on
- *  the new count, as schema 3 with each day row's delay stated; when those files replace these, the
- *  tests below that say "refused as the old count" flip to "reads clean", and their pins move. */
+ *  The shipped schema-3 files also pin each of the eight headline counts. */
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -170,20 +167,17 @@ describe("the hand-made schema-3 replays", () => {
   });
 });
 
-/** A shipped file as it stands, before the page's check: what is pinned of a file the page refuses. */
+/** A shipped file as it stands, before the page's check: what is pinned before the page reads it. */
 const raw = async (entry: (typeof REPLAY_INDEX)[number]) => (await entry.load()) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe("every indexed replay", () => {
-  // What is true until LoonVD-Internal#151's files land in replays/: each shipped file is schema 2,
-  // on the old count, and refused whole in the page's words, so the fallback says why rather than
-  // drawing numbers a day early. Those files replace these, and flip this test to "reads clean".
-  it("is refused whole as the old count, in words, and its own definition says it counts that way", async () => {
+  it("reads every shipped schema-3 file and checks each stop’s stated delay", async () => {
     for (const entry of REPLAY_INDEX) {
-      const file = await raw(entry);
-      expect(file.schema, entry.file).toBe(REPLAY_OLD_COUNT_SCHEMA);
-      expect(file.definitions.install, entry.file).toContain("the install date is the release date + (D - 1) days");
-      expect(Object.keys(file.policies).sort(), entry.file).toEqual(["14d", "1d", "30d", "60d", "7d", "critical_or_kev", "never"]);
-      expect(await loadReplay(entry), entry.file).toEqual({ refusal: { why: "old_count" } });
+      const { replay } = await loadReplay(entry);
+      expect(replay?.schema, entry.file).toBe(REPLAY_SCHEMA);
+      for (const stop of SLIDER_STOPS.filter(stop => stop !== "never")) {
+        expect((await raw(entry)).policies[stop].install_delay_days).toBe(parseInt(stop));
+      }
     }
     expect(patchPolicyEnglish.refused({ why: "old_count" })).toBe(
       "Its schema is 2, the replay that counts the old way: its N-day row is N − 1 days waited, so it cannot be drawn under this page's stops, whose labels are the days waited. This page reads schema 3 only."
@@ -271,6 +265,7 @@ describe("every indexed replay", () => {
 const SHIPPED: Record<string, {
   source: string;
   window: [string, string];
+  exposed: number[];
   counts: [inWindow: number, replayed: number, excluded: number];
   held: string | null;
   device: string;
@@ -279,6 +274,7 @@ const SHIPPED: Record<string, {
   wireshark: {
     source: "wireshark",
     window: ["2024-11-23", "2026-11-23"],
+    exposed: [1, 17, 56, 73, 99, 99, 99, 99],
     counts: [155, 115, 40],
     held: "4.4",
     device: "take",
@@ -287,6 +283,7 @@ const SHIPPED: Record<string, {
   firefox: {
     source: "firefox-release",
     window: ["2024-11-23", "2026-11-23"],
+    exposed: [1, 708, 710, 712, 713, 716, 717, 701],
     counts: [1121, 718, 403],
     held: null,
     device: "take",
@@ -296,6 +293,7 @@ const SHIPPED: Record<string, {
     // Cut short: the timeline dates a major the promotion table had no row for the day after.
     source: "chrome-stable",
     window: ["2024-11-23", "2026-11-17"],
+    exposed: [4, 1802, 3200, 3266, 3379, 3386, 3400, 3409],
     counts: [4382, 3415, 967],
     held: null,
     device: "skip",
@@ -304,6 +302,7 @@ const SHIPPED: Record<string, {
   thunderbird: {
     source: "thunderbird-release",
     window: ["2024-11-23", "2026-11-23"],
+    exposed: [108, 591, 595, 597, 598, 600, 600, 582],
     counts: [1011, 601, 410],
     held: null,
     device: "take",
@@ -321,6 +320,7 @@ describe("the shipped replays", () => {
     it(`${entry.name}: the window, counts, held line and waiting device the file states`, async () => {
       const expected = SHIPPED[entry.id];
       const file = await raw(entry);
+      expect(SLIDER_STOPS.map(stop => file.policies[stop].exposed)).toEqual(expected.exposed);
       expect(file.timeline.source).toBe(expected.source);
       expect([file.window.since, file.window.until]).toEqual(expected.window);
       const { cves_in_window: inWindow, cves_replayed: replayed, cves_excluded: excluded } = file.counts;

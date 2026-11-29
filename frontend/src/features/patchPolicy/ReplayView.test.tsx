@@ -1,8 +1,7 @@
 /** The patch-policy reference page as it is drawn (#614, first slice), on hand-made schema-3 replays
  *  whose numbers are invented (`testing/replayFixtures.ts`): the numbers at each of the eight stops,
  *  the release-date source and the CVE clock the page names, an app replayed as one release line, and
- *  the things the page must keep saying. Then the shipped files, which the view is not handed while
- *  they count the old way. Node lane (#285): the views are stateless enough to render to markup, and
+ *  the things the page must keep saying. Then the shipped files, drawn in both languages. Node lane (#285): the views are stateless enough to render to markup, and
  *  the slider's own movement is the browser's. */
 
 import { describe, expect, it } from "vitest";
@@ -331,18 +330,147 @@ describe("ReplayView on an app replayed as one release line", () => {
 });
 
 describe("ReplayView and the shipped replays", () => {
-  // Until LoonVD-Internal#151's schema-3 files land in replays/, every shipped file counts the old way
-  // and is refused before the view is handed it (replay.test.ts holds that, and the page draws the
-  // refusal), so nothing here draws one: drawn under these stops, each number would sit a day early.
-  // When those files land, this block draws each of them again, with numbers read from the new files:
-  // its release-date source and CVE clock in both languages, the never stop's split, Chrome's cut
-  // window and waiting device, Wireshark's held line, Firefox's release channel and its several
-  // ranges, Thunderbird's clearing fix, and each excluded CVE's NVD status. The old files' tests are
-  // this file at 8c42d569.
-  it("is handed none of them while they count the old way", async () => {
-    for (const entry of REPLAY_INDEX) {
-      expect(await loadReplay(entry), entry.file).toEqual({ refusal: { why: "old_count" } });
-    }
+  for (const entry of REPLAY_INDEX) {
+    it(`${entry.name}: names its release-date source and its CVE clock from the file, in both languages, and neither Jamf nor Fleet`, async () => {
+      const { replay } = await loadReplay(entry);
+      expect(replay, entry.file).toBeDefined();
+      const { timeline } = replay!;
+      const cut = replay!.window.shortened_by ?? [];
+      for (const words of [copy, patchPolicyGerman]) {
+        for (const stop of ["0d", "never"] as const) {
+          const markup = markupOf(stop, words, replay!, entry.name);
+          const page = text(markup);
+          const policy = replay!.policies[stop];
+          expect(page).toContain(`${words.num(policy.never_seen)} ${words.of} ${words.num(replay!.counts.cves_replayed)} ${words.neverSeenLabel}`);
+          // The source, by the file's own name for it, in the box at the top and under Evidence, linked.
+          expect(page).toContain(words.sources(timeline.name));
+          expect(markup).toContain(`href="${timeline.url!.replace(/&/g, "&amp;")}"`);
+          expect(page).toContain(timeline.clock);
+          expect(page).toContain(`${words.evidenceClock} ${words.cveClock} ${replay!.clocks.published}`);
+          // Mozilla's tables are the release channel; the picker can fold ESR titles under the row.
+          expect(page.includes(words.releaseChannelOnly(entry.name))).toBe(timeline.edition === "release");
+          // A window the file cut short says so, and gives the file's reason under Evidence.
+          expect(page.includes(words.shortened(replay!.window.until, replay!.window.requested_until ?? null))).toBe(cut.length > 0);
+          for (const each of cut) expect(page).toContain(each.sentence);
+          expect(page).not.toMatch(/jamf/i);
+          expect(page).not.toMatch(/\bFleet\b/);
+        }
+      }
+    });
+  }
+
+  it("splits each shipped replay's never stop the way its file does, in English and German (w4b review, F7)", async () => {
+    // Chrome's never device keeps 131.0.6778.86: of its 6 never seen, 5 were already fixed there and 1
+    // falls outside every NVD range. Firefox's and Thunderbird's split unevenly too, so a view that
+    // swapped the two counts would say so here; Wireshark's 16 of 16 cannot tell them apart.
+    const loaded = async (id: string) => {
+      const entry = REPLAY_INDEX.find((each) => each.id === id)!;
+      const { replay } = await loadReplay(entry);
+      return { replay: replay!, name: entry.name };
+    };
+    const chrome = await loaded("chrome");
+    expect(drawn("never", copy, chrome.replay, chrome.name)).toContain(
+      "A device that never updates stays on 131.0.6778.86. Of the 6 never seen, 5 were already fixed in 131.0.6778.86, so the device never ran a version they affect. The other one falls outside every range NVD names: either it affects only other versions, or NVD names no range for 131.0.6778.86's line, since NVD often stops naming a line once it reaches end of life. It does not show the device was safe (troubleshooting.md §33 step 11)."
+    );
+    expect(drawn("never", patchPolicyGerman, chrome.replay, chrome.name)).toContain(
+      "Ein Gerät, das nie aktualisiert, bleibt auf 131.0.6778.86. Von den 6 nie gesehenen waren 5 in 131.0.6778.86 bereits behoben; auf dem Gerät lief also nie eine Version, die sie betreffen. Die übrige liegt außerhalb jedes Bereichs, den NVD nennt: Entweder betrifft sie nur andere Versionen, oder NVD nennt keinen Bereich für die Linie von 131.0.6778.86"
+    );
+    const firefox = await loaded("firefox");
+    expect(drawn("never", copy, firefox.replay, firefox.name)).toContain(
+      "A device that never updates stays on 132.0.2. Of the 17 never seen, 9 were already fixed in 132.0.2, so the device never ran a version they affect. The other 8 fall outside every range NVD names"
+    );
+    expect(drawn("never", patchPolicyGerman, firefox.replay, firefox.name)).toContain(
+      "Von den 17 nie gesehenen waren 9 in 132.0.2 bereits behoben; auf dem Gerät lief also nie eine Version, die sie betreffen. Die übrigen 8 liegen außerhalb"
+    );
+    const thunderbird = await loaded("thunderbird");
+    expect(drawn("never", copy, thunderbird.replay, thunderbird.name)).toContain(
+      "A device that never updates stays on 132.0.1. Of the 19 never seen, 3 were already fixed in 132.0.1, so the device never ran a version they affect. The other 16 fall outside every range NVD names"
+    );
+    expect(drawn("never", patchPolicyGerman, thunderbird.replay, thunderbird.name)).toContain(
+      "Von den 19 nie gesehenen waren 3 in 132.0.1 bereits behoben; auf dem Gerät lief also nie eine Version, die sie betreffen. Die übrigen 16 liegen außerhalb"
+    );
+  });
+
+  it("Google Chrome: ends on 2026-11-17, waits for each major's promotion, and gives the window's cut, not the table, as the cause", async () => {
+    const chrome = REPLAY_INDEX.find((entry) => entry.id === "chrome")!;
+    const { replay } = await loadReplay(chrome);
+    const page = drawn("7d", copy, replay!, chrome.name);
+    expect(page).toContain("One hypothetical Mac that runs Google Chrome, replayed from 2024-11-23 to 2026-11-17");
+    expect(page).toContain("This replay ends on 2026-11-17, before the 2026-11-23 it was asked to reach");
+    expect(page).toContain("2024-11-23 → 2026-11-17 · asked to reach 2026-11-23");
+    expect(page).toContain("Release dates: Google's Chrome VersionHistory API, platform mac, channel stable.");
+    expect(page).toContain("is installed no earlier than the promotion day");
+    // The file says the table is behind its timeline, and its window already ends the day before.
+    expect(replay!.early_stable_choice?.promotion_table_behind_timeline).toBe(true);
+    expect(page).not.toContain("The promotion table has no row yet");
+    expect(page).toContain("149 of 3,415 vulnerabilities never seen");
+    expect(page).not.toContain("held on");
+  });
+
+  it("Wireshark: held on 4.4, with the vendor's tag dates and the other line's choice counted", async () => {
+    const wireshark = REPLAY_INDEX.find((entry) => entry.id === "wireshark")!;
+    const { replay } = await loadReplay(wireshark);
+    const page = drawn("14d", copy, replay!, wireshark.name);
+    expect(page).toContain("One hypothetical Mac that runs Wireshark, held on its 4.4 release line, replayed from 2024-11-23 to 2026-11-23");
+    expect(page).toContain("16 of 115 vulnerabilities never seen");
+    expect(page).toContain("16 of the 16 never seen were never in range: they affect only versions off the 4.4 line");
+    const never = replay!.policies.never;
+    expect(drawn("never", copy, replay!, wireshark.name)).toContain(
+      copy.neverStays(never.initial_version, never.never_seen, never.never_seen_outside_affected_range)
+    );
+    expect(page).toContain("Release dates: The wireshark/wireshark repository's tags on GitLab (gitlab.com/wireshark/wireshark).");
+    expect(page).toContain("Fix on 4.4, with its release date");
+    expect(page).toContain("Following the newest release line instead");
+    expect(page).not.toContain("promoted to stable");
+  });
+
+  it("Firefox: the release channel, with ESR named as not replayed yet, in German too", async () => {
+    const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
+    const { replay } = await loadReplay(firefox);
+    expect(drawn("0d", copy, replay!, firefox.name)).toContain(
+      "This replays Firefox's release channel. Firefox ESR is not replayed yet, though the app list may show it under this row, because the two share a bundle ID."
+    );
+    expect(drawn("0d", patchPolicyGerman, replay!, firefox.name)).toContain("Firefox ESR wird noch nicht nachgespielt");
+    expect(drawn("0d", copy, replay!, firefox.name)).toContain(
+      "NVD lists only another edition (ESR) as affected: no release this channel was shipping when the CVE was published 11"
+    );
+    expect(drawn("0d", patchPolicyGerman, replay!, firefox.name)).toContain(
+      "NVD führt nur eine andere Edition (ESR) als betroffen: kein Release, das dieser Kanal bei Veröffentlichung der CVE auslieferte 11"
+    );
+  });
+
+  it("Firefox: ranges that end on ESR lines but hold the release current when NVD published are replayed", async () => {
+    // CVE-2026-74934: NVD's Firefox ranges all end on ESR lines, and `141.0 ..< 153.1.0` holds
+    // 153.0.4, the release current the day before NVD published it; the release fix is 154.0.
+    const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
+    const { replay } = await loadReplay(firefox);
+    const row = ledgerRow(markupOf("7d", copy, replay!, firefox.name), "CVE-2026-74934");
+    expect(row.outcome).toBe("Exposed 7 days, until 154.0 on 2026-08-25");
+    expect(replay!.exclusions.cves.map((excluded) => excluded.cve_id)).not.toContain("CVE-2026-74934");
+  });
+
+  it("Firefox: a CVE NVD states several ranges for shows every fix with its range, not the oldest alone", async () => {
+    const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
+    const { replay } = await loadReplay(firefox);
+    const row = ledgerRow(markupOf("7d", copy, replay!, firefox.name), "CVE-2026-100756");
+    expect(row.outcome).toBe("Exposed 7 days, until 157.0 on 2026-10-06");
+    expect(row.fixes).toEqual([
+      "116.0, dated 2023-08-01, for versions from 115.0 (including) up to 115.42.0 (excluding)",
+      "141.0, dated 2025-07-22, for versions from 140.0.0 (including) up to 140.17.0 (excluding)",
+      "154.0, dated 2026-08-18, for versions from 153.0.0 (including) up to 153.4.0 (excluding)",
+      "157.0, dated 2026-09-29, for versions from 154.0.0 (including) up to 157.0.0 (excluding)"
+    ]);
+  });
+
+  it("Thunderbird: the fix that cleared a CVE is in its Fix cell", async () => {
+    const thunderbird = REPLAY_INDEX.find((entry) => entry.id === "thunderbird")!;
+    const { replay } = await loadReplay(thunderbird);
+    const row = ledgerRow(markupOf("7d", copy, replay!, thunderbird.name), "CVE-2024-11692");
+    expect(row.outcome).toBe("Exposed 7 days, until 133.0 on 2024-12-03");
+    expect(row.fixes).toEqual([
+      "129.0, dated 2024-08-06, for versions up to 128.5 (excluding)",
+      "133.0, dated 2024-11-26, for versions from 129.0 (including) up to 133.0 (excluding)"
+    ]);
   });
 
   it("every shipped file: each exposed CVE cleared by a fix on the held line has that fix among the line's fixes", async () => {

@@ -75,38 +75,29 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/** The fallback's sentence for a shipped replay that counts the old way, which every shipped file
- *  does until LoonVD-Internal#151's schema-3 files replace them: a refusal in words, never a drawing.
- *  Those files flip these tests back to the replay's own reference box. */
-const refusedOldCount = (name: string, copy = patchPolicyEnglish) => `${copy.refusedLead(name)} ${copy.refused({ why: "old_count" })}`;
-
 describe("without LoonSec's data, the page falls back to the reference replays", () => {
-  it("says the data has not arrived, in the feed's own sentence, and states why the build's replay is not drawn", async () => {
+  it("says the data has not arrived, in the feed's own sentence, and draws the build’s replay", async () => {
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
     await open();
     expect(text()).toContain(walkEnglish.fallback(en.support.patchPolicyFeed.states.never));
-    // The replay the build ships counts the old way: refused in words, with the check to make. The
-    // file is a chunk of its own, so the refusal lands when it lands.
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
-    expect(text()).toContain(patchPolicyEnglish.refusedCheck);
-    expect(text()).not.toContain("A reference analysis, not this organization's exposure");
-    expect(text()).not.toContain("vulnerabilities never seen");
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
+    expect(text()).toContain("Release dates: The wireshark/wireshark repository's tags on GitLab");
     expect(walkApi.getPatchPolicyWalk).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Public/ })).toBeNull();
   });
 
-  it("states the same refusal for every app the build ships a replay for, in English and German", async () => {
+  it("draws the reference analysis for every app the build ships a replay for, in English and German", async () => {
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
-    for (const [id, name] of [["firefox", "Firefox"], ["chrome", "Google Chrome"], ["thunderbird", "Thunderbird"]]) {
+    for (const id of ["firefox", "chrome", "thunderbird"]) {
       cleanup();
       await open(`?app=${id}`);
-      await waitFor(() => expect(text()).toContain(refusedOldCount(name)), { timeout: 5000 });
+      await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
     }
     cleanup();
     locale.current = "de";
     await open("?app=chrome");
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Google Chrome", patchPolicyGerman)), { timeout: 5000 });
-    expect(text()).toContain(patchPolicyGerman.refusedCheck);
+    await waitFor(() => expect(text()).toContain(patchPolicyGerman.referenceTitle), { timeout: 5000 });
+    expect(text()).toContain("Google Chrome");
   });
 
   it("says an exchange that named only patch_walk/1 needs no update here, and falls back", async () => {
@@ -118,7 +109,7 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     expect(text()).toContain(walkEnglish.fallback(sentence));
     expect(text()).toContain("Nothing on this instance needs updating");
     expect(text()).not.toContain("update LoonInspect");
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
     expect(walkApi.getPatchPolicyWalk).not.toHaveBeenCalled();
   });
 
@@ -132,7 +123,7 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     feedApi.getPatchPolicyApps.mockRejectedValue(new ApiError(500, null));
     await open();
     expect(text()).toContain(walkEnglish.appsFailed(500));
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
     feedApi.getPatchPolicyApps.mockRejectedValue(new TypeError("Failed to fetch"));
     cleanup();
     await open();
@@ -145,7 +136,7 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     await open();
     expect(text()).toContain(en.patchPolicy.catalogFailed);
     expect(text()).not.toContain(walkEnglish.catalogFailed);
-    await waitFor(() => expect(text()).toContain(refusedOldCount("Wireshark")), { timeout: 5000 });
+    await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
   });
 
   it("says it is reading before either answer lands", async () => {
