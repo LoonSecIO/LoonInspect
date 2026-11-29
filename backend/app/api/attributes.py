@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.changes.derive import merge_policy_settings
 from app.core.attribute_breakdown import Breakdown, breakdown
 from app.core.attribute_history import History, history
-from app.core.attribute_registry import Attribute, attributes, visible_definitions
+from app.core.attribute_registry import Attribute, AttributeDefinition, attribute_definition, attributes, visible_definitions
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
@@ -67,3 +67,8 @@ async def attribute_history(
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
     return await history(db, key, scope, days)
+
+
+@router.get("/{key}", dependencies=[Depends(require(Permission.DEVICE_READ))])
+async def get_definition(key: str, db: AsyncSession = Depends(get_db)) -> AttributeDefinition:
+    return await attribute_definition(db, key)

@@ -1,3 +1,4 @@
+import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
@@ -10,6 +11,7 @@ import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import { useLocale } from "@/i18n/LocaleContext";
 import { AttributeHistory } from "./AttributeHistory";
 import { coverageColors, valueColor } from "./attributeColors";
+import { DefinitionPanel } from "./DefinitionPanel";
 import type { Attribute } from "./AttributesPage";
 
 type Scalar = string | number | boolean;
@@ -112,11 +114,12 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
     });
     return () => controller.abort();
   }, [attribute, raw]);
-  const title = t.attributes.fieldLabels[attribute] ?? entry?.label ?? attribute;
+  const title = attributeText(t.attributes.fieldLabels, attribute, entry?.label ?? attribute);
   const mdmConnectionId = entry?.origin === "jamf_group" ? Number(attribute.split(":")[1]) : undefined;
   const query = { deviceScope: raw, withAttribute: attribute, mdmConnectionId, page: Number(params.get("page") ?? 1) };
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold">{title}</h1>
+    {entry && (attribute.startsWith("field:") || attribute.startsWith("ea:")) && <DefinitionPanel attribute={attribute} raw={raw} />}
     {entry?.departed && <p>{w.departed}</p>}
     {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} /> : <p>{t.auth.loading}</p>}
     {data && <AttributeHistory attribute={attribute} scope={raw} currentValues={data.rows.flatMap(row => "value" in row ? [row.value] : [])} />}

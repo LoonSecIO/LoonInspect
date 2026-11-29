@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.mdm.jamf.contract import (
     CONTRACT_VERSION,
     SUBJECT_COMPUTER,
+    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
     Aperture,
     Observation,
     SectionContent,
@@ -270,6 +271,8 @@ async def record_observation(
             return RecordResult(outcome="stale", head_digest=head_digest, span_id=current.id)
 
         if current.head_digest == head_digest:
+            if observation.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION:
+                current.description = observation.description
             if observed_at == current.last_observed_at:
                 return RecordResult(outcome="repeat", head_digest=head_digest, span_id=current.id)
             current.last_observed_at = observed_at
@@ -325,6 +328,7 @@ async def record_observation(
         subject_kind=observation.subject_kind,
         subject_id=observation.subject_id,
         label=observation.label,
+        description=observation.description,
         udid=observation.udid,
         serial_number=observation.serial_number,
         management_id=observation.management_id,

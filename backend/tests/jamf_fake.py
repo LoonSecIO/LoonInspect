@@ -172,8 +172,10 @@ class FakeJamf:
                 return httpx.Response(403, json={"httpStatus": 403, "errors": []})
             page = int(request.url.params.get("page", "0"))
             size = int(request.url.params.get("page-size", "100"))
+            payload = {"totalCount": len(definitions), "results": definitions[page * size : (page + 1) * size]}
+            # Escaped JSON also represents isolated UTF-16 surrogates received from Jamf.
             return httpx.Response(
-                200, json={"totalCount": len(definitions), "results": definitions[page * size : (page + 1) * size]}
+                200, content=json.dumps(payload, ensure_ascii=True), headers={"Content-Type": "application/json"}
             )
         if path == "/api/v3/computer-groups/smart-groups":
             page = int(request.url.params.get("page", "0"))

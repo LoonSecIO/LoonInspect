@@ -620,6 +620,7 @@ class Observation:
     management_id: str | None = None
     label: str | None = None  # a display name for the subject, never hashed
     warnings: tuple[str, ...] = field(default=())
+    description: str | None = None  # EA display metadata, outside the hashed section
     flat_definition_input: bool = False  # collection provenance, outside the hashed section
 
     @property
@@ -940,9 +941,14 @@ def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
         digest=digest(f"section:{DEFINITION_SECTION}", canonical_json(body)),
         body=body,
     )
+    description = None
+    if isinstance(text := raw.get("description"), str):
+        # JSON accepts lone surrogate escapes. PostgreSQL text requires Unicode scalar values.
+        description = re.sub(r"[\ud800-\udfff]", "�", text.replace("\x00", "").strip()[:1024]) or None
     return Observation(
         subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
         subject_id=str(definition_id),
+        description=description,
         flat_definition_input=isinstance(input_type, str),
         sections={DEFINITION_SECTION: content},
         label=_optional_string(raw.get("name")),

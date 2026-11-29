@@ -8,6 +8,7 @@ import { NavTree } from "@/components/layout/NavTree";
 import { navigationItems } from "@/components/layout/navigation";
 import { AttributeDetail } from "./AttributeDetail";
 
+const group = "group:7:19";
 const key = "ea:7:19", builtin = "field:hardware.model", w = en.attributeDetail;
 const usual = { rows: [{ value: "Pilot", count: 1 }], total: 1, noValue: 0, notReported: 0, otherDevices: 0,
   otherValues: 0, distinctCount: 1, multiValued: false, unique: false };
@@ -15,12 +16,15 @@ function Location() {
   const { search } = useLocation();
   return <><output data-testid="url">{search}</output><Link to={"/devices/attributes/" + builtin + search}>Switch</Link></>;
 }
-function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, history?: (url: URL) => Response | Promise<Response>) {
+function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}, history?: (url: URL) => Response | Promise<Response>) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/attributes") return Response.json([key, builtin, "group:7:19"].map(id => ({ key: id, label: id, departed: id !== builtin,
       chartable, origin: id.startsWith("group:") ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (url.pathname.endsWith("/history")) return history?.(url) ?? Response.json({ since: null, reason: "no_changes_recorded", values: [], days: [] });
+    if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
+      description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "pOpUp", popupChoices: ["A", "B"], enabled: false, ...facts});
+    if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
     if (url.pathname === "/api/devices") return Response.json({ total: 1, corpusAsOf: null,
       items: [{ id: 4, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] }] });
     return answer(url);
@@ -31,7 +35,7 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
   </MemoryRouter></LocaleProvider>);
   return () => fetch.mock.calls.map(([path]) => new URL(path, location.origin));
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.unstubAllGlobals(); });
 
 it.each([key, "group:7:19"])("intersects the full bookmarked scope and sends the same population to the chart, table and CSV", async selected => {
   const rules = ["site", "department"].map(field => ({ field, operator: "is", value: "A", key: "" }));
@@ -160,7 +164,7 @@ const history = { since: "2026-09-15", reason: null, values: ["Beta", "Pilot"], 
 function openHistory(answer: (url: URL) => Response | Promise<Response>, attribute = key) {
   return open(() => Response.json({ ...usual, total: 3, distinctCount: 2, rows: [
     { value: "Pilot", count: 2 }, { value: "Beta", count: 1 },
-  ] }), attribute, "?" + new URLSearchParams({ deviceScope: scope }), true, answer);
+  ] }), attribute, "?" + new URLSearchParams({ deviceScope: scope }), true, {}, answer);
 }
 
 it.each([key, "group:7:19"])("renders scoped UTC days and opens the exact Changes bookmark for %s", async attribute => {
@@ -225,3 +229,39 @@ it.each([[403, "Value charts are off for this extension attribute.", en.attribut
     expect((await screen.findByRole("alert")).textContent).toBe(message);
     expect(screen.queryByText(hw.table, { selector: "summary" })).toBeNull();
   });
+it("renders definition metadata as text with charts off", async () => {
+  open(() => Response.json(usual), key, "", false);
+  const text = await screen.findByText("<img src=x onerror=alert(1)>");
+  expect(text.querySelector("img")).toBeNull();
+  expect(screen.getByText("A, B")).toBeTruthy();
+  expect(screen.getByText(en.scopeBar.no)).toBeTruthy();
+});
+it("shows the built-in field label and rule reason", async () => {
+  open(() => Response.json(usual), builtin);
+  expect(await screen.findByText("Hardware identity.")).toBeTruthy();
+  expect(screen.getByText("Model")).toBeTruthy();
+});
+
+it("loads a group breakdown without requesting an attribute definition", async () => {
+  const calls = open(url => url.pathname.endsWith("/breakdown") ? Response.json(usual) :
+    Response.json({detail: "Unknown definition"}, {status: 404}), group);
+  await screen.findByRole("region", {name: w.breakdown});
+  expect(calls().some(url => decodeURIComponent(url.pathname) === "/api/attributes/" + group)).toBe(false);
+  expect(screen.queryByRole("region", {name: w.definition})).toBeNull();
+  expect(screen.queryByText(w.definitionFailed)).toBeNull();
+});
+
+it.each([
+  ["en", "ldap", "DATE_TIME", "Directory mapping", "Date and time"],
+  ["de", "LDAP", "date_time", "Verzeichniszuordnung", "Datum und Uhrzeit"],
+  ["en", "__proto__", "constructor", "__proto__", "constructor"],
+  ["de", "constructor", "__proto__", "constructor", "__proto__"],
+])("renders Jamf metadata as usable text in %s (%s, %s)", async (locale, inputType, dataType, input, type) => {
+  localStorage.setItem("locale", locale);
+  open(() => Response.json(usual), key, "", true, {inputType, dataType, inventoryDisplayType: "toString"});
+  expect(await screen.findByText(input)).toBeTruthy();
+  expect(screen.getByText(type)).toBeTruthy();
+  expect(screen.getByText("toString")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", {name: /Pilot \(1\)/}));
+  expect(JSON.parse(new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!).rules[0].value).toBe("Pilot");
+});
