@@ -99,6 +99,16 @@
               }
             ],
             "title": "Servicelabel"
+          },
+          "verifiedWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifiedWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -211,6 +221,16 @@
               }
             ],
             "title": "Updatedby"
+          },
+          "verifiedWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifiedWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -13997,6 +14017,36 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VerifiedWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "tokens": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "baseUrl",
+          "model",
+          "tokens"
+        ],
+        "title": "VerifiedWindow",
         "type": "object"
       },
       "VersionImpact": {

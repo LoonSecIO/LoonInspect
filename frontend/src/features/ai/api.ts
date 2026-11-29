@@ -94,7 +94,10 @@ export interface ModelsResponse {
 
 /** A card's settings as saved on this server — what the Changes Prompt bar dials. The
  *  key never comes back; `hasKey` is the only thing the page learns about it. */
+export interface VerifiedWindow { baseUrl: string; model: string; tokens: number }
+
 export interface SavedConfig {
+  verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string | null;
   serviceKind?: "auto" | "openai" | "ollama" | "compatible" | null;
   serviceId?: string | null;
@@ -116,6 +119,7 @@ export interface SavedConfigsResponse {
 
 /** `apiKey` omitted or null keeps the stored key; `clearKey` removes it. */
 export interface SaveConfigRequest {
+  verifiedWindow?: VerifiedWindow | null;
   serviceLabel?: string;
   serviceKind?: "auto" | "openai" | "ollama" | "compatible" | null;
   ollamaPolicy?: OllamaPolicy | null;

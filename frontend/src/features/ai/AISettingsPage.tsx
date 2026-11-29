@@ -83,6 +83,7 @@ export function AISettingsPage() {
   const [provider, setProvider] = useState<Provider>("apple_fm");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
+  const [windowTokens, setWindowTokens] = useState("");
   const [serviceLabel, setServiceLabel] = useState("");
   const [serviceKind, setServiceKind] = useState<"auto" | "openai" | "ollama" | "compatible">("auto");
   const [preferLoaded, setPreferLoaded] = useState(false);
@@ -233,6 +234,7 @@ export function AISettingsPage() {
     setProvider(next);
     setBaseUrl(kept?.baseUrl ?? defaults.baseUrl);
     setModel(kept?.model ?? defaults.model);
+    setWindowTokens(kept?.verifiedWindow ? String(kept.verifiedWindow.tokens) : "");
     setServiceLabel(kept?.serviceLabel ?? "");
     setServiceKind(kept?.serviceKind ?? "auto");
     setPreferLoaded(Boolean(kept?.ollamaPolicy));
@@ -283,6 +285,7 @@ export function AISettingsPage() {
     setConfigNotice(null);
     try {
       const config = await saveConfig(provider, {
+        verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, tokens: Number(windowTokens) } : null,
         serviceLabel,
         ...(provider === "openai_compatible" ? { serviceKind } : {}),
         ollamaPolicy,
@@ -444,7 +447,10 @@ export function AISettingsPage() {
   // the page is on, and `followOffer` keeps that one of the cards the row shows — so a Save
   // pressed after a Remove cannot quietly write back the settings the Remove took off.
   const stored = saved[provider];
-  const canSave = canWrite && flagOn && !savingConfig && baseUrl.trim() !== "" && model.trim() !== "";
+  const validWindow = !windowTokens || (
+    /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
+  );
+  const canSave = validWindow && canWrite && flagOn && !savingConfig && baseUrl.trim() !== "" && model.trim() !== "";
   const canRemove = canWrite && !savingConfig && stored !== undefined;
   // A Save's or a Remove's line is about the card it was pressed on, and lands under
   // whichever card is showing; so the cards hold still until it has landed — the operator's
@@ -595,7 +601,14 @@ export function AISettingsPage() {
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} />
+          <Input
+            value={baseUrl}
+            onChange={(e) => {
+              setBaseUrl(e.target.value);
+              setWindowTokens("");
+            }}
+            spellCheck={false}
+          />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
@@ -700,7 +713,10 @@ export function AISettingsPage() {
           <Input
             id="ai-model"
             value={model}
-            onChange={(e) => setModel(e.target.value)}
+            onChange={(e) => {
+              setModel(e.target.value);
+              setWindowTokens("");
+            }}
             list="ai-models"
             spellCheck={false}
           />
@@ -721,6 +737,14 @@ export function AISettingsPage() {
           {appleModelLine && <p className="text-xs text-destructive">{t.ai.appleModelOnly}</p>}
           {modelNotListed && <p className="text-xs text-muted-foreground">{t.ai.modelNotListed}</p>}
         </div>
+        {provider !== "apple_fm" && (
+          <label className="space-y-1 text-sm">
+            <span className="font-medium">{t.ai.verifiedContext}</span>
+            <Input type="number" min={1} max={2147483647} step={1} value={windowTokens} aria-invalid={!validWindow}
+              disabled={!canWrite || cardsLocked} onChange={(e) => setWindowTokens(e.target.value)} />
+            <span className="block text-xs text-muted-foreground">{t.ai.verifiedContextHelp}</span>
+          </label>
+        )}
         {entry && entry.key !== "none" && (
           <label className="space-y-1 text-sm">
             <span className="font-medium">

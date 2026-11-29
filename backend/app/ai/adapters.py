@@ -40,6 +40,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -107,6 +108,7 @@ class CompletionResult:
 class ModelInfo:
     id: str
     label: str | None
+    context_tokens: int | None = None
 
 
 class AdapterError(Exception):
@@ -300,7 +302,10 @@ def parse_models_response(wire: Wire, payload: Any) -> list[ModelInfo]:
         if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > MAX_MODEL_ID_CHARS:
             continue
         label = item.get("display_name") if wire is Wire.anthropic_messages else None
-        seen.setdefault(model_id, ModelInfo(id=model_id, label=label if isinstance(label, str) else None))
+        field = "max_input_tokens" if wire is Wire.anthropic_messages else "max_model_len"
+        seen.setdefault(
+            model_id, ModelInfo(model_id, label if isinstance(label, str) else None, positive_window(item.get(field)))
+        )
         if len(seen) >= MAX_MODELS_LISTED:
             break
     return sorted(seen.values(), key=lambda m: m.id)
@@ -528,6 +533,30 @@ async def list_models(
     return parse_models_response(wire, _json_or_raise(reply))
 
 
+def positive_window(value):
+    return value if type(value) is int and value > 0 else None
+
+
+async def pinned_window(wire, base, model, *, key, host, transport):
+    """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
+    try:
+        if wire is Wire.anthropic_messages:
+            if model in {".", ".."}:
+                return None
+            url = _joined_base(base, "/v1/models/" + quote(model, safe=""))
+            reply = await _request("GET", url, headers=_headers(wire, key, host), transport=transport, timeout_seconds=5)
+            item = _json_or_raise(reply)
+            if isinstance(item, dict) and item.get("id") == model:
+                return positive_window(item.get("max_input_tokens"))
+            return None
+        models = await list_models(wire, base, key, host_header=host, transport=transport, timeout_seconds=5)
+        return next((item.context_tokens for item in models if item.id == model), None)
+    except AdapterError as exc:
+        if exc.kind in {"timeout", "unreachable"}:
+            raise
+        return None
+
+
 async def discover_ollama(base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False):
     """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin."""
     root = base_url.rstrip("/").removesuffix("/v1")
@@ -553,7 +582,7 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
         if not isinstance(entries, list):
             raise AdapterError("malformed", "Ollama did not return its model list.")
         return {
-            entry["name"]: entry.get("digest")
+            entry["name"]: entry
             for entry in entries[:MAX_MODELS_LISTED]
             if isinstance(entry, dict) and isinstance(entry.get("name"), str) and 0 < len(entry["name"]) <= MAX_MODEL_ID_CHARS
         }
@@ -582,10 +611,14 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
             }
             for name in ordered:
                 if name in running and await compatible(name):
-                    return {**response, "model": name, "digest": running[name], "reason": "loaded"}
+                    entry = running[name]
+                    window = positive_window(entry.get("context_length"))
+                    if not preview and window:
+                        response["contextTokens"] = window
+                    return {**response, "model": name, "digest": entry.get("digest"), "reason": "loaded"}
             fallback = policy.get("fallback")
             if fallback and fallback not in running and await compatible(fallback):
-                return {**response, "model": fallback, "digest": installed.get(fallback), "reason": "fallback"}
+                return {**response, "model": fallback, "digest": installed.get(fallback, {}).get("digest"), "reason": "fallback"}
             return response
     except TimeoutError as exc:
         raise AdapterError("timeout", "Ollama discovery exceeded its time limit.") from exc

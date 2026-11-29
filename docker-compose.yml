@@ -53,6 +53,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://looninspect_app:${POSTGRES_APP_PASSWORD}@db:5432/looninspect
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env — see backend/.env.example}
       ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
+      APPLE_FM_HOST_ENDPOINT: ${APPLE_FM_HOST_ENDPOINT:-}
+      APPLE_FM_HOST_VERSION: ${APPLE_FM_HOST_VERSION:-}
       # MCP binds to the app listener but accepts only these Host/Origin values.
       # Add the HTTPS hostname in .env when connecting to a hosted deployment.
       MCP_ALLOWED_HOSTS: '${MCP_ALLOWED_HOSTS:-["127.0.0.1","127.0.0.1:*","localhost","localhost:*","[::1]","[::1]:*"]}'

@@ -23,6 +23,7 @@ anything: a call naming ``apple_fm`` is judged, gated and logged like any other.
 from __future__ import annotations
 
 import asyncio
+import platform
 import re
 import socket
 from collections.abc import Callable
@@ -115,3 +116,17 @@ async def read_host_detection(
     files are absent, which reads as "unknown" rather than an error."""
     alias_resolves = await asyncio.to_thread(resolve, DOCKER_DESKTOP_ALIAS)
     return detect(_read(proc_version_path), _read(cpuinfo_path), alias_resolves=alias_resolves)
+
+
+def apple_system_window(base_url: str, setup_endpoint: str, setup_version: str) -> int | None:
+    """Read the native inference Mac, or the operator's version for this exact fm serve endpoint."""
+    native = {"http://127.0.0.1:1976/v1", "http://[::1]:1976/v1", "http://localhost:1976/v1"}
+    if platform.system() == "Darwin" and base_url in native:
+        version = platform.mac_ver()[0]
+    elif base_url == setup_endpoint.rstrip("/"):
+        version = setup_version
+    else:
+        return None
+    if re.fullmatch(r"27\.3(?:\.[0-9]+)?", version):
+        return 8192
+    return 4096 if re.fullmatch(r"26(?:\.[0-9]+){0,2}", version) else None
