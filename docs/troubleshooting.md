@@ -4852,6 +4852,8 @@ the build (§8).
 
 ### An extension attribute cannot be approved for charts
 
+If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
+
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.
 Check the collection quarantine and whether a sweep has observed the definition.
