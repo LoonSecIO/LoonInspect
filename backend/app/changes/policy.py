@@ -230,6 +230,7 @@ FIELD_RULES: tuple[FieldRule, ...] = (
     # smart-group definitions (subject computer_group)
     _f("definition", "name", NORMAL, "Group name", "A rename, on the group rather than on every member."),
     _f("definition", "siteId", NORMAL, "Group site", "Scope of the group."),
+    _f("definition", "script", HIGH, "Script changed", "The script producing the extension attribute changed."),
     _f("definition", "criteria", HIGH, "Group criteria", "Criteria moving re-scopes every policy the group drives."),
 )
 
@@ -283,7 +284,8 @@ FIELD_DATA_TYPES = {
 SCALAR_FIELDS = frozenset(
     (rule.section, rule.field)
     for rule in FIELD_RULES
-    if (rule.section, rule.field) not in {("disk_encryption", "fileVault2EnabledUserNames"), ("definition", "criteria")}
+    if (rule.section, rule.field)
+    not in {("disk_encryption", "fileVault2EnabledUserNames"), ("definition", "criteria"), ("definition", "script")}
 )
 
 

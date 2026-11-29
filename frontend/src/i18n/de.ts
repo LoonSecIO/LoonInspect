@@ -391,6 +391,12 @@ export const de: Translations = {
     failed: "Der Verlauf konnte nicht geladen werden. Prüfen Sie den Gerätefilter und laden Sie die Seite neu.",
   },
   attributeDetail: {
+    showScript: "Aktuelles Skript anzeigen",
+    hideScript: "Skript ausblenden",
+    scriptPermission: "Ein Lauf mit Erweiterungsattributen erfasst das aktuelle Skript. Konten mit Bearbeitungsrechten für Verbindungen können es lesen.",
+    emptyScript: "Das aktuelle Skript ist leer.",
+    scriptFailed: "Das aktuelle Skript konnte nicht geladen werden. Prüfen Sie Verbindungsrechte, EA-Erfassung und Quarantäne.",
+
     definition: "Definition", description: "Beschreibung", reason: "Begründung", input: "Eingabetyp", choices: "Menüoptionen", enabled: "Aktiviert", definitionFailed: "Definition konnte nicht geladen werden. Laden Sie die Seite neu und prüfen Sie Verbindung und Sammlungsquarantäne.",
     inputs: {"SCRIPT": "Skript", "POPUP": "Einblendmenü", "TEXT": "Textfeld", "LDAP": "Verzeichniszuordnung", "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING": "Verzeichniszuordnung"} as Record<string, string>,
     reasons: {

@@ -215,13 +215,13 @@ def test_the_change_family_is_a_marker_not_a_wrapper_key() -> None:
 def test_every_change_subject_has_a_change_sourcetype() -> None:
     """Every section, plus every subject that is not one.
 
-    Fifteen strings is fifteen hand-written `props.conf` stanzas in a customer's Splunk,
+    Sixteen strings require sixteen hand-written `props.conf` stanzas in a customer's Splunk,
     because a sourcetype stanza takes no wildcards — the count #243 put on the record as
     the argument for a LoonInspect TA.
     """
     rows = change_rows()
     assert {subject for subject, _w, _s in rows} == set(SECTIONS) | set(SUBJECT_WRAPPERS)
-    assert len(rows) == len(SECTIONS) + len(SUBJECT_WRAPPERS) == 15
+    assert len(rows) == len(SECTIONS) + len(SUBJECT_WRAPPERS) == 16
     for _subject, wrapper, stype in rows:
         assert stype == sourcetype(wrapper, leaf=CHANGE_LEAF)
     assert ("computer_group", "computerGroup", "loon:jamf:mac:computerGroup:change") in rows

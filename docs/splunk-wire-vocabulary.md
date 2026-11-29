@@ -123,8 +123,7 @@ customer's. Nothing writes the block in v0 (§6).
 
 Changes are their own sourcetypes, not inline keys (#81 ruling 6): an inline key describes
 what IS, a sourcetype describes what HAPPENED. One string per entity a `device.change` can
-name, generated the same way — fourteen sections plus the one subject that is not a
-section:
+name, generated the same way — fourteen sections and two definition subjects:
 
 | Subject | Wrapper key | Sourcetype |
 | --- | --- | --- |
@@ -143,6 +142,9 @@ section:
 | `certificates` | `cert` | `loon:jamf:mac:cert:change` |
 | `software_updates` | `update` | `loon:jamf:mac:update:change` |
 | `computer_group` | `computerGroup` | `loon:jamf:mac:computerGroup:change` |
+| `extension_attribute_definition` | `extensionAttributeDefinition` | `loon:jamf:mac:extensionAttributeDefinition:change` |
+
+A script edit emits `device.change` with field `script`. Its old and new values, text and digest are absent.
 
 **`:change` is a family marker, not a wrapper-key promise.** The leaf rule in §1 is scoped
 to section and enrichment leaves. `device.change` already ships `change` as a scalar verb
@@ -173,9 +175,9 @@ section tree, because the "shape about to change" reason that held the tree back
 applied to a run event. `ASSERTION_EVENT_TYPES` names the two, and `app/core/runs.py`
 reads its event-type constants from there so the string and the producer cannot drift.
 
-**Thirty-three strings are stamped, and every one comes from this module** (#222's
+**Thirty-four strings are stamped, and every one comes from this module** (#222's
 acceptance, closed by #242): the fourteen section strings on the fan-out, `loon:run` on
-the run family, the fifteen `:change` strings on the change family,
+the run family, the sixteen `:change` strings on the change family,
 `loon:inventory:changed` on the delta family
 ([#277](https://github.com/LoonSecIO/LoonInspect/issues/277), 2026-09-03, stamped the day
 before the flip), and `loon:departure` on the departure family described next
@@ -483,9 +485,8 @@ issue rather than living on as a footnote.
 
 | Consequence | Issue |
 | --- | --- |
-| The three enrichment strings — `loon:jamf:mac:app:patch`, `:vuln`, `:alert` — are minted with no writer, because an enrichment rides inline on the app sub-event under its own key (§2). `:vuln` is reserved for the lifecycle records of [`vulnerabilities.md`](vulnerabilities.md) §6; `:patch` and `:alert` name shapes nothing produces. `patch{}` and `vuln{}` themselves ship on every app sub-event since #241/#242, and both have since been populated **without stamping anything** — [#249](https://github.com/LoonSecIO/LoonInspect/issues/249) for `vuln{}` (2026-09-03) and [#311](https://github.com/LoonSecIO/LoonInspect/issues/311) for `patch.jamfPatch{}` (2026-09-04): each is an inline enrichment on `loon:jamf:mac:app`, because taking the compound for either would force `loon:jamf:mac:app:patch:vuln` on an app carrying both blocks, and a `props.conf` stanza takes no wildcards. Thirty-three strings are stamped with #594 adding `loon:inventory:summary` after #179 minted `loon:departure` on 2026-09-16, and neither enrichment moved the registry | post-v0 (`vulnerabilities.md` §10) |
+| The three enrichment strings — `loon:jamf:mac:app:patch`, `:vuln`, `:alert` — are minted with no writer, because an enrichment rides inline on the app sub-event under its own key (§2). `:vuln` is reserved for the lifecycle records of [`vulnerabilities.md`](vulnerabilities.md) §6; `:patch` and `:alert` name shapes nothing produces. `patch{}` and `vuln{}` themselves ship on every app sub-event since #241/#242, and both have since been populated **without stamping anything** — [#249](https://github.com/LoonSecIO/LoonInspect/issues/249) for `vuln{}` (2026-09-03) and [#311](https://github.com/LoonSecIO/LoonInspect/issues/311) for `patch.jamfPatch{}` (2026-09-04): each is an inline enrichment on `loon:jamf:mac:app`, because taking the compound for either would force `loon:jamf:mac:app:patch:vuln` on an app carrying both blocks, and a `props.conf` stanza takes no wildcards. The earlier 33 stamped strings included #594 adding `loon:inventory:summary` after #179 minted `loon:departure` on 2026-09-16, and neither enrichment moved the registry | post-v0 (`vulnerabilities.md` §10) |
 | `alert` is still minted with no writer. #101 shipped the alerts table and the Needs Attention rows (2026-09-04) with **nothing on the wire** — but it wrote the block's shape down rather than leaving it to be invented under deadline: always present, `{"open": false}` or `{"open": true, "kinds": ["new_app"]}`, graded by the change log's `level`. The shape and the closed kind vocabulary are [`alerts.md`](alerts.md) §8 and §2; emitting them later is additive under clause 1, and clause 2 will freeze them the day they first ship | [#101](https://github.com/LoonSecIO/LoonInspect/issues/101) |
-| A script edit on an extension attribute definition is a change event with `field: script` and no `old` or `new`: neither the script nor a digest of it travels (tracker #960, ruling 9). `app.changes.derive` already holds the rule, and no extension attribute definition produces a change event until the collector lands. | #977 |
 
 
 ## Inventory summaries (#594, additive amendment pending review)

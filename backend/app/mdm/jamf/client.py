@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -737,8 +738,8 @@ class JamfClient:
 
     async def fetch_computer_extension_attributes(
         self, client: httpx.AsyncClient, *, page_size: int = _PAGE_SIZE
-    ) -> list[dict] | None:
-        """Every computer extension-attribute definition, or None when they cannot be read.
+    ) -> tuple[list[dict], bool] | None:
+        """Readable EA observations and whether their IDs form a complete census for departures.
 
         The v1 list carries the whole definition, so this is a paged read and nothing per
         item — tens of rows, a catalog read that rides beside the smart-group census
@@ -751,6 +752,9 @@ class JamfClient:
         not stand in for a refusal — it would read as "every definition departed at once".
         """
         definitions: list[dict] = []
+        first_by_id: dict[str, dict] = {}
+        ambiguous: set[str] = set()
+        total = None
         page = 0
         while True:
             response = await self._get(
@@ -766,14 +770,36 @@ class JamfClient:
                 )
                 return None
             response.raise_for_status()
-            results = response.json().get("results", [])
-            definitions.extend(
-                {**item, "id": str(item["id"])} for item in results if isinstance(item, dict) and item.get("id") is not None
-            )
-            if len(results) < page_size:
+            try:
+                payload = response.json()
+            except ValueError:
+                return None
+            if not isinstance(payload, dict):
+                return None
+            count, rows = payload.get("totalCount"), payload.get("results")
+            if type(count) is not int or count < 0 or (total is not None and count != total):
+                return None
+            total = count
+            if not isinstance(rows, list) or len(rows) != min(page_size, total - len(definitions)):
+                return None
+            for row in rows:
+                value = row.get("id") if isinstance(row, dict) else None
+                if type(value) not in (int, str):
+                    return None
+                key = str(value)
+                if not key.strip() or len(key) > 255 or "\x00" in key or re.search(r"[\ud800-\udfff]", key):
+                    return None
+                definition = {**row, "id": key}
+                if first_by_id.setdefault(key, definition) != definition:
+                    ambiguous.add(key)
+                definitions.append(definition)
+            if len(definitions) == total:
                 break
             page += 1
-        return definitions
+        complete = len(first_by_id) == total
+        if not complete:
+            logger.warning("Duplicate EA definition IDs; check the Jamf list. Definition departures skipped.")
+        return [row for row in definitions if row["id"] not in ambiguous], complete
 
     async def fetch_static_groups(
         self,

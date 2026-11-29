@@ -1,20 +1,30 @@
 """Browse the tenant's inventory attribute registry."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.derive import merge_policy_settings
 from app.core.attribute_breakdown import Breakdown, breakdown
 from app.core.attribute_history import History, history
-from app.core.attribute_registry import Attribute, AttributeDefinition, attribute_definition, attributes, visible_definitions
+from app.core.attribute_registry import (
+    Attribute,
+    AttributeDefinition,
+    attribute_definition,
+    attributes,
+    definition_query,
+    visible_definitions,
+)
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
-from app.core.database import get_db
+from app.core.crypto import StoredValueUnreadable
+from app.core.database import get_db, get_snapshot_db
 from app.core.device_scope import parse_scope
 from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
 from app.core.permissions import Permission
-from app.models.schema import ObservationSpan
+from app.core.sensitive_text import read_current_text
+from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
+from app.models.schema import ObservationSection, ObservationSpan
 
 router = APIRouter(prefix="/api/attributes", tags=["attributes"])
 
@@ -72,3 +82,22 @@ async def attribute_history(
 @router.get("/{key}", dependencies=[Depends(require(Permission.DEVICE_READ))])
 async def get_definition(key: str, db: AsyncSession = Depends(get_db)) -> AttributeDefinition:
     return await attribute_definition(db, key)
+
+
+@router.get("/{key}/script", dependencies=[Depends(require(Permission.CONNECTION_WRITE))])
+async def current_script(key: str, response: Response, db: AsyncSession = Depends(get_snapshot_db)) -> str:
+    query = definition_query(key)
+    if query is not None:
+        query = query.where(ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST))
+        owner = (await db.execute(query)).one_or_none()
+        if owner is not None:
+            try:
+                body = await read_current_text(db, owner[0], SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, owner[1])
+            except StoredValueUnreadable:
+                raise HTTPException(
+                    503, "Stored script cannot be opened. Run an EA-enabled sweep to refresh its encrypted body."
+                ) from None
+            if body is not None:
+                response.headers["Cache-Control"] = "no-store"
+                return body
+    raise HTTPException(404, "Current script unavailable. Check its connection, EA collection and quarantine.")

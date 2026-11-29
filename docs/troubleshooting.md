@@ -537,6 +537,14 @@ the run `jobID`, the token's index settings, and the search you ran.
 
 ## 4. "It will not start" (or it starts, and every connection is unreadable)
 
+If rotation names `sensitive_text.body` or the script endpoint reports “Stored script cannot be
+opened”, run a device sweep with extension attributes selected. A successful readable
+definition replaces the encrypted body, including when its script has not changed.
+Check Read Computer Extension Attributes and collection quarantine if it stays unavailable.
+If the run says “extension attribute definitions not readable; census skipped”, also check that
+every Jamf list page has the same total and the expected rows have valid IDs. “Duplicate EA
+definition IDs” means unambiguous definitions can refresh but the list cannot establish departures.
+
 1. **Which container?** `docker compose ps`.
    - `docker build` (or `docker compose up --build`) refused with `failed to parse platform :
      "" is an invalid OS component of ""` → the Dockerfile's `FROM --platform=$BUILDPLATFORM

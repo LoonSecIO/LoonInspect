@@ -887,9 +887,12 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
             )
         ).all()
     )
+    from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST
+
+    script_marker = bodies["570"].pop(DEFINITION_SCRIPT_DIGEST)
     assert bodies["570"] == {"inputType": {"type": "SCRIPT"}, "enabled": False, "dataType": "INTEGER"}
     assert bodies["569"]["inputType"] == {"type": "POPUP", "popupChoices": ["Unused", personal]}
-    assert not await db.scalar(select(SensitiveText.subject_id).where(SensitiveText.mdm_connection_id == connection.id))
+    assert await db.scalar(select(SensitiveText.subject_id).where(SensitiveText.mdm_connection_id == connection.id)) == "570"
 
     async with _client() as client:
         assert (await client.post("/api/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})).is_success
@@ -933,6 +936,8 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
             assert secret not in facts.text and "digest" not in facts.text.lower()
             evidence = await build_evidence("attribute_value", db, device_id, key)
             model = evidence.for_model(context_tokens=8192, reserve_tokens=512)
+            for private in (secret, script_marker):
+                assert private not in model.data and private not in json.dumps(evidence.for_reader())
             assert "description" not in model.fields and "reader-only" not in model.data and "Updated private" not in model.data
             descriptions = [fact for fact in evidence.for_reader() if fact["kind"] == "description"]
             if description:
@@ -976,9 +981,20 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
         await sweep()
         assert (await client.get(chart, params=params)).json()["rows"] == [{"value": "Updated", "count": 0}]
         assert (await client.get(chart.removesuffix("/breakdown"))).json()["popupChoices"] == ["Updated"]
+        assert (await client.get(detail)).json()["inputType"] == "SCRIPT"
+        assert (await client.get(detail + "/script")).json() == secret
+        script.update(inputType="TEXT")
+        await sweep()
+        assert (await client.get(detail + "/script")).status_code == 404
+        script.update(inputType="__proto__")
+        await sweep()
         odd = (await client.get(detail)).json()
         assert (odd["inputType"], odd["dataType"]) == ("__proto__", "constructor")
-    assert not await changes() and not await wire()
+    rows = await changes()
+    assert [(r.field, r.level, r.old_value, r.new_value) for r in rows] == [("script", "high", None, None)]
+    (event,) = await wire()
+    assert event["field"] == "script" and "old" not in event and "new" not in event
+    assert secret not in json.dumps(event) and script_marker not in json.dumps(event)
 
 
 async def test_derive_flat_definition_baseline_preserves_other_edits(db, connection):
@@ -1003,3 +1019,153 @@ async def test_derive_flat_definition_baseline_preserves_other_edits(db, connect
     assert [(r.field, r.old_value, r.new_value) for r in edited] == [
         ("inputType.popupChoices", {"value": ["A"]}, {"value": ["B"]})
     ]
+
+
+async def test_current_script_through_sweep_and_permission_revocation(db, jamf, connection, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from sqlalchemy import text
+
+    from app.core.bootstrap import create_account
+    from app.core.outbox import _build_body, hec_request_bodies
+    from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, digest
+    from app.mdm.service import sweep_jamf_connection
+    from app.models.schema import AccountRole, Collection, Device, DeviceChange, EventOutbox, ObservationSpan, SensitiveText
+
+    account, _ = await create_account(
+        db, email=f"{uuidlib.uuid4().hex}@example.invalid", display_name="Editor", password=ADMIN[1]
+    )
+    await db.commit()
+    raw = {"id": "52", "name": uuidlib.uuid4().hex, "inputType": "SCRIPT", "scriptContents": "private synthetic script 🦉"}
+    sibling = {"id": "opaque:053", "name": "Sibling", "inputType": "TEXT"}
+    jamf.extension_attribute_definitions = [raw, sibling]
+    collection = Collection(
+        mdm_connection_id=connection.id, name="Scoped fixture", kind="device_sweep", sections=["extension_attributes"]
+    )
+    db.add(collection)
+    await db.commit()
+
+    async def sweep(*sections):
+        result = await sweep_jamf_connection(
+            db, connection, trigger=TRIGGER_SWEEP, sections=sections or ("extension_attributes",)
+        )
+        assert result.ok
+        await db.commit()
+
+    await sweep()
+    original = raw.pop("scriptContents")
+    path = f"/api/attributes/ea:{connection.id}:52/script"
+    async with _client() as client:
+        assert (await client.post("/api/auth/login", json={"email": account.email, "password": ADMIN[1]})).is_success
+        response = await client.get(path)
+        assert response.json() == original and response.headers["cache-control"] == "no-store"
+        assert (await client.get(f"/api/attributes/ea:{connection.id}:opaque:053")).json()["label"] == "Sibling"
+        handler = jamf.handler
+        for incomplete in ([sibling], [sibling, {}], [sibling, sibling], [sibling, {"id": False}]):
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    jamf,
+                    "handler",
+                    lambda req, incomplete=incomplete: (
+                        httpx.Response(200, json={"totalCount": 2, "results": incomplete})
+                        if req.url.path.endswith("/computer-extension-attributes")
+                        else handler(req)
+                    ),
+                )
+                await sweep()
+            assert (await client.get(path)).json() == original
+        jamf.extension_attribute_definitions = [
+            dict(raw, scriptContents="conflicting one"),
+            dict(raw, scriptContents="conflicting two"),
+            sibling,
+        ]
+        await sweep()
+        assert (await client.get(path)).json() == original
+        jamf.extension_attribute_definitions = [raw, sibling]
+        for unreadable in ({}, {"scriptContents": None}, {"scriptContents": "bad\ud800"}):
+            raw.update(unreadable)
+            await sweep()
+            assert (await client.get(path)).json() == original
+        jamf.extension_attribute_definitions = None
+        await sweep()
+        assert (await client.get(path)).json() == original
+        jamf.extension_attribute_definitions = [raw, sibling]
+        raw.pop("scriptContents")
+        raw["inputType"] = {"type": "script", "script": "second private body"}
+        await sweep("hardware")
+        assert (await client.get(path)).json() == original
+        collection.quarantined_extension_attributes = ["52"]
+        await db.commit()
+        await sweep()
+        assert (await client.get(path)).status_code == 404
+        collection.quarantined_extension_attributes = []
+        await db.commit()
+        assert (await client.get(path)).json() == original
+        current = update(ObservationSpan).where(
+            ObservationSpan.mdm_connection_id == connection.id, ObservationSpan.subject_id == "52", ObservationSpan.is_current
+        )
+        now = datetime.now(UTC)
+        await db.execute(current.values(last_observed_at=now + timedelta(days=1)))
+        await db.commit()
+        await sweep()
+        assert (await client.get(path)).json() == original
+        await db.execute(current.values(last_observed_at=now))
+        await db.commit()
+        await sweep()
+        assert (await client.get(path)).json() == "second private body"
+        await db.execute(text("UPDATE sensitive_text SET body='invalid' WHERE mdm_connection_id=:id"), {"id": connection.id})
+        await db.commit()
+        assert (await client.get(path)).status_code == 503
+        await sweep()
+        assert (await client.get(path)).json() == "second private body"
+        rows = (await db.scalars(select(DeviceChange).where(DeviceChange.mdm_connection_id == connection.id))).all()
+        assert [(r.field, r.level, r.old_value, r.new_value) for r in rows] == [("script", "high", None, None)]
+        device = await db.scalar(select(Device.id).where(Device.mdm_connection_id == connection.id))
+        report = await client.get(f"/api/changes?connectionId={connection.id}")
+        (change,) = report.json()["items"]
+        assert change["field"] == "script" and change["oldValue"] is None and change["newValue"] is None
+        (wire,) = (
+            await db.scalars(
+                select(EventOutbox.payload).where(
+                    EventOutbox.payload["subjectLabel"].astext == raw["name"],
+                    EventOutbox.payload["field"].astext == "script",
+                )
+            )
+        ).all()
+        (encoded,) = hec_request_bodies(wire, max_bytes=100000)
+        envelope = json.loads(encoded)
+        assert envelope["sourcetype"] == "loon:jamf:mac:extensionAttributeDefinition:change"
+        canonical = _build_body(SimpleNamespace(type="generic_webhook"), wire)
+        assert envelope["event"] == canonical and canonical["event"] == "device.change"
+        assert {"sourcetype", "old", "new"}.isdisjoint(canonical)
+        surfaces = [report.text, json.dumps(wire), encoded.decode()]
+        for url in (
+            "/api/devices",
+            "/api/devices/export.csv",
+            f"/api/devices/{device}",
+            f"/api/devices/{device}/observation",
+            f"/api/evidence/report?connectionID={connection.id}",
+            f"/api/evidence/report.html?connectionID={connection.id}",
+            path[:-7],
+        ):
+            response = await client.get(url)
+            assert response.is_success, url
+            surfaces.append(response.text)
+        for value in (
+            original,
+            "second private body",
+            DEFINITION_SCRIPT_DIGEST,
+            digest("ea-script", original),
+            digest("ea-script", "second private body"),
+        ):
+            assert all(value not in surface for surface in surfaces)
+        raw["scriptContents"] = ""
+        await sweep()
+        assert (await client.get(path)).json() == ""
+        await db.execute(update(AccountRole).where(AccountRole.account_id == account.id).values(role="viewer"))
+        await db.commit()
+        assert (await client.get(path)).status_code == 403
+        jamf.extension_attribute_definitions = [sibling]
+        await sweep()
+        assert await db.scalar(select(SensitiveText.subject_id).where(SensitiveText.mdm_connection_id == connection.id)) is None
