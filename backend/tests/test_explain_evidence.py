@@ -13,7 +13,11 @@ def collect(monkeypatch):
     async def build(rows):
         return rows
 
-    monkeypatch.setitem(explain.KINDS, "example", EvidenceKind(frozenset({"first", "second", "third"}), build))
+    monkeypatch.setitem(
+        explain.KINDS,
+        "example",
+        EvidenceKind({"inventory": frozenset({"first", "second"}), "change_log": frozenset({"third"})}, build),
+    )
 
     async def collect_rows(*rows):
         return await explain.build_evidence("example", rows)
