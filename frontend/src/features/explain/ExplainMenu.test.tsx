@@ -116,6 +116,25 @@ it("puts focus back on the opener before the handler runs, and hands the opener 
   expect(onExplain).toHaveBeenCalledExactlyOnceWith(target, ask);
 });
 
+it.each(["viewport", "container"])("ignores a queued %s scroll but closes when the position changes", source => {
+  const { ask, marked } = show();
+  const scroller = source === "viewport" ? document.documentElement : marked.parentElement!;
+  const eventTarget = source === "viewport" ? document : scroller;
+  const previous = scroller.scrollTop;
+  try {
+    scroller.scrollTop = 12;
+    fireEvent.contextMenu(marked);
+    fireEvent.scroll(eventTarget);
+    expect(screen.getByRole("menuitem")).toBe(document.activeElement);
+    scroller.scrollTop = 13;
+    fireEvent.scroll(eventTarget);
+    expect(screen.queryByRole("menuitem")).toBeNull();
+    expect(document.activeElement).toBe(ask);
+  } finally {
+    scroller.scrollTop = previous;
+  }
+});
+
 it("closes on Tab and on a keyboard scroll with focus back on the opener, and on a press outside", () => {
   const { ask, marked, other } = show();
   ask.focus();

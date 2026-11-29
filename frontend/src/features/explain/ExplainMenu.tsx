@@ -44,13 +44,20 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsW
     item.current?.focus({ preventScroll: true });
   }, [menu, label]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menu) return;
+    const positions = new Map<Element, [number, number]>();
+    for (let node: Element | null = menu.opener; node; node = node.parentElement) {
+      positions.set(node, [node.scrollLeft, node.scrollTop]);
+    }
     const outside = (event: PointerEvent) => {
       if (!box.current?.contains(event.target as Node)) setMenu(null);
     };
-    // A keyboard scroll (Page Down) happens with focus inside the menu, which is about to go.
-    const scrolled = () => {
+    const scrolled = (event: Event) => {
+      // Browsers can deliver the scroll that brought the opener into view after the menu has opened.
+      const node = event.target instanceof Element ? event.target : document.scrollingElement ?? document.documentElement;
+      const start = positions.get(node);
+      if (start && node.scrollLeft === start[0] && node.scrollTop === start[1]) return;
       if (box.current?.contains(document.activeElement)) refocus(menu.opener);
       setMenu(null);
     };

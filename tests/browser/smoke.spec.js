@@ -129,3 +129,33 @@ test('Right-clicking the Mac OS version shows verified facts with AI off', async
   await expect(panel.getByRole('note')).toHaveCount(0);
   await expect(panel.getByRole('heading', { name: /Model summary|A guess/ })).toHaveCount(0);
 });
+
+
+test('A scroll already committed when Explain opens leaves its menu selectable', async ({ page }) => {
+  await page.locator('aside nav').getByRole('link', { name: 'Devices', exact: true }).click();
+  const main = page.getByRole('main');
+  await main.getByRole('link', { name: 'smoke-mac', exact: true }).click();
+  await main.getByRole('button', { name: /Operating system: 15.4.1/ }).waitFor();
+  const version = main.getByText('OS version', { exact: true }).locator('xpath=following-sibling::dd').getByText('15.4.1', { exact: true });
+  await version.hover();
+  await version.evaluate(el => {
+    window.pendingOpenScroll = new Promise(resolve => {
+      el.addEventListener('contextmenu', () => {
+        const before = window.scrollY;
+        window.scrollBy({ top: 1, behavior: 'instant' });
+        const atOpen = window.scrollY;
+        window.addEventListener('scroll', () => resolve({
+          before, atOpen, atDelivery: window.scrollY,
+          menuFocused: document.activeElement?.getAttribute('role') === 'menuitem',
+        }), { capture: true, once: true });
+      }, { capture: true, once: true });
+    });
+  });
+  await version.click({ button: 'right' });
+  const captured = await page.evaluate(() => window.pendingOpenScroll);
+  expect(captured.menuFocused).toBe(true);
+  expect(captured.atOpen).toBe(captured.before + 1);
+  expect(captured.atDelivery).toBe(captured.atOpen);
+  await page.getByRole('menuitem', { name: 'What is this?' }).click({ timeout: 3000 });
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Verified facts' })).toBeVisible();
+});
