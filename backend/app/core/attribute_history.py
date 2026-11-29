@@ -1,0 +1,206 @@
+"""End-of-day inventory counts over the retained change log, within today's device filter."""
+
+from collections import Counter, defaultdict
+from datetime import UTC, date, datetime, time, timedelta
+from itertools import groupby
+from typing import Literal
+
+from pydantic import BaseModel
+from sqlalchemy import and_, func, select
+
+from app.changes.derive import load_policy
+from app.core.attribute_breakdown import chart_policy
+from app.core.attribute_values import current_answers
+from app.core.config import settings
+from app.core.device_scope import scoped_devices
+from app.models.schema import DeviceChange, ObservationSpan
+from app.observations.departure import departure_windows
+
+DAY = timedelta(days=1)
+Value = str | bool | int | float
+
+
+class HistoryDay(BaseModel):
+    day: date
+    counts: list[int]
+    total: int
+    notReported: int
+    noValue: int
+    other: int
+
+
+class History(BaseModel):
+    since: date | None = None
+    reason: Literal["not_chartable", "not_tracked", "muted", "too_many_values", "no_changes_recorded"] | None = None
+    values: list[Value] = []
+    days: list[HistoryDay] = []
+
+
+def members(answer, ea):
+    if answer is None:
+        return None
+    values = answer if isinstance(answer, list) else [answer]
+    # Include type in the identity: Python treats False and 0 as the same dictionary key.
+    distinct = frozenset(
+        ("number" if type(v) in (int, float) else type(v).__name__, v) for v in values if v is not None and v != ""
+    )
+    return distinct if distinct or ea else None
+
+
+def recorded(document, ea):
+    if document is None:
+        return None
+    answer = (document.get("values") or []) if ea else document.get("value")
+    return members(answer, ea)
+
+
+def intervals(start, stop, current, edits, absences, ea):
+    """Half-open runs of one answer. Clip them to the days this Jamf ID was present."""
+
+    def present(lo, hi, answer):
+        for gone, returned in absences:
+            if gone >= hi:
+                break
+            if lo < gone:
+                yield lo, gone, answer
+            lo = max(lo, returned)
+        if lo < hi:
+            yield lo, hi, answer
+
+    if start >= stop:
+        return
+    hi = stop - DAY
+    held = members(current, ea)
+    yield from present(hi, stop, held)
+    for changed, rows in groupby(edits, key=lambda row: row.stamp.date()):
+        if changed < start:
+            break
+        daily = list(rows)
+        # The latest new value holds through silent days. Undo the earliest edit to reach the preceding day.
+        yield from present(changed, hi, recorded(daily[0].after, ea))
+        hi, held = changed, recorded(daily[-1].before, ea)
+    yield from present(start, hi, held)
+
+
+def chart(runs, start, stop, since, changed):
+    # Rank values by device-days. Count a Mac only once in 'other', even when it holds several omitted values.
+    weights = Counter()
+    for (lo, hi, values), n in runs.items():
+        for value in values or ():
+            weights[value] += (hi - lo).days * n
+    top = sorted(weights, key=lambda v: (-weights[v], v))[:12]
+    indexes = {v: i for i, v in enumerate(top)}
+    deltas = defaultdict(Counter)
+    for (lo, hi, values), n in runs.items():
+        columns = {"total"}
+        if values is None:
+            columns.add("notReported")
+        elif not values:
+            columns.add("noValue")
+        else:
+            columns.update(indexes.get(v, "other") for v in values)
+        for col in columns:
+            deltas[lo][col] += n
+            deltas[hi][col] -= n
+    rows, counts = [], Counter()
+    day = start
+    while day < stop:
+        counts.update(deltas[day])
+        rows.append(
+            HistoryDay(
+                day=day,
+                counts=[counts[i] for i in range(len(top))],
+                total=counts["total"],
+                other=counts["other"],
+                noValue=counts["noValue"],
+                notReported=counts["notReported"],
+            )
+        )
+        day += DAY
+    reason = "too_many_values" if len(weights) > 12 else None if changed else "no_changes_recorded"
+    return History(since=since, reason=reason, values=[v for _, v in top], days=rows)
+
+
+async def history(db, key, scope, days):
+    chartable = (await chart_policy(db, key))[0]
+    if not chartable:
+        return History(reason="not_chartable")
+    policy = await load_policy(db)
+    ea = key.startswith("ea:")
+    change = DeviceChange
+    if ea:
+        _, connection, definition = key.split(":", 2)
+        if policy.extension_attribute_muted(definition):
+            return History(reason="muted")
+        tracked = all(policy.entry_enabled("extension_attribute", op, "values") for op in ("added", "removed", "updated"))
+        predicate = and_(
+            change.section == "extension_attributes",
+            change.entry_kind == "extension_attribute",
+            change.mdm_connection_id == int(connection),
+            change.entry_identity["definitionId"].astext == definition,
+        )
+    else:
+        section, field = key.removeprefix("field:").split(".", 1)
+        tracked = policy.field_enabled(section, field)
+        predicate = and_(change.section == section, change.field == field)
+    if not tracked:
+        return History(reason="not_tracked")
+
+    now = datetime.now(UTC)
+    earliest = await db.scalar(select(func.min(change.observed_at)).where(change.observed_at <= now))
+    if earliest is None:
+        return History(reason="no_changes_recorded")
+    since = earliest.date()
+    if retention := settings.change_log_retention_days:
+        since = max(since, now.date() - DAY * retention)
+    stop = now.date() + DAY
+    start = max(since, stop - DAY * days)
+    pop = scoped_devices(scope, now, include_historical=True)
+    mac = pop.c
+
+    def same_subject(table):
+        return and_(
+            table.mdm_connection_id == mac.mdm_connection_id,
+            table.subject_id == mac.external_id,
+            table.subject_kind == "computer",
+        )
+
+    span = ObservationSpan
+    first = (
+        select(mac.id, func.min(span.first_observed_at).label("enrolled"))
+        .join_from(pop, span, same_subject(span))
+        .group_by(mac.id)
+        .cte()
+    )
+    answers = current_answers(pop, key).subquery()
+    fleet = (
+        await db.execute(
+            select(mac.mdm_connection_id, mac.external_id, first.c.enrolled, answers.c.answer).select_from(
+                pop.join(first, first.c.id == mac.id).join(answers, answers.c.id == mac.id)
+            )
+        )
+    ).all()
+    edits = defaultdict(list)
+    query = (
+        select(
+            mac.mdm_connection_id,
+            mac.external_id,
+            change.observed_at.label("stamp"),
+            change.old_value.label("before"),
+            change.new_value.label("after"),
+        )
+        .join_from(pop, change, same_subject(change))
+        .where(predicate, change.observed_at.between(datetime.combine(start, time.min, UTC), now))
+        .order_by(change.observed_at.desc(), change.id.desc())
+    )
+    for row in await db.execute(query):
+        edits[row.mdm_connection_id, row.external_id].append(row)
+    windows = {
+        cid: await departure_windows(db, connection_id=cid, subject_kind="computer")
+        for cid in {r.mdm_connection_id for r in fleet}
+    }
+    runs = Counter()
+    for cid, subject, enrolled, current in fleet:
+        absent = [(gone.date(), returned.date() if returned else stop) for gone, returned in windows[cid].get(subject, ())]
+        runs.update(intervals(max(enrolled.date(), start), stop, current, edits.get((cid, subject), ()), absent, ea))
+    return chart(runs, start, stop, since, bool(edits))
