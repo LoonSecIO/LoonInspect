@@ -2096,6 +2096,13 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
+**Verifying a model’s context limit.** Pinned providers can report an input limit and loaded Ollama models can report their active window.
+If a non-Apple server omits it, verify the token limit and save it on Settings › AI for that base URL, host reach and model.
+For Apple’s local `system` model, run `sw_vers -productVersion` on the inference Mac. In the deployment’s `.env`, set
+`APPLE_FM_HOST_VERSION` and `APPLE_FM_HOST_ENDPOINT` to that release and exact base URL. Set `APPLE_FM_HOST_REACH=custom`
+for custom routing and run `docker compose up -d` to apply changes. The native backend checks its own OS for standard loopback FM.
+When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check the setup again after an OS or endpoint change.
+
 6. **Explain evidence was refused.** `unknown_explain_kind` names a subject this
    version cannot explain. Check that the installed version supports that subject.
    For `budget_exhausted`, check the selected model’s context size. Facts remain

@@ -23,7 +23,7 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.providers import Provider
+from app.ai.providers import Provider, effective_reach
 from app.models.schema import AIProviderConfig
 
 # The order the cards are shown in, and the order a feature falls back through when it
@@ -54,6 +54,7 @@ class SavedConfig:
     service_id: uuid.UUID | None = None
     service_label: str | None = None
     service_kind: str | None = None
+    verified_window: dict | None = None
 
 
 # The columns of a `SavedConfig`, in its field order. The key is tested, never selected.
@@ -70,6 +71,7 @@ _SAVED_COLUMNS = (
     AIProviderConfig.service_id,
     AIProviderConfig.service_label,
     AIProviderConfig.service_kind,
+    AIProviderConfig.verified_window,
 )
 
 
@@ -116,6 +118,8 @@ async def save_config(
     ollama_policy: dict | None = None,
     service_label: str | None = None,
     service_kind: str | None = None,
+    verified_window: dict | None = None,
+    update_window: bool = False,
 ) -> SavedConfig:
     """Create or replace the provider's row, in one statement. The key follows
     ``keeps_key``: written when sent, NULLed when cleared, and otherwise not in the
@@ -139,6 +143,8 @@ async def save_config(
         values["service_label"] = service_label or None
     if service_kind is not None:
         values["service_kind"] = service_kind
+    if update_window:
+        values["verified_window"] = verified_window
     if api_key:
         values["api_key_encrypted"] = api_key
     elif clear_key:
@@ -155,6 +161,14 @@ async def save_config(
         if name in values:
             changed.append(getattr(AIProviderConfig, name).is_distinct_from(statement.excluded[name]))
     updates = {name: statement.excluded[name] for name in values if name not in ("provider", "service_id")}
+    if not update_window:
+        same_pair = (AIProviderConfig.base_url == statement.excluded.base_url) & (
+            AIProviderConfig.model == statement.excluded.model
+        )
+        same_reach = func.coalesce(AIProviderConfig.host_reach, effective_reach(provider, None)) == effective_reach(
+            provider, host_reach
+        )
+        updates["verified_window"] = case((same_pair & same_reach, AIProviderConfig.verified_window), else_=None)
     updates["service_id"] = case(
         (or_(*changed), statement.excluded.service_id),
         else_=func.coalesce(AIProviderConfig.service_id, statement.excluded.service_id),

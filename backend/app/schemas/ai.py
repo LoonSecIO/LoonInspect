@@ -141,11 +141,21 @@ class HostDetectionOut(BaseModel):
     evidence: dict[str, str]
 
 
+class VerifiedWindow(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    base_url: str = Field(min_length=1, max_length=512)
+    model: ModelName
+    host_reach: HostReach | None = Field(default=None, exclude_if=lambda value: value is None)
+    tokens: int = Field(strict=True, gt=0, le=2147483647)
+
+
 class AIConfigIn(BaseModel):
     """A card's Save. The provider is the path."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
+    verified_window: VerifiedWindow | None = None
     ollama_policy: OllamaPolicy | None = None
     service_label: str | None = Field(default=None, max_length=64, pattern=r"^$|^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$")
     service_kind: Literal["auto", "openai", "ollama", "compatible"] | None = None
@@ -166,6 +176,7 @@ class AIConfigOut(BaseModel):
     service_label: str | None = None
     service_kind: str | None = None
     service_id: str | None = None
+    verified_window: VerifiedWindow | None = None
     ollama_policy: OllamaPolicy | None = None
     host_reach: HostReach | None
     base_url: str

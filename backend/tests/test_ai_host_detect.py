@@ -59,3 +59,19 @@ async def test_off_linux_reads_as_unknown_not_as_an_error(tmp_path):
     )
     assert d.runtime == "unknown"
     assert d.alias_resolves is False
+
+
+@pytest.mark.parametrize(
+    ("version", "window"),
+    [("26.0", 4096), ("26.9.1", 4096), ("27.3", 8192), ("27.3.2", 8192), ("27.2", None), ("27.30", None), ("27.4", None)],
+)
+def test_fm_window_belongs_to_the_inference_mac(monkeypatch, version, window):
+    from app.ai import host_detect
+
+    local, remote = "http://127.0.0.1:1976/v1", "https://fixture.invalid/v1"
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(host_detect.platform, "mac_ver", lambda: (version, (), ""))
+    assert host_detect.apple_system_window(local, "", "") == window
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Linux")
+    assert host_detect.apple_system_window(local, remote, version) is None
+    assert host_detect.apple_system_window(remote, remote, version) == window
