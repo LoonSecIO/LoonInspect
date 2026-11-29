@@ -62,6 +62,9 @@ async def test_settings_disclose_registered_model_fields_by_source(admin, monkey
     assert response.status_code == 200
     disclosure = response.json()["disclosure"]
     assert set(disclosure) == {"inventory", "change_log", "definitions"}
+    assert {"other_macs", "old", "new"} <= set(disclosure["change_log"])
+    assert {"previous", "clock"} <= set(disclosure["inventory"])
+    assert "definition_change" in disclosure["definitions"]
     for kind in KINDS.values():
         assert kind.fields_by_source.keys() <= disclosure.keys(), "Declare each model field under an Explain settings source"
     for source, names in disclosure.items():
