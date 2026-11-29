@@ -331,6 +331,9 @@ def _wire_slots() -> asyncio.Semaphore:
     return slots
 
 
+PreparedBody = Callable[[], Awaitable[dict[str, Any]]]
+
+
 async def _request(
     method: str,
     url: str,
@@ -341,6 +344,7 @@ async def _request(
     timeout_seconds: float,
     connect_ip: str | None = None,
     on_dispatch: Callable[[], None] | None = None,
+    prepare_body: PreparedBody | None = None,
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
     limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
@@ -358,6 +362,8 @@ async def _request(
                     timeout=limits, transport=transport, follow_redirects=False, trust_env=connect_ip is None
                 ) as client,
             ):
+                if prepare_body is not None:
+                    json_body = await prepare_body()
                 if on_dispatch:
                     on_dispatch()
                 async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
@@ -450,7 +456,12 @@ async def _serial_complete(req, exchange):
 
 
 async def complete(
-    wire: Wire, req: CompletionRequest, *, transport=None, timeout_seconds=DEFAULT_TIMEOUT_SECONDS
+    wire: Wire,
+    req: CompletionRequest,
+    *,
+    transport=None,
+    timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+    prepare_body: PreparedBody | None = None,
 ) -> CompletionResult:
     """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits."""
     started = time.monotonic()
@@ -464,7 +475,12 @@ async def complete(
 
     async def exchange():
         return await _complete_unmetered(
-            wire, req, transport=transport, timeout_seconds=timeout_seconds, on_dispatch=getattr(meter, "dispatch", None)
+            wire,
+            req,
+            transport=transport,
+            timeout_seconds=timeout_seconds,
+            on_dispatch=getattr(meter, "dispatch", None),
+            prepare_body=prepare_body,
         )
 
     try:
@@ -502,6 +518,7 @@ async def _complete_unmetered(
     transport: httpx.AsyncBaseTransport | None = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     on_dispatch: Callable[[], None] | None = None,
+    prepare_body: PreparedBody | None = None,
 ) -> CompletionResult:
     """One prompt, one reply, one of five failures. ``transport`` exists so a test can
     stand in for the server, the way ``app.core.sharing.post_exchange`` allows."""
@@ -515,6 +532,7 @@ async def _complete_unmetered(
         timeout_seconds=timeout_seconds,
         connect_ip=req.connect_ip,
         on_dispatch=on_dispatch,
+        prepare_body=prepare_body,
     )
     logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
     return parse_response(wire, _json_or_raise(reply))
