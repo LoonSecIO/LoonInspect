@@ -11,9 +11,9 @@ Measured on 2026-11-28 for [#966](https://github.com/LoonSecIO/LoonInspect/issue
 
 **Yes for values. No for group membership, once the ledger has history.**
 
-- **#968** reads built-in values from current ledger sections and extension attribute values from the existing projection. With a simulated year of history and no group rule in the filter, both stay under 150 ms.
-- **#979** builds a membership projection, and the `group` branch of `rule_predicate` (`backend/app/core/device_scope.py`) reads it. A filter with a `group is not` rule takes 1.0 to 1.5 seconds after a simulated year and took 11 seconds at day 180. A `group is` rule passes two seconds once short-lived groups churn. The counts #979 asks for are inside the bar on their own after a plain year (409 ms for every group, unfiltered) and at it on the heaviest ledger here (1,019 ms). The group rule is what is outside it, and the Groups pages are made of group rules.
-- **Found in shipped code, not part of #966.** `device_scope.py:30` tests the current span as `is_current IS true`, which PostgreSQL 17 does not match to the partial index `uq_observation_spans_current_subject` (`WHERE is_current`), so a group rule scans every span a tenant has ever written. Written plain, the `group is` case on the heaviest ledger below falls from about 1.5 seconds to about 0.6, and `group is not` stays over a second. It affects every existing group filter and wants its own pull request.
+- **#968** reads built-in values from current ledger sections and extension attribute values from the existing projection. With a simulated year of history, unfiltered or under the three column rules, both stay under 150 ms. Under a `group is not` rule they took 1,150 and 978 ms: #968 does not wait for #979, and until the projection lands it inherits what a group rule costs.
+- **#979** builds a membership projection, and the `group` branch of `rule_predicate` (`backend/app/core/device_scope.py`) reads it. A filter with a `group is not` rule takes 1.0 to 1.5 seconds after a simulated year and took 11 seconds at day 180. A `group is` rule passes two seconds once short-lived groups churn. Member counts for every group are inside the bar on their own after a plain year (409 ms, unfiltered) and at it on the heaviest ledger here (1,019 ms); in, not in and unknown were timed for one group only (273 ms). The group rule is what is outside the bar, and the Groups pages are made of group rules.
+- **Found in shipped code, not part of #966.** `device_scope.py:30` tests the current span as `is_current IS true`, which PostgreSQL 17 does not match to the partial index `uq_observation_spans_current_subject` (`WHERE is_current`), so a group rule scans every span a tenant has ever written. Written plain, the four reads under a `group is` rule on the heaviest ledger below fall from 1.4 to 1.9 seconds to 0.5 to 0.9, and under `group is not` they stay over a second. That rewrite was timed on that one ledger only. It affects every existing group filter and wants its own pull request.
 
 ## Two measurements, and why the second decides
 
@@ -57,13 +57,13 @@ Warm milliseconds at 40,000 devices. "Day 365" is 764,434 closed computer spans 
 
 Every result set was checked against counts computed from the fixture.
 
-The day 180 row is one plan, not noise: a nested-loop anti join chosen on an estimate of 35 rows against 10,553. Day 365 chose differently and was ten times faster, which is the other half of the finding. A read whose time depends on which side of an estimate the planner lands is not one to put under a page.
+The day 180 row is one plan seen at one checkpoint: a nested-loop anti join, where the planner estimated 35 rows against 10,553. The estimate was as far out at day 90 and at day 365 (73 and 29 rows), where the planner chose another join and was eight or more times faster, so the estimate alone did not decide it. Plans here move with the statistics sample and with when autovacuum last ran, and a read whose time depends on that is not one to put under a page.
 
-"With rollouts" adds twenty short-lived groups, each taking half the fleet for a day, which stand for the phased rollouts large organizations run. They add ten membership lists per Mac to the ledger's history and nothing to its current state. "Superseded rows" adds 1.94 million section rows no current span points at: twelve Jamf upgrades each rewriting `general`, and extension attribute answers moving on 10% of Macs. Those two ledgers are 6.7 and 7.6 GiB on a VM with 7.75 GiB of memory, so their times may include reads from disk; the ledgers up to day 365 are under 4 GiB and do not.
+"With rollouts" adds twenty short-lived groups, each taking half the fleet for a day, which stand for the phased rollouts large organizations run. They add ten membership lists per Mac to the ledger's history and nothing to its current state. "Superseded rows" adds 1.94 million section rows no current span points at: twelve Jamf upgrades each rewriting `general`, and extension attribute answers moving on 10% of Macs. Both additions are the review's guesses at what a large instance accumulates, not rates read from one. Those two ledgers are 6.7 and 7.6 GiB on a VM with 7.75 GiB of memory, so their times may include reads from disk; the ledgers up to day 365 are under 4 GiB and do not.
 
 ## Fixture and scope
 
-Each fleet has one synthetic Jamf connection. The production Jamf contract creates the sections. The spike's runs contain 14,594 and 116,326 distinct section rows; the hardware bodies carry 24 model identifiers. The EA projection holds 150 rows per Mac, inserted in device order, for 750,000 and 6,000,000 rows. An empty answer on 2% of devices is counted as unknown.
+Each fleet has one synthetic Jamf connection. In the spike's fixture the production Jamf contract creates the general, hardware, operating system, extension attribute and observed group membership sections, five of the fourteen. The review added the other nine in SQL. The spike's runs contain 14,594 and 116,326 distinct section rows; the hardware bodies carry 24 model identifiers. The EA projection holds 150 rows per Mac, inserted in device order, for 750,000 and 6,000,000 rows. An empty answer on 2% of devices is counted as unknown.
 
 Observed Macs have 5 to 40 distinct memberships sampled from 300 groups. Common groups occur across the fleet and smaller groups share the tail. At 40,000 devices a group has between 2,239 and 38,400 observed members, so no group here is small. Four percent of devices have an aperture that omits memberships and contribute to unknown for the single-group query.
 
@@ -71,9 +71,9 @@ Every filter uses the existing `scoped_devices` predicate. The spike's requires 
 
 ## Plans
 
-Without history the hardware query hash-joined current spans, hardware sections and scoped devices, scanning `observation_spans` and `observation_sections` whole. With history, spans are reached through `uq_observation_spans_current_subject`, and `observation_sections` is still scanned whole, so that scan grows with every section an instance has ever stored. The EA query reads the projection through its definition index and does not touch the ledger, which is why history leaves it where it was.
+Without history the hardware query hash-joined current spans, hardware sections and scoped devices, scanning `observation_spans` and `observation_sections` whole. With history, spans are reached through `uq_observation_spans_current_subject`, and `observation_sections` is still scanned whole, so that scan grows with every section an instance has ever stored. The EA query reads the projection and does not touch the ledger. Without history it went through the definition-ID bitmap index. With history the scoped read went through the projection's unique index, one probe per scoped Mac, and fell from 153 ms to between 57 and 64.
 
-A filter with a group rule runs the group branch of `rule_predicate` for each device. That branch scans spans in full for the reason given at the top, and reads each device's membership list from the ledger.
+A filter with a group rule runs the group branch of `rule_predicate`. That branch scans spans in full for the reason given at the top, and it reads every membership list the ledger has stored, 455,640 of them with rollouts, not only the one each Mac holds now.
 
 ## Reproduction
 
@@ -90,4 +90,4 @@ The runner starts a separate PostgreSQL 17.12 container for each size, applies t
 
 ## What was not measured
 
-A single reader on one connection, with nothing ingesting. More than one tenant or connection. A truly cold cache. The change rate of a real instance: the 5% is the planning figure, not an observation, and the mix of what changes is the review's assumption. The Docker Desktop VM shared CPU and disk with other local work.
+A single reader on one connection, with nothing ingesting. More than one tenant or connection. A truly cold cache. The change rate of a real instance: the 5% is the planning figure, not an observation, and the mix of what changes is the review's assumption. The Docker Desktop VM shared CPU and disk with other local work. The review's full plans were not kept: its logs on the spike branch record, for each case, the times, the root buffers and how each table was reached, and the row estimates quoted above are in none of them.
