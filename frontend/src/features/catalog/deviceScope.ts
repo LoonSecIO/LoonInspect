@@ -101,7 +101,7 @@ export function readScope(raw: string): DeviceScope | null {
       const { field, operator = "is", value: ruleValue = "", key = "" } = item;
       if (!scopeFields.some(([name]) => name === field) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
       if (!boundedText(ruleValue, 255) || !boundedText(key, 255)) return fail();
-      if (field === "attribute" && !/^(field:|ea:)/.test(key)) return fail();
+      if (field === "attribute" && !/^(field:|ea:|group:)/.test(key)) return fail();
       if (operator !== "unknown" && !(field === "attribute" ? ruleValue.length : hasText.test(ruleValue))) return fail();
       if ((field === "managed" || field === "supervised") && operator !== "unknown" && !["true", "false"].includes(ruleValue)) return fail();
       if ((field === "contact" || field === "inventory") && (operator === "within" || operator === "older")

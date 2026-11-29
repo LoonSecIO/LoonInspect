@@ -8,7 +8,7 @@ import { NavTree } from "@/components/layout/NavTree";
 import { navigationItems } from "@/components/layout/navigation";
 import { AttributeDetail } from "./AttributeDetail";
 
-const group = "group:7:23";
+const group = "group:7:19";
 const key = "ea:7:19", builtin = "field:hardware.model", w = en.attributeDetail;
 const usual = { rows: [{ value: "Pilot", count: 1 }], total: 1, noValue: 0, notReported: 0, otherDevices: 0,
   otherValues: 0, distinctCount: 1, multiValued: false, unique: false };
@@ -19,8 +19,8 @@ function Location() {
 function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
-    if (url.pathname === "/api/attributes") return Response.json([key, builtin, group].map(id => ({ key: id, label: id, departed: id === key,
-      chartable, origin: id === group ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
+    if (url.pathname === "/api/attributes") return Response.json([key, builtin, "group:7:19"].map(id => ({ key: id, label: id, departed: id !== builtin,
+      chartable, origin: id.startsWith("group:") ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
       description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "pOpUp", popupChoices: ["A", "B"], enabled: false, ...facts});
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
@@ -36,11 +36,11 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
 }
 afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.unstubAllGlobals(); });
 
-it("intersects the full bookmarked scope and sends the same population to the chart, table and CSV", async () => {
+it.each([key, "group:7:19"])("intersects the full bookmarked scope and sends the same population to the chart, table and CSV", async selected => {
   const rules = ["site", "department"].map(field => ({ field, operator: "is", value: "A", key: "" }));
   const original = { match: "any", connectionId: 7, rules };
   const calls = open(url => url.pathname.endsWith(".csv") ? Response.json({ detail: "Export test" }, { status: 413 }) :
-    Response.json(usual), key, "?" + new URLSearchParams({ deviceScope: JSON.stringify(original), page: "2" }));
+    Response.json(usual), selected, "?" + new URLSearchParams({ deviceScope: JSON.stringify(original), page: "2" }));
   await screen.findByText("Pilot, Beta");
   expect(screen.getByText(w.departed)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: w.pie }));
@@ -49,14 +49,15 @@ it("intersects the full bookmarked scope and sends the same population to the ch
   const params = new URLSearchParams(screen.getByTestId("url").textContent!);
   const scope = params.get("deviceScope")!;
   expect(JSON.parse(scope)).toMatchObject({ match: "all", connectionId: 7, rules: [{ match: "any", rules },
-    { field: "attribute", key, operator: "is", value: "Pilot" }] });
+    { field: "attribute", key: selected, operator: "is", value: "Pilot" }] });
   expect(params.has("page")).toBe(false);
   fireEvent.click(await screen.findByRole("button", { name: en.devices.exportCount(1) }));
   await screen.findByText("Export test");
   for (const suffix of ["/attributes", "/breakdown", "/devices", "/export.csv"]) {
     const last = calls().filter(url => url.pathname.endsWith(suffix)).at(-1)!;
+    expect(last.searchParams.get("mdmConnectionId")).toBe(selected.startsWith("group:") && ["/devices", "/export.csv"].includes(suffix) ? "7" : null);
     expect(last.searchParams.get("deviceScope")).toBe(scope);
-    expect(last.searchParams.get("withAttribute")).toBe(suffix === "/devices" ? key : null);
+    expect(last.searchParams.get("withAttribute")).toBe(suffix === "/devices" ? selected : null);
   }
 });
 

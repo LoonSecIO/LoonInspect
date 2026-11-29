@@ -426,7 +426,7 @@ export const en = {
     search: "Search by label", origin: "Origin", section: "Section", allOrigins: "All origins", allSections: "All sections",
     label: "Label", type: "Type", tracking: "Tracking", trackedOnly: "Tracked only", tracked: "Tracked", untracked: "Not tracked",
     allowCharts: "Allow value charts", chartLabel: (label: string, key: string) => `Allow value charts for ${label} (${key})`,
-    origins: { jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
+    origins: { jamf_group: "Jamf group membership", jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
     types: { date_time: "Date and time", string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
     unknown: "Unknown", departed: "Departed", empty: "No attributes match these filters.",
     loadError: "Could not load attributes. Reload the page to retry.",

@@ -108,6 +108,7 @@ export interface DeviceListResponse {
 export type VersionOperator = "eq" | "lt" | "lte" | "gt" | "gte" | "regex";
 
 export interface DeviceFilters {
+  mdmConnectionId?: number;
   withAttribute?: string;
   deviceScope?: DeviceScope | string;
   q?: string;

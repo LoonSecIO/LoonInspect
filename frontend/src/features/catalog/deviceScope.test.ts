@@ -5,6 +5,7 @@ describe("nested device scope JSON", () => {
   it("retains a registry key and rejects missing keys and range comparisons", () => {
     const read = (key: string, operator: string) => readScope(JSON.stringify({ rules: [{ field: "attribute", key, value: "Pilot", operator }] }));
     expect(read("ea:7:19", "is_not")?.rules[0]).toMatchObject({ key: "ea:7:19", operator: "is_not" });
+    expect(read("group:7:19", "is")?.rules[0]).toMatchObject({ key: "group:7:19" });
     expect(read("field:general.name", "unknown")).not.toBeNull();
     for (const value of [" ", "🦉".repeat(255)]) {
       expect(readScope(JSON.stringify({ rules: [{ field: "attribute", key: "ea:7:19", value }] }))?.rules[0]).toMatchObject({ value });

@@ -21,10 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require
 from app.core.database import get_db
+from app.core.group_membership import group_rows
 from app.core.permissions import Permission
-from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
+from app.mdm.jamf.contract import SUBJECT_COMPUTER_GROUP
 from app.mdm.jamf.group_cost import RANKING_VERSION, assess_criteria, rank_key
-from app.models.schema import ObservationEntry, ObservationSection, ObservationSpan
+from app.models.schema import ObservationEntry
 from app.observations.departure import open_departures
 from app.schemas.smart_groups import SmartGroupCostOut, SmartGroupCostResponse, SmartGroupCriterionOut
 
@@ -67,20 +68,7 @@ async def smart_group_cost(db: AsyncSession = Depends(get_db)) -> SmartGroupCost
 
 
 async def group_definitions(db):
-    return (
-        await db.execute(
-            select(ObservationSpan, ObservationSection.body)
-            .join(
-                ObservationSection,
-                ObservationSection.digest == ObservationSpan.section_digests[GROUP_DEFINITION_SECTION].astext,
-            )
-            .where(
-                ObservationSpan.subject_kind == SUBJECT_COMPUTER_GROUP,
-                ObservationSpan.is_current,
-                ObservationSection.section == GROUP_DEFINITION_SECTION,
-            )
-        )
-    ).all()
+    return (await db.execute(group_rows())).all()
 
 
 async def ranked_groups(db, rows, departed):
