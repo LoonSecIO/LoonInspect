@@ -2109,7 +2109,7 @@ For `consent_off`, review AI inference consent under Settings › Data Sharing.
 For `setting_off`, enable Explain on the Explain this card in Settings › AI. For
 `no_provider`, save a connection in Settings › AI and select it in Explain settings.
 
-If the card cannot load Explain settings, reload Settings › AI. If saving fails, check that the selected connection is still saved, then retry. The card shows the saved endpoint and model. An empty field list means no model fields are registered for the selected sources.
+If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. The card shows the saved endpoint and model. An empty field list means no model fields are registered for the selected sources.
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 

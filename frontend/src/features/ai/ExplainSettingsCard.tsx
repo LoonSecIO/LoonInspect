@@ -3,13 +3,35 @@ import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/config/api";
 import { useLocale } from "@/i18n/LocaleContext";
 import type { Provider } from "./api";
-import type { SavedByProvider } from "./savedState";
+import { PROVIDER_ORDER, type SavedByProvider } from "./savedState";
 
 const path = "/explain/settings";
 const sources = ["inventory", "change_log", "definitions"] as const;
 type Source = typeof sources[number];
 type Options = { enabled: boolean; provider: Provider | null; sources: Source[] };
 type Settings = Options & { disclosure: Record<Source, string[]> };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isOptions(value: unknown): value is Options {
+  if (!isRecord(value)) return false;
+  return typeof value.enabled === "boolean" &&
+    (value.provider === null || PROVIDER_ORDER.some(provider => provider === value.provider)) &&
+    Array.isArray(value.sources) &&
+    value.sources.every(selected => sources.some(source => source === selected));
+}
+
+function isSettings(value: unknown): value is Settings {
+  if (!isOptions(value) || !("disclosure" in value)) return false;
+  const disclosure = value.disclosure;
+  if (!isRecord(disclosure)) return false;
+  return sources.every(source => {
+    const names = disclosure[source];
+    return Array.isArray(names) && names.every(name => typeof name === "string");
+  });
+}
 
 export function ExplainSettingsCard({ saved, canWrite }: { saved: SavedByProvider; canWrite: boolean }) {
   const { t } = useLocale();
@@ -20,8 +42,12 @@ export function ExplainSettingsCard({ saved, canWrite }: { saved: SavedByProvide
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest<Settings>(path, { signal: controller.signal }).then(
-      (settings) => { if (!controller.signal.aborted) setValue(settings); },
+    apiRequest<unknown>(path, { signal: controller.signal }).then(
+      (settings) => {
+        if (controller.signal.aborted) return;
+        if (isSettings(settings)) setValue(settings);
+        else setNotice("loadError");
+      },
       () => { if (!controller.signal.aborted) setNotice("loadError"); }
     );
     return () => controller.abort();
@@ -38,7 +64,11 @@ export function ExplainSettingsCard({ saved, canWrite }: { saved: SavedByProvide
     setSaving(true);
     setNotice(null);
     try {
-      const options = await apiRequest<Options>(path, { method: "PUT", json: { enabled, provider, sources } });
+      const options = await apiRequest<unknown>(path, { method: "PUT", json: { enabled, provider, sources } });
+      if (!isOptions(options)) {
+        setNotice("saveError");
+        return;
+      }
       setValue({ ...value, ...options });
       setNotice("saved");
     } catch {

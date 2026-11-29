@@ -47,3 +47,14 @@ it("keeps disclosure visible to read-only administrators", async () => {
   expect(await screen.findByText("os_build")).toBeDefined();
   expect(screen.getByRole("button").closest("fieldset")?.disabled).toBe(true);
 });
+
+it.each([
+  { enabled: false, provider: null, sources: ["inventory"] },
+  { ...settings, disclosure: { inventory: ["os_build"] } },
+  { ...settings, disclosure: { ...settings.disclosure, inventory: [42] } }
+])("keeps the editor closed when the server cannot supply a complete disclosure", async (response) => {
+  vi.mocked(apiRequest).mockResolvedValue(response);
+  render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite /></LocaleProvider>);
+  expect((await screen.findByRole("status")).textContent).toBe("Could not load Explain settings. Reload this page to retry.");
+  expect(screen.queryByRole("button")).toBeNull();
+});
