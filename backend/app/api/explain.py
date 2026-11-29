@@ -3,9 +3,9 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal, get_args
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -14,28 +14,29 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import AdapterError
+from app.ai.changes_prompt import CALL_TIMEOUT_SECONDS
 from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
 from app.ai.providers import Provider
 from app.api.ai import judged_endpoint, selected_window
 from app.api.changes_prompt import chosen_config
-from app.core.ai import AIRefused, ai_features_enabled
+from app.core.ai import AIConsentMissing, AIFeaturesDisabled, AIRefused, ai_features_enabled
 from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
 from app.core.auth import authenticate, require
 from app.core.crypto import StoredValueUnreadable
-from app.core.database import begin_snapshot, get_db, session_for_tenant
+from app.core.database import begin_snapshot, bound_tenant_id, get_db, session_for_tenant
 from app.core.device_scope_queries import REGEX_TIMEOUT
 from app.core.explain_attribute import FIELDS_BY_SOURCE as ATTRIBUTE_FIELDS
 from app.core.explain_attribute import attribute_facts
 from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
-from app.core.explain_completion import complete_explain
+from app.core.explain_completion import PendingExplainReply, complete_explain
 from app.core.explain_group import FIELDS_BY_SOURCE as GROUP_FIELDS
 from app.core.explain_group import group_facts
 from app.core.ollama import select_model, selected
 from app.core.permissions import Permission
 from app.core.tenancy import set_tenant_id
 from app.models.schema import DataSharingSettings, ExplainSettings
-from app.schemas.explain import ChangeRequest
+from app.schemas.explain import AttributeRequest, ChangeRequest, ExplainAnswer, GroupRequest, ReaderFact
 
 RESERVE_TOKENS = 512
 transport_override = None
@@ -278,3 +279,67 @@ class MeteredAnswer(JSONResponse):
             visible = self.has_summary
         finally:
             await self.finish(visible)
+
+
+@router.post("", dependencies=[Depends(read_devices)])
+async def explain(
+    payload: Annotated[AttributeRequest | GroupRequest | ChangeRequest, Body(discriminator="kind")],
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> ExplainAnswer:
+    tenant = bound_tenant_id(db)
+    answer = ExplainAnswer()
+    evidence = reader_settings = None
+
+    async def refresh():
+        nonlocal evidence, reader_settings
+        settings, current, reason, saved = await current_reader(db, request, response, payload, tenant)
+        if (settings, current) != (reader_settings, evidence):
+            if answer.summary:
+                answer.reason = "evidence_changed"
+            answer.summary = answer.inference = answer.omittedFacts = None
+        reader_settings, evidence = settings, current
+        return settings, current, reason, saved
+
+    pending = None
+    try:
+        settings, evidence, answer.reason, saved = await refresh()
+        answer.provider = settings.provider
+        if saved and not saved.ollama_policy:
+            answer.model = saved.model
+        if evidence and not answer.reason:
+            try:
+                async with while_connected(request), asyncio.timeout(CALL_TIMEOUT_SECONDS) as deadline:
+                    result = await complete_click(db, answer, deadline, refresh)
+                    if isinstance(result, PendingExplainReply):
+                        pending = result
+                        answer.summary, answer.inference = result.reply.summary, result.reply.inference
+                    else:
+                        answer.reason = result
+            except TimeoutError:
+                answer.reason = answer.reason or "unreachable"
+            except (AIFeaturesDisabled, AIConsentMissing) as exc:
+                answer.reason = "flag_off" if isinstance(exc, AIFeaturesDisabled) else "consent_off"
+            except FactsOnly as exc:
+                answer.reason = exc.args[0]
+            except ValueError as exc:
+                if str(exc) != "budget_exhausted":
+                    raise
+                answer.reason = "budget_exhausted"
+        settings, evidence, reason, _ = await refresh()
+        if not evidence or reason:
+            answer.reason = reason
+            answer.summary = answer.inference = None
+        answer.facts = [ReaderFact.model_validate(fact) for fact in evidence.for_reader()] if evidence else []
+        answer.omittedSources = [source for source in get_args(Source) if source not in settings.sources]
+        if pending:
+            outgoing = MeteredAnswer(answer, response.raw_headers, pending)
+            pending = None  # The response now owns finalization, including a transport error.
+            return outgoing
+        return answer
+    except LocalReadTimeout:
+        return ExplainAnswer(reason="local_read_timeout", provider=answer.provider, model=answer.model)
+    finally:
+        if pending:
+            await pending.finish(False)

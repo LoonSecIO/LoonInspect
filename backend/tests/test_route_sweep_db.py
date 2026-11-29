@@ -64,6 +64,7 @@ OWNED = {
     "device_id": "Device",
     "job_id": "Run",
     "span_id": "ObservationSpan",
+    "change_id": "DeviceChange",
     "tenant_id": "Tenant",
     "token_id": "ApiToken",
     "plan_id": "ApplicationPatchPlan",
@@ -336,7 +337,7 @@ async def _seed(tenant: dict) -> dict:
         plan = ApplicationPatchPlan(title="route sweep patch plan", created_by="route sweep", snapshot=snapshot)
         db.add(plan)
         await db.commit()
-        return {"span_id": span.id, "subject": device.external_id, "stored": stored, "plan_id": plan.id}
+        return {"span_id": span.id, "change_id": change.id, "subject": device.external_id, "stored": stored, "plan_id": plan.id}
 
 
 async def _tidy(rows: dict[str, dict], since: datetime) -> None:
@@ -428,6 +429,8 @@ async def _send(client: httpx.AsyncClient, method: str, path: str, route: APIRou
     ids = {wire: value for where, wire, value in sent if where == "body"}
     needs_body = route.body_field is not None and route.body_field.field_info.is_required()
     body = BODIES.get(f"{method} {path}", {} if needs_body else None)
+    if path == "/api/explain":
+        body = {"kind": "change", "subject": {"changeId": values["change_id"]}}
     body = jsonable_encoder({**(body or {}), **ids}) if ids else body
     headers = {"X-Expected-Tenant-ID": str(values["tenant_id"])} if method != "GET" and path.startswith("/api/mcp/") else {}
     return await client.request(method, url, params=query, json=body, headers=headers)

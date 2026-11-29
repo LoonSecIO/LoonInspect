@@ -1468,6 +1468,58 @@
         "title": "AttributeDefinition",
         "type": "object"
       },
+      "AttributeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceScope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "const": "attribute_value",
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/AttributeSubject"
+          }
+        },
+        "required": [
+          "kind",
+          "subject"
+        ],
+        "title": "AttributeRequest",
+        "type": "object"
+      },
+      "AttributeSubject": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Deviceid",
+            "type": "integer"
+          },
+          "key": {
+            "maxLength": 269,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "key"
+        ],
+        "title": "AttributeSubject",
+        "type": "object"
+      },
       "AuthStatusOut": {
         "description": "Unauthenticated probe the SPA calls before rendering anything, so it knows\nwhether to show the login screen or the first-run wizard.",
         "properties": {
@@ -2749,6 +2801,41 @@
           }
         },
         "title": "ChangePolicyUpdate",
+        "type": "object"
+      },
+      "ChangeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "change",
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/ChangeSubject"
+          }
+        },
+        "required": [
+          "kind",
+          "subject"
+        ],
+        "title": "ChangeRequest",
+        "type": "object"
+      },
+      "ChangeSubject": {
+        "additionalProperties": false,
+        "properties": {
+          "changeId": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Changeid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changeId"
+        ],
+        "title": "ChangeSubject",
         "type": "object"
       },
       "Chartability": {
@@ -5130,6 +5217,120 @@
         "title": "ExclusionGlobCountOut",
         "type": "object"
       },
+      "ExplainAnswer": {
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "inference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inference"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "omittedFacts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omittedfacts"
+          },
+          "omittedSources": {
+            "items": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ],
+              "type": "string"
+            },
+            "title": "Omittedsources",
+            "type": "array"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "flag_off",
+                  "consent_off",
+                  "setting_off",
+                  "no_provider"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "inventory_disabled",
+                  "change_log_disabled",
+                  "context_window_unknown",
+                  "evidence_changed",
+                  "local_read_timeout"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "unreachable",
+                  "unusable_reply",
+                  "budget_exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "ExplainAnswer",
+        "type": "object"
+      },
       "ExplainOptions": {
         "properties": {
           "enabled": {
@@ -6634,6 +6835,58 @@
           "unknown"
         ],
         "title": "GroupOut",
+        "type": "object"
+      },
+      "GroupRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceScope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "const": "group_membership",
+            "title": "Kind",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/GroupSubject"
+          }
+        },
+        "required": [
+          "kind",
+          "subject"
+        ],
+        "title": "GroupRequest",
+        "type": "object"
+      },
+      "GroupSubject": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Deviceid",
+            "type": "integer"
+          },
+          "key": {
+            "maxLength": 272,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "key"
+        ],
+        "title": "GroupSubject",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -12142,6 +12395,64 @@
           "reason"
         ],
         "title": "RankingStatus",
+        "type": "object"
+      },
+      "ReaderFact": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "reference",
+          "value"
+        ],
+        "title": "ReaderFact",
+        "type": "object"
+      },
+      "Reference": {
+        "description": "An opaque key for a known page target. The page constructs its own link.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "target": {
+            "enum": [
+              "change",
+              "attribute",
+              "group"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "target"
+        ],
+        "title": "Reference",
         "type": "object"
       },
       "ResearchPlan": {
@@ -18924,6 +19235,66 @@
         "summary": "Download Evidence Page",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/explain": {
+      "post": {
+        "operationId": "explain_api_explain_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "attribute_value": "#/components/schemas/AttributeRequest",
+                    "change": "#/components/schemas/ChangeRequest",
+                    "group_membership": "#/components/schemas/GroupRequest"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AttributeRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/GroupRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeRequest"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplainAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Explain",
+        "tags": [
+          "explain"
         ]
       }
     },

@@ -105,7 +105,10 @@ class ReaderFact(BaseModel):
 
 StatusReason = Literal["flag_off", "consent_off", "setting_off", "no_provider"]
 CompletionFailure = Literal["unreachable", "unusable_reply", "budget_exhausted"]
-AnswerReason = Literal["inventory_disabled", "change_log_disabled", "context_window_unknown"] | CompletionFailure
+AnswerReason = (
+    Literal["inventory_disabled", "change_log_disabled", "context_window_unknown", "evidence_changed", "local_read_timeout"]
+    | CompletionFailure
+)
 
 
 class ExplainAnswer(BaseModel):
