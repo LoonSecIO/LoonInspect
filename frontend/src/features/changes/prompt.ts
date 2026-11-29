@@ -77,6 +77,7 @@ export function filtersFromPrompt(filters: PromptFilters): Partial<ChangeFilters
     until: undefined,
     field: undefined,
     changedTo: undefined,
+    attributeKey: undefined, deviceScope: undefined,
     // The six hidden keys the bar cannot set, cleared like the rest: a question asked from a
     // feed that a link had narrowed by trigger or by span must answer for the fleet.
     trigger: undefined,

@@ -1,4 +1,4 @@
-"""Query retained device changes and configure their policy without reading current inventory.
+"""Query retained device changes and configure their policy with optional scoped inventory filters.
 
 The predicates here also serve app/api/changes_prompt.py; app/changes/derive.py writes
 the historical evidence and app/changes/policy.py defines the tracked field catalog.
@@ -10,15 +10,19 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import ColumnElement, String, func, or_, select, text
+from sqlalchemy import ColumnElement, String, func, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.derive import merge_policy_settings
 from app.changes.person_token import is_person_token
 from app.changes.policy import LEVELS, SCALAR_FIELDS, EffectivePolicy, Overrides, levels_at_least
+from app.core.attribute_history import attribute_change_predicate
+from app.core.attribute_scope import resolve_attributes
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
+from app.core.device_scope import parse_scope, scoped_devices
+from app.core.device_scope_queries import get_scope_db, prepare_scope
 from app.core.permissions import Permission
 from app.core.runs import TRIGGER_MANUAL, TRIGGER_SWEEP, TRIGGER_WEBHOOK
 from app.mdm.org_units import DEPARTMENT
@@ -290,6 +294,8 @@ async def _resolve_user_filter(db: AsyncSession, conditions: list[ColumnElement[
     dependencies=[Depends(require(Permission.DEVICE_READ))],
 )
 async def list_changes(
+    attribute_key: str | None = Query(None, alias="attributeKey", min_length=1, max_length=len("group:2147483647:") + 255),
+    device_scope: str | None = Query(None, alias="deviceScope", min_length=1, max_length=12000),
     connection_id: int | None = Query(default=None, alias="connectionId"),
     subject_id: str | None = Query(default=None, alias="subjectId"),
     subject_kind: str | None = Query(default=None, alias="subjectKind"),
@@ -315,7 +321,7 @@ async def list_changes(
     user: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200, alias="pageSize"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_scope_db),
 ) -> DeviceChangeListResponse:
     """The change feed, newest first.
 
@@ -391,6 +397,18 @@ async def list_changes(
         managed=managed,
         user=user,
     )
+
+    if device_scope is not None:
+        scope = parse_scope(device_scope)
+        await prepare_scope(db, scope)
+        devices = scoped_devices(scope, include_historical=True).c
+        identities = select(devices.mdm_connection_id, devices.external_id)
+        conditions.append(tuple_(DeviceChange.mdm_connection_id, DeviceChange.subject_id).in_(identities))
+    if attribute_key is not None:
+        await resolve_attributes(db, {attribute_key})
+        conditions.append(attribute_change_predicate(attribute_key))
+    if device_scope is not None or attribute_key is not None:
+        conditions.append(DeviceChange.subject_kind == "computer")
 
     # Both totals come from one statement, so they share the predicates and one database
     # snapshot. Distinct computers are counted over a grouped subquery, not as

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n/LocaleContext";
@@ -16,11 +16,12 @@ function Location() {
   const { search } = useLocation();
   return <><output data-testid="url">{search}</output><Link to={"/devices/attributes/" + builtin + search}>Switch</Link></>;
 }
-function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}) {
+function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}, history?: (url: URL) => Response | Promise<Response>) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/attributes") return Response.json([key, builtin, "group:7:19"].map(id => ({ key: id, label: id, departed: id !== builtin,
       chartable, origin: id.startsWith("group:") ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
+    if (url.pathname.endsWith("/history")) return history?.(url) ?? Response.json({ since: null, reason: "no_changes_recorded", values: [], days: [] });
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
       description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "pOpUp", popupChoices: ["A", "B"], enabled: false, ...facts});
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
@@ -105,6 +106,7 @@ it("keeps an opted-out definition table-only even if a server would return value
   const calls = open(() => Response.json(usual), key, "", false);
   await screen.findByText(w.off);
   await screen.findByText("Pilot, Beta");
+  expect(calls().some(url => url.pathname.endsWith("/history"))).toBe(false);
   expect(calls().some(url => url.pathname.endsWith("/breakdown"))).toBe(false);
 });
 it("refuses an invalid URL scope before any data request", () => {
@@ -155,6 +157,78 @@ it("drills into an exact bucket when the colored bar is clicked", async () => {
   expect(button.contains(bar)).toBe(true);
 });
 
+const hw = en.attributeHistory;
+const scope = JSON.stringify({ connectionId: 7, rules: [{ field: "site", value: "North" }] });
+const day = { day: "2026-11-01", total: 3, counts: [2, 1], other: 1, noValue: 0, notReported: 1 };
+const history = { since: "2026-09-15", reason: null, values: ["Beta", "Pilot"], days: [day] };
+function openHistory(answer: (url: URL) => Response | Promise<Response>, attribute = key) {
+  return open(() => Response.json({ ...usual, total: 3, distinctCount: 2, rows: [
+    { value: "Pilot", count: 2 }, { value: "Beta", count: 1 },
+  ] }), attribute, "?" + new URLSearchParams({ deviceScope: scope }), true, {}, answer);
+}
+
+it.each([key, "group:7:19"])("renders scoped UTC days and opens the exact Changes bookmark for %s", async attribute => {
+  const requests = openHistory(() => Response.json(history), attribute);
+  await screen.findByText((attribute.startsWith("group:") ? hw.groupCoverage : hw.coverage)(history.since));
+  const region = screen.getByRole("region", { name: hw.title });
+  const beta = within(region).getByText("Beta", { selector: "li" }).querySelector("span")!;
+  const current = screen.getByRole("button", { name: "Beta (1)" }).querySelector('[aria-hidden]') as HTMLElement;
+  expect(beta.style.background).toBe(current.style.background);
+  fireEvent.click(within(region).getByText(hw.table, { selector: "summary" }));
+  const table = within(region).getByRole("table", { name: hw.table });
+  expect(within(table).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual([
+    hw.day, hw.devices, "Beta", "Pilot", hw.other, en.attributeDetail.noValue, en.attributeDetail.notReported,
+  ]);
+  expect(within(table).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["3", "2", "1", "1", "0", "1"]);
+  expect(within(table).getByRole("rowheader", { name: day.day })).toBeTruthy();
+  const bar = within(region).getByRole("link", { name: hw.changes(day.day) });
+  const date = within(table).getByRole("link", { name: day.day });
+  expect(date.getAttribute("href")).toBe(bar.getAttribute("href"));
+  const target = new URL(bar.getAttribute("href")!, location.origin);
+  expect(target.pathname).toBe("/devices/changes");
+  expect(Object.fromEntries(target.searchParams)).toEqual({ attributeKey: attribute, deviceScope: scope,
+    since: "2026-11-01T00:00:00Z", until: "2026-11-02T00:00:00.000Z" });
+  const route = requests().find(url => url.pathname.endsWith("/history"))!;
+  expect(decodeURIComponent(route.pathname)).toBe("/api/attributes/" + attribute + "/history");
+  expect(Object.fromEntries(route.searchParams)).toEqual({ deviceScope: scope, days: "30" });
+  fireEvent.click(bar.firstElementChild!);
+  expect(screen.getByTestId("url").textContent).toBe(target.search);
+});
+
+it("switches all three periods without broadening the URL scope or accepting a stale answer", async () => {
+  let finish!: (value: Response) => void;
+  const requests = openHistory(url => url.searchParams.get("days") === "90" ? new Promise(resolve => { finish = resolve; }) : Response.json(history));
+  await screen.findByText(hw.coverage(history.since));
+  const select = screen.getByLabelText(hw.period);
+  fireEvent.change(select, { target: { value: "90" } });
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(screen.queryByText(hw.coverage(history.since))).toBeNull();
+  fireEvent.change(select, { target: { value: "365" } });
+  await screen.findByText(hw.coverage(history.since));
+  finish(Response.json({ ...history, since: "2000-01-01" }));
+  await screen.findByText("Pilot, Beta");
+  expect(screen.queryByText(hw.coverage("2000-01-01"))).toBeNull();
+  expect(requests().filter(url => url.pathname.endsWith("/history")).map(url => url.searchParams.get("days"))).toEqual(["30","90","365"]);
+  const address = new URLSearchParams(screen.getByTestId("url").textContent!);
+  expect(Object.fromEntries(address)).toEqual({ deviceScope: scope, historyDays: "365" });
+});
+it.each(["not_chartable", "not_tracked", "muted", "too_many_values", "no_changes_recorded"] as const)(
+  "explains %s and keeps any available daily rows", async reason => {
+    const days = reason === "too_many_values" || reason === "no_changes_recorded" ? [day] : [];
+    openHistory(() => Response.json({ ...history, reason, days }));
+    expect(await screen.findByText(hw[reason])).toBeTruthy();
+    const settings = screen.queryByRole("link", { name: en.nav.changeTracking });
+    if (reason === "not_tracked" || reason === "muted") expect(settings?.getAttribute("href")).toBe("/settings/change-tracking");
+    else expect(settings).toBeNull();
+    expect(!!screen.queryByText(hw.table, { selector: "summary" })).toBe(!!days.length);
+  });
+it.each([[403, "Value charts are off for this extension attribute.", en.attributeDetail.off],
+  [404, "Unknown attribute", en.attributeDetail.unavailable], [500, "error", hw.failed]] as const)(
+  "handles a history refusal (%i) after a successful breakdown", async (status, detail, message) => {
+    openHistory(() => Response.json({ detail }, { status }));
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.queryByText(hw.table, { selector: "summary" })).toBeNull();
+  });
 it("renders definition metadata as text with charts off", async () => {
   open(() => Response.json(usual), key, "", false);
   const text = await screen.findByText("<img src=x onerror=alert(1)>");
