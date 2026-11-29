@@ -1050,6 +1050,11 @@ export const de: Translations = {
     setupHiddenForRole: "Die Einrichtung dieses Pods wird von einer Administratorin oder einem Administrator verwaltet."
   },
   devices: {
+    exportCsv: "CSV exportieren",
+    exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
+    preparingCsv: "CSV wird vorbereitet…",
+    csvStarted: "CSV-Download gestartet.",
+    csvFailed: "CSV konnte nicht heruntergeladen werden. Verbindung prüfen und erneut versuchen.",
     eyebrow: "Inventar",
     title: "Geräte",
     searchPlaceholder: "Hostname oder Seriennummer suchen...",
