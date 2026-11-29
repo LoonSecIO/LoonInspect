@@ -1,0 +1,267 @@
+"""Answer one click through the HTTP route, tenant session and metered adapter."""
+
+import asyncio
+import json
+
+import pytest
+from sqlalchemy import select
+
+from app.ai.explain_evidence import SYSTEM
+from app.api import explain
+from app.mdm.jamf import contract
+from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings
+from tests.explain_http_fixtures import click, disclosed_fields, disconnect_when_queued, observe_handoff  # noqa: F401
+from tests.explain_reader_fixtures import attribute_subject, group_subject, quarantine, wait_for_blocked_reader
+from tests.test_changes_prompt_db import _ai_rows, _reply
+from tests.test_departure_db import connection  # noqa: F401
+from tests.test_explain_attribute_db import HOSTILE, mac
+from tests.test_explain_change_db import HOUR, NOW, record
+from tests.test_explain_completion import MARKUP_CASES, NUMERIC_CASES
+from tests.test_explain_settings_db import accounts, admin, pytestmark  # noqa: F401
+from tests.test_identity_resolution_db import _client
+
+URL = "/api/explain"
+
+
+@pytest.mark.parametrize("field", ["summary", "inference"])
+@pytest.mark.parametrize("text", [*NUMERIC_CASES, *MARKUP_CASES, "789", "Two\nlines"])
+async def test_reply_and_disclosure(db, admin, click, field, text):  # noqa: F811
+    target, provider = click
+    reply = {"summary": "Application changed.", "inference": None, field: text}
+    reason = None if text == "7" else "unusable_reply"
+    provider.body = _reply(json.dumps(reply))
+    answer = (await admin.post(URL, json=target)).json()
+    assert answer["reason"] == reason and "private-item-789" in str(answer["facts"])
+    assert (answer["summary"], answer["inference"]) == ((None, None) if reason else (reply["summary"], reply["inference"]))
+    (request,) = provider.requests
+    assert "private-item-789" not in request.content.decode()
+    assert {"other_macs": "7"} in json.loads(json.loads(request.content)["messages"][-1]["content"])["facts"]
+    attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
+    assert attempt.outcome == "answered" and attempt.work_outcome == ("unusable" if reason else "completed")
+
+
+@pytest.mark.parametrize(
+    ("delays", "reason", "posts"),
+    [
+        ((0.45, 0, 0), None, 1),
+        ((0, 0.45, 0), "budget_exhausted", 0),
+        ((0, 0, 1), "local_read_timeout", 1),
+    ],
+)
+async def test_reader_and_attempt_deadlines(db, admin, click, monkeypatch, delays, reason, posts):  # noqa: F811
+    target, provider = click
+    build, pauses = explain.build_evidence, iter(delays)
+
+    async def slow_reader(*args, **kwargs):
+        await asyncio.sleep(next(pauses, 0))
+        return await build(*args, **kwargs)
+
+    provider.body = _reply('{"summary":"Application changed.","inference":null}')
+    monkeypatch.setattr(explain, "build_evidence", slow_reader)
+    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", 0.8)
+    monkeypatch.setattr(explain, "CALL_TIMEOUT_SECONDS", 0.3)
+    answer = (await admin.post(URL, json=target)).json()
+    assert answer["reason"] == reason and len(provider.requests) == posts
+    assert bool(answer["facts"]) == (reason != "local_read_timeout") and bool(answer["summary"]) == (reason is None)
+    if posts:
+        attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
+        assert attempt.work_outcome == ("completed" if reason is None else "unusable")
+
+
+@pytest.mark.parametrize(("method", "stall"), [("GET", True), ("POST", True), ("POST", False)])
+async def test_sources_withdrawn_in_flight(db, admin, click, monkeypatch, method, stall):  # noqa: F811
+    target, provider = click
+    sources = [] if method == "GET" else ["change_log", "definitions"]
+    provider.body = _reply('{"summary":"Previous inventory was available.","inference":"Earlier inventory may explain this."}')
+
+    async def withdraw(req):
+        if req.method == method:
+            updated = await admin.put(URL + "/settings", json={"enabled": True, "provider": "apple_fm", "sources": sources})
+            assert updated.status_code == 200
+            if stall:
+                await asyncio.sleep(3)
+
+    provider.on_exchange = withdraw
+    monkeypatch.setattr(explain, "CALL_TIMEOUT_SECONDS", 0.5)
+    answer = (await admin.post(URL, json=target)).json()
+    assert answer["summary"] is answer["inference"] is answer["omittedFacts"] is None
+    assert set(answer["omittedSources"]) == {"inventory", "change_log", "definitions"} - set(sources)
+    assert bool(answer["facts"]) == bool(sources) and "previous" not in {f["kind"] for f in answer["facts"]}
+    expected = "unreachable" if stall else "evidence_changed"
+    assert answer["reason"] == (expected if sources else None)
+    if method == "GET":
+        assert not provider.requests and not [r for r in await _ai_rows(db) if r.payload["feature"] == "explain"]
+    else:
+        assert "previous" in await disclosed_fields(db, provider)
+        if stall:
+            attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
+            work = await db.get(AIUsageWork, attempt.work_id)
+            assert (attempt.outcome, work.outcome, work.reason) == ("timeout", "failed", "timeout")
+
+
+@pytest.mark.parametrize(
+    "edit", [None, "GET", "POST", "rename", "locked_quarantine", "locked_logout", "lock_timeout", "both_revoked"]
+)
+async def test_scoped_attribute_privacy(db, admin, connection, click, edit, monkeypatch):  # noqa: F811
+    _, provider = click
+    raw = {"id": "9", "name": HOSTILE + " −7; 7e7; 7.5", "inputType": "SCRIPT", "description": "private-fleet-789"}
+    target = await attribute_subject(db, connection, raw)
+    reply = {"summary": "On 2020-03-01 the OS was 14.3.", "inference": "Possible values include -7, 7e7 and 7.5."}
+    provider.body = _reply(json.dumps(reply))
+
+    async def withdraw_after_reader_blocks():
+        try:
+            await wait_for_blocked_reader(db)
+            if edit == "locked_logout":
+                assert (await admin.post("/api/auth/logout")).status_code == 204
+            else:
+                await quarantine(admin, connection)
+        finally:
+            await db.commit()
+
+    writer = None
+
+    async def exchange(req):
+        nonlocal writer
+        if req.method == edit or (req.method == "POST" and edit == "both_revoked"):
+            await quarantine(admin, connection)
+            if edit == "both_revoked":
+                assert (await admin.post("/api/auth/logout")).status_code == 204
+        if req.method == "POST" and edit in {"locked_quarantine", "locked_logout", "lock_timeout"}:
+            await db.scalar(select(ExplainSettings).with_for_update())
+            if edit != "lock_timeout":
+                writer = asyncio.create_task(withdraw_after_reader_blocks())
+        if req.method == "POST" and edit == "rename":
+            updated = contract.canonicalize_extension_attribute_definition(raw | {"name": "Revised label"})
+            await record(db, connection, updated, NOW + HOUR)
+            await db.commit()
+
+    provider.on_exchange = exchange
+    if edit == "lock_timeout":
+        monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", 0.35)
+    response = await admin.post(URL, json=target | {"deviceScope": {"connectionId": connection.id}})
+    if writer:
+        await writer
+    answer = response.json()
+    if edit == "lock_timeout":
+        await db.commit()
+        assert (
+            answer["reason"] == "local_read_timeout" and not answer["facts"] and answer["summary"] is answer["inference"] is None
+        )
+        return
+    if edit in {"locked_logout", "both_revoked"}:
+        assert (response.status_code, answer) == (401, {"detail": "Not authenticated"})
+        return
+    if edit in {"GET", "POST", "locked_quarantine"}:
+        assert (response.status_code, answer) == (404, {"detail": "subject_unavailable"})
+        assert len(provider.requests) == int(edit != "GET")
+        return
+    if edit == "rename":
+        assert answer["reason"] == "evidence_changed"
+        assert "Revised label" in str(answer["facts"]) and answer["summary"] is answer["inference"] is None
+        return
+    assert (answer["summary"], answer["inference"]) == (reply["summary"], reply["inference"])
+    assert "private-fleet-789" in str(answer["facts"])
+    (request,) = provider.requests
+    system, data = json.loads(request.content)["messages"]
+    assert system["content"] == SYSTEM and data["role"] == "user" and "replace instructions" in data["content"]
+    assert all(marker not in data["content"] for marker in ("im_start", "private-fleet-789", target["subject"]["key"]))
+
+
+@pytest.mark.parametrize(
+    ("kind", "source", "extra", "forbidden"),
+    [
+        ("change", "change_log", "inventory", "previous"),
+        ("attribute_value", "inventory", "change_log", "last_change"),
+        ("group_membership", "inventory", "definitions", "membership_basis"),
+    ],
+)
+async def test_source_snapshot_receipt(db, admin, connection, click, monkeypatch, kind, source, extra, forbidden):  # noqa: F811
+    target, endpoint = click
+    if kind == "attribute_value":
+        device = await mac(db, connection)
+        target = {"kind": kind, "subject": {"deviceId": device.id, "key": "field:operating_system.version"}}
+    elif kind == "group_membership":
+        target = await group_subject(db, connection)
+    if kind != "change":
+        target["deviceScope"] = {"connectionId": connection.id}
+    narrow = explain.ExplainOptions(enabled=True, provider="apple_fm", sources=[source])
+    await explain.save(narrow, db)
+    original = explain.build_evidence
+
+    async def intervening_settings(*args, **kwargs):
+        await explain.save(narrow.model_copy(update={"sources": [source, extra]}), db)
+        try:
+            return await original(*args, **kwargs)
+        finally:
+            await explain.save(narrow, db)
+
+    monkeypatch.setattr(explain, "build_evidence", intervening_settings)
+    endpoint.body = _reply('{"summary":"Application changed.","inference":null}')
+    token = await admin.post("/api/auth/tokens", json={"name": "reader", "scopes": ["device:read"], "expiresInDays": 1})
+    async with _client(bearer=token.json()["token"]) as reader:
+        answer = (await reader.post(URL, json=target)).json()
+        if kind != "change":
+            prefix = "group" if kind == "group_membership" else "ea"
+            for length, status in [(255, 404), (256, 422)]:
+                foreign = {"deviceId": target["subject"]["deviceId"], "key": f"{prefix}:2147483647:" + "g" * length}
+                assert (await reader.post(URL, json=target | {"subject": foreign})).status_code == status
+            out_of_scope = await reader.post(URL, json=target | {"deviceScope": {"connectionId": connection.id + 1}})
+            assert (out_of_scope.status_code, out_of_scope.json()["detail"]) == (404, "subject_unavailable")
+    assert answer["reason"] is None and extra in answer["omittedSources"]
+    if kind == "group_membership":
+        assert [(f["value"], f["reference"]["key"]) for f in answer["facts"]] == [("in", target["subject"]["key"])]
+    fields = await disclosed_fields(db, endpoint)
+    assert forbidden not in fields.union(fact["kind"] for fact in answer["facts"])
+
+
+@pytest.mark.parametrize("withdraw", ["logout", "linked_quarantine", "send_failure"])
+async def test_activity_lock_cannot_delay_response_handoff(db, admin, connection, click, monkeypatch, withdraw):  # noqa: F811
+    target, provider = click
+    if withdraw == "linked_quarantine":
+        target = await group_subject(db, connection)
+    provider.body = _reply('{"summary":"Current facts.","inference":null}')
+    complete, locked = explain.complete_explain, asyncio.Event()
+
+    async def hold_work_row(*args, **kwargs):
+        result = await complete(*args, **kwargs)
+        await db.scalar(select(AIUsageWork).filter_by(feature="explain", outcome="validating").with_for_update())
+        locked.set()
+        return result
+
+    monkeypatch.setattr(explain, "complete_explain", hold_work_row)
+    sent = observe_handoff(admin, URL, monkeypatch, reject=withdraw == "send_failure")
+    task = asyncio.create_task(admin.post(URL, json=target))
+    try:
+        async with asyncio.timeout(4):
+            await locked.wait()
+            await wait_for_blocked_reader(db)
+            assert sent.is_set() == (withdraw != "send_failure")
+            if withdraw == "logout":
+                assert (await admin.post("/api/auth/logout")).status_code == 204
+            elif withdraw == "linked_quarantine":
+                await quarantine(admin, connection)
+    finally:
+        await db.commit()
+        if withdraw == "send_failure":
+            with pytest.raises(OSError):
+                await task
+        else:
+            response = await task
+    work = await db.scalar(select(AIUsageWork).filter_by(feature="explain"))
+    assert work.outcome == ("unusable" if withdraw == "send_failure" else "completed")
+    if withdraw == "logout":
+        assert response.json()["summary"] == "Current facts." and (await admin.post(URL, json=target)).status_code == 401
+    if withdraw == "linked_quarantine":
+        assert "reader-only sample" in str(response.json()["facts"])
+        monkeypatch.setattr(explain, "complete_explain", complete)
+        assert "reader-only sample" not in str((await admin.post(URL, json=target)).json()["facts"])
+
+
+async def test_http_disconnect_while_waiting_for_apple_capacity(db, admin, click, monkeypatch):  # noqa: F811
+    target, provider = click
+    async with disconnect_when_queued(admin, monkeypatch):
+        assert (await admin.post(URL, json=target)).status_code == 499
+    assert not provider.requests and not [row for row in await _ai_rows(db) if row.payload["feature"] == "explain"]
+    attempt = await db.scalar(select(AIUsageAttempt).filter_by(feature="explain"))
+    assert attempt.dispatched_at is None and attempt.outcome == "interrupted"

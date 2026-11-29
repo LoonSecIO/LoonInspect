@@ -1714,6 +1714,9 @@ and Settings › AI names the one that is not, in its line *Changes Prompt bar: 
 writes one row to the disclosure log naming the destination, the model asked for and the one
 field that left, `query_text`.
 
+When Explain returns reader facts with `unreachable`, test the selected provider in Settings › AI. For `unusable_reply`,
+check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13.
+
 1. **The bar is missing.** Read the *Changes Prompt bar* line on Settings › AI:
    - *hidden — the AI features flag is off* → Settings › Feature Flags, turn **AI features** on,
      then reload the Changes page.
@@ -2109,6 +2112,9 @@ When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check 
    available to the reader. A count of omitted facts means lower-priority facts
    did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
    report the code, subject type and installed version to support.
+   Explain allows five seconds per local evidence and access check. `local_read_timeout` withholds the unverified facts and model text. After the initial read, model selection, capacity waits and inference share 30 seconds. If rechecking the evidence uses that time before the model is called, Explain returns current facts with `budget_exhausted`. For `evidence_changed`, the facts or allowed sources changed during completion. Ask again on the current facts. With all sources off the result is empty. Closing the request while it waits for a model slot cancels the attempt.
+   For `subject_unavailable`, check the Mac and scope, the Jamf connection on the group or attribute key, or the change row in this tenant.
+   For `context_window_unknown`, verify the provider’s input limit on Settings › AI. The reader facts are still available.
    If Explain cannot verify current access, check the session and its device-read permission. If it cannot read current inventory,
    check database health and retry. Each authorized read uses the acting tenant's credential, sources, device scope and subject
    visibility in one snapshot. Edits committed afterwards apply at the next check.
