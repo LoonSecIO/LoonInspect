@@ -2512,6 +2512,24 @@ export const de: Translations = {
     overrideCount: (n: number) => `${n} Abweichung${n === 1 ? "" : "en"}`
   },
   ai: {
+    explainSettings: {
+      title: "Erklären",
+      enable: "Erklären aktivieren",
+      provider: "Gespeicherte Verbindung",
+      choose: "Gespeicherte Verbindung auswählen",
+      missing: "Ausgewählte Verbindung ist nicht verfügbar",
+      sources: "Datenquellen",
+      inventory: "Inventar",
+      change_log: "Änderungsprotokoll",
+      definitions: "Definitionen",
+      fields: "Felder, die gesendet werden dürfen",
+      empty: "Für die ausgewählten Quellen sind keine Modellfelder registriert.",
+      destination: "Ziel",
+      save: "Einstellungen für Erklären speichern",
+      saved: "Einstellungen für Erklären gespeichert.",
+      loadError: "Einstellungen für Erklären konnten nicht geladen werden. Laden Sie die Seite erneut.",
+      saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
+    },
     inventorySummary: {
       "title": "Inventar-Zusammenfassungen",
       "description": "Nur relevante Änderungen senden eine separate SIEM-Zusammenfassung: Apps und ihre Befunde, Betriebssystemversion und Build, FileVault, SIP, Gatekeeper, Firewall und die Erweiterungsattribute, die das Änderungsprotokoll erfasst. Ohne Änderungen wird lokal „No updates“ gespeichert, ohne KI-Aufruf oder zusätzliches SIEM-Ereignis. Ausstehende Zusammenfassungen verfallen nach einer Stunde.",

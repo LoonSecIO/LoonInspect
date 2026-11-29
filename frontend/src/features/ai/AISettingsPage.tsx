@@ -1,4 +1,5 @@
 import { previewSelection, type Selection } from "./api";
+import { ExplainSettingsCard } from "./ExplainSettingsCard";
 import { AIActivityEntry } from "./AIActivityEntry";
 import { InventorySummarySettings } from "@/features/ai/InventorySummaries";
 import { useEffect, useRef, useState } from "react";
@@ -496,6 +497,7 @@ export function AISettingsPage() {
 
       <AIActivityEntry />
       <InventorySummarySettings />
+      <ExplainSettingsCard saved={saved} canWrite={canWrite} />
 
       {detection && (
         <div className="rounded-lg border bg-card p-4">
