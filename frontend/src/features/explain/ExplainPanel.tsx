@@ -62,12 +62,16 @@ export function ExplainPanelProvider({ children }: PropsWithChildren) {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    const scope = new URLSearchParams(location.search).get("deviceScope");
+    const pageScope = new URLSearchParams(location.search).get("deviceScope");
+    const scope = target.deviceScope ?? pageScope;
     const next = { target, opener, controller, scope };
     setClick(next);
     try {
       if (!readable) throw new ApiError(403, null);
-      if (!["change", "attribute_value", "group_membership"].includes(target.kind) || (scope !== null && !readScope(scope))) throw new ApiError(422, null);
+      if (!["change", "attribute_value", "group_membership"].includes(target.kind) ||
+          (pageScope !== null && !readScope(pageScope)) || (target.deviceScope !== undefined && !readScope(target.deviceScope))) {
+        throw new ApiError(422, null);
+      }
       const json = target.kind === "change" ? target : { ...target, deviceScope: scope === null ? defaultScope : JSON.parse(scope) };
       const answer = await apiRequest<Answer>("/explain", { method: "POST", json, signal: controller.signal });
       if (!controller.signal.aborted) setClick({ ...next, answer });
@@ -120,6 +124,7 @@ function Panel({ click, close }: { click: Click; close: () => void }) {
           return <div key={i} className="mb-2"><dt className="font-medium">{to ? <Link className="underline" to={to}>{fact.label}</Link> : fact.label}</dt><dd>{factText(fact)}</dd></div>;
         })}</dl>
         {click.scope !== null && definitions.size > 0 && <p>{w.scopedDefinition}</p>}
+        {(answer.summary || answer.inference) && <p role="note" className="rounded border border-amber-500/60 p-3 text-sm">{w.qualityWarning}</p>}
         {answer.summary && <section className="rounded border p-3"><h3>{w.summary} · {provenance}</h3><p>{answer.summary}</p></section>}
         {answer.inference && <section className="rounded border border-dashed p-3"><h3>{w.guess} · {provenance}</h3><p>{answer.inference}</p></section>}
         {reason && <p>{w.reason[reason]} {settings && <Link className="underline" to={settings}>{t.nav.settings}</Link>}</p>}

@@ -1,3 +1,4 @@
+import { ExplainRow } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState } from "react";
 import { InventoryLink } from "../devices/InventoryLink";
 import { useSearchParams } from "react-router";
@@ -459,8 +460,8 @@ export function ChangesPage() {
                 </button>
               );
               return (
-                <tr key={row.id} className="border-b align-top last:border-0">
-                  <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}</td>
+                <ExplainRow target={{ kind: "change", subject: { changeId: row.id } }} key={row.id} className="border-b align-top last:border-0">{ask => <>
+                  <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}{ask}</td>
                   <td className="px-4 py-2">
                     <div>{row.subjectLabel ?? row.subjectId}</div>
                     <div className="text-xs text-muted-foreground">{row.serialNumber ?? row.subjectKind}</div>
@@ -505,7 +506,7 @@ export function ChangesPage() {
                       {tc.levels[row.level]}
                     </span>
                   </td>
-                </tr>
+                </>}</ExplainRow>
               );
             })}
           </tbody>

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§35, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§36, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -79,6 +79,7 @@ they were written — §9 ends by saying the paths continue at §10.
   it"](#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
 - **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
 - **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
+- **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -4932,3 +4933,11 @@ did not return that field. Descriptions first populate on a successful census af
 5. For **Daily attribute history**, compare the selected period with the start of the retained change log. Counts use UTC days and the current device filter. Open **Daily counts table** for the Macs present and each value’s count. A Mac can contribute to several values. If tracking is off or the definition is muted, check **Settings › Change tracking**. With no recorded changes, try a longer period. For an identifier or personal attribute, use the current device table. With more than twelve values, **Other values** counts Macs with at least one omitted answer on that day. Select the day in the chart or table to open Changes for that attribute, UTC day and device scope. A day with counts can have no edits. Group history also uses inventory observations. Changes lists only recorded membership additions and removals for the selected group and Jamf connection. For an unavailable attribute, check the key, connection and collection quarantine.
 6. On a group page, the three membership counts and history use the page scope on that group's connection. Select a segment to filter the device table and CSV; **All Macs in scope** restores all three. Unknown means membership was not reported. If the scope cannot include another condition, simplify it before selecting the segment. A denied catalog read keeps the saved definition: check the connection's Jamf API role in [§15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing). An incomplete read does not clear an earlier denial. If both catalogs report the same ID, check its group type in Jamf and rerun the catalog. Both kinds show the conflict until a new read. A successful empty read reports an empty catalog; the existing departure safeguards determine which definitions are marked gone.
 7. On a Mac, the attribute link matches each listed value within the current device scope. If the ledger values differ from the current device answer (including whitespace), the current answer is missing, there are no values, or adding them would exceed a scope limit, the link opens the attribute in the original scope. Check the link title for which scope it uses. A missing connection or definition/group ID leaves the label as text. An ID containing a slash or an encoded slash also stays as text because the page URL cannot identify it reliably.
+
+## 36. "Explain this is not offered, or it shows facts and no answer"
+
+1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.
+2. **What is this?** opens the collected facts when AI is off. For a model answer, an administrator can check the AI feature flag, AI inference consent in **Settings › Data Sharing**, and the provider and **Explain this** switch under **Settings › AI**. See §13 for the settings and §11 for provider connectivity.
+3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
+4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
+5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.

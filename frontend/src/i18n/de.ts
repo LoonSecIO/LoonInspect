@@ -31,6 +31,7 @@ export const de: Translations = {
   mcp: mcpGerman,
   explain: { action: "Dies erklären", facts: "Was ist das?",
     close: "Schließen", loading: "Belege werden gelesen…", verified: "Verifizierte Fakten", empty: "Keine verifizierten Fakten verfügbar.",
+    qualityWarning: "In Tests waren KI-Erklärungen oft fehlerhaft. Die Zuverlässigkeit hängt stark vom Modell ab. Prüfen Sie die Erklärung anhand der verifizierten Fakten, bevor Sie handeln.",
     summary: "Modellzusammenfassung", guess: "Eine Vermutung", omissions: "Zurückgehaltene oder nicht gelesene Daten", budget: "Aus Platzgründen in der Modelleingabe ausgelassene Fakten:",
     scopedDefinition: "Änderungen in dieser Geräteauswahl zeigt nur Mac-Einträge. Die zugehörige Definitionsänderung wird hier als Text angezeigt.",
     withheld: {

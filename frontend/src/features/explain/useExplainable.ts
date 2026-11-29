@@ -2,6 +2,7 @@ import { createContext, useContext, type KeyboardEvent, type MouseEvent } from "
 
 export interface ExplainTarget {
   kind: string;
+  deviceScope?: string;
   subject: Readonly<Record<string, string | number>>;
 }
 
@@ -45,8 +46,10 @@ function askOf(marked: HTMLElement): HTMLElement | null {
  *  button is the keyboard's way in, so the marked element is not a tab stop of its own: a
  *  page that marks fifty values gains fifty stops, not a hundred. A mark with no button
  *  inside it can still be right-clicked, and has no keyboard route. */
-export function useExplainable(target: ExplainTarget) {
-  const { open } = useExplainMenu();
+export function useExplainable(target: ExplainTarget | null) {
+  const menu = useContext(ExplainContext);
+  if (!menu || !target) return null;
+  const { open } = menu;
   return {
     "data-explainable": "",
     onContextMenu(event: MouseEvent<HTMLElement>) {
@@ -65,4 +68,19 @@ export function useExplainable(target: ExplainTarget) {
       open({ target, opener, x: left, y: bottom });
     }
   };
+}
+
+/** A registry column may also appear on a Mac from another connection in a fleet-wide table. */
+export function deviceTarget(device: { id: number; mdmConnectionId: number | null }, key: string, deviceScope?: string): ExplainTarget | null {
+  const group = key.startsWith("group:");
+  if (group || key.startsWith("ea:")) {
+    const prefix = (group ? "group:" : "ea:") + device.mdmConnectionId + ":";
+    if (!device.mdmConnectionId || !key.startsWith(prefix) || !key.slice(prefix.length).trim()) return null;
+  } else if (!key.startsWith("field:")) return null;
+  return { kind: group ? "group_membership" : "attribute_value", subject: { deviceId: device.id, key }, deviceScope };
+}
+
+export function catalogTarget(device: { id: number; mdmConnectionId: number | null }, kind: "ea" | "group", id: unknown) {
+  if (typeof id !== "string" && !(typeof id === "number" && Number.isSafeInteger(id))) return null;
+  return deviceTarget(device, `${kind}:${device.mdmConnectionId}:${id}`);
 }

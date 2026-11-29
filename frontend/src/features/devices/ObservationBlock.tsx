@@ -1,3 +1,5 @@
+import { ExplainValue } from "@/features/explain/ExplainMark";
+import { catalogTarget } from "@/features/explain/useExplainable";
 import { useEffect, useRef, useState } from "react";
 import { InventoryLink } from "./InventoryLink";
 import { getDeviceObservation } from "@/features/devices/api";
@@ -147,11 +149,13 @@ function ObservationContents({ device }: { device: ObservationDevice }) {
               <ul className="mt-1 flex flex-wrap gap-2">
                 {observation.groups.map((group) => (
                   <li key={group.groupId} className="rounded-full border px-3 py-1 text-xs">
-                    <InventoryLink target={{ kind: "group", connection, id: group.groupId }}>{group.name ?? group.groupId}</InventoryLink>
-                    <span className="ml-1 text-muted-foreground">{group.smart === null ? "" : group.smart ? to.smart : to.static}</span>
-                    {group.departedAt && (
-                      <span className="ml-1 text-destructive">{to.gone(new Date(group.departedAt).toLocaleDateString())}</span>
-                    )}
+                    <ExplainValue target={catalogTarget(device, "group", group.groupId)}>
+                      <InventoryLink target={{ kind: "group", connection, id: group.groupId }}>{group.name ?? group.groupId}</InventoryLink>
+                      <span className="ml-1 text-muted-foreground">{group.smart === null ? "" : group.smart ? to.smart : to.static}</span>
+                      {group.departedAt && (
+                        <span className="ml-1 text-destructive">{to.gone(new Date(group.departedAt).toLocaleDateString())}</span>
+                      )}
+                    </ExplainValue>
                   </li>
                 ))}
               </ul>
@@ -182,19 +186,20 @@ function ObservationContents({ device }: { device: ObservationDevice }) {
                   {section.state === "present" && section.entries.length > 0 && (
                     <>
                       <ul className="mt-2 space-y-0.5">
-                        {shown.map((entry, index) => (
-                          <li key={`${entry.kind}-${index}`} className="truncate text-xs" title={JSON.stringify(entry.body)}>
-                            {entry.kind === "extension_attribute" ? (
-                              <InventoryLink target={{ kind: "ea", connection, id: entry.body.definitionId }}
-                                values={observedValues(entry.body.values, projected.get(String(entry.body.definitionId)))}>{entryLabel(entry)}</InventoryLink>
-                            ) : entryLabel(entry)}
-                            {entry.kind === "extension_attribute" && (
-                              <span className="ml-2 font-mono text-muted-foreground">
-                                {entry.body.definitionId != null && <>ID {scalar(entry.body.definitionId)} · </>}{scalar(entry.body.values)}
-                              </span>
-                            )}
-                          </li>
-                        ))}
+                        {shown.map((entry, index) => {
+                          const values = entry.kind === "extension_attribute"
+                            ? observedValues(entry.body.values, projected.get(String(entry.body.definitionId))) : null;
+                          return <li key={`${entry.kind}-${index}`} className="truncate text-xs" title={JSON.stringify(entry.body)}>
+                            {values === null ? entryLabel(entry) : <>
+                              <InventoryLink target={{ kind: "ea", connection, id: entry.body.definitionId }} values={values}>{entryLabel(entry)}</InventoryLink>
+                              <ExplainValue target={values.some(value => value !== "") ? catalogTarget(device, "ea", entry.body.definitionId) : null}>
+                                <span className="ml-2 font-mono text-muted-foreground">
+                                  {entry.body.definitionId != null && <>ID {scalar(entry.body.definitionId)} · </>}{scalar(entry.body.values)}
+                                </span>
+                              </ExplainValue>
+                            </>}
+                          </li>;
+                        })}
                       </ul>
                       {section.entries.length > ENTRIES_SHOWN && (
                         <button

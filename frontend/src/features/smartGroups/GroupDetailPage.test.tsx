@@ -4,8 +4,10 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { en } from "@/i18n/en";
+import { ExplainMenuProvider } from "@/features/explain/ExplainMenu";
 import { GroupDetailPage } from "./GroupDetailPage";
 
+const ask = vi.fn();
 const words = en.groupDetail, list = en.groupList;
 const base = JSON.stringify({ match: "any", rules: [{ field: "managed", value: "true" }, { field: "site", value: "A" }] });
 const data = { name: "Lab", kind: "smart", siteId: "3", mdmConnectionId: 7, id: "4", attributeKey: "group:7:4",
@@ -20,10 +22,11 @@ function open(detail: Response, reason: string | null = null) {
     if (url.pathname === "/api/groups/7/4") return detail.clone();
     if (url.pathname.endsWith("/history")) return Response.json({ days: [], since: null, values: [], reason });
     if (url.pathname.endsWith(".csv")) return Response.json({ detail: "Export probe" }, { status: 413 });
+    if (url.pathname === "/api/devices") return Response.json({ total: 1, items: [{ id: 19, mdmConnectionId: 7, hostname: "Group Mac" }], corpusAsOf: null });
     return Response.json({ total: 1, items: [], corpusAsOf: null });
   });
   render(<LocaleProvider><MemoryRouter initialEntries={["/devices/groups/7/4?" + new URLSearchParams({ deviceScope: base })]}>
-    <Routes><Route path="/devices/groups/:connectionId/:groupId" element={<GroupDetailPage />} /></Routes>
+    <Routes><Route path="/devices/groups/:connectionId/:groupId" element={<ExplainMenuProvider aiAvailable onExplain={ask}><GroupDetailPage /></ExplainMenuProvider>} /></Routes>
   </MemoryRouter></LocaleProvider>);
   return urls;
 }
@@ -37,6 +40,10 @@ it("intersects each segment with the bookmarked population for the shared table 
     const [bar, legend] = screen.getAllByRole("button", { name: name + " (1)" });
     fireEvent.click(value === "not_in" ? legend : bar);
     await waitFor(() => expect(JSON.parse(urls.filter(u => u.pathname === "/api/devices").at(-1)!.searchParams.get("deviceScope")!).rules.at(-1).value).toBe(value));
+    const row = (await screen.findByText("Group Mac")).closest("tr")!;
+    fireEvent.click(row.querySelector("[data-explain-ask]")!);
+    expect(ask.mock.lastCall?.[0]).toEqual({ kind: "group_membership", subject: { deviceId: 19, key: data.attributeKey },
+      deviceScope: urls.filter(u => u.pathname === "/api/devices").at(-1)!.searchParams.get("deviceScope") });
     fireEvent.click(await screen.findByRole("button", { name: en.devices.exportCount(1) }));
     await screen.findByText("Export probe");
     const query = urls.filter(u => u.pathname.endsWith(".csv")).at(-1)!.searchParams;

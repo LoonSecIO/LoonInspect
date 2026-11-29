@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ExplainMenuProvider } from "@/features/explain/ExplainMenu";
 import { en } from "@/i18n/en";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
@@ -258,4 +259,15 @@ it("links What by the row's connection and identity, retaining the scope and art
   expect(screen.getByText("Missing").closest("a")).toBeNull();
   fireEvent.click(screen.getByTitle(en.changes.filterTo("Rollout")));
   await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)?.[0].artifact).toBe("Rollout"));
+});
+
+it("opens a Change from the keyboard using the recorded row ID", async () => {
+  const ask = vi.fn();
+  render(<LocaleProvider><MemoryRouter initialEntries={["/devices/changes?changedTo=27.2.1"]}>
+    <ExplainMenuProvider aiAvailable={false} onExplain={ask}><ChangesPage /></ExplainMenuProvider></MemoryRouter></LocaleProvider>);
+  const marked = (await screen.findByText("Synthetic Mac")).closest("tr")!;
+  const opener = marked.querySelector("button[data-explain-ask]")!;
+  fireEvent.keyDown(opener, { key: "F10", shiftKey: true });
+  fireEvent.click(screen.getByRole("menuitem"));
+  expect(ask).toHaveBeenCalledWith({ kind: "change", subject: { changeId: 870 } }, opener);
 });

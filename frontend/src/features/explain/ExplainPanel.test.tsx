@@ -15,17 +15,17 @@ vi.mock("@/features/auth/store", () => ({ useAuthStore: () => 7, useHasPermissio
 const scope = '{"connectionId":7,"rules":[]}';
 const base = { facts: [{ kind: "scalar", label: "Verified row", value: "Current observation", reference: { target: "change", key: "47" } }],
   summary: null, inference: null, provider: "apple_fm", model: "system", omittedSources: [], omittedFacts: null, reason: null };
-function Controls() {
+function Controls({ tableScope }: { tableScope?: string }) {
   const [, navigate] = useSearchParams();
   return <><input aria-label="draft" /><button onClick={() => navigate({ page: "2" })}>Next page</button>
-    <ExplainButton target={{ kind: "group_membership", subject: { deviceId: 3, key: "group:7:A:B" } }} />
+    <ExplainButton target={{ kind: "group_membership", subject: { deviceId: 3, key: "group:7:A:B" }, deviceScope: tableScope }} />
     <ExplainButton target={{ kind: "change", subject: { changeId: 47 } }} /></>;
 }
-function show(reply: () => Promise<unknown>, rawScope: string | null = scope) {
+function show(reply: () => Promise<unknown>, rawScope: string | null = scope, tableScope?: string) {
   vi.mocked(apiRequest).mockImplementation(path => path === "/explain/status" ? Promise.resolve({ available: false }) : reply());
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   render(<MemoryRouter initialEntries={["/devices?" + new URLSearchParams(rawScope === null ? {} : { deviceScope: rawScope })]}>
-    <LocaleProvider><ExplainPanelProvider><Controls /></ExplainPanelProvider></LocaleProvider></MemoryRouter>);
+    <LocaleProvider><ExplainPanelProvider><Controls tableScope={tableScope} /></ExplainPanelProvider></LocaleProvider></MemoryRouter>);
   return screen.getAllByRole("button", { name: /What is this|Was ist das/ });
 }
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); auth.admin = false; });
@@ -35,6 +35,7 @@ it.each(Object.entries(en.explain.reason))("shows current reader facts with %s",
   expect(await screen.findByText(words)).toBeTruthy();
   expect(!!screen.queryByText("Current observation")).toBe(reason !== "local_read_timeout");
   expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(screen.queryByRole("note")).toBeNull();
 });
 it.each(Object.entries(en.explain.error))("clears old answers on HTTP/network error %s", async (code, words) => {
   let ok = true;
@@ -52,6 +53,10 @@ it("keeps model prose inert, orders the evidence and links exact scoped identiti
   expect((await screen.findByText("<a href='/bad'>summary</a>")).children.length).toBe(0);
   expect(screen.getAllByRole("heading").map(h => h.textContent)).toEqual(["Group membership on device 3 group:7:A:B", "Verified facts", "Model summary · Apple Foundation Models via Docker Desktop / system", "A guess · Apple Foundation Models via Docker Desktop / system", en.explain.omissions]);
   expect(screen.getByText(en.explain.sources.definitions)).toBeTruthy();
+  const warning = screen.getByRole("note");
+  expect(warning.textContent).toBe(en.explain.qualityWarning);
+  expect(screen.getByText("Current observation").compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(warning.compareDocumentPosition(screen.getByText("<a href='/bad'>summary</a>")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole("link", { name: "Private" }).getAttribute("href")).toContain("/devices/groups/7/A%3AB?");
   const url = new URL((screen.getByRole("link", { name: "Verified row" }) as HTMLAnchorElement).href);
   expect([...url.searchParams]).toEqual([["deviceScope", scope], ["changeId", "47"]]);
@@ -88,13 +93,22 @@ it("localizes disclosure and model provenance in German while keeping fleet and 
   const [ask] = show(async () => ({ ...base, facts: [...facts, ...base.facts], summary: "Application changed.", inference: "Possibly related." }));
   fireEvent.click(ask);
   expect(await screen.findByText("Modellzusammenfassung · Apple Foundation Models über Docker Desktop / system")).toBeTruthy();
+  expect(screen.getByRole("note").textContent).toBe(de.explain.qualityWarning);
   for (const value of Object.values(de.explain.withheld)) expect(screen.getAllByText(value)).toHaveLength(2);
   for (const literal of ["Current observation", "Application changed.", "Possibly related."]) expect(screen.getByText(literal)).toBeTruthy();
 });
 
-it("keeps an invalid scope from requesting an unfiltered subject", async () => {
+it("keeps the selected membership bucket on the request and evidence links", async () => {
+  const bucket = JSON.stringify({ connectionId: 7, rules: [{ field: "attribute", key: "group:7:A:B", operator: "is", value: "member" }] });
+  const [ask] = show(async () => base, scope, bucket);
+  fireEvent.click(ask);
+  const link = await screen.findByRole("link", { name: "Verified row" });
+  expect(new URL((link as HTMLAnchorElement).href).searchParams.get("deviceScope")).toBe(bucket);
+  expect(vi.mocked(apiRequest).mock.lastCall?.[1]?.json).toMatchObject({ deviceScope: JSON.parse(bucket) });
+});
+it.each([["invalid", undefined], ["invalid", scope], [scope, "invalid"]])("rejects invalid page or table scope %s / %s", async (pageScope, tableScope) => {
   const read = vi.fn(async () => base);
-  const [ask] = show(read, "invalid");
+  const [ask] = show(read, pageScope, tableScope);
   fireEvent.click(ask);
   expect((await screen.findByRole("alert")).textContent).toBe(en.explain.error[422]);
   expect(read).not.toHaveBeenCalled();
