@@ -88,6 +88,7 @@ class CompletionRequest:
     record_usage: Callable[[str, CompletionResult | None, int], Awaitable[None]] | None = field(
         default=None, repr=False, compare=False
     )
+    request_deadline: asyncio.Timeout | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -453,6 +454,9 @@ async def complete(
 ) -> CompletionResult:
     """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits."""
     started = time.monotonic()
+    deadline = req.request_deadline
+    if deadline is not None and (end := deadline.when()) is not None:
+        timeout_seconds = max(0, min(timeout_seconds, end - asyncio.get_running_loop().time()))
     result = None
     outcome = "interrupted"
     status = None
@@ -471,6 +475,10 @@ async def complete(
             outcome = result.outcome
             result = replace(result, activity=meter)
             return result
+    except asyncio.CancelledError:
+        if deadline is not None and deadline.expired():
+            outcome = "timeout"
+        raise
     except TimeoutError as exc:
         outcome = "timeout"
         raise AdapterError("timeout", f"no complete reply within {timeout_seconds:g} s") from exc
