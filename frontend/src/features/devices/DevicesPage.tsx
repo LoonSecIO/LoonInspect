@@ -79,7 +79,7 @@ export function DevicesPage() {
 
   function renderActions({ corpusAsOf, total }: DeviceTableAnswer) {
     return <>
-      <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={filter.scope ? total : null} />
+      <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={total} />
       <FilterBar
         filters={filters}
         corpusAsOf={corpusAsOf}
@@ -124,7 +124,7 @@ export function DevicesPage() {
       </div>
 
       {filter.scope === null ? <ScopeBar filter={filter} total={null} /> : <DeviceTable
-        query={filters}
+        query={filter.scope ? { ...filters, includeDeparted: undefined } : filters}
         actions={renderActions}
         onPageChange={(page) => setSearchParams(searchParamsFromFilters({ ...filters, page }))}
       />}

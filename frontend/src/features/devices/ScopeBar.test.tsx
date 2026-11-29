@@ -18,8 +18,8 @@ function Page() {
   return <><ScopeBar key={params.get("deviceScope")} filter={filter} total={12} />
     <button onClick={() => filter.addRule(site)}>Chart</button><output>{params.toString()}</output></>;
 }
-function visit(params: URLSearchParams) {
-  render(<MemoryRouter initialEntries={[`/devices?${params}`]}><LocaleProvider><Page /></LocaleProvider></MemoryRouter>);
+function visit(params: URLSearchParams, page = <Page />) {
+  render(<MemoryRouter initialEntries={[`/devices?${params}`]}><LocaleProvider>{page}</LocaleProvider></MemoryRouter>);
 }
 function url() { return new URLSearchParams(document.querySelector("output")!.textContent!); }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
@@ -60,7 +60,7 @@ it.each(["{", "", '{"match":"all","rules":[{}]}'])("keeps an invalid link closed
 it.each([["{}", defaultScope], ['{"connectionId":7}', { ...defaultScope, connectionId: 7 }]] as const)(
   "loads the API scope from a Devices link with omitted rules (%s)", async (raw, deviceScope) => {
     vi.mocked(listDevices).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 50, corpusAsOf: null });
-    render(<MemoryRouter initialEntries={[`/devices?${new URLSearchParams({ deviceScope: raw })}`]}><LocaleProvider><DevicesPage /></LocaleProvider></MemoryRouter>);
+    visit(new URLSearchParams({ deviceScope: raw }), <DevicesPage />);
     await waitFor(() => expect(listDevices).toHaveBeenCalledWith(expect.objectContaining({ deviceScope })));
     expect(screen.queryByRole("alert")).toBeNull();
   }
@@ -68,10 +68,33 @@ it.each([["{}", defaultScope], ['{"connectionId":7}', { ...defaultScope, connect
 
 it.each(["broken", '{"match":null,"rules":[]}'])("holds a malformed Devices link (%s) until cleared", async raw => {
   vi.mocked(listDevices).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 50, corpusAsOf: null });
-  render(<MemoryRouter initialEntries={[`/devices?${new URLSearchParams({ deviceScope: raw, site: "North" })}`]}><LocaleProvider><DevicesPage /></LocaleProvider></MemoryRouter>);
-  expect(screen.getByRole("alert")).toBeTruthy();
+  visit(new URLSearchParams({ deviceScope: raw, site: "North" }), <DevicesPage />);
+  expect(screen.getByRole("alert").textContent).toBe("The device filter is invalid. Check each condition or clear the filter and try again.");
   expect(screen.queryByRole("table")).toBeNull();
   expect(listDevices).not.toHaveBeenCalled();
   click("Clear device scope");
   await waitFor(() => expect(listDevices).toHaveBeenCalledWith(expect.objectContaining({ site: "North", deviceScope: undefined })));
+});
+
+it("loads a Unicode scope, suspends Show departed, then restores the preference and count on Clear", async () => {
+  const rules = [
+    { ...newRule("site"), value: "🌲".repeat(255) },
+    { ...newRule("contact"), value: "١٤" },
+    { ...newRule("group"), key: "٧", value: "12" },
+  ];
+  const result = { items: [], total: 1, page: 1, pageSize: 50, corpusAsOf: null };
+  vi.mocked(listDevices).mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, total: 0 });
+  visit(new URLSearchParams({ deviceScope: JSON.stringify({ connectionId: "7", rules }), includeDeparted: "true" }), <DevicesPage />);
+  await screen.findByText("1 matching Mac");
+  expect(screen.getByRole("button", { name: "Remove condition Jamf group connection ٧ is 12" })).toBeTruthy();
+  expect(listDevices).toHaveBeenCalledWith(expect.objectContaining({ deviceScope: { ...defaultScope, connectionId: 7, rules }, includeDeparted: undefined }));
+  const departed = screen.getByRole<HTMLInputElement>("checkbox", { name: "Show departed" });
+  expect(departed.disabled).toBe(true);
+  expect(departed.checked).toBe(false);
+  expect(document.getElementById(departed.getAttribute("aria-describedby")!)?.textContent).toBe("A device scope includes current Macs only. Clear the scope to use Show departed.");
+  click("Clear device scope");
+  await screen.findByText("0 matching devices");
+  expect(departed.disabled).toBe(false);
+  expect(departed.checked).toBe(true);
+  expect(listDevices).toHaveBeenLastCalledWith(expect.objectContaining({ deviceScope: undefined, includeDeparted: true }));
 });

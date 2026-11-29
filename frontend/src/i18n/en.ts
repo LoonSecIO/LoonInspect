@@ -12,9 +12,11 @@ export const en = {
   scopeBar: {
     title: "Device scope", add: "Add condition", clear: "Clear device scope", apply: "Apply condition", cancel: "Cancel",
     invalid: "The device filter is invalid. Check each condition or clear the filter and try again.",
+    departedHelp: "A device scope includes current Macs only. Clear the scope to use Show departed.",
+    matchingDevices: (n: number) => `${n.toLocaleString("en")} matching device${n === 1 ? "" : "s"}`,
     matches: (n: number) => `${n.toLocaleString("en")} matching Mac${n === 1 ? "" : "s"}`, all: "AND", any: "OR", managedOnly: "Managed devices only",
     fields: Object.fromEntries(scopeFields) as Record<ScopeField, string>, ops: comparisonLabels,
-    connection: (id: number) => `connection ${id}`, condition: (id: string, part: string) => `Condition ${id} ${part}`,
+    connection: (id: number | string) => `connection ${id}`, condition: (id: string, part: string) => `Condition ${id} ${part}`,
     removeCondition: (id: string) => `Remove condition ${id}`, remove: "Remove", field: "field", comparison: "comparison",
     attribute: "attribute", group: "group", value: "value", yes: "Yes", no: "No", days: "Days",
     connectionId: "Connection ID", groupId: "Group ID", eaKey: "EA name or definition ID", selectGroup: "Select observed group",

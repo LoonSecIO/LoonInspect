@@ -26,7 +26,7 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
       if (isScopeGroup(node)) chip = <span>({chips(node, child)})</span>;
       else {
         const value = node.field === "managed" || node.field === "supervised" ? (node.value === "true" ? words.yes : words.no) : node.value;
-        const key = node.field === "group" ? words.connection(Number(node.key)) : node.key;
+        const key = node.field === "group" ? words.connection(node.key) : node.key;
         const label = [words.fields[node.field], key, words.ops[node.operator], node.operator !== "unknown" && value].filter(Boolean).join(" ");
         chip = <button type="button" className="rounded-full border px-2 py-1" aria-label={words.removeCondition(label)} onClick={() => remove(child)}>
           {label} <span aria-hidden="true">×</span></button>;
@@ -45,7 +45,7 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
         <Button variant="ghost" onClick={() => setDraft(null)}>{words.cancel}</Button>
       </> : <Button variant="outline" disabled={conditions >= 20}
         onClick={() => setDraft(newRule(scope?.mode === "smart_group" ? "supervised" : "managed"))}>{words.add}</Button>}
-      {total !== null && <span role="status">{words.matches(total)}</span>}
+      {total !== null && <span role="status">{scope ? words.matches(total) : words.matchingDevices(total)}</span>}
     </>}
     {scope !== undefined && <Button variant="ghost" onClick={() => setScope()}>{words.clear}</Button>}
   </section>;
