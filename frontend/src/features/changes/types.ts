@@ -73,6 +73,8 @@ export interface ChangeFilters {
   /** A scalar policy field in section, with an exact new-value match. */
   field?: string;
   changedTo?: string;
+  attributeKey?: string;
+  deviceScope?: string;
   /** What started the observation the change was found in: sweep | manual | webhook. */
   trigger?: string;
   /** One observation of one subject — every change that pull found on that Mac (#447). */
@@ -103,6 +105,7 @@ export interface ChangeFilters {
 /** The originally hidden filters (#447), also retained as removable chips. Historical
  *  device dimensions now have controls; trigger, observation and entry version remain link-only. */
 export const HIDDEN_KEYS = [
+  "attributeKey", "deviceScope",
   "trigger",
   "spanId",
   "version",

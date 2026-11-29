@@ -409,6 +409,7 @@ export const en = {
     reload: "Reload the page"
   },
   attributeHistory: {
+    changes: (day: string) => "Changes on " + day + " (UTC)",
     scale: (n: number) => "Scale: 0–" + n + " counts",
     title: "Daily attribute history", period: "Period", days: (n: number) => n + " days", table: "Daily counts table",
     day: "UTC day", devices: "Macs present", other: "Other values",

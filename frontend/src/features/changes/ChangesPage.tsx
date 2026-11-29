@@ -211,6 +211,8 @@ export function ChangesPage() {
   const hiddenChips = useMemo(() => {
     const words = tc.hiddenChips;
     const of: Partial<Record<keyof ChangeFilters, (value: string) => string>> = {
+      attributeKey: value => t.nav.attributes + ": " + value,
+      deviceScope: () => t.scopeBar.title,
       since: (value) => tc.sinceChip(new Date(value).toLocaleString()),
       until: (value) => `${tc.historical.end}: ${new Date(value).toLocaleString()}`,
       trigger: (value) => words.trigger(tc.triggers[value] ?? value),
@@ -234,7 +236,7 @@ export function ChangesPage() {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, departmentNames, userFilter]);
+  }, [filters, tc, t, departmentNames, userFilter]);
 
   const sectionLabels = useMemo(
     () => ({

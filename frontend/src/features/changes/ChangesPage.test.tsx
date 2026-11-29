@@ -65,6 +65,20 @@ describe("Changes deterministic filters", () => {
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
     await waitFor(() => expect(screen.getByTestId("query").textContent).toBe(""));
   });
+  it("keeps an attribute-day bookmark through a filter edit, paging and Back", async () => {
+    const bookmark = { attributeKey: "ea:7:19", deviceScope: '{"connectionId":7,"rules":[{"field":"site","value":"North"}]}',
+      since: "2026-11-23T00:00:00Z", until: "2026-11-24T00:00:00Z" };
+    open("?" + new URLSearchParams({ ...bookmark, section: "operating_system", field: "version", changedTo: "27.2.1" }));
+    await screen.findByText("51 matching changes · 3 distinct devices");
+    fireEvent.change(screen.getByLabelText("Department ID"), { target: { value: "870" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply field, time and device filters" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, department: "870" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, page: 2 }));
+    expect(Object.fromEntries(new URLSearchParams(screen.getByTestId("query").textContent!))).toMatchObject(bookmark);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, page: 1 }));
+  });
   it("restores drafts when browser Back cancels a filter render before it commits", async () => {
     const initial = "/devices/changes?section=operating_system&field=version&changedTo=27.2.1&q=Original";
     window.history.replaceState(null, "", initial);

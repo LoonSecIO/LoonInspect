@@ -44,6 +44,13 @@ it("renders scoped UTC day counts, coverage and colors using current values even
   ]);
   expect(within(table).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["3", "2", "1", "1", "0", "1"]);
   expect(within(table).getByRole("rowheader", { name: day.day })).toBeTruthy();
+  const bar = within(region).getByRole("link", { name: w.changes(day.day) });
+  const date = within(table).getByRole("link", { name: day.day });
+  expect(date.getAttribute("href")).toBe(bar.getAttribute("href"));
+  const target = new URL(bar.getAttribute("href")!, location.origin);
+  expect(target.pathname).toBe("/devices/changes");
+  expect(Object.fromEntries(target.searchParams)).toEqual({ attributeKey: key, deviceScope: scope,
+    since: "2026-11-01T00:00:00Z", until: "2026-11-02T00:00:00.000Z" });
   const route = requests.find(url => url.pathname.endsWith("/history"))!;
   expect(decodeURIComponent(route.pathname)).toBe("/api/attributes/" + key + "/history");
   expect(Object.fromEntries(route.searchParams)).toEqual({ deviceScope: scope, days: "30" });

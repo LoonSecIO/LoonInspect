@@ -115,6 +115,20 @@ def chart(runs, start, stop, since, changed):
     return History(since=since, reason=reason, values=[v for _, v in top], days=rows)
 
 
+def attribute_change_predicate(key):
+    change = DeviceChange
+    if key.startswith("ea:"):
+        _, connection, definition = key.split(":", 2)
+        return and_(
+            change.section == "extension_attributes",
+            change.entry_kind == "extension_attribute",
+            change.mdm_connection_id == int(connection),
+            change.entry_identity["definitionId"].astext == definition,
+        )
+    section, field = key.removeprefix("field:").split(".", 1)
+    return and_(change.section == section, change.field == field)
+
+
 async def history(db, key, scope, days):
     if not (await chart_policy(db, key))[0]:
         return History(reason="not_chartable")
@@ -122,20 +136,13 @@ async def history(db, key, scope, days):
     ea = key.startswith("ea:")
     change = DeviceChange
     if ea:
-        _, connection, definition = key.split(":", 2)
+        _, _, definition = key.split(":", 2)
         if policy.extension_attribute_muted(definition):
             return History(reason="muted")
         tracked = all(policy.entry_enabled("extension_attribute", op, "values") for op in ("added", "removed", "updated"))
-        predicate = and_(
-            change.section == "extension_attributes",
-            change.entry_kind == "extension_attribute",
-            change.mdm_connection_id == int(connection),
-            change.entry_identity["definitionId"].astext == definition,
-        )
     else:
         section, field = key.removeprefix("field:").split(".", 1)
         tracked = policy.field_enabled(section, field)
-        predicate = and_(change.section == section, change.field == field)
     if not tracked:
         return History(reason="not_tracked")
 
@@ -179,7 +186,7 @@ async def history(db, key, scope, days):
     query = (
         select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
         .join_from(pop, change, same_subject(change))
-        .where(predicate)
+        .where(attribute_change_predicate(key))
     )
     cutoff = datetime.combine(start, time.min, UTC)
     latest = (stamp.desc(), change.id.desc())

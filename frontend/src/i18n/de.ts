@@ -376,6 +376,7 @@ export const de: Translations = {
     reload: "Seite neu laden"
   },
   attributeHistory: {
+    changes: (day: string) => "Änderungen am " + day + " (UTC)",
     scale: (n: number) => "Skala: 0–" + n + " Zählungen",
     title: "Täglicher Attributverlauf", period: "Zeitraum", days: (n: number) => n + " Tage", table: "Tabelle der Tageswerte",
     day: "UTC-Tag", devices: "Anwesende Macs", other: "Weitere Werte",
