@@ -421,12 +421,19 @@ async def test_group_projection_upgrade_isolates_two_tenants(as_admin):
                     (current_setting('looninspect.tenant_id', true) IS NOT DISTINCT FROM '{ROOT_TENANT_ID}') NOT VALID""")
                 )
             await _alembic(admin_url.render_as_string(hide_password=False) if as_admin else url, "upgrade", "f9791a2b3c4d")
+            projection = schema.DeviceGroupMembership.__table__
             async with admin.connect() as conn:
-                rows = (
-                    await conn.execute(
-                        select(schema.DeviceGroupMembership.__table__).order_by(schema.DeviceGroupMembership.mdm_connection_id)
+                assert (await conn.execute(select(projection).order_by(projection.c.mdm_connection_id))).all() == expected
+            async with engine.begin() as runtime:
+                for tenant, source, subject, groups in expected:
+                    await runtime.execute(
+                        text("SELECT set_config(:key,:tenant,true)"), {"key": TENANT_GUC, "tenant": str(tenant)}
                     )
-                ).all()
-                assert rows == expected
+                    assert (await runtime.execute(select(projection))).one() == (tenant, source, subject, groups)
+                    assert (await runtime.execute(projection.update().values(group_ids=[]))).rowcount == 1
+                    assert (await runtime.execute(projection.delete())).rowcount == 1
+                    await runtime.execute(
+                        projection.insert().values(mdm_connection_id=source, subject_id=subject, group_ids=groups)
+                    )
         finally:
             await admin.dispose()

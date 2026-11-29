@@ -25,6 +25,7 @@ def upgrade() -> None:
     op.execute(f"CREATE POLICY tenant_isolation ON device_group_memberships USING (tenant_id = {tenant}) WITH CHECK (tenant_id = {tenant})")
     op.execute("""
         DO $$ DECLARE owner uuid;
+          ledger_owner name := pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid='observation_spans'::regclass));
           prior_tenant text := current_setting('looninspect.tenant_id', true);
           needs_binding boolean := row_security_active('observation_spans');
         BEGIN
@@ -45,6 +46,10 @@ def upgrade() -> None:
           END LOOP;
           IF needs_binding THEN
             PERFORM set_config('looninspect.tenant_id',prior_tenant,true);
+          END IF;
+          -- Startup and restore use the ledger owner. An admin upgrade must leave the projection with that same role.
+          IF ledger_owner <> current_user THEN
+            EXECUTE format('ALTER TABLE device_group_memberships OWNER TO %I', ledger_owner);
           END IF;
         END $$;
     """)
