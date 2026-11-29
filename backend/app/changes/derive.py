@@ -51,6 +51,7 @@ from app.core.wire import ENVELOPE, envelope, instance_label
 from app.core.wire_vocabulary import CHANGE_EVENT_TYPE
 from app.mdm.jamf.client import COMPUTER_PLATFORM
 from app.mdm.jamf.contract import (
+    DEFINITION_SCRIPT_DIGEST,
     SECTIONS,
     SUBJECT_COMPUTER,
     SUBJECT_COMPUTER_GROUP,
@@ -363,6 +364,8 @@ async def derive_and_record(
             entry_changes.extend(diff_entries(name, kind, identity, old_entries, _entries_of(content)))
         else:
             field_changes.extend(diff_scalar(name, old_body, content.body))
+    kind = observation.subject_kind
+    field_changes = [kept for change in field_changes if (kept := _recordable(kind, change)) is not None]
 
     rows: list[DeviceChange] = []
     # Once per boundary, not once per row: every change here was observed on the same pull of
@@ -534,6 +537,21 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
         return {"criteriaChanged": None}
     moved = definition.previous_id is not None and definition.first_observed_at > previous.last_observed_at
     return {"criteriaChanged": bool(moved), "groupDefinitionSpanId": str(definition.id)}
+
+
+SCRIPT_FIELD = "script"  # what a script edit is recorded under, in place of the digest's own path
+
+
+def _recordable(subject_kind: str, change: FieldChange) -> FieldChange | None:
+    """What may be recorded of one field change: all of it, except a move of a definition's script
+    digest (tracker #960, ruling 9). That is "script changed" with neither digest, so the row has
+    none for a list, report, export or event to carry. The leaf is matched under any nesting of
+    objects. A first digest, with nothing before it, is a baseline and not an edit (#977): nothing."""
+    if subject_kind != SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION or change.field.rpartition(".")[2] != DEFINITION_SCRIPT_DIGEST:
+        return change
+    if change.old is None:
+        return None
+    return FieldChange(section=change.section, field=SCRIPT_FIELD, old=None, new=None)
 
 
 def _wrap(value) -> dict | None:
@@ -744,10 +762,6 @@ def _event_payload(row: DeviceChange, connection: MdmConnection, device_meta: di
         "previousSpanID": str(row.previous_span_id) if row.previous_span_id else None,
         "policyVersion": row.policy_version,
     }
-    if row.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION and row.field == "scriptDigest":
-        payload["field"] = "script"
-        for key in ("old", "new", "details"):
-            payload.pop(key)
     # One null rule for the whole event (#308), the rule `_change_device_meta` already
     # applies to its own half. Built before the envelope is attached, so the reserved
     # key is never a candidate — and `deviceMeta` is a dict, never None, so the block
