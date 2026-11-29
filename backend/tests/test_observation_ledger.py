@@ -409,3 +409,44 @@ async def test_os_adoption_and_history_reconcile_to_one_mac(db, connection_id, a
     report = await adoption(seen_day, None, "14.99.77", None, 0, db)
     assert report["series"][-1]["counts"]["14.99.77"] == report["total"]
     assert any(row["id"] == device.id and row["build"] == "A" for row in report["devices"])
+
+
+async def test_attribute_registry_lists_departed_definitions_and_hides_quarantine(db, connection_id, aperture_digest):
+    from app.api.attributes import list_attributes
+    from app.mdm.jamf.contract import SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, canonicalize_extension_attribute_definition
+    from app.models.schema import Collection, SubjectDeparture
+    from app.observations.ledger import record_observation
+
+    for subject in ("registry-live", "registry-gone", "registry-quarantined"):
+        observation = canonicalize_extension_attribute_definition({"id": subject, "name": subject, "dataType": "INTEGER"})
+        await record_observation(
+            db, connection_id=connection_id, observation=observation, aperture_digest=aperture_digest, trigger="sweep"
+        )
+    db.add(
+        Collection(
+            mdm_connection_id=connection_id,
+            name="registry quarantine",
+            kind="sweep",
+            quarantined_extension_attributes=["registry-quarantined"],
+        )
+    )
+    db.add(
+        SubjectDeparture(
+            mdm_connection_id=connection_id,
+            subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+            subject_id="registry-gone",
+            departed_at=T0,
+        )
+    )
+    await db.flush()
+    entries = {entry.key: entry for entry in await list_attributes(db)}
+    prefix = f"ea:{connection_id}:registry-"
+    assert prefix + "quarantined" not in entries
+    assert entries[prefix + "gone"].departed
+    live = entries[prefix + "live"]
+    assert (live.departed, live.label, live.dataType, live.origin) == (
+        False,
+        "registry-live",
+        "integer",
+        "jamf_extension_attribute",
+    )

@@ -1290,6 +1290,66 @@
         "title": "ApplicationScope",
         "type": "object"
       },
+      "Attribute": {
+        "properties": {
+          "class": {
+            "title": "Class",
+            "type": "string"
+          },
+          "dataType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datatype"
+          },
+          "departed": {
+            "title": "Departed",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "tracked": {
+            "title": "Tracked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "class",
+          "dataType",
+          "departed",
+          "key",
+          "label",
+          "level",
+          "origin",
+          "section",
+          "tracked"
+        ],
+        "title": "Attribute",
+        "type": "object"
+      },
       "AuthStatusOut": {
         "description": "Unauthenticated probe the SPA calls before rendering anything, so it knows\nwhether to show the login screen or the first-run wizard.",
         "properties": {
@@ -14593,6 +14653,31 @@
         "summary": "List Applications",
         "tags": [
           "applications"
+        ]
+      }
+    },
+    "/api/attributes": {
+      "get": {
+        "operationId": "list_attributes_api_attributes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Attribute"
+                  },
+                  "title": "Response List Attributes Api Attributes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Attributes",
+        "tags": [
+          "attributes"
         ]
       }
     },
