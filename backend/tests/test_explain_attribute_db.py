@@ -45,9 +45,8 @@ async def mac(db, conn, subject="17"):
 
 
 async def copies(db, device, key):
-    result = await build_evidence(
-        "attribute_value", db, device.id, key, device_scope=DeviceScope(connection_id=device.mdm_connection_id)
-    )
+    scope = DeviceScope(connection_id=device.mdm_connection_id)
+    result = await build_evidence("attribute_value", db, device.id, key, device_scope=scope)
     reader = result.for_reader()
     model = result.for_model(context_tokens=8192, reserve_tokens=512)
     rows = json.loads(model.data)["facts"]
@@ -109,17 +108,20 @@ async def test_literal_numeric_and_date_frequencies_beyond_top_three(fleet):  # 
         assert "top_value" in model.fields
 
 
-async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monkeypatch):  # noqa: F811
+async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monkeypatch, request):  # noqa: F811
     db, _, span = fleet
     conn = await db.get(MdmConnection, span.mdm_connection_id)
     device = await mac(db, conn)
     key = f"ea:{conn.id}:9"
-    raw = {"id": "9", "name": HOSTILE, "description": "description-private" + HOSTILE, "inputType": {"type": "SCRIPT"}}
+    raw = {"id": "9", "name": HOSTILE, "description": "description-private" + HOSTILE}
     definition = contract.canonicalize_extension_attribute_definition(raw)
-    body = definition.sections["definition"].body | {contract.DEFINITION_SCRIPT_DIGEST: "fixture-internal-marker"}
-    section = contract.SectionContent(
-        "definition", contract.digest("section:definition", contract.canonical_json(body)), body=body
-    )
+    await record(db, conn, definition, NOW - HOUR)
+    missing, _, model = await copies(db, device, key)
+    assert missing["input_type"] == "Unknown" and {"input_type": "Unknown"} in json.loads(model.data)["facts"]
+    assert "script_status" not in missing and "choices" not in missing
+    body = {"inputType": {"type": "SCRIPT"}, contract.DEFINITION_SCRIPT_DIGEST: "fixture-internal-marker"}
+    digest = contract.digest("section:definition", contract.canonical_json(body))
+    section = contract.SectionContent("definition", digest, body=body)
     await record(db, conn, replace(definition, sections={"definition": section}), NOW)
     await replace_current_text(db, conn.id, definition.subject_kind, "9", "synthetic withheld body")
     for value, stamp in (("prior-answer", NOW - HOUR), ("current-answer" + HOSTILE + "x" * 500, NOW)):
@@ -133,10 +135,8 @@ async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monke
     gate = AsyncMock(wraps=explain_attribute.sensitive_text_destination)
     monkeypatch.setattr(explain_attribute, "sensitive_text_destination", gate)
     statements, stop = _capture_sql()
-    try:
-        human, _, model = await copies(db, device, key)
-    finally:
-        stop()
+    request.addfinalizer(stop)
+    human, _, model = await copies(db, device, key)
     assert any("devices" in sql for sql in statements) and not any("sensitive_text" in sql for sql in statements)
     assert "chart_status" in human and "same_value_count" not in human and "top_value" not in human
     gate.assert_awaited_once_with(Provider.apple_fm, cfg.base_url, cfg.model)
@@ -144,9 +144,8 @@ async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monke
     await merge_policy_settings(db, {key: True})
     human, reader, model = await copies(db, device, key)
     assert human["same_value_count"] == "1" and "current-answer" in human["top_value"]
-    assert (
-        "prior-answer" in human["old_value"] and human["current_value"].endswith("…") and "current-answer" in human["new_value"]
-    )
+    assert "prior-answer" in human["old_value"] and "current-answer" in human["new_value"]
+    assert human["current_value"].endswith("…")
     for marker in ("synthetic withheld body", "fixture-internal-marker", "description-private", "im_start", "\u202e"):
         assert marker not in str(reader) + model.data
     for marker in ("prior-answer", "current-answer"):

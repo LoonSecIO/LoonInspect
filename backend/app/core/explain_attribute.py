@@ -104,13 +104,14 @@ async def _definition_facts(db, definition, ref, provider):
         ObservationSpan.label, body["dataType"], input_field["type"], input_field["popupChoices"]
     )
     label, data_type, input_type, choices = (await db.execute(query)).one()
+    input_type = (input_type.strip() if isinstance(input_type, str) else "") or "Unknown"
     facts = [Fact("attribute_label", "Attribute", label or ref.key, ref, model_eligible=bool(label))]
     for kind, name, value in (("data_type", "Data type", data_type), ("input_type", "Input type", input_type)):
         if isinstance(value, str) and value:
             facts.append(Fact(kind, name, value, ref, model_eligible=True))
-    if isinstance(input_type, str) and input_type.upper() == "POPUP" and isinstance(choices, list):
+    if input_type.upper() == "POPUP" and isinstance(choices, list):
         facts.append(Fact("choices", "Pop-up choices", _text([choice for choice in choices if isinstance(choice, str)]), ref))
-    if isinstance(input_type, str) and input_type.upper() == "SCRIPT":
+    if input_type.upper() == "SCRIPT":
         config = await saved_config(db, provider) if provider else None
         reason = "No model provider is configured"
         if config:
