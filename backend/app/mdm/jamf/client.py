@@ -302,6 +302,7 @@ class JamfClient:
         # Per run, always — never borrowed: the run copies these onto its own row, and a
         # client shared across runs would mix one sweep's throttling into a webhook's.
         self.throttle = ThrottleCounters()
+        self.denied_group_reads: set[str] = set()
         self.adaptive = AdaptiveConcurrency()
         self.request_count = 0
 
@@ -812,6 +813,8 @@ class JamfClient:
         self, client: httpx.AsyncClient, path: str, page_size: int, between_waves: Callable[[], Awaitable[None]] | None
     ) -> list[dict] | None:
         """Only a complete list can be compared with the previous census for departures."""
+        kind = "static" if path.endswith("/static-groups") else "smart"
+        self.denied_group_reads.discard(kind)
         groups: dict[str, dict] = {}
         total = None
         page = 0
@@ -822,6 +825,8 @@ class JamfClient:
                 comment="groups",
                 params={"page": page, "page-size": page_size, "sort": "id:asc"},
             )
+            if response.status_code == 403:
+                self.denied_group_reads.add(kind)
             if response.status_code in (401, 403, 404):
                 return None
             response.raise_for_status()
@@ -864,6 +869,8 @@ class JamfClient:
             nonlocal incomplete
             group_id = group["id"]
             response = await self._get(client, f"/api/v3/computer-groups/smart-groups/{group_id}", comment="groups")
+            if response.status_code == 403:
+                self.denied_group_reads.add("smart")
             if response.status_code in (401, 403):
                 incomplete = True
                 return None

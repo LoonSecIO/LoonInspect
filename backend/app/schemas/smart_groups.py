@@ -92,6 +92,9 @@ class GroupCriterion(_Base):
 
 
 class GroupDetail(_Base):
+    jamf_url: str | None
+    catalog_status: Literal["denied", "empty", "unreadable", "observed"] | None
+    criterion_attributes: dict[str, str]
     mdm_connection_id: int
     id: str
     name: str | None

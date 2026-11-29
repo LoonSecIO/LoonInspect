@@ -5,14 +5,17 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.api.devices import jamf_record_url
 from app.api.smart_groups import group_definitions, ranked_groups
+from app.changes.policy import FIELD_RULES
+from app.core.attribute_registry import visible_definitions
 from app.core.auth import require
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
 from app.core.group_membership import group_rows, membership_answers, projection_join
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
-from app.models.schema import DeviceGroupMembership, ObservationSpan
+from app.models.schema import DeviceGroupMembership, MdmConnection, ObservationSpan
 from app.observations.departure import open_departures
 from app.schemas.smart_groups import GroupDetail, GroupList, GroupOut
 
@@ -114,9 +117,18 @@ async def group_detail(
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
     span = ObservationSpan
-    identity = (span.mdm_connection_id == connection_id, span.subject_id == group_id)
-    definition = (await db.execute(group_rows().where(*identity))).one_or_none() if 0 < connection_id <= 2147483647 else None
+    lookup = connection_id if 0 < connection_id <= 2147483647 else None
+    identity = (span.mdm_connection_id == lookup, span.subject_id == group_id)
+    connection = (
+        await db.execute(select(MdmConnection.base_url, MdmConnection.group_catalog_status).where(MdmConnection.id == lookup))
+    ).one_or_none()
+    status = (connection.group_catalog_status or {}) if connection else {}
+    definition = (await db.execute(group_rows().where(*identity))).one_or_none() if connection else None
     if definition is None:
+        if "denied" in status.values():
+            raise HTTPException(
+                404, "Group unavailable. Jamf denied a group catalog read. Check the connection's group read privileges."
+            )
         raise HTTPException(404, "Group unavailable. Check the connection, group ID and catalog collection.")
     current, body = definition
     answers = membership_answers(scoped_devices(scope), connection_id, group_id).subquery()
@@ -130,13 +142,36 @@ async def group_detail(
     dates = await db.scalars(revisions.order_by(span.first_observed_at.desc()))
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     smart = body.get("smartGroup") is not False
+    criteria = body.get("criteria", []) if smart else []
+    names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
+    names.difference_update(rule.label for rule in FIELD_RULES)
+    links = {}
+    if names:
+        eligible = visible_definitions().with_only_columns(span.id).correlate(None)
+        rows = select(span.label, span.subject_id, span.id.in_(eligible)).where(
+            span.is_current,
+            span.subject_kind == "extension_attribute_definition",
+            span.mdm_connection_id == connection_id,
+            span.label.in_(names),
+        )
+        absent = await open_departures(db, subject_kind="extension_attribute_definition")
+        for name, identity, visible in await db.execute(rows):
+            links[name] = (
+                f"ea:{connection_id}:{identity}"
+                if name not in links and visible and "/" not in identity and (connection_id, identity) not in absent
+                else None
+            )
+    kind = "smart" if smart else "static"
     return GroupDetail(
+        jamf_url=jamf_record_url(connection.base_url, f"{kind}ComputerGroups.html", group_id) if connection else None,
+        catalog_status=status.get(kind),
+        criterion_attributes={name: key for name, key in links.items() if key},
         mdm_connection_id=connection_id,
         id=group_id,
         name=current.label or body.get("name"),
-        kind="smart" if smart else "static",
+        kind=kind,
         site_id=str(body["siteId"]) if body.get("siteId") is not None else None,
-        criteria=body.get("criteria", []) if smart else [],
+        criteria=criteria,
         membership_basis="last_inventory" if smart else "manual_assignment",
         definition_changes=list(dates),
         departed_at=departed.get((connection_id, group_id)),

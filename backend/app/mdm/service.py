@@ -525,6 +525,15 @@ async def _observe_groups(
         if run is not None:
             await run_log(db, run, "warning", "Group ID appears in both Jamf lists; check group types and rerun the catalog.")
         return None, 0
+    status = dict(connection.group_catalog_status or {})
+    for kind, records in (("smart", smart), ("static", static)):
+        if records is not None:
+            status[kind] = "observed" if records else "empty"
+        elif kind in client.denied_group_reads or status.get(kind) == "denied":
+            status[kind] = "denied"
+        else:
+            status[kind] = "unreadable"
+    connection.group_catalog_status = status
     if run is not None:
         for kind, records in (("Smart", smart), ("Static", static)):
             if records is None:

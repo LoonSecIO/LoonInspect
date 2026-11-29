@@ -447,6 +447,14 @@ export const en = {
     loadError: "Could not load attributes. Reload the page to retry.",
     saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`
   },
+  groupDetail: {
+    empty: "The last complete catalog returned no groups of this kind. This is the retained definition.", unreadable: "The last catalog read was incomplete. Check the collection run.",
+    jamf: "Open in Jamf Pro", manual: "Static group membership is assigned by hand.", all: "All Macs in scope",
+    denied: "Jamf denied a group catalog read. Check the API role on this connection.", help: "Group collection troubleshooting (§15)",
+    unavailable: "Group unavailable. Check the connection and group ID.", failed: "Could not load the group. Reload and check the device scope.",
+    limit: "This scope cannot include another membership condition. Simplify the scope to view these Macs.",
+    join: "And/or", noSite: "No site",
+  },
   groupList: {
     list: "Group list",
     search: "Search by name",

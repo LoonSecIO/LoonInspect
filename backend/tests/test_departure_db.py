@@ -145,11 +145,15 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
     assert [item.id for item in costs.items if item.mdm_connection_id == connection.id] == ["1"]
 
     # The fake's transient 200 is an object with no results array or group detail.
-    for status in (403, 200):
-        for endpoint in ("static-groups?", "smart-groups?", "smart-groups/1"):
+    from app.api.groups import group_detail
+
+    for endpoint in ("static-groups?", "smart-groups?", "smart-groups/1"):
+        gid = "978" if endpoint.startswith("static") else "1"
+        for status in (403, 200):
             jamf.transient = [(f"/computer-groups/{endpoint}", status, {})]
             sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
             assert sweep.ok and sweep.group_count == 1 and sweep.devices_processed == len(jamf.computers)
+            assert (await group_detail(connection.id, gid, None, db)).catalog_status == "denied"
             assert await _departures(db, connection.id, GROUP) == []
 
     jamf.static_groups = []
@@ -166,7 +170,9 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
         .where(Run.mdm_connection_id == connection.id, RunLogLine.message.contains("group definitions unreadable"))
         .order_by(RunLogLine.id)
     )
-    for line, kind in zip(await db.scalars(warnings), ("Static", "Smart", "Smart") * 2 + ("Smart",), strict=True):
+    for line, kind in zip(
+        await db.scalars(warnings), ("Static", "Static", "Smart", "Smart", "Smart", "Smart", "Smart"), strict=True
+    ):
         assert f"Read {kind} Computer Groups" in line
 
     jamf.static_groups = [{"id": "1", "name": "Conflicting group kind"}]
@@ -177,6 +183,7 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
     jamf.static_groups = []
     catalog = await run_jamf_catalog(db, connection, trigger="manual")
     assert catalog.ok and catalog.group_count == 1
+    assert (await group_detail(connection.id, "978", None, db)).catalog_status == "empty"
     (gone,) = await _departures(db, connection.id, GROUP)
     assert gone.subject_id == "978" and gone.returned_at is None
 
