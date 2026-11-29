@@ -2335,6 +2335,14 @@ class PostureSnapshot(Base):
     )
 
 
+class ExplainSettings(Base):
+    __tablename__ = "explain_settings"
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    provider: Mapped[str | None] = mapped_column(String(32))
+    sources: Mapped[list[str]] = mapped_column(JSONB)
+
+
 class InventorySummarySettings(Base):
     """Inventory's explicit provider choice, independent of interactive AI (#594)."""
 
