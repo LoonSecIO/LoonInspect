@@ -60,11 +60,13 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
                 raw["groupMemberships"] = [{"groupId": str(gid)} for gid in ids]
             await observe(canonicalize_computer(raw, ["general"] if ids is None else ["group_memberships"]), hour, connection)
 
-        await observe(canonicalize_smart_group({"id": 7, "name": "Selected"}), connection=peer)
+        long_id = "9" * 255
+        for gid in ("7", long_id):
+            await observe(canonicalize_smart_group({"id": gid, "name": "Selected"}), connection=peer)
         for hour, ids in [(49, []), (72, [7]), (95, [])]:
             await membership(hour, [9, *ids])
             await membership(hour, ids, "unmanaged")
-            await membership(hour, ids, connection=peer)
+            await membership(hour, ["7", long_id] if ids else [], connection=peer)
         await membership(96, [9, 7])
         census = await reconcile_census(
             db, connection_id=cid, subject_kind="computer_group", observed_ids=["7", "8"], at=start + timedelta(days=5)
@@ -115,13 +117,13 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         async def recorded(key):
             return (await get("/api/changes", window | {"attributeKey": key}))["items"]
 
-        for key, connection in ((attr, cid), (f"group:{peer_id}:7", peer_id)):
-            rows = await recorded(key)
+        for connection, gid in ((cid, "7"), (peer_id, "7"), (peer_id, long_id)):
+            rows = await recorded(f"group:{connection}:{gid}")
             assert [(r["change"], r["subjectId"], r["mdmConnectionId"]) for r in rows] == [
                 ("removed", "changing", connection),
                 ("added", "changing", connection),
             ]
-            assert all(r["entryIdentity"]["groupId"] == "7" and r["subjectKind"] == "computer" for r in rows)
+            assert all(r["entryIdentity"]["groupId"] == gid and r["subjectKind"] == "computer" for r in rows)
         # Group 9's occupied day is inventory evidence only.
         assert await recorded(f"group:{cid}:9") == []
         later = await get(f"/api/attributes/group:{cid}:8/history")

@@ -294,7 +294,7 @@ async def _resolve_user_filter(db: AsyncSession, conditions: list[ColumnElement[
     dependencies=[Depends(require(Permission.DEVICE_READ))],
 )
 async def list_changes(
-    attribute_key: str | None = Query(None, alias="attributeKey", min_length=1, max_length=255),
+    attribute_key: str | None = Query(None, alias="attributeKey", min_length=1, max_length=len("group:2147483647:") + 255),
     device_scope: str | None = Query(None, alias="deviceScope", min_length=1, max_length=12000),
     connection_id: int | None = Query(default=None, alias="connectionId"),
     subject_id: str | None = Query(default=None, alias="subjectId"),
