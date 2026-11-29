@@ -4,6 +4,8 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { en } from "@/i18n/en";
+import { NavTree } from "@/components/layout/NavTree";
+import { navigationItems } from "@/components/layout/navigation";
 import { AttributeDetail } from "./AttributeDetail";
 
 const key = "ea:7:19", builtin = "field:hardware.model", w = en.attributeDetail;
@@ -113,4 +115,12 @@ it("uses the database spelling for numeric predicates and never offers a seven-v
   fireEvent.click(bar);
   const raw = new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!;
   expect(JSON.parse(raw).rules[0].value).toBe("1.0");
+});
+
+it("keeps Attributes active in the Devices navigation on a detail URL", () => {
+  render(<LocaleProvider><MemoryRouter initialEntries={["/devices/attributes/" + key]}>
+    <NavTree items={navigationItems} />
+  </MemoryRouter></LocaleProvider>);
+  expect(screen.getByRole("link", { name: en.nav.attributes }).getAttribute("aria-current")).toBe("page");
+  expect(screen.getByRole("link", { name: en.nav.groups }).hasAttribute("aria-current")).toBe(false);
 });
