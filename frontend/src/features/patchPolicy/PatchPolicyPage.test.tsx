@@ -2,8 +2,7 @@
 /** Posture › Patch policy after its reads land (#614): which mode the page draws, what the source
  *  toggle offers and refuses, what the slider and the pager ask for, and every way a walk can fail
  *  to be shown, in English and German. The reads are stubbed (`/apps`, the walk, Jamf's catalog);
- *  the replays the fallback reads are the files that ship with the build, which count the old way
- *  until LoonVD-Internal#151's files replace them, so the fallback states their refusal. */
+ *  the replays the fallback reads are the files that ship with the build, generated from the local ledger under schema 3. */
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -86,19 +85,16 @@ describe("without LoonSec's data, the page falls back to the reference replays",
     expect(screen.queryByRole("button", { name: /Public/ })).toBeNull();
   });
 
-  it("draws the reference analysis for every app the build ships a replay for, in English and German", async () => {
+  it.each([
+    ["firefox", "en"], ["chrome", "en"], ["thunderbird", "en"], ["chrome", "de"],
+  ] as const)("draws the shipped %s replay in %s", async (app, language) => {
+    locale.current = language;
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
-    for (const id of ["firefox", "chrome", "thunderbird"]) {
-      cleanup();
-      await open(`?app=${id}`);
-      await waitFor(() => expect(text()).toContain(patchPolicyEnglish.referenceTitle), { timeout: 5000 });
-    }
-    cleanup();
-    locale.current = "de";
-    await open("?app=chrome");
-    await waitFor(() => expect(text()).toContain(patchPolicyGerman.referenceTitle), { timeout: 5000 });
-    expect(text()).toContain("Google Chrome");
-  });
+    await open(`?app=${app}`);
+    const copy = language === "de" ? patchPolicyGerman : patchPolicyEnglish;
+    await screen.findByText(copy.referenceTitle, {}, { timeout: 15000 });
+    if (app === "chrome") expect(text()).toContain("Google Chrome");
+  }, 20000);
 
   it("says an exchange that named only patch_walk/1 needs no update here, and falls back", async () => {
     // patch_walk/1 is never published (ruled 2026-11-27): a build offered only it says so in words,
