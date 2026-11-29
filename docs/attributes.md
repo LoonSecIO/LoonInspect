@@ -17,7 +17,8 @@ An open departure marks the entry as departed. A quarantine on any collection fo
 the connection hides that definition. Value tracking follows the effective change
 policy, including per-definition mutes.
 
-EA charting defaults off. For the #971/#972 admin toggle, use
+Devices › Attributes lists built-ins and extension attributes. Its URL preserves the label search, origin, section and tracked-only filters.
+EA charting defaults off. An administrator can select **Allow value charts** for the connection and definition shown in the row, or use
 `PUT /api/attributes/ea/{connectionId}/{definitionId}/chartability` with
 `{"chartable": true}` or `{"chartable": false}`. The response echoes the saved choice.
 The route requires `system:write`. Approve only definitions whose values are suitable
