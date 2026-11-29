@@ -46,6 +46,8 @@ quarantine are checked on every request, including saved links.
 Integer and date attributes default to occupied ranges ordered by ascending bounds.
 Each row has inclusive `from` and `to` bounds and a distinct Mac `count`. Signed
 64-bit integers use up to twelve equal-width ranges based on the scoped population.
+Integer bounds outside the JavaScript safe integer range are decimal strings. Each bound
+within that range is a JSON number. Use the returned order for display.
 Dates use UTC days through a 90-day span and calendar months for longer spans.
 A timestamp without an offset uses UTC. A Mac with answers in several ranges counts
 once in each. Range counts have no equivalent exact-value device filter.

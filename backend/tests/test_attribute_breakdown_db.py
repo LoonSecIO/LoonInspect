@@ -155,6 +155,7 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
 
         for definition, declared, options in (
             ("n", "INTEGER", {}),
+            ("wide", "INTEGER", {}),
             ("d", "DATE_TIME", {}),
             ("p", "INTEGER", {"type": "POPUP", "popupChoices": ["001", "002"]}),
         ):
@@ -180,7 +181,7 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
             )
             db.add(mac)
             await db.flush()
-            for definition, answers in (("n", values), ("d", stamps), ("p", ["001"])):
+            for definition, answers in (("n", values), ("wide", [str(2**53 - 1 + i)]), ("d", stamps), ("p", ["001"])):
                 db.add(DeviceExtensionAttribute(device_id=mac.id, definition_id=definition, values=answers, source="general"))
             await observe(canonicalize_computer({"id": subject, "purchasing": {"warrantyDate": date}}))
         await db.commit()
@@ -193,13 +194,18 @@ async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
             assert response.status_code == 200, response.text
             return response.json()
 
-        for definition in ("n", "d", "p"):
+        for definition in ("n", "d", "p", "wide"):
             path = f"/api/attributes/ea:{cid}:{definition}/breakdown"
             assert (await client.get(path)).status_code == 403
             assert (await client.get(path, params={"exact": "true"})).status_code == 403
             toggle = f"/api/attributes/ea/{cid}/{definition}/chartability"
             assert (await client.put(toggle, json={"chartable": True})).is_success
 
+        wide = await get(f"ea:{cid}:wide")
+        assert wide["rows"] == [
+            {"from": edge, "to": edge, "count": 1}
+            for edge in (9007199254740991, "9007199254740992", "9007199254740993", "9007199254740994")
+        ]
         number = f"ea:{cid}:n"
         numeric = await get(number)
         assert numeric["rows"] == [

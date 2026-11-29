@@ -113,7 +113,7 @@ async def breakdown(db, key, scope, limit, exact=False):
     answers = current_answers(scoped_devices(scope), key).cte("attribute_answers")
     members = answer_members(answers).cte("members")
     summary = text(_SUMMARY.format(relations=relations, unparsed=unparsed)).columns(result=JSONB).subquery()
-    return await db.scalar(
+    result = await db.scalar(
         select(summary.c.result).add_cte(members),
         {
             "choices": json.dumps(choices or []),
@@ -124,3 +124,10 @@ async def breakdown(db, key, scope, limit, exact=False):
             "unique": not chartable,
         },
     )
+    if ranged and data_type == "integer":
+        # Preserve decimal labels when a browser parses the JSON response.
+        for row in result["rows"]:
+            for bound in ("from", "to"):
+                if abs(row[bound]) > 2**53 - 1:
+                    row[bound] = str(row[bound])
+    return result
