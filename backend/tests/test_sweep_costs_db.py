@@ -366,8 +366,8 @@ async def test_a_census_that_names_one_new_subject_twice_still_completes(db, jam
     """The duplicate a batched read has to survive, on the pass where it hurts most: the
     subject is new, so the map read before the loop has no span for it either time.
 
-    Both endpoints are offset-paginated over a live tenant and neither dedupes, so one
-    object listed on two pages is the ordinary hazard, not a contrivance. Handing the
+    A repeated group ID invalidates its census. Extension attribute pages still accept a
+    duplicate when a live tenant changes between pages. For those definitions, handing the
     same `None` out twice would take `record_observation`'s `new` branch twice and the
     second insert would violate `uq_observation_spans_current_subject`, which
     `run_jamf_catalog` catches as a failed pass — losing the groups, the definitions, the
@@ -386,17 +386,13 @@ async def test_a_census_that_names_one_new_subject_twice_still_completes(db, jam
     with statements() as seen:
         result = await run_jamf_catalog(db, connection, trigger="manual")
     assert result.ok, result.error
-    # One group and one definition listed twice: the second sighting reads as `unchanged`
-    # against the span the first one opened — the outcome the per-object read gave, on the
-    # fixture's one base group and three base definitions plus what this test added.
-    assert result.observations["group_new"] == 4
-    assert result.observations["group_unchanged"] == 1
+    assert result.group_count == 0
     assert result.observations["ea_definition_new"] == 5
     assert result.observations["ea_definition_unchanged"] == 1
 
     # The win is intact: the duplicate buys back one per-object read, and one only.
     assert len(span_census_reads(seen)) == 2, span_census_reads(seen)
-    assert len(span_reads_by_subject(seen)) == 2, span_reads_by_subject(seen)
+    assert len(span_reads_by_subject(seen)) == 1, span_reads_by_subject(seen)
 
     current = (
         (
@@ -411,7 +407,7 @@ async def test_a_census_that_names_one_new_subject_twice_still_completes(db, jam
         .scalars()
         .all()
     )
-    assert sorted(current) == sorted(set(current)), "the duplicate minted a second current span"
+    assert current == [], "a partial group census was recorded"
 
 
 async def test_the_batch_read_refuses_the_kind_that_is_streamed(db, connection) -> None:

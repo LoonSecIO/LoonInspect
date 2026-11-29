@@ -41,6 +41,7 @@ from app.api.ai import router as ai_router
 from app.api.alerts import router as alerts_router
 from app.api.application_patch_plans import router as application_patch_plans_router
 from app.api.applications import router as applications_router
+from app.api.attributes import router as attributes_router
 from app.api.auth import router as auth_router
 from app.api.catalog import router as catalog_router
 from app.api.changes import router as changes_router
@@ -935,6 +936,7 @@ app.include_router(webhooks_router)
 app.include_router(connections_router)
 app.include_router(collections_router)
 app.include_router(runs_router)
+app.include_router(attributes_router)
 app.include_router(changes_router)
 app.include_router(changes_prompt_router)
 app.include_router(alerts_router)
