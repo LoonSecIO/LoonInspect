@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.explain_evidence import Source, disclosure_by_source
 from app.ai.providers import Provider
 from app.core.ai import ai_features_enabled
 from app.core.ai_configs import saved_config
@@ -18,7 +19,6 @@ from app.core.permissions import Permission
 from app.models.schema import DataSharingSettings, ExplainSettings
 
 router = APIRouter(prefix="/api/explain", tags=["explain"])
-Source = Literal["inventory", "change_log", "definitions"]
 
 
 class ExplainOptions(BaseModel):
@@ -34,10 +34,19 @@ class ExplainStatus(BaseModel):
     provider: Provider | None
 
 
-@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))])
 async def options(db: AsyncSession = Depends(get_db)) -> ExplainOptions:
     row = await db.scalar(select(ExplainSettings))
     return ExplainOptions.model_validate(row) if row else ExplainOptions()
+
+
+class ExplainSettingsView(ExplainOptions):
+    disclosure: dict[Source, list[str]]
+
+
+@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))])
+async def read_settings(db: AsyncSession = Depends(get_db)) -> ExplainSettingsView:
+    selected = await options(db)
+    return ExplainSettingsView(**selected.model_dump(), disclosure=disclosure_by_source())
 
 
 @router.put("/settings", dependencies=[Depends(require(Permission.SYSTEM_WRITE))])

@@ -448,6 +448,7 @@ DEVICE_STATEMENTS: dict[tuple[str, str], tuple[int, int, int, int, int]] = {
     ("INSERT", "devices"): (0, 0, 1, 0, 0),  # a new Mac's row
     ("UPDATE", "devices"): (1, 1, 1, 1, 1),  # seen now, and the report date when it moved; a new Mac's findings mark
     ("SELECT", "device_extension_attributes"): (1, 1, 0, 1, 0),  # its EA rows, loaded to diff (#142)
+    ("INSERT", "device_group_memberships"): (0, 0, 1, 0, 0),  # first observed memberships; the app-only change skips them
     ("INSERT", "device_extension_attributes"): (0, 0, 1, 0, 0),  # a new Mac's EA rows, in one multi-row INSERT
     ("SELECT", "installed_apps"): (2, 2, 1, 2, 0),  # its app rows, loaded to diff; `record_device_apps` reads them again
     ("INSERT", "installed_apps"): (0, 0, 1, 1, 0),  # rows for the builds it did not carry: 961 a statement
@@ -461,7 +462,7 @@ DEVICE_STATEMENTS: dict[tuple[str, str], tuple[int, int, int, int, int]] = {
     ("INSERT", "device_history_points"): (0, 0, 1, 1, 0),  # a receipt, when the span moved
     ("SELECT", "runs"): (1, 1, 1, 1, 1),  # the run fence at commit (#763): the run's row, share-locked while still running
 }
-BUDGET = {"repeat": 16, "unchanged": 17, "new": 23, "changed": 30, "stale": 5}
+BUDGET = {"repeat": 16, "unchanged": 17, "new": 24, "changed": 30, "stale": 5}
 # Paid by the first device to show builds the tenant's catalog has never held (the INSERT itself is in
 # the table: every device sends it, and only the builds it is the first to show land): their title
 # matches cleared, and the rows judged — one UPDATE while every build's answer changes the same columns;
@@ -719,7 +720,7 @@ async def test_found_a_new_macs_answer_copy_is_one_update_per_change_of_answer(
     titled = FIRST_SIGHT + Counter({("INSERT", "app_catalog_title_matches"): 1, ("UPDATE", "app_catalog"): judged - 1})
     assert _shapes(devices[0][1]) == _expected("new") + titled + Counter({("UPDATE", "installed_apps"): 319})
     assert _shapes(devices[1][1]) == _expected("new") + Counter({("UPDATE", "installed_apps"): 79})
-    assert [len(sent) for _, sent in devices] == [344 + judged, 102]  # 22 + 320 + judged + two of first sight; 22 + 80
+    assert [len(sent) for _, sent in devices] == [345 + judged, 103]  # 23 + 320 + judged + two of first sight; 23 + 80
 
     _, devices = await _sweep(db, connection, monkeypatch)
     assert [(outcome, len(sent)) for outcome, sent in devices] == [("repeat", BUDGET["repeat"])] * 2
@@ -818,8 +819,8 @@ async def test_found_each_batched_write_costs_one_statement_per_page_of_rows(
     (`record_device_apps`) are paged by hand, `CATALOG_INSERT_BATCH` a statement: since #763 they are a
     statement the code builds whole, which SQLAlchemy does not page, and sent as one it was refused at
     asyncpg's 32,767 arguments (#768, the test below). Every process sends a device's builds, so the
-    catalog's second page is the one cost here a repeat pays too. 1,200 titled apps cost a new Mac 26
-    where the budget is 23, and the first Mac to show them 30 (27 below every page); a repeat, 17 where
+    catalog's second page is the one cost here a repeat pays too. 1,200 titled apps cost a new Mac 27
+    where the budget is 24, and the first Mac to show them 31 (28 below every page); a repeat, 17 where
     the budget is 16; that Mac updating all 1,200, 39 where a smaller titled update costs 33 (only it
     updates, to keep the test short). A page's rows are its INSERT's `($n` groups."""
     await _titled(db)
@@ -832,7 +833,7 @@ async def test_found_each_batched_write_costs_one_statement_per_page_of_rows(
     matches = Counter({("INSERT", "app_catalog_title_matches"): 2})  # the matches' two pages
     assert _shapes(devices[0][1]) == _expected("new") + pages + FIRST_SIGHT + matches
     assert _shapes(devices[1][1]) == _expected("new") + pages
-    assert [len(sent) for _, sent in devices] == [30, 26]
+    assert [len(sent) for _, sent in devices] == [31, 27]
     rows = {t: next(s.count("($") for s in devices[0][1] if s.startswith(f"INSERT INTO {t} ")) for _, t in pages + matches}
     assert rows == {"observation_entries": 1000, "installed_apps": 961, "app_catalog": 1000, "app_catalog_title_matches": 1000}
 

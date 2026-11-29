@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Literal
+from typing import Literal, get_args
 
 from app.ai.changes_prompt import plain_text
 from app.summaries.evidence import clean
@@ -52,13 +52,24 @@ class Fact:
             object.__setattr__(self, "reference", None)
 
 
+Source = Literal["inventory", "change_log", "definitions"]
+
+
 @dataclass(frozen=True)
 class EvidenceKind:
-    model_fields: frozenset[str]
+    fields_by_source: dict[Source, frozenset[str]]
     build: Callable[..., Awaitable[Sequence[Fact]]]
 
 
 KINDS: dict[str, EvidenceKind] = {}
+
+
+def disclosure_by_source() -> dict[Source, list[str]]:
+    """Fields any registered builder can send, grouped for the settings editor."""
+    return {
+        source: sorted({name for kind in KINDS.values() for name in kind.fields_by_source.get(source, ())})
+        for source in get_args(Source)
+    }
 
 
 async def build_evidence(kind: str, /, *args, **kwargs) -> Evidence:
@@ -66,7 +77,7 @@ async def build_evidence(kind: str, /, *args, **kwargs) -> Evidence:
     if kind not in KINDS:
         raise ValueError(f"unknown_explain_kind: {_bounded(kind)}")
     spec = KINDS[kind]
-    return Evidence(tuple(await spec.build(*args, **kwargs)), spec.model_fields)
+    return Evidence(tuple(await spec.build(*args, **kwargs)), frozenset().union(*spec.fields_by_source.values()))
 
 
 @dataclass(frozen=True)

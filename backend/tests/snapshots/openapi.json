@@ -4913,6 +4913,59 @@
         "title": "ExplainOptions",
         "type": "object"
       },
+      "ExplainSettingsView": {
+        "properties": {
+          "disclosure": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ]
+            },
+            "title": "Disclosure",
+            "type": "object"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "items": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ],
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "disclosure"
+        ],
+        "title": "ExplainSettingsView",
+        "type": "object"
+      },
       "ExplainStatus": {
         "properties": {
           "available": {
@@ -5925,6 +5978,27 @@
         "title": "Frequency",
         "type": "string"
       },
+      "GroupList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroupOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "GroupList",
+        "type": "object"
+      },
       "GroupMembershipOut": {
         "properties": {
           "departedAt": {
@@ -5973,6 +6047,111 @@
           "smart"
         ],
         "title": "GroupMembershipOut",
+        "type": "object"
+      },
+      "GroupOut": {
+        "properties": {
+          "costRank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costrank"
+          },
+          "criteriaCount": {
+            "title": "Criteriacount",
+            "type": "integer"
+          },
+          "departedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departedat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lastDefinitionChange": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastdefinitionchange"
+          },
+          "mdmConnectionId": {
+            "title": "Mdmconnectionid",
+            "type": "integer"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notMembers": {
+            "title": "Notmembers",
+            "type": "integer"
+          },
+          "siteId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siteid"
+          },
+          "smartGroup": {
+            "title": "Smartgroup",
+            "type": "boolean"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "costRank",
+          "criteriaCount",
+          "departedAt",
+          "id",
+          "lastDefinitionChange",
+          "mdmConnectionId",
+          "members",
+          "name",
+          "notMembers",
+          "siteId",
+          "smartGroup",
+          "unknown"
+        ],
+        "title": "GroupOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -17793,20 +17972,20 @@
     },
     "/api/explain/settings": {
       "get": {
-        "operationId": "options_api_explain_settings_get",
+        "operationId": "read_settings_api_explain_settings_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ExplainOptions"
+                  "$ref": "#/components/schemas/ExplainSettingsView"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Options",
+        "summary": "Read Settings",
         "tags": [
           "explain"
         ]
@@ -18428,6 +18607,56 @@
         "summary": "Read Title History Now",
         "tags": [
           "fleet-catalog"
+        ]
+      }
+    },
+    "/api/groups": {
+      "get": {
+        "operationId": "groups_api_groups_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "deviceScope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Devicescope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Groups",
+        "tags": [
+          "groups"
         ]
       }
     },

@@ -2640,6 +2640,24 @@ export const en = {
     overrideCount: (n: number) => `${n} override${n === 1 ? "" : "s"}`
   },
   ai: {
+    explainSettings: {
+      title: "Explain this",
+      enable: "Enable Explain this",
+      provider: "Saved connection",
+      choose: "Choose a saved connection",
+      missing: "Selected connection is unavailable",
+      sources: "Evidence sources",
+      inventory: "Inventory",
+      change_log: "Change log",
+      definitions: "Definitions",
+      fields: "Fields eligible to be sent",
+      empty: "No model fields are registered for the selected sources.",
+      destination: "Destination",
+      save: "Save Explain settings",
+      saved: "Explain settings saved.",
+      loadError: "Could not load Explain settings. Reload this page to retry.",
+      saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
+    },
     inventorySummary: {
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
