@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
+import { ScopeBar } from "./ScopeBar";
+import { useDeviceScopeBar } from "./useDeviceScopeBar";
 import { FilterBar } from "@/features/devices/FilterBar";
 import { lookupCatalog } from "@/features/catalog/api";
 import { listDevices } from "@/features/devices/api";
@@ -45,6 +47,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
 
 function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
+  if (filters.deviceScope) params.set("deviceScope", JSON.stringify(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
   if (filters.osVersion) {
     params.set("osVersion", filters.osVersion);
@@ -71,10 +74,12 @@ function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
 export function DevicesPage() {
   const { t } = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
-  const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
+  const filter = useDeviceScopeBar();
+  const filters = { ...filtersFromSearchParams(searchParams), deviceScope: filter.scope ?? undefined };
 
-  function renderActions({ corpusAsOf }: DeviceTableAnswer) {
+  function renderActions({ corpusAsOf, total }: DeviceTableAnswer) {
     return <>
+      <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={filter.scope ? total : null} />
       <FilterBar
         filters={filters}
         corpusAsOf={corpusAsOf}
@@ -118,11 +123,11 @@ export function DevicesPage() {
         <h1 className="text-3xl font-bold tracking-tight">{t.devices.title}</h1>
       </div>
 
-      <DeviceTable
+      {filter.scope === null ? <ScopeBar filter={filter} total={null} /> : <DeviceTable
         query={filters}
         actions={renderActions}
         onPageChange={(page) => setSearchParams(searchParamsFromFilters({ ...filters, page }))}
-      />
+      />}
     </section>
   );
 }

@@ -8,6 +8,21 @@ import { fleetDetailGerman } from "@/features/fleetCatalog/detailCopy";
 import type { Translations } from "@/i18n/en";
 
 export const de: Translations = {
+  scopeBar: {
+    title: "Gerätefilter", add: "Bedingung hinzufügen", clear: "Gerätefilter löschen", apply: "Bedingung anwenden", cancel: "Abbrechen",
+    invalid: "Der Gerätefilter ist ungültig. Prüfen Sie jede Bedingung oder löschen Sie den Filter und versuchen Sie es erneut.",
+    matches: (n: number) => `${n.toLocaleString("de")} ${n === 1 ? "passender Mac" : "passende Macs"}`, all: "UND", any: "ODER", managedOnly: "Nur verwaltete Geräte",
+    fields: { managed: "Verwaltet", supervised: "Betreut", group: "Jamf-Gruppe", contact: "Letzter Kontakt", inventory: "Letzte Inventur",
+      ea: "Erweiterungsattribut", site: "Standort", department: "Abteilungs-ID", building: "Gebäude-ID", os_version: "macOS-Version" },
+    ops: { is: "ist", is_not: "ist nicht", contains: "enthält", like: "entspricht", not_like: "entspricht nicht", matches_regex: "passt zum regulären Ausdruck",
+      does_not_match_regex: "passt nicht zum regulären Ausdruck", before: "vor Datum", after: "nach Datum", within: "innerhalb von Tagen", older: "älter als Tage", unknown: "ist unbekannt" },
+    connection: (id: number) => `Verbindung ${id}`, condition: (id: string, part: string) => `Bedingung ${id} – ${part}`,
+    removeCondition: (id: string) => `Bedingung ${id} entfernen`, remove: "Entfernen", field: "Feld", comparison: "Vergleich",
+    attribute: "Attribut", group: "Gruppe", value: "Wert", yes: "Ja", no: "Nein", days: "Tage",
+    connectionId: "Verbindungs-ID", groupId: "Gruppen-ID", eaKey: "Attributname oder Definitions-ID", selectGroup: "Beobachtete Gruppe auswählen",
+    dateHelp: "UTC-Kalenderdatum. Der gewählte Tag ist ausgeschlossen.", regexHelp: "Groß- und Kleinschreibung wird ignoriert. Mit ^ und $ prüfen Sie den ganzen Wert.",
+    likeHelp: "Teilzeichenfolge ohne Beachtung der Groß- und Kleinschreibung. % und _ sind gewöhnliche Zeichen.",
+  },
   deviceHistory: historyGerman,
   patchPolicy: patchPolicyGerman,
   patchPolicyWalk: walkGerman,

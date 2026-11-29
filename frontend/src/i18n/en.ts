@@ -1,3 +1,4 @@
+import { comparisonLabels, scopeFields, type ScopeField } from "@/features/catalog/deviceScope";
 import { historyEnglish } from "@/features/devices/historyCopy";
 import { patchPolicyEnglish } from "@/features/patchPolicy/copy";
 import { walkEnglish } from "@/features/patchPolicy/walkCopy";
@@ -8,6 +9,18 @@ import { fleetDetailEnglish } from "@/features/fleetCatalog/detailCopy";
 import type { UpdateReason } from "@/features/system/api";
 import type { Unsent } from "@/features/system/updateStatus";
 export const en = {
+  scopeBar: {
+    title: "Device scope", add: "Add condition", clear: "Clear device scope", apply: "Apply condition", cancel: "Cancel",
+    invalid: "The device filter is invalid. Check each condition or clear the filter and try again.",
+    matches: (n: number) => `${n.toLocaleString("en")} matching Mac${n === 1 ? "" : "s"}`, all: "AND", any: "OR", managedOnly: "Managed devices only",
+    fields: Object.fromEntries(scopeFields) as Record<ScopeField, string>, ops: comparisonLabels,
+    connection: (id: number) => `connection ${id}`, condition: (id: string, part: string) => `Condition ${id} ${part}`,
+    removeCondition: (id: string) => `Remove condition ${id}`, remove: "Remove", field: "field", comparison: "comparison",
+    attribute: "attribute", group: "group", value: "value", yes: "Yes", no: "No", days: "Days",
+    connectionId: "Connection ID", groupId: "Group ID", eaKey: "EA name or definition ID", selectGroup: "Select observed group",
+    dateHelp: "UTC calendar date; the selected day is excluded.", regexHelp: "Case-insensitive regex search. Use ^ and $ for a whole-value match.",
+    likeHelp: "Case-insensitive literal substring; % and _ are ordinary characters.",
+  },
   deviceHistory: historyEnglish,
   patchPolicy: patchPolicyEnglish,
   patchPolicyWalk: walkEnglish,
