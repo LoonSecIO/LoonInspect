@@ -1,5 +1,5 @@
 import { useSearchParams } from "react-router";
-import { defaultScope, readScope, type DeviceScope, type ScopeRule } from "@/features/catalog/deviceScope";
+import { defaultScope, readScope, scopeJson, type DeviceScope, type ScopeRule } from "@/features/catalog/deviceScope";
 
 export function scopeFromSearchParams(params: URLSearchParams) {
   const raw = params.get("deviceScope");
@@ -8,7 +8,7 @@ export function scopeFromSearchParams(params: URLSearchParams) {
 
 export function searchParamsFromScope(params: URLSearchParams, scope?: DeviceScope) {
   const next = new URLSearchParams(params);
-  if (scope) next.set("deviceScope", JSON.stringify(scope));
+  if (scope) next.set("deviceScope", scopeJson(scope));
   else next.delete("deviceScope");
   next.delete("page");
   return next;
@@ -17,14 +17,12 @@ export function searchParamsFromScope(params: URLSearchParams, scope?: DeviceSco
 export function useDeviceScopeBar() {
   const [params, setParams] = useSearchParams();
   const scope = scopeFromSearchParams(params);
-  function setScope(next?: DeviceScope) {
-    setParams(searchParamsFromScope(params, next));
-  }
+  const setScope = (next?: DeviceScope) => setParams(searchParamsFromScope(params, next));
   // Chart clicks and the editor use the same bounded, validated append operation.
   function withRule(rule: ScopeRule) {
     if (scope === null) return null;
     const current = scope ?? defaultScope;
-    return readScope(JSON.stringify({ ...current, rules: [...current.rules, rule] }));
+    return readScope(scopeJson({ ...current, rules: [...current.rules, rule] }));
   }
   function addRule(rule: ScopeRule) {
     const next = withRule(rule);

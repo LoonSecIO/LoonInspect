@@ -7,8 +7,9 @@ import { useLocale } from "@/i18n/LocaleContext";
 
 export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDeviceScopeBar>; total: number | null }) {
   const words = useLocale().t.scopeBar;
-  const { scope, setScope, withRule, addRule } = filter;
+  const { scope, setScope, withRule } = filter;
   const [draft, setDraft] = useState<ScopeRule | null>(null);
+  const proposed = draft && withRule(draft);
   const conditions = scopeSize(scope ?? defaultScope).conditions;
   function remove(path: number[]) {
     if (!scope) return;
@@ -41,7 +42,7 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
       {scope && chips(scope, [])}
       {draft ? <>
         <ScopeRuleEditor node={draft} id={String(conditions + 1)} mode={scope?.mode} words={words} onChange={setDraft} />
-        <Button disabled={!withRule(draft)} onClick={() => { if (addRule(draft)) setDraft(null); }}>{words.apply}</Button>
+        <Button disabled={!proposed} onClick={() => { if (proposed) { setScope(proposed); setDraft(null); } }}>{words.apply}</Button>
         <Button variant="ghost" onClick={() => setDraft(null)}>{words.cancel}</Button>
       </> : <Button variant="outline" disabled={conditions >= 20}
         onClick={() => setDraft(newRule(scope?.mode === "smart_group" ? "supervised" : "managed"))}>{words.add}</Button>}

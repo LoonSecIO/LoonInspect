@@ -29,7 +29,7 @@ describe("nested device scope JSON", () => {
     for (const id of [" +2_147_483_647.00 ", 2147483647]) {
       expect(readScope(JSON.stringify({ connectionId: id }))?.connectionId).toBe(2147483647);
     }
-    for (const id of [true, [], {}, "0x7", "1e2", "7.01", "7__1", "2147483648"]) {
+    for (const id of [false, [], {}, "0x7", "1e2", "7.01", "7__1", "2147483648"]) {
       expect(readScope(JSON.stringify({ connectionId: id }))).toBeNull();
     }
     for (const days of ["٣٦٥١", "²", "-١", " ١", "١.٠"]) {
@@ -44,7 +44,7 @@ describe("nested device scope JSON", () => {
     ]) expect(readScope(JSON.stringify(input))).toBeNull();
   });
   it("rejects malformed imports, empty inner groups, unsupported fields and global limits", () => {
-    const bad = ["{", '{"rules":[],"match":"xor"}', '{"rules":[],"connectionId":true}',
+    const bad = ["{", '{"rules":[],"match":"xor"}',
       JSON.stringify({ rules: [{ match: "any", rules: [] }] }),
       JSON.stringify({ rules: [{ field: "script", value: "anything" }] }),
       JSON.stringify({ rules: [newRule("contact"), { field: "managed", value: "perhaps" }] }),

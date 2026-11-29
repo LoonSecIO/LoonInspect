@@ -5,6 +5,14 @@ export type ScopeGroup = { match: "all" | "any"; rules: ScopeNode[] };
 export type ScopeNode = ScopeRule | ScopeGroup;
 export type ScopeMode = "advanced_search" | "smart_group";
 export type DeviceScope = ScopeGroup & { connectionId?: number | null; mode?: ScopeMode };
+const scopeDefaults: Record<string, string> = { match: "all", mode: "advanced_search", operator: "is", key: "", value: "" };
+// Retain a validated URL's spelling: expanding its omitted defaults can exceed the API limit.
+export function scopeJson(scope: DeviceScope | string): string {
+  if (typeof scope === "string") return scope;
+  const json = JSON.stringify(scope);
+  if (boundedText(json, 12000)) return json;
+  return JSON.stringify(scope, (key, value) => value === scopeDefaults[key] ? undefined : value);
+}
 export const defaultScope: DeviceScope = { match: "all", rules: [] };
 export const scopeFields: [ScopeField, string][] = [["managed", "Managed"], ["supervised", "Supervised"], ["group", "Jamf group"], ["contact", "Last contact"],
   ["inventory", "Last inventory"], ["ea", "Extension attribute"], ["site", "Site"], ["department", "Department ID"],
@@ -107,6 +115,7 @@ export function readScope(raw: string): DeviceScope | null {
     if (!isScopeGroup(scope)) return null;
     if ("connectionId" in parsed && "connection_id" in parsed) return null;
     let connectionId: unknown = parsed.connectionId ?? parsed.connection_id;
+    if (connectionId === true) connectionId = 1;
     if (typeof connectionId === "string") {
       // Pydantic integer strings allow a leading plus, digit separators and a zero fraction.
       const integer = /^\p{White_Space}*\+?(\d+(?:_\d+)*)(?:\.0+)?\p{White_Space}*$/u.exec(connectionId);

@@ -1,3 +1,4 @@
+import { scopeJson } from "@/features/catalog/deviceScope";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
@@ -27,6 +28,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
   const supervised = params.get("supervised");
 
   return {
+    deviceScope: params.get("deviceScope") ?? undefined,
     q: params.get("q") ?? undefined,
     osVersion: params.get("osVersion") ?? undefined,
     osVersionOperator: (params.get("osVersionOperator") as VersionOperator | null) ?? undefined,
@@ -47,7 +49,7 @@ function filtersFromSearchParams(params: URLSearchParams): DeviceFilters {
 
 function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
-  if (filters.deviceScope) params.set("deviceScope", JSON.stringify(filters.deviceScope));
+  if (filters.deviceScope) params.set("deviceScope", scopeJson(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
   if (filters.osVersion) {
     params.set("osVersion", filters.osVersion);
@@ -75,7 +77,7 @@ export function DevicesPage() {
   const { t } = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = useDeviceScopeBar();
-  const filters = { ...filtersFromSearchParams(searchParams), deviceScope: filter.scope ?? undefined };
+  const filters = filtersFromSearchParams(searchParams);
 
   function renderActions({ corpusAsOf, total }: DeviceTableAnswer) {
     return <>
