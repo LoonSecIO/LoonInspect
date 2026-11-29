@@ -65,6 +65,23 @@ describe("Changes deterministic filters", () => {
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
     await waitFor(() => expect(screen.getByTestId("query").textContent).toBe(""));
   });
+  it.each(["ea:7:19", "group:7:19"])("preserves the %s day until the OS example replaces the attribute", async attributeKey => {
+    const bookmark = { attributeKey, deviceScope: '{"connectionId":7,"rules":[{"field":"site","value":"North"}]}',
+      since: "2026-11-23T00:00:00Z", until: "2026-11-24T00:00:00Z" };
+    vi.mocked(listChanges).mockResolvedValue({ items: [row], total: 51, devicesTotal: 3, page: 1, pageSize: 50, userFilter: null });
+    open("?" + new URLSearchParams(bookmark));
+    fireEvent.change(screen.getByLabelText("Department ID"), { target: { value: "870" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply field, time and device filters" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, department: "870" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, page: 2 }));
+    expect(Object.fromEntries(new URLSearchParams(screen.getByTestId("query").textContent!))).toMatchObject(bookmark);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, page: 1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Example: OS changed to 27.2.1" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, attributeKey: undefined, section: "operating_system", field: "version", changedTo: "27.2.1" }));
+    expect(new URLSearchParams(screen.getByTestId("query").textContent!).has("attributeKey")).toBe(false);
+  });
   it("restores drafts when browser Back cancels a filter render before it commits", async () => {
     const initial = "/devices/changes?section=operating_system&field=version&changedTo=27.2.1&q=Original";
     window.history.replaceState(null, "", initial);

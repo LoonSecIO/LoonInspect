@@ -116,6 +116,29 @@ def chart(runs, start, stop, since, changed):
     return History(since=since, reason=reason, values=[v for _, v in top], days=rows)
 
 
+def attribute_change_predicate(key):
+    change = DeviceChange
+    if key.startswith("field:"):
+        section, field = key.removeprefix("field:").split(".", 1)
+        return and_(change.section == section, change.field == field)
+    kind, connection, identity = key.split(":", 2)
+    source = change.mdm_connection_id == int(connection)
+    if kind == "group":
+        return and_(
+            source,
+            change.section == "group_memberships",
+            change.entry_kind == "group_membership",
+            change.entry_identity["groupId"].astext == identity,
+            change.change.in_(("added", "removed")),
+        )
+    return and_(
+        source,
+        change.section == "extension_attributes",
+        change.entry_kind == "extension_attribute",
+        change.entry_identity["definitionId"].astext == identity,
+    )
+
+
 async def history(db, key, scope, days):
     if not (await chart_policy(db, key))[0]:
         return History(reason="not_chartable")
@@ -128,28 +151,14 @@ async def history(db, key, scope, days):
         if policy.group_muted(gid):
             return History(reason="muted")
         tracked = membership_tracked(policy, gid)
-        predicate = and_(
-            change.section == "group_memberships",
-            change.entry_kind == "group_membership",
-            change.mdm_connection_id == int(connection),
-            change.entry_identity["groupId"].astext == gid,
-            change.change.in_(("added", "removed")),
-        )
     elif ea:
-        _, connection, definition = key.split(":", 2)
+        _, _, definition = key.split(":", 2)
         if policy.extension_attribute_muted(definition):
             return History(reason="muted")
         tracked = all(policy.entry_enabled("extension_attribute", op, "values") for op in ("added", "removed", "updated"))
-        predicate = and_(
-            change.section == "extension_attributes",
-            change.entry_kind == "extension_attribute",
-            change.mdm_connection_id == int(connection),
-            change.entry_identity["definitionId"].astext == definition,
-        )
     else:
         section, field = key.removeprefix("field:").split(".", 1)
         tracked = policy.field_enabled(section, field)
-        predicate = and_(change.section == section, change.field == field)
     if not tracked:
         return History(reason="not_tracked")
 
@@ -205,6 +214,7 @@ async def history(db, key, scope, days):
         added = change.change == "added"
         before = func.jsonb_build_object("value", case((added, "not_in"), else_="in")).label("before")
         after = func.jsonb_build_object("value", case((added, "in"), else_="not_in")).label("after")
+    predicate = attribute_change_predicate(key)
     query = (
         select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
         .join_from(pop, change, same_subject(change))
