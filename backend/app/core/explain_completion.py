@@ -16,8 +16,9 @@ from app.ai.adapters import (
 from app.ai.changes_prompt import MAX_REPLY_TOKENS
 from app.ai.explain_evidence import ModelEvidence
 from app.ai.providers import Provider, Wire
-from app.core.ai import require_ai
+from app.core.ai import prune_ai_share_log, require_ai
 from app.core.ai_usage import UsageRecorder, accepted, recorder
+from app.core.database import bound_tenant_id, session_for_tenant
 from app.schemas.explain import CompletionFailure, ModelReply
 
 
@@ -64,6 +65,9 @@ async def complete_explain(
 
     async def prepare_body():
         nonlocal rows
+        async with session_for_tenant(bound_tenant_id(db)) as maintenance:
+            await prune_ai_share_log(maintenance)
+            await maintenance.commit()
         rendered = await prepare()
         rows = json.loads(rendered.data)["facts"]
         payload = CompletionRequest(
@@ -78,7 +82,9 @@ async def complete_explain(
         _, _, body = build_request(wire, payload)
         if (end := deadline.when()) is not None and asyncio.get_running_loop().time() >= end:
             raise TimeoutError
-        await require_ai(db, feature="explain", destination=destination, fields=rendered.fields, model=model)
+        await require_ai(
+            db, feature="explain", destination=destination, fields=rendered.fields, model=model, retention_checked=True
+        )
         return body
 
     try:

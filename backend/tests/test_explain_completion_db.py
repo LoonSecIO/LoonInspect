@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -16,7 +17,7 @@ from app.core.database import session_for_tenant
 from app.core.explain_completion import complete_explain
 from app.core.feature_flags import AI_FEATURES_FLAG
 from app.core.tenancy import OPERATIONAL_TENANT_ID
-from app.models.schema import Account, AIUsageAttempt, AIUsageDaily, AIUsageWork, DataSharingSettings, FeatureFlag
+from app.models.schema import Account, AIUsageAttempt, AIUsageDaily, AIUsageWork, DataSharingSettings, FeatureFlag, ShareLog
 from app.schemas.explain import ModelReply
 from tests.test_changes_prompt_db import VIEWER, Recorder, _ai_rows, _reply, _reset, _saved, _switches, accounts, pytestmark  # noqa: F401
 
@@ -71,6 +72,8 @@ async def invoke(db):
         ),
         ("truncated", "budget_exhausted"),
         ("malformed", "unusable_reply"),
+        ("null_part", "unusable_reply"),
+        ("numeric_part", "unusable_reply"),
         ("offline", "unreachable"),
     ]
     + [
@@ -87,6 +90,8 @@ async def test_one_gated_exchange_and_activity(db, invoke, reply, expected):
     elif reply == "truncated":
         endpoint.body = _reply("partial")
         endpoint.body["choices"][0]["finish_reason"] = "length"
+    elif reply in ("null_part", "numeric_part"):
+        endpoint.body = _reply([{"type": "text", "text": None if reply == "null_part" else 9}])
     elif reply == "malformed":
         endpoint.body = {}
     else:
@@ -297,3 +302,64 @@ async def test_dispatch_after_capacity(db, invoke, serial, action, monkeypatch, 
     else:
         assert attempt.dispatched_at is None
         assert attempt.outcome == ("waiting_timeout" if action == "timeout" else "interrupted")
+
+
+async def test_answer_within_attempt_budget_survives_metering(db, invoke, monkeypatch):
+    from app.core.ai_usage import UsageRecorder
+
+    end = asyncio.get_running_loop().time() + 0.5
+    finish = UsageRecorder.finish_attempt
+
+    async def slow_finish(self, *args, **kwargs):
+        assert asyncio.get_running_loop().time() < end
+        await asyncio.sleep(end - asyncio.get_running_loop().time() + 0.1)
+        await finish(self, *args, **kwargs)
+
+    monkeypatch.setattr(UsageRecorder, "finish_attempt", slow_finish)
+    endpoint = Recorder()
+    endpoint.body = _reply('{"summary":"Seven.","inference":null}')
+    pending = await invoke(endpoint, seconds=end - asyncio.get_running_loop().time())
+    assert pending.reply.summary == "Seven." and len(endpoint.requests) == 1
+    await pending.finish(True)
+    attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
+    assert (attempt.outcome, attempt.work_outcome) == ("answered", "completed")
+
+
+async def test_retention_lock_precedes_reader_decision(db, invoke, accounts):  # noqa: F811
+    from app.models.schema import UserSession
+
+    account = await db.scalar(select(Account).where(Account.email == VIEWER[0]))
+    login, cookie = await create_session(db, account, identity_id=None)
+    reader = Request(
+        {"type": "http", "method": "GET", "path": "/api/explain", "headers": [(b"cookie", f"{SESSION_COOKIE}={cookie}".encode())]}
+    )
+    await authenticate(reader, Response(), db)
+    old = {
+        "occurred_at": datetime.now(UTC) - timedelta(days=91),
+        "tier": "off",
+        "endpoint": "fixture",
+        "outcome": "sent",
+        "payload": {},
+    }
+    locked, available = ShareLog(**old), ShareLog(**old)
+    db.add_all([locked, available])
+    await db.commit()
+    endpoint = Recorder()
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as holder, session_for_tenant(OPERATIONAL_TENANT_ID) as admin:
+        await holder.scalar(select(ShareLog.id).where(ShareLog.id == locked.id).with_for_update())
+
+        async def prepare():
+            # The locked row survives; independent maintenance has already committed the other deletion.
+            assert await admin.scalar(select(ShareLog.id).where(ShareLog.id == available.id)) is None
+            assert await admin.scalar(select(ShareLog.id).where(ShareLog.id == locked.id)) == locked.id
+            await revoke_session(admin, await admin.get(UserSession, login.id))
+            await admin.commit()
+            await db.reset()  # Same fresh credential lookup the endpoint performs on admission.
+            await authenticate(reader, Response(), db)
+            pytest.fail("Revoked session passed the dispatch check")
+
+        with pytest.raises(HTTPException) as error:
+            await invoke(endpoint, prepare=prepare)
+        assert error.value.status_code == 401 and not endpoint.requests and not await _ai_rows(db)
+    await invoke(endpoint)
+    assert await db.scalar(select(ShareLog.id).where(ShareLog.id == locked.id)) is None

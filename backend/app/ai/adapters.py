@@ -203,7 +203,10 @@ def _text_of(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+        parts = [part.get("text") for part in content if isinstance(part, dict) and part.get("type") == "text"]
+        if any(not isinstance(value, str) for value in parts):
+            raise AdapterError("malformed", "the reply contained a non-string text part")
+        return "".join(parts)
     raise AdapterError("malformed", "the reply's content was neither text nor a list of parts")
 
 
@@ -488,6 +491,9 @@ async def complete(
             await meter.start(timeout_seconds)
         async with asyncio.timeout(timeout_seconds):
             result = await _serial_complete(req, exchange) if req.serial else await exchange()
+            if prepare_body is not None and deadline is not None:
+                # The model has answered. Its caller-owned timer must not cancel Activity persistence.
+                deadline.reschedule(None)
             outcome = result.outcome
             result = replace(result, activity=meter)
             return result
