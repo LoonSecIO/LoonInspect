@@ -13,6 +13,7 @@ from app.changes.derive import derive_and_record, merge_policy_settings
 from app.core.database import session_for_tenant
 from app.mdm.jamf.contract import canonicalize_computer, canonicalize_smart_group, canonicalize_static_group
 from app.models.schema import Device, DeviceChange, MdmConnection
+from app.observations.departure import reconcile_census
 from app.observations.ledger import record_observation
 from tests.test_route_sweep_db import _client, tenants  # noqa: F401
 
@@ -24,7 +25,7 @@ pytestmark = [
 
 async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
     owner = tenants["t2"]
-    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=10)
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=13)
     criteria = [
         {"priority": 1, "name": "Model", "andOr": "and", "searchType": "is", "value": "sample", "openingParen": True},
         {"priority": 2, "name": "Site", "andOr": "or", "searchType": "like", "value": "sample", "closingParen": True},
@@ -48,17 +49,23 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
             identity = {"mdm_connection_id": cid, "mdm_provider": "jamf", "external_id": subject}
             db.add(Device(**identity, hostname=subject, serial_number=subject, managed=subject != "unmanaged"))
             await observe(canonicalize_computer({"id": subject}, ["general"]))
-        for hour, ids in [(49, [9]), (73, [9, 7]), (74, [9]), (97, [9, 7]), (145, None), (193, [7])]:
+
+        async def membership(hour, ids):
             raw = {"id": "changing"}
             if ids is not None:
                 raw["groupMemberships"] = [{"groupId": str(gid)} for gid in ids]
             await observe(canonicalize_computer(raw, ["general"] if ids is None else ["group_memberships"]), hour)
-        baseline_edits = select(DeviceChange.id).where(
-            DeviceChange.mdm_connection_id == cid,
-            DeviceChange.entry_kind == "group_membership",
-            DeviceChange.entry_identity["groupId"].astext == "9",
+
+        for hour, ids in [(49, [9]), (73, [9, 7]), (74, [9]), (97, [9, 7])]:
+            await membership(hour, ids)
+        census = await reconcile_census(
+            db, connection_id=cid, subject_kind="computer_group", observed_ids=["7", "8"], at=start + timedelta(days=5)
         )
-        assert await db.scalar(baseline_edits) is None
+        assert [row.subject_id for row in census.departed] == ["9"]
+        for hour, ids in [(145, [7]), (169, None), (217, [7, 9]), (265, None), (289, [7])]:
+            await membership(hour, ids)
+        edits = select(DeviceChange.id).filter_by(mdm_connection_id=cid, entry_kind="group_membership")
+        assert await db.scalar(edits.where(DeviceChange.entry_identity["groupId"].astext == "9")) is None
         await db.commit()
 
     params = {"deviceScope": json.dumps({"rules": [{"field": "managed", "value": "true"}]})}
@@ -90,16 +97,17 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         assert (await get(f"/api/attributes/{attr}/breakdown", foreign_scope))["total"] == 0
         assert (await get("/api/devices", foreign_scope | {"mdmConnectionId": cid, "withAttribute": attr}))["total"] == 0
         history = await get(f"/api/attributes/{attr}/history")
+        assert history["reason"] is None
         days = {row["day"]: dict(zip(history["values"], row["counts"], strict=True)) for row in history["days"]}
         assert days[(start + timedelta(days=1)).date().isoformat()]["unknown"] == 2
         for day, inside in [(2, 0), (3, 0), (4, 1), (5, 1)]:
             assert days[(start + timedelta(days=day)).date().isoformat()] == {"in": inside, "not_in": 1 - inside, "unknown": 1}
         later = await get(f"/api/attributes/group:{cid}:8/history")
         unknown = later["values"].index("unknown")
-        assert [row["counts"][unknown] for row in later["days"]] == [2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 1]
-        # First coverage, a lost aperture, then a new baseline. Silent days carry each observed state.
-        states = ["unknown"] * 2 + ["in"] * 4 + ["unknown"] * 2 + ["not_in"] * 3
-        for width in (2, 4, 6, 11):
+        assert [row["counts"][unknown] for row in later["days"]] == [2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1]
+        # Day five is the catalog departure; day six is the first inventory that excludes the group.
+        states = ["unknown"] * 2 + ["in"] * 4 + ["not_in", "unknown", "unknown", "in", "in", "unknown", "not_in", "not_in"]
+        for width in (2, 4, 6, 8, 14):
             timeline = await get(f"/api/attributes/group:{cid}:9/history", params | {"days": width})
             assert timeline["reason"] == "no_changes_recorded"
             for row, state in zip(timeline["days"], states[-width:], strict=True):

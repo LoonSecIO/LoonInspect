@@ -37,7 +37,7 @@ async def resolve_attributes(db, keys):
             )
     if group_ids:
         span = ObservationSpan
-        query = group_rows().with_only_columns(span.mdm_connection_id, span.subject_id, span.label)
+        query = group_rows(span.mdm_connection_id, span.subject_id, span.label)
         for conn, group, label in await db.execute(query.where(tuple_(span.mdm_connection_id, span.subject_id).in_(group_ids))):
             found[f"group:{conn}:{group}"] = ScopeAttribute(label or group, "string")
     if found.keys() != keys:

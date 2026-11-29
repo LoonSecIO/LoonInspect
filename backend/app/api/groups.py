@@ -43,12 +43,9 @@ async def membership_counts(db, scope):
     return populations, members
 
 
-def definition_edits(*columns):
-    span, previous = ObservationSpan, aliased(ObservationSpan)
-    new = span.section_digests[GROUP_DEFINITION_SECTION].astext
-    old = previous.section_digests[GROUP_DEFINITION_SECTION].astext
-    revisions = select(*columns).join(previous, previous.id == span.previous_id)
-    return revisions.where(span.subject_kind == SUBJECT_COMPUTER_GROUP, new.is_distinct_from(old))
+def definition_changed(span, previous):
+    current = span.section_digests[GROUP_DEFINITION_SECTION].astext
+    return current.is_distinct_from(previous.section_digests[GROUP_DEFINITION_SECTION].astext)
 
 
 @router.get("/api/groups", dependencies=[Depends(require(Permission.DEVICE_READ))])
@@ -64,9 +61,15 @@ async def groups(
     ranks = {(r.mdm_connection_id, r.id): i for i, r in enumerate(ranked, 1)}
     totals, counts = await membership_counts(db, scope)
 
-    span = ObservationSpan
-    changes = definition_edits(span.mdm_connection_id, span.subject_id, func.max(span.first_observed_at)).group_by(
-        span.mdm_connection_id, span.subject_id
+    span, previous = ObservationSpan, aliased(ObservationSpan)
+    changes = (
+        select(span.mdm_connection_id, span.subject_id, func.max(span.first_observed_at))
+        .join(previous, previous.id == span.previous_id)
+        .where(
+            span.subject_kind == SUBJECT_COMPUTER_GROUP,
+            definition_changed(span, previous),
+        )
+        .group_by(span.mdm_connection_id, span.subject_id)
     )
     last_change = {(conn, gid): stamp for conn, gid, stamp in await db.execute(changes)}
     items = []
@@ -118,7 +121,13 @@ async def group_detail(
     current, body = definition
     answers = membership_answers(scoped_devices(scope), connection_id, group_id).subquery()
     counts = dict((await db.execute(select(answers.c.answer, func.count()).group_by(answers.c.answer))).all())
-    dates = await db.scalars(definition_edits(span.first_observed_at).where(*identity).order_by(span.first_observed_at.desc()))
+    previous = aliased(span)
+    revisions = (
+        select(span.first_observed_at)
+        .join(previous, previous.id == span.previous_id)
+        .where(*identity, span.subject_kind == SUBJECT_COMPUTER_GROUP, definition_changed(span, previous))
+    )
+    dates = await db.scalars(revisions.order_by(span.first_observed_at.desc()))
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     smart = body.get("smartGroup") is not False
     return GroupDetail(

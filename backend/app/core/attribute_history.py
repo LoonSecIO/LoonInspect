@@ -13,7 +13,7 @@ from app.core.attribute_breakdown import chart_policy
 from app.core.attribute_values import current_answers
 from app.core.config import settings
 from app.core.device_scope import scoped_devices
-from app.core.group_membership import coverage_boundaries, membership_tracked
+from app.core.group_membership import membership_tracked, membership_transitions
 from app.models.schema import DeviceChange, ObservationSpan
 from app.observations.departure import departure_windows
 
@@ -214,7 +214,9 @@ async def history(db, key, scope, days):
     identity, latest = mac.id, (stamp.desc(), change.id.desc())
     if group:
         recorded_edits = query.add_columns(mac.id, change.collected_at, change.id.label("edit_id"))
-        events = recorded_edits.union_all(coverage_boundaries(pop, same_subject, int(connection), gid)).subquery()
+        recorded_spans = select(change.span_id).where(predicate, change.span_id.is_not(None))
+        observed = membership_transitions(pop, same_subject, int(connection), gid, recorded_spans)
+        events = recorded_edits.union_all(observed).subquery()
         query = select(events)
         identity, stamp = events.c.id, events.c.stamp
         latest = (stamp.desc(), events.c.collected_at.desc(), events.c.edit_id.desc().nulls_last())
