@@ -195,6 +195,13 @@ def build_models_request(
 # --- reply parsing ----------------------------------------------------------------------------
 
 
+def _block_text(blocks: list, kind: str, separator: str) -> str:
+    parts = [block.get(kind) for block in blocks if isinstance(block, dict) and block.get("type") == kind]
+    if any(not isinstance(value, str) for value in parts):
+        raise AdapterError("malformed", f"the reply contained a non-string {kind} part")
+    return separator.join(parts)
+
+
 def _text_of(content: Any) -> str:
     """OpenAI ``content`` is a string, null, or a list of parts; only the text parts
     are an answer."""
@@ -203,10 +210,7 @@ def _text_of(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        parts = [part.get("text") for part in content if isinstance(part, dict) and part.get("type") == "text"]
-        if any(not isinstance(value, str) for value in parts):
-            raise AdapterError("malformed", "the reply contained a non-string text part")
-        return "".join(parts)
+        return _block_text(content, "text", "")
     raise AdapterError("malformed", "the reply's content was neither text nor a list of parts")
 
 
@@ -266,14 +270,14 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
         blocks = payload.get("content")
         if not isinstance(blocks, list):
             raise AdapterError("malformed", "the reply carried no content blocks")
-        content = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
-        thinking = "\n".join(b.get("thinking", "") for b in blocks if isinstance(b, dict) and b.get("type") == "thinking")
+        content = _text_of(blocks)
+        thinking = _block_text(blocks, "thinking", "\n")
         stop_reason = payload.get("stop_reason")
+        if stop_reason is not None and not isinstance(stop_reason, str):
+            raise AdapterError("malformed", "the reply contained a non-string stop reason")
         # Anthropic's vocabulary into OpenAI's, so the outcome rule above is the same
         # rule for both wires.
-        finish_reason = {"max_tokens": "length", "end_turn": "stop", "stop_sequence": "stop"}.get(
-            stop_reason, stop_reason if isinstance(stop_reason, str) else None
-        )
+        finish_reason = {"max_tokens": "length", "end_turn": "stop", "stop_sequence": "stop"}.get(stop_reason, stop_reason)
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         tokens = usage.get("output_tokens")
         reasoning = thinking or None
@@ -403,7 +407,7 @@ def _json_or_raise(reply: _Reply) -> Any:
         raise AdapterError("http_status", _status_message(reply), status=reply.status)
     try:
         return json.loads(reply.body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise AdapterError(
             "malformed",
             f"HTTP {reply.status} but the body was not JSON ({len(reply.body)} bytes). Check the endpoint's API format.",
@@ -491,9 +495,6 @@ async def complete(
             await meter.start(timeout_seconds)
         async with asyncio.timeout(timeout_seconds):
             result = await _serial_complete(req, exchange) if req.serial else await exchange()
-            if prepare_body is not None and deadline is not None:
-                # The model has answered. Its caller-owned timer must not cancel Activity persistence.
-                deadline.reschedule(None)
             outcome = result.outcome
             result = replace(result, activity=meter)
             return result
@@ -540,6 +541,9 @@ async def _complete_unmetered(
         on_dispatch=on_dispatch,
         prepare_body=prepare_body,
     )
+    if prepare_body is not None and req.request_deadline is not None:
+        # Transport has finished. Status checks, parsing and Activity use the actual wire outcome.
+        req.request_deadline.reschedule(None)
     logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
     return parse_response(wire, _json_or_raise(reply))
 

@@ -304,25 +304,29 @@ async def test_dispatch_after_capacity(db, invoke, serial, action, monkeypatch, 
         assert attempt.outcome == ("waiting_timeout" if action == "timeout" else "interrupted")
 
 
-async def test_answer_within_attempt_budget_survives_metering(db, invoke, monkeypatch):
-    from app.core.ai_usage import UsageRecorder
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_on_time_reply_survives_activity_row_lock(db, invoke, malformed):
+    received = asyncio.Event()
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as holder:
 
-    end = asyncio.get_running_loop().time() + 0.5
-    finish = UsageRecorder.finish_attempt
+        async def transport(request):
+            await holder.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain").with_for_update())
+            content = [{"type": "text", "text": None}] if malformed else '{"summary":"Seven.","inference":null}'
+            received.set()
+            return httpx.Response(200, json=_reply(content))
 
-    async def slow_finish(self, *args, **kwargs):
-        assert asyncio.get_running_loop().time() < end
-        await asyncio.sleep(end - asyncio.get_running_loop().time() + 0.1)
-        await finish(self, *args, **kwargs)
-
-    monkeypatch.setattr(UsageRecorder, "finish_attempt", slow_finish)
-    endpoint = Recorder()
-    endpoint.body = _reply('{"summary":"Seven.","inference":null}')
-    pending = await invoke(endpoint, seconds=end - asyncio.get_running_loop().time())
-    assert pending.reply.summary == "Seven." and len(endpoint.requests) == 1
-    await pending.finish(True)
+        task = asyncio.create_task(invoke(transport, seconds=0.6))
+        await asyncio.wait_for(received.wait(), 0.5)
+        await asyncio.sleep(0.8)
+        await holder.commit()
+        result = await task
+    if malformed:
+        assert result == "unusable_reply"
+    else:
+        assert result.reply.summary == "Seven."
+        await result.finish(True)
     attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
-    assert (attempt.outcome, attempt.work_outcome) == ("answered", "completed")
+    assert attempt.outcome == ("malformed" if malformed else "answered")
 
 
 async def test_retention_lock_precedes_reader_decision(db, invoke, accounts):  # noqa: F811
