@@ -112,3 +112,20 @@ test('Devices → Applications → Catalog shows the installed build in both lis
   await expect(page).toHaveURL(url => url.pathname === '/devices/applications/catalog');
   await expect(main.getByRole('cell', { name: appName, exact: true })).toBeVisible();
 });
+
+test('Right-clicking the Mac OS version shows verified facts with AI off', async ({ page }) => {
+  await page.locator('aside nav').getByRole('link', { name: 'Devices', exact: true }).click();
+  const main = page.getByRole('main');
+  await main.getByRole('link', { name: 'smoke-mac', exact: true }).click();
+  const version = main.getByText('OS version', { exact: true }).locator('xpath=following-sibling::dd').getByText('15.4.1', { exact: true });
+  await version.hover();
+  await version.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'What is this?' }).click();
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByRole('heading', { name: 'Verified facts' })).toBeVisible();
+  const current = panel.locator('dl > div').filter({ has: page.getByText('Current value', { exact: true }) });
+  await expect(current.locator('dd')).toHaveText('15.4.1');
+  await expect(panel.getByText(/AI features are off\./)).toBeVisible();
+  await expect(panel.getByRole('note')).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: /Model summary|A guess/ })).toHaveCount(0);
+});

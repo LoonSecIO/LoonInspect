@@ -6,8 +6,10 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { en } from "@/i18n/en";
 import { NavTree } from "@/components/layout/NavTree";
 import { navigationItems } from "@/components/layout/navigation";
+import { ExplainMenuProvider } from "@/features/explain/ExplainMenu";
 import { AttributeDetail } from "./AttributeDetail";
 
+const ask = vi.fn();
 const group = "group:7:19";
 const key = "ea:7:19", builtin = "field:hardware.model", w = en.attributeDetail;
 const usual = { rows: [{ value: "Pilot", count: 1 }], total: 1, noValue: 0, notReported: 0, otherDevices: 0,
@@ -26,12 +28,13 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
       description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "pOpUp", popupChoices: ["A", "B"], enabled: false, ...facts});
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
     if (url.pathname === "/api/devices") return Response.json({ total: 1, corpusAsOf: null,
-      items: [{ id: 4, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] }] });
+      items: [{ id: 4, mdmConnectionId: 7, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] },
+        { id: 8, mdmConnectionId: 8, hostname: "Other connection", attributeValues: null }] });
     return answer(url);
   });
   vi.stubGlobal("fetch", fetch);
   render(<LocaleProvider><MemoryRouter initialEntries={["/devices/attributes/" + attribute + query]}>
-    <Location /><Routes><Route path="/devices/attributes/:key" element={<AttributeDetail />} /></Routes>
+    <Location /><Routes><Route path="/devices/attributes/:key" element={<ExplainMenuProvider aiAvailable onExplain={ask}><AttributeDetail /></ExplainMenuProvider>} /></Routes>
   </MemoryRouter></LocaleProvider>);
   return () => fetch.mock.calls.map(([path]) => new URL(path, location.origin));
 }
@@ -42,7 +45,11 @@ it.each([key, "group:7:19"])("intersects the full bookmarked scope and sends the
   const original = { match: "any", connectionId: 7, rules };
   const calls = open(url => url.pathname.endsWith(".csv") ? Response.json({ detail: "Export test" }, { status: 413 }) :
     Response.json(usual), selected, "?" + new URLSearchParams({ deviceScope: JSON.stringify(original), page: "2" }));
-  await screen.findByText("Pilot, Beta");
+  const value = await screen.findByText("Pilot, Beta");
+  fireEvent.click(value.closest("td")!.querySelector("[data-explain-ask]")!);
+  expect(ask.mock.lastCall?.[0]).toEqual({ kind: selected === key ? "attribute_value" : "group_membership",
+    subject: { deviceId: 4, key: selected }, deviceScope: JSON.stringify(original) });
+  expect(screen.getByText("Other connection").closest("tr")!.querySelector("[data-explain-ask]")).toBeNull();
   expect(screen.getByText(w.departed)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: w.pie }));
   expect(screen.getByRole("button", { name: w.bars })).toBeTruthy();

@@ -86,7 +86,7 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
     </div>
     {selected && <button className="underline" onClick={() => change("membership")}>{w.all}</button>}
     <ScopeBar filter={filter} total={counts.reduce((a, b) => a + b, 0)} />
-    {tableScope === null ? <p role="alert">{w.limit}</p> : <DeviceTable query={query} onPageChange={page => change("page", String(page))}
+    {tableScope === null ? <p role="alert">{w.limit}</p> : <DeviceTable groupKey={data.attributeKey} query={query} onPageChange={page => change("page", String(page))}
       actions={({ total }, filters) => <DeviceExport query={deviceFilterParams(filters).toString()} total={total} />} />}
     <AttributeHistory attribute={data.attributeKey} scope={raw} currentValues={[...states]} />
   </section>;

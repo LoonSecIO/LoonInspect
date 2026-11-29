@@ -1,4 +1,6 @@
-import { scopeJson } from "@/features/catalog/deviceScope";
+import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
+import { deviceTarget } from "@/features/explain/useExplainable";
+import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
@@ -155,6 +157,7 @@ interface DeviceTableProps {
   /** Compared by value, so a caller may build it as it renders. */
   query: DeviceFilters;
   onPageChange: (page: number) => void;
+  groupKey?: string;
   extraColumn?: { header: ReactNode; cell: (device: Device) => ReactNode };
   /** Rendered above the table. The table returns sibling blocks and leaves the space
    *  between them to the caller's container (`space-y-6` on the Devices page). */
@@ -175,7 +178,7 @@ function refusalSentence(caught: unknown): string | null {
   return typeof detail === "string" && detail ? detail : null;
 }
 
-export function DeviceTable({ query, onPageChange, extraColumn, actions }: DeviceTableProps) {
+export function DeviceTable({ query, onPageChange, extraColumn, groupKey, actions }: DeviceTableProps) {
   const { t } = useLocale();
   // A page builds `query` as it renders, or memoises it on something that moves for other
   // reasons (the whole URL, as the Devices page does). Compared by identity, each such
@@ -249,6 +252,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, actions }: Devic
   // Eight, one more where a corpus answers and one more for a caller's column: the empty
   // and error rows span the table, and a hard-coded 8 beside a conditional column is how
   // one of them stops spanning it.
+  const markTarget = (device: Device, key?: string) => !loading && key ? deviceTarget(device, key, scopeJson(filters.deviceScope ?? defaultScope)) : null;
   const columns = 8 + Number(corpusAsOf !== null) + Number(extraColumn !== undefined);
 
   return (
@@ -299,11 +303,12 @@ export function DeviceTable({ query, onPageChange, extraColumn, actions }: Devic
                 the last page's Macs left standing beneath that sentence would read as the
                 answer to the question the server just declined to answer. */}
             {!error && devices.map((device) => (
-              <tr key={device.id} className="border-b last:border-0">
+              <ExplainRow key={device.id} className="border-b last:border-0" target={markTarget(device, groupKey)}>{ask => <>
                 <td className="px-4 py-2">
                   <Link to={`/devices/${device.id}` + (filters.deviceScope ? "?" + new URLSearchParams({ deviceScope: scopeJson(filters.deviceScope) }) : "")} className="font-medium hover:underline">
                     {device.hostname}
                   </Link>
+                  {ask}
                   {device.departedAt && (
                     <span className="ml-2 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
                       {departureState(device.departedAt, new Date()) === "left" ? t.devices.leftChip : t.devices.tailChip}
@@ -342,8 +347,8 @@ export function DeviceTable({ query, onPageChange, extraColumn, actions }: Devic
                 <td className="px-4 py-2">
                   {device.lastCheckIn ? new Date(device.lastCheckIn).toLocaleString() : "—"}
                 </td>
-                {extraColumn && <td className="px-4 py-2">{extraColumn.cell(device)}</td>}
-              </tr>
+                {extraColumn && <td className="px-4 py-2"><ExplainValue target={markTarget(device, filters.withAttribute)}>{extraColumn.cell(device)}</ExplainValue></td>}
+              </>}</ExplainRow>
             ))}
           </tbody>
         </table>

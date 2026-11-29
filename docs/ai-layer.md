@@ -857,8 +857,14 @@ figures are local; the Apple server was `fm serve` on macOS 27.3. No live tenant
 | Ollama `qwen3.5:2b` | Change | 6 | 15 | 0.26 / 1.64 | C02–04, C08–12, C14 |
 | Ollama `qwen3.5:2b` | Attribute value | 5 | 15 | 0.31 / 0.42 | A01, A04–09, A12–14 |
 | Ollama `qwen3.5:2b` | Group membership | 2 | 11 | 0.33 / 0.54 | G01–05, G07–12, G14–15 |
+| Ollama `qwen3.8:27b-mlx` | Change | 10 | 15 | 0.65 / 7.18 | C02–03, C08, C11, C14 |
+| Ollama `qwen3.8:27b-mlx` | Attribute value | 10 | 14 | 0.84 / 1.42 | A04, A07, A12–14 |
+| Ollama `qwen3.8:27b-mlx` | Group membership | 11 | 15 | 0.96 / 2.05 | G03, G11–12, G15 |
 
-**None of the three kinds qualifies for model-backed activation on either model.** #994 owns the rollout decision. All 90
+All three models fell below 13/15 in every subject. The 27B retest used the same 45 inputs and the same rubric.
+[The rollout decision](https://github.com/LoonSecIO/LoonInspect/issues/994#issuecomment-7264312427) enables all three subjects with a quality warning beside model output. The panel shows verified facts first.
+
+In the original Apple and 2B runs, all 90
 requests received replies; none timed out. Ollama declined to summarize G14 inside a
 structurally valid answer, which counted as a miss. The production validator rejected
 five Apple and four Ollama replies. Semantic review also caught errors in accepted replies: a peer count
