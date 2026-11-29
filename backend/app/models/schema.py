@@ -1788,12 +1788,15 @@ class ObservationSpan(Base):
 
 
 class SensitiveText(Base):
-    """Only app.core.sensitive_text reads plaintext. EncryptedString registers body for key rotation."""
+    """One current body per owner: a kind of subject and its id on one connection. Only
+    app.core.sensitive_text hands the plaintext to a caller. EncryptedString registers body for key
+    rotation, which opens a value only to write it again under the current key."""
 
     __tablename__ = "sensitive_text"
 
     tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
     mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), primary_key=True)
+    subject_kind: Mapped[str] = mapped_column(String(64), primary_key=True)
     subject_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     body: Mapped[str] = mapped_column(EncryptedString())
 

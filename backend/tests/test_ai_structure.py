@@ -18,6 +18,8 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[2]
 _APP = _ROOT / "backend" / "app"
 _AI = _APP / "ai"
@@ -120,21 +122,58 @@ def test_s1_the_ai_layer_imports_neither_the_wire_nor_the_database() -> None:
     )
 
 
+# Who may touch the sensitive-text store (#976), by module: everything else is fenced, wherever its
+# author puts the file. A collector writes and never reads, since the first one lives in a file that
+# builds wire events. Both sets are empty until #977 (a writer) and #987 (a reader) register.
+_SENSITIVE_TEXT_STORE = "app.core.sensitive_text"
+_SENSITIVE_TEXT_WRITERS: frozenset[str] = frozenset()
+_SENSITIVE_TEXT_READERS: frozenset[str] = frozenset()
+
+
+def _sensitive_text_breaches(path: Path, module: str, writers: frozenset[str], readers: frozenset[str]) -> list[str]:
+    """What one file does with the store beyond its registration. A name counts wherever it is imported
+    from and whatever it is imported as, and wherever it is mentioned; `getattr` by string is not seen."""
+    imports = _imports(path)
+    named = {name.rpartition(".")[2] for name in imports}
+    named |= {getattr(node, "attr", None) or getattr(node, "id", None) for node in ast.walk(_parse(path))}
+    breaches = []
+    if module not in writers | readers and _within(imports, _SENSITIVE_TEXT_STORE):
+        breaches.append("imports the store")
+    if module not in readers and "read_current_text" in named:
+        breaches.append("reads plaintext")
+    if "SensitiveText" in named:
+        breaches.append("names the model")
+    return breaches
+
+
 def test_sensitive_text_reader_and_model_do_not_enter_the_wire_or_exports() -> None:
-    # Register each authorised consumer here. A new export, MCP tool, data-sharing
-    # path or wire builder is fenced by default wherever its author puts the file.
-    store = "app.core.sensitive_text"
-    model = "app.models.schema.SensitiveText"
     for path in _python_files(_APP):
         module = _module_name(path)
-        if module in {store, "app.models.schema"}:
+        if module in {_SENSITIVE_TEXT_STORE, "app.models.schema"}:
             continue
-        names = _imports(path)
-        assert not _within(names, store), _rel(path)
-        assert model not in names, _rel(path)
-        assert not any(isinstance(node, ast.Attribute) and node.attr == "SensitiveText" for node in ast.walk(_parse(path))), _rel(
-            path
-        )
+        assert not _sensitive_text_breaches(path, module, _SENSITIVE_TEXT_WRITERS, _SENSITIVE_TEXT_READERS), _rel(path)
+
+
+@pytest.mark.parametrize(
+    ("role", "source", "breaches"),
+    [
+        ("writer", "from app.core.sensitive_text import replace_current_text\n", []),
+        ("nobody", "from app.core.sensitive_text import replace_current_text\n", ["imports the store"]),
+        ("writer", "from app.core.sensitive_text import read_current_text as peek\n", ["reads plaintext"]),
+        ("writer", "from app.core import sensitive_text\nsensitive_text.read_current_text\n", ["reads plaintext"]),
+        ("nobody", "from app.explain.facts import read_current_text as peek\n", ["reads plaintext"]),
+        ("reader", "from app.core.sensitive_text import read_current_text\n", []),
+        ("reader", "from app.models import schema\nschema.SensitiveText\n", ["names the model"]),
+        ("writer", "from app.core.sensitive_text import SensitiveText as Row\n", ["names the model"]),
+    ],
+)
+def test_a_collector_may_write_sensitive_text_and_only_a_reader_may_read_it(
+    tmp_path: Path, role: str, source: str, breaches: list[str]
+) -> None:
+    path = tmp_path / "consumer.py"
+    path.write_text(source)
+    writers, readers = (frozenset({"app.consumer"} if role == wanted else ()) for wanted in ("writer", "reader"))
+    assert _sensitive_text_breaches(path, "app.consumer", writers, readers) == breaches
 
 
 # --- S2. One door ------------------------------------------------------------------------------
