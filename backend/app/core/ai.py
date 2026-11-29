@@ -85,8 +85,7 @@ class AIConsentMissing(AIRefused):
 async def ai_features_enabled(db: AsyncSession) -> bool:
     """The master flag, read the way the flags API reads it: an absent row and
     False are the same state."""
-    flag = (await db.execute(select(FeatureFlag).where(FeatureFlag.key == AI_FEATURES_FLAG))).scalar_one_or_none()
-    return flag is not None and flag.enabled
+    return bool(await db.scalar(select(FeatureFlag.enabled).where(FeatureFlag.key == AI_FEATURES_FLAG)))
 
 
 async def prune_ai_share_log(db: AsyncSession) -> None:
@@ -147,7 +146,7 @@ async def require_ai(
     elif not model:
         raise ValueError(f"off-pod inference for {feature} must name the model it asks for beside the fields it sends")
 
-    settings_row = await get_or_create_settings(db)
+    settings_row = await get_or_create_settings(db, refresh=True)
     if not settings_row.ai_inference:
         raise AIConsentMissing.for_destination(feature, destination)
 
