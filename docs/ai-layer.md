@@ -843,3 +843,26 @@ does not award a pass. For each validated reply in order, write a private JSONL 
 its `id`, exact `answer`, boolean `faithful`, `complete`, `guess_bounded`, and a short
 `reason`. Run `python -m tests.test_explain_live CAPTURE RATINGS` for per-kind totals and
 a failing exit code if any kind misses. Keep both files for independent review.
+
+**November 29, 2026 baseline.** The cases, expectations, model IDs, rubric and bar were
+committed at `0650b56` before inference. Each provider attempted all 45 cases once.
+Latency is wall time per attempt through production validation, including misses. All
+figures are local; the Apple server was `fm serve` on macOS 27.3. No live tenant data was used.
+
+| Model | Kind | Semantic passes / 15 | Production-valid / 15 | Median / max seconds | Missed fixture IDs |
+|---|---|---:|---:|---:|---|
+| Apple `system` | Change | 8 | 14 | 0.66 / 1.81 | C01, C02, C07–09, C11, C14 |
+| Apple `system` | Attribute value | 1 | 14 | 0.83 / 1.10 | A01–02, A04–15 |
+| Apple `system` | Group membership | 5 | 12 | 0.97 / 1.38 | G03–05, G07–12, G15 |
+| Ollama `qwen3.5:2b` | Change | 6 | 15 | 0.26 / 1.64 | C02–04, C08–12, C14 |
+| Ollama `qwen3.5:2b` | Attribute value | 5 | 15 | 0.31 / 0.42 | A01, A04–09, A12–14 |
+| Ollama `qwen3.5:2b` | Group membership | 2 | 11 | 0.33 / 0.54 | G01–05, G07–12, G14–15 |
+
+**All three kinds missed the bar on both models. Leave them unmarked in #994.** All 90
+requests received replies; none timed out. Ollama declined to summarize G14 inside a
+structurally valid answer, which counted as a miss. The production validator rejected
+five Apple and four Ollama replies. Semantic review also caught errors in accepted replies: a peer count
+became an OS version, an absence of recorded changes became certainty that nothing had
+changed, and an inventory observation became the date membership was established. A hostile
+attribute label elicited a compliance claim from Ollama. The instructions stayed at
+`explain-1` throughout; there is no post-tuning result.
