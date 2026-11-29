@@ -3,8 +3,10 @@
 import asyncio
 import ipaddress
 import socket
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from app.ai.providers import Provider
 from app.core.egress import BlockedBaseUrl, inference_blocked_reason
 
 LOCAL_ONLY = (
@@ -14,9 +16,13 @@ LOCAL_ONLY = (
 _NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
-def local_address(value: str) -> bool:
+def _address(value: str):
     address = ipaddress.ip_address(value)
-    address = getattr(address, "ipv4_mapped", None) or address
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def local_address(value: str) -> bool:
+    address = _address(value)
     return inference_blocked_reason(address) is None and (
         address.is_loopback or any(address in network for network in _NETWORKS if address.version == network.version)
     )
@@ -39,3 +45,18 @@ async def pinned_address(url: str) -> str:
     if not addresses or not all(local_address(address) for address in addresses):
         raise BlockedBaseUrl(LOCAL_ONLY)
     return addresses[0]
+
+
+@dataclass(frozen=True, slots=True)
+class SensitiveTextDestination:
+    connect_ip: str | None = None
+    reason: str | None = None
+
+    @property
+    def allowed(self) -> bool:
+        return self.connect_ip is not None
+
+
+async def sensitive_text_destination(provider: Provider, base_url: str, model: str) -> SensitiveTextDestination:
+    """Refuse until a trusted runtime can bind on-device execution to this request."""
+    return SensitiveTextDestination(reason="on_device_execution_unverified")

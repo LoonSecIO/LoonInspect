@@ -725,6 +725,10 @@ def _event_payload(row: DeviceChange, connection: MdmConnection, device_meta: di
         "previousSpanID": str(row.previous_span_id) if row.previous_span_id else None,
         "policyVersion": row.policy_version,
     }
+    if row.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION and row.field == "scriptDigest":
+        payload["field"] = "script"
+        for key in ("old", "new", "details"):
+            payload.pop(key)
     # One null rule for the whole event (#308), the rule `_change_device_meta` already
     # applies to its own half. Built before the envelope is attached, so the reserved
     # key is never a candidate — and `deviceMeta` is a dict, never None, so the block

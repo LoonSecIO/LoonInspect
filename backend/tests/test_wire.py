@@ -424,3 +424,22 @@ def test_an_unknown_section_costs_one_unstamped_event_not_a_dead_letter() -> Non
         change_sourcetype(CHANGE_EVENT, subject_kind=SUBJECT_COMPUTER_GROUP, section=GROUP_DEFINITION_SECTION)
         == "loon:jamf:mac:computerGroup:change"
     )
+
+
+def test_generated_definition_script_change_exposes_neither_digest():
+    previous, current = "a" * 64, "b" * 64
+    row = DeviceChange(
+        subject_kind="extension_attribute_definition",
+        section="definition",
+        field="scriptDigest",
+        change="changed",
+        old_value={"value": previous},
+        new_value={"value": current},
+        observed_at=datetime.now(UTC),
+        collected_at=datetime.now(UTC),
+    )
+    event = _event_payload(row, CONNECTION, {})
+    assert (event["field"], event["change"]) == ("script", "changed")
+    assert {"old", "new", "details"}.isdisjoint(event)
+    wire = json.dumps(event)
+    assert all(value not in wire for value in ("scriptDigest", previous, current))

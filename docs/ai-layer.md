@@ -796,8 +796,9 @@ leave the pod when the selected provider runs elsewhere.
 Personal values are withheld from every model copy, including values in change history
 and group criteria: #987 builds that for attribute values, and #988 and #989 are held to
 it for change rows and group criteria. The authorised reader can still see their facts.
-An extension attribute's script can reach only a provider whose endpoint is on the host,
-and only for a reader who may read the script. When it is withheld, the facts give the
-reason. The disclosure names the fields actually sent
+Explain can include an extension attribute's script only if the reader may read it and
+a trusted runtime verifies that this request executes on the device. Current adapters
+cannot verify execution, so Explain withholds the script and gives the reason.
+The disclosure names the fields actually sent
 after omissions and budgeting. The [Explain boundary](ai-threat-model.md#explain-boundary-984-2026-11-28)
 defines the reply and its grounding check. This registration adds no provider call.

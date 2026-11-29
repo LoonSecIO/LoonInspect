@@ -766,3 +766,20 @@ reads only this page.
   (Settings › Intelligence Access) is separate and needs no sharing, and either route keeps
   update eligibility on its own (`backend/tests/test_v2_release_gate_db.py`). Not anonymity:
   the receipt is linkable to this instance's submission UUID.
+
+## Sensitive fleet text
+
+Extension attribute scripts and other sensitive text have a dedicated, tenant-isolated
+store. Bodies are encrypted with the instance key and take part in its ordinary rotation.
+Each tenant, connection and live extension attribute definition can hold one current
+script. A collector replaces it on edit and clears it on script removal or object
+departure in the same transaction as the definition update. Deleting the connection
+also clears its scripts. Historical observations do not retain script bodies.
+
+The stored change records only that the script changed. Its old and new values are
+empty. Change lists, reports, exports and outbound events therefore receive neither
+the script nor its digest. The same restriction applies to sharing and MCP.
+
+Sensitive text inference requires trusted runtime evidence that this request executes
+on the device. The current adapters supply no such evidence, so every configured
+destination is refused, including Apple Foundation Models and loopback services.

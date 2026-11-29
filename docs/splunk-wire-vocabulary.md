@@ -566,3 +566,7 @@ inventory-derived integer `matched_devices`, `unusable` adds integer `latency_ms
 model response, device identifiers or generated filter. The AI disclosure log records
 feature `device_scope_proposal` with fields `query_text`, `current_device_scope`,
 `connection_names`, `group_names_and_ids`, `extension_attribute_names_and_ids`.
+
+
+A script edit on an extension attribute definition may be reported as a change to
+`field: script`. The event omits old and new contents and their digests.
