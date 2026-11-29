@@ -8,12 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.explain_evidence import KINDS, EvidenceKind
 from app.ai.providers import Provider
 from app.core.ai import ai_features_enabled
 from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
+from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
 from app.core.permissions import Permission
 from app.models.schema import DataSharingSettings, ExplainSettings
 
@@ -65,3 +67,10 @@ async def status(db: AsyncSession = Depends(get_db)) -> ExplainStatus:
     elif not selected.provider or not await saved_config(db, selected.provider):
         reason = "no_provider"
     return ExplainStatus(available=reason is None, reason=reason, provider=selected.provider)
+
+
+async def _change(db: AsyncSession, change_id: int):
+    return await change_facts(db, change_id, (await options(db)).sources)
+
+
+KINDS["change"] = EvidenceKind(frozenset().union(*FIELDS_BY_SOURCE.values()), _change)
