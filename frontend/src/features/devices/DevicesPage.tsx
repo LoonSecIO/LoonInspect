@@ -8,7 +8,10 @@ import { ScopeBar } from "./ScopeBar";
 import { useDeviceScopeBar } from "./useDeviceScopeBar";
 import { FilterBar } from "@/features/devices/FilterBar";
 import { lookupCatalog } from "@/features/catalog/api";
-import { listDevices } from "@/features/devices/api";
+import { DeviceExport } from "./DeviceExport";
+import { useHasPermission } from "@/features/auth/store";
+import { PERMISSIONS } from "@/features/auth/types";
+import { deviceFilterParams, listDevices } from "@/features/devices/api";
 import { departureState, includeDepartedFrom } from "@/features/devices/departure";
 import type { Device, DeviceFilters, VersionOperator } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -79,7 +82,10 @@ export function DevicesPage() {
   const filter = useDeviceScopeBar();
   const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
 
-  function renderActions({ corpusAsOf, total }: DeviceTableAnswer) {
+  const canExport = useHasPermission(PERMISSIONS.DEVICE_READ);
+
+  function renderActions({ corpusAsOf, total }: DeviceTableAnswer, tableQuery: DeviceFilters) {
+    const exportQuery = deviceFilterParams(tableQuery).toString();
     return <>
       <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={total} />
       <FilterBar
@@ -87,6 +93,7 @@ export function DevicesPage() {
         corpusAsOf={corpusAsOf}
         onChange={(next) => setSearchParams(searchParamsFromFilters(next), { replace: true })}
       />
+      {canExport && <DeviceExport key={exportQuery} query={exportQuery} total={total} />}
       {/* A saved search the filter bar has no control for (#109's stale tile) shows as a
           removable chip, so a filter the page applies is never one the page hides. */}
       {filters.lastCheckInBefore && (
@@ -149,7 +156,7 @@ interface DeviceTableProps {
   extraColumn?: { header: ReactNode; cell: (device: Device) => ReactNode };
   /** Rendered above the table. The table returns sibling blocks and leaves the space
    *  between them to the caller's container (`space-y-6` on the Devices page). */
-  actions?: (answer: DeviceTableAnswer) => ReactNode;
+  actions?: (answer: DeviceTableAnswer, tableQuery: DeviceFilters) => ReactNode;
 }
 
 // Refusals that arrive with a sentence written for the person reading the page: a device
@@ -244,7 +251,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, actions }: Devic
 
   return (
     <>
-      {actions?.({ corpusAsOf, total: loading || error ? null : total })}
+      {actions?.({ corpusAsOf, total: loading || error ? null : total }, filters)}
 
       <div className="overflow-x-auto rounded-lg border bg-card">
         <table className="w-full text-sm">

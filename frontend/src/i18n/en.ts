@@ -1154,6 +1154,11 @@ export const en = {
     setupHiddenForRole: "Setup for this pod is managed by an administrator."
   },
   devices: {
+    exportCsv: "Export CSV",
+    exportCount: (count: number) => `Export CSV (${count} devices)`,
+    preparingCsv: "Preparing CSV…",
+    csvStarted: "CSV download started.",
+    csvFailed: "Could not download the CSV. Check the connection and retry.",
     eyebrow: "Inventory",
     title: "Devices",
     searchPlaceholder: "Search hostname or serial number...",
