@@ -280,18 +280,15 @@ async def reconcile_census(
     return CensusVerdict(subject_kind, len(observed), len(population), tuple(departed), tuple(returned))
 
 
-async def open_departures(db: AsyncSession, *, subject_kind: str) -> dict[tuple[int, str], datetime]:
+async def open_departures(
+    db: AsyncSession, *, subject_kind: str, connection_id: int | None = None
+) -> dict[tuple[int, str], datetime]:
     """`(connection id, the id it is gone under) -> departed_at` for every subject of the kind that is
     currently gone, retired ids included (#475) — what a surface listing current spans consults."""
-    rows = (
-        (
-            await db.execute(
-                select(SubjectDeparture).where(SubjectDeparture.subject_kind == subject_kind, still_gone_under_this_id())
-            )
-        )
-        .scalars()
-        .all()
-    )
+    query = select(SubjectDeparture).where(SubjectDeparture.subject_kind == subject_kind, still_gone_under_this_id())
+    if connection_id is not None:
+        query = query.where(SubjectDeparture.mdm_connection_id == connection_id)
+    rows = (await db.scalars(query)).all()
     return {(row.mdm_connection_id, row.prior_jamf_pro_id or row.subject_id): row.departed_at for row in rows}
 
 

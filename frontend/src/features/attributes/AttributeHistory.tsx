@@ -18,14 +18,15 @@ function changesUrl(attributeKey: string, deviceScope: string, day: string) {
   return "/devices/changes?" + new URLSearchParams({ attributeKey, deviceScope, since, until });
 }
 
-function DailyCounts({ history, currentValues, dayUrl }: {
-  history: History; currentValues: AttributeValue[]; dayUrl: (day: string) => string;
+function DailyCounts({ history, currentValues, dayUrl, group }: {
+  history: History; currentValues: AttributeValue[]; group: boolean; dayUrl: (day: string) => string;
 }) {
   const { t } = useLocale();
   const w = t.attributeHistory;
   const colors = new Map(currentValues.map((value, i) => [value, valueColor(i)]));
   for (const value of history.values) if (!colors.has(value)) colors.set(value, valueColor(colors.size));
-  const columns = history.values.map(value => ({ label: String(value), color: colors.get(value)! }));
+  const labels = group ? new Map<AttributeValue, string>([["in", t.groupList.members], ["not_in", t.groupList.notMembers], ["unknown", t.groupList.unknown]]) : undefined;
+  const columns = history.values.map(value => ({ label: labels?.get(value) ?? String(value), color: colors.get(value)! }));
   columns.push({ label: w.other, color: coverageColors.other }, { label: t.attributeDetail.noValue, color: coverageColors.noValue },
     { label: t.attributeDetail.notReported, color: coverageColors.notReported });
   const rows = history.days.map(day => ({ ...day, segments: [...day.counts, day.other, day.noValue, day.notReported] }));
@@ -85,7 +86,7 @@ export function AttributeHistory({ attribute, scope, currentValues }: { attribut
     {state?.error ? <p role="alert">{state.error}</p> : !data ? <p>{t.auth.loading}</p> : <>
       {data.since && <p>{(attribute.startsWith("group:") ? w.groupCoverage : w.coverage)(data.since)}</p>}
       {data.reason && <p>{w[data.reason]} {tracking && <Link className="underline" to="/settings/change-tracking">{t.nav.changeTracking}</Link>}</p>}
-      {data.days.length > 0 && <DailyCounts history={data} currentValues={currentValues} dayUrl={day => changesUrl(attribute, scope, day)} />}
+      {data.days.length > 0 && <DailyCounts group={attribute.startsWith("group:")} history={data} currentValues={currentValues} dayUrl={day => changesUrl(attribute, scope, day)} />}
     </>}
   </section>;
 }

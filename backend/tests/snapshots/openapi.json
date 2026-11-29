@@ -6317,12 +6317,37 @@
             "title": "Attributekey",
             "type": "string"
           },
+          "catalogStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ambiguous",
+                  "denied",
+                  "empty",
+                  "unreadable",
+                  "observed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogstatus"
+          },
           "criteria": {
             "items": {
               "$ref": "#/components/schemas/GroupCriterion"
             },
             "title": "Criteria",
             "type": "array"
+          },
+          "criterionAttributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Criterionattributes",
+            "type": "object"
           },
           "definitionChanges": {
             "items": {
@@ -6347,6 +6372,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "jamfUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jamfurl"
           },
           "kind": {
             "enum": [
@@ -6405,10 +6441,13 @@
         },
         "required": [
           "attributeKey",
+          "catalogStatus",
           "criteria",
+          "criterionAttributes",
           "definitionChanges",
           "departedAt",
           "id",
+          "jamfUrl",
           "kind",
           "mdmConnectionId",
           "members",
