@@ -1,3 +1,4 @@
+import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Input } from "@/components/ui/input";
@@ -51,8 +52,8 @@ export function AttributesPage() {
   }
   const sections = new Set(entries?.map(row => row.section));
   if (section) sections.add(section);
-  const sectionLabel = (key: string) => Object.hasOwn(t.changes.sections, key) ? t.changes.sections[key] : key;
-  const label = (row: Attribute) => words.fieldLabels[row.key] ?? row.label;
+  const sectionLabel = (key: string) => attributeText(t.changes.sections, key);
+  const label = (row: Attribute) => attributeText(words.fieldLabels, row.key, row.label);
   const rows = entries?.filter(row => label(row).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
     (!origin || row.origin === origin) && (!section || row.section === section) && (!trackedOnly || row.tracked));
 
@@ -110,10 +111,10 @@ export function AttributesPage() {
               {row.origin === "jamf_extension_attribute" && <small className="block font-normal text-muted-foreground">{row.key}</small>}
               {row.departed && <small className="block">{words.departed}</small>}
             </th>
-            <td className={cell}>{words.origins[row.origin]}</td>
+            <td className={cell}>{attributeText(words.origins, row.origin)}</td>
             <td className={cell}>{sectionLabel(row.section)}</td>
-            <td className={cell}>{words.types[row.dataType ?? ""] ?? row.dataType ?? words.unknown}</td>
-            <td className={cell}>{t.changes.levels[row.level] ?? row.level} · {row.tracked ? words.tracked : words.untracked}</td>
+            <td className={cell}>{row.dataType ? attributeText(words.types, row.dataType.toLowerCase(), row.dataType) : words.unknown}</td>
+            <td className={cell}>{attributeText(t.changes.levels, row.level)} · {row.tracked ? words.tracked : words.untracked}</td>
             {canConfigure && <td className={cell}>{row.origin === "jamf_extension_attribute" &&
               <input type="checkbox" aria-label={words.chartLabel(row.label, row.key)} checked={row.chartable}
                 disabled={saving !== null} onChange={() => void toggle(row)} />}</td>}

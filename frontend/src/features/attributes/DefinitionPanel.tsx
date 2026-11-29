@@ -1,3 +1,4 @@
+import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/config/api";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -20,14 +21,14 @@ export function DefinitionPanel({ attribute, raw }: { attribute: string; raw: st
     return () => controller.abort();
   }, [attribute, raw]);
   const fields = data && (attribute.startsWith("field:") ? [
-    [t.attributes.label, t.attributes.fieldLabels[attribute] ?? data.label],
-    [w.reason, data.reason && (w.reasons[data.reason] ?? data.reason)],
+    [t.attributes.label, attributeText(t.attributes.fieldLabels, attribute, data.label)],
+    [w.reason, data.reason && attributeText(w.reasons, data.reason)],
   ] : [
-    [w.description, data.description], [t.attributes.type, data.dataType && (t.attributes.types[data.dataType.toLowerCase()] ?? data.dataType)],
-    [w.input, data.inputType && (w.inputs[data.inputType] ?? data.inputType)],
-    ...(data.inputType === "POPUP" ? [[w.choices, data.popupChoices?.join(", ")]] : []),
+    [w.description, data.description], [t.attributes.type, data.dataType && attributeText(t.attributes.types, data.dataType.trim().toLowerCase(), data.dataType)],
+    [w.input, data.inputType && attributeText(w.inputs, data.inputType.trim().toUpperCase(), data.inputType)],
+    ...(data.inputType?.trim().toUpperCase() === "POPUP" ? [[w.choices, data.popupChoices?.join(", ")]] : []),
     [w.enabled, data.enabled == null ? null : data.enabled ? t.scopeBar.yes : t.scopeBar.no],
-    [t.attributes.section, data.inventoryDisplayType && (t.changes.sections[data.inventoryDisplayType.toLowerCase()] ?? data.inventoryDisplayType)],
+    [t.attributes.section, data.inventoryDisplayType && attributeText(t.changes.sections, data.inventoryDisplayType.trim().toLowerCase(), data.inventoryDisplayType)],
   ]);
   return <section aria-label={w.definition} className="space-y-2">
     <h2 className="text-xl font-semibold">{w.definition}</h2>

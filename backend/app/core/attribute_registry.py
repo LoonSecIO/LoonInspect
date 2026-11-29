@@ -162,7 +162,7 @@ async def attribute_definition(db: AsyncSession, key: str) -> AttributeDefinitio
                 dataType=data_type,
                 inputType=input_type if isinstance(input_type, str) else None,
                 popupChoices=[v for v in choices if isinstance(v, str)]
-                if input_type == "POPUP" and isinstance(choices, list)
+                if isinstance(input_type, str) and input_type.strip().upper() == "POPUP" and isinstance(choices, list)
                 else None,
                 enabled=enabled if isinstance(enabled, bool) else None,
                 inventoryDisplayType=section if isinstance(section, str) else None,

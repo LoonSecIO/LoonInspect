@@ -377,7 +377,7 @@ export const de: Translations = {
   },
   attributeDetail: {
     definition: "Definition", description: "Beschreibung", reason: "Begründung", input: "Eingabetyp", choices: "Menüoptionen", enabled: "Aktiviert", definitionFailed: "Definition konnte nicht geladen werden. Laden Sie die Seite neu und prüfen Sie Verbindung und Sammlungsquarantäne.",
-    inputs: {"SCRIPT": "Skript", "POPUP": "Einblendmenü", "TEXT": "Textfeld", "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING": "Verzeichniszuordnung"} as Record<string, string>,
+    inputs: {"SCRIPT": "Skript", "POPUP": "Einblendmenü", "TEXT": "Textfeld", "LDAP": "Verzeichniszuordnung", "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING": "Verzeichniszuordnung"} as Record<string, string>,
     reasons: {
       "A rename is worth a line; it is not a security signal.": "Eine Umbenennung ist dokumentierenswert, hat aber keine Sicherheitsbedeutung.",
       "Never changes on a real device.": "Bleibt auf einem physischen Gerät unverändert.",
@@ -555,7 +555,7 @@ export const de: Translations = {
     label: "Bezeichnung", type: "Typ", tracking: "Änderungsverfolgung", trackedOnly: "Nur verfolgte Attribute", tracked: "Verfolgt", untracked: "Nicht verfolgt",
     allowCharts: "Wertdiagramme erlauben", chartLabel: (label: string, key: string) => `Wertdiagramme für ${label} (${key}) erlauben`,
     origins: { jamf_inventory: "Jamf-Inventar", jamf_extension_attribute: "Jamf-Erweiterungsattribut" },
-    types: { string: "Text", boolean: "Boolescher Wert", integer: "Ganzzahl", date: "Datum" } as Record<string, string>,
+    types: { date_time: "Datum und Uhrzeit", string: "Text", boolean: "Boolescher Wert", integer: "Ganzzahl", date: "Datum" } as Record<string, string>,
     unknown: "Unbekannt", departed: "Entfallen", empty: "Keine Attribute entsprechen diesen Filtern.",
     loadError: "Attribute konnten nicht geladen werden. Laden Sie die Seite erneut.",
     saveError: (key: string) => `Die Diagrammfreigabe für ${key} konnte nicht bestätigt werden. Laden Sie die Seite erneut, um Einstellung und Verfügbarkeit zu prüfen.`

@@ -1,3 +1,4 @@
+import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
@@ -109,7 +110,7 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
     });
     return () => controller.abort();
   }, [attribute, raw]);
-  const title = t.attributes.fieldLabels[attribute] ?? entry?.label ?? attribute;
+  const title = attributeText(t.attributes.fieldLabels, attribute, entry?.label ?? attribute);
   const query = { deviceScope: raw, withAttribute: attribute, page: Number(params.get("page") ?? 1) };
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold">{title}</h1>

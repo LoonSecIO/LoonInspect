@@ -970,10 +970,14 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
         assert charted.status_code == 200
         assert charted.json()["rows"] == [{"value": v, "count": 0} for v in ("Unused", personal)]
 
-        popup.update(popupMenuChoices=["Updated"], enabled=False)
+        popup.update(inputType={"type": "pOpUp", "popupChoices": ["Updated"]}, enabled=False)
+        script.update(inputType="__proto__", dataType="constructor")
         script["scriptContents"] += "-edited"
         await sweep()
         assert (await client.get(chart, params=params)).json()["rows"] == [{"value": "Updated", "count": 0}]
+        assert (await client.get(chart.removesuffix("/breakdown"))).json()["popupChoices"] == ["Updated"]
+        odd = (await client.get(detail)).json()
+        assert (odd["inputType"], odd["dataType"]) == ("__proto__", "constructor")
     assert not await changes() and not await wire()
 
 

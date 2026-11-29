@@ -16,13 +16,13 @@ function Location() {
   const { search } = useLocation();
   return <><output data-testid="url">{search}</output><Link to={"/devices/attributes/" + builtin + search}>Switch</Link></>;
 }
-function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true) {
+function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true, facts = {}) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/attributes") return Response.json([key, builtin, group].map(id => ({ key: id, label: id, departed: id === key,
       chartable, origin: id === group ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
-      description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "POPUP", popupChoices: ["A", "B"], enabled: false});
+      description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "pOpUp", popupChoices: ["A", "B"], enabled: false, ...facts});
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
     if (url.pathname === "/api/devices") return Response.json({ total: 1, corpusAsOf: null,
       items: [{ id: 4, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] }] });
@@ -34,7 +34,7 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
   </MemoryRouter></LocaleProvider>);
   return () => fetch.mock.calls.map(([path]) => new URL(path, location.origin));
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.unstubAllGlobals(); });
 
 it("intersects the full bookmarked scope and sends the same population to the chart, table and CSV", async () => {
   const rules = ["site", "department"].map(field => ({ field, operator: "is", value: "A", key: "" }));
@@ -174,4 +174,19 @@ it("loads a group breakdown without requesting an attribute definition", async (
   expect(calls().some(url => decodeURIComponent(url.pathname) === "/api/attributes/" + group)).toBe(false);
   expect(screen.queryByRole("region", {name: w.definition})).toBeNull();
   expect(screen.queryByText(w.definitionFailed)).toBeNull();
+});
+
+it.each([
+  ["en", "ldap", "DATE_TIME", "Directory mapping", "Date and time"],
+  ["de", "LDAP", "date_time", "Verzeichniszuordnung", "Datum und Uhrzeit"],
+  ["en", "__proto__", "constructor", "__proto__", "constructor"],
+  ["de", "constructor", "__proto__", "constructor", "__proto__"],
+])("renders Jamf metadata as usable text in %s (%s, %s)", async (locale, inputType, dataType, input, type) => {
+  localStorage.setItem("locale", locale);
+  open(() => Response.json(usual), key, "", true, {inputType, dataType, inventoryDisplayType: "toString"});
+  expect(await screen.findByText(input)).toBeTruthy();
+  expect(screen.getByText(type)).toBeTruthy();
+  expect(screen.getByText("toString")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", {name: /Pilot \(1\)/}));
+  expect(JSON.parse(new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!).rules[0].value).toBe("Pilot");
 });
