@@ -156,7 +156,8 @@ export function ChangesPage() {
     // the first touch of the dropdown would turn a working feed into a 422 the operator
     // did nothing to deserve.
     const cleared = "level" in next && next.level ? { minLevel: undefined } : {};
-    return paramsFromFilters({ ...filters, ...next, ...cleared, page: next.page ?? 1 });
+    const replacesAttribute = next.section || (next.field && next.field !== filters.field);
+    return paramsFromFilters({ ...filters, ...(replacesAttribute && { attributeKey: undefined }), ...next, ...cleared, page: next.page ?? 1 });
   }
 
   function update(next: Partial<ChangeFilters>) {
