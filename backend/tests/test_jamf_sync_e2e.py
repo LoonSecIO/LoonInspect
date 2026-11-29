@@ -1038,7 +1038,7 @@ async def test_current_script_through_sweep_and_permission_revocation(db, jamf, 
     )
     await db.commit()
     raw = {"id": "52", "name": uuidlib.uuid4().hex, "inputType": "SCRIPT", "scriptContents": "private synthetic script 🦉"}
-    sibling = {"id": "53", "name": "Sibling", "inputType": "TEXT"}
+    sibling = {"id": "opaque:053", "name": "Sibling", "inputType": "TEXT"}
     jamf.extension_attribute_definitions = [raw, sibling]
     collection = Collection(
         mdm_connection_id=connection.id, name="Scoped fixture", kind="device_sweep", sections=["extension_attributes"]
@@ -1060,6 +1060,7 @@ async def test_current_script_through_sweep_and_permission_revocation(db, jamf, 
         assert (await client.post("/api/auth/login", json={"email": account.email, "password": ADMIN[1]})).is_success
         response = await client.get(path)
         assert response.json() == original and response.headers["cache-control"] == "no-store"
+        assert (await client.get(f"/api/attributes/ea:{connection.id}:opaque:053")).json()["label"] == "Sibling"
         handler = jamf.handler
         for incomplete in ([sibling], [sibling, {}], [sibling, sibling], [sibling, {"id": False}]):
             with monkeypatch.context() as patch:
@@ -1074,6 +1075,14 @@ async def test_current_script_through_sweep_and_permission_revocation(db, jamf, 
                 )
                 await sweep()
             assert (await client.get(path)).json() == original
+        jamf.extension_attribute_definitions = [
+            dict(raw, scriptContents="conflicting one"),
+            dict(raw, scriptContents="conflicting two"),
+            sibling,
+        ]
+        await sweep()
+        assert (await client.get(path)).json() == original
+        jamf.extension_attribute_definitions = [raw, sibling]
         for unreadable in ({}, {"scriptContents": None}, {"scriptContents": "bad\ud800"}):
             raw.update(unreadable)
             await sweep()

@@ -590,9 +590,10 @@ async def _observe_extension_attribute_definitions(
     """
     # Serialize catalog and device sweeps from the read through departure reconciliation.
     await db.execute(select(MdmConnection.id).where(MdmConnection.id == connection.id).with_for_update(key_share=True))
-    definitions = await client.fetch_computer_extension_attributes(http)
-    if definitions is None:
+    census = await client.fetch_computer_extension_attributes(http)
+    if census is None:
         return None
+    definitions, complete = census
     # The same one-select-per-census seam as `_observe_groups` (#569), for the same reason.
     spans = await current_spans(db, connection_id=connection.id, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
     span = ObservationSpan
@@ -645,7 +646,7 @@ async def _observe_extension_attribute_definitions(
                     trigger=trigger,
                     definition_script_only=True,
                 )
-    return observed
+    return observed if complete else None
 
 
 async def _log_definition_census(db: AsyncSession, run: Run, observed: list[str] | None) -> None:
