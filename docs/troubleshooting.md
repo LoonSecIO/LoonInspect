@@ -2099,6 +2099,9 @@ session that flipped it; other open sessions see it at their next reload or sign
    key appears in Devices › Attributes for its connection. Check collection quarantine for a missing definition.
    An Input type of “Unknown” means the stored definition has no recorded input method. Check the definition in Jamf Pro.
    If the Script fact says “On-device execution is unverified”, Explain withheld the script even with a local endpoint.
+   For `group_subject_unavailable`, check that the Mac is in the selected device scope and the group key belongs to its Jamf connection.
+   “No confirming membership change recorded” means the retained change log cannot date the current membership. Check the Mac’s last inventory and membership coverage in group history.
+   A criterion marked “Not collected” has no unambiguous collected field on that connection. Check the criterion name and extension attribute definitions in Jamf Pro.
    For `change_log_disabled`, check the change-log source in Explain settings.
    For `change_unavailable`, check that the row still exists in this tenant and that
    the definitions source is enabled for a definition change.
