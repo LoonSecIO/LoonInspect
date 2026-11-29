@@ -3,6 +3,7 @@
 from sqlalchemy import and_, case, column, func, literal, select, true
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.core.group_membership import membership_answers
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.models.schema import DeviceExtensionAttribute, ObservationSection, ObservationSpan
 
@@ -10,6 +11,9 @@ from app.models.schema import DeviceExtensionAttribute, ObservationSection, Obse
 def current_answers(population, key: str):
     """One row per scoped Mac. SQL NULL means unreported; an empty EA array is reported."""
     devices = population.c
+    if key.startswith("group:"):
+        _, connection, group = key.split(":", 2)
+        return membership_answers(population, int(connection), group)
     if key.startswith("ea:"):
         _, connection, definition = key.split(":", 2)
         ea = DeviceExtensionAttribute

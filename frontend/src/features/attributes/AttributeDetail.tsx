@@ -109,7 +109,8 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
     return () => controller.abort();
   }, [attribute, raw]);
   const title = t.attributes.fieldLabels[attribute] ?? entry?.label ?? attribute;
-  const query = { deviceScope: raw, withAttribute: attribute, page: Number(params.get("page") ?? 1) };
+  const mdmConnectionId = entry?.origin === "jamf_group" ? Number(attribute.split(":")[1]) : undefined;
+  const query = { deviceScope: raw, withAttribute: attribute, mdmConnectionId, page: Number(params.get("page") ?? 1) };
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold">{title}</h1>
     {entry?.departed && <p>{w.departed}</p>}

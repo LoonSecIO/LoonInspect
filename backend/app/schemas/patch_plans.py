@@ -73,7 +73,7 @@ class ScopeRule(ReportModel):
             if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.value):
                 raise ValueError("Enter a calendar date as YYYY-MM-DD.")
             date.fromisoformat(self.value)
-        if self.field == "attribute" and not self.key.startswith(("field:", "ea:")):
+        if self.field == "attribute" and not self.key.startswith(("field:", "ea:", "group:")):
             raise ValueError("Select an inventory attribute from the registry.")
         if self.field in {"ea", "group"} and not self.key.strip():
             raise ValueError("Select an extension attribute or the group's Jamf connection.")

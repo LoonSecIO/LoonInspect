@@ -485,7 +485,7 @@ export const de: Translations = {
     search: "Nach Bezeichnung suchen", origin: "Herkunft", section: "Abschnitt", allOrigins: "Beliebige Herkunft", allSections: "Alle Abschnitte",
     label: "Bezeichnung", type: "Typ", tracking: "Änderungsverfolgung", trackedOnly: "Nur verfolgte Attribute", tracked: "Verfolgt", untracked: "Nicht verfolgt",
     allowCharts: "Wertdiagramme erlauben", chartLabel: (label: string, key: string) => `Wertdiagramme für ${label} (${key}) erlauben`,
-    origins: { jamf_inventory: "Jamf-Inventar", jamf_extension_attribute: "Jamf-Erweiterungsattribut" },
+    origins: { jamf_group: "Jamf-Gruppenmitgliedschaft", jamf_inventory: "Jamf-Inventar", jamf_extension_attribute: "Jamf-Erweiterungsattribut" },
     types: { string: "Text", boolean: "Boolescher Wert", integer: "Ganzzahl", date: "Datum" } as Record<string, string>,
     unknown: "Unbekannt", departed: "Entfallen", empty: "Keine Attribute entsprechen diesen Filtern.",
     loadError: "Attribute konnten nicht geladen werden. Laden Sie die Seite erneut.",

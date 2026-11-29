@@ -18,8 +18,8 @@ function Location() {
 function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
-    if (url.pathname === "/api/attributes") return Response.json([key, builtin].map(id => ({ key: id, label: id, departed: id === key,
-      chartable, origin: id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
+    if (url.pathname === "/api/attributes") return Response.json([key, builtin, "group:7:19"].map(id => ({ key: id, label: id, departed: id !== builtin,
+      chartable, origin: id.startsWith("group:") ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (url.pathname === "/api/devices") return Response.json({ total: 1, corpusAsOf: null,
       items: [{ id: 4, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] }] });
     return answer(url);
@@ -32,11 +32,11 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("intersects the full bookmarked scope and sends the same population to the chart, table and CSV", async () => {
+it.each([key, "group:7:19"])("intersects the full bookmarked scope and sends the same population to the chart, table and CSV", async selected => {
   const rules = ["site", "department"].map(field => ({ field, operator: "is", value: "A", key: "" }));
   const original = { match: "any", connectionId: 7, rules };
   const calls = open(url => url.pathname.endsWith(".csv") ? Response.json({ detail: "Export test" }, { status: 413 }) :
-    Response.json(usual), key, "?" + new URLSearchParams({ deviceScope: JSON.stringify(original), page: "2" }));
+    Response.json(usual), selected, "?" + new URLSearchParams({ deviceScope: JSON.stringify(original), page: "2" }));
   await screen.findByText("Pilot, Beta");
   expect(screen.getByText(w.departed)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: w.pie }));
@@ -45,14 +45,15 @@ it("intersects the full bookmarked scope and sends the same population to the ch
   const params = new URLSearchParams(screen.getByTestId("url").textContent!);
   const scope = params.get("deviceScope")!;
   expect(JSON.parse(scope)).toMatchObject({ match: "all", connectionId: 7, rules: [{ match: "any", rules },
-    { field: "attribute", key, operator: "is", value: "Pilot" }] });
+    { field: "attribute", key: selected, operator: "is", value: "Pilot" }] });
   expect(params.has("page")).toBe(false);
   fireEvent.click(await screen.findByRole("button", { name: en.devices.exportCount(1) }));
   await screen.findByText("Export test");
   for (const suffix of ["/attributes", "/breakdown", "/devices", "/export.csv"]) {
     const last = calls().filter(url => url.pathname.endsWith(suffix)).at(-1)!;
+    expect(last.searchParams.get("mdmConnectionId")).toBe(selected.startsWith("group:") && ["/devices", "/export.csv"].includes(suffix) ? "7" : null);
     expect(last.searchParams.get("deviceScope")).toBe(scope);
-    expect(last.searchParams.get("withAttribute")).toBe(suffix === "/devices" ? key : null);
+    expect(last.searchParams.get("withAttribute")).toBe(suffix === "/devices" ? selected : null);
   }
 });
 

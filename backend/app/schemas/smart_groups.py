@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
@@ -78,3 +79,29 @@ class GroupOut(_Base):
 class GroupList(_Base):
     items: list[GroupOut]
     total: int
+
+
+class GroupCriterion(_Base):
+    name: str | None = None
+    priority: int | None = None
+    and_or: str | None = None
+    search_type: str | None = None
+    value: str | None = None
+    opening_paren: bool | None = None
+    closing_paren: bool | None = None
+
+
+class GroupDetail(_Base):
+    mdm_connection_id: int
+    id: str
+    name: str | None
+    kind: Literal["smart", "static"]
+    site_id: str | None
+    criteria: list[GroupCriterion]
+    membership_basis: Literal["last_inventory", "manual_assignment"]
+    definition_changes: list[datetime]
+    departed_at: datetime | None
+    attribute_key: str
+    members: int
+    not_members: int
+    unknown: int

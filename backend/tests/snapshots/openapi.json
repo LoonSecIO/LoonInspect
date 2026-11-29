@@ -6115,6 +6115,199 @@
         "title": "Frequency",
         "type": "string"
       },
+      "GroupCriterion": {
+        "properties": {
+          "andOr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Andor"
+          },
+          "closingParen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closingparen"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "openingParen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openingparen"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "searchType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searchtype"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "GroupCriterion",
+        "type": "object"
+      },
+      "GroupDetail": {
+        "properties": {
+          "attributeKey": {
+            "title": "Attributekey",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/GroupCriterion"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "definitionChanges": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Definitionchanges",
+            "type": "array"
+          },
+          "departedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departedat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "smart",
+              "static"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mdmConnectionId": {
+            "title": "Mdmconnectionid",
+            "type": "integer"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "membershipBasis": {
+            "enum": [
+              "last_inventory",
+              "manual_assignment"
+            ],
+            "title": "Membershipbasis",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notMembers": {
+            "title": "Notmembers",
+            "type": "integer"
+          },
+          "siteId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siteid"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attributeKey",
+          "criteria",
+          "definitionChanges",
+          "departedAt",
+          "id",
+          "kind",
+          "mdmConnectionId",
+          "members",
+          "membershipBasis",
+          "name",
+          "notMembers",
+          "siteId",
+          "unknown"
+        ],
+        "title": "GroupDetail",
+        "type": "object"
+      },
       "GroupList": {
         "properties": {
           "items": {
@@ -19106,6 +19299,74 @@
           }
         },
         "summary": "Groups",
+        "tags": [
+          "groups"
+        ]
+      }
+    },
+    "/api/groups/{connection_id}/{group_id}": {
+      "get": {
+        "operationId": "group_detail_api_groups__connection_id___group_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deviceScope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Devicescope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Group Detail",
         "tags": [
           "groups"
         ]
