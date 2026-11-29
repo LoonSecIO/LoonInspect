@@ -8,7 +8,7 @@ export type DeviceScope = ScopeGroup & { connectionId?: number | null; mode?: Sc
 export const defaultScope: DeviceScope = { match: "all", rules: [] };
 export const scopeFields: [ScopeField, string][] = [["managed", "Managed"], ["supervised", "Supervised"], ["group", "Jamf group"], ["contact", "Last contact"],
   ["inventory", "Last inventory"], ["ea", "Extension attribute"], ["site", "Site"], ["department", "Department ID"],
-  ["building", "Building ID"], ["os_version", "macOS version"]];
+  ["building", "Building ID"], ["os_version", "macOS version"], ["attribute", "Attribute"]];
 export const comparisonLabels: Record<ScopeOperator, string> = {
   before: "before date", after: "after date", like: "like", not_like: "not like", matches_regex: "matches regex", does_not_match_regex: "does not match regex",
   is: "is", is_not: "is not", contains: "contains", within: "within days", older: "older than days", unknown: "is unknown",
@@ -61,7 +61,7 @@ export function readScope(raw: string): DeviceScope | null {
       }
       if (++conditions > 20 || Object.keys(item).some(key => !["field", "operator", "value", "key"].includes(key))) return fail();
       const { field, operator = "is", value: ruleValue = "", key = "" } = item;
-      if ((field !== "attribute" && !scopeFields.some(([name]) => name === field)) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
+      if (!scopeFields.some(([name]) => name === field) || !operators(field as ScopeField).includes(operator as ScopeOperator)) return fail();
       if (typeof ruleValue !== "string" || typeof key !== "string" || [...ruleValue].length > 255 || [...key].length > 255) return fail();
       if (field === "attribute" && !/^(field:|ea:)/.test(key)) return fail();
       if (operator !== "unknown" && !(field === "attribute" ? ruleValue : ruleValue.trim())) return fail();

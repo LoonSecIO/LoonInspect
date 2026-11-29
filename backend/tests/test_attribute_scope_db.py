@@ -8,6 +8,7 @@ from app.mdm.jamf.contract import canonicalize_computer, canonicalize_extension_
 from app.models.schema import Collection, Device, DeviceExtensionAttribute, InstalledApp
 from app.observations.ledger import record_observation
 from tests.patch_plan_fixtures import accounts, admin, flag_off, github, inventory, pytestmark, viewer  # noqa: F401
+from tests.test_sweep_costs_db import statements
 
 
 async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory, flag_off):  # noqa: F811
@@ -49,6 +50,20 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
         return await viewer.get(
             "/api/devices", params={"deviceScope": json.dumps({"connectionId": connection, "rules": rules}), "withAttribute": key}
         )
+
+    for key in (boolean, ea):
+        with statements() as seen:
+            response = await listing(key, [rule(key, "unknown", "")])
+        assert response.status_code == 200
+        lookups = [
+            sql
+            for sql in seen
+            if sql.startswith("SELECT observation_spans.mdm_connection_id, observation_spans.subject_id, observation_spans.label")
+        ]
+        assert len(lookups) == int(key == ea)
+        if lookups:
+            assert "(observation_spans.mdm_connection_id, observation_spans.subject_id) IN" in lookups[0]
+            assert "collections.quarantined_extension_attributes" in lookups[0]
 
     for key, target, expected in (
         (boolean, "false", {"1": [False], "2": [True], "3": None}),

@@ -25,7 +25,8 @@ export function ScopeGroupEditor({ group, path = [], depth = 1, options, connect
         const update = (change: Partial<ScopeRule>) => onChange(childPath, current => ({ ...current, ...change }));
         return <div key={i} className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-card p-2">
           <select aria-label={`Condition ${id} field`} className={scopeInput} value={node.field} onChange={e => onChange(childPath, () => newRule(e.target.value as ScopeField))}>
-            {scopeFields.filter(([key]) => mode !== "smart_group" || key !== "managed" || node.field === "managed").map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            {node.field === "attribute" && <option value="attribute">{node.key}</option>}
+            {scopeFields.filter(([key]) => key !== "attribute" && (mode !== "smart_group" || key !== "managed" || node.field === "managed")).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </select>
           {node.field === "ea" && <input aria-label={`Condition ${id} attribute`} className={scopeInput} list="patch-scope-attributes" placeholder="EA name or definition ID" value={node.key} onChange={e => update({ key: e.target.value })} />}
           <select aria-label={`Condition ${id} comparison`} className={scopeInput} value={node.operator} onChange={e => { const operator = e.target.value as ScopeOperator; update(changeComparison(node, operator)); }}>

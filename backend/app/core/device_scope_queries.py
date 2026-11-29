@@ -31,10 +31,8 @@ async def guard_scope_queries(db):
         raise
 
 
-async def prepare_scope(db, scope):
-    if scope is None:
-        return
-    pending, patterns = list(scope.rules), set()
+async def prepare_scope(db, scope, *, with_attribute=None):
+    pending, patterns = list(scope.rules) if scope else [], set()
     attribute_rules = []
     while pending:
         rule = pending.pop()
@@ -44,9 +42,12 @@ async def prepare_scope(db, scope):
             attribute_rules.append(rule)
         elif rule.operator in {"matches_regex", "does_not_match_regex"}:
             patterns.add(rule.value)
-    registry = await resolve_attributes(db, {rule.key for rule in attribute_rules})
+    keys = {rule.key for rule in attribute_rules}
+    if with_attribute is not None:
+        keys.add(with_attribute)
+    registry = await resolve_attributes(db, keys)
     for rule in attribute_rules:
-        if rule.operator == "contains" and registry[rule.key].dataType != "string":
+        if rule.operator == "contains" and registry[rule.key].data_type != "string":
             raise HTTPException(422, "Contains requires a string inventory attribute. Choose an exact comparison or unknown.")
     if not patterns:
         return registry

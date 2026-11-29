@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.catalog.service import title_names
-from app.core.attribute_scope import device_answers, display_values, resolve_attributes
+from app.core.attribute_scope import device_answers, display_values
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db, get_vuln_read_db
@@ -257,12 +257,10 @@ async def list_devices(
         ),
     ] = None,
 ) -> DeviceListResponse:
-    if with_attribute is not None:
-        await resolve_attributes(db, {with_attribute})
+    scope = parse_scope(device_scope) if device_scope is not None else None
+    await prepare_scope(db, scope, with_attribute=with_attribute)
     stmt = select(Device)
-    if device_scope is not None:
-        scope = parse_scope(device_scope)
-        await prepare_scope(db, scope)
+    if scope is not None:
         population = scoped_devices(scope)
         stmt = stmt.where(Device.id.in_(select(population.c.id)))
     elif not include_departed:

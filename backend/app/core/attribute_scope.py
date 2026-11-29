@@ -1,17 +1,38 @@
 """Read registry answers for device predicates and page rows through the shared ledger query."""
 
-from fastapi import HTTPException
-from sqlalchemy import select
+from typing import NamedTuple
 
-from app.core.attribute_registry import attributes, visible_definitions
+from fastapi import HTTPException
+from sqlalchemy import select, tuple_
+
+from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES_BY_KEY
+from app.core.attribute_registry import visible_definitions
 from app.core.attribute_values import answer_members, current_answers
 from app.models.schema import Device, ObservationSpan
 
 
+class ScopeAttribute(NamedTuple):
+    label: str
+    data_type: str | None
+
+
 async def resolve_attributes(db, keys):
-    if not keys:
-        return {}
-    found = {item.key: item for item in await attributes(db) if item.key in keys}
+    found, ea_ids = {}, []
+    for key in keys:
+        field = key.removeprefix("field:")
+        if key.startswith("field:") and field in FIELD_DATA_TYPES:
+            found[key] = ScopeAttribute(FIELD_RULES_BY_KEY[field].label, FIELD_DATA_TYPES[field])
+        elif key.startswith("ea:"):
+            connection, separator, definition = key[3:].partition(":")
+            if separator and connection.isascii() and connection.isdecimal() and 0 < int(connection) <= 2147483647:
+                ea_ids.append((int(connection), definition))
+    if ea_ids:
+        identity = tuple_(ObservationSpan.mdm_connection_id, ObservationSpan.subject_id)
+        query = visible_definitions().where(identity.in_(ea_ids))
+        for connection_id, definition, label, data_type in await db.execute(query):
+            found[f"ea:{connection_id}:{definition}"] = ScopeAttribute(
+                label or definition, data_type.lower() if data_type else None
+            )
     if found.keys() != keys:
         raise HTTPException(422, "Inventory attribute unavailable. Check the registry key, connection and collection quarantine.")
     return found
