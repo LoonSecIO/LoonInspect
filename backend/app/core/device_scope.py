@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, false, func, not_, or_, select
+from sqlalchemy import and_, false, func, or_, select
 
-from app.models.schema import Device, DeviceExtensionAttribute, ObservationEntry, ObservationSection, ObservationSpan
+from app.models.schema import Device, DeviceExtensionAttribute, DeviceGroupMembership
 from app.observations.departure import gone_for_good
 from app.schemas.patch_plans import DeviceScope, ScopeGroup
 
@@ -16,22 +16,6 @@ def parse_scope(raw: str | None) -> DeviceScope:
         return DeviceScope.model_validate_json(raw) if raw else DeviceScope()
     except (ValidationError, ValueError) as exc:
         raise HTTPException(422, "The device filter is invalid. Check each condition or clear the filter and try again.") from exc
-
-
-def _group_sections():
-    span, section = ObservationSpan, ObservationSection
-    return (
-        select(section.id)
-        .join(span, span.section_digests["group_memberships"].astext == section.digest)
-        .where(
-            span.mdm_connection_id == Device.mdm_connection_id,
-            span.subject_id == Device.external_id,
-            span.subject_kind == "computer",
-            span.is_current.is_(True),
-            section.section == "group_memberships",
-        )
-        .correlate(Device)
-    )
 
 
 def rule_predicate(rule, now):
@@ -74,18 +58,18 @@ def rule_predicate(rule, now):
             else and_(known.where(ea.values != []).exists(), ~matching)
         )
     if rule.field == "group":
-        entry, section = ObservationEntry, ObservationSection
-        known = _group_sections()
-        matching = (
-            known.join(entry, section.entry_digests.op("?")(entry.digest))
+        projection = DeviceGroupMembership
+        member = projection.group_ids.contains([rule.value])
+        return and_(
+            Device.mdm_connection_id == int(rule.key),
+            select(1)
             .where(
-                entry.kind == "group_membership",
-                entry.body["groupId"].astext == rule.value,
+                projection.mdm_connection_id == Device.mdm_connection_id,
+                projection.subject_id == Device.external_id,
+                member if rule.operator == "is" else ~member,
             )
-            .exists()
+            .exists(),
         )
-        membership = matching if rule.operator == "is" else and_(known.exists(), not_(matching))
-        return and_(Device.mdm_connection_id == int(rule.key), membership)
     column = {
         "site": Device.site,
         "department": Device.department_id,

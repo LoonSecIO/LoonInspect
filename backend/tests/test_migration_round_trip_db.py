@@ -67,6 +67,7 @@ NOW = datetime.now(UTC)
 SAMPLE = {bool: True, int: 1, float: 1.0, Decimal: Decimal(1), bytes: b"x", dict: {}, datetime: NOW, date: NOW.date()}
 UNBOUNDED = 4096  # characters for a string column without a width: more than any VARCHAR the chain declares
 CHOSEN = {
+    "device_group_memberships.group_ids": ["41"],
     "tenants.id": OPERATIONAL_TENANT_ID,
     "vuln_corpus_acquisitions.basis": "delivery",  # what their CHECKs allow
     "submission_cases.kind": "coverage",

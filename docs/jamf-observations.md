@@ -345,6 +345,15 @@ observations t₁ and t₂, a derived layer checks whether the group's definitio
 in (t₁, t₂] — *criteria moved* — or not — *device drifted*. Jamf keeps only the current
 definition; the ledger keeps both histories.
 
+The group census is available with `device:read` at `GET /api/groups`. Its optional
+`deviceScope` filter selects the Macs counted on each group's own connection. The list
+includes static, empty, departed and muted groups. A Mac whose current observation lacks
+the membership section counts under `unknown` for every group on its connection. A Mac
+with an observed empty section counts under `notMembers`. Both the census and group
+filter rules read the current group IDs projected from the ledger at ingest.
+`lastDefinitionChange` is null until a definition changes between observations.
+Smart groups carry their position in the tenant's full recalculation-cost ranking.
+
 **Extension-attribute definitions are subjects on the same footing** (#178, from the #135
 ruling): an EA is how an org injects its own grouping values into smart groups, and it is
 deleted on the same cadence and for the same reasons, so a departure needs a census to be
