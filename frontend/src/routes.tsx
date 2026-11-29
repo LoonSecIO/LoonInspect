@@ -1,3 +1,4 @@
+import { AttributesPage } from "@/features/attributes/AttributesPage";
 import { Navigate, Route, Routes } from "react-router";
 import { App } from "@/App";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
@@ -89,6 +90,9 @@ export function AppRoutes() {
             Applications › Jamf Patch, from real matching. /devices/compliance went the
             same day, and #95 ruled it returns when it can show something real: it has,
             as Posture › Compliance below (#536), read from the observation ledger. */}
+        <Route element={<RequirePermission permission={PERMISSIONS.DEVICE_READ} />}>
+          <Route path="devices/attributes" element={<AttributesPage />} />
+        </Route>
         <Route path="devices/groups/cost" element={<SmartGroupCostPage />} />
         <Route path="devices/changes" element={<ChangesPage />} />
         {/* Declared after the static /devices children on purpose: react-router ranks a

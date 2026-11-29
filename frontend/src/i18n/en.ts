@@ -408,7 +408,19 @@ export const en = {
       "The technical detail is in the browser console. It is deliberately not shown here: a render error can quote fragments of this instance's data.",
     reload: "Reload the page"
   },
+  attributes: {
+    fieldLabels: {} as Record<string, string>,
+    search: "Search by label", origin: "Origin", section: "Section", allOrigins: "All origins", allSections: "All sections",
+    label: "Label", type: "Type", tracking: "Tracking", trackedOnly: "Tracked only", tracked: "Tracked", untracked: "Not tracked",
+    allowCharts: "Allow value charts", chartLabel: (label: string, key: string) => `Allow value charts for ${label} (${key})`,
+    origins: { jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
+    types: { string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
+    unknown: "Unknown", departed: "Departed", empty: "No attributes match these filters.",
+    loadError: "Could not load attributes. Reload the page to retry.",
+    saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`
+  },
   nav: {
+    attributes: "Attributes",
     patchPlans: "Patch Plans",
     overview: "Overview",
     devices: "Devices",
