@@ -186,6 +186,12 @@ _OTHER_HTTP = ("urllib.request", "http.client", "aiohttp", "requests", "urllib3"
 _EGRESS = {"complete", "list_models"}
 
 
+def test_explain_evidence_imports_neither_the_wire_nor_a_model_client() -> None:
+    imports = _imports(_AI / "explain_evidence.py")
+    for package in (*_UNREACHABLE_FROM_AI, "app.core.wire", "app.ai.adapters", "httpx", *_OTHER_HTTP):
+        assert not _within(imports, package), package
+
+
 def _httpx_doors(path: Path) -> list[tuple[str, int]]:
     """(enclosing function, line) of every httpx client or one-shot request a file makes."""
     tree = _parse(path)

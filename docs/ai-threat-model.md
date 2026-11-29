@@ -307,6 +307,10 @@ facts to fit the context budget. Static instructions are separate from the JSON 
 The share log records the actual field names, destination and requested model before
 dispatch through the adapter, under the feature code `explain`.
 
+The evidence builder (#986) counts the UTF-8 bytes of the instructions and serialized
+JSON against the context budget after reserving space for chat framing and the reply.
+Its pure tests exercise the reader and model copies independently of any provider.
+
 One bounded call can return a plain-text `summary` and an optional plain-text `inference`.
 Reject extra fields, markup, and any number in the summary or the inference that the facts
 do not contain: no number in the product comes from a model (`v-never.md`), and a guess is
