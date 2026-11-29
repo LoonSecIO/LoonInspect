@@ -156,7 +156,8 @@ export function ChangesPage() {
     // the first touch of the dropdown would turn a working feed into a 422 the operator
     // did nothing to deserve.
     const cleared = "level" in next && next.level ? { minLevel: undefined } : {};
-    return paramsFromFilters({ ...filters, ...next, ...cleared, page: next.page ?? 1 });
+    const replacesAttribute = next.section || (next.field && next.field !== filters.field);
+    return paramsFromFilters({ ...filters, ...(replacesAttribute && { attributeKey: undefined }), ...next, ...cleared, page: next.page ?? 1 });
   }
 
   function update(next: Partial<ChangeFilters>) {
@@ -211,6 +212,8 @@ export function ChangesPage() {
   const hiddenChips = useMemo(() => {
     const words = tc.hiddenChips;
     const of: Partial<Record<keyof ChangeFilters, (value: string) => string>> = {
+      attributeKey: value => t.nav.attributes + ": " + value,
+      deviceScope: () => t.scopeBar.title,
       since: (value) => tc.sinceChip(new Date(value).toLocaleString()),
       until: (value) => `${tc.historical.end}: ${new Date(value).toLocaleString()}`,
       trigger: (value) => words.trigger(tc.triggers[value] ?? value),
@@ -234,7 +237,7 @@ export function ChangesPage() {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, departmentNames, userFilter]);
+  }, [filters, tc, t, departmentNames, userFilter]);
 
   const sectionLabels = useMemo(
     () => ({

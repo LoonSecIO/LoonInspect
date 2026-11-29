@@ -35,7 +35,7 @@ def _matches(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
-def _shareable(attribute, value):
+def shareable_value(attribute, value):
     if attribute is None or not attribute.chartable or attribute.classification != "plain":
         return False
     if attribute.dataType == "integer":
@@ -57,7 +57,7 @@ def _text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
-def _display(value, reported_ea):
+def display_value(value, reported_ea):
     members = display_values(value)
     if members and all(isinstance(item, (str, bool, int, float)) for item in members):
         return _text(members if isinstance(value, list) else value)
@@ -156,8 +156,8 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
     answers = current_answers(population, key).cte()
     value = await db.scalar(select(answers.c.answer).where(answers.c.id == device_id))
     counts = await _frequencies(db, answers, device_id, chartable) if chartable or not ea else []
-    current = _display(value, ea and value is not None)
-    share_current = _shareable(attribute, value)
+    current = display_value(value, ea and value is not None)
+    share_current = shareable_value(attribute, value)
     facts = [Fact("current_value", "Current value", current, ref, model_eligible=share_current)]
     if not share_current:
         facts.append(Fact("privacy", "Model disclosure", "The current value is withheld from the model.", ref))
@@ -172,13 +172,13 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
                 ("new_value", "New value", change.new_value),
             ):
                 raw = side.get("values" if ea else "value") if isinstance(side, dict) else None
-                shown = _display(raw, ea and isinstance(side, dict))
-                facts.append(Fact(kind, name, shown, link, model_eligible=_shareable(attribute, raw)))
+                shown = display_value(raw, ea and isinstance(side, dict))
+                facts.append(Fact(kind, name, shown, link, model_eligible=shareable_value(attribute, raw)))
     facts.extend(metadata)
     facts.append(Fact("origin", "Origin", origin, ref, model_eligible=True))
     for row in counts:
         label = _text(row.value)
-        share = _shareable(attribute, row.value)
+        share = shareable_value(attribute, row.value)
         if row.mine:
             facts.append(Fact("same_value_count", f"Macs with {label}", str(row.macs), ref, model_eligible=share))
         if chartable and row.rank <= 3:

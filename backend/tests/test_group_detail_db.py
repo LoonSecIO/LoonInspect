@@ -36,28 +36,38 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         await db.flush()
         cid = source.id
 
-        async def observe(observation, hours=0):
+        async def observe(observation, hours=0, connection=source):
             event = {"observation": observation, "collected_at": start + timedelta(hours=hours), "trigger": "sweep"}
-            result = await record_observation(db, connection_id=cid, aperture_digest="test", **event)
-            await derive_and_record(db, connection=source, result=result, **event)
+            result = await record_observation(db, connection_id=connection.id, aperture_digest="test", **event)
+            await derive_and_record(db, connection=connection, result=result, **event)
 
         await observe(canonicalize_smart_group({"id": 7, "name": "Old"}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Selected", "siteId": "1", "criteria": criteria[::-1]}), 24)
         await observe(canonicalize_static_group({"id": 8, "name": "Static"}), 96)
         await observe(canonicalize_static_group({"id": 9, "name": "Seen in inventory first"}), 96)
-        for subject in ("changing", "missing", "unmanaged"):
-            identity = {"mdm_connection_id": cid, "mdm_provider": "jamf", "external_id": subject}
+        peer = MdmConnection(name=uuid.uuid4().hex, provider="jamf", base_url="https://peer.example.invalid")
+        db.add(peer)
+        await db.flush()
+        peer_id = peer.id
+        for connection, subject in [(source, "changing"), (source, "missing"), (source, "unmanaged"), (peer, "changing")]:
+            identity = {"mdm_connection_id": connection.id, "mdm_provider": "jamf", "external_id": subject}
             db.add(Device(**identity, hostname=subject, serial_number=subject, managed=subject != "unmanaged"))
-            await observe(canonicalize_computer({"id": subject}, ["general"]))
+            await observe(canonicalize_computer({"id": subject}, ["general"]), connection=connection)
 
-        async def membership(hour, ids):
-            raw = {"id": "changing"}
+        async def membership(hour, ids, subject="changing", connection=source):
+            raw = {"id": subject}
             if ids is not None:
                 raw["groupMemberships"] = [{"groupId": str(gid)} for gid in ids]
-            await observe(canonicalize_computer(raw, ["general"] if ids is None else ["group_memberships"]), hour)
+            await observe(canonicalize_computer(raw, ["general"] if ids is None else ["group_memberships"]), hour, connection)
 
-        for hour, ids in [(49, [9]), (73, [9, 7]), (74, [9]), (97, [9, 7])]:
-            await membership(hour, ids)
+        long_id = "9" * 255
+        for gid in ("7", long_id):
+            await observe(canonicalize_smart_group({"id": gid, "name": "Selected"}), connection=peer)
+        for hour, ids in [(49, []), (72, [7]), (95, [])]:
+            await membership(hour, [9, *ids])
+            await membership(hour, ids, "unmanaged")
+            await membership(hour, ["7", long_id] if ids else [], connection=peer)
+        await membership(96, [9, 7])
         census = await reconcile_census(
             db, connection_id=cid, subject_kind="computer_group", observed_ids=["7", "8"], at=start + timedelta(days=5)
         )
@@ -102,6 +112,20 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         assert days[(start + timedelta(days=1)).date().isoformat()]["unknown"] == 2
         for day, inside in [(2, 0), (3, 0), (4, 1), (5, 1)]:
             assert days[(start + timedelta(days=day)).date().isoformat()] == {"in": inside, "not_in": 1 - inside, "unknown": 1}
+        window = params | {"since": (start + timedelta(days=3)).isoformat(), "until": (start + timedelta(days=4)).isoformat()}
+
+        async def recorded(key):
+            return (await get("/api/changes", window | {"attributeKey": key}))["items"]
+
+        for connection, gid in ((cid, "7"), (peer_id, "7"), (peer_id, long_id)):
+            rows = await recorded(f"group:{connection}:{gid}")
+            assert [(r["change"], r["subjectId"], r["mdmConnectionId"]) for r in rows] == [
+                ("removed", "changing", connection),
+                ("added", "changing", connection),
+            ]
+            assert all(r["entryIdentity"]["groupId"] == gid and r["subjectKind"] == "computer" for r in rows)
+        # Group 9's occupied day is inventory evidence only.
+        assert await recorded(f"group:{cid}:9") == []
         later = await get(f"/api/attributes/group:{cid}:8/history")
         unknown = later["values"].index("unknown")
         assert [row["counts"][unknown] for row in later["days"]] == [2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 1, 1]
@@ -122,6 +146,6 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         for url in (path, f"/api/attributes/{attr}/breakdown", f"/api/attributes/{attr}/history"):
             assert (await foreign.get(url)).status_code == 404
     async with session_for_tenant(owner["tenant_id"]) as db:
-        await db.execute(delete(Device).where(Device.mdm_connection_id == cid))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == cid))
+        await db.execute(delete(Device).where(Device.mdm_connection_id.in_([cid, peer_id])))
+        await db.execute(delete(MdmConnection).where(MdmConnection.id.in_([cid, peer_id])))
         await db.commit()

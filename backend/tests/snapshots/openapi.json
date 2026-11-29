@@ -16729,6 +16729,42 @@
         "parameters": [
           {
             "in": "query",
+            "name": "attributeKey",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 272,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Attributekey"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deviceScope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Devicescope"
+            }
+          },
+          {
+            "in": "query",
             "name": "connectionId",
             "required": false,
             "schema": {

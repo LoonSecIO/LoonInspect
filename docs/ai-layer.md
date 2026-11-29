@@ -791,7 +791,7 @@ leave the pod when the selected provider runs elsewhere.
 | --- | --- |
 | `attribute_value` · device and attribute key | Current value, previous and new value and change time, attribute label, origin and type, available definition (description, input type and choices), same-value count and the top three fleet values, OS version, model, managed status and last inventory. |
 | `change` · change row | Field, old and new value, level, previous and current observation times and trigger, related changes on the same Mac within that interval, and the count of other Macs with the same change that day. A first observation identifies the missing lower bound. |
-| `group_membership` · device and group | Recorded membership (in, out or unknown), when it began, ordered criteria with the Mac's mapped current values, missing mappings and the time of the last criteria change. Static membership is identified as manually assigned. Explain does not recalculate membership. |
+| `group_membership` · device and group | Observed membership, a confirming membership-change time when available, manual or smart membership basis, last observed criteria edit, and explicitly mapped built-in field names with eligible structured values. |
 
 Personal values are withheld from every model copy, including values in change history
 and group criteria: #987 builds that for attribute values, and #988 and #989 are held to
@@ -804,6 +804,8 @@ after omissions and budgeting. The [Explain boundary](ai-threat-model.md#explain
 defines the reply and its grounding check. This registration adds no provider call.
 
 For `attribute_value`, dispatch with the tenant session, device ID and registry key. Pass the parsed `deviceScope` as `device_scope` when present. The inventory source is required. Fleet counts use distinct Macs per literal value. A chart opt-in exposes extension attribute buckets to the reader. Custom answers, personal or identifying values and unclassified free-text answers stay in the reader’s copy, including in change history and top values. Structured posture values can be disclosed on a fleet of any size.
+
+For `group_membership`, pass the device ID, the connection-qualified `group:<connectionId>:<groupId>` key and the parsed `deviceScope`. Inventory supplies the current state. The change log dates it only when the recorded edit still confirms that state through the latest observed membership transition. Definitions supply the ordered criteria and their edit time. A supported comparison can disclose its criterion position, canonical operator and validated structured target beside the Mac’s eligible value. Custom names, arbitrary literals and personal answers stay in the reader’s copy. Jamf evaluates the criteria.
 
 The shared builder in `app/ai/explain_evidence.py` (#986) implements the two copies.
 Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping groups eligible field names under `inventory`, `change_log` and `definitions`; the settings card uses it to preview the selected sources. Individual facts default to reader-only.

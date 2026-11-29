@@ -33,7 +33,8 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
         await db.flush()
         cid = source.id
 
-        async def observe(observation, stamp):
+        async def observe(observation, stamp, source=source):
+            cid = source.id
             result = await record_observation(
                 db, connection_id=cid, observation=observation, aperture_digest=marker, collected_at=stamp, trigger="sweep"
             )
@@ -100,6 +101,13 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
             aperture_digest=marker,
             trigger="sweep",
         )
+        # Both connections use the same definition ID and label. Include an empty-answer
+        # removal and addition on a Mac whose departure tail has since expired.
+        for connection, subject in ((source, "gone"), (source, "outside"), (peer, "old")):
+            for minutes, present in ((1, True), (1440, False), (2879, True), (2880, False)):
+                entries = [{"definitionId": marker, "name": "Choices", "values": []}] if present else []
+                obs = canonicalize_computer({"id": subject, "extensionAttributes": entries})
+                await observe(obs, baseline + timedelta(minutes=minutes), connection)
         await db.commit()
     scope = {"connectionId": cid, "rules": [{"field": "managed", "value": "true"}]}
     params = {"deviceScope": json.dumps(scope), "days": 30}
@@ -111,6 +119,26 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
             return response.json()
 
         result = await read("field:hardware.modelIdentifier")
+        query = {
+            "since": (baseline + timedelta(days=1)).isoformat(),
+            "until": (baseline + timedelta(days=2)).isoformat(),
+            "deviceScope": json.dumps({"rules": [{"field": "managed", "value": "true"}]}),
+            "attributeKey": f"ea:{cid}:{marker}",
+        }
+
+        async def changes(**extra):
+            return (await client.get("/api/changes", params=query | extra)).raise_for_status().json()
+
+        feed = await changes()
+        assert {(r["mdmConnectionId"], r["subjectId"]) for r in feed["items"]} == {(cid, "gone"), (cid, "old")}
+        assert [r["change"] for r in feed["items"] if r["subjectId"] == "gone"] == ["added", "removed"]
+        assert feed["total"] == 4 and feed["devicesTotal"] == 2
+        page = await changes(page=2, pageSize=1)
+        assert page["total"] == 4 and page["items"] == feed["items"][1:2]
+        scalar = await changes(attributeKey="field:hardware.modelIdentifier")
+        assert [r["newValue"]["value"] for r in scalar["items"]] == ["C", "B"]
+        async with _client(tenants["t1"]) as foreign:
+            assert (await foreign.get("/api/changes", params=query)).status_code == 422
         by_date = {row["day"]: row for row in result["days"]}
 
         def day(offset):
