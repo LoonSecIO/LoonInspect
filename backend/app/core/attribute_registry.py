@@ -24,6 +24,9 @@ class Attribute(BaseModel):
 
 
 _IDENTIFIER = {
+    "general.assetTag",
+    "general.barcode1",
+    "general.barcode2",
     "hardware.serialNumber",
     "hardware.provisioningUdid",
     "hardware.macAddress",
