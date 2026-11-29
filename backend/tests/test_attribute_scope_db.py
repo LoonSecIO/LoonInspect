@@ -1,6 +1,8 @@
 """Exercise registry comparisons through the device list and the saved report."""
 
+import csv
 import json
+from io import StringIO
 
 from sqlalchemy import select
 
@@ -75,6 +77,11 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
             assert response.status_code == 200, response.text
             rows = {row["externalId"]: row["attributeValues"] for row in response.json()["items"]}
             assert rows == {i: expected[i] for i in ids}
+            exported = await viewer.get("/api/devices/export.csv", params=response.request.url.params)
+            assert exported.status_code == 200
+            assert [row["Serial number"] for row in csv.DictReader(StringIO(exported.text))] == [
+                row["serialNumber"] for row in response.json()["items"]
+            ]
     response = await listing(ea, [rule(ea, "contains", "%")])
     assert [row["externalId"] for row in response.json()["items"]] == ["1"]
     whitespace = await listing(ea, [rule(ea, "is", " ")])
