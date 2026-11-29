@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§34, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§35, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -78,6 +78,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§33** ["A patch-policy walk is refused, or Jamf or Fleet cannot date
   it"](#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
 - **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
+- **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -4886,3 +4887,10 @@ A quarantined definition is hidden there too.
 3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
 4. The filename carries the UTC export time and the latest successful device sweep for a single represented connection. `multiple` means the rows span connections; `none` means a single sweep ID is unavailable. The audit event lists the checkpoint for each represented connection, with null where no completed sweep is recorded. Devices can change after a checkpoint.
 5. If the Export CSV button is missing, open Devices and check that the account has `device:read`. If the button has no count and is disabled, wait for the list or resolve its refusal. If the download fails, follow the displayed refusal. For the generic download error, check connectivity and that the response still carries its attachment filename.
+
+## 35. "An attribute or group page shows no chart, no values, or a count that looks wrong"
+
+1. Check the device scope above the chart. An empty scope result has no Macs to count. The table and CSV use the same filter. The extra attribute column appears in the table; the CSV uses its standard columns.
+2. For a personal attribute or identifier, read the values in the table. If value charts are off for a custom attribute, ask an admin to check **Allow value charts** for its definition on its connection in Devices › Attributes. For an unavailable key, check the registry and collection quarantine. For a departed definition, check whether it still exists on the named Jamf connection.
+3. A Mac with several answers can count in several bars. **Other** counts distinct Macs with omitted values. **No value** means a reported empty extension attribute. **Not reported** includes missing answers and, for built-ins, empty answers. A bucket without an exact device filter shows its count and explanation.
+4. For a missing group, follow [the connection, list filters and census checks in §15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing).
