@@ -9,11 +9,14 @@ from sqlalchemy import delete, select
 
 from app.ai.explain_evidence import SYSTEM, Evidence, Fact
 from app.ai.providers import Provider, Wire
-from app.core.ai import AIConsentMissing
+from app.core.ai import AIConsentMissing, AIFeaturesDisabled
 from app.core.ai_configs import saved_config
 from app.core.auth import SESSION_COOKIE, authenticate, create_session, revoke_session
+from app.core.database import session_for_tenant
 from app.core.explain_completion import complete_explain
-from app.models.schema import Account, AIUsageAttempt, AIUsageDaily, AIUsageWork
+from app.core.feature_flags import AI_FEATURES_FLAG
+from app.core.tenancy import OPERATIONAL_TENANT_ID
+from app.models.schema import Account, AIUsageAttempt, AIUsageDaily, AIUsageWork, DataSharingSettings, FeatureFlag
 from app.schemas.explain import ModelReply
 from tests.test_changes_prompt_db import VIEWER, Recorder, _ai_rows, _reply, _reset, _saved, _switches, accounts, pytestmark  # noqa: F401
 
@@ -169,7 +172,8 @@ async def attribute_scope():
 
 @pytest.mark.parametrize("serial", [False, True], ids=["wire", "apple"])
 @pytest.mark.parametrize(
-    "action", ["cancel", "timeout", "withdraw_consent", "revoke_session", "disable_source", "quarantine", "deliver"]
+    "action",
+    ["cancel", "timeout", "withdraw_consent", "disable_flag", "revoke_session", "disable_source", "quarantine", "deliver"],
 )
 async def test_dispatch_after_capacity(db, invoke, serial, action, monkeypatch, accounts, attribute_scope):  # noqa: F811
     from app.ai import adapters
@@ -242,8 +246,19 @@ async def test_dispatch_after_capacity(db, invoke, serial, action, monkeypatch, 
                 with pytest.raises(TimeoutError):
                     await click
             else:
-                if action == "withdraw_consent":
-                    await _switches(db, flag=True, consent=False)
+                if action in {"withdraw_consent", "disable_flag"}:
+                    consent = await db.scalar(select(DataSharingSettings))
+                    flag = await db.scalar(select(FeatureFlag).where(FeatureFlag.key == AI_FEATURES_FLAG))
+                    async with session_for_tenant(OPERATIONAL_TENANT_ID) as admin:
+                        if action == "withdraw_consent":
+                            await _switches(admin, flag=True, consent=False)
+                        else:
+                            from app.api.feature_flags import update_feature_flag
+                            from app.schemas.feature_flags import FeatureFlagUpdate
+
+                            await update_feature_flag(AI_FEATURES_FLAG, FeatureFlagUpdate(enabled=False), admin)
+                    assert consent.ai_inference and flag.enabled
+
                 if action == "revoke_session":
                     await revoke_session(db, login)
                     await db.commit()
@@ -262,7 +277,12 @@ async def test_dispatch_after_capacity(db, invoke, serial, action, monkeypatch, 
                     with pytest.raises(ValueError, match=f"^{reason}$"):
                         await click
                 else:
-                    with pytest.raises(AIConsentMissing if action == "withdraw_consent" else HTTPException) as exc:
+                    refusal = {
+                        "withdraw_consent": AIConsentMissing,
+                        "disable_flag": AIFeaturesDisabled,
+                        "revoke_session": HTTPException,
+                    }
+                    with pytest.raises(refusal[action]) as exc:
                         await click
                     if action == "revoke_session":
                         assert exc.value.status_code == 401
