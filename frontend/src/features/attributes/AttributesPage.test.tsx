@@ -17,11 +17,10 @@ function Location() {
   const navigate = useNavigate();
   return <><output>{search}</output><button onClick={() => navigate(-1)}>Back</button></>;
 }
-function open(query = "", admin = false, locale = "en") {
+function open(query = "", admin = false, locale = "en", rows = [builtIn, custom, { ...custom, key: "ea:8:42", departed: true, chartable: true }]) {
   vi.mocked(useHasPermission).mockImplementation(permission => admin || permission === PERMISSIONS.DEVICE_READ);
   localStorage.setItem("locale", locale);
-  const fetch = vi.fn().mockResolvedValueOnce(Response.json([builtIn, custom,
-    { ...custom, key: "ea:8:42", departed: true, chartable: true }]));
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(rows));
   vi.stubGlobal("fetch", fetch);
   render(<LocaleProvider><MemoryRouter initialEntries={["/devices/attributes" + query]}>
     <Location /><AttributesPage />
@@ -63,6 +62,28 @@ it("filters independently by section and origin from the address bar and control
   fireEvent.change(screen.getByLabelText("Origin"), { target: { value: "jamf_inventory" } });
   expect(screen.queryByText("Rollout")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("?origin=jamf_inventory");
+});
+
+it.each(["extension_attributes", "__proto__"])("shows the bookmarked section %s when there are no rows for it", async key => {
+  open("?section=" + key, false, "en", [builtIn]);
+  await screen.findByText("No attributes match these filters.");
+  const section = screen.getByRole<HTMLSelectElement>("combobox", { name: "Section" });
+  expect(section.value).toBe(key);
+  fireEvent.change(section, { target: { value: "" } });
+  expect(screen.getByText("Serial number")).toBeTruthy();
+});
+
+it("retries a revocation after an incomplete acknowledgement", async () => {
+  const fetch = open("", true);
+  const chart = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Allow value charts for Rollout (ea:8:42)" });
+  fetch.mockResolvedValueOnce(Response.json({}));
+  fireEvent.click(chart);
+  await screen.findByRole("alert");
+  expect(chart.checked).toBe(true);
+  fetch.mockResolvedValueOnce(Response.json({ chartable: false }));
+  fireEvent.click(chart);
+  await waitFor(() => expect(chart.checked).toBe(false));
+  expect(fetch.mock.calls.slice(1).map(call => call[1].body)).toEqual(['{"chartable":false}', '{"chartable":false}']);
 });
 
 it("applies a confirmed chart opt-in only to its EA and keeps the prior state on a failed save", async () => {

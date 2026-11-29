@@ -49,7 +49,9 @@ export function AttributesPage() {
     if (value) next.set(key, value); else next.delete(key);
     setParams(next, { replace: key === "q" });
   }
-  const sections = [...new Set(entries?.map(row => row.section))];
+  const sections = new Set(entries?.map(row => row.section));
+  if (section) sections.add(section);
+  const sectionLabel = (key: string) => Object.hasOwn(t.changes.sections, key) ? t.changes.sections[key] : key;
   const label = (row: Attribute) => words.fieldLabels[row.key] ?? row.label;
   const rows = entries?.filter(row => label(row).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
     (!origin || row.origin === origin) && (!section || row.section === section) && (!trackedOnly || row.tracked));
@@ -64,6 +66,10 @@ export function AttributesPage() {
         `/attributes/ea/${connection}/${encodeURIComponent(definition)}/chartability`,
         { method: "PUT", json: { chartable: !row.chartable } }
       );
+      if (typeof saved?.chartable !== "boolean") {
+        setSaveError(row.key);
+        return;
+      }
       setEntries(previous => previous?.map(item => item.key === row.key ? { ...item, chartable: saved.chartable } : item) ?? null);
     } catch {
       setSaveError(row.key);
@@ -78,11 +84,12 @@ export function AttributesPage() {
       <label>{words.search}<Input type="search" value={search} onChange={e => filter("q", e.target.value)} /></label>
       <label>{words.origin}<select className={selectStyle} value={origin} onChange={e => filter("origin", e.target.value)}>
         <option value="">{words.allOrigins}</option>
+        {origin && !Object.hasOwn(words.origins, origin) && <option value={origin}>{origin}</option>}
         {Object.entries(words.origins).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
       </select></label>
       <label>{words.section}<select className={selectStyle} value={section} onChange={e => filter("section", e.target.value)}>
         <option value="">{words.allSections}</option>
-        {sections.map(key => <option key={key} value={key}>{t.changes.sections[key] ?? key}</option>)}
+        {[...sections].map(key => <option key={key} value={key}>{sectionLabel(key)}</option>)}
       </select></label>
       <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={trackedOnly}
         onChange={e => filter("tracked", e.target.checked ? "1" : "")} />{words.trackedOnly}</label>
@@ -103,7 +110,7 @@ export function AttributesPage() {
               {row.departed && <small className="block">{words.departed}</small>}
             </th>
             <td className={cell}>{words.origins[row.origin]}</td>
-            <td className={cell}>{t.changes.sections[row.section] ?? row.section}</td>
+            <td className={cell}>{sectionLabel(row.section)}</td>
             <td className={cell}>{words.types[row.dataType ?? ""] ?? row.dataType ?? words.unknown}</td>
             <td className={cell}>{t.changes.levels[row.level] ?? row.level} · {row.tracked ? words.tracked : words.untracked}</td>
             {canConfigure && <td className={cell}>{row.origin === "jamf_extension_attribute" &&
