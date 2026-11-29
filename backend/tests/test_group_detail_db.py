@@ -71,7 +71,7 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
             await observe(canonicalize_computer(raw, ["general"] if ids is None else ["group_memberships"]), hour, connection)
 
         long_id = "9" * 255
-        for gid in ("7", long_id):
+        for gid in ("7", long_id, "42&other=3"):
             await observe(canonicalize_smart_group({"id": gid, "name": "Selected"}), connection=peer)
         for hour, ids in [(49, []), (72, [7]), (95, [])]:
             await membership(hour, [9, *ids])
@@ -105,6 +105,8 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         assert (detail["kind"], detail["membershipBasis"]) == ("smart", "last_inventory")
         assert [datetime.fromisoformat(d) for d in detail["definitionChanges"]] == [start + timedelta(days=1)]
         assert (detail["members"], detail["notMembers"], detail["unknown"], detail["attributeKey"]) == (1, 0, 1, attr)
+        encoded = await get(f"/api/groups/{peer_id}/42%26other%3D3")
+        assert encoded["jamfUrl"] == "https://peer.example.invalid/smartComputerGroups.html?id=42%26other%3D3"
         static = await get(f"/api/groups/{cid}/8")
         assert static["jamfUrl"] == "https://group.example.invalid/staticComputerGroups.html?id=8"
         assert (static["criteria"], static["membershipBasis"], static["kind"]) == ([], "manual_assignment", "static")
@@ -152,10 +154,13 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
                 counts = dict(zip(timeline["values"], row["counts"], strict=True))
                 assert {key: n for key, n in counts.items() if n} == dict(Counter(["unknown", state]))
         async with session_for_tenant(owner["tenant_id"]) as db:
+            source = await db.get(MdmConnection, cid)
+            source.base_url = "https://reader:private@group.example.invalid"
             await merge_policy_settings(db, {"mutedGroups": ["7"]})
             await db.commit()
         assert (await get(f"/api/attributes/{attr}/history"))["reason"] == "muted"
-        assert (await get(path))["members"] == 1
+        detail = await get(path)
+        assert detail["members"] == 1 and detail["jamfUrl"] is None
     async with _client(tenants["t1"]) as foreign:
         for url in (path, f"/api/attributes/{attr}/breakdown", f"/api/attributes/{attr}/history"):
             assert (await foreign.get(url)).status_code == 404

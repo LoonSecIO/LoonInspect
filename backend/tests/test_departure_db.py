@@ -125,6 +125,7 @@ async def test_a_deleted_group_departs_once_and_returns_when_it_is_named_again(d
 
 
 async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: FakeJamf, connection) -> None:
+    from app.api.groups import group_detail
     from app.api.smart_groups import smart_group_cost
     from app.mdm.collections import run_enabled_collections
     from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION
@@ -145,8 +146,6 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
     assert [item.id for item in costs.items if item.mdm_connection_id == connection.id] == ["1"]
 
     # The fake's transient 200 is an object with no results array or group detail.
-    from app.api.groups import group_detail
-
     for endpoint in ("static-groups?", "smart-groups?", "smart-groups/1"):
         gid = "978" if endpoint.startswith("static") else "1"
         for status in (403, 200):
