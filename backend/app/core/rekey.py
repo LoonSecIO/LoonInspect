@@ -76,22 +76,33 @@ async def rekey_session(db: AsyncSession, summary: RekeySummary) -> None:
         where = " AND ".join(f"{_quoted(k)} = :{k}" for k in keys)
         # A collector can replace this value after our SELECT and before our UPDATE.
         rewrite = text(f"UPDATE {_quoted(table.name)} SET {held} = :value WHERE {where} AND {held} = :original")
+        reread = text(f"SELECT {held} FROM {_quoted(table.name)} WHERE {where}")
         for row in rows.mappings():
-            try:
-                plaintext, opened_with = open_stored(row["stored"])
-            except (StoredValueUnknownKeyId, StoredValueUnreadable):
-                summary.unreadable += 1
-                place = f"{table.name}.{column.name}"
-                if place not in summary.unreadable_in:
-                    summary.unreadable_in.append(place)
-                continue
-            if opened_with == "current":
-                summary.current += 1
-                continue
-            result = await db.execute(
-                rewrite, {"value": encrypt_value(plaintext), "original": row["stored"], **{k: row[k] for k in keys}}
-            )
-            summary.rewritten += result.rowcount
+            key = {k: row[k] for k in keys}
+            stored = row["stored"]
+            # A value replaced under the pass is read and judged again, so each one ends in a counter. A process
+            # still on the old key writes under it, and "complete" over that value would lose the key that opens it.
+            for _ in range(5):  # more replacements of one value than this is not a race, and startup waits on this pass
+                if stored is None:
+                    break
+                try:
+                    plaintext, opened_with = open_stored(stored)
+                except (StoredValueUnknownKeyId, StoredValueUnreadable):
+                    summary.unreadable += 1
+                    place = f"{table.name}.{column.name}"
+                    if place not in summary.unreadable_in:
+                        summary.unreadable_in.append(place)
+                    break
+                if opened_with == "current":
+                    summary.current += 1
+                    break
+                result = await db.execute(rewrite, {"value": encrypt_value(plaintext), "original": stored, **key})
+                if result.rowcount:
+                    summary.rewritten += 1
+                    break
+                stored = (await db.execute(reread, key)).scalar()
+            else:
+                raise RuntimeError(f"{table.name}.{column.name}: a value kept changing while rotation was rewriting it")
         await db.commit()
 
 

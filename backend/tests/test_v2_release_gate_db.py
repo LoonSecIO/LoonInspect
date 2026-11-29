@@ -188,6 +188,7 @@ async def test_the_v1_0_0_to_head_walk_enables_nothing_and_keeps_every_answer(db
 
         for tenant, tier in ((OFF_TENANT, "off"), (KEYS_TENANT, "keys")):
             _act(connection, tenant)
+            assert not connection.scalar(text("SELECT EXISTS (SELECT FROM explain_settings WHERE enabled)"))
             # Consent is untouched, and the v2 columns arrive empty: no upload, no credential, no receipt.
             row = connection.execute(
                 text("SELECT tier, intelligence_credential, participation_receipt FROM data_sharing_settings")

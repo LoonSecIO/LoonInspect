@@ -769,16 +769,18 @@ reads only this page.
 
 ## Sensitive fleet text
 
-Extension attribute scripts and other sensitive text have a dedicated, tenant-isolated
-store. Bodies are encrypted with the instance key and take part in its ordinary rotation.
-Each tenant, connection and live extension attribute definition can hold one current
-script. A collector replaces it on edit and clears it on script removal or object
-departure in the same transaction as the definition update. Deleting the connection
-also clears its scripts. Historical observations do not retain script bodies.
+Fleet text that holds secrets, an extension attribute's script first, has a dedicated,
+tenant-isolated store. Bodies are encrypted with the instance key and take part in its
+ordinary rotation. The store holds one current body for each owner: a kind of object and
+its id on one connection. Deleting the connection clears its bodies, and no observation
+holds a script body. **Not built: nothing writes to the store yet.** #977 builds the
+collector, which is to replace a script when it is edited and clear it when the script or
+its definition goes, in the same transaction as the definition update.
 
-The stored change records only that the script changed. Its old and new values are
-empty. Change lists, reports, exports and outbound events therefore receive neither
-the script nor its digest. The same restriction applies to sharing and MCP.
+A script edit is recorded as "script changed" with empty old and new values, so the change
+lists, reports, exports and outbound events that read that record receive neither the
+script nor its digest. The same restriction applies to sharing and MCP. The rule is ahead
+of #977: until it lands, no extension attribute definition produces a change record.
 
 Sensitive text inference requires trusted runtime evidence that this request executes
 on the device. The current adapters supply no such evidence, so every configured
