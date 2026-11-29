@@ -51,7 +51,7 @@ from app.ai.providers import (
     hostname_for,
     presented_host,
 )
-from app.core.ai import AIConsentMissing, AIFeaturesDisabled, require_ai
+from app.core.ai import AIConsentMissing, AIFeaturesDisabled, metadata_admission, require_ai
 from app.core.ai_activity import activity_report, live_report
 from app.core.ai_configs import SavedConfig, delete_config, keeps_key, list_configs, save_config, saved_config
 from app.core.ai_usage import RETENTION_DAYS, accepted, recorder, usage_report
@@ -213,9 +213,14 @@ async def selected_window(db, config, selection, base, destination, host, transp
         return None
     window = selection.get("contextTokens")
     if window is None and selection["reason"] == "pinned":
-        await require_ai(db, feature=AI_MODEL_LISTING_FEATURE, destination=destination, carries_no_fleet_data=True)
         window = await pinned_window(
-            WIRE_FOR[provider], base, model, key=config.api_key_encrypted, host=host, transport=transport
+            WIRE_FOR[provider],
+            base,
+            model,
+            key=config.api_key_encrypted,
+            host=host,
+            transport=transport,
+            admit_metadata=metadata_admission(db, AI_MODEL_LISTING_FEATURE, destination),
         )
     if window is not None:
         return window

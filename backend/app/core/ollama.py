@@ -4,7 +4,7 @@ from fastapi import HTTPException
 
 from app.ai.adapters import AdapterError, discover_ollama
 from app.ai.providers import Provider
-from app.core.ai import AIRefused, require_ai
+from app.core.ai import AIRefused, metadata_admission, require_ai
 
 
 def validate_policy(provider, base, policy):
@@ -13,19 +13,41 @@ def validate_policy(provider, base, policy):
 
 
 async def select_model(
-    db, *, provider, pinned, policy, base, destination, host, key, transport=None, connect_ip=None, preview=False
+    db,
+    *,
+    provider,
+    pinned,
+    policy,
+    base,
+    destination,
+    host,
+    key,
+    transport=None,
+    connect_ip=None,
+    preview=False,
+    gate_at_admission=False,
 ):
     if not policy:
         return {"model": pinned, "reason": "pinned", "installed": [], "loaded": [], "digest": None}
     validate_policy(provider, base, policy)
+    admit = None
     try:
-        await require_ai(db, feature="ollama_model_discovery", destination=destination, carries_no_fleet_data=True)
+        if gate_at_admission:
+            admit = metadata_admission(db, "ollama_model_discovery", destination)
+        else:
+            await require_ai(db, feature="ollama_model_discovery", destination=destination, carries_no_fleet_data=True)
+        return await discover_ollama(
+            base,
+            policy,
+            api_key=key,
+            host=host,
+            transport=transport,
+            connect_ip=connect_ip,
+            preview=preview,
+            admit_metadata=admit,
+        )
     except AIRefused as exc:
         raise HTTPException(409, str(exc)) from exc
-    try:
-        return await discover_ollama(
-            base, policy, api_key=key, host=host, transport=transport, connect_ip=connect_ip, preview=preview
-        )
     except AdapterError as exc:
         fallback = policy.get("fallback")
         return {
