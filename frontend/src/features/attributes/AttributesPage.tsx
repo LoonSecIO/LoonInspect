@@ -6,8 +6,8 @@ import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
-type Origin = "jamf_inventory" | "jamf_extension_attribute";
-interface Attribute {
+type Origin = "jamf_inventory" | "jamf_extension_attribute" | "jamf_group";
+export interface Attribute {
   key: string;
   label: string;
   origin: Origin;
@@ -105,8 +105,9 @@ export function AttributesPage() {
             {canConfigure && <th className={cell}>{words.allowCharts}</th>}
           </tr></thead>
           <tbody className="divide-y">{rows.map(row => <tr key={row.key}>
-            <th scope="row" className={cell}>{label(row)}
-              {row.origin === "jamf_extension_attribute" && <small className="block font-normal text-muted-foreground">{row.key}</small>}
+            <th scope="row" className={cell}><Link className="underline" to={{ pathname: "/devices/attributes/" + encodeURIComponent(row.key),
+                search: new URLSearchParams({ deviceScope: params.get("deviceScope") ?? "{}" }).toString() }}>{label(row)}</Link>
+              {row.origin !== "jamf_inventory" && <small className="block font-normal text-muted-foreground">{row.key}</small>}
               {row.departed && <small className="block">{words.departed}</small>}
             </th>
             <td className={cell}>{words.origins[row.origin]}</td>

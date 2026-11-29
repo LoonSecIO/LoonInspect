@@ -9,8 +9,7 @@ from app.api.smart_groups import group_definitions, ranked_groups
 from app.core.auth import require
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
-from app.core.group_membership import definitions as observed_groups
-from app.core.group_membership import membership_answers, projection_join
+from app.core.group_membership import group_rows, membership_answers, projection_join
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
 from app.models.schema import DeviceGroupMembership, ObservationSpan
@@ -44,18 +43,12 @@ async def membership_counts(db, scope):
     return populations, members
 
 
-def definition_edits():
+def definition_edits(*columns):
     span, previous = ObservationSpan, aliased(ObservationSpan)
-    return (
-        select(span.mdm_connection_id, span.subject_id, span.first_observed_at)
-        .join(previous, previous.id == span.previous_id)
-        .where(
-            span.subject_kind == SUBJECT_COMPUTER_GROUP,
-            span.section_digests[GROUP_DEFINITION_SECTION].astext.is_distinct_from(
-                previous.section_digests[GROUP_DEFINITION_SECTION].astext
-            ),
-        )
-    )
+    new = span.section_digests[GROUP_DEFINITION_SECTION].astext
+    old = previous.section_digests[GROUP_DEFINITION_SECTION].astext
+    revisions = select(*columns).join(previous, previous.id == span.previous_id)
+    return revisions.where(span.subject_kind == SUBJECT_COMPUTER_GROUP, new.is_distinct_from(old))
 
 
 @router.get("/api/groups", dependencies=[Depends(require(Permission.DEVICE_READ))])
@@ -72,10 +65,8 @@ async def groups(
     totals, counts = await membership_counts(db, scope)
 
     span = ObservationSpan
-    changes = (
-        definition_edits()
-        .with_only_columns(span.mdm_connection_id, span.subject_id, func.max(span.first_observed_at))
-        .group_by(span.mdm_connection_id, span.subject_id)
+    changes = definition_edits(span.mdm_connection_id, span.subject_id, func.max(span.first_observed_at)).group_by(
+        span.mdm_connection_id, span.subject_id
     )
     last_change = {(conn, gid): stamp for conn, gid, stamp in await db.execute(changes)}
     items = []
@@ -121,16 +112,13 @@ async def group_detail(
     await prepare_scope(db, scope)
     span = ObservationSpan
     identity = (span.mdm_connection_id == connection_id, span.subject_id == group_id)
-    definition = (await db.execute(observed_groups().where(*identity))).one_or_none() if 0 < connection_id <= 2147483647 else None
+    definition = (await db.execute(group_rows().where(*identity))).one_or_none() if 0 < connection_id <= 2147483647 else None
     if definition is None:
         raise HTTPException(404, "Group unavailable. Check the connection, group ID and catalog collection.")
     current, body = definition
-    key = f"group:{connection_id}:{group_id}"
     answers = membership_answers(scoped_devices(scope), connection_id, group_id).subquery()
     counts = dict((await db.execute(select(answers.c.answer, func.count()).group_by(answers.c.answer))).all())
-    dates = await db.scalars(
-        definition_edits().where(*identity).with_only_columns(span.first_observed_at).order_by(span.first_observed_at.desc())
-    )
+    dates = await db.scalars(definition_edits(span.first_observed_at).where(*identity).order_by(span.first_observed_at.desc()))
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     smart = body.get("smartGroup") is not False
     return GroupDetail(
@@ -143,7 +131,7 @@ async def group_detail(
         membership_basis="last_inventory" if smart else "manual_assignment",
         definition_changes=list(dates),
         departed_at=departed.get((connection_id, group_id)),
-        attribute_key=key,
+        attribute_key=f"group:{connection_id}:{group_id}",
         members=counts.get("in", 0),
         not_members=counts.get("not_in", 0),
         unknown=counts.get("unknown", 0),

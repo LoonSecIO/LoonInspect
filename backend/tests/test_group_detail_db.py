@@ -36,32 +36,18 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         cid = source.id
 
         async def observe(observation, hours=0):
-            stamp = start + timedelta(hours=hours)
-            result = await record_observation(
-                db, connection_id=cid, observation=observation, aperture_digest="test", trigger="sweep", collected_at=stamp
-            )
-            await derive_and_record(
-                db, connection=source, observation=observation, result=result, trigger="sweep", collected_at=stamp
-            )
+            event = {"observation": observation, "collected_at": start + timedelta(hours=hours), "trigger": "sweep"}
+            result = await record_observation(db, connection_id=cid, aperture_digest="test", **event)
+            await derive_and_record(db, connection=source, result=result, **event)
 
         await observe(canonicalize_smart_group({"id": 7, "name": "Old"}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Selected", "siteId": "1", "criteria": criteria[::-1]}), 24)
         await observe(canonicalize_static_group({"id": 8, "name": "Static"}), 96)
         await observe(canonicalize_static_group({"id": 9, "name": "Seen in inventory first"}), 96)
         for subject in ("changing", "missing", "unmanaged"):
-            db.add(
-                Device(
-                    mdm_connection_id=cid,
-                    external_id=subject,
-                    mdm_provider="jamf",
-                    hostname=subject,
-                    serial_number=subject,
-                    managed=subject != "unmanaged",
-                )
-            )
+            identity = {"mdm_connection_id": cid, "mdm_provider": "jamf", "external_id": subject}
+            db.add(Device(**identity, hostname=subject, serial_number=subject, managed=subject != "unmanaged"))
             await observe(canonicalize_computer({"id": subject}, ["general"]))
-        for hour, version in [(1, "1"), (2, "2")]:
-            await observe(canonicalize_computer({"id": "unmanaged", "operatingSystem": {"version": version}}), hour)
         for hour, ids in [(49, [9]), (73, [9, 7]), (74, [9]), (97, [9, 7]), (145, None), (193, [7])]:
             raw = {"id": "changing"}
             if ids is not None:
@@ -81,9 +67,7 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
     async with _client(owner) as client:
 
         async def get(url, query=params):
-            response = await client.get(url, params=query)
-            assert response.status_code == 200, response.text
-            return response.json()
+            return (await client.get(url, params=query)).raise_for_status().json()
 
         detail = await get(path)
         assert detail["criteria"] == criteria
@@ -104,6 +88,7 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
             assert all(row["attributeValues"] == [value] for row in devices["items"])
         foreign_scope = {"deviceScope": json.dumps({"connectionId": owner["connection_id"]})}
         assert (await get(f"/api/attributes/{attr}/breakdown", foreign_scope))["total"] == 0
+        assert (await get("/api/devices", foreign_scope | {"mdmConnectionId": cid, "withAttribute": attr}))["total"] == 0
         history = await get(f"/api/attributes/{attr}/history")
         days = {row["day"]: dict(zip(history["values"], row["counts"], strict=True)) for row in history["days"]}
         assert days[(start + timedelta(days=1)).date().isoformat()]["unknown"] == 2

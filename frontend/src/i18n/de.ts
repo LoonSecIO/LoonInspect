@@ -375,6 +375,16 @@ export const de: Translations = {
       "Die technischen Details stehen in der Browser-Konsole. Sie werden hier bewusst nicht angezeigt: Ein Render-Fehler kann Fragmente der Daten dieser Instanz enthalten.",
     reload: "Seite neu laden"
   },
+  attributeDetail: {
+    unique: "Bei Kennungen und persönlichen Attributen erscheinen die Werte nur pro Gerät.", empty: "Kein Mac entspricht diesem Filter.",
+    noValue: "Kein Wert", notReported: "Nicht gemeldet", multi: "Ein Mac mit zwei Werten wird bei beiden gezählt.",
+    other: (n: number) => "Weitere (" + n + " Werte)", unparsed: "Nicht auswertbar", noExact: "Diese Anzahl lässt sich mit diesem Filter nicht exakt auswählen.",
+    departed: "Diese Definition ist entfallen. Prüfen Sie ihre Verbindung in Jamf.", breakdown: "Wertverteilung",
+    off: "Wertdiagramme sind deaktiviert. Bitten Sie einen Administrator, die Diagrammfreigabe für diese Definition und Verbindung zu prüfen.",
+    unavailable: "Attribut nicht verfügbar. Prüfen Sie Schlüssel, Verbindung und Quarantäne der Sammlung.",
+    failed: "Wertverteilung konnte nicht geladen werden. Prüfen Sie den Gerätefilter und laden Sie die Seite neu.", pie: "Kreisdiagramm anzeigen", bars: "Balken anzeigen",
+    range: (from: string | number, to: string | number) => String(from) + " – " + to,
+  },
   attributes: {
     fieldLabels: {
       "field:general.name": "Rechnername",
@@ -475,7 +485,7 @@ export const de: Translations = {
     search: "Nach Bezeichnung suchen", origin: "Herkunft", section: "Abschnitt", allOrigins: "Beliebige Herkunft", allSections: "Alle Abschnitte",
     label: "Bezeichnung", type: "Typ", tracking: "Änderungsverfolgung", trackedOnly: "Nur verfolgte Attribute", tracked: "Verfolgt", untracked: "Nicht verfolgt",
     allowCharts: "Wertdiagramme erlauben", chartLabel: (label: string, key: string) => `Wertdiagramme für ${label} (${key}) erlauben`,
-    origins: { jamf_inventory: "Jamf-Inventar", jamf_extension_attribute: "Jamf-Erweiterungsattribut" },
+    origins: { jamf_group: "Jamf-Gruppenmitgliedschaft", jamf_inventory: "Jamf-Inventar", jamf_extension_attribute: "Jamf-Erweiterungsattribut" },
     types: { string: "Text", boolean: "Boolescher Wert", integer: "Ganzzahl", date: "Datum" } as Record<string, string>,
     unknown: "Unbekannt", departed: "Entfallen", empty: "Keine Attribute entsprechen diesen Filtern.",
     loadError: "Attribute konnten nicht geladen werden. Laden Sie die Seite erneut.",

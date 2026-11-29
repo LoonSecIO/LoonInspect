@@ -8,7 +8,7 @@ from sqlalchemy import select, tuple_
 from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES_BY_KEY
 from app.core.attribute_registry import visible_definitions
 from app.core.attribute_values import answer_members, current_answers
-from app.core.group_membership import definitions
+from app.core.group_membership import group_rows
 from app.models.schema import Device, ObservationSpan
 
 
@@ -37,7 +37,7 @@ async def resolve_attributes(db, keys):
             )
     if group_ids:
         span = ObservationSpan
-        query = definitions().with_only_columns(span.mdm_connection_id, span.subject_id, span.label)
+        query = group_rows().with_only_columns(span.mdm_connection_id, span.subject_id, span.label)
         for conn, group, label in await db.execute(query.where(tuple_(span.mdm_connection_id, span.subject_id).in_(group_ids))):
             found[f"group:{conn}:{group}"] = ScopeAttribute(label or group, "string")
     if found.keys() != keys:
@@ -54,7 +54,7 @@ def device_answers(key, device_ids=None):
     if key.startswith(("ea:", "group:")):
         _, connection, definition = key.split(":", 2)
         population = population.where(
-            (definitions() if key.startswith("group:") else visible_definitions())
+            (group_rows() if key.startswith("group:") else visible_definitions())
             .where(ObservationSpan.mdm_connection_id == int(connection), ObservationSpan.subject_id == definition)
             .exists()
         )

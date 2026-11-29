@@ -44,16 +44,17 @@ async def set_chartability(
     return payload
 
 
-@router.get("/{key}/breakdown", dependencies=[Depends(require(Permission.DEVICE_READ))])
+@router.get("/{key}/breakdown", response_model_exclude_unset=True, dependencies=[Depends(require(Permission.DEVICE_READ))])
 async def attribute_breakdown(
     key: str,
     device_scope: str | None = Query(None, alias="deviceScope", max_length=12000),
+    exact: bool = False,
     limit: int = Query(25, ge=1, le=1000),
     db: AsyncSession = Depends(get_scope_snapshot_db),
 ) -> Breakdown:
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
-    return await breakdown(db, key, scope, limit)
+    return await breakdown(db, key, scope, limit, exact)
 
 
 @router.get("/{key}/history", dependencies=[Depends(require(Permission.DEVICE_READ))])

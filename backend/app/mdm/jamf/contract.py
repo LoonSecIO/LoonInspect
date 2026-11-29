@@ -620,6 +620,7 @@ class Observation:
     management_id: str | None = None
     label: str | None = None  # a display name for the subject, never hashed
     warnings: tuple[str, ...] = field(default=())
+    flat_definition_input: bool = False  # collection provenance, outside the hashed section
 
     @property
     def section_digests(self) -> dict[str, str]:
@@ -926,6 +927,13 @@ def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
     if definition_id is None:
         raise ValueError("extension attribute definition has no id")
 
+    input_type = raw.get("inputType")
+    if isinstance(input_type, str):
+        options = {"type": input_type}
+        choices = raw.get("popupMenuChoices")
+        if input_type == "POPUP" and isinstance(choices, list):
+            options["popupChoices"] = [choice for choice in choices if isinstance(choice, str)]
+        raw = {**raw, "inputType": options}
     body = canonical_document(raw, _EXTENSION_ATTRIBUTE_DEFINITION)
     content = SectionContent(
         name=DEFINITION_SECTION,
@@ -935,6 +943,7 @@ def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
     return Observation(
         subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
         subject_id=str(definition_id),
+        flat_definition_input=isinstance(input_type, str),
         sections={DEFINITION_SECTION: content},
         label=_optional_string(raw.get("name")),
     )

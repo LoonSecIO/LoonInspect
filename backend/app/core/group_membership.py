@@ -7,7 +7,7 @@ from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GRO
 from app.models.schema import DeviceGroupMembership, ObservationEntry, ObservationSection, ObservationSpan
 
 
-def definitions():
+def group_rows():
     span, section = ObservationSpan, ObservationSection
     return (
         select(span, section.body)
@@ -41,26 +41,18 @@ def coverage_boundaries(pop, same_subject, connection, group):
     section, entry = ObservationSection, ObservationEntry
     digest = span.section_digests["group_memberships"].astext
     was = previous.section_digests["group_memberships"].astext
-    member = (
-        select(entry.id)
-        .where(
-            entry.kind == "group_membership", entry.body["groupId"].astext == group, section.entry_digests.has_key(entry.digest)
-        )
-        .correlate(section)
-        .exists()
+    containing = (
+        select(section.digest)
+        .join_from(entry, section, section.entry_digests.has_key(entry.digest))
+        .where(entry.kind == "group_membership", entry.body["groupId"].astext == group)
+        .correlate(None)
     )
-    state = case((section.id.is_(None), "unknown"), (member, "in"), else_="not_in")
+    state = case((section.id.is_(None), "unknown"), (digest.in_(containing), "in"), else_="not_in")
+    subject = pop.c.mdm_connection_id, pop.c.external_id
+    unknown = func.jsonb_build_object("value", "unknown")
+    baseline = func.jsonb_build_object("value", state)
     return (
-        select(
-            pop.c.mdm_connection_id,
-            pop.c.external_id,
-            span.first_observed_at.label("stamp"),
-            func.jsonb_build_object("value", "unknown").label("before"),
-            func.jsonb_build_object("value", state).label("after"),
-            pop.c.id,
-            span.first_collected_at,
-            null(),
-        )
+        select(*subject, span.first_observed_at, unknown, baseline, pop.c.id, span.first_collected_at, null())
         .join_from(pop, span, same_subject(span))
         .outerjoin(previous, previous.id == span.previous_id)
         .outerjoin(section, section.digest == digest)
