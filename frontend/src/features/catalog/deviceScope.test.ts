@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { changeScope, defaultScope, newRule, readScope, scopeSize, type ScopeNode } from "./deviceScope";
 
 describe("nested device scope JSON", () => {
+  it("retains a registry key and rejects missing keys and range comparisons", () => {
+    const read = (key: string, operator: string) => readScope(JSON.stringify({ rules: [{ field: "attribute", key, value: "Pilot", operator }] }));
+    expect(read("ea:7:19", "is_not")?.rules[0]).toMatchObject({ key: "ea:7:19", operator: "is_not" });
+    expect(read("field:general.name", "unknown")).not.toBeNull();
+    for (const value of [" ", "🦉".repeat(255)]) {
+      expect(readScope(JSON.stringify({ rules: [{ field: "attribute", key: "ea:7:19", value }] }))?.rules[0]).toMatchObject({ value });
+    }
+    expect(read("", "is")).toBeNull();
+    expect(read("ea:7:19", "before")).toBeNull();
+  });
+
   it("round trips old flat scopes and nested AND/OR without losing connection", () => {
     const scope = { connectionId: 7, match: "all" as const, rules: [newRule(), { match: "any" as const, rules: [newRule("contact"), newRule("inventory")] }] };
     expect(readScope(JSON.stringify(scope))).toEqual(scope);

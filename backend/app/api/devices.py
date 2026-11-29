@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.catalog.service import title_names
+from app.core.attribute_scope import device_answers, display_values, resolve_attributes
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
 from app.core.config import settings
@@ -219,6 +220,7 @@ class DeviceSelection(NamedTuple):
     operator: VersionOperator
     page: int
     page_size: int
+    attribute_keys: set[str]
 
 
 async def device_selection(
@@ -265,10 +267,11 @@ async def device_selection(
         ),
     ] = None,
 ) -> DeviceSelection:
+    attribute_keys = set()
     stmt = select(Device)
     if device_scope is not None:
         scope = parse_scope(device_scope)
-        await prepare_scope(db, scope)
+        attribute_keys = set(await prepare_scope(db, scope))
         population = scoped_devices(scope)
         stmt = stmt.where(Device.id.in_(select(population.c.id)))
     elif not include_departed:
@@ -361,15 +364,19 @@ async def device_selection(
     # pass to matter. The eq case (the default) stays a normal indexed SQL filter.
     version = os_version if os_version_operator != VersionOperator.eq else None
     return DeviceSelection(
-        stmt.order_by(Device.hostname, Device.id), corpus, epoch, version, os_version_operator, page, page_size
+        stmt.order_by(Device.hostname, Device.id), corpus, epoch, version, os_version_operator, page, page_size, attribute_keys
     )
 
 
 @router.get("", response_model=DeviceListResponse)
 async def list_devices(
-    db: AsyncSession = Depends(get_scope_vuln_read_db), selection: DeviceSelection = Depends(device_selection)
+    db: AsyncSession = Depends(get_scope_vuln_read_db),
+    selection: DeviceSelection = Depends(device_selection),
+    with_attribute: Annotated[str | None, Query(alias="withAttribute", max_length=255)] = None,
 ):
-    stmt, corpus, epoch, version, operator, page, page_size = selection
+    stmt, corpus, epoch, version, operator, page, page_size, keys = selection
+    if with_attribute is not None and with_attribute not in keys:
+        await resolve_attributes(db, {with_attribute})
     if version:
         result = await db.execute(stmt)
         matching = [device for device in result.scalars().all() if _version_matches(device.os_version, operator, version)]
@@ -390,10 +397,14 @@ async def list_devices(
     # and `corpusAsOf` is null, which is how the page knows there is no column to render
     # rather than a row of zeros to explain away (§4a).
     rollup = {} if corpus.as_of is None else await _vuln_apps(db, [device.id for device in devices], epoch=epoch)
+    values = {}
+    if with_attribute is not None and devices:
+        query = device_answers(with_attribute, [device.id for device in devices])
+        values = {device_id: display_values(answer) for device_id, answer in await db.execute(query)}
     return DeviceListResponse(
         items=[
             _stamped(DeviceListItemOut.model_validate(device), device, names, departed).model_copy(
-                update={"vuln_apps": rollup.get(device.id)}
+                update={"vuln_apps": rollup.get(device.id), "attribute_values": values.get(device.id)}
             )
             for device in devices
         ],

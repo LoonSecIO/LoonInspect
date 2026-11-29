@@ -43,7 +43,8 @@ export function ScopeRuleEditor({ id, node, mode, connectionId, options, words =
   const update = (change: Partial<ScopeRule>) => onChange({ ...node, ...change });
   return <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-card p-2">
     <select aria-label={words.condition(id, words.field)} className={scopeInput} value={node.field} onChange={e => onChange(newRule(e.target.value as ScopeField))}>
-      {scopeFields.filter(([key]) => mode !== "smart_group" || key !== "managed" || node.field === "managed").map(([key]) => <option key={key} value={key}>{words.fields[key]}</option>)}
+      {node.field === "attribute" && <option value="attribute">{node.key}</option>}
+      {scopeFields.filter(([key]) => key !== "attribute" && (mode !== "smart_group" || key !== "managed" || node.field === "managed")).map(([key]) => <option key={key} value={key}>{words.fields[key]}</option>)}
     </select>
     {node.field === "ea" && <input aria-label={words.condition(id, words.attribute)} className={scopeInput} list="patch-scope-attributes" placeholder={words.eaKey} value={node.key} onChange={e => update({ key: e.target.value })} />}
     <select aria-label={words.condition(id, words.comparison)} className={scopeInput} value={node.operator} onChange={e => { const operator = e.target.value as ScopeOperator; update(changeComparison(node, operator)); }}>

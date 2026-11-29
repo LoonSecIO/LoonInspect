@@ -2093,6 +2093,9 @@ session that flipped it; other open sessions see it at their next reload or sign
    available to the reader. A count of omitted facts means lower-priority facts
    did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
    report the code, subject type and installed version to support.
+   For `change_log_disabled`, check the change-log source in Explain settings.
+   For `change_unavailable`, check that the row still exists in this tenant and that
+   the definitions source is enabled for a definition change.
 
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
@@ -2196,7 +2199,9 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
 
-**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
+**A group is missing from Devices › Groups.** Clear the name search, kind and site filters, and turn off the empty-groups filter. That filter shows a group only when both its member count and its unknown count are zero within the selected device scope.
+
+If the group is still missing, open the latest catalog or device sweep run log for its connection. Look for “Smart group definitions unreadable” or “Static group definitions unreadable”. Check that the Jamf API role has **Read Smart Computer Groups** or **Read Static Computer Groups** for the missing kind. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
@@ -4135,6 +4140,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
   includes only managed Macs, outside the brackets. Remove each Managed condition,
   including nested ones, or switch to Advanced search. The mode switch keeps your rules
   for review. Supervised is independent and remains available in both modes.
+- **Inventory attribute unavailable.** Copy the key from the current tenant’s attribute registry. For an EA, check its connection, definition ID and collection quarantine. Use `withAttribute` to show values or `deviceScope` to filter rows. If the API says “Contains requires a string inventory attribute”, use an exact comparison or unknown. If AI scope proposals refuse a registry condition, edit the filter manually.
 - **A saved Devices link says the device filter is invalid.** Choose **Clear device scope** to remove it, then use **Add condition** to rebuild it. Other list filters are kept. Clearing the scope also restores your previous **Show departed** setting.
 - **The device list API says the device filter is invalid.** Check the JSON in the `deviceScope`
   query parameter, or remove that parameter and try again. A valid scope selects current Jamf
@@ -4861,3 +4867,4 @@ Check the collection quarantine and whether a sweep has observed the definition.
 2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.
 3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
 4. The filename carries the UTC export time and the latest successful device sweep for a single represented connection. `multiple` means the rows span connections; `none` means a single sweep ID is unavailable. The audit event lists the checkpoint for each represented connection, with null where no completed sweep is recorded. Devices can change after a checkpoint.
+5. If the Export CSV button is missing, open Devices and check that the account has `device:read`. If the button has no count and is disabled, wait for the list or resolve its refusal. If the download fails, follow the displayed refusal. For the generic download error, check connectivity and that the response still carries its attachment filename.

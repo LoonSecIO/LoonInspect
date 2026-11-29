@@ -14,7 +14,7 @@ export const de: Translations = {
     departedHelp: "Ein Gerätefilter umfasst nur aktuelle Macs. Löschen Sie den Gerätefilter, um „Ausgeschiedene anzeigen“ zu verwenden.",
     matchingDevices: (n: number) => `${n.toLocaleString("de")} ${n === 1 ? "passendes Gerät" : "passende Geräte"}`,
     matches: (n: number) => `${n.toLocaleString("de")} ${n === 1 ? "passender Mac" : "passende Macs"}`, all: "UND", any: "ODER", managedOnly: "Nur verwaltete Geräte",
-    fields: { managed: "Verwaltet", supervised: "Betreut", group: "Jamf-Gruppe", contact: "Letzter Kontakt", inventory: "Letzte Inventur",
+    fields: { attribute: "Attribut", managed: "Verwaltet", supervised: "Betreut", group: "Jamf-Gruppe", contact: "Letzter Kontakt", inventory: "Letzte Inventur",
       ea: "Erweiterungsattribut", site: "Standort", department: "Abteilungs-ID", building: "Gebäude-ID", os_version: "macOS-Version" },
     ops: { is: "ist", is_not: "ist nicht", contains: "enthält", like: "entspricht", not_like: "entspricht nicht", matches_regex: "passt zum regulären Ausdruck",
       does_not_match_regex: "passt nicht zum regulären Ausdruck", before: "vor Datum", after: "nach Datum", within: "innerhalb von Tagen", older: "älter als Tage", unknown: "ist unbekannt" },
@@ -1179,6 +1179,11 @@ export const de: Translations = {
     setupHiddenForRole: "Die Einrichtung dieses Pods wird von einer Administratorin oder einem Administrator verwaltet."
   },
   devices: {
+    exportCsv: "CSV exportieren",
+    exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
+    preparingCsv: "CSV wird vorbereitet…",
+    csvStarted: "CSV-Download gestartet.",
+    csvFailed: "CSV konnte nicht heruntergeladen werden. Verbindung prüfen und erneut versuchen.",
     eyebrow: "Inventar",
     title: "Geräte",
     searchPlaceholder: "Hostname oder Seriennummer suchen...",

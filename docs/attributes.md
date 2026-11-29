@@ -26,3 +26,9 @@ for grouping. The tenant stores each decision separately by connection and defin
 For #968, check the registry's `chartable` flag on each breakdown request, including
 saved links. An EA's `plain` class alone grants no access. Chart approval grants no
 model permission. #987 applies the existing AI disclosure policy separately.
+
+## Device filters and the device list
+
+Use a registry key in a `deviceScope` condition with `field: "attribute"`. Exact comparisons use the text of a value, including `true`, `false` and `0`. A Mac with several values matches `is` when any value matches and `is_not` when it has values and none match. String attributes also accept `contains`, a case-insensitive literal substring. The `unknown` operator includes both empty answers and Macs that did not report the attribute.
+
+On `GET /api/devices`, `withAttribute=<key>` adds the selected values to each returned row as `attributeValues`. A reported empty answer gives an empty array. A missing answer gives null. The parameter leaves the filtered population and pagination unchanged. CSV applies the same deviceScope and keeps its fixed columns. EA keys select the definition on their named connection.
