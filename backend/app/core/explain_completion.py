@@ -17,9 +17,38 @@ from app.ai.changes_prompt import MAX_REPLY_TOKENS
 from app.ai.explain_evidence import ModelEvidence
 from app.ai.providers import Provider, Wire
 from app.core.ai import prune_ai_share_log, require_ai
-from app.core.ai_usage import UsageRecorder, accepted, recorder
+from app.core.ai_usage import UsageRecorder, accepted
 from app.core.database import bound_tenant_id, session_for_tenant
 from app.schemas.explain import CompletionFailure, ModelReply
+
+# A disconnected request may exit while its bounded, tenant-scoped Activity write finishes.
+_accounting_tasks: set[asyncio.Task] = set()
+
+
+def _persist(write):
+    task = asyncio.create_task(write)
+    _accounting_tasks.add(task)
+    task.add_done_callback(_accounting_tasks.discard)
+    return task
+
+
+class ExplainActivity(UsageRecorder):
+    async def finish_attempt(self, outcome, result, *, status=None):
+        finished = _persist(super().finish_attempt(outcome, result, status=status))
+        try:
+            await asyncio.shield(finished)
+        except asyncio.CancelledError:
+            if outcome == OUTCOME_ANSWERED:
+                # The adapter cannot return this reply. Order disposition after its attempt.
+                async def discard_reply():
+                    await finished
+                    await self.accepted("unusable")
+
+                _persist(discard_reply())
+            raise
+
+    async def accepted(self, outcome):
+        await asyncio.shield(_persist(super().accepted(outcome)))
 
 
 @dataclass
@@ -59,7 +88,7 @@ async def complete_explain(
         host_header=host,
         serial=provider is Provider.apple_fm,
         request_deadline=deadline,
-        record_usage=recorder(db, "explain", provider.value, model, config=config, fallback=fallback),
+        record_usage=ExplainActivity(db, "explain", provider.value, model, config=config, fallback=fallback),
     )
     reasoning = None if provider is Provider.apple_fm else config.reasoning_effort
 
