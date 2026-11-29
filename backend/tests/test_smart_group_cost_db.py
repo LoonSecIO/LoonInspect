@@ -216,6 +216,17 @@ async def test_groups_come_back_most_expensive_first(client, seeded) -> None:
     assert [row["band"] for row in rows] == ["regex", "regex", "substring", "dependent", "exact", "none"]
 
 
+async def test_census_ranks_match_cost_and_exclude_other_tenants(client, seeded):
+    cost = (await client.get("/api/smart-groups/cost")).json()["items"]
+    response = await client.get("/api/groups")
+    assert response.status_code == 200
+    rows = response.json()["items"]
+    assert all(row["mdmConnectionId"] != seeded["b"] for row in rows)
+    ranks = {(r["mdmConnectionId"], r["id"]): i for i, r in enumerate(cost, 1)}
+    for row in rows:
+        assert row["costRank"] == ranks.get((row["mdmConnectionId"], row["id"]))
+
+
 async def test_the_criteria_come_back_as_jamf_reported_them(client, seeded) -> None:
     rows = {row["name"]: row for row in await _mine(client, seeded["a"])}
 
@@ -360,6 +371,7 @@ async def test_the_endpoint_requires_a_session(seeded) -> None:
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="https://cost.example.com") as anonymous:
+        assert (await anonymous.get("/api/groups")).status_code == 401
         response = await anonymous.get("/api/smart-groups/cost")
     assert response.status_code == 401
 

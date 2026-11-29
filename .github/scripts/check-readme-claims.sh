@@ -232,6 +232,8 @@ RETENTION_NOT_A_CLOCK=(
   # LoonSec's patch-policy document past the last two copies (#614): by count when a newer one
   # is stored, never by age, so a stopped publisher leaves the held copy answering.
   backend/app/core/patch_policy_feed.py:PatchPolicyDoc
+  # The current observation no longer includes the membership section (#979).
+  backend/app/observations/ledger.py:DeviceGroupMembership
   # A definition losing its script clears its current encrypted body in the same transaction (#976).
   backend/app/core/sensitive_text.py:SensitiveText
 )
