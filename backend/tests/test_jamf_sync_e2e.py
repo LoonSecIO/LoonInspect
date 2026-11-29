@@ -842,3 +842,91 @@ async def test_department_and_building_ids_resolve_to_names_and_filter(
     jamf.transient.extend([("/api/v1/departments", 503, {}) for _ in range(4)])
     assert (await run_jamf_catalog(db, connection, trigger="manual")).ok
     assert await ids_for_name(db, kind=DEPARTMENT, name="Platform") == [(connection.id, "7")]
+
+
+async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, connection, admin) -> None:
+    from app.mdm.collections import run_enabled_collections
+    from app.models.schema import DeviceChange, EventOutbox, ObservationSection, ObservationSpan, SensitiveText
+
+    label = uuidlib.uuid4().hex
+    popup = {"id": "569", "name": label, "dataType": "INTEGER", "enabled": True}
+    script = {**popup, "id": "570", "name": label + "-script"}
+    jamf.extension_attribute_definitions = [popup, script]
+
+    async def sweep():
+        assert (await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)).ok
+        await db.commit()
+
+    async def changes():
+        return (await db.scalars(select(DeviceChange).where(DeviceChange.mdm_connection_id == connection.id))).all()
+
+    async def wire():
+        query = select(EventOutbox.payload).where(EventOutbox.payload["subjectLabel"].astext.in_([popup["name"], script["name"]]))
+        return (await db.scalars(query)).all()
+
+    await sweep()  # The stored form produced by the previous collector had no inputType.
+    secret = "private-script-fixture"
+    personal = "private-choice@example.invalid"
+    popup.update(inputType="POPUP", popupMenuChoices=["Unused", personal])
+    await sweep()
+    assert not await changes() and not await wire()
+
+    script.update(inputType="SCRIPT", scriptContents=secret, enabled=False)
+    await sweep()
+    assert not await changes() and not await wire()
+
+    bodies = dict(
+        (
+            await db.execute(
+                select(ObservationSpan.subject_id, ObservationSection.body)
+                .join(ObservationSection, ObservationSection.digest == ObservationSpan.section_digests["definition"].astext)
+                .where(ObservationSpan.mdm_connection_id == connection.id, ObservationSpan.is_current)
+            )
+        ).all()
+    )
+    assert bodies["570"] == {"inputType": {"type": "SCRIPT"}, "enabled": False, "dataType": "INTEGER"}
+    assert bodies["569"]["inputType"] == {"type": "POPUP", "popupChoices": ["Unused", personal]}
+    assert not await db.scalar(select(SensitiveText.subject_id).where(SensitiveText.mdm_connection_id == connection.id))
+
+    async with _client() as client:
+        assert (await client.post("/api/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})).is_success
+        chart = f"/api/attributes/ea:{connection.id}:569/breakdown"
+        denied = await client.get(chart)
+        assert denied.status_code == 403 and personal not in denied.text
+        toggle = f"/api/attributes/ea/{connection.id}/569/chartability"
+        headers = {"X-CSRF-Token": client.cookies["loon_csrf"]}
+        assert (await client.put(toggle, json={"chartable": True}, headers=headers)).is_success
+        params = {"deviceScope": json.dumps({"connectionId": connection.id})}
+        charted = await client.get(chart, params=params)
+        assert charted.status_code == 200
+        assert charted.json()["rows"] == [{"value": v, "count": 0} for v in ("Unused", personal)]
+
+        popup.update(popupMenuChoices=["Updated"], enabled=False)
+        script["scriptContents"] += "-edited"
+        await sweep()
+        assert (await client.get(chart, params=params)).json()["rows"] == [{"value": "Updated", "count": 0}]
+    assert not await changes() and not await wire()
+
+
+async def test_derive_flat_definition_baseline_preserves_other_edits(db, connection):
+    from app.changes.derive import derive_and_record
+    from app.mdm.jamf.contract import canonicalize_extension_attribute_definition
+    from app.observations.ledger import record_observation
+
+    raw = {"id": "sample", "name": "Choice fixture", "enabled": True}
+
+    async def observe(**update):
+        raw.update(update)
+        observation = canonicalize_extension_attribute_definition(raw)
+        result = await record_observation(
+            db, connection_id=connection.id, observation=observation, aperture_digest="ea", trigger="sweep"
+        )
+        return await derive_and_record(db, connection=connection, observation=observation, result=result, trigger="sweep")
+
+    assert not await observe()
+    baseline = await observe(inputType="POPUP", popupMenuChoices=["A"], enabled=False)
+    assert [row.field for row in baseline] == ["enabled"]
+    edited = await observe(popupMenuChoices=["B"])
+    assert [(r.field, r.old_value, r.new_value) for r in edited] == [
+        ("inputType.popupChoices", {"value": ["A"]}, {"value": ["B"]})
+    ]

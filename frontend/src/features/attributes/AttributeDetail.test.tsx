@@ -59,9 +59,9 @@ it("intersects the full bookmarked scope and sends the same population to the ch
 it("names overlapping, folded, missing and non-exact buckets without offering a misleading filter", async () => {
   const long = "x".repeat(256);
   open(() => Response.json({ ...usual, multiValued: true, otherValues: 3, otherDevices: 2, noValue: 1, notReported: 1,
-    total: 5, rows: [{ value: long, count: 2 }, { from: 3, to: 8, count: 1 }, { value: 1, filterValue: null, count: 1 }] }));
+    total: 5, unparsed: 1, rows: [{ value: long, count: 2 }, { from: 3, to: 8, count: 1 }, { value: 1, filterValue: null, count: 1 }] }));
   await screen.findByText(w.multi);
-  for (const label of [long, "1 (1)", w.range(3, 8), w.noValue, w.notReported, w.other(3)]) {
+  for (const label of [long, w.unparsed, "1 (1)", w.range(3, 8), w.noValue, w.notReported, w.other(3)]) {
     expect(screen.getByText(text => text.startsWith(label) && text.endsWith(w.noExact))).toBeTruthy();
   }
   expect(screen.queryByRole("button", { name: w.pie })).toBeNull();
@@ -123,4 +123,19 @@ it("keeps Attributes active in the Devices navigation on a detail URL", () => {
   </MemoryRouter></LocaleProvider>);
   expect(screen.getByRole("link", { name: en.nav.attributes }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByRole("link", { name: en.nav.groups }).hasAttribute("aria-current")).toBe(false);
+});
+
+it("preserves adjacent wide integer bounds from the authenticated breakdown response", async () => {
+  const rows = [
+    {from: 9007199254740991, to: 9007199254740991, count: 1},
+    {from: "9007199254740992", to: "9007199254740992", count: 1},
+    {from: "9007199254740993", to: "9007199254740993", count: 1},
+    {from: "9007199254740994", to: "9007199254740994", count: 1}
+  ];
+  open(() => Response.json({ ...usual, total: 4, distinctCount: 4, rows }));
+  for (const row of rows) {
+    const label = w.range(row.from, row.to) + " (1)";
+    expect(await screen.findByText(label + " · " + w.noExact)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+  }
 });

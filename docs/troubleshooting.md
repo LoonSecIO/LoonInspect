@@ -3268,6 +3268,11 @@ complaints are the same check run in opposite directions.
    the artifact search reads only the rows that remain. A dump from before the purge is the way
    back ([`operations.md`](operations.md) §3); set the value you meant before restoring it.
 
+4. **The attribute chart starts later than expected.** Compare the requested UTC window with the
+   response’s `since` date. History starts at the later of the oldest retained change in this tenant
+   and the retention cutoff. A Mac contributes from its first observation until its departure.
+   The log cannot date when tracking was enabled or recover edits it never recorded.
+
 ## 25. "LoonInspect.app will not open, or opens and says it could not start"
 
 The macOS app ([`macos-app.md`](macos-app.md)) is the container's backend, frontend and
@@ -4857,6 +4862,9 @@ the build (§8).
 ### An extension attribute cannot be approved for charts
 
 If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
+
+If an integer or date breakdown reports a nonzero `unparsed` count, repeat the request
+with `exact=true` and the same `deviceScope` to see the stored answers.
 
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.
