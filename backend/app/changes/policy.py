@@ -272,8 +272,8 @@ ENTRY_RULES: tuple[EntryRule, ...] = (
         section="group_memberships",
         identity=("groupId",),
         level=NORMAL,
-        label="Smart group memberships",
-        why="Joining and leaving drives policy scoping; each event says whether the criteria moved, the device drifted, or the group itself was deleted.",
+        label="Group memberships",
+        why="Joining or leaving a group can change which policies apply. Smart group changes can also reflect a criteria edit.",
         fields=(EntryFieldRule("smartGroup", LOW, "Smart flag"),),
     ),
     EntryRule(

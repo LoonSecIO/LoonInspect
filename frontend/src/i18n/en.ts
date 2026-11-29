@@ -1256,7 +1256,7 @@ export const en = {
         empty: "Read, and the Mac reported none",
         notObserved: "In the sweep, not yet observed on this Mac",
         outsideAperture: "Not read by this connection's sweep",
-        groupsHeading: "Smart groups",
+        groupsHeading: "Groups",
         groupsNone: "No group membership is recorded for this Mac.",
         smart: "smart",
         static: "static",
@@ -2199,7 +2199,7 @@ export const en = {
     selectorLabel: "Filter",
     noSelector: "All devices",
     quarantineCount: (n: number) => `${n} EA${n === 1 ? "" : "s"} quarantined`,
-    catalogWhat: "Smart group definitions with criteria",
+    catalogWhat: "Smart and static group definitions, including smart group criteria",
     webhookWhat: "Scope of the fetch a webhook triggers",
     eventDriven: "Event-driven",
     frequency: {
@@ -2301,7 +2301,7 @@ export const en = {
       editTitle: "Edit collection",
       name: "Name",
       kind: "Kind",
-      kindHelp: "A device sweep reads inventory and ends with a group refresh; a catalog reads only smart-group definitions; a webhook collection has no schedule and scopes the fetch a Jamf webhook triggers.",
+      kindHelp: "A device sweep refreshes groups and reads inventory. A catalog reads smart and static groups, extension attribute definitions, departments, and buildings. A webhook collection has no schedule and defines what to fetch when Jamf sends a webhook.",
       enabled: "Enabled",
       enabledWebhookHelp:
         "A webhook collection sets only what each webhook fetches. Turning it off does not stop webhooks: they keep arriving and fetch every section instead. Receiving is switched under Set up on the Webhook row.",
@@ -2464,7 +2464,7 @@ export const en = {
     entryKinds: {
       application: "Application",
       extension_attribute: "Extension attribute",
-      group_membership: "Smart group",
+      group_membership: "Group",
       configuration_profile: "Profile",
       local_user_account: "Local account",
       certificate: "Certificate",
@@ -2482,10 +2482,10 @@ export const en = {
       purchasing: "Purchasing",
       security: "Security",
       disk_encryption: "Disk encryption",
-      definition: "Smart group definition",
+      definition: "Group definition",
       applications: "Applications",
       extension_attributes: "Extension attributes",
-      group_memberships: "Smart group memberships",
+      group_memberships: "Group memberships",
       configuration_profiles: "Configuration profiles",
       local_user_accounts: "Local accounts",
       certificates: "Certificates",
@@ -2606,7 +2606,7 @@ export const en = {
       purchasing: "Purchasing",
       security: "Security",
       disk_encryption: "Disk encryption",
-      definition: "Smart group definitions"
+      definition: "Group definitions"
     } as Record<string, string>,
     levels: { high: "high", normal: "normal", low: "low" } as Record<string, string>,
     mutedGroups: "Muted groups",

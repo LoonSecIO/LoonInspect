@@ -363,8 +363,18 @@ async def test_the_batched_span_still_tells_an_object_that_moved_from_one_that_d
 
 
 async def test_a_census_that_names_one_new_subject_twice_still_completes(db, jamf: FakeJamf, connection) -> None:
-    """A repeated group ID makes the group list incomplete. A duplicate extension
-    attribute still uses the existing span on its second sighting (#569)."""
+    """The duplicate a batched read has to survive, on the pass where it hurts most: the
+    subject is new, so the map read before the loop has no span for it either time.
+
+    A repeated group ID invalidates its census. Extension attribute pages still accept a
+    duplicate when a live tenant changes between pages. For those definitions, handing the
+    same `None` out twice would take `record_observation`'s `new` branch twice and the
+    second insert would violate `uq_observation_spans_current_subject`, which
+    `run_jamf_catalog` catches as a failed pass — losing the groups, the definitions, the
+    org units and the departure reconciliation with it. `CensusSpans.take` answers
+    `current_loaded=False` on the repeat instead, so the second read finds the row the
+    first one wrote, exactly as the per-object read did before #569.
+    """
     from app.mdm.service import run_jamf_catalog
     from app.models.schema import ObservationSpan
 
@@ -380,7 +390,7 @@ async def test_a_census_that_names_one_new_subject_twice_still_completes(db, jam
     assert result.observations["ea_definition_new"] == 5
     assert result.observations["ea_definition_unchanged"] == 1
 
-    # Only the repeated extension attribute needs a per-object span read.
+    # The win is intact: the duplicate buys back one per-object read, and one only.
     assert len(span_census_reads(seen)) == 2, span_census_reads(seen)
     assert len(span_reads_by_subject(seen)) == 1, span_reads_by_subject(seen)
 

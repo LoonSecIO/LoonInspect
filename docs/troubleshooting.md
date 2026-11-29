@@ -318,11 +318,11 @@ One symptom, three unrelated causes, and only one of them is a problem.
 
 1. **Which kind of run?** `GET /api/runs/<jobId>` → `lockClass`; or the collection's
    `kind` in `GET /api/mdm/connections/<id>/collections`.
-   - **`catalog`** — a catalog refresh reads smart-group definitions and
+   - **`catalog`** — a catalog refresh reads smart and static group definitions and
      extension-attribute definitions. It never reads devices. **This is not a bug.** The
      number that matters is on the log line `group definitions observed` (`groupCount`);
-     zero *there* means Jamf has no smart groups or the role lacks `Read Smart Computer
-     Groups`, which the same line says. Done.
+     if it is zero, check the run for “group definitions unreadable” or “Group ID appears in both Jamf lists”.
+     Without either warning, both lists were read and no definitions were observed.
    - **`webhook`** — one run per Jamf event, and a run for an event LoonInspect does not
      act on processes nothing. `ComputerCheckIn` is deliberately not acted on
      ([`ingest-scheduling.md`](ingest-scheduling.md)): a check-in is not an inventory. If
@@ -2182,7 +2182,7 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
 
-**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
+**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 

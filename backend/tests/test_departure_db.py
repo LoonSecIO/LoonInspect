@@ -134,46 +134,39 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
     jamf.static_groups = [{"id": "978", "name": "Empty rollout", "siteId": "3", "count": 0}]
     first = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
     assert first.ok and first.group_count == 2
-    definition = (
-        await db.execute(
-            select(ObservationSection.body)
-            .join(ObservationSpan, ObservationSpan.section_digests[GROUP_DEFINITION_SECTION].astext == ObservationSection.digest)
-            .where(
-                ObservationSpan.mdm_connection_id == connection.id,
-                ObservationSpan.subject_kind == GROUP,
-                ObservationSpan.subject_id == "978",
-                ObservationSpan.is_current,
-            )
-        )
-    ).scalar_one()
-    assert definition == {"name": "Empty rollout", "siteId": "3", "smartGroup": False}
+    definitions = (
+        select(ObservationSpan.subject_id, ObservationSection.body)
+        .join(ObservationSpan, ObservationSection.digest == ObservationSpan.section_digests[GROUP_DEFINITION_SECTION].astext)
+        .filter_by(mdm_connection_id=connection.id, subject_kind=GROUP, is_current=True)
+    )
+    baseline = dict((await db.execute(definitions)).all())
+    assert baseline["978"] == {"name": "Empty rollout", "siteId": "3", "smartGroup": False}
     costs = await smart_group_cost(db)
     assert [item.id for item in costs.items if item.mdm_connection_id == connection.id] == ["1"]
 
     # The fake's transient 200 is an object with no results array or group detail.
-    for endpoint, status in (
-        ("static-groups?", 403),
-        ("smart-groups?", 403),
-        ("smart-groups/1", 403),
-        ("static-groups?", 200),
-        ("smart-groups?", 200),
-        ("smart-groups/1", 200),
-    ):
-        jamf.transient = [(f"/computer-groups/{endpoint}", status, {})]
-        sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
-        assert sweep.ok and sweep.group_count == 1 and sweep.devices_processed == len(jamf.computers)
-        assert await _departures(db, connection.id, GROUP) == []
+    for status in (403, 200):
+        for endpoint in ("static-groups?", "smart-groups?", "smart-groups/1"):
+            jamf.transient = [(f"/computer-groups/{endpoint}", status, {})]
+            sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+            assert sweep.ok and sweep.group_count == 1 and sweep.devices_processed == len(jamf.computers)
+            assert await _departures(db, connection.id, GROUP) == []
+
+    jamf.static_groups = []
+    jamf.smart_groups[0]["siteId"] = {"unexpected": "value"}
+    sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+    assert sweep.ok and sweep.devices_processed == len(jamf.computers) and sweep.group_count == 0
+    assert dict((await db.execute(definitions)).all()) == baseline
+    assert await _departures(db, connection.id, GROUP) == []
+    jamf.smart_groups[0]["siteId"] = baseline["1"]["siteId"]
 
     warnings = (
-        await db.scalars(
-            select(RunLogLine.message)
-            .join(Run, RunLogLine.run_id == Run.id)
-            .where(Run.mdm_connection_id == connection.id, RunLogLine.message.contains("group definitions unreadable"))
-            .order_by(RunLogLine.id)
-        )
-    ).all()
-    assert len(warnings) == 6
-    for line, kind in zip(warnings, ("Static", "Smart", "Smart") * 2, strict=True):
+        select(RunLogLine.message)
+        .join(Run, RunLogLine.run_id == Run.id)
+        .where(Run.mdm_connection_id == connection.id, RunLogLine.message.contains("group definitions unreadable"))
+        .order_by(RunLogLine.id)
+    )
+    for line, kind in zip(await db.scalars(warnings), ("Static", "Smart", "Smart") * 2 + ("Smart",), strict=True):
         assert f"Read {kind} Computer Groups" in line
 
     jamf.static_groups = [{"id": "1", "name": "Conflicting group kind"}]

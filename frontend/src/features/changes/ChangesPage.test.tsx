@@ -213,12 +213,17 @@ describe("Changes deterministic filters", () => {
   });
 });
 
-it.each([["en", "Muted groups"], ["de", "Stummgeschaltete Gruppen"]])("lists a static group in the %s mute picker", async (locale, heading) => {
+it.each([
+  ["en", "Muted groups", "Group definitions"],
+  ["de", "Stummgeschaltete Gruppen", "Gruppendefinitionen"]
+])("labels mixed group settings in %s", async (locale, heading, definitions) => {
   localStorage.setItem("locale", locale);
   vi.mocked(getChangePolicy).mockResolvedValue({
-    ...policy, mutedGroups: ["978"], knownGroups: [{ id: "978", name: "Static rollout" }]
+    ...policy, sections: [{ section: "definition", fields: [{ ...policy.sections[0].fields[0], key: "definition.siteId", field: "siteId", label: "Group site" }] }],
+    mutedGroups: ["978"], knownGroups: [{ id: "978", name: "Static rollout" }]
   });
   render(<LocaleProvider><ChangeTrackingPage /></LocaleProvider>);
   expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: definitions })).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /Static rollout/, checked: true })).toBeTruthy();
 });

@@ -784,6 +784,30 @@ class JamfClient:
         """Static definitions are complete on the paged list. Membership comes from inventory."""
         return await self._group_list(client, "/api/v3/computer-groups/static-groups", page_size, between_waves)
 
+    async def fetch_smart_groups(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        page_size: int = _PAGE_SIZE,
+        between_waves: Callable[[], Awaitable[None]] | None = None,
+    ) -> list[dict] | None:
+        """Every smart computer group with its criteria.
+
+        The v3 list endpoint returns ids and names; criteria come from the per-group
+        detail, so this is one request per group — tens to hundreds per tenant, a
+        catalog read rather than a sweep, fetched _CONCURRENCY at a time because
+        hundreds of serial round-trips was the slowest part of a group-heavy tenant's
+        refresh. Needs "Read Smart Computer Groups"; a tenant without the privilege
+        (or an older Jamf Pro without the v3 endpoint) yields None and a log
+        line rather than failing the device sweep it rides along with.
+
+        `between_waves` is awaited after each list page and each wave of detail reads. The
+        caller passes its run's heartbeat: past a thousand groups, or under throttling, this
+        read alone can outlast the stale window, and nothing here may touch the database.
+        """
+        groups = await self._group_list(client, "/api/v3/computer-groups/smart-groups", page_size, between_waves)
+        return None if groups is None else await self._smart_group_details(client, groups, between_waves)
+
     async def _group_list(
         self, client: httpx.AsyncClient, path: str, page_size: int, between_waves: Callable[[], Awaitable[None]] | None
     ) -> list[dict] | None:
@@ -822,7 +846,7 @@ class JamfClient:
                     return None
                 if group_id in groups or not isinstance(row.get("name"), str) or not row["name"].strip():
                     return None
-                if row.get("siteId") is not None and not isinstance(row["siteId"], str):
+                if not isinstance(row.get("siteId"), str | None):
                     return None
                 groups[group_id] = {**row, "id": group_id}
             if between_waves is not None:
@@ -831,31 +855,9 @@ class JamfClient:
                 return list(groups.values())
             page += 1
 
-    async def fetch_smart_groups(
-        self,
-        client: httpx.AsyncClient,
-        *,
-        page_size: int = _PAGE_SIZE,
-        between_waves: Callable[[], Awaitable[None]] | None = None,
+    async def _smart_group_details(
+        self, client: httpx.AsyncClient, groups: list[dict], between_waves: Callable[[], Awaitable[None]] | None
     ) -> list[dict] | None:
-        """Every smart computer group with its criteria.
-
-        The v3 list endpoint returns ids and names; criteria come from the per-group
-        detail, so this is one request per group — tens to hundreds per tenant, a
-        catalog read rather than a sweep, fetched _CONCURRENCY at a time because
-        hundreds of serial round-trips was the slowest part of a group-heavy tenant's
-        refresh. Needs "Read Smart Computer Groups"; a tenant without the privilege
-        (or an older Jamf Pro without the v3 endpoint) yields None and a log
-        line rather than failing the device sweep it rides along with.
-
-        `between_waves` is awaited after each list page and each wave of detail reads. The
-        caller passes its run's heartbeat: past a thousand groups, or under throttling, this
-        read alone can outlast the stale window, and nothing here may touch the database.
-        """
-        groups = await self._group_list(client, "/api/v3/computer-groups/smart-groups", page_size, between_waves)
-        if groups is None:
-            return None
-
         incomplete = False
 
         async def fetch_detail(group: dict) -> dict | None:
@@ -877,6 +879,7 @@ class JamfClient:
                 or computer_id(detail.get("id", group_id)) != group_id
                 or not isinstance(detail.get("name"), str)
                 or not detail["name"].strip()
+                or not isinstance(detail.get("siteId"), str | None)
                 or not isinstance(detail.get("criteria"), list)
                 or not all(isinstance(criterion, dict) for criterion in detail["criteria"])
             ):
