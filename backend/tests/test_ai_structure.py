@@ -130,8 +130,7 @@ def test_sensitive_text_reader_and_model_do_not_enter_the_wire_or_exports() -> N
         if module in {store, "app.models.schema"}:
             continue
         names = _imports(path)
-        permitted = {store, f"{store}.purge_unreferenced_text"} if module == "app.main" else set()
-        assert set(_within(names, store)) <= permitted, _rel(path)
+        assert not _within(names, store), _rel(path)
         assert model not in names, _rel(path)
         assert not any(isinstance(node, ast.Attribute) and node.attr == "SensitiveText" for node in ast.walk(_parse(path))), _rel(
             path

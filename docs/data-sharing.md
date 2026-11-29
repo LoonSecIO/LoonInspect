@@ -771,15 +771,15 @@ reads only this page.
 
 Extension attribute scripts and other sensitive text have a dedicated, tenant-isolated
 store. Bodies are encrypted with the instance key and take part in its ordinary rotation.
-Only the digest belongs in a collecting record. Bodies are excluded from Splunk, the
-sharing exchange, exports and MCP tools.
+Each tenant, connection and live extension attribute definition can hold one current
+script. A collector replaces it on edit and clears it on script removal or object
+departure in the same transaction as the definition update. Deleting the connection
+also clears its scripts. Historical observations do not retain script bodies.
 
-An inference caller checks the saved provider and uses the approved connection address.
-A local Apple on-device model or a verified host-local OpenAI-compatible endpoint may
-receive a body. Neither a hosted model nor a second machine on a private network qualifies.
+The stored change records only that the script changed. Its old and new values are
+empty. Change lists, reports, exports and outbound events therefore receive neither
+the script nor its digest. The same restriction applies to sharing and MCP.
 
-The first reference reserved for a collector is `scriptDigest` on an observation's
-`definition` section. Store the body and its reference in one transaction, including
-when reusing a digest. Nightly cleanup keeps every referenced version and removes a body
-after its last reference disappears. A new kind of reference must join this lookup when
-its collector is added.
+Sensitive text inference requires trusted runtime evidence that this request executes
+on the device. The current adapters supply no such evidence, so every configured
+destination is refused, including Apple Foundation Models and loopback services.

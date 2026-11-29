@@ -4827,3 +4827,10 @@ fix by a version it does not name (`fix_dated_by` with `how: fix` or `next_dated
 (`how: next_dated`, step 12). Report the sentence as worded (or the CVE row), the refusal's
 `facts`, the app, track, source and window asked for (the page's address carries all four), and
 the build (§8).
+
+
+### Sensitive text inference reports `on_device_execution_unverified`
+
+The runtime cannot verify that the request will execute on the device. Check whether
+the adapter supports verified on-device execution. All current adapters refuse this
+operation. Changing the model label, hostname or IP address cannot enable it.

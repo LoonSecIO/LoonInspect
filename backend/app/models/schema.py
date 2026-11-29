@@ -1793,7 +1793,8 @@ class SensitiveText(Base):
     __tablename__ = "sensitive_text"
 
     tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
-    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     body: Mapped[str] = mapped_column(EncryptedString())
 
 

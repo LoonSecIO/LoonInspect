@@ -1,4 +1,4 @@
-"""Tenant-owned encrypted fleet text, addressed by SHA-256 (#976)."""
+"""Tenant-owned encrypted fleet text, one current script per definition (#976)."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -15,7 +15,8 @@ def upgrade() -> None:
         "sensitive_text",
         sa.Column("tenant_id", sa.Uuid(), sa.ForeignKey("tenants.id", ondelete="RESTRICT"),
                   primary_key=True, server_default=sa.text(tenant)),
-        sa.Column("digest", sa.String(64), primary_key=True),
+        sa.Column("mdm_connection_id", sa.Integer(), sa.ForeignKey("mdm_connections.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column("subject_id", sa.String(255), primary_key=True),
         sa.Column("body", sa.Text(), nullable=False),
     )
     op.execute("ALTER TABLE sensitive_text ENABLE ROW LEVEL SECURITY")

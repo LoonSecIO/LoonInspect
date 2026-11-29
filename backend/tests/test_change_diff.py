@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import copy
 import json
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from app.api.changes import _to_out
+from app.changes import derive
 from app.changes.diff import Entry, diff_entries, diff_scalar, flatten
+from app.changes.policy import EffectivePolicy
 from app.mdm.jamf import contract as c
+from app.observations.ledger import RecordResult
 
 REAL = Path(__file__).parent / "fixtures" / "jamf" / "computer_inventory_detail_real.json"
 
@@ -163,3 +170,34 @@ def test_identical_observations_produce_no_changes(real: dict) -> None:
             assert diff_entries(name, kind, ("name",), _entries(before, name), _entries(after, name)) == []
         else:
             assert diff_scalar(name, content.body, after.sections[name].body) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("old", "new"), [(None, "b" * 64), ("a" * 64, "b" * 64), ("a" * 64, None), ("a" * 64, "a" * 64)])
+async def test_definition_script_change_is_value_free_before_storage_and_list_serialization(monkeypatch, old, new):
+    before = {"scriptDigest": old} if old else {}
+    after = {"scriptDigest": new} if new else {}
+    definition = c.SectionContent("definition", "current-section", body=after)
+    observation = c.Observation(c.SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, "1", {"definition": definition})
+    previous = SimpleNamespace(section_digests={"definition": "previous-section"})
+    db = SimpleNamespace(info={"tenant_id": uuid.uuid4()}, get=AsyncMock(return_value=previous), flush=AsyncMock(), add=Mock())
+    monkeypatch.setattr(derive, "_load_section", AsyncMock(return_value=(before, [])))
+    monkeypatch.setattr(derive, "load_policy", AsyncMock(return_value=EffectivePolicy()))
+    monkeypatch.setattr(derive, "enqueue_events", AsyncMock())
+    rows = await derive.derive_and_record(
+        db,
+        connection=SimpleNamespace(id=1, base_url="https://example.test"),
+        observation=observation,
+        result=RecordResult("changed", "current-head", uuid.uuid4(), ("definition",), uuid.uuid4()),
+        trigger="sweep",
+    )
+    if old == new:
+        assert rows == []
+        db.add.assert_not_called()
+        return
+    (row,) = rows
+    db.add.assert_called_once_with(row)
+    assert (row.field, row.change, row.old_value, row.new_value, row.details) == ("script", "changed", None, None, None)
+    row.id = 1  # Normally assigned on flush.
+    serialized = _to_out(row).model_dump_json()
+    assert all(value not in serialized for value in ("scriptDigest", "a" * 64, "b" * 64))
