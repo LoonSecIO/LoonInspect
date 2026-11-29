@@ -52,6 +52,7 @@ from app.api.device_history import router as device_history_router
 from app.api.devices import router as devices_router
 from app.api.evidence import router as evidence_router
 from app.api.exclusion_ranking import router as exclusion_ranking_router
+from app.api.explain import router as explain_router
 from app.api.feature_flags import router as feature_flags_router
 from app.api.fleet_briefing import router as fleet_briefing_router
 from app.api.fleet_catalog import router as fleet_catalog_router
@@ -944,6 +945,7 @@ app.include_router(promotions_router)
 app.include_router(settings_router)
 app.include_router(ai_router)
 app.include_router(inventory_summaries_router)
+app.include_router(explain_router)
 app.include_router(device_history_router)
 app.include_router(devices_router)
 app.include_router(applications_router)

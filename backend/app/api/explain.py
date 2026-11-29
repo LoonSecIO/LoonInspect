@@ -1,0 +1,68 @@
+"""Tenant settings and reader-visible availability for Explain."""
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.providers import Provider
+from app.core.ai import ai_features_enabled
+from app.core.ai_configs import saved_config
+from app.core.audit import AuditAction, audit
+from app.core.auth import require
+from app.core.database import get_db
+from app.core.permissions import Permission
+from app.core.sharing import get_or_create_settings
+from app.models.schema import ExplainSettings
+
+router = APIRouter(prefix="/api/explain", tags=["explain"])
+Source = Literal["inventory", "change_log", "definitions"]
+
+
+class ExplainOptions(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    enabled: bool = False
+    provider: Provider | None = None
+    sources: list[Source] = Field(default_factory=lambda: ["inventory", "change_log", "definitions"])
+
+
+class ExplainStatus(BaseModel):
+    available: bool
+    reason: Literal["flag_off", "consent_off", "setting_off", "no_provider"] | None
+    provider: Provider | None
+
+
+@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))])
+async def options(db: AsyncSession = Depends(get_db)) -> ExplainOptions:
+    row = await db.scalar(select(ExplainSettings))
+    return ExplainOptions.model_validate(row) if row else ExplainOptions()
+
+
+@router.put("/settings", dependencies=[Depends(require(Permission.SYSTEM_WRITE))])
+async def save(payload: ExplainOptions, db: AsyncSession = Depends(get_db)) -> ExplainOptions:
+    if payload.provider and not await saved_config(db, payload.provider):
+        raise HTTPException(409, detail="no_provider")
+    values = payload.model_dump(mode="json")
+    write = insert(ExplainSettings).values(**values)
+    await db.execute(write.on_conflict_do_update(index_elements=[ExplainSettings.tenant_id], set_=values))
+    await db.commit()
+    audit(AuditAction.AI_CONFIG_SAVED, target_type="explain_settings", enabled=payload.enabled, provider=payload.provider)
+    return payload
+
+
+@router.get("/status", dependencies=[Depends(require(Permission.DEVICE_READ))])
+async def status(db: AsyncSession = Depends(get_db)) -> ExplainStatus:
+    selected = await options(db)
+    reason = None
+    if not await ai_features_enabled(db):
+        reason = "flag_off"
+    elif not (await get_or_create_settings(db)).ai_inference:
+        reason = "consent_off"
+    elif not selected.enabled:
+        reason = "setting_off"
+    elif not selected.provider or not await saved_config(db, selected.provider):
+        reason = "no_provider"
+    return ExplainStatus(available=reason is None, reason=reason, provider=selected.provider)
