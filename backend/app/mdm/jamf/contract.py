@@ -909,6 +909,12 @@ _EXTENSION_ATTRIBUTE_DEFINITION: Allow = {
     "inputType": {"type": True, "popupChoices": SORTED},
 }
 
+# A script's text also holds secrets, so the one trace of it this section may ever carry is a
+# digest under this key (#976; tracker #960, ruling 9). #977 keeps the body in the sensitive-text
+# store and adds the digest here, so that an edit moves the definition. `app.changes.derive`
+# records a move of that leaf as "script changed" and stores neither digest.
+DEFINITION_SCRIPT_DIGEST = "scriptDigest"
+
 
 def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
     """One /v1/computer-extension-attributes object → an Observation with a single
