@@ -299,10 +299,10 @@ outside the input contract. The reader receives linkable facts even with AI off 
 provider fails. Fleet values, definitions and scripts are untrusted data.
 
 The model's copy contains only eligible facts. Personal values stay in the reader's copy.
-Script text goes into the model's copy only when the provider's endpoint is on the host
-(#976) and the reader may read the script themselves (#977): a reply written from a script
-would otherwise show its contents to an account that may not see them. A withheld fact
-says why.
+Including script text requires both permission for the reader to see the script (#977)
+and trusted runtime verification that this request executes on the device (#976).
+A reply based on a script could disclose its contents to the reader. Current adapters
+cannot verify execution, so the model's copy omits the script and the facts say why.
 The builder sanitises fleet text, marks truncated values and drops whole lower-priority
 facts to fit the context budget. Static instructions are separate from the JSON data.
 The share log records the actual field names, destination and requested model before
