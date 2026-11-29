@@ -146,7 +146,12 @@ async def criterion_keys(db, conn, criteria):
     span = ObservationSpan
     names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
     candidates = defaultdict(list)
-    visible = visible_definitions().with_only_columns(span.id).correlate(None)
+    visible = (
+        visible_definitions()
+        .where(span.mdm_connection_id == conn, span.label.in_(names))
+        .with_only_columns(span.id)
+        .correlate(None)
+    )
     rows = select(span.label, span.subject_id, span.id.in_(visible)).where(
         span.is_current,
         span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
