@@ -1,11 +1,13 @@
 """Tenant settings and reader-visible availability for Explain."""
 
+import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
@@ -13,16 +15,21 @@ from app.ai.providers import Provider
 from app.core.ai import ai_features_enabled
 from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
-from app.core.auth import require
-from app.core.database import get_db
+from app.core.auth import authenticate, require
+from app.core.database import begin_snapshot, get_db, session_for_tenant
+from app.core.device_scope_queries import REGEX_TIMEOUT, guard_scope_queries
 from app.core.explain_attribute import FIELDS_BY_SOURCE as ATTRIBUTE_FIELDS
 from app.core.explain_attribute import attribute_facts
 from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
 from app.core.explain_group import FIELDS_BY_SOURCE as GROUP_FIELDS
 from app.core.explain_group import group_facts
 from app.core.permissions import Permission
+from app.core.tenancy import set_tenant_id
 from app.models.schema import DataSharingSettings, ExplainSettings
 from app.schemas.explain import ChangeRequest
+
+LOCAL_READ_SECONDS = 5
+read_devices = require(Permission.DEVICE_READ)
 
 router = APIRouter(prefix="/api/explain", tags=["explain"])
 
@@ -70,7 +77,10 @@ async def save(payload: ExplainOptions, db: AsyncSession = Depends(get_db)) -> E
 
 @router.get("/status", dependencies=[Depends(require(Permission.DEVICE_READ))])
 async def status(db: AsyncSession = Depends(get_db)) -> ExplainStatus:
-    selected = await options(db)
+    return await availability(db, await options(db))
+
+
+async def availability(db, selected):
     reason = None
     if not await ai_features_enabled(db):
         reason = "flag_off"
@@ -120,3 +130,55 @@ async def subject_copy(db, payload, settings):
         if str(exc) not in {"change_log_disabled", "inventory_disabled"}:
             raise
         return None, str(exc)
+
+
+class LocalReadTimeout(Exception):
+    """Current inventory or access could not be verified before the local deadline."""
+
+
+async def current_reader(db, request: Request, response: Response, payload, tenant):
+    """Read credentials, source choices, subject visibility and evidence in one acting-tenant snapshot."""
+    reading_scope = False
+    try:
+        async with asyncio.timeout(LOCAL_READ_SECONDS):
+            # Release the calling session before borrowing a fresh connection. A cancelled
+            # credential lookup in the reader cannot leave the caller bound to the home tenant.
+            await db.reset()
+            async with session_for_tenant(tenant) as reader:
+                # Wait for an existing settings writer before taking the snapshot. begin_snapshot
+                # releases this lock, so the inventory read cannot block settings edits.
+                await options(reader, lock=True)
+                for _ in range(2):
+                    await begin_snapshot(reader)
+                    transaction = reader.get_transaction()
+                    await authenticate(request, response, reader)
+                    if read_devices(request).tenant_id != tenant:
+                        raise HTTPException(403, "Insufficient permissions")
+                    if reader.get_transaction() is transaction:
+                        break
+                    # Authentication can commit a periodic credential touch once per minute.
+                    await reader.reset()
+                else:
+                    raise HTTPException(503, "Explain could not verify current access. Check the session and retry.")
+                settings = await options(reader)
+                saved = await saved_config(reader, settings.provider) if settings.provider else None
+                try:
+                    async with guard_scope_queries(reader):
+                        evidence, reason = await subject_copy(reader, payload, settings)
+                except asyncio.CancelledError:
+                    reading_scope = reader.info.get("scope_regex", False)
+                    raise
+                if evidence:
+                    reason = (await availability(reader, settings)).reason
+                await reader.commit()
+                return settings, evidence, reason, saved
+    except TimeoutError as exc:
+        if reading_scope:
+            raise HTTPException(408, REGEX_TIMEOUT) from exc
+        raise LocalReadTimeout from exc
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) in {"55P03", "57014"}:
+            raise LocalReadTimeout from exc
+        raise HTTPException(503, "Explain could not read current inventory. Check database health and retry.") from exc
+    finally:
+        set_tenant_id(tenant)

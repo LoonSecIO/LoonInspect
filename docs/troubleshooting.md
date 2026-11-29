@@ -2109,6 +2109,9 @@ When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check 
    available to the reader. A count of omitted facts means lower-priority facts
    did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
    report the code, subject type and installed version to support.
+   If Explain cannot verify current access, check the session and its device-read permission. If it cannot read current inventory,
+   check database health and retry. Each authorized read uses the acting tenant's credential, sources, device scope and subject
+   visibility in one snapshot. Edits committed afterwards apply at the next check.
    For `inventory_disabled`, enable the inventory source in Explain settings. For
    `attribute_subject_unavailable`, check the Mac is still in current inventory and the
    key appears in Devices › Attributes for its connection. If a definition disappears during the read, check collection quarantine on its connection.
