@@ -47,11 +47,12 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
             if i == 0:
                 older = canonicalize_computer({"id": subject, "hardware": {"model": "Retired model"}})
                 await record_observation(db, connection_id=cid, observation=older, aperture_digest=marker, trigger="sweep")
+            model_field = ({"model": "Mini"}, {}, {"model": None}, {"model": ""})[i]
             observation = canonicalize_computer(
                 {
                     "id": subject,
                     "general": {"remoteManagement": {"managed": i % 2 == 0}},
-                    "hardware": {"serialNumber": subject, "model": "Mini" if i < 3 else "", "openRamSlots": 0},
+                    "hardware": {"serialNumber": subject, **model_field, "openRamSlots": 0},
                     "userAndLocation": {"email": f"{subject}@example.invalid"},
                 }
             )
@@ -80,6 +81,8 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
             assert response.status_code == 200, response.text
             return response.json()
 
+        registry = (await client.get("/api/attributes")).json()
+        assert not next(item for item in registry if item["key"] == key)["chartable"]
         denied = await client.get(url, params=params)
         assert denied.status_code == 403 and "Value charts are off" in denied.json()["detail"]
         assert (await client.put(toggle, json={"chartable": True})).is_success
@@ -110,8 +113,13 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
         assert boolean["rows"] == [{"value": False, "count": 2}, {"value": True, "count": 2}]
         assert isinstance(boolean["rows"][0]["value"], bool)
         model = await read("field:hardware.model")
-        assert model["rows"] == [{"value": "Mini", "count": 3}]
-        assert model["notReported"] == 1 and model["noValue"] == 0
+        assert model["rows"] == [{"value": "Mini", "count": 1}]
+        assert model["notReported"] == 3 and model["noValue"] == 0
+        unknown = {"field": "attribute", "key": "field:hardware.model", "operator": "unknown"}
+        query = {"deviceScope": json.dumps({"connectionId": cid, "rules": [unknown]})}
+        scoped = await read(unknown["key"], query)
+        devices = await client.get("/api/devices", params=query | {"withAttribute": unknown["key"]})
+        assert scoped["notReported"] == scoped["total"] == devices.json()["total"] == 3
         slots = await read("field:hardware.openRamSlots")
         assert slots["rows"] == [{"value": 0, "count": 4}] and type(slots["rows"][0]["value"]) is int
         for private_key in ("field:hardware.serialNumber", "field:user_and_location.email"):

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§33, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§34, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -77,6 +77,7 @@ they were written — §9 ends by saying the paths continue at §10.
   refused"](#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused)
 - **§33** ["A patch-policy walk is refused, or Jamf or Fleet cannot date
   it"](#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
+- **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -2092,6 +2093,9 @@ session that flipped it; other open sessions see it at their next reload or sign
    available to the reader. A count of omitted facts means lower-priority facts
    did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
    report the code, subject type and installed version to support.
+   For `change_log_disabled`, check the change-log source in Explain settings.
+   For `change_unavailable`, check that the row still exists in this tenant and that
+   the definitions source is enabled for a definition change.
 
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
@@ -2106,8 +2110,10 @@ changes it.
 
 For Explain, check `GET /api/explain/status`. For `flag_off`, enable AI features.
 For `consent_off`, review AI inference consent under Settings › Data Sharing.
-For `setting_off`, enable Explain through `PUT /api/explain/settings`. For
+For `setting_off`, enable Explain on the Explain this card in Settings › AI. For
 `no_provider`, save a connection in Settings › AI and select it in Explain settings.
+
+If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. The card shows the saved endpoint and model. An empty field list means no model fields are registered for the selected sources.
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
@@ -4132,6 +4138,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
   includes only managed Macs, outside the brackets. Remove each Managed condition,
   including nested ones, or switch to Advanced search. The mode switch keeps your rules
   for review. Supervised is independent and remains available in both modes.
+- **Inventory attribute unavailable.** Copy the key from the current tenant’s attribute registry. For an EA, check its connection, definition ID and collection quarantine. Use `withAttribute` to show values or `deviceScope` to filter rows. If the API says “Contains requires a string inventory attribute”, use an exact comparison or unknown. If AI scope proposals refuse a registry condition, edit the filter manually.
+- **A saved Devices link says the device filter is invalid.** Choose **Clear device scope** to remove it, then use **Add condition** to rebuild it. Other list filters are kept. Clearing the scope also restores your previous **Show departed** setting.
 - **The device list API says the device filter is invalid.** Check the JSON in the `deviceScope`
   query parameter, or remove that parameter and try again. A valid scope selects current Jamf
   Macs. Each flat list filter further narrows those results.
@@ -4845,6 +4853,8 @@ the build (§8).
 
 ### An extension attribute cannot be approved for charts
 
+If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
+
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.
 Check the collection quarantine and whether a sweep has observed the definition.
@@ -4853,3 +4863,11 @@ If a breakdown says “Value charts are off for this extension attribute”, ask
 to review the chart setting for that definition on that connection. For “Unknown
 attribute”, copy the current key from `GET /api/attributes` in the same tenant.
 A quarantined definition is hidden there too.
+
+## 34. "A CSV export is refused, empty, or shorter than the list"
+
+1. If the export exceeds the row limit, narrow the Devices filter by connection, site, or department and retry. The server's `DEVICE_EXPORT_ROW_CAP` defaults to 100,000 devices.
+2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.
+3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
+4. The filename carries the UTC export time and the latest successful device sweep for a single represented connection. `multiple` means the rows span connections; `none` means a single sweep ID is unavailable. The audit event lists the checkpoint for each represented connection, with null where no completed sweep is recorded. Devices can change after a checkpoint.
+5. If the Export CSV button is missing, open Devices and check that the account has `device:read`. If the button has no count and is disabled, wait for the list or resolve its refusal. If the download fails, follow the displayed refusal. For the generic download error, check connectivity and that the response still carries its attachment filename.

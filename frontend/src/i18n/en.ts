@@ -1,3 +1,4 @@
+import { comparisonLabels, scopeFields, type ScopeField } from "@/features/catalog/deviceScope";
 import { historyEnglish } from "@/features/devices/historyCopy";
 import { patchPolicyEnglish } from "@/features/patchPolicy/copy";
 import { walkEnglish } from "@/features/patchPolicy/walkCopy";
@@ -8,6 +9,20 @@ import { fleetDetailEnglish } from "@/features/fleetCatalog/detailCopy";
 import type { UpdateReason } from "@/features/system/api";
 import type { Unsent } from "@/features/system/updateStatus";
 export const en = {
+  scopeBar: {
+    title: "Device scope", add: "Add condition", clear: "Clear device scope", apply: "Apply condition", cancel: "Cancel",
+    invalid: "The device filter is invalid. Check each condition or clear the filter and try again.",
+    departedHelp: "A device scope includes current Macs only. Clear the scope to use Show departed.",
+    matchingDevices: (n: number) => `${n.toLocaleString("en")} matching device${n === 1 ? "" : "s"}`,
+    matches: (n: number) => `${n.toLocaleString("en")} matching Mac${n === 1 ? "" : "s"}`, all: "AND", any: "OR", managedOnly: "Managed devices only",
+    fields: Object.fromEntries(scopeFields) as Record<ScopeField, string>, ops: comparisonLabels,
+    connection: (id: number | string) => `connection ${id}`, condition: (id: string, part: string) => `Condition ${id} ${part}`,
+    removeCondition: (id: string) => `Remove condition ${id}`, remove: "Remove", field: "field", comparison: "comparison",
+    attribute: "attribute", group: "group", value: "value", yes: "Yes", no: "No", days: "Days",
+    connectionId: "Connection ID", groupId: "Group ID", eaKey: "EA name or definition ID", selectGroup: "Select observed group",
+    dateHelp: "UTC calendar date; the selected day is excluded.", regexHelp: "Case-insensitive regex search. Use ^ and $ for a whole-value match.",
+    likeHelp: "Case-insensitive literal substring; % and _ are ordinary characters.",
+  },
   deviceHistory: historyEnglish,
   patchPolicy: patchPolicyEnglish,
   patchPolicyWalk: walkEnglish,
@@ -393,7 +408,19 @@ export const en = {
       "The technical detail is in the browser console. It is deliberately not shown here: a render error can quote fragments of this instance's data.",
     reload: "Reload the page"
   },
+  attributes: {
+    fieldLabels: {} as Record<string, string>,
+    search: "Search by label", origin: "Origin", section: "Section", allOrigins: "All origins", allSections: "All sections",
+    label: "Label", type: "Type", tracking: "Tracking", trackedOnly: "Tracked only", tracked: "Tracked", untracked: "Not tracked",
+    allowCharts: "Allow value charts", chartLabel: (label: string, key: string) => `Allow value charts for ${label} (${key})`,
+    origins: { jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
+    types: { string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
+    unknown: "Unknown", departed: "Departed", empty: "No attributes match these filters.",
+    loadError: "Could not load attributes. Reload the page to retry.",
+    saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`
+  },
   nav: {
+    attributes: "Attributes",
     patchPlans: "Patch Plans",
     overview: "Overview",
     devices: "Devices",
@@ -1127,6 +1154,11 @@ export const en = {
     setupHiddenForRole: "Setup for this pod is managed by an administrator."
   },
   devices: {
+    exportCsv: "Export CSV",
+    exportCount: (count: number) => `Export CSV (${count} devices)`,
+    preparingCsv: "Preparing CSV…",
+    csvStarted: "CSV download started.",
+    csvFailed: "Could not download the CSV. Check the connection and retry.",
     eyebrow: "Inventory",
     title: "Devices",
     searchPlaceholder: "Search hostname or serial number...",
@@ -2620,6 +2652,24 @@ export const en = {
     overrideCount: (n: number) => `${n} override${n === 1 ? "" : "s"}`
   },
   ai: {
+    explainSettings: {
+      title: "Explain this",
+      enable: "Enable Explain this",
+      provider: "Saved connection",
+      choose: "Choose a saved connection",
+      missing: "Selected connection is unavailable",
+      sources: "Evidence sources",
+      inventory: "Inventory",
+      change_log: "Change log",
+      definitions: "Definitions",
+      fields: "Fields eligible to be sent",
+      empty: "No model fields are registered for the selected sources.",
+      destination: "Destination",
+      save: "Save Explain settings",
+      saved: "Explain settings saved.",
+      loadError: "Could not load Explain settings. Reload this page to retry.",
+      saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
+    },
     inventorySummary: {
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",

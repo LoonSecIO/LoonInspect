@@ -17,7 +17,8 @@ An open departure marks the entry as departed. A quarantine on any collection fo
 the connection hides that definition. Value tracking follows the effective change
 policy, including per-definition mutes.
 
-EA charting defaults off. For the #971/#972 admin toggle, use
+Devices › Attributes lists built-ins and extension attributes. Its URL preserves the label search, origin, section and tracked-only filters.
+EA charting defaults off. An administrator can select **Allow value charts** for the connection and definition shown in the row, or use
 `PUT /api/attributes/ea/{connectionId}/{definitionId}/chartability` with
 `{"chartable": true}` or `{"chartable": false}`. The response echoes the saved choice.
 The route requires `system:write`. Approve only definitions whose values are suitable
@@ -26,13 +27,13 @@ For #968, check the registry's `chartable` flag on each breakdown request, inclu
 saved links. An EA's `plain` class alone grants no access. Chart approval grants no
 model permission. #987 applies the existing AI disclosure policy separately.
 
-### Current value breakdown
+## Current value breakdown
 
 `GET /api/attributes/{key}/breakdown` accepts the same JSON `deviceScope` as Devices.
 It counts current Jamf Macs. A missing EA row (including Macs on another connection)
 counts as `notReported`. An EA row without a nonempty answer counts as `noValue`.
 Built-ins use their current ledger section and nested field path. The ledger prunes
-empty fields, so an absent built-in path counts as `notReported`. False and zero are values.
+empty fields. Missing, null and empty built-in values all count as `notReported`. False and zero are values.
 
 Each Mac counts once per distinct answer. `multiValued` means at least one scoped Mac
 has multiple distinct answers. Rows are ordered by descending count and then value.
@@ -41,3 +42,9 @@ has multiple distinct answers. Rows are ordered by descending count and then val
 any of them. `distinctCount` counts observed nonempty values. Identifier and personal
 attributes return `unique: true` and only aggregate counts. EA chart approval and
 quarantine are checked on every request, including saved links.
+
+## Device filters and the device list
+
+Use a registry key in a `deviceScope` condition with `field: "attribute"`. Exact comparisons use the text of a value, including `true`, `false` and `0`. A Mac with several values matches `is` when any value matches and `is_not` when it has values and none match. String attributes also accept `contains`, a case-insensitive literal substring. The `unknown` operator includes both empty answers and Macs that did not report the attribute.
+
+On `GET /api/devices`, `withAttribute=<key>` adds the selected values to each returned row as `attributeValues`. A reported empty answer gives an empty array. A missing answer gives null. The parameter leaves the filtered population and pagination unchanged. CSV applies the same deviceScope and keeps its fixed columns. EA keys select the definition on their named connection.

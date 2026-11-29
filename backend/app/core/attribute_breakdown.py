@@ -35,7 +35,10 @@ class Breakdown(BaseModel):
 # DISTINCT removes repeated answers on the same Mac before counting. A Mac with
 # two omitted values contributes only once to otherDevices.
 _SUMMARY = text("""
-    WITH counts AS (
+    WITH coverage AS (
+        SELECT count(*) AS total, count(answer) AS reported, (SELECT count(DISTINCT id) FROM members) AS answered
+        FROM attribute_answers
+    ), counts AS (
         SELECT value, count(*) AS n FROM members GROUP BY value
     ), choices AS (
         SELECT jsonb_array_elements(CAST(:choices AS jsonb)) AS value
@@ -49,17 +52,16 @@ _SUMMARY = text("""
     SELECT jsonb_build_object(
         'rows', coalesce((SELECT jsonb_agg(jsonb_build_object('value', value, 'count', n)
                             ORDER BY n DESC, value) FROM shown), '[]'::jsonb),
-        'total', (SELECT count(*) FROM attribute_answers),
-        'notReported', (SELECT count(*) FROM attribute_answers WHERE answer IS NULL),
-        'noValue', (SELECT count(*) FROM attribute_answers WHERE answer IS NOT NULL)
-                    - (SELECT count(DISTINCT id) FROM members),
+        'total', total,
+        'notReported', total - CASE WHEN :ea THEN reported ELSE answered END,
+        'noValue', CASE WHEN :ea THEN reported - answered ELSE 0 END,
         'unique', CAST(:unique AS boolean),
         'distinctCount', (SELECT count(*) FROM counts),
         'multiValued', EXISTS (SELECT id FROM members GROUP BY id HAVING count(*) > 1),
         'otherValues', (SELECT count(*) FROM ranked WHERE :show AND rank > :limit AND NOT configured),
         'otherDevices', (SELECT count(DISTINCT members.id) FROM members JOIN ranked USING (value)
                           WHERE :show AND rank > :limit AND NOT configured)
-    ) AS result
+    ) AS result FROM coverage
 """).columns(result=JSONB)
 
 
@@ -100,6 +102,7 @@ async def breakdown(db, key, scope, limit):
             "choices": json.dumps(choices),
             "limit": limit,
             "show": chartable,
+            "ea": key.startswith("ea:"),
             "unique": not chartable,
         },
     )

@@ -44,6 +44,7 @@ export class ApiBodyError extends Error {
 
 type ApiRequestOptions = RequestInit & {
   json?: unknown;
+  onResponseHeaders?: (headers: Headers) => void;
   responseType?: "json" | "blob";
 };
 
@@ -71,7 +72,7 @@ export async function apiRequest<TResponse>(
   path: string,
   options: ApiRequestOptions = {}
 ): Promise<TResponse> {
-  const { json, headers, responseType = "json", method = "GET", ...requestOptions } = options;
+  const { json, headers, onResponseHeaders, responseType = "json", method = "GET", ...requestOptions } = options;
 
   const requestHeaders: Record<string, string> = {
     "Content-Type": "application/json",
@@ -129,6 +130,7 @@ export async function apiRequest<TResponse>(
     throw new ApiError(response.status, detail, read);
   }
 
+  onResponseHeaders?.(response.headers);
   if (response.status === 204) {
     return undefined as TResponse;
   }

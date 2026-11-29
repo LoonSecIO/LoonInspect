@@ -8,17 +8,18 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.explain_evidence import KINDS, EvidenceKind, Source, disclosure_by_source
 from app.ai.providers import Provider
 from app.core.ai import ai_features_enabled
 from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
+from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
 from app.core.permissions import Permission
 from app.models.schema import DataSharingSettings, ExplainSettings
 
 router = APIRouter(prefix="/api/explain", tags=["explain"])
-Source = Literal["inventory", "change_log", "definitions"]
 
 
 class ExplainOptions(BaseModel):
@@ -34,10 +35,19 @@ class ExplainStatus(BaseModel):
     provider: Provider | None
 
 
-@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))])
 async def options(db: AsyncSession = Depends(get_db)) -> ExplainOptions:
     row = await db.scalar(select(ExplainSettings))
     return ExplainOptions.model_validate(row) if row else ExplainOptions()
+
+
+class ExplainSettingsView(ExplainOptions):
+    disclosure: dict[Source, list[str]]
+
+
+@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))])
+async def read_settings(db: AsyncSession = Depends(get_db)) -> ExplainSettingsView:
+    selected = await options(db)
+    return ExplainSettingsView(**selected.model_dump(), disclosure=disclosure_by_source())
 
 
 @router.put("/settings", dependencies=[Depends(require(Permission.SYSTEM_WRITE))])
@@ -65,3 +75,10 @@ async def status(db: AsyncSession = Depends(get_db)) -> ExplainStatus:
     elif not selected.provider or not await saved_config(db, selected.provider):
         reason = "no_provider"
     return ExplainStatus(available=reason is None, reason=reason, provider=selected.provider)
+
+
+async def _change(db: AsyncSession, change_id: int):
+    return await change_facts(db, change_id, (await options(db)).sources)
+
+
+KINDS["change"] = EvidenceKind(FIELDS_BY_SOURCE, _change)

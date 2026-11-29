@@ -4403,6 +4403,33 @@
       "DeviceListItemOut": {
         "description": "A device as the LIST ships it.\n\n`vuln_apps` is here rather than on `DeviceOut` so the detail response cannot carry it as\na null: the Mac's own page computes the same three numbers from the app rows it already\nholds (\u00a74g), and a null there would be a third thing for a reader to interpret. On the\nlist it is null in exactly two cases, both rendered as words and never as numbers:\nnothing is answering for this organization, or this Mac has no apps recorded at all.",
         "properties": {
+          "attributeValues": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributevalues"
+          },
           "building": {
             "anyOf": [
               {
@@ -4998,6 +5025,59 @@
           }
         },
         "title": "ExplainOptions",
+        "type": "object"
+      },
+      "ExplainSettingsView": {
+        "properties": {
+          "disclosure": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ]
+            },
+            "title": "Disclosure",
+            "type": "object"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "items": {
+              "enum": [
+                "inventory",
+                "change_log",
+                "definitions"
+              ],
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "disclosure"
+        ],
+        "title": "ExplainSettingsView",
         "type": "object"
       },
       "ExplainStatus": {
@@ -6012,6 +6092,27 @@
         "title": "Frequency",
         "type": "string"
       },
+      "GroupList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroupOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "GroupList",
+        "type": "object"
+      },
       "GroupMembershipOut": {
         "properties": {
           "departedAt": {
@@ -6060,6 +6161,111 @@
           "smart"
         ],
         "title": "GroupMembershipOut",
+        "type": "object"
+      },
+      "GroupOut": {
+        "properties": {
+          "costRank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costrank"
+          },
+          "criteriaCount": {
+            "title": "Criteriacount",
+            "type": "integer"
+          },
+          "departedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departedat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lastDefinitionChange": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastdefinitionchange"
+          },
+          "mdmConnectionId": {
+            "title": "Mdmconnectionid",
+            "type": "integer"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notMembers": {
+            "title": "Notmembers",
+            "type": "integer"
+          },
+          "siteId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siteid"
+          },
+          "smartGroup": {
+            "title": "Smartgroup",
+            "type": "boolean"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "costRank",
+          "criteriaCount",
+          "departedAt",
+          "id",
+          "lastDefinitionChange",
+          "mdmConnectionId",
+          "members",
+          "name",
+          "notMembers",
+          "siteId",
+          "smartGroup",
+          "unknown"
+        ],
+        "title": "GroupOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -11939,6 +12145,7 @@
               "inventory",
               "group",
               "ea",
+              "attribute",
               "site",
               "department",
               "building",
@@ -16689,6 +16896,23 @@
         "parameters": [
           {
             "in": "query",
+            "name": "withAttribute",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Withattribute"
+            }
+          },
+          {
+            "in": "query",
             "name": "q",
             "required": false,
             "schema": {
@@ -17062,6 +17286,391 @@
           }
         },
         "summary": "List Devices",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/devices/export.csv": {
+      "get": {
+        "description": "Download every matching device. Pagination controls only the interactive list.",
+        "operationId": "export_devices_api_devices_export_csv_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "osVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Osversion"
+            }
+          },
+          {
+            "in": "query",
+            "name": "osVersionOperator",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/VersionOperator",
+              "default": "eq"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site"
+            }
+          },
+          {
+            "in": "query",
+            "name": "building",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Building"
+            }
+          },
+          {
+            "in": "query",
+            "name": "department",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department"
+            }
+          },
+          {
+            "in": "query",
+            "name": "managed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Managed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "supervised",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Supervised"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lastCheckInAfter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lastcheckinafter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lastCheckInBefore",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lastcheckinbefore"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lastInventoryAfter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lastinventoryafter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lastInventoryBefore",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lastinventorybefore"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mdmConnectionId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mdmconnectionid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "appHash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apphash"
+            }
+          },
+          {
+            "in": "query",
+            "name": "versionHash",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Versionhash"
+            }
+          },
+          {
+            "description": "Repeated key:value extension-attribute filters",
+            "in": "query",
+            "name": "ea",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeated key:value extension-attribute filters",
+              "title": "Ea"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vuln",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "findings",
+                    "kev"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vuln"
+            }
+          },
+          {
+            "description": "Also list Macs that left the fleet \u2014 absent from every clean census for seven days. Has no effect with `deviceScope`, which lists current Macs only.",
+            "in": "query",
+            "name": "includeDeparted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list Macs that left the fleet \u2014 absent from every clean census for seven days. Has no effect with `deviceScope`, which lists current Macs only.",
+              "title": "Includedeparted",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Pagesize",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, whatever `includeDeparted` says.",
+            "in": "query",
+            "name": "deviceScope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, whatever `includeDeparted` says.",
+              "title": "Devicescope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Devices",
         "tags": [
           "devices"
         ]
@@ -17566,20 +18175,20 @@
     },
     "/api/explain/settings": {
       "get": {
-        "operationId": "options_api_explain_settings_get",
+        "operationId": "read_settings_api_explain_settings_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ExplainOptions"
+                  "$ref": "#/components/schemas/ExplainSettingsView"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Options",
+        "summary": "Read Settings",
         "tags": [
           "explain"
         ]
@@ -18201,6 +18810,56 @@
         "summary": "Read Title History Now",
         "tags": [
           "fleet-catalog"
+        ]
+      }
+    },
+    "/api/groups": {
+      "get": {
+        "operationId": "groups_api_groups_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "deviceScope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 12000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Devicescope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Groups",
+        "tags": [
+          "groups"
         ]
       }
     },

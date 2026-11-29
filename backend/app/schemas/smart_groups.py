@@ -58,3 +58,23 @@ class SmartGroupCostResponse(_Base):
     # Repeated in the payload and not only in the docs, because an API consumer that
     # never opens the page is exactly who would otherwise quote this as a measurement.
     advisory: str
+
+
+class GroupOut(_Base):
+    mdm_connection_id: int
+    id: str
+    name: str | None
+    smart_group: bool
+    site_id: str | None
+    members: int
+    not_members: int
+    unknown: int
+    criteria_count: int
+    last_definition_change: datetime | None
+    departed_at: datetime | None
+    cost_rank: int | None
+
+
+class GroupList(_Base):
+    items: list[GroupOut]
+    total: int
