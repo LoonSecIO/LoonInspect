@@ -17,16 +17,13 @@ from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, SUBJECT_COMPUTER, SU
 from app.models.schema import DeviceChange as Change
 from app.models.schema import ObservationSpan
 
+OS_VERSION = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}")
 RELATED_LIMIT = 10
 FIELDS_BY_SOURCE = {
     "change_log": frozenset({"what", "operation", "level", "old", "new", "current", "trigger", "related", "other_macs"}),
     "inventory": frozenset({"previous", "clock"}),
     "definitions": frozenset({"definition_change"}),
 }
-
-
-def is_os_version(value):
-    return isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}", value) is not None
 
 
 def _values(row):
@@ -36,8 +33,8 @@ def _values(row):
             continue
         value = raw["value"] if isinstance(raw, dict) and raw.keys() == {"value"} else raw
         safe = False
-        if (row.section, row.field) == ("operating_system", "version"):
-            safe = is_os_version(value)
+        if (row.section, row.field) == ("operating_system", "version") and isinstance(value, str):
+            safe = OS_VERSION.fullmatch(value) is not None
         elif row.section == "general" and isinstance(value, bool):
             safe = row.field in {"remoteManagement.managed", "supervised", "mdmCapable.capable"}
         yield name, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), safe

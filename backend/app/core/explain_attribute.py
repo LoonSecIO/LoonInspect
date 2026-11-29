@@ -14,7 +14,7 @@ from app.core.attribute_scope import display_values
 from app.core.attribute_values import answer_members, current_answers
 from app.core.device_scope import scoped_devices
 from app.core.device_scope_queries import prepare_scope
-from app.core.explain_change import is_os_version
+from app.core.explain_change import OS_VERSION
 from app.core.local_inference import sensitive_text_destination
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.models.schema import ChangePolicy, Device, DeviceChange, ObservationSection, ObservationSpan
@@ -31,8 +31,8 @@ FIELDS_BY_SOURCE = {
 _MAC_MODEL = re.compile(r"(?:Mac(?:Book(?:Air|Pro)?|mini|Pro|Studio)?|iMac(?:Pro)?|VirtualMac|Xserve)[0-9]{1,3},[0-9]{1,3}")
 
 
-def _model_id(value):
-    return isinstance(value, str) and bool(_MAC_MODEL.fullmatch(value))
+def _matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
 def _shareable(attribute, value):
@@ -49,21 +49,19 @@ def _shareable(attribute, value):
         except ValueError:
             return False
     if attribute.key == "field:hardware.modelIdentifier":
-        return _model_id(value)
-    return attribute.key == "field:operating_system.version" and is_os_version(value)
+        return _matches(_MAC_MODEL, value)
+    return attribute.key == "field:operating_system.version" and _matches(OS_VERSION, value)
 
 
 def _text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
-def _display(value, ea):
+def _display(value, reported_ea):
     members = display_values(value)
-    if not members:
-        return "No value" if ea and members is not None else "Not reported"
-    if any(not isinstance(item, (str, bool, int, float)) for item in members):
-        return "Not reported"
-    return _text(members if isinstance(value, list) else value)
+    if members and all(isinstance(item, (str, bool, int, float)) for item in members):
+        return _text(members if isinstance(value, list) else value)
+    return "No value" if reported_ea and not members else "Not reported"
 
 
 async def _frequencies(db, answers, device_id, show_top):
@@ -80,16 +78,14 @@ async def _frequencies(db, answers, device_id, show_top):
 
 async def _last_change(db, mac, key, ea):
     change = DeviceChange
-    query = select(change).where(
-        change.mdm_connection_id == mac.mdm_connection_id,
-        change.subject_kind == SUBJECT_COMPUTER,
-        change.subject_id == mac.external_id,
+    query = select(change).filter_by(
+        mdm_connection_id=mac.mdm_connection_id, subject_kind=SUBJECT_COMPUTER, subject_id=mac.external_id
     )
     if ea:
         query = query.where(
             change.entry_kind == "extension_attribute",
             change.entry_identity["definitionId"].astext == key.split(":", 2)[2],
-            change.old_value["values"].is_distinct_from(change.new_value["values"]),
+            or_(change.change.in_(("added", "removed")), change.old_value["values"].is_distinct_from(change.new_value["values"])),
         )
     else:
         section, field = key.removeprefix("field:").split(".", 1)
@@ -158,8 +154,10 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
     answers = current_answers(population, key).cte()
     value = await db.scalar(select(answers.c.answer).where(answers.c.id == device_id))
     counts = await _frequencies(db, answers, device_id, chartable) if chartable or not ea else []
-    facts = [Fact("current_value", "Current value", _display(value, ea), ref, model_eligible=_shareable(attribute, value))]
-    if not _shareable(attribute, value):
+    current = _display(value, ea and value is not None)
+    share_current = _shareable(attribute, value)
+    facts = [Fact("current_value", "Current value", current, ref, model_eligible=share_current)]
+    if not share_current:
         facts.append(Fact("privacy", "Model disclosure", "The current value is withheld from the model.", ref))
     if "change_log" in settings.sources:
         change = await _last_change(db, mac, key, ea)
@@ -172,7 +170,8 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
                 ("new_value", "New value", change.new_value),
             ):
                 raw = side.get("values" if ea else "value") if isinstance(side, dict) else None
-                facts.append(Fact(kind, name, _display(raw, ea), link, model_eligible=_shareable(attribute, raw)))
+                shown = _display(raw, ea and isinstance(side, dict))
+                facts.append(Fact(kind, name, shown, link, model_eligible=_shareable(attribute, raw)))
     facts.extend(metadata)
     facts.append(Fact("origin", "Origin", origin, ref, model_eligible=True))
     for row in counts:
@@ -181,14 +180,13 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
         if row.mine:
             facts.append(Fact("same_value_count", f"Macs with {label}", str(row.macs), ref, model_eligible=share))
         if chartable and row.rank <= 3:
-            counted = f"{row.macs} × {label}"
-            facts.append(Fact("top_value", "Frequent fleet value", counted, ref, model_eligible=share))
+            facts.append(Fact("top_value", "Frequent fleet value", f"{row.macs} × {label}", ref, model_eligible=share))
     if ea and not chartable:
         facts.append(Fact("chart_status", "Fleet distribution", "Value charts are off for this extension attribute.", ref))
     last_inventory = mac.last_inventory_at.isoformat() if mac.last_inventory_at else None
     for kind, label, entry, safe in (
-        ("os", "OS version", mac.os_version, is_os_version(mac.os_version)),
-        ("model", "Model", mac.model_identifier, _model_id(mac.model_identifier)),
+        ("os", "OS version", mac.os_version, _matches(OS_VERSION, mac.os_version)),
+        ("model", "Model", mac.model_identifier, _matches(_MAC_MODEL, mac.model_identifier)),
         ("managed", "Managed", mac.managed, isinstance(mac.managed, bool)),
         ("last_inventory", "Last inventory", last_inventory, last_inventory is not None),
     ):
