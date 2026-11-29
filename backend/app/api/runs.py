@@ -18,11 +18,10 @@ from app.core.auth import require
 from app.core.database import get_db
 from app.core.permissions import Permission
 from app.core.runs import (
-    LOCK_DEVICE_SWEEP,
     LOCK_WEBHOOK,
     STATUS_RUNNING,
     STATUS_SUCCEEDED,
-    TRIGGER_WEBHOOK,
+    successful_device_sweep,
 )
 from app.mdm.recent_activity import coverage
 from app.models.schema import MdmConnection, Run, RunLogLine
@@ -151,13 +150,7 @@ async def run_summary(
             (
                 await db.execute(
                     select(Run)
-                    .where(
-                        Run.mdm_connection_id == cid,
-                        Run.lock_class == LOCK_DEVICE_SWEEP,
-                        Run.coverage_scope["kind"].astext.is_distinct_from("recent_activity"),
-                        Run.trigger != TRIGGER_WEBHOOK,
-                        Run.status == STATUS_SUCCEEDED,
-                    )
+                    .where(Run.mdm_connection_id == cid, successful_device_sweep())
                     .order_by(Run.started_at.desc())
                     .limit(1)
                 )
