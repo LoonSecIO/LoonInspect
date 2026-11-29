@@ -120,11 +120,14 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           <input
             type="checkbox"
-            checked={filters.includeDeparted ?? false}
+            checked={!filters.deviceScope && !!filters.includeDeparted}
+            disabled={!!filters.deviceScope}
+            aria-describedby={filters.deviceScope ? "departed-scope-help" : undefined}
             onChange={(e) => update({ includeDeparted: e.target.checked || undefined })}
           />
           {t.devices.showDeparted}
         </label>
+        {filters.deviceScope && <span id="departed-scope-help" className="text-sm text-muted-foreground">{t.scopeBar.departedHelp}</span>}
       </div>
 
       {/* URL-carried like every control above, so a shared link asks the same question and

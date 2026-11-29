@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§33, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§34, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -77,6 +77,7 @@ they were written — §9 ends by saying the paths continue at §10.
   refused"](#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused)
 - **§33** ["A patch-policy walk is refused, or Jamf or Fleet cannot date
   it"](#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
+- **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -4132,6 +4133,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
   includes only managed Macs, outside the brackets. Remove each Managed condition,
   including nested ones, or switch to Advanced search. The mode switch keeps your rules
   for review. Supervised is independent and remains available in both modes.
+- **A saved Devices link says the device filter is invalid.** Choose **Clear device scope** to remove it, then use **Add condition** to rebuild it. Other list filters are kept. Clearing the scope also restores your previous **Show departed** setting.
 - **The device list API says the device filter is invalid.** Check the JSON in the `deviceScope`
   query parameter, or remove that parameter and try again. A valid scope selects current Jamf
   Macs. Each flat list filter further narrows those results.
@@ -4848,3 +4850,10 @@ the build (§8).
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.
 Check the collection quarantine and whether a sweep has observed the definition.
+
+## 34. "A CSV export is refused, empty, or shorter than the list"
+
+1. If the export exceeds the row limit, narrow the Devices filter by connection, site, or department and retry. The server's `DEVICE_EXPORT_ROW_CAP` defaults to 100,000 devices.
+2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.
+3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
+4. The filename carries the UTC export time and the latest successful device sweep for a single represented connection. `multiple` means the rows span connections; `none` means a single sweep ID is unavailable. The audit event lists the checkpoint for each represented connection, with null where no completed sweep is recorded. Devices can change after a checkpoint.
