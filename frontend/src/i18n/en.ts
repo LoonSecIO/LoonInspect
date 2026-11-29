@@ -30,6 +30,7 @@ export const en = {
   explain: { action: "Explain this", facts: "What is this?",
     close: "Close", loading: "Reading evidence…", verified: "Verified facts", empty: "No verified facts available.",
     summary: "Model summary", guess: "A guess", omissions: "What was withheld or not read", budget: "Facts omitted from model input to fit its budget:",
+    scopedDefinition: "Changes in this device scope shows Mac rows only. The related definition change is shown here as text.",
     withheld: {
       "The current value is withheld from the model.": "The current value is withheld from the model.",
       "Script exists and was withheld. No model provider is configured.": "The script was withheld because no provider is configured.",

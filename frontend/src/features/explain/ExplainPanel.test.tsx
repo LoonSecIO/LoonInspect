@@ -21,10 +21,10 @@ function Controls() {
     <ExplainButton target={{ kind: "group_membership", subject: { deviceId: 3, key: "group:7:A:B" } }} />
     <ExplainButton target={{ kind: "change", subject: { changeId: 47 } }} /></>;
 }
-function show(reply: () => Promise<unknown>, rawScope = scope) {
+function show(reply: () => Promise<unknown>, rawScope: string | null = scope) {
   vi.mocked(apiRequest).mockImplementation(path => path === "/explain/status" ? Promise.resolve({ available: false }) : reply());
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-  render(<MemoryRouter initialEntries={["/devices?" + new URLSearchParams({ deviceScope: rawScope })]}>
+  render(<MemoryRouter initialEntries={["/devices?" + new URLSearchParams(rawScope === null ? {} : { deviceScope: rawScope })]}>
     <LocaleProvider><ExplainPanelProvider><Controls /></ExplainPanelProvider></LocaleProvider></MemoryRouter>);
   return screen.getAllByRole("button", { name: /What is this|Was ist das/ });
 }
@@ -105,4 +105,17 @@ it("explains an empty read when every source is off", async () => {
   expect(await screen.findByText(en.explain.empty)).toBeTruthy();
   for (const word of Object.values(en.explain.sources)) expect(screen.getByText(word)).toBeTruthy();
   expect(screen.queryByText(en.explain.summary)).toBeNull();
+});
+
+it.each([scope, null])("keeps the Mac link exact and only offers a reachable definition row for scope %s", async raw => {
+  const definition = { target: "change", key: "49" };
+  const [ask] = show(async () => ({ ...base, facts: [...base.facts,
+    { kind: "definition_change", label: "Related change", value: "Extension attribute script changed", reference: definition },
+    { kind: "operation", label: "Operation", value: "changed", reference: definition }] }), raw);
+  fireEvent.click(ask);
+  await screen.findByText("Extension attribute script changed");
+  const links = screen.getAllByRole("link").map(a => new URL((a as HTMLAnchorElement).href).searchParams);
+  expect(links.map(p => p.get("changeId"))).toEqual(raw ? ["47"] : ["47", "49", "49"]);
+  expect(links.every(p => p.get("deviceScope") === raw)).toBe(true);
+  expect(!!screen.queryByText(en.explain.scopedDefinition)).toBe(raw !== null);
 });

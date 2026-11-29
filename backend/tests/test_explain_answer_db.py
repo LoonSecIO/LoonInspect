@@ -265,3 +265,33 @@ async def test_http_disconnect_while_waiting_for_apple_capacity(db, admin, click
     assert not provider.requests and not [row for row in await _ai_rows(db) if row.payload["feature"] == "explain"]
     attempt = await db.scalar(select(AIUsageAttempt).filter_by(feature="explain"))
     assert attempt.dispatched_at is None and attempt.outcome == "interrupted"
+
+
+async def test_related_definition_row_is_readable_outside_the_mac_scope(db, admin, connection):  # noqa: F811
+    device = await mac(db, connection)
+    identity = {"definitionId": "9", "name": "Sample"}
+
+    def census(value):
+        return contract.canonicalize_computer(
+            {"id": device.external_id, "extensionAttributes": [identity | {"values": [value]}]}, ["extension_attributes"]
+        )
+
+    def definition(body):
+        return contract.canonicalize_extension_attribute_definition(
+            {"id": "9", "name": "Sample", "inputType": "SCRIPT"}, script_body=body
+        )
+
+    await record(db, connection, census("first"), NOW - HOUR)
+    await record(db, connection, definition("Before"), NOW - HOUR)
+    (catalog_row,) = await record(db, connection, definition("After"), NOW - HOUR / 2)
+    (mac_row,) = await record(db, connection, census("second"), NOW)
+    await db.commit()
+    result = await admin.post(URL, json={"kind": "change", "subject": {"changeId": mac_row.id}})
+    assert result.status_code == 200
+    facts = result.json()["facts"]
+    assert any(f["kind"] == "definition_change" and f["reference"]["key"] == str(catalog_row.id) for f in facts)
+    scope = {"deviceScope": json.dumps({"connectionId": connection.id, "rules": []})}
+    for row, filters, expected in [(mac_row, scope, [mac_row.id]), (catalog_row, scope, []), (catalog_row, {}, [catalog_row.id])]:
+        feed = await admin.get("/api/changes", params={"changeId": row.id, **filters})
+        assert feed.status_code == 200
+        assert [item["id"] for item in feed.json()["items"]] == expected

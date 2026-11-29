@@ -104,6 +104,7 @@ function Panel({ click, close }: { click: Click; close: () => void }) {
       return w.withheld[fact.value as keyof typeof w.withheld];
     return fact.value;
   }
+  const definitions = new Set(answer?.facts.filter(f => f.kind === "definition_change" && f.reference?.target === "change").map(f => f.reference!.key));
   const kind = target.kind as keyof typeof w.subject;
   return <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
     <aside ref={dialog} role="dialog" aria-modal="true" aria-labelledby="explain-title"
@@ -114,9 +115,11 @@ function Panel({ click, close }: { click: Click; close: () => void }) {
         <h3 className="font-semibold">{w.verified}</h3>
         {answer.facts.length === 0 && <p>{w.empty}</p>}
         <dl>{answer.facts.map((fact, i) => {
-          const to = destination(fact.reference, click.scope);
+          const scopedDefinition = click.scope !== null && fact.reference?.target === "change" && definitions.has(fact.reference.key);
+          const to = scopedDefinition ? null : destination(fact.reference, click.scope);
           return <div key={i} className="mb-2"><dt className="font-medium">{to ? <Link className="underline" to={to}>{fact.label}</Link> : fact.label}</dt><dd>{factText(fact)}</dd></div>;
         })}</dl>
+        {click.scope !== null && definitions.size > 0 && <p>{w.scopedDefinition}</p>}
         {answer.summary && <section className="rounded border p-3"><h3>{w.summary} · {provenance}</h3><p>{answer.summary}</p></section>}
         {answer.inference && <section className="rounded border border-dashed p-3"><h3>{w.guess} · {provenance}</h3><p>{answer.inference}</p></section>}
         {reason && <p>{w.reason[reason]} {settings && <Link className="underline" to={settings}>{t.nav.settings}</Link>}</p>}

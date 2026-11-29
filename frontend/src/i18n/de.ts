@@ -32,6 +32,7 @@ export const de: Translations = {
   explain: { action: "Dies erklären", facts: "Was ist das?",
     close: "Schließen", loading: "Belege werden gelesen…", verified: "Verifizierte Fakten", empty: "Keine verifizierten Fakten verfügbar.",
     summary: "Modellzusammenfassung", guess: "Eine Vermutung", omissions: "Zurückgehaltene oder nicht gelesene Daten", budget: "Aus Platzgründen in der Modelleingabe ausgelassene Fakten:",
+    scopedDefinition: "Änderungen in dieser Geräteauswahl zeigt nur Mac-Einträge. Die zugehörige Definitionsänderung wird hier als Text angezeigt.",
     withheld: {
       "The current value is withheld from the model.": "Der aktuelle Wert wird dem Modell nicht übermittelt.",
       "Script exists and was withheld. No model provider is configured.": "Das Skript wurde zurückgehalten, weil kein Anbieter eingerichtet ist.",
