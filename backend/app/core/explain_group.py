@@ -57,7 +57,8 @@ SAME_LABEL = (
     "Firewall",
     "Bootstrap Token Allowed",
 )
-REGISTRY_KEYS = {a.label.casefold(): a.key for a in inventory_attributes(EffectivePolicy())}
+BUILTINS = {a.key: a for a in inventory_attributes(EffectivePolicy())}
+REGISTRY_KEYS = {a.label.casefold(): a.key for a in BUILTINS.values()}
 CRITERION_FIELDS = {name: REGISTRY_KEYS[name.casefold()] for name in SAME_LABEL}
 CRITERION_FIELDS.update(
     {
@@ -141,29 +142,23 @@ async def _criterion_facts(db, pop, conn, criteria, ref):
     span = ObservationSpan
     names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
     candidates = defaultdict(list)
-    rows = select(span.label, span.subject_id).where(
+    visible = visible_definitions().with_only_columns(span.id).correlate(None)
+    rows = select(span.label, span.subject_id, span.id.in_(visible)).where(
         span.is_current,
         span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
         span.mdm_connection_id == conn,
         span.label.in_(names),
     )
-    for label, definition in await db.execute(rows):
-        candidates[label].append(definition)
-    visible = set(
-        await db.scalars(
-            visible_definitions().with_only_columns(span.subject_id).where(span.mdm_connection_id == conn, span.label.in_(names))
-        )
-    )
     departed = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
-    builtin = {a.key: a for a in inventory_attributes(EffectivePolicy())}
+    for label, definition, eligible in await db.execute(rows):
+        key = f"ea:{conn}:{definition}" if eligible and (conn, definition) not in departed else None
+        candidates[label].append(key)
     facts, answers = [], {}
     for position, item in enumerate(criteria, 1):
         name = item.get("name")
         name = name if isinstance(name, str) else ""
-        ids = candidates[name]
-        key = CRITERION_FIELDS.get(name) if not ids else None
-        if name not in CRITERION_FIELDS and len(ids) == 1 and ids[0] in visible and (conn, ids[0]) not in departed:
-            key = f"ea:{conn}:{ids[0]}"
+        mappings = candidates[name] + ([CRITERION_FIELDS[name]] if name in CRITERION_FIELDS else [])
+        key = mappings[0] if len(mappings) == 1 else None
         label = f"Criterion {position}"
         facts.append(Fact("criterion", label, json.dumps(item, ensure_ascii=False), ref))
         if key is None:
@@ -174,15 +169,9 @@ async def _criterion_facts(db, pop, conn, criteria, ref):
             answers[key] = await db.scalar(select(query.c.answer))
         value = answers[key]
         target = Reference("attribute", key)
-        facts.append(
-            Fact(
-                "criterion_field",
-                label + " · Field",
-                name,
-                target,
-                model_eligible=key in builtin and builtin[key].classification == "plain",
-            )
-        )
+        attribute = BUILTINS.get(key)
+        plain = attribute is not None and attribute.classification == "plain"
+        facts.append(Fact("criterion_field", label + " · Field", name, target, model_eligible=plain))
         operator, threshold = item.get("searchType"), item.get("value")
         comparable = name in {"Operating System Version", "Model Identifier"}
         if name in {"Total Number of Cores", "Total RAM MB", "Number of Processors", "Available RAM Slots"}:
@@ -192,22 +181,15 @@ async def _criterion_facts(db, pop, conn, criteria, ref):
             comparable
             and isinstance(operator, str)
             and operator.casefold() in OPERATORS
-            and shareable_value(builtin.get(key), threshold)
+            and shareable_value(attribute, threshold)
         ):
             comparison = f"{label} · {name}: {operator.casefold()} {threshold}"
             facts.append(Fact("criterion_comparison", label + " · Comparison", comparison, target, model_eligible=True))
         shown = display_value(value, key.startswith("ea:") and value is not None)
         # Preserve the pairing in the model JSON, which deliberately drops reader labels.
-        share = shareable_value(builtin.get(key), value)
-        facts.append(
-            Fact(
-                "criterion_device_value",
-                label + " · Mac",
-                f"{label} · {name}: {shown}" if share else shown,
-                target,
-                model_eligible=share,
-            )
-        )
+        share = shareable_value(attribute, value)
+        shown = f"{label} · {name}: {shown}" if share else shown
+        facts.append(Fact("criterion_device_value", label + " · Mac", shown, target, model_eligible=share))
     return facts
 
 
@@ -219,9 +201,9 @@ async def group_facts(db, device_id, key, settings, device_scope):
     selected = scoped_devices(scope)
     pop = select(selected).where(selected.c.id == device_id).subquery()
     mac = (await db.execute(select(pop))).one_or_none()
-    kind, _, identity_key = key.partition(":")
-    connection, separator, gid = identity_key.partition(":")
-    if not mac or not separator or not gid or kind != "group" or connection != str(mac.mdm_connection_id):
+    prefix = f"group:{mac.mdm_connection_id}:" if mac else ""
+    gid = key.removeprefix(prefix)
+    if not mac or not gid or gid == key:
         raise ValueError("group_subject_unavailable")
     conn = mac.mdm_connection_id
     span = ObservationSpan
@@ -234,35 +216,28 @@ async def group_facts(db, device_id, key, settings, device_scope):
     facts = [Fact("membership", "Membership at last inventory", state, ref, model_eligible=True)]
     if "change_log" in settings.sources:
         facts.append(await _since(db, pop, mac, conn, gid, state))
-    if "definitions" in settings.sources:
-        body = await db.scalar(group_rows(ObservationSection.body).where(*identity))
-        if body is None:
-            facts.append(Fact("definition_status", "Group definition", "Not collected", ref))
-        else:
-            static = body.get("smartGroup") is False
-            basis = "Assigned by hand" if static else "Jamf smart group membership at last inventory"
-            facts.append(Fact("membership_basis", "Membership basis", basis, ref, model_eligible=True))
-            if not static:
-                previous = aliased(span)
-                old = aliased(ObservationSection)
-                criteria = ObservationSection.body["criteria"]
-                query = (
-                    select(span.first_observed_at)
-                    .join(previous, previous.id == span.previous_id)
-                    .join(ObservationSection, ObservationSection.digest == span.section_digests[GROUP_DEFINITION_SECTION].astext)
-                    .join(old, old.digest == previous.section_digests[GROUP_DEFINITION_SECTION].astext)
-                    .where(*identity, criteria.is_distinct_from(old.body["criteria"]))
-                    .order_by(span.first_observed_at.desc())
-                )
-                stamp = await db.scalar(query.limit(1))
-                facts.append(
-                    Fact(
-                        "criteria_changed",
-                        "Last criteria change",
-                        stamp.isoformat() if stamp else "No recorded criteria change",
-                        ref,
-                        model_eligible=bool(stamp),
-                    )
-                )
-                facts.extend(await _criterion_facts(db, pop, conn, body.get("criteria", []), ref))
-    return facts
+    if "definitions" not in settings.sources:
+        return facts
+    body = await db.scalar(group_rows(ObservationSection.body).where(*identity))
+    if body is None:
+        return [*facts, Fact("definition_status", "Group definition", "Not collected", ref)]
+    static = body.get("smartGroup") is False
+    basis = "Assigned by hand" if static else "Jamf smart group membership at last inventory"
+    facts.append(Fact("membership_basis", "Membership basis", basis, ref, model_eligible=True))
+    if static:
+        return facts
+    previous = aliased(span)
+    old = aliased(ObservationSection)
+    criteria = ObservationSection.body["criteria"]
+    query = (
+        select(span.first_observed_at)
+        .join(previous, previous.id == span.previous_id)
+        .join(ObservationSection, ObservationSection.digest == span.section_digests[GROUP_DEFINITION_SECTION].astext)
+        .join(old, old.digest == previous.section_digests[GROUP_DEFINITION_SECTION].astext)
+        .where(*identity, criteria.is_distinct_from(old.body["criteria"]))
+        .order_by(span.first_observed_at.desc())
+    )
+    stamp = await db.scalar(query.limit(1))
+    last_edit = stamp.isoformat() if stamp else "No recorded criteria change"
+    facts.append(Fact("criteria_changed", "Last criteria change", last_edit, ref, model_eligible=bool(stamp)))
+    return facts + await _criterion_facts(db, pop, conn, body.get("criteria", []), ref)
