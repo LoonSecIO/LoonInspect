@@ -34,3 +34,14 @@ def test_every_device_rule_has_one_typed_classified_registry_entry():
 def test_asset_identifiers_are_classified_for_breakdowns(field):
     entry = next(item for item in inventory_attributes(EffectivePolicy()) if item.key == f"field:{field}")
     assert entry.model_dump(by_alias=True)["class"] == "identifier"
+
+
+@pytest.mark.asyncio
+async def test_all_inventory_definitions_use_the_field_rules():
+    from app.core.attribute_registry import attribute_definition
+
+    rules = [r for r in FIELD_RULES if r.section != "definition"]
+    assert len(rules) == 94
+    for rule in rules:
+        definition = await attribute_definition(None, f"field:{rule.key}")
+        assert (definition.label, definition.reason) == (rule.label, rule.why)

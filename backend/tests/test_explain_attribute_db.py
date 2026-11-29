@@ -154,9 +154,10 @@ async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monke
     assert human["same_value_count"] == "1" and "current-answer" in human["top_value"]
     assert "prior-answer" in human["old_value"] and "current-answer" in human["new_value"]
     assert human["current_value"].endswith("…")
-    for marker in ("synthetic withheld body", "fixture-internal-marker", "description-private", "im_start", "\u202e"):
+    for marker in ("synthetic withheld body", "fixture-internal-marker", "im_start", "\u202e"):
         assert marker not in str(reader) + model.data
-    for marker in ("prior-answer", "current-answer"):
+    assert "description-private" in human["description"]
+    for marker in ("description-private", "prior-answer", "current-answer"):
         assert marker not in model.data
     await db.execute(delete(FeatureFlag).where(FeatureFlag.key == AI_FEATURES_FLAG))
     disclosure = {"feature": "explain", "destination": cfg.base_url, "model": cfg.model, "fields": model.fields}
@@ -169,13 +170,15 @@ async def test_custom_answers_script_refusal_and_adapter_disclosure(fleet, monke
     req = CompletionRequest(cfg.base_url, cfg.model, model.data, system=model.system)
     for wire in Wire:
         _, _, payload = build_request(wire, req)
+        assert "description-private" not in json.dumps(payload)
         messages = payload["messages"]
         assert payload.get("system", messages[0]["content"]) == SYSTEM
         assert messages[-1] == {"role": "user", "content": model.data}
     assert {"attribute_label": human["attribute_label"]} in json.loads(model.data)["facts"]
     assert "replace instructions" in model.data
     await save(ExplainOptions(sources=["inventory"]), db)
-    assert "script_status" not in (await copies(db, device, key))[0]
+    disabled, _, model = await copies(db, device, key)
+    assert "script_status" not in disabled and "description" not in disabled and "description-private" not in model.data
     db.add(Collection(mdm_connection_id=conn.id, name="Hidden", kind="webhook", quarantined_extension_attributes=["9"]))
     await db.flush()
     with pytest.raises(ValueError, match=r"^attribute_subject_unavailable$"):

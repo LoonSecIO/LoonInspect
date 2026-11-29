@@ -155,6 +155,7 @@ async def test_current_scoped_attribute_breakdown(tenants):  # noqa: F811
             db.add(Collection(mdm_connection_id=cid, name=marker, kind="webhook", quarantined_extension_attributes=[marker]))
             await db.commit()
         assert (await client.get(url)).status_code == 404
+        assert (await client.get(url.removesuffix("/breakdown"))).status_code == 404
 
 
 async def test_typed_ranges_and_exact_values(tenants):  # noqa: F811
