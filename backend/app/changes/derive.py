@@ -193,6 +193,8 @@ def _echoed(change: EntryChange) -> tuple[str, str, str] | None:
     if echoed is None or change.change != "removed":
         return None
     subject_kind, identity_field, object_kind = echoed
+    if change.kind == "group_membership" and (change.old or {}).get("smartGroup") is False:
+        object_kind = "static group"
     object_id = change.identity.get(identity_field)
     return None if object_id is None else (subject_kind, str(object_id), object_kind)
 
@@ -518,6 +520,8 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
     the criteria changed in between; otherwise the device drifted. Asked only once the third cause
     is ruled out: a deleted group's span is never closed, so the caller checks for an open
     departure first (#182) — this would read that as drift."""
+    if (change.new or change.old or {}).get("smartGroup") is False:
+        return {"criteriaChanged": None}
     group_id = str(change.identity.get("groupId"))
     definition = (
         (
