@@ -4135,6 +4135,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
   includes only managed Macs, outside the brackets. Remove each Managed condition,
   including nested ones, or switch to Advanced search. The mode switch keeps your rules
   for review. Supervised is independent and remains available in both modes.
+- **A saved Devices link says the device filter is invalid.** Choose **Clear device scope** to remove it, then use **Add condition** to rebuild it. Other list filters are kept. Clearing the scope also restores your previous **Show departed** setting.
 - **The device list API says the device filter is invalid.** Check the JSON in the `deviceScope`
   query parameter, or remove that parameter and try again. A valid scope selects current Jamf
   Macs. Each flat list filter further narrows those results.
