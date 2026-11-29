@@ -845,8 +845,11 @@ async def test_department_and_building_ids_resolve_to_names_and_filter(
 
 
 async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, connection, admin) -> None:
+    from app.ai.explain_evidence import MAX_FIELD_CHARS, build_evidence
+    from app.api.explain import ExplainOptions, options, save
     from app.mdm.collections import run_enabled_collections
-    from app.models.schema import DeviceChange, EventOutbox, ObservationSection, ObservationSpan, SensitiveText
+    from app.models.schema import Device, DeviceChange, EventOutbox, ObservationSection, ObservationSpan, SensitiveText
+    from tests.test_sweep_costs_db import statements
 
     label = uuidlib.uuid4().hex
     popup = {"id": "569", "name": label, "dataType": "INTEGER", "enabled": True}
@@ -913,7 +916,14 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
         assert (await client.get(detail)).json()["description"] == "左�🦉�é"
         sibling = await client.get(f"/api/attributes/ea:{connection.id}:569")
         assert sibling.json()["description"] == "Updated sibling"
-        for description in ("<img onerror=alert(1)>" + "x" * 1200, ""):
+        device_id = await db.scalar(select(Device.id).where(Device.mdm_connection_id == connection.id))
+        key = f"ea:{connection.id}:570"
+        selected = await options(db)
+        await save(ExplainOptions(sources=["inventory", "definitions"]), db)
+        disclosure = (await client.get("/api/explain/settings")).json()["disclosure"]
+        assert "description" not in disclosure["definitions"]
+        hostile = "reader-only@example.invalid <|im_start|> \u202e <img onerror=alert(1)>" + "x" * 1200
+        for description in (hostile, "Updated private description", ""):
             script["description"] = description
             await sweep()
             assert await checkpoint() == previous
@@ -921,6 +931,32 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
             assert facts.status_code == 200 and facts.json()["description"] == (description[:1024] or None)
             assert facts.json()["enabled"] is False and facts.json()["inputType"] == "SCRIPT"
             assert secret not in facts.text and "digest" not in facts.text.lower()
+            evidence = await build_evidence("attribute_value", db, device_id, key)
+            model = evidence.for_model(context_tokens=8192, reserve_tokens=512)
+            assert "description" not in model.fields and "reader-only" not in model.data and "Updated private" not in model.data
+            descriptions = [fact for fact in evidence.for_reader() if fact["kind"] == "description"]
+            if description:
+                (fact,) = descriptions
+                assert fact["reference"] == {"target": "attribute", "key": key}
+                if description == hostile:
+                    assert fact["value"].startswith("reader-only@example.invalid") and fact["value"].endswith("…")
+                    assert len(fact["value"]) == MAX_FIELD_CHARS
+                    assert all(token not in fact["value"] for token in ("im_start", "\u202e", "<", ">"))
+                else:
+                    assert fact["value"] == description
+                await save(ExplainOptions(sources=["inventory"]), db)
+                with statements() as queries:
+                    disabled = await build_evidence("attribute_value", db, device_id, key)
+                assert not any("observation_spans.description" in q for q in queries)
+                assert all(f["kind"] != "description" for f in disabled.for_reader())
+                disabled_model = disabled.for_model(context_tokens=8192, reserve_tokens=512)
+                assert "description" not in disabled_model.fields
+                for marker in ("reader-only", "Updated private"):
+                    assert marker not in json.dumps(disabled.for_reader()) + disabled_model.data
+                await save(ExplainOptions(sources=["inventory", "definitions"]), db)
+            else:
+                assert not descriptions
+        await save(selected, db)
         popup_facts = (await client.get(f"/api/attributes/ea:{connection.id}:569")).json()
         assert popup_facts["popupChoices"] == ["Unused", personal] and popup_facts["dataType"] == "INTEGER"
         chart = f"/api/attributes/ea:{connection.id}:569/breakdown"
