@@ -7,11 +7,10 @@ from sqlalchemy.orm import aliased
 
 from app.api.devices import jamf_record_url
 from app.api.smart_groups import group_definitions, ranked_groups
-from app.changes.policy import FIELD_RULES
-from app.core.attribute_registry import visible_definitions
 from app.core.auth import require
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
+from app.core.explain_group import criterion_keys
 from app.core.group_membership import group_rows, membership_answers, projection_join
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
@@ -143,29 +142,12 @@ async def group_detail(
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     smart = body.get("smartGroup") is not False
     criteria = body.get("criteria", []) if smart else []
-    names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
-    names.difference_update(rule.label for rule in FIELD_RULES)
-    links = {}
-    if names:
-        eligible = visible_definitions().with_only_columns(span.id).correlate(None)
-        rows = select(span.label, span.subject_id, span.id.in_(eligible)).where(
-            span.is_current,
-            span.subject_kind == "extension_attribute_definition",
-            span.mdm_connection_id == connection_id,
-            span.label.in_(names),
-        )
-        absent = await open_departures(db, subject_kind="extension_attribute_definition")
-        for name, identity, visible in await db.execute(rows):
-            links[name] = (
-                f"ea:{connection_id}:{identity}"
-                if name not in links and visible and "/" not in identity and (connection_id, identity) not in absent
-                else None
-            )
+    links = await criterion_keys(db, connection_id, criteria)
     kind = "smart" if smart else "static"
     return GroupDetail(
         jamf_url=jamf_record_url(connection.base_url, f"{kind}ComputerGroups.html", group_id) if connection else None,
         catalog_status=status.get(kind),
-        criterion_attributes={name: key for name, key in links.items() if key},
+        criterion_attributes={name: key for name, key in links.items() if key.startswith("ea:") and "/" not in key},
         mdm_connection_id=connection_id,
         id=group_id,
         name=current.label or body.get("name"),

@@ -32,7 +32,14 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
     owner = tenants["t2"]
     start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=13)
     criteria = [
-        {"priority": 1, "name": "Model", "andOr": "and", "searchType": "is", "value": "sample", "openingParen": True},
+        {
+            "priority": 1,
+            "name": "Operating System Version",
+            "andOr": "and",
+            "searchType": "is",
+            "value": "sample",
+            "openingParen": True,
+        },
         {"priority": 2, "name": "Rollout", "andOr": "or", "searchType": "like", "value": "sample", "closingParen": True},
     ]
     async with session_for_tenant(owner["tenant_id"]) as db:
@@ -48,7 +55,7 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
 
         criteria.append({"priority": 3, "name": "Duplicate", "value": "x"})
         db.add(Collection(mdm_connection_id=cid, name="Group detail", kind="webhook", quarantined_extension_attributes=["8"]))
-        for gid, label in (("5", "Rollout"), ("6", "Model"), ("7", "Duplicate"), ("8", "Duplicate")):
+        for gid, label in (("5", "Rollout"), ("6", "Operating System Version"), ("7", "Duplicate"), ("8", "Duplicate")):
             await observe(canonicalize_extension_attribute_definition({"id": gid, "name": label}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Old"}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Selected", "siteId": "1", "criteria": criteria[::-1]}), 24)
