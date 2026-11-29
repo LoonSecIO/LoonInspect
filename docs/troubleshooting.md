@@ -4934,6 +4934,14 @@ did not return that field. Descriptions first populate on a successful census af
 6. On a group page, the three membership counts and history use the page scope on that group's connection. Select a segment to filter the device table and CSV; **All Macs in scope** restores all three. Unknown means membership was not reported. If the scope cannot include another condition, simplify it before selecting the segment. A denied catalog read keeps the saved definition: check the connection's Jamf API role in [§15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing). An incomplete read does not clear an earlier denial. If both catalogs report the same ID, check its group type in Jamf and rerun the catalog. Both kinds show the conflict until a new read. A successful empty read reports an empty catalog; the existing departure safeguards determine which definitions are marked gone.
 7. On a Mac, the attribute link matches each listed value within the current device scope. If the ledger values differ from the current device answer (including whitespace), the current answer is missing, there are no values, or adding them would exceed a scope limit, the link opens the attribute in the original scope. Check the link title for which scope it uses. A missing connection or definition/group ID leaves the label as text. An ID containing a slash or an encoded slash also stays as text because the page URL cannot identify it reliably.
 
+If Explain shows no evidence for a nested group, check the sources on **Settings › AI**.
+Turning off Inventory removes the Mac’s membership evidence. Turning off Definitions
+omits the nested lookup. For an ambiguous reference, check the spelling and duplicate
+group names on the same Jamf connection, and whether an extension attribute is named
+`Computer Group`. If the child resolves but membership is unknown, check the Mac’s last
+reported group memberships. Explain follows one child, one level deep, and reads up to
+four rules. Open the child definition in Jamf to inspect the remaining rules.
+
 ## 36. "Explain this is not offered, or it shows facts and no answer"
 
 1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.

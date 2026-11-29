@@ -812,6 +812,25 @@ Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping gro
 The model receives a prefix of the eligible facts, in priority order, plus the number
 omitted for space. Its disclosure contains exactly the field names in that prefix.
 
+### When a smart group refers to another computer group
+
+With Inventory and Definitions enabled, Explain follows the first `Computer Group`
+criterion if its operator is `member of` or `not member of` and its value names one
+current group on the same Jamf connection. Duplicate matches, a missing group, or an
+extension attribute also named `Computer Group` leave the reference unresolved.
+The membership fact gives the selected Mac’s last reported membership in the child
+group. Even for `not member of`, `in` means the inventory listed the Mac in that group.
+Jamf determines whether the parent rule matches.
+
+Explain expands one level. For a static child it reports manual assignment. For a
+smart child it reads up to the first four criteria in recorded order and reports
+available Mac values. A missing criterion or one whose stored JSON exceeds 4 KiB is
+marked unknown. Self-references, deeper group references and additional rules carry
+a note where expansion stops. The reader can inspect the recorded grouping.
+Model-eligible facts can include observed membership and approved built-in comparisons
+and values. Custom group names, extension attribute names and their raw values stay
+out of the model copy.
+
 ### Explain held-out evaluation
 
 The frozen set in `backend/tests/fixtures/explain/held_out.tsv` has 15 change, 15 attribute-value
