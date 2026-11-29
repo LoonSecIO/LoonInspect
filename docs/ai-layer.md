@@ -803,3 +803,8 @@ cannot verify execution, so Explain withholds the script and gives the reason.
 The disclosure names the fields actually sent
 after omissions and budgeting. The [Explain boundary](ai-threat-model.md#explain-boundary-984-2026-11-28)
 defines the reply and its grounding check. This registration adds no provider call.
+
+The shared builder in `app/ai/explain_evidence.py` (#986) implements the two copies.
+Each kind declares its eligible field names. Individual facts default to reader-only.
+The model receives a prefix of the eligible facts, in priority order, plus the number
+omitted for space. Its disclosure contains exactly the field names in that prefix.

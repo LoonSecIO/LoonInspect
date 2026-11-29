@@ -30,7 +30,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.diff import Entry, EntryChange, FieldChange, diff_entries, diff_scalar
@@ -193,6 +193,8 @@ def _echoed(change: EntryChange) -> tuple[str, str, str] | None:
     if echoed is None or change.change != "removed":
         return None
     subject_kind, identity_field, object_kind = echoed
+    if change.kind == "group_membership" and (change.old or {}).get("smartGroup") is False:
+        object_kind = "static group"
     object_id = change.identity.get(identity_field)
     return None if object_id is None else (subject_kind, str(object_id), object_kind)
 
@@ -230,6 +232,25 @@ def _note_collapsed(object_kind: str, object_id: str, label: str | None, departe
     entry = tally.setdefault((object_kind, object_id), CollapsedDeparture(object_kind, object_id, label, departed_at))
     entry.rows += 1
     entry.recorded = recorded  # one policy for the whole run, so the last writer agrees with the first
+
+
+async def merge_policy_settings(db: AsyncSession, settings: dict, **metadata) -> ChangePolicy:
+    """Merge top-level settings atomically so separate admin controls cannot undo one another."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    write = insert(ChangePolicy).values(version=CHANGE_POLICY_VERSION, overrides=settings, **metadata)
+    updates = {
+        "updated_at": func.now(),
+        "version": CHANGE_POLICY_VERSION,
+        **metadata,
+        "overrides": ChangePolicy.overrides.op("||")(write.excluded.overrides),
+    }
+    return (
+        await db.scalars(
+            write.on_conflict_do_update(index_elements=[ChangePolicy.tenant_id], set_=updates).returning(ChangePolicy),
+            execution_options={"populate_existing": True},
+        )
+    ).one()
 
 
 async def load_policy(db: AsyncSession) -> EffectivePolicy:
@@ -499,6 +520,8 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
     the criteria changed in between; otherwise the device drifted. Asked only once the third cause
     is ruled out: a deleted group's span is never closed, so the caller checks for an open
     departure first (#182) — this would read that as drift."""
+    if (change.new or change.old or {}).get("smartGroup") is False:
+        return {"criteriaChanged": None}
     group_id = str(change.identity.get("groupId"))
     definition = (
         (

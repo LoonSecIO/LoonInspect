@@ -318,11 +318,11 @@ One symptom, three unrelated causes, and only one of them is a problem.
 
 1. **Which kind of run?** `GET /api/runs/<jobId>` → `lockClass`; or the collection's
    `kind` in `GET /api/mdm/connections/<id>/collections`.
-   - **`catalog`** — a catalog refresh reads smart-group definitions and
+   - **`catalog`** — a catalog refresh reads smart and static group definitions and
      extension-attribute definitions. It never reads devices. **This is not a bug.** The
      number that matters is on the log line `group definitions observed` (`groupCount`);
-     zero *there* means Jamf has no smart groups or the role lacks `Read Smart Computer
-     Groups`, which the same line says. Done.
+     if it is zero, check the run for “group definitions unreadable” or “Group ID appears in both Jamf lists”.
+     Without either warning, both lists were read and no definitions were observed.
    - **`webhook`** — one run per Jamf event, and a run for an event LoonInspect does not
      act on processes nothing. `ComputerCheckIn` is deliberately not acted on
      ([`ingest-scheduling.md`](ingest-scheduling.md)): a check-in is not an inventory. If
@@ -1444,8 +1444,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `invalid computer inventory` with `unexpected shape` names the malformed section;
    `invalid token response from /api/oauth/token` names a malformed sign-in reply. Check
    the connection base URL and run **Test connection**. `rejected computer id` logs only
-   presence, type and length: check the sender’s id format. `invalid smart-group id`
-   means that group was skipped; inspect the smart-group list in Jamf Pro.
+   presence, type and length: check the sender’s id format. `invalid group id`
+   means group departures were skipped; inspect the indicated group list in Jamf Pro.
 
    `408` with `Webhook body timed out` means the authenticated body did not arrive within
    five seconds. Check the sender and proxy connection; this request opened no run.
@@ -2086,6 +2086,13 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
+6. **Explain evidence was refused.** `unknown_explain_kind` names a subject this
+   version cannot explain. Check that the installed version supports that subject.
+   For `budget_exhausted`, check the selected model’s context size. Facts remain
+   available to the reader. A count of omitted facts means lower-priority facts
+   did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
+   report the code, subject type and installed version to support.
+
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
 shows, what the page says word for word, the output of
@@ -2185,6 +2192,8 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
+
+**A static group is missing from Groups.** Check that the Jamf API role has **Read Static Computer Groups**. Open the latest catalog or device sweep run log and look for “Static group definitions unreadable”. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
@@ -4834,3 +4843,9 @@ fix by a version it does not name (`fix_dated_by` with `how: fix` or `next_dated
 (`how: next_dated`, step 12). Report the sentence as worded (or the CVE row), the refusal's
 `facts`, the app, track, source and window asked for (the page's address carries all four), and
 the build (§8).
+
+### An extension attribute cannot be approved for charts
+
+If saving EA chartability returns “Extension attribute unavailable”, check that the
+definition appears in the current tenant’s attribute registry for that connection.
+Check the collection quarantine and whether a sweep has observed the definition.
