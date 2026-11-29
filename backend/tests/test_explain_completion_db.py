@@ -57,7 +57,10 @@ async def invoke(db):
     [
         ({"summary": "There were 7.", "inference": None}, "completed"),
         ({"summary": "There were 7.", "inference": "Possibly related."}, "completed"),
-        ({"summary": "Use * as a wildcard.", "inference": "7 * 7"}, "completed"),
+        (
+            {"summary": "The patterns were report*.csv and inventory*.json.", "inference": "Use * as a wildcard or 7 * 7."},
+            "completed",
+        ),
         ("truncated", "budget_exhausted"),
         ("malformed", "unusable_reply"),
         ("offline", "unreachable"),

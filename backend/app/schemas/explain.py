@@ -4,6 +4,7 @@ import json
 import re
 from typing import Annotated, Literal
 
+from markdown_it import MarkdownIt
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.ai.changes_prompt import plain_text
@@ -50,14 +51,15 @@ class GroupRequest(ClosedModel):
     deviceScope: DeviceScope | None = None
 
 
-MARKUP = re.compile(
-    r"^\[[^\]]+\]:|`|\*\*|__|~~|"
-    r"\]\s*[(\[]|(?:[a-z][a-z0-9+.-]*://|www\.|mailto:)|^\s*(?:#{1,6}|>|[-*+]|[0-9]{1,9}[.)])\s|(?<!\\)(?:\\\\)*\*(?=\S)(?:\\.|[^\\*])*?(?<=\S)\*|(?<!\w)_\S.*?_(?!\w)",
-    re.I,
-)
+COMMONMARK = MarkdownIt("commonmark")
+MARKUP = re.compile(r"^\[[^\]]+\]:|`|\*\*|__|~~|\]\s*[(\[]|[a-z][a-z0-9+.-]*://|www\.|mailto:|^={3,}$", re.I)
 
 
-THEMATIC_BREAK = re.compile(r"(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,}|={3,})")
+def plain_paragraph(text):
+    tokens = COMMONMARK.parse(text)
+    return len(tokens) == 3 and tokens[0].type == "paragraph_open" and all(t.type == "text" for t in tokens[1].children)
+
+
 # Keep ISO dates whole so their separators do not create negative numbers. Dotted versions
 # and signed decimals/exponents each count as a single literal in the actual model copy.
 NUMBER = re.compile(r"\d{4}-\d{2}-\d{2}|[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\.?[eE][+-]?\d+)?")
@@ -88,7 +90,7 @@ class ModelReply(ClosedModel):
         grounded = {number for value in values for number in numbers(value)}
         for text in (reply.summary, reply.inference):
             if text is not None:
-                if text != plain_text(text) or MARKUP.search(text) or THEMATIC_BREAK.fullmatch(text) or numbers(text) - grounded:
+                if text != plain_text(text) or MARKUP.search(text) or not plain_paragraph(text) or numbers(text) - grounded:
                     raise ValueError("unusable_reply")
                 checked_reply(text, " ".join(values))
         return reply

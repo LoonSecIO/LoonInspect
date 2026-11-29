@@ -65,27 +65,18 @@ def test_only_typed_subjects_are_request_inputs(schema, kind, subject):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("external_cancel", [False, True])
 async def test_real_deadline_and_external_cancellation_are_accounted_separately(external_cancel):
-    entered = asyncio.Event()
     outcomes = []
 
     async def record(outcome, result, elapsed):
         outcomes.append(outcome)
 
     async def stall(request):
-        entered.set()
+        if external_cancel:
+            asyncio.get_running_loop().call_soon(asyncio.current_task().cancel)
         await asyncio.Event().wait()
 
-    async def call():
-        async with asyncio.timeout(None if external_cancel else 0.1) as deadline:
-            req = CompletionRequest(
-                "http://fixture.invalid/v1", "fixture", "test", record_usage=record, request_deadline=deadline
-            )
-            await complete(Wire.openai_chat, req, transport=httpx.MockTransport(stall))
-
-    task = asyncio.create_task(call())
-    await asyncio.wait_for(entered.wait(), 2)
-    if external_cancel:
-        task.cancel()
     with pytest.raises(asyncio.CancelledError if external_cancel else TimeoutError):
-        await task
+        async with asyncio.timeout(None if external_cancel else 0.1) as deadline:
+            req = CompletionRequest("http://fixture.invalid", "fixture", "test", record_usage=record, request_deadline=deadline)
+            await complete(Wire.openai_chat, req, transport=httpx.MockTransport(stall))
     assert outcomes == ["interrupted" if external_cancel else "timeout"]
