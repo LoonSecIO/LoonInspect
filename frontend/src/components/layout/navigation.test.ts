@@ -28,7 +28,7 @@ describe("visibleNavigation", () => {
     expect(items[1].children?.map((child) => child.to)).toEqual([
       "/devices/applications",
       "/devices/attributes",
-      "/devices/groups/cost",
+      "/devices/groups",
       "/devices/changes"
     ]);
     // Support is gated on DEVICE_READ precisely so a viewer keeps it (#301).
