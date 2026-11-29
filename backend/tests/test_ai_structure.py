@@ -183,7 +183,7 @@ _HTTPX_DOORS = {"AsyncClient", "Client", "get", "post", "put", "patch", "delete"
 # Any other HTTP stack under app/ai would be a second door with none of the bounds.
 _OTHER_HTTP = ("urllib.request", "http.client", "aiohttp", "requests", "urllib3", "httpcore", "pycurl")
 # The adapter's two calls that dial an endpoint.
-_EGRESS = {"complete", "list_models"}
+_EGRESS = {"complete", "list_models", "pinned_window"}
 
 
 def test_explain_evidence_imports_neither_the_wire_nor_a_model_client() -> None:
