@@ -261,9 +261,13 @@ def score(original, ratings):
     selected_provider = os.environ.get("EXPLAIN_LIVE_PROVIDER")
     providers = (Provider(selected_provider),) if selected_provider else MODELS
     assert {r["model"] for r in records} in [{benchmark_model(provider)} for provider in providers]
-    version = os.environ.get("EXPLAIN_LIVE_VERSION", PROMPT_VERSION)
+    versions = {row["version"] for row in records}
+    assert len(versions) == 1, "Capture must contain a single prompt version"
+    version = versions.pop()
+    assert version in FROZEN_INSTRUCTIONS, "Unknown recorded prompt version"
+    assert os.environ.get("EXPLAIN_LIVE_VERSION", version) == version, "Capture differs from requested prompt version"
     for row, case in zip(records, cases(), strict=True):
-        assert row["version"] == version and row["input"] == json.loads(render(case, version).data)
+        assert row["input"] == json.loads(render(case, version).data)
     counts = Counter()
     for row in records:
         if row["status"] != "validated":
@@ -299,7 +303,38 @@ def test_score_requires_the_selected_model_and_prompt(monkeypatch, tmp_path):
             score(original, ratings)
 
 
-def test_semantic_bar_counts_omissions_guesses_and_rejections(tmp_path):
+@pytest.mark.parametrize("version", FROZEN_INSTRUCTIONS)
+def test_score_infers_recorded_version_and_rejects_mixed_or_unknown(version, tmp_path, monkeypatch):
+    monkeypatch.delenv("EXPLAIN_LIVE_VERSION", raising=False)
+    monkeypatch.setenv("EXPLAIN_LIVE_PROVIDER", "apple_fm")
+    selected_cases = cases()[:2]
+    monkeypatch.setattr(sys.modules[__name__], "cases", lambda: selected_cases)
+    rows = [
+        {
+            "id": case["id"],
+            "model": "system",
+            "status": "timeout",
+            "version": version,
+            "input": json.loads(render(case, version).data),
+        }
+        for case in selected_cases
+    ]
+    original, ratings = tmp_path / "capture", tmp_path / "ratings"
+    ratings.write_text("")
+    original.write_text("\n".join(map(json.dumps, rows)))
+    assert score(original, ratings) == dict.fromkeys(FIELDS, 0)
+    rows[0]["version"] = next(other for other in FROZEN_INSTRUCTIONS if other != version)
+    original.write_text("\n".join(map(json.dumps, rows)))
+    with pytest.raises(AssertionError, match="single prompt version"):
+        score(original, ratings)
+    original.write_text("\n".join(json.dumps(row | {"version": "unknown"}) for row in rows))
+    with pytest.raises(AssertionError, match="Unknown recorded prompt version"):
+        score(original, ratings)
+
+
+def test_semantic_bar_counts_omissions_guesses_and_rejections(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXPLAIN_LIVE_PROVIDER", "apple_fm")
+    monkeypatch.setenv("EXPLAIN_LIVE_VERSION", PROMPT_VERSION)
     records, grades = [], []
     answer = {"summary": "Synthetic answer", "inference": None}
     for case in cases():

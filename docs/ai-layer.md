@@ -842,7 +842,17 @@ Run `pytest -m hostbridge tests/test_explain_live.py -k capture`. Capture comple
 does not award a pass. For each validated reply in order, write a private JSONL rating with
 its `id`, exact `answer`, boolean `faithful`, `complete`, `guess_bounded`, and a short
 `reason`. Run `python -m tests.test_explain_live CAPTURE RATINGS` for per-kind totals and
-a failing exit code if any kind misses. Keep both files for independent review.
+a failing exit code if any kind misses. With `EXPLAIN_LIVE_VERSION` unset, scoring uses the
+single known prompt version recorded in the capture. Mixed or unknown versions are rejected.
+To check a specific version, set it explicitly. For an alternate Ollama tag, pass the same
+model selection used for capture. For example, from `backend/`:
+
+```sh
+env -u EXPLAIN_LIVE_VERSION EXPLAIN_LIVE_PROVIDER=apple_fm python -m tests.test_explain_live CAPTURE RATINGS
+EXPLAIN_LIVE_PROVIDER=openai_compatible EXPLAIN_LIVE_OLLAMA_MODEL='qwen3.8:27b-mlx' EXPLAIN_LIVE_VERSION=explain-2 python -m tests.test_explain_live CAPTURE RATINGS
+```
+
+Both commands read saved files offline. Keep both files for independent review.
 
 **November 29, 2026 baseline.** The cases, expectations, model IDs, rubric and bar were
 committed at `0650b56` before inference. Each provider attempted all 45 cases once.
