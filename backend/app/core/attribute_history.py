@@ -74,6 +74,7 @@ def intervals(start, stop, current, edits, absences, ea):
     yield from present(hi, stop, held)
     for changed, rows in groupby(edits, key=lambda row: row.stamp.date()):
         if changed < start:
+            held = recorded(next(rows).after, ea)
             break
         daily = list(rows)
         # The latest new value holds through silent days. Undo the earliest edit to reach the preceding day.
@@ -106,24 +107,16 @@ def chart(runs, start, stop, since, changed):
     day = start
     while day < stop:
         counts.update(deltas[day])
-        rows.append(
-            HistoryDay(
-                day=day,
-                counts=[counts[i] for i in range(len(top))],
-                total=counts["total"],
-                other=counts["other"],
-                noValue=counts["noValue"],
-                notReported=counts["notReported"],
-            )
-        )
+        buckets = [counts[i] for i in range(len(top))]
+        coverage = {name: counts[name] for name in ("total", "other", "noValue", "notReported")}
+        rows.append(HistoryDay(day=day, counts=buckets, **coverage))
         day += DAY
     reason = "too_many_values" if len(weights) > 12 else None if changed else "no_changes_recorded"
     return History(since=since, reason=reason, values=[v for _, v in top], days=rows)
 
 
 async def history(db, key, scope, days):
-    chartable = (await chart_policy(db, key))[0]
-    if not chartable:
+    if not (await chart_policy(db, key))[0]:
         return History(reason="not_chartable")
     policy = await load_policy(db)
     ea = key.startswith("ea:")
@@ -181,19 +174,20 @@ async def history(db, key, scope, days):
         )
     ).all()
     edits = defaultdict(list)
+    stamp = change.observed_at.label("stamp")
+    before, after = change.old_value.label("before"), change.new_value.label("after")
     query = (
-        select(
-            mac.mdm_connection_id,
-            mac.external_id,
-            change.observed_at.label("stamp"),
-            change.old_value.label("before"),
-            change.new_value.label("after"),
-        )
+        select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
         .join_from(pop, change, same_subject(change))
-        .where(predicate, change.observed_at.between(datetime.combine(start, time.min, UTC), now))
-        .order_by(change.observed_at.desc(), change.id.desc())
+        .where(predicate)
     )
-    for row in await db.execute(query):
+    cutoff = datetime.combine(start, time.min, UTC)
+    latest = (stamp.desc(), change.id.desc())
+    for row in await db.execute(query.where(stamp.between(cutoff, now)).order_by(*latest)):
+        edits[row.mdm_connection_id, row.external_id].append(row)
+    changed = bool(edits)
+    prior = query.where(stamp < cutoff).distinct(mac.id).order_by(mac.id, *latest)
+    for row in await db.execute(prior):
         edits[row.mdm_connection_id, row.external_id].append(row)
     windows = {
         cid: await departure_windows(db, connection_id=cid, subject_kind="computer")
@@ -203,4 +197,4 @@ async def history(db, key, scope, days):
     for cid, subject, enrolled, current in fleet:
         absent = [(gone.date(), returned.date() if returned else stop) for gone, returned in windows[cid].get(subject, ())]
         runs.update(intervals(max(enrolled.date(), start), stop, current, edits.get((cid, subject), ()), absent, ea))
-    return chart(runs, start, stop, since, bool(edits))
+    return chart(runs, start, stop, since, changed)

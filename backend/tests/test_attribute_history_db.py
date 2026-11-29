@@ -42,18 +42,22 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
             )
 
         await observe(canonicalize_extension_attribute_definition({"id": marker, "name": "Choices"}), baseline)
-        for subject, enrollment in (("old", 0), ("late", 2), ("gone", 0), ("outside", 0)):
+
+        async def device(connection, subject, managed=True):
             mac = Device(
-                mdm_connection_id=cid,
+                mdm_connection_id=connection,
                 external_id=subject,
-                platform="macos",
                 mdm_provider="jamf",
                 serial_number=subject,
                 hostname=subject,
-                managed=subject != "outside",
+                managed=managed,
             )
             db.add(mac)
             await db.flush()
+            return mac
+
+        for subject, enrollment in (("old", 0), ("late", 2), ("gone", 0), ("outside", 0)):
+            mac = await device(cid, subject, subject != "outside")
             edits = [(enrollment, 0, "A", [])]
             if subject == "old":
                 edits += [
@@ -69,28 +73,24 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
                     "extensionAttributes": [] if answers is None else [{"definitionId": marker, "values": answers}],
                 }
                 await observe(canonicalize_computer(raw), baseline + timedelta(days=offset, hours=hour))
+            if subject == "old":
+                await observe(canonicalize_computer({"id": subject}, ["general"]), now)
             db.add(DeviceExtensionAttribute(device_id=mac.id, definition_id=marker, values=answers, source="general"))
-        db.add_all(
-            [
-                SubjectDeparture(
-                    mdm_connection_id=cid, subject_kind="computer", subject_id="gone", departed_at=baseline + timedelta(days=2)
-                ),
+        for subject, gone, returned in (("gone", 2, None), ("late", 4, 6)):
+            db.add(
                 SubjectDeparture(
                     mdm_connection_id=cid,
                     subject_kind="computer",
-                    subject_id="late",
-                    departed_at=baseline + timedelta(days=4),
-                    returned_at=baseline + timedelta(days=6),
-                ),
-            ]
-        )
+                    subject_id=subject,
+                    departed_at=baseline + timedelta(days=gone),
+                    returned_at=baseline + timedelta(days=returned) if returned else None,
+                )
+            )
         peer = MdmConnection(name=marker + "-peer", provider="jamf", base_url="https://peer.example.invalid")
         db.add(peer)
         await db.flush()
         peer_id = peer.id
-        mac = Device(mdm_connection_id=peer_id, external_id="old", hostname="peer", serial_number="peer", mdm_provider="jamf")
-        db.add(mac)
-        await db.flush()
+        mac = await device(peer_id, "old")
         db.add(DeviceExtensionAttribute(device_id=mac.id, definition_id=marker, values=["foreign-value"], source="general"))
         await record_observation(
             db,
@@ -120,6 +120,13 @@ async def test_history_from_observations_and_census(tenants, monkeypatch):  # no
         assert dict(zip(result["values"], day(1)["counts"], strict=True))["C"] == 1
         assert "B" not in result["values"]
         assert [day(n)["total"] for n in (2, 4, 6)] == [2, 1, 2]
+        narrow = await read("field:hardware.modelIdentifier", days=3)
+        for row in narrow["days"]:
+            wide = by_date[row["day"]]
+            assert row["notReported"] == wide["notReported"] == int(row["day"] == now.date().isoformat())
+            assert dict(zip(narrow["values"], row["counts"], strict=True)) == dict(
+                zip(result["values"], wide["counts"], strict=True)
+            )
         assert (await read("field:hardware.openRamSlots"))["reason"] == "not_tracked"
         assert (await read("field:hardware.serialNumber"))["reason"] == "not_chartable"
         assert (await read("field:operating_system.version"))["reason"] == "no_changes_recorded"
