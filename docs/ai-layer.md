@@ -803,6 +803,8 @@ The disclosure names the fields actually sent
 after omissions and budgeting. The [Explain boundary](ai-threat-model.md#explain-boundary-984-2026-11-28)
 defines the reply and its grounding check. This registration adds no provider call.
 
+For `attribute_value`, dispatch with the tenant session, device ID and registry key. Pass the parsed `deviceScope` as `device_scope` when present. The inventory source is required. Fleet counts use distinct Macs per literal value. A chart opt-in exposes extension attribute buckets to the reader. Custom answers, personal or identifying values and unclassified free-text answers stay in the reader’s copy, including in change history and top values. Structured posture values can be disclosed on a fleet of any size.
+
 The shared builder in `app/ai/explain_evidence.py` (#986) implements the two copies.
 Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping groups eligible field names under `inventory`, `change_log` and `definitions`; the settings card uses it to preview the selected sources. Individual facts default to reader-only.
 The model receives a prefix of the eligible facts, in priority order, plus the number

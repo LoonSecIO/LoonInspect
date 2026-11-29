@@ -15,6 +15,8 @@ from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
+from app.core.explain_attribute import FIELDS_BY_SOURCE as ATTRIBUTE_FIELDS
+from app.core.explain_attribute import attribute_facts
 from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
 from app.core.permissions import Permission
 from app.models.schema import DataSharingSettings, ExplainSettings
@@ -82,3 +84,10 @@ async def _change(db: AsyncSession, change_id: int):
 
 
 KINDS["change"] = EvidenceKind(FIELDS_BY_SOURCE, _change)
+
+
+async def _attribute(db: AsyncSession, device_id: int, key: str, *, device_scope=None):
+    return await attribute_facts(db, device_id, key, await options(db), device_scope)
+
+
+KINDS["attribute_value"] = EvidenceKind(ATTRIBUTE_FIELDS, _attribute)

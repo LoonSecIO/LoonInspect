@@ -25,6 +25,10 @@ FIELDS_BY_SOURCE = {
 }
 
 
+def is_os_version(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}", value) is not None
+
+
 def _values(row):
     """Only validated posture scalars can leave. Entries, arbitrary JSON and custom EAs are reader-only."""
     for name, raw in (("old", row.old_value), ("new", row.new_value)):
@@ -32,8 +36,8 @@ def _values(row):
             continue
         value = raw["value"] if isinstance(raw, dict) and raw.keys() == {"value"} else raw
         safe = False
-        if (row.section, row.field) == ("operating_system", "version") and isinstance(value, str):
-            safe = re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}", value) is not None
+        if (row.section, row.field) == ("operating_system", "version"):
+            safe = is_os_version(value)
         elif row.section == "general" and isinstance(value, bool):
             safe = row.field in {"remoteManagement.managed", "supervised", "mdmCapable.capable"}
         yield name, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), safe

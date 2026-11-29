@@ -2093,6 +2093,10 @@ session that flipped it; other open sessions see it at their next reload or sign
    available to the reader. A count of omitted facts means lower-priority facts
    did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
    report the code, subject type and installed version to support.
+   For `inventory_disabled`, enable the inventory source in Explain settings. For
+   `attribute_subject_unavailable`, check the Mac is still in current inventory and the
+   key appears in Devices › Attributes for its connection. Check collection quarantine for a missing definition.
+   If the Script fact says “On-device execution is unverified”, Explain withheld the script even with a local endpoint.
    For `change_log_disabled`, check the change-log source in Explain settings.
    For `change_unavailable`, check that the row still exists in this tenant and that
    the definitions source is enabled for a definition change.
