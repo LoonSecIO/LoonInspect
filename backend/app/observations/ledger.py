@@ -105,7 +105,7 @@ async def current_span(db: AsyncSession, *, connection_id: int, subject_kind: st
             ObservationSpan.mdm_connection_id == connection_id,
             ObservationSpan.subject_kind == subject_kind,
             ObservationSpan.subject_id == subject_id,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
         )
     )
     return result.scalar_one_or_none()
@@ -168,7 +168,7 @@ async def current_spans(db: AsyncSession, *, connection_id: int, subject_kind: s
         select(ObservationSpan).where(
             ObservationSpan.mdm_connection_id == connection_id,
             ObservationSpan.subject_kind == subject_kind,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
         )
     )
     return CensusSpans({span.subject_id: span for span in result.scalars().all()})
