@@ -350,6 +350,7 @@ async def _request(
     transport: httpx.AsyncBaseTransport | None,
     timeout_seconds: float,
     connect_ip: str | None = None,
+    admit_metadata: Callable[[], Awaitable[None]] | None = None,
     on_dispatch: Callable[[], None] | None = None,
     prepare_body: PreparedBody | None = None,
 ) -> _Reply:
@@ -373,6 +374,8 @@ async def _request(
                     json_body = await prepare_body()
                 if on_dispatch:
                     on_dispatch()
+                if admit_metadata is not None:
+                    await admit_metadata()
                 async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
                     chunks: list[bytes] = []
                     size = 0
@@ -569,7 +572,7 @@ def positive_window(value):
     return value if type(value) is int and value > 0 else None
 
 
-async def pinned_window(wire, base, model, *, key, host, transport):
+async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None):
     """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
     if wire is Wire.anthropic_messages and model in {".", ".."}:
         return None
@@ -577,7 +580,12 @@ async def pinned_window(wire, base, model, *, key, host, transport):
     path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
     try:
         reply = await _request(
-            "GET", _joined_base(base, path), headers=_headers(wire, key, host), transport=transport, timeout_seconds=5
+            "GET",
+            _joined_base(base, path),
+            headers=_headers(wire, key, host),
+            transport=transport,
+            timeout_seconds=5,
+            admit_metadata=admit_metadata,
         )
         data = _json_or_raise(reply)
         if isinstance(data, dict):
@@ -592,7 +600,9 @@ async def pinned_window(wire, base, model, *, key, host, transport):
         return None
 
 
-async def discover_ollama(base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False):
+async def discover_ollama(
+    base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False, admit_metadata=None
+):
     """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin."""
     root = base_url.rstrip("/").removesuffix("/v1")
     headers = _headers(Wire.openai_chat, api_key, host)
@@ -606,6 +616,7 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
             transport=transport,
             timeout_seconds=5,
             connect_ip=connect_ip,
+            admit_metadata=admit_metadata,
         )
         payload = _json_or_raise(reply)
         if not isinstance(payload, dict):
