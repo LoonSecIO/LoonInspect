@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useSearchParams } from "react-router";
+import { ApiError, apiRequest } from "@/config/api";
+import { ScopeBar } from "@/features/devices/ScopeBar";
+import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
+import { useLocale } from "@/i18n/LocaleContext";
+
+interface Group {
+  mdmConnectionId: number; id: string; name: string | null; smartGroup: boolean; siteId: string | null;
+  members: number; notMembers: number; unknown: number; criteriaCount: number;
+  lastDefinitionChange: string | null; costRank: number | null; departedAt: string | null;
+}
+
+export function GroupsPage() {
+  const { t } = useLocale();
+  const { search } = useLocation();
+  const tab = ({ isActive }: { isActive: boolean }) => "border-b-2 px-1 pb-2 text-sm font-medium " +
+    (isActive ? "border-primary text-foreground" : "border-transparent text-muted-foreground");
+  return <section className="space-y-4">
+    <h1 className="text-3xl font-bold">{t.nav.groups}</h1>
+    <nav aria-label={t.nav.groups} className="flex gap-4 border-b">
+      <NavLink end to={"/devices/groups" + search} className={tab}>{t.groupList.list}</NavLink>
+      <NavLink to={"/devices/groups/cost" + search} className={tab}>{t.nav.smartGroupCost}</NavLink>
+    </nav>
+    <Outlet />
+  </section>;
+}
+
+export function GroupList() {
+  const filter = useDeviceScopeBar();
+  const [params] = useSearchParams();
+  const scope = params.get("deviceScope");
+  return <>
+    <ScopeBar key={scope} filter={filter} total={null} />
+    {filter.scope !== null && <Census key={scope} scope={scope} />}
+  </>;
+}
+
+function Census({ scope }: { scope: string | null }) {
+  const { t, locale } = useLocale();
+  const w = t.groupList;
+  const [params, setParams] = useSearchParams();
+  const [groups, setGroups] = useState<Group[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = scope === null ? "" : "?" + new URLSearchParams({ deviceScope: scope });
+    apiRequest<{ items: Group[] }>("/groups" + query, { signal: controller.signal }).then(answer => {
+      if (!controller.signal.aborted) setGroups(answer.items);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setError(reason instanceof ApiError && reason.detail ? reason.detail : "");
+    });
+    return () => controller.abort();
+  }, [scope]);
+
+  const search = params.get("q") ?? "";
+  const kind = params.get("kind") ?? "";
+  const site = params.get("site") ?? "";
+  const empty = params.get("empty") === "1";
+  const sort = params.get("sort") ?? "name";
+  function update(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    setParams(next, { replace: key === "q" });
+  }
+  const sites = [...new Set(groups?.flatMap(row => row.siteId === null ? [] : [row.siteId]))].sort();
+  const rows = groups?.filter(row =>
+    (!site || row.siteId === site) && (!kind || kind === (row.smartGroup ? "smart" : "static")) &&
+    (!empty || (row.members === 0 && row.unknown === 0)) &&
+    (row.name ?? row.id).toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale))
+  ).sort((a, b) => {
+    if (sort === "members") return b.members - a.members;
+    if (sort === "rank") return (a.costRank ?? Infinity) - (b.costRank ?? Infinity);
+    if (sort === "changed") return (b.lastDefinitionChange ?? "").localeCompare(a.lastDefinitionChange ?? "");
+    return (a.name ?? a.id).localeCompare(b.name ?? b.id, locale);
+  });
+  const control = "block rounded border bg-background px-3 py-2";
+  return <>
+    <div className="flex flex-wrap items-end gap-4 text-sm">
+      <label>{w.search}<input className={control} type="search" value={search} onChange={e => update("q", e.target.value)} /></label>
+      <label>{w.kind}<select className={control} value={kind} onChange={e => update("kind", e.target.value)}>
+        <option value="">{w.all}</option><option value="smart">{w.smart}</option><option value="static">{w.static}</option>
+      </select></label>
+      <label>{w.site}<select className={control} value={site} onChange={e => update("site", e.target.value)}>
+        <option value="">{w.all}</option>{sites.map(id => <option key={id}>{id}</option>)}
+      </select></label>
+      <label>{w.sort}<select className={control} value={sort} onChange={e => update("sort", e.target.value)}>
+        {(["name", "members", "rank", "changed"] as const).map(key => <option key={key} value={key}>{w[key]}</option>)}
+      </select></label>
+      <label><input type="checkbox" checked={empty} onChange={e => update("empty", e.target.checked ? "1" : "")} /> {w.emptyOnly}</label>
+    </div>
+    {error !== null ? <p role="alert">{error || w.loadError}</p> : !rows ? <p>{t.auth.loading}</p> :
+      !rows.length ? <p>{w.noRows}</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+        <thead><tr>{[w.name, w.kind, w.site, w.members, w.notMembers, w.unknown, w.criteria, w.changed, w.rank].map(text =>
+          <th key={text} className="px-3 py-2">{text}</th>)}</tr></thead>
+        <tbody>{rows.map(row => <tr key={JSON.stringify([row.mdmConnectionId, row.id])} className="border-t">
+          <th scope="row" className="px-3 py-2">{row.name ?? row.id}{row.departedAt && <small className="block">{w.departed}</small>}</th>
+          {[row.smartGroup ? w.smart : w.static, row.siteId, row.members, row.notMembers, row.unknown, row.criteriaCount,
+            row.lastDefinitionChange && new Date(row.lastDefinitionChange).toLocaleString(locale), row.costRank].map((v, i) =>
+            <td key={i} className="px-3 py-2">{v ?? "—"}</td>)}
+        </tr>)}</tbody>
+      </table></div>}
+  </>;
+}
