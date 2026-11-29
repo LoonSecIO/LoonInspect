@@ -1414,7 +1414,14 @@
           },
           "rows": {
             "items": {
-              "$ref": "#/components/schemas/Bucket"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Bucket"
+                },
+                {
+                  "$ref": "#/components/schemas/RangeBucket"
+                }
+              ]
             },
             "title": "Rows",
             "type": "array"
@@ -1426,6 +1433,10 @@
           "unique": {
             "title": "Unique",
             "type": "boolean"
+          },
+          "unparsed": {
+            "title": "Unparsed",
+            "type": "integer"
           }
         },
         "required": [
@@ -1437,7 +1448,8 @@
           "otherValues",
           "rows",
           "total",
-          "unique"
+          "unique",
+          "unparsed"
         ],
         "title": "Breakdown",
         "type": "object"
@@ -11606,6 +11618,43 @@
         "title": "ProvidersOut",
         "type": "object"
       },
+      "RangeBucket": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "From"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "count",
+          "from",
+          "to"
+        ],
+        "title": "RangeBucket",
+        "type": "object"
+      },
       "RankedGroup": {
         "properties": {
           "classification": {
@@ -15264,6 +15313,16 @@
                 }
               ],
               "title": "Devicescope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exact",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Exact",
+              "type": "boolean"
             }
           },
           {
