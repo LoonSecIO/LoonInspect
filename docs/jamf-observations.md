@@ -82,7 +82,7 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
    observation). The exception is content that *is* a name — an application's name, a
    certificate's common name, a local account's username.
    An extension attribute definition also stores its description beside the span label,
-   capped at 1,024 characters. Editing or clearing it refreshes the label on the same head.
+   capped at 1,024 characters. Editing or clearing the description updates it on the existing span.
    Departments and buildings are the sharpest case, because the inventory record gives
    nothing else: `userAndLocation` carries `departmentId` and `buildingId` and no names
    at all. The ids are what is hashed *and* what `devices.department_id` /

@@ -113,7 +113,7 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
   const query = { deviceScope: raw, withAttribute: attribute, page: Number(params.get("page") ?? 1) };
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold">{title}</h1>
-    {entry && <DefinitionPanel attribute={attribute} raw={raw} />}
+    {entry && (attribute.startsWith("field:") || attribute.startsWith("ea:")) && <DefinitionPanel attribute={attribute} raw={raw} />}
     {entry?.departed && <p>{w.departed}</p>}
     {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} /> : <p>{t.auth.loading}</p>}
     {(data || error === "off") && <DeviceTable query={query} onPageChange={page => {

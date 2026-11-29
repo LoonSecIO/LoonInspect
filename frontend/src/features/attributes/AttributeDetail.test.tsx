@@ -8,6 +8,7 @@ import { NavTree } from "@/components/layout/NavTree";
 import { navigationItems } from "@/components/layout/navigation";
 import { AttributeDetail } from "./AttributeDetail";
 
+const group = "group:7:23";
 const key = "ea:7:19", builtin = "field:hardware.model", w = en.attributeDetail;
 const usual = { rows: [{ value: "Pilot", count: 1 }], total: 1, noValue: 0, notReported: 0, otherDevices: 0,
   otherValues: 0, distinctCount: 1, multiValued: false, unique: false };
@@ -18,8 +19,8 @@ function Location() {
 function open(answer: (url: URL) => Response | Promise<Response>, attribute = key, query = "", chartable = true) {
   const fetch = vi.fn(async (path: string) => {
     const url = new URL(path, location.origin);
-    if (url.pathname === "/api/attributes") return Response.json([key, builtin].map(id => ({ key: id, label: id, departed: id === key,
-      chartable, origin: id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
+    if (url.pathname === "/api/attributes") return Response.json([key, builtin, group].map(id => ({ key: id, label: id, departed: id === key,
+      chartable, origin: id === group ? "jamf_group" : id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
       description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "POPUP", popupChoices: ["A", "B"], enabled: false});
     if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
@@ -164,4 +165,13 @@ it("shows the built-in field label and rule reason", async () => {
   open(() => Response.json(usual), builtin);
   expect(await screen.findByText("Hardware identity.")).toBeTruthy();
   expect(screen.getByText("Model")).toBeTruthy();
+});
+
+it("loads a group breakdown without requesting an attribute definition", async () => {
+  const calls = open(url => url.pathname.endsWith("/breakdown") ? Response.json(usual) :
+    Response.json({detail: "Unknown definition"}, {status: 404}), group);
+  await screen.findByRole("region", {name: w.breakdown});
+  expect(calls().some(url => decodeURIComponent(url.pathname) === "/api/attributes/" + group)).toBe(false);
+  expect(screen.queryByRole("region", {name: w.definition})).toBeNull();
+  expect(screen.queryByText(w.definitionFailed)).toBeNull();
 });

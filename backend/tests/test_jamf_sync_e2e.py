@@ -905,6 +905,14 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
             ).one()
 
         previous = await checkpoint()
+        jamf.extension_attribute_definitions = [script, popup]
+        script["description"] = "左\ud800🦉\udfffé"
+        popup["description"] = "Updated sibling"
+        await sweep()
+        assert await checkpoint() == previous
+        assert (await client.get(detail)).json()["description"] == "左�🦉�é"
+        sibling = await client.get(f"/api/attributes/ea:{connection.id}:569")
+        assert sibling.json()["description"] == "Updated sibling"
         for description in ("<img onerror=alert(1)>" + "x" * 1200, ""):
             script["description"] = description
             await sweep()
