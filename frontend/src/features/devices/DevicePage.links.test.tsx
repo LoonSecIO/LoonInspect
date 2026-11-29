@@ -28,6 +28,8 @@ it("links from a Mac's inventory, observation and Changes using exact source IDs
     <LocaleProvider><Routes><Route path="/devices/:deviceId" element={<DevicePage />} /></Routes></LocaleProvider></MemoryRouter>);
   const link = async (name: string) => new URL((await screen.findByRole("link", { name }) as HTMLAnchorElement).href);
   const ea = await link("Labels");
+  expect(screen.getByRole("link", { name: "Labels" }).title).toBe("Find other Macs with all these values");
+  expect(screen.getByRole("link", { name: "Empty" }).title).toBe("Open attribute in the current scope without adding a value filter");
   expect(ea.pathname).toBe("/devices/attributes/ea%3A7%3A5");
   expect(JSON.parse(ea.searchParams.get("deviceScope")!)).toMatchObject({ match: "all", rules: [
     base, ...attr.values.map(value => ({ field: "attribute", operator: "is", key: "ea:7:5", value })),

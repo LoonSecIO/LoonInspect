@@ -20,5 +20,6 @@ export function InventoryLink({ target, values, children }: { target: InventoryT
   const rules = [...new Set(values)].map(value => ({ field: "attribute", operator: "is", key, value } as const));
   const exact = rules.length ? intersectRules(scope, rules) : null;
   const query = new URLSearchParams({ deviceScope: exact ? scopeJson(exact) : raw });
-  return <Link className="underline" title={group ? words.group : exact ? words.match : words.attribute} to={path + "?" + query}>{children}</Link>;
+  const title = group ? words.group : !values ? words.attribute : !exact ? words.base : rules.length === 1 ? words.single : words.match;
+  return <Link className="underline" title={title} to={path + "?" + query}>{children}</Link>;
 }
