@@ -543,7 +543,7 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
                     ObservationSpan.mdm_connection_id == connection.id,
                     ObservationSpan.subject_kind == "computer_group",
                     ObservationSpan.subject_id == group_id,
-                    ObservationSpan.is_current.is_(True),
+                    ObservationSpan.is_current,
                 )
             )
         )
