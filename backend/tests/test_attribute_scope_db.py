@@ -15,13 +15,8 @@ from tests.test_sweep_costs_db import statements
 
 async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory, flag_off):  # noqa: F811
     connection, app_hash, _ = inventory
-    devices = dict(
-        (
-            await db.execute(
-                select(Device.external_id, Device.id).where(Device.mdm_connection_id == connection, Device.platform == "macos")
-            )
-        ).all()
-    )
+    ids = select(Device.external_id, Device.id).where(Device.mdm_connection_id == connection, Device.platform == "macos")
+    devices = dict((await db.execute(ids)).all())
 
     async def observe(observation):
         await record_observation(
@@ -53,17 +48,16 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
     def rule(key, operator, value):
         return {"field": "attribute", "key": key, "operator": operator, "value": value}
 
-    async def listing(key, rules):
-        return await viewer.get(
-            "/api/devices", params={"deviceScope": json.dumps({"connectionId": connection, "rules": rules}), "withAttribute": key}
-        )
+    async def listing(key, rules, connection_id=connection):
+        scope = {"connectionId": connection_id, "rules": rules}
+        return await viewer.get("/api/devices", params={"deviceScope": json.dumps(scope), "withAttribute": key})
 
     async def assert_csv_parity(response):
         exported = await viewer.get("/api/devices/export.csv", params=response.request.url.params)
         assert exported.status_code == 200
-        assert [row["Serial number"] for row in csv.DictReader(StringIO(exported.text))] == [
-            row["serialNumber"] for row in response.json()["items"]
-        ]
+        rows = csv.DictReader(StringIO(exported.text))
+        assert len(rows.fieldnames) == 14 and rows.fieldnames[-1] == "Connection"
+        assert [row["Serial number"] for row in rows] == [row["serialNumber"] for row in response.json()["items"]]
 
     for key in (boolean, ea):
         with statements() as seen:
@@ -109,21 +103,14 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
     )
     db.add(DeviceExtensionAttribute(device_id=remote.id, definition_id="19", name="Other", values=["Pilot"], source="general"))
     await db.commit()
-    response = await viewer.get(
-        "/api/devices",
-        params={
-            "deviceScope": json.dumps({"connectionId": remote.mdm_connection_id, "rules": [rule(ea, "unknown", "")]}),
-            "withAttribute": ea,
-        },
-    )
+    response = await listing(ea, [rule(ea, "unknown", "")], remote.mdm_connection_id)
     assert response.json()["items"] and all(row["attributeValues"] is None for row in response.json()["items"])
     scope = {"connectionId": connection, "rules": [rule(ea, "is", "Pilot")]}
     response = await admin.post("/api/application-patch-plans", json={"scope": scope, "appHashes": [app_hash]})
     assert response.status_code == 201, response.text
     assert "Update Ring" in response.json()["snapshot"]["scopeDescription"][-1]
-    response = await admin.post(
-        "/api/application-patch-plans/propose-scope", json={"question": "Use this filter", "scope": scope}
-    )
+    proposal = {"question": "Use this filter", "scope": scope}
+    response = await admin.post("/api/application-patch-plans/propose-scope", json=proposal)
     assert response.status_code == 422 and "Edit the device filter manually" in response.text
     legacy = await listing(ea, [{"field": "ea", "key": "Update Ring", "value": "Pilot"}])
     assert legacy.json()["total"] == 1
@@ -136,3 +123,7 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
     for key, rules in ((ea, []), (boolean, [rule(ea, "unknown", "")])):
         denied = await listing(key, rules)
         assert denied.status_code == 422 and "collection quarantine" in denied.json()["detail"]
+        exported = await viewer.get("/api/devices/export.csv", params=denied.request.url.params)
+        assert exported.status_code == (422 if rules else 200)
+        if rules:
+            assert exported.json() == denied.json()

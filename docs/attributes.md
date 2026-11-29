@@ -17,7 +17,8 @@ An open departure marks the entry as departed. A quarantine on any collection fo
 the connection hides that definition. Value tracking follows the effective change
 policy, including per-definition mutes.
 
-EA charting defaults off. For the #971/#972 admin toggle, use
+Devices › Attributes lists built-ins and extension attributes. Its URL preserves the label search, origin, section and tracked-only filters.
+EA charting defaults off. An administrator can select **Allow value charts** for the connection and definition shown in the row, or use
 `PUT /api/attributes/ea/{connectionId}/{definitionId}/chartability` with
 `{"chartable": true}` or `{"chartable": false}`. The response echoes the saved choice.
 The route requires `system:write`. Approve only definitions whose values are suitable
@@ -30,4 +31,4 @@ model permission. #987 applies the existing AI disclosure policy separately.
 
 Use a registry key in a `deviceScope` condition with `field: "attribute"`. Exact comparisons use the text of a value, including `true`, `false` and `0`. A Mac with several values matches `is` when any value matches and `is_not` when it has values and none match. String attributes also accept `contains`, a case-insensitive literal substring. The `unknown` operator includes both empty answers and Macs that did not report the attribute.
 
-On `GET /api/devices`, `withAttribute=<key>` adds the selected values to each returned row as `attributeValues`. A reported empty answer gives an empty array. A missing answer gives null. The parameter leaves the filtered population and pagination unchanged. EA keys select the definition on their named connection.
+On `GET /api/devices`, `withAttribute=<key>` adds the selected values to each returned row as `attributeValues`. A reported empty answer gives an empty array. A missing answer gives null. The parameter leaves the filtered population and pagination unchanged. CSV applies the same deviceScope and keeps its fixed columns. EA keys select the definition on their named connection.
