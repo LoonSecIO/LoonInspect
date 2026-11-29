@@ -20,6 +20,9 @@ function open(answer: (url: URL) => Response | Promise<Response>, attribute = ke
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/attributes") return Response.json([key, builtin].map(id => ({ key: id, label: id, departed: id === key,
       chartable, origin: id === key ? "jamf_extension_attribute" : "jamf_inventory" })));
+    if (decodeURIComponent(url.pathname) === "/api/attributes/" + key) return Response.json({label: "Fixture",
+      description: "<img src=x onerror=alert(1)>", dataType: "STRING", inputType: "POPUP", popupChoices: ["A", "B"], enabled: false});
+    if (decodeURIComponent(url.pathname) === "/api/attributes/" + builtin) return Response.json({label: "Model", reason: "Hardware identity."});
     if (url.pathname === "/api/devices") return Response.json({ total: 1, corpusAsOf: null,
       items: [{ id: 4, hostname: "Test Mac", attributeValues: ["Pilot", "Beta"] }] });
     return answer(url);
@@ -148,4 +151,17 @@ it("drills into an exact bucket when the colored bar is clicked", async () => {
   const scope = new URLSearchParams(screen.getByTestId("url").textContent!).get("deviceScope")!;
   expect(JSON.parse(scope).rules).toContainEqual({ field: "attribute", key, operator: "is", value: "Pilot" });
   expect(button.contains(bar)).toBe(true);
+});
+
+it("renders definition metadata as text with charts off", async () => {
+  open(() => Response.json(usual), key, "", false);
+  const text = await screen.findByText("<img src=x onerror=alert(1)>");
+  expect(text.querySelector("img")).toBeNull();
+  expect(screen.getByText("A, B")).toBeTruthy();
+  expect(screen.getByText(en.scopeBar.no)).toBeTruthy();
+});
+it("shows the built-in field label and rule reason", async () => {
+  open(() => Response.json(usual), builtin);
+  expect(await screen.findByText("Hardware identity.")).toBeTruthy();
+  expect(screen.getByText("Model")).toBeTruthy();
 });

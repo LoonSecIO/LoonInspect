@@ -1,5 +1,8 @@
 """Attribute metadata for inventory fields and observed extension attribute definitions."""
 
+import re
+
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -111,3 +114,57 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
             )
         )
     return entries
+
+
+def definition_query(key: str):
+    match = re.fullmatch(r"ea:([1-9][0-9]{0,9}):(.+)", key)
+    if match and (connection := int(match[1])) <= 2147483647:
+        return visible_definitions().where(
+            ObservationSpan.mdm_connection_id == connection, ObservationSpan.subject_id == match[2]
+        )
+    return None
+
+
+class AttributeDefinition(BaseModel):
+    label: str
+    description: str | None = None
+    reason: str | None = None
+    dataType: str | None = None
+    inputType: str | None = None
+    popupChoices: list[str] | None = None
+    enabled: bool | None = None
+    inventoryDisplayType: str | None = None
+
+
+async def attribute_definition(db: AsyncSession, key: str) -> AttributeDefinition:
+    for rule in FIELD_RULES:
+        if rule.section != DEFINITION_SECTION and key == f"field:{rule.key}":
+            return AttributeDefinition(label=rule.label, reason=rule.why, dataType=FIELD_DATA_TYPES[rule.key])
+    query = definition_query(key)
+    if query is not None:
+        body = ObservationSection.body
+        row = (
+            await db.execute(
+                query.add_columns(
+                    ObservationSpan.description,
+                    body["inputType"]["type"],
+                    body["inputType"]["popupChoices"],
+                    body["enabled"],
+                    body["inventoryDisplayType"],
+                )
+            )
+        ).one_or_none()
+        if row is not None:
+            _, subject, label, data_type, description, input_type, choices, enabled, section = row
+            return AttributeDefinition(
+                label=label or subject,
+                description=description,
+                dataType=data_type,
+                inputType=input_type if isinstance(input_type, str) else None,
+                popupChoices=[v for v in choices if isinstance(v, str)]
+                if input_type == "POPUP" and isinstance(choices, list)
+                else None,
+                enabled=enabled if isinstance(enabled, bool) else None,
+                inventoryDisplayType=section if isinstance(section, str) else None,
+            )
+    raise HTTPException(404, "Attribute unavailable. Check its registry key, connection and collection quarantine.")

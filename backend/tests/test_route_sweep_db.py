@@ -150,7 +150,11 @@ KNOWN: dict[tuple[str, str], str] = {}
 # The own lane's routes that end at a designed refusal, by what the second tenant lacks for their main path.
 # Asserted both ways: a route that starts refusing, or stops, moves in or out of this table.
 STOPS = {
-    "the shared key is not an inventory attribute": ["GET /api/attributes/{key}/breakdown", "GET /api/attributes/{key}/history"],
+    "the shared key is not an inventory attribute": [
+        "GET /api/attributes/{key}",
+        "GET /api/attributes/{key}/breakdown",
+        "GET /api/attributes/{key}/history",
+    ],
     "the connection has no observed EA definition": ["PUT /api/attributes/ea/{connection_id}/{definition_id}/chartability"],
     "a credential the sweep does not hold: a password, code, sign-in challenge or webhook secret": [
         "POST /api/auth/login",  # the second tenant signs in by a minted session only (tests/test_tenancy_sweep.py)
@@ -656,8 +660,11 @@ async def test_chartability_is_a_scoped_durable_admin_decision(tenants):
             )
         await db.commit()
     async with _client(mine | {"account_id": reader.id}) as client:
+        facts = await client.get(f"/api/attributes/{key}")
+        assert facts.status_code == 200 and facts.json()["label"] == "Fixture" and facts.json()["inputType"] is None
         assert (await client.put(path, json={"chartable": True})).status_code == 403
     async with _client(other) as client:
+        assert (await client.get(f"/api/attributes/{key}")).status_code == 404
         assert (await client.put(path, json={"chartable": True})).status_code == 404
     async with _client(mine) as client:
 

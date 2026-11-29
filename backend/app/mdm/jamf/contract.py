@@ -620,6 +620,7 @@ class Observation:
     management_id: str | None = None
     label: str | None = None  # a display name for the subject, never hashed
     warnings: tuple[str, ...] = field(default=())
+    description: str | None = None  # EA display metadata, outside the hashed section
     flat_definition_input: bool = False  # collection provenance, outside the hashed section
 
     @property
@@ -943,6 +944,9 @@ def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
     return Observation(
         subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
         subject_id=str(definition_id),
+        description=(raw["description"].replace("\x00", "").strip()[:1024] or None)
+        if isinstance(raw.get("description"), str)
+        else None,
         flat_definition_input=isinstance(input_type, str),
         sections={DEFINITION_SECTION: content},
         label=_optional_string(raw.get("name")),

@@ -1772,6 +1772,7 @@ class ObservationSpan(Base):
     mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), index=True)
     subject_kind: Mapped[str] = mapped_column(String(32))
     subject_id: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     udid: Mapped[str | None] = mapped_column(String(64), nullable=True)

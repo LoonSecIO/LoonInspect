@@ -409,6 +409,9 @@ export const en = {
     reload: "Reload the page"
   },
   attributeDetail: {
+    definition: "Definition", description: "Description", reason: "Reason", input: "Input type", choices: "Pop-up choices", enabled: "Enabled", definitionFailed: "Could not load the definition. Reload and check its connection and collection quarantine.",
+    inputs: {"SCRIPT": "Script", "POPUP": "Pop-up menu", "TEXT": "Text field", "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING": "Directory mapping"} as Record<string, string>,
+    reasons: {} as Record<string, string>,
     unique: "Identifier and personal attributes show per-device values only.", empty: "No Macs match this scope.",
     noValue: "No value", notReported: "Not reported", multi: "A Mac with two values is counted under both.",
     other: (n: number) => "Other (" + n + " values)", unparsed: "Unparsed", noExact: "This count has no exact filter in this scope.",

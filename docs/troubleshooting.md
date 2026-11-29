@@ -4885,6 +4885,11 @@ A quarantined definition is hidden there too.
 
 ## 35. "An attribute or group page shows no chart, no values, or a count that looks wrong"
 
+If the Definition panel says “Could not load the definition”, reload and check its
+connection and collection quarantine. Unknown metadata can mean the last Jamf census
+did not return that field. Descriptions first populate on a successful census after upgrade.
+
+
 1. Check the device scope above the chart. An empty scope result has no Macs to count. The table and CSV use the same filter. The extra attribute column appears in the table; the CSV uses its standard columns.
 2. For a personal attribute or identifier, read the values in the table. If value charts are off for a custom attribute, ask an admin to check **Allow value charts** for its definition on its connection in Devices › Attributes. For an unavailable key, check the registry and collection quarantine. For a departed definition, check whether it still exists on the named Jamf connection.
 3. A Mac with several answers can count in several bars. **Other** counts distinct Macs with omitted values. **No value** means a reported empty extension attribute. **Not reported** includes missing answers and, for built-ins, empty answers. A bucket without an exact device filter shows its count and explanation.

@@ -890,6 +890,31 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
 
     async with _client() as client:
         assert (await client.post("/api/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})).is_success
+        detail = f"/api/attributes/ea:{connection.id}:570"
+
+        async def checkpoint():
+            return (
+                await db.execute(
+                    select(ObservationSpan.id, ObservationSpan.head_digest, ObservationSpan.section_digests).where(
+                        ObservationSpan.mdm_connection_id == connection.id,
+                        ObservationSpan.subject_kind == "extension_attribute_definition",
+                        ObservationSpan.subject_id == "570",
+                        ObservationSpan.is_current,
+                    )
+                )
+            ).one()
+
+        previous = await checkpoint()
+        for description in ("<img onerror=alert(1)>" + "x" * 1200, ""):
+            script["description"] = description
+            await sweep()
+            assert await checkpoint() == previous
+            facts = await client.get(detail)
+            assert facts.status_code == 200 and facts.json()["description"] == (description[:1024] or None)
+            assert facts.json()["enabled"] is False and facts.json()["inputType"] == "SCRIPT"
+            assert secret not in facts.text and "digest" not in facts.text.lower()
+        popup_facts = (await client.get(f"/api/attributes/ea:{connection.id}:569")).json()
+        assert popup_facts["popupChoices"] == ["Unused", personal] and popup_facts["dataType"] == "INTEGER"
         chart = f"/api/attributes/ea:{connection.id}:569/breakdown"
         denied = await client.get(chart)
         assert denied.status_code == 403 and personal not in denied.text

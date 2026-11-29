@@ -1,7 +1,6 @@
 """Aggregate current answers in PostgreSQL; only the returned buckets leave the database."""
 
 import json
-import re
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -10,10 +9,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from app.changes.policy import EffectivePolicy
 from app.core.attribute_ranges import value_relations
-from app.core.attribute_registry import ea_chartable, inventory_attributes, visible_definitions
+from app.core.attribute_registry import definition_query, ea_chartable, inventory_attributes
 from app.core.attribute_values import answer_members, current_answers
 from app.core.device_scope import scoped_devices
-from app.models.schema import ChangePolicy, ObservationSection, ObservationSpan
+from app.models.schema import ChangePolicy, ObservationSection
 
 
 class Bucket(BaseModel):
@@ -93,11 +92,8 @@ async def chart_policy(db, key):
         for field in inventory_attributes(EffectivePolicy()):
             if field.key == key:
                 return field.chartable, field.dataType, None
-    match = re.fullmatch(r"ea:([1-9][0-9]{0,9}):(.+)", key)
-    if match and (connection := int(match[1])) <= 2147483647:
-        definition = visible_definitions().where(
-            ObservationSpan.mdm_connection_id == connection, ObservationSpan.subject_id == match[2]
-        )
+    definition = definition_query(key)
+    if definition is not None:
         row = (await db.execute(definition)).one_or_none()
         if row is not None:
             settings = await db.scalar(select(ChangePolicy.overrides)) or {}
