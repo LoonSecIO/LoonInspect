@@ -412,7 +412,9 @@ async def test_os_adoption_and_history_reconcile_to_one_mac(db, connection_id, a
 
 
 async def test_attribute_registry_lists_departed_definitions_and_hides_quarantine(db, connection_id, aperture_digest):
-    from app.api.attributes import list_attributes
+    from fastapi import HTTPException
+
+    from app.api.attributes import Chartability, list_attributes, set_chartability
     from app.mdm.jamf.contract import SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, canonicalize_extension_attribute_definition
     from app.models.schema import Collection, SubjectDeparture
     from app.observations.ledger import record_observation
@@ -441,6 +443,9 @@ async def test_attribute_registry_lists_departed_definitions_and_hides_quarantin
     await db.flush()
     entries = {entry.key: entry for entry in await list_attributes(db)}
     prefix = f"ea:{connection_id}:registry-"
+    with pytest.raises(HTTPException) as refused:
+        await set_chartability(connection_id, "registry-quarantined", Chartability(chartable=True), db)
+    assert refused.value.status_code == 404
     assert prefix + "quarantined" not in entries
     assert entries[prefix + "gone"].departed
     live = entries[prefix + "live"]

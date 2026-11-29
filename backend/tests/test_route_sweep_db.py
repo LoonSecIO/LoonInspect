@@ -77,6 +77,7 @@ ALIASES = {
 }
 # Parameters that name no tenant's row: one value any tenant may send.
 SHARED = {
+    "definition_id": "route-sweep",
     "revision": 1,
     "app": "route-sweep",  # an app in LoonSec's patch-policy data (#614): global, like the document itself
     "app_hash": "0" * 32,  # an installed app (#899): a hash of its name and bundle ID, alike in every tenant
@@ -102,6 +103,7 @@ SUBMISSION = {"kind": "coverage", "appName": "Route Sweep", "platform": "macos",
 # required body and no entry sends `{}`. Harmless to the own lane's tenant: renames none of its rows, and
 # sets nothing the other lanes rely on.
 BODIES: dict[str, dict] = {
+    "PUT /api/attributes/ea/{connection_id}/{definition_id}/chartability": {"chartable": False},
     "POST /api/application-patch-plans/propose-scope": {"question": "Managed Macs"},
     "POST /api/application-patch-plans": {"appHashes": ["0" * 32], "title": "route sweep patch plan"},
     "PATCH /api/application-patch-plans/{plan_id}": {"revision": 1, "owner": "route sweep"},
@@ -148,6 +150,7 @@ KNOWN: dict[tuple[str, str], str] = {}
 # The own lane's routes that end at a designed refusal, by what the second tenant lacks for their main path.
 # Asserted both ways: a route that starts refusing, or stops, moves in or out of this table.
 STOPS = {
+    "the connection has no observed EA definition": ["PUT /api/attributes/ea/{connection_id}/{definition_id}/chartability"],
     "a credential the sweep does not hold: a password, code, sign-in challenge or webhook secret": [
         "POST /api/auth/login",  # the second tenant signs in by a minted session only (tests/test_tenancy_sweep.py)
         *("POST /api/auth/login/mfa", "POST /api/auth/change-password", "POST /api/auth/mfa/confirm"),
@@ -623,3 +626,48 @@ async def test_the_own_lane_moved_nothing_the_other_tenant_holds(tenants, untouc
     or by none (a policy), which no id names for the cross-tenant lane to ask. Runs after it, by file order."""
     now = await _fingerprint(tenants["t1"])
     assert now == untouched, f"the own lane changed the operational tenant's {sorted(k for k in now if now[k] != untouched[k])}"
+
+
+async def test_chartability_is_a_scoped_durable_admin_decision(tenants):
+    from app.core.bootstrap import create_account
+    from app.core.database import session_for_tenant
+    from app.mdm.jamf.contract import canonicalize_extension_attribute_definition
+    from app.models.schema import ChangePolicy, MdmConnection
+    from app.observations.ledger import record_observation
+
+    mine, other = tenants["t1"], tenants["t2"]
+    subject = uuidlib.uuid4().hex
+    base = "/api/attributes/ea"
+    cid = mine["connection_id"]
+    path = f"{base}/{cid}/{subject}/chartability"
+    key = f"ea:{cid}:{subject}"
+    async with session_for_tenant(mine["tenant_id"]) as db:
+        second = MdmConnection(name=subject, provider="jamf", base_url="https://example.invalid")
+        db.add(second)
+        reader, _ = await create_account(
+            db, email=f"{subject}@example.invalid", display_name="Reader", password=PASSWORD, roles=("viewer",)
+        )
+        await db.flush()
+        for connection in (cid, second.id):
+            observation = canonicalize_extension_attribute_definition({"id": subject, "name": "Fixture", "dataType": "STRING"})
+            await record_observation(
+                db, connection_id=connection, observation=observation, aperture_digest=subject, trigger="sweep"
+            )
+        await db.commit()
+    async with _client(mine | {"account_id": reader.id}) as client:
+        assert (await client.put(path, json={"chartable": True})).status_code == 403
+    async with _client(other) as client:
+        assert (await client.put(path, json={"chartable": True})).status_code == 404
+    async with _client(mine) as client:
+
+        async def flags():
+            return {entry["key"]: entry["chartable"] for entry in (await client.get("/api/attributes")).json()}
+
+        assert not (await flags())[key]
+        for decision in (True, False):
+            assert (await client.put(path, json={"chartable": decision})).json() == {"chartable": decision}
+            assert (await client.put("/api/changes/policy", json={})).is_success
+            saved = await flags()
+            assert saved[key] is decision and not saved[f"ea:{second.id}:{subject}"]
+    async with session_for_tenant(mine["tenant_id"]) as db:
+        assert (await db.scalar(select(ChangePolicy.overrides)))[key] is False

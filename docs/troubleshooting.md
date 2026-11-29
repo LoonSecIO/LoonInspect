@@ -4840,3 +4840,9 @@ the build (§8).
 The runtime cannot verify that the request will execute on the device. Check whether
 the adapter supports verified on-device execution. All current adapters refuse this
 operation. Changing the model label, hostname or IP address cannot enable it.
+
+### An extension attribute cannot be approved for charts
+
+If saving EA chartability returns “Extension attribute unavailable”, check that the
+definition appears in the current tenant’s attribute registry for that connection.
+Check the collection quarantine and whether a sweep has observed the definition.

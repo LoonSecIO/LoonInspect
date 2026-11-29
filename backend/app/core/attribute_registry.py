@@ -4,10 +4,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.changes.derive import load_policy
-from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES, EffectivePolicy
+from app.changes.policy import FIELD_DATA_TYPES, FIELD_RULES, EffectivePolicy, Overrides
 from app.mdm.jamf.contract import DEFINITION_SECTION, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
-from app.models.schema import Collection, ObservationSection, ObservationSpan
+from app.models.schema import ChangePolicy, Collection, ObservationSection, ObservationSpan
 from app.observations.departure import open_departures
 
 
@@ -20,6 +19,7 @@ class Attribute(BaseModel):
     level: str
     tracked: bool
     classification: str = Field(serialization_alias="class")
+    chartable: bool
     departed: bool
 
 
@@ -59,6 +59,7 @@ def inventory_attributes(policy: EffectivePolicy) -> list[Attribute]:
             level=rule.level,
             tracked=policy.field_enabled(rule.section, rule.field),
             classification="identifier" if rule.key in _IDENTIFIER else "personal" if rule.key in _PERSONAL else "plain",
+            chartable=rule.key not in _IDENTIFIER and rule.key not in _PERSONAL,
             departed=False,
         )
         for rule in FIELD_RULES
@@ -66,9 +67,7 @@ def inventory_attributes(policy: EffectivePolicy) -> list[Attribute]:
     ]
 
 
-async def attributes(db: AsyncSession) -> list[Attribute]:
-    policy = await load_policy(db)
-    entries = inventory_attributes(policy)
+def visible_definitions():
     span = ObservationSpan
     body = ObservationSection.body
     quarantined = (
@@ -79,14 +78,20 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
         )
         .exists()
     )
-    definitions = (
+    return (
         select(span.mdm_connection_id, span.subject_id, span.label, body["dataType"].astext)
         .join(ObservationSection, ObservationSection.digest == span.section_digests[DEFINITION_SECTION].astext)
         .where(span.is_current, span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, ~quarantined)
         .order_by(span.mdm_connection_id, span.subject_id)
     )
+
+
+async def attributes(db: AsyncSession) -> list[Attribute]:
+    settings = await db.scalar(select(ChangePolicy.overrides)) or {}
+    policy = EffectivePolicy(Overrides.from_document(settings))
+    entries = inventory_attributes(policy)
     departures = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
-    for connection, definition, label, data_type in await db.execute(definitions):
+    for connection, definition, label, data_type in await db.execute(visible_definitions()):
         entries.append(
             Attribute(
                 key=f"ea:{connection}:{definition}",
@@ -97,6 +102,7 @@ async def attributes(db: AsyncSession) -> list[Attribute]:
                 level=policy.entry_level("extension_attribute", "updated", ("values",)),
                 tracked=policy.extension_attribute_summarised(definition),
                 classification="plain",
+                chartable=settings.get(f"ea:{connection}:{definition}") is True,
                 departed=(connection, definition) in departures,
             )
         )

@@ -16,3 +16,12 @@ Extension attributes use `ea:<connectionId>:<definitionId>` and origin
 An open departure marks the entry as departed. A quarantine on any collection for
 the connection hides that definition. Value tracking follows the effective change
 policy, including per-definition mutes.
+
+EA charting defaults off. For the #971/#972 admin toggle, use
+`PUT /api/attributes/ea/{connectionId}/{definitionId}/chartability` with
+`{"chartable": true}` or `{"chartable": false}`. The response echoes the saved choice.
+The route requires `system:write`. Approve only definitions whose values are suitable
+for grouping. The tenant stores each decision separately by connection and definition.
+For #968, check the registry's `chartable` flag on each breakdown request, including
+saved links. An EA's `plain` class alone grants no access. Chart approval grants no
+model permission. #987 applies the existing AI disclosure policy separately.

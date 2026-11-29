@@ -13,6 +13,7 @@ def test_every_device_rule_has_one_typed_classified_registry_entry():
     assert indexed.keys() == {f"field:{key}" for key in rules}
     assert {entry.dataType for entry in entries} == {"string", "integer", "boolean", "date"}
     assert {entry.classification for entry in entries} == {"identifier", "personal", "plain"}
+    assert all(entry.chartable == (entry.classification == "plain") for entry in entries)
     assert indexed["field:hardware.serialNumber"].classification == "identifier"
     assert not indexed["field:hardware.serialNumber"].tracked
     assert indexed["field:user_and_location.email"].classification == "personal"

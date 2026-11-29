@@ -1292,6 +1292,10 @@
       },
       "Attribute": {
         "properties": {
+          "chartable": {
+            "title": "Chartable",
+            "type": "boolean"
+          },
           "class": {
             "title": "Class",
             "type": "string"
@@ -1337,6 +1341,7 @@
           }
         },
         "required": [
+          "chartable",
           "class",
           "dataType",
           "departed",
@@ -2521,6 +2526,19 @@
           }
         },
         "title": "ChangePolicyUpdate",
+        "type": "object"
+      },
+      "Chartability": {
+        "properties": {
+          "chartable": {
+            "title": "Chartable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chartable"
+        ],
+        "title": "Chartability",
         "type": "object"
       },
       "CollectionCreate": {
@@ -14751,6 +14769,67 @@
           }
         },
         "summary": "List Attributes",
+        "tags": [
+          "attributes"
+        ]
+      }
+    },
+    "/api/attributes/ea/{connection_id}/{definition_id}/chartability": {
+      "put": {
+        "operationId": "set_chartability_api_attributes_ea__connection_id___definition_id__chartability_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "definition_id",
+            "required": true,
+            "schema": {
+              "title": "Definition Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Chartability"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chartability"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Chartability",
         "tags": [
           "attributes"
         ]

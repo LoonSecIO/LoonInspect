@@ -234,101 +234,49 @@ FIELD_RULES: tuple[FieldRule, ...] = (
 )
 
 # Registry types by section and field. String-valued Jamf IDs keep their leading zeros.
+_TYPED_FIELDS = {
+    ("general", "string"): (
+        "name platform barcode1 barcode2 assetTag distributionPoint enrollmentMethod.id "
+        "enrollmentMethod.objectType site.id managementId jamfBinaryVersion"
+    ),
+    ("general", "boolean"): (
+        "remoteManagement.managed supervised mdmCapable.capable itunesStoreAccountActive "
+        "enrolledViaAutomatedDeviceEnrollment userApprovedMdm declarativeDeviceManagementEnabled"
+    ),
+    ("general", "date"): "lastEnrolledDate mdmProfileExpiration initialEntryDate",
+    ("hardware", "string"): (
+        "make model modelIdentifier serialNumber processorType processorArchitecture networkAdapterType macAddress "
+        "altNetworkAdapterType altMacAddress smcVersion bootRom opticalDrive provisioningUdid"
+    ),
+    ("hardware", "integer"): (
+        "processorSpeedMhz processorCount coreCount busSpeedMhz cacheSizeKilobytes totalRamMegabytes openRamSlots"
+    ),
+    ("hardware", "boolean"): "bleCapable supportsIosAppInstalls appleSilicon",
+    ("operating_system", "string"): (
+        "name version build supplementalBuildVersion rapidSecurityResponse activeDirectoryStatus fileVault2Status "
+        "softwareUpdateDeviceId"
+    ),
+    ("user_and_location", "string"): "username realname email position phone departmentId buildingId room",
+    ("purchasing", "boolean"): "purchased leased",
+    ("purchasing", "string"): "poNumber vendor appleCareId purchasePrice purchasingAccount purchasingContact",
+    ("purchasing", "date"): "poDate warrantyDate leaseDate",
+    ("purchasing", "integer"): "lifeExpectancy",
+    ("security", "string"): (
+        "sipStatus gatekeeperStatus xprotectVersion secureBootLevel externalBootLevel bootstrapTokenEscrowedStatus "
+        "attestationStatus"
+    ),
+    ("security", "boolean"): (
+        "autoLoginDisabled remoteDesktopEnabled activationLockEnabled recoveryLockEnabled firewallEnabled bootstrapTokenAllowed"
+    ),
+    ("disk_encryption", "string"): (
+        "bootPartitionEncryptionDetails.partitionName bootPartitionEncryptionDetails.partitionFileVault2State "
+        "individualRecoveryKeyValidityStatus diskEncryptionConfigurationName fileVault2EnabledUserNames "
+        "fileVault2EligibilityMessage"
+    ),
+    ("disk_encryption", "boolean"): "institutionalRecoveryKeyPresent fileVault2Enabled",
+}
 FIELD_DATA_TYPES = {
-    "general.name": "string",
-    "general.platform": "string",
-    "general.barcode1": "string",
-    "general.barcode2": "string",
-    "general.assetTag": "string",
-    "general.distributionPoint": "string",
-    "general.enrollmentMethod.id": "string",
-    "general.enrollmentMethod.objectType": "string",
-    "general.site.id": "string",
-    "general.managementId": "string",
-    "general.jamfBinaryVersion": "string",
-    "general.remoteManagement.managed": "boolean",
-    "general.supervised": "boolean",
-    "general.mdmCapable.capable": "boolean",
-    "general.itunesStoreAccountActive": "boolean",
-    "general.enrolledViaAutomatedDeviceEnrollment": "boolean",
-    "general.userApprovedMdm": "boolean",
-    "general.declarativeDeviceManagementEnabled": "boolean",
-    "general.lastEnrolledDate": "date",
-    "general.mdmProfileExpiration": "date",
-    "general.initialEntryDate": "date",
-    "hardware.make": "string",
-    "hardware.model": "string",
-    "hardware.modelIdentifier": "string",
-    "hardware.serialNumber": "string",
-    "hardware.processorType": "string",
-    "hardware.processorArchitecture": "string",
-    "hardware.networkAdapterType": "string",
-    "hardware.macAddress": "string",
-    "hardware.altNetworkAdapterType": "string",
-    "hardware.altMacAddress": "string",
-    "hardware.smcVersion": "string",
-    "hardware.bootRom": "string",
-    "hardware.opticalDrive": "string",
-    "hardware.provisioningUdid": "string",
-    "hardware.processorSpeedMhz": "integer",
-    "hardware.processorCount": "integer",
-    "hardware.coreCount": "integer",
-    "hardware.busSpeedMhz": "integer",
-    "hardware.cacheSizeKilobytes": "integer",
-    "hardware.totalRamMegabytes": "integer",
-    "hardware.openRamSlots": "integer",
-    "hardware.bleCapable": "boolean",
-    "hardware.supportsIosAppInstalls": "boolean",
-    "hardware.appleSilicon": "boolean",
-    "operating_system.name": "string",
-    "operating_system.version": "string",
-    "operating_system.build": "string",
-    "operating_system.supplementalBuildVersion": "string",
-    "operating_system.rapidSecurityResponse": "string",
-    "operating_system.activeDirectoryStatus": "string",
-    "operating_system.fileVault2Status": "string",
-    "operating_system.softwareUpdateDeviceId": "string",
-    "user_and_location.username": "string",
-    "user_and_location.realname": "string",
-    "user_and_location.email": "string",
-    "user_and_location.position": "string",
-    "user_and_location.phone": "string",
-    "user_and_location.departmentId": "string",
-    "user_and_location.buildingId": "string",
-    "user_and_location.room": "string",
-    "purchasing.purchased": "boolean",
-    "purchasing.leased": "boolean",
-    "purchasing.poNumber": "string",
-    "purchasing.vendor": "string",
-    "purchasing.appleCareId": "string",
-    "purchasing.purchasePrice": "string",
-    "purchasing.purchasingAccount": "string",
-    "purchasing.purchasingContact": "string",
-    "purchasing.poDate": "date",
-    "purchasing.warrantyDate": "date",
-    "purchasing.leaseDate": "date",
-    "purchasing.lifeExpectancy": "integer",
-    "security.sipStatus": "string",
-    "security.gatekeeperStatus": "string",
-    "security.xprotectVersion": "string",
-    "security.secureBootLevel": "string",
-    "security.externalBootLevel": "string",
-    "security.bootstrapTokenEscrowedStatus": "string",
-    "security.attestationStatus": "string",
-    "security.autoLoginDisabled": "boolean",
-    "security.remoteDesktopEnabled": "boolean",
-    "security.activationLockEnabled": "boolean",
-    "security.recoveryLockEnabled": "boolean",
-    "security.firewallEnabled": "boolean",
-    "security.bootstrapTokenAllowed": "boolean",
-    "disk_encryption.bootPartitionEncryptionDetails.partitionName": "string",
-    "disk_encryption.bootPartitionEncryptionDetails.partitionFileVault2State": "string",
-    "disk_encryption.individualRecoveryKeyValidityStatus": "string",
-    "disk_encryption.diskEncryptionConfigurationName": "string",
-    "disk_encryption.fileVault2EnabledUserNames": "string",
-    "disk_encryption.fileVault2EligibilityMessage": "string",
-    "disk_encryption.institutionalRecoveryKeyPresent": "boolean",
-    "disk_encryption.fileVault2Enabled": "boolean",
+    f"{section}.{field}": data_type for (section, data_type), fields in _TYPED_FIELDS.items() for field in fields.split()
 }
 
 # Whole-list comparisons are field changes, but cannot accept a scalar Changed to value.
