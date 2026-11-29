@@ -13,8 +13,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import ColumnElement, String, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.changes.derive import merge_policy_settings
 from app.changes.person_token import is_person_token
-from app.changes.policy import CHANGE_POLICY_VERSION, LEVELS, SCALAR_FIELDS, EffectivePolicy, Overrides, levels_at_least
+from app.changes.policy import LEVELS, SCALAR_FIELDS, EffectivePolicy, Overrides, levels_at_least
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
@@ -513,14 +514,7 @@ async def put_policy(
         muted_groups=tuple(payload.muted_groups),
         muted_extension_attributes=tuple(payload.muted_extension_attributes),
     )
-    row = await _policy_row(db)
-    if row is None:
-        row = ChangePolicy(version=CHANGE_POLICY_VERSION, overrides=overrides.to_document())
-        db.add(row)
-    else:
-        row.version = CHANGE_POLICY_VERSION
-        row.overrides = overrides.to_document()
-    row.updated_by_account_id = principal.account.id
+    row = await merge_policy_settings(db, overrides.to_document(), updated_by_account_id=principal.account.id)
     await db.commit()
     await db.refresh(row)
 

@@ -25,9 +25,9 @@ describe("visibleNavigation", () => {
     const items = visibleNavigation(VIEWER, NO_FLAGS);
 
     expect(paths(items)).toEqual(["/", "/devices", "/patch-plans", "/posture/macos", "/settings/my-account"]);
-    // Devices' children carry no permission: the floor every role holds is enough.
     expect(items[1].children?.map((child) => child.to)).toEqual([
       "/devices/applications",
+      "/devices/attributes",
       "/devices/groups/cost",
       "/devices/changes"
     ]);
@@ -47,6 +47,7 @@ describe("visibleNavigation", () => {
     for (const permissions of [[], undefined]) {
       const items = visibleNavigation(permissions, NO_FLAGS);
       expect(paths(items)).toEqual(["/", "/devices", "/settings/my-account"]);
+      expect(paths(items[1].children ?? [])).not.toContain("/devices/attributes");
       expect(settingsChildren(items)).toEqual(["myAccount"]);
     }
   });

@@ -779,8 +779,7 @@ an answered call is closed `completed` or `unusable`, and a failed one under its
 
 ## Explain (registered 2026-11-28, #984)
 
-Explain settings default off. Administrators select a saved provider and evidence sources
-at `/api/explain/settings`. Readers use `/api/explain/status` to check availability.
+Explain defaults off. On Settings › AI, the Explain this card shows the saved endpoint, model and eligible fields for the selected evidence sources before saving. The settings API reads those field names from the same declarations the evidence builder uses. Readers use `/api/explain/status` to check availability.
 The remaining evidence and answer paths are specified below.
 
 Explain reserves the feature code `explain` for the share log and AI Activity. Each click
@@ -803,3 +802,8 @@ cannot verify execution, so Explain withholds the script and gives the reason.
 The disclosure names the fields actually sent
 after omissions and budgeting. The [Explain boundary](ai-threat-model.md#explain-boundary-984-2026-11-28)
 defines the reply and its grounding check. This registration adds no provider call.
+
+The shared builder in `app/ai/explain_evidence.py` (#986) implements the two copies.
+Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping groups eligible field names under `inventory`, `change_log` and `definitions`; the settings card uses it to preview the selected sources. Individual facts default to reader-only.
+The model receives a prefix of the eligible facts, in priority order, plus the number
+omitted for space. Its disclosure contains exactly the field names in that prefix.

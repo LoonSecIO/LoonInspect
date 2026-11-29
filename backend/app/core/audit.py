@@ -60,6 +60,7 @@ class AuditAction(StrEnum):
     CONNECTION_CREDENTIALS_UPDATED = "connection.credentials.updated"
     CONNECTION_TESTED = "connection.tested"
     CONNECTION_SYNC_TRIGGERED = "connection.sync.triggered"
+    DEVICE_EXPORTED = "device.exported"
     DEVICE_REFRESH_REQUESTED = "device.refresh.requested"
     CONNECTION_RE_EMIT_TRIGGERED = "connection.re-emit.triggered"
 
@@ -68,6 +69,7 @@ class AuditAction(StrEnum):
     COLLECTION_DELETED = "collection.deleted"
     COLLECTION_RUN_TRIGGERED = "collection.run.triggered"
 
+    EA_CHARTABILITY_UPDATED = "extension-attribute.chartability-updated"
     CHANGE_POLICY_UPDATED = "change-policy.updated"
     PATCHING_POLICY_UPDATED = "patching-policy.updated"
     # Who must hold a second factor (#653), before and after.

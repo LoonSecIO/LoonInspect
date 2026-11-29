@@ -233,6 +233,52 @@ FIELD_RULES: tuple[FieldRule, ...] = (
     _f("definition", "criteria", HIGH, "Group criteria", "Criteria moving re-scopes every policy the group drives."),
 )
 
+# Registry types by section and field. String-valued Jamf IDs keep their leading zeros.
+_TYPED_FIELDS = {
+    ("general", "string"): (
+        "name platform barcode1 barcode2 assetTag distributionPoint enrollmentMethod.id "
+        "enrollmentMethod.objectType site.id managementId jamfBinaryVersion"
+    ),
+    ("general", "boolean"): (
+        "remoteManagement.managed supervised mdmCapable.capable itunesStoreAccountActive "
+        "enrolledViaAutomatedDeviceEnrollment userApprovedMdm declarativeDeviceManagementEnabled"
+    ),
+    ("general", "date"): "lastEnrolledDate mdmProfileExpiration initialEntryDate",
+    ("hardware", "string"): (
+        "make model modelIdentifier serialNumber processorType processorArchitecture networkAdapterType macAddress "
+        "altNetworkAdapterType altMacAddress smcVersion bootRom opticalDrive provisioningUdid"
+    ),
+    ("hardware", "integer"): (
+        "processorSpeedMhz processorCount coreCount busSpeedMhz cacheSizeKilobytes totalRamMegabytes openRamSlots"
+    ),
+    ("hardware", "boolean"): "bleCapable supportsIosAppInstalls appleSilicon",
+    ("operating_system", "string"): (
+        "name version build supplementalBuildVersion rapidSecurityResponse activeDirectoryStatus fileVault2Status "
+        "softwareUpdateDeviceId"
+    ),
+    ("user_and_location", "string"): "username realname email position phone departmentId buildingId room",
+    ("purchasing", "boolean"): "purchased leased",
+    ("purchasing", "string"): "poNumber vendor appleCareId purchasePrice purchasingAccount purchasingContact",
+    ("purchasing", "date"): "poDate warrantyDate leaseDate",
+    ("purchasing", "integer"): "lifeExpectancy",
+    ("security", "string"): (
+        "sipStatus gatekeeperStatus xprotectVersion secureBootLevel externalBootLevel bootstrapTokenEscrowedStatus "
+        "attestationStatus"
+    ),
+    ("security", "boolean"): (
+        "autoLoginDisabled remoteDesktopEnabled activationLockEnabled recoveryLockEnabled firewallEnabled bootstrapTokenAllowed"
+    ),
+    ("disk_encryption", "string"): (
+        "bootPartitionEncryptionDetails.partitionName bootPartitionEncryptionDetails.partitionFileVault2State "
+        "individualRecoveryKeyValidityStatus diskEncryptionConfigurationName fileVault2EnabledUserNames "
+        "fileVault2EligibilityMessage"
+    ),
+    ("disk_encryption", "boolean"): "institutionalRecoveryKeyPresent fileVault2Enabled",
+}
+FIELD_DATA_TYPES = {
+    f"{section}.{field}": data_type for (section, data_type), fields in _TYPED_FIELDS.items() for field in fields.split()
+}
+
 # Whole-list comparisons are field changes, but cannot accept a scalar Changed to value.
 SCALAR_FIELDS = frozenset(
     (rule.section, rule.field)
@@ -272,8 +318,8 @@ ENTRY_RULES: tuple[EntryRule, ...] = (
         section="group_memberships",
         identity=("groupId",),
         level=NORMAL,
-        label="Smart group memberships",
-        why="Joining and leaving drives policy scoping; each event says whether the criteria moved, the device drifted, or the group itself was deleted.",
+        label="Group memberships",
+        why="Joining or leaving a group can change which policies apply. Smart group changes can also reflect a criteria edit.",
         fields=(EntryFieldRule("smartGroup", LOW, "Smart flag"),),
     ),
     EntryRule(

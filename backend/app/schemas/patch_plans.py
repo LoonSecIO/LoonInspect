@@ -4,7 +4,7 @@ import re
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.ai.providers import Provider
@@ -17,7 +17,19 @@ class ReportModel(BaseModel):
 
 class ScopeRule(ReportModel):
     model_config = ConfigDict(extra="forbid")
-    field: Literal["managed", "supervised", "contact", "inventory", "group", "ea", "site", "department", "building", "os_version"]
+    field: Literal[
+        "managed",
+        "supervised",
+        "contact",
+        "inventory",
+        "group",
+        "ea",
+        "attribute",
+        "site",
+        "department",
+        "building",
+        "os_version",
+    ]
     operator: Literal[
         "is",
         "is_not",
@@ -47,7 +59,7 @@ class ScopeRule(ReportModel):
         }.get(self.field, {"is", "is_not", "contains", "unknown"})
         if self.operator not in allowed:
             raise ValueError("This comparison is not supported for the selected device field.")
-        if self.operator != "unknown" and not self.value.strip():
+        if self.operator != "unknown" and not (self.value if self.field == "attribute" else self.value.strip()):
             raise ValueError("Enter a value for every device condition.")
         if self.field in {"managed", "supervised"} and self.operator != "unknown" and self.value not in {"true", "false"}:
             raise ValueError("Managed and Supervised must be true, false, or unknown.")
@@ -61,6 +73,8 @@ class ScopeRule(ReportModel):
             if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", self.value):
                 raise ValueError("Enter a calendar date as YYYY-MM-DD.")
             date.fromisoformat(self.value)
+        if self.field == "attribute" and not self.key.startswith(("field:", "ea:")):
+            raise ValueError("Select an inventory attribute from the registry.")
         if self.field in {"ea", "group"} and not self.key.strip():
             raise ValueError("Select an extension attribute or the group's Jamf connection.")
         if self.field == "group" and (not self.key.isdigit() or not 1 <= int(self.key) <= 2147483647):
@@ -145,11 +159,24 @@ class ResearchPlan(ReportModel):
     installomator: bool = True
 
 
+def validate_proposal_scope(scope: DeviceScope | None):
+    pending = list(scope.rules) if scope else []
+    while pending:
+        rule = pending.pop()
+        if isinstance(rule, ScopeGroup):
+            pending.extend(rule.rules)
+        elif rule.field == "attribute":
+            raise ValueError("AI scope proposals cannot use registry attribute conditions. Edit the device filter manually.")
+    return scope
+
+
 class ProposeScope(ReportModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=2000)
     scope: DeviceScope = Field(default_factory=DeviceScope)
     provider: Provider | None = None
+
+    _local_comparisons = field_validator("scope")(validate_proposal_scope)
 
 
 class ReviewPlan(ReportModel):

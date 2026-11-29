@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { changeScope, defaultScope, newRule, readScope, scopeSize, type ScopeNode } from "./deviceScope";
 
 describe("nested device scope JSON", () => {
+  it("retains a registry key and rejects missing keys and range comparisons", () => {
+    const read = (key: string, operator: string) => readScope(JSON.stringify({ rules: [{ field: "attribute", key, value: "Pilot", operator }] }));
+    expect(read("ea:7:19", "is_not")?.rules[0]).toMatchObject({ key: "ea:7:19", operator: "is_not" });
+    expect(read("field:general.name", "unknown")).not.toBeNull();
+    for (const value of [" ", "🦉".repeat(255)]) {
+      expect(readScope(JSON.stringify({ rules: [{ field: "attribute", key: "ea:7:19", value }] }))?.rules[0]).toMatchObject({ value });
+    }
+    expect(read("", "is")).toBeNull();
+    expect(read("ea:7:19", "before")).toBeNull();
+  });
+
   it("round trips old flat scopes and nested AND/OR without losing connection", () => {
     const scope = { connectionId: 7, match: "all" as const, rules: [newRule(), { match: "any" as const, rules: [newRule("contact"), newRule("inventory")] }] };
     expect(readScope(JSON.stringify(scope))).toEqual(scope);
@@ -11,8 +22,40 @@ describe("nested device scope JSON", () => {
     expect(next.connectionId).toBe(7);
     expect(scopeSize(scope).conditions).toBe(3);
   });
+  it("applies omitted defaults at the root, group and rule, and accepts a nullable connection", () => {
+    for (const input of [{}, { connectionId: null }, { mode: "advanced_search" }, { match: "any" }]) {
+      expect(readScope(JSON.stringify(input))).toEqual({ ...defaultScope, ...("mode" in input ? { mode: input.mode } : {}), match: input.match ?? "all" });
+    }
+    expect(readScope('{"connection_id":7}')).toEqual({ ...defaultScope, connectionId: 7 });
+    expect(readScope('{"rules":[{"rules":[{"field":"site","operator":"unknown"}]}]}')).toEqual({
+      ...defaultScope, rules: [{ match: "all", rules: [{ field: "site", operator: "unknown", value: "", key: "" }] }],
+    });
+  });
+  it("bounds Unicode code points and reads only server-supported decimal forms", () => {
+    const raw = JSON.stringify({ rules: [{ field: "site", value: "🌲".repeat(255) }] });
+    const atLimit = raw + " ".repeat(12000 - Array.from(raw).length);
+    expect(readScope(atLimit)).not.toBeNull();
+    expect(readScope(atLimit + " ")).toBeNull();
+    expect(readScope(raw.replace("🌲", "🌲🌲"))).toBeNull();
+    for (const id of [" +2_147_483_647.00 ", 2147483647]) {
+      expect(readScope(JSON.stringify({ connectionId: id }))?.connectionId).toBe(2147483647);
+    }
+    for (const id of [false, [], {}, "0x7", "1e2", "7.01", "7__1", "2147483648"]) {
+      expect(readScope(JSON.stringify({ connectionId: id }))).toBeNull();
+    }
+    for (const days of ["٣٦٥١", "²", "-١", " ١", "١.٠"]) {
+      expect(readScope(JSON.stringify({ rules: [{ ...newRule("contact"), value: days }] }))).toBeNull();
+    }
+  });
+  it("rejects explicit nulls outside the nullable connection and missing required children", () => {
+    for (const input of [
+      null, { mode: null }, { match: null }, { rules: null }, { connection_id: 7, connectionId: 8 },
+      { rules: [{ match: "any" }] }, { rules: [{ match: null, rules: [newRule()] }] },
+      { rules: [{ value: "true" }] }, ...["field", "key", "value", "operator"].map(key => ({ rules: [{ ...newRule(), [key]: null }] })),
+    ]) expect(readScope(JSON.stringify(input))).toBeNull();
+  });
   it("rejects malformed imports, empty inner groups, unsupported fields and global limits", () => {
-    const bad = ["{", '{"rules":[],"match":"xor"}', '{"rules":[],"connectionId":true}',
+    const bad = ["{", '{"rules":[],"match":"xor"}',
       JSON.stringify({ rules: [{ match: "any", rules: [] }] }),
       JSON.stringify({ rules: [{ field: "script", value: "anything" }] }),
       JSON.stringify({ rules: [newRule("contact"), { field: "managed", value: "perhaps" }] }),

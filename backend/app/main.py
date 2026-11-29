@@ -41,6 +41,7 @@ from app.api.ai import router as ai_router
 from app.api.alerts import router as alerts_router
 from app.api.application_patch_plans import router as application_patch_plans_router
 from app.api.applications import router as applications_router
+from app.api.attributes import router as attributes_router
 from app.api.auth import router as auth_router
 from app.api.catalog import router as catalog_router
 from app.api.changes import router as changes_router
@@ -57,6 +58,7 @@ from app.api.feature_flags import router as feature_flags_router
 from app.api.fleet_briefing import router as fleet_briefing_router
 from app.api.fleet_catalog import router as fleet_catalog_router
 from app.api.fleet_migration import router as fleet_migration_router
+from app.api.groups import router as groups_router
 from app.api.intelligence import router as intelligence_router
 from app.api.inventory_summaries import router as inventory_summaries_router
 from app.api.jamf_patch import router as jamf_patch_router
@@ -904,6 +906,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 # Registered last so it ends up outermost — Starlette prepends each added middleware,
@@ -935,6 +938,7 @@ app.include_router(webhooks_router)
 app.include_router(connections_router)
 app.include_router(collections_router)
 app.include_router(runs_router)
+app.include_router(attributes_router)
 app.include_router(changes_router)
 app.include_router(changes_prompt_router)
 app.include_router(alerts_router)
@@ -956,6 +960,7 @@ app.include_router(fleet_migration_router)
 app.include_router(fleet_briefing_router)
 app.include_router(fleet_catalog_router)
 app.include_router(smart_groups_router)
+app.include_router(groups_router)
 app.include_router(feature_flags_router)
 app.include_router(posture_router)
 app.include_router(os_posture_router)

@@ -1,3 +1,4 @@
+import { comparisonLabels, scopeFields, type ScopeField } from "@/features/catalog/deviceScope";
 import { historyEnglish } from "@/features/devices/historyCopy";
 import { patchPolicyEnglish } from "@/features/patchPolicy/copy";
 import { walkEnglish } from "@/features/patchPolicy/walkCopy";
@@ -8,6 +9,20 @@ import { fleetDetailEnglish } from "@/features/fleetCatalog/detailCopy";
 import type { UpdateReason } from "@/features/system/api";
 import type { Unsent } from "@/features/system/updateStatus";
 export const en = {
+  scopeBar: {
+    title: "Device scope", add: "Add condition", clear: "Clear device scope", apply: "Apply condition", cancel: "Cancel",
+    invalid: "The device filter is invalid. Check each condition or clear the filter and try again.",
+    departedHelp: "A device scope includes current Macs only. Clear the scope to use Show departed.",
+    matchingDevices: (n: number) => `${n.toLocaleString("en")} matching device${n === 1 ? "" : "s"}`,
+    matches: (n: number) => `${n.toLocaleString("en")} matching Mac${n === 1 ? "" : "s"}`, all: "AND", any: "OR", managedOnly: "Managed devices only",
+    fields: Object.fromEntries(scopeFields) as Record<ScopeField, string>, ops: comparisonLabels,
+    connection: (id: number | string) => `connection ${id}`, condition: (id: string, part: string) => `Condition ${id} ${part}`,
+    removeCondition: (id: string) => `Remove condition ${id}`, remove: "Remove", field: "field", comparison: "comparison",
+    attribute: "attribute", group: "group", value: "value", yes: "Yes", no: "No", days: "Days",
+    connectionId: "Connection ID", groupId: "Group ID", eaKey: "EA name or definition ID", selectGroup: "Select observed group",
+    dateHelp: "UTC calendar date; the selected day is excluded.", regexHelp: "Case-insensitive regex search. Use ^ and $ for a whole-value match.",
+    likeHelp: "Case-insensitive literal substring; % and _ are ordinary characters.",
+  },
   deviceHistory: historyEnglish,
   patchPolicy: patchPolicyEnglish,
   patchPolicyWalk: walkEnglish,
@@ -393,7 +408,19 @@ export const en = {
       "The technical detail is in the browser console. It is deliberately not shown here: a render error can quote fragments of this instance's data.",
     reload: "Reload the page"
   },
+  attributes: {
+    fieldLabels: {} as Record<string, string>,
+    search: "Search by label", origin: "Origin", section: "Section", allOrigins: "All origins", allSections: "All sections",
+    label: "Label", type: "Type", tracking: "Tracking", trackedOnly: "Tracked only", tracked: "Tracked", untracked: "Not tracked",
+    allowCharts: "Allow value charts", chartLabel: (label: string, key: string) => `Allow value charts for ${label} (${key})`,
+    origins: { jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
+    types: { string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
+    unknown: "Unknown", departed: "Departed", empty: "No attributes match these filters.",
+    loadError: "Could not load attributes. Reload the page to retry.",
+    saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`
+  },
   nav: {
+    attributes: "Attributes",
     patchPlans: "Patch Plans",
     overview: "Overview",
     devices: "Devices",
@@ -1127,6 +1154,11 @@ export const en = {
     setupHiddenForRole: "Setup for this pod is managed by an administrator."
   },
   devices: {
+    exportCsv: "Export CSV",
+    exportCount: (count: number) => `Export CSV (${count} devices)`,
+    preparingCsv: "Preparing CSV…",
+    csvStarted: "CSV download started.",
+    csvFailed: "Could not download the CSV. Check the connection and retry.",
     eyebrow: "Inventory",
     title: "Devices",
     searchPlaceholder: "Search hostname or serial number...",
@@ -1256,7 +1288,7 @@ export const en = {
         empty: "Read, and the Mac reported none",
         notObserved: "In the sweep, not yet observed on this Mac",
         outsideAperture: "Not read by this connection's sweep",
-        groupsHeading: "Smart groups",
+        groupsHeading: "Groups",
         groupsNone: "No group membership is recorded for this Mac.",
         smart: "smart",
         static: "static",
@@ -2199,7 +2231,7 @@ export const en = {
     selectorLabel: "Filter",
     noSelector: "All devices",
     quarantineCount: (n: number) => `${n} EA${n === 1 ? "" : "s"} quarantined`,
-    catalogWhat: "Smart group definitions with criteria",
+    catalogWhat: "Smart and static group definitions, including smart group criteria",
     webhookWhat: "Scope of the fetch a webhook triggers",
     eventDriven: "Event-driven",
     frequency: {
@@ -2301,7 +2333,7 @@ export const en = {
       editTitle: "Edit collection",
       name: "Name",
       kind: "Kind",
-      kindHelp: "A device sweep reads inventory and ends with a group refresh; a catalog reads only smart-group definitions; a webhook collection has no schedule and scopes the fetch a Jamf webhook triggers.",
+      kindHelp: "A device sweep refreshes groups and reads inventory. A catalog reads smart and static groups, extension attribute definitions, departments, and buildings. A webhook collection has no schedule and defines what to fetch when Jamf sends a webhook.",
       enabled: "Enabled",
       enabledWebhookHelp:
         "A webhook collection sets only what each webhook fetches. Turning it off does not stop webhooks: they keep arriving and fetch every section instead. Receiving is switched under Set up on the Webhook row.",
@@ -2464,7 +2496,7 @@ export const en = {
     entryKinds: {
       application: "Application",
       extension_attribute: "Extension attribute",
-      group_membership: "Smart group",
+      group_membership: "Group",
       configuration_profile: "Profile",
       local_user_account: "Local account",
       certificate: "Certificate",
@@ -2482,10 +2514,10 @@ export const en = {
       purchasing: "Purchasing",
       security: "Security",
       disk_encryption: "Disk encryption",
-      definition: "Smart group definition",
+      definition: "Group definition",
       applications: "Applications",
       extension_attributes: "Extension attributes",
-      group_memberships: "Smart group memberships",
+      group_memberships: "Group memberships",
       configuration_profiles: "Configuration profiles",
       local_user_accounts: "Local accounts",
       certificates: "Certificates",
@@ -2606,10 +2638,10 @@ export const en = {
       purchasing: "Purchasing",
       security: "Security",
       disk_encryption: "Disk encryption",
-      definition: "Smart group definitions"
+      definition: "Group definitions"
     } as Record<string, string>,
     levels: { high: "high", normal: "normal", low: "low" } as Record<string, string>,
-    mutedGroups: "Muted smart groups",
+    mutedGroups: "Muted groups",
     mutedGroupsHelp: "Joining or leaving these groups is not logged — for groups that churn by design.",
     mutedEas: "Muted extension attributes",
     mutedEasHelp: "Value changes of these attributes are not logged. Quarantine (on the collection) goes further and keeps them out of the ledger entirely.",
@@ -2620,6 +2652,24 @@ export const en = {
     overrideCount: (n: number) => `${n} override${n === 1 ? "" : "s"}`
   },
   ai: {
+    explainSettings: {
+      title: "Explain this",
+      enable: "Enable Explain this",
+      provider: "Saved connection",
+      choose: "Choose a saved connection",
+      missing: "Selected connection is unavailable",
+      sources: "Evidence sources",
+      inventory: "Inventory",
+      change_log: "Change log",
+      definitions: "Definitions",
+      fields: "Fields eligible to be sent",
+      empty: "No model fields are registered for the selected sources.",
+      destination: "Destination",
+      save: "Save Explain settings",
+      saved: "Explain settings saved.",
+      loadError: "Could not load Explain settings. Reload this page to retry.",
+      saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
+    },
     inventorySummary: {
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
