@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.explain_evidence import KINDS, EvidenceKind, Source, disclosure_by_source
+from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
 from app.ai.providers import Provider
 from app.core.ai import ai_features_enabled
 from app.core.ai_configs import saved_config
@@ -22,6 +22,7 @@ from app.core.explain_group import FIELDS_BY_SOURCE as GROUP_FIELDS
 from app.core.explain_group import group_facts
 from app.core.permissions import Permission
 from app.models.schema import DataSharingSettings, ExplainSettings
+from app.schemas.explain import ChangeRequest
 
 router = APIRouter(prefix="/api/explain", tags=["explain"])
 
@@ -39,8 +40,9 @@ class ExplainStatus(BaseModel):
     provider: Provider | None
 
 
-async def options(db: AsyncSession = Depends(get_db)) -> ExplainOptions:
-    row = await db.scalar(select(ExplainSettings))
+async def options(db: AsyncSession = Depends(get_db), *, lock=False) -> ExplainOptions:
+    query = select(ExplainSettings).execution_options(populate_existing=True)
+    row = await db.scalar(query.with_for_update(read=True) if lock else query)
     return ExplainOptions.model_validate(row) if row else ExplainOptions()
 
 
@@ -81,22 +83,40 @@ async def status(db: AsyncSession = Depends(get_db)) -> ExplainStatus:
     return ExplainStatus(available=reason is None, reason=reason, provider=selected.provider)
 
 
-async def _change(db: AsyncSession, change_id: int):
-    return await change_facts(db, change_id, (await options(db)).sources)
+async def _change(db: AsyncSession, change_id: int, *, settings=None):
+    return await change_facts(db, change_id, (settings or await options(db)).sources)
 
 
 KINDS["change"] = EvidenceKind(FIELDS_BY_SOURCE, _change)
 
 
-async def _attribute(db: AsyncSession, device_id: int, key: str, *, device_scope=None):
-    return await attribute_facts(db, device_id, key, await options(db), device_scope)
+async def _attribute(db: AsyncSession, device_id: int, key: str, *, device_scope=None, settings=None):
+    return await attribute_facts(db, device_id, key, settings or await options(db), device_scope)
 
 
 KINDS["attribute_value"] = EvidenceKind(ATTRIBUTE_FIELDS, _attribute)
 
 
-async def _group(db: AsyncSession, device_id: int, key: str, *, device_scope=None):
-    return await group_facts(db, device_id, key, await options(db), device_scope)
+async def _group(db: AsyncSession, device_id: int, key: str, *, device_scope=None, settings=None):
+    return await group_facts(db, device_id, key, settings or await options(db), device_scope)
 
 
 KINDS["group_membership"] = EvidenceKind(GROUP_FIELDS, _group)
+
+
+async def subject_copy(db, payload, settings):
+    if not settings.sources:
+        return None, None
+    subject = payload.subject
+    try:
+        if isinstance(payload, ChangeRequest):
+            return await build_evidence(payload.kind, db, subject.changeId, settings=settings), None
+        return await build_evidence(
+            payload.kind, db, subject.deviceId, subject.key, device_scope=payload.deviceScope, settings=settings
+        ), None
+    except ValueError as exc:
+        if str(exc) in {"change_unavailable", "attribute_subject_unavailable", "group_subject_unavailable"}:
+            raise HTTPException(404, "subject_unavailable") from exc
+        if str(exc) not in {"change_log_disabled", "inventory_disabled"}:
+            raise
+        return None, str(exc)

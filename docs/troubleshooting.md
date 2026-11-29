@@ -2111,7 +2111,7 @@ When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check 
    report the code, subject type and installed version to support.
    For `inventory_disabled`, enable the inventory source in Explain settings. For
    `attribute_subject_unavailable`, check the Mac is still in current inventory and the
-   key appears in Devices › Attributes for its connection. Check collection quarantine for a missing definition.
+   key appears in Devices › Attributes for its connection. If a definition disappears during the read, check collection quarantine on its connection.
    An Input type of “Unknown” means the stored definition has no recorded input method. Check the definition in Jamf Pro.
    If the Script fact says “On-device execution is unverified”, Explain withheld the script even with a local endpoint.
    For `group_subject_unavailable`, check that the Mac is in the selected device scope and the group key belongs to its Jamf connection.
