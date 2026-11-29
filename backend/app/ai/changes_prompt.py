@@ -736,6 +736,7 @@ def _repeats(search: str, name: str) -> bool:
 
 
 _SECTION_NAME: dict[str, str] = {key: name for name, key in SECTIONS.items()}
+_SECTION_NAME.update(definition="Group definition", group_memberships="Group memberships")
 # What a list section's entries can be (`app.changes.diff`); a field is only `changed`.
 _ENTRY_CHANGES = frozenset({"added", "removed", "updated"})
 

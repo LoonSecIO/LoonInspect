@@ -579,7 +579,7 @@ a privilege was revoked leaves the last known names standing. Nothing here is an
 observation: no span, no digest, no change row.
 
 Jamf privileges the API client needs: Read Computers (inventory), Read Smart Computer
-Groups (definitions; absent → groups are not observed, logged), Read Computer Extension
+Groups and Read Static Computer Groups (definitions; if either read is unavailable, the other kind is still observed and group departures are skipped), Read Computer Extension
 Attributes (definitions; absent → the census is skipped and logged — skipped, never read
 as empty), Read Computer Inventory Collection Settings (aperture; absent →
 `available: false`), Read Departments and Read Buildings (names; absent → the ids are
