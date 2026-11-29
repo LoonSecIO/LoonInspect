@@ -10,7 +10,7 @@ export function InventoryLink({ target, values, children }: { target: InventoryT
   const words = useLocale().t.devices.inventoryLinks;
   if (!target || !Number.isInteger(target.connection) || target.connection === null || target.connection < 1 || target.connection > 2147483647) return children;
   const id = typeof target.id === "number" && Number.isSafeInteger(target.id) ? String(target.id) : target.id;
-  if (typeof id !== "string" || !id.trim() || (id.includes("/") || /\p{Surrogate}/u.test(id)) || id === "." || id === "..") return children;
+  if (typeof id !== "string" || !id.trim() || /[/\p{Surrogate}]|%2f/iu.test(id) || id === "." || id === "..") return children;
   const raw = params.get("deviceScope") ?? scopeJson(defaultScope);
   const scope = readScope(raw);
   if (!scope) return children;

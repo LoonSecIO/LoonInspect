@@ -25,6 +25,20 @@ function entryLabel(entry: ObservedEntry): string {
   return Object.values(entry.body).map(String).join(" ");
 }
 
+function observedValues(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const values: string[] = [];
+  for (const value of raw) {
+    // Current Jamf observations carry canonical strings. Older typed leaves must
+    // compare against the Python string tokens in the EA projection.
+    if (typeof value === "string") values.push(value);
+    else if (typeof value === "boolean") values.push(value ? "True" : "False");
+    else if (Number.isSafeInteger(value)) values.push(String(value));
+    else return [];
+  }
+  return values;
+}
+
 /**
  * What the ledger holds for this Mac, by section (#368). Lazy like the tiles: nothing is
  * requested until it scrolls into view, so the device page's first paint stays two cheap
@@ -164,10 +178,13 @@ function ObservationContents({ deviceId, connection }: { deviceId: number; conne
                       <ul className="mt-2 space-y-0.5">
                         {shown.map((entry, index) => (
                           <li key={`${entry.kind}-${index}`} className="truncate text-xs" title={JSON.stringify(entry.body)}>
-                            {entryLabel(entry)}
+                            {entry.kind === "extension_attribute" ? (
+                              <InventoryLink target={{ kind: "ea", connection, id: entry.body.definitionId }}
+                                values={observedValues(entry.body.values)}>{entryLabel(entry)}</InventoryLink>
+                            ) : entryLabel(entry)}
                             {entry.kind === "extension_attribute" && (
                               <span className="ml-2 font-mono text-muted-foreground">
-                                ID {String(entry.body.definitionId)} · {scalar(entry.body.values)}
+                                {entry.body.definitionId != null && <>ID {scalar(entry.body.definitionId)} · </>}{scalar(entry.body.values)}
                               </span>
                             )}
                           </li>
