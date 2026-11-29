@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { InventoryLink } from "./InventoryLink";
 import { getDeviceObservation } from "@/features/devices/api";
-import type { DeviceObservation, ObservedEntry, SectionObservation } from "@/features/devices/types";
+import type { DeviceDetail, DeviceObservation, ObservedEntry, SectionObservation } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
 /** Entries shown before the rest collapse behind a count. */
@@ -25,8 +25,8 @@ function entryLabel(entry: ObservedEntry): string {
   return Object.values(entry.body).map(String).join(" ");
 }
 
-function observedValues(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+function observedValues(raw: unknown, projected?: string[]): string[] {
+  if (!projected || !Array.isArray(raw)) return [];
   const values: string[] = [];
   for (const value of raw) {
     // Current Jamf observations carry canonical strings. Older typed leaves must
@@ -36,7 +36,9 @@ function observedValues(raw: unknown): string[] {
     else if (Number.isSafeInteger(value)) values.push(String(value));
     else return [];
   }
-  return values;
+  const observed = new Set(values);
+  const current = new Set(projected);
+  return observed.size === current.size && values.every(value => current.has(value)) ? values : [];
 }
 
 /**
@@ -46,18 +48,22 @@ function observedValues(raw: unknown): string[] {
  * observed, outside the aperture — and the four never look alike; an absent section is a
  * statement, not a blank.
  */
-export function ObservationBlock({ deviceId, connection }: { deviceId: number; connection: number | null }) {
+type ObservationDevice = Pick<DeviceDetail, "id" | "mdmConnectionId" | "extensionAttributes">;
+
+export function ObservationBlock({ device }: { device: ObservationDevice }) {
   const { t } = useLocale();
   const [revealed, setRevealed] = useState(false);
   return (
     <details className="rounded-lg border bg-card px-4 py-3" onToggle={(event) => setRevealed(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm font-medium">{t.devices.detail.observation.heading}</summary>
-      {revealed && <div className="mt-4"><ObservationContents connection={connection} deviceId={deviceId} /></div>}
+      {revealed && <div className="mt-4"><ObservationContents device={device} /></div>}
     </details>
   );
 }
 
-function ObservationContents({ deviceId, connection }: { deviceId: number; connection: number | null }) {
+function ObservationContents({ device }: { device: ObservationDevice }) {
+  const { id: deviceId, mdmConnectionId: connection } = device;
+  const projected = new Map(device.extensionAttributes.map(ea => [ea.definitionId, ea.values]));
   const { t } = useLocale();
   const to = t.devices.detail.observation;
   const tc = t.changes;
@@ -180,7 +186,7 @@ function ObservationContents({ deviceId, connection }: { deviceId: number; conne
                           <li key={`${entry.kind}-${index}`} className="truncate text-xs" title={JSON.stringify(entry.body)}>
                             {entry.kind === "extension_attribute" ? (
                               <InventoryLink target={{ kind: "ea", connection, id: entry.body.definitionId }}
-                                values={observedValues(entry.body.values)}>{entryLabel(entry)}</InventoryLink>
+                                values={observedValues(entry.body.values, projected.get(String(entry.body.definitionId)))}>{entryLabel(entry)}</InventoryLink>
                             ) : entryLabel(entry)}
                             {entry.kind === "extension_attribute" && (
                               <span className="ml-2 font-mono text-muted-foreground">

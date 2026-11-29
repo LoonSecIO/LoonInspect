@@ -486,7 +486,7 @@ function DevicePageContent() {
       </section>
 
       {/* What the ledger holds, section by section, lazily (#368). */}
-      <ObservationBlock connection={connectionId} key={`observation-${revision}`} deviceId={device.id} />
+      <ObservationBlock key={`observation-${revision}`} device={device} />
 
       {/* Named from the wire's own registry (`ledgerSections.ts` mirrors `SECTION_WRAPPERS`,
           pinned by a backend test), so this list and the Splunk event enumerate identically.
