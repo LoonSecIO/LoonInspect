@@ -22,63 +22,116 @@ from app.schemas.patch_plans import DeviceScope
 FIELDS_BY_SOURCE = {
     "inventory": frozenset({"membership", "criterion_device_value"}),
     "change_log": frozenset({"membership_since"}),
-    "definitions": frozenset({"membership_basis", "criteria_changed", "criterion_field"}),
+    "definitions": frozenset({"membership_basis", "criteria_changed", "criterion_field", "criterion_comparison"}),
 }
 
-# Jamf display names are not registry keys. An exact name outside this table must
-# identify one visible EA on this connection or its value is unavailable.
-CRITERION_FIELDS = {
-    "Operating System Version": "field:operating_system.version",
-    "Model Identifier": "field:hardware.modelIdentifier",
-    "Computer Name": "field:general.name",
-    "Serial Number": "field:hardware.serialNumber",
-}
+# Jamf Computer Inventory and Criteria Reference. Only the listed names may
+# resolve via a matching registry label; other aliases need an explicit key.
+SAME_LABEL = (
+    "Computer Name",
+    "Platform",
+    "Managed",
+    "Supervised",
+    "Asset Tag",
+    "Make",
+    "Model",
+    "Model Identifier",
+    "Serial Number",
+    "Apple silicon",
+    "MAC Address",
+    "SMC Version",
+    "Boot ROM",
+    "Optical Drive",
+    "Position",
+    "Room",
+    "Vendor",
+    "Purchase Price",
+    "Purchasing Account",
+    "Purchasing Contact",
+    "PO Date",
+    "Life Expectancy",
+    "System Integrity Protection",
+    "Gatekeeper",
+    "Activation Lock",
+    "Recovery Lock",
+    "Firewall",
+    "Bootstrap Token Allowed",
+)
+REGISTRY_KEYS = {a.label.casefold(): a.key for a in inventory_attributes(EffectivePolicy())}
+CRITERION_FIELDS = {name: REGISTRY_KEYS[name.casefold()] for name in SAME_LABEL}
+CRITERION_FIELDS.update(
+    {
+        "Operating System": "field:operating_system.name",
+        "Operating System Version": "field:operating_system.version",
+        "Operating System Build": "field:operating_system.build",
+        "Operating System Supplemental Build Version": "field:operating_system.supplementalBuildVersion",
+        "Operating System Rapid Security Response": "field:operating_system.rapidSecurityResponse",
+        "Software Update Device ID": "field:operating_system.softwareUpdateDeviceId",
+        "Active Directory Status": "field:operating_system.activeDirectoryStatus",
+        "Number of Processors": "field:hardware.processorCount",
+        "Total Number of Cores": "field:hardware.coreCount",
+        "Total RAM MB": "field:hardware.totalRamMegabytes",
+        "Processor Type": "field:hardware.processorType",
+        "Architecture Type": "field:hardware.processorArchitecture",
+        "Primary Network Adapter Type": "field:hardware.networkAdapterType",
+        "Secondary Network Adapter Type": "field:hardware.altNetworkAdapterType",
+        "Secondary MAC Address": "field:hardware.altMacAddress",
+        "Available RAM Slots": "field:hardware.openRamSlots",
+        "Jamf Pro Management ID": "field:general.managementId",
+        "jamf binary Version": "field:general.jamfBinaryVersion",
+        "Bar Code 1": "field:general.barcode1",
+        "Bar Code 2": "field:general.barcode2",
+        "Last Enrollment": "field:general.lastEnrolledDate",
+        "MDM Profile Expiration Date": "field:general.mdmProfileExpiration",
+        "MDM Capability": "field:general.mdmCapable.capable",
+        "Enrolled via Automated Device Enrollment": "field:general.enrolledViaAutomatedDeviceEnrollment",
+        "User Approved MDM": "field:general.userApprovedMdm",
+        "Declarative Device Management": "field:general.declarativeDeviceManagementEnabled",
+        "Supports iOS and iPadOS App Installations": "field:hardware.supportsIosAppInstalls",
+        "Bluetooth Low Energy Capability": "field:hardware.bleCapable",
+        "Logged in to the App Store": "field:general.itunesStoreAccountActive",
+        "Assigned User": "field:user_and_location.username",
+        "Username": "field:user_and_location.username",
+        "Full Name": "field:user_and_location.realname",
+        "Email address": "field:user_and_location.email",
+        "PO": "field:purchasing.poNumber",
+        "AppleCare ID": "field:purchasing.appleCareId",
+        "Warranty Expiration": "field:purchasing.warrantyDate",
+        "Lease Expiration": "field:purchasing.leaseDate",
+        "Remote Desktop Enabled": "field:security.remoteDesktopEnabled",
+        "XProtect Definitions Version": "field:security.xprotectVersion",
+        "Disable Automatic Login": "field:security.autoLoginDisabled",
+        "Secure Boot Level": "field:security.secureBootLevel",
+        "External Boot Level": "field:security.externalBootLevel",
+        "Bootstrap Token Escrowed": "field:security.bootstrapTokenEscrowedStatus",
+    }
+)
+OPERATORS = {"is", "is not", "more than", "less than", "greater than or equal", "less than or equal"}
 
 
 async def _since(db, pop, mac, conn, gid, state):
     change, span = DeviceChange, ObservationSpan
-    row = await db.scalar(
-        select(change)
-        .filter_by(
-            mdm_connection_id=conn,
-            subject_kind="computer",
-            subject_id=mac.external_id,
-            section="group_memberships",
-            entry_kind="group_membership",
+
+    def same_mac(table):
+        return and_(table.subject_kind == "computer", table.subject_id == mac.external_id, table.mdm_connection_id == conn)
+
+    transitions = membership_transitions(pop, same_mac, conn, gid).with_only_columns(span.id)
+    latest = transitions.order_by(span.first_observed_at.desc(), span.first_collected_at.desc(), span.id.desc()).limit(1)
+    direction = {"in": "added", "not_in": "removed"}.get(state)
+    if direction:
+        row = await db.scalar(
+            select(change).where(
+                same_mac(change),
+                change.span_id == latest.scalar_subquery(),
+                change.section == "group_memberships",
+                change.entry_kind == "group_membership",
+                change.entry_identity["groupId"].astext == gid,
+                change.change == direction,
+            )
         )
-        .where(change.entry_identity["groupId"].astext == gid, change.change.in_(("added", "removed")))
-        .order_by(change.observed_at.desc(), change.collected_at.desc(), change.id.desc())
-        .limit(1)
-    )
-    if row and state == ("in" if row.change == "added" else "not_in"):
-
-        def same_subject(table):
-            return and_(
-                table.mdm_connection_id == pop.c.mdm_connection_id,
-                table.subject_id == pop.c.external_id,
-                table.subject_kind == "computer",
-            )
-
-        boundaries = membership_transitions(pop, same_subject, conn, gid)
-        latest = (
-            await db.execute(
-                boundaries.with_only_columns(span.id, span.first_observed_at, span.first_collected_at)
-                .order_by(span.first_observed_at.desc(), span.first_collected_at.desc())
-                .limit(1)
-            )
-        ).one_or_none()
-        if (
-            latest is None
-            or latest.id == row.span_id
-            or (latest.first_observed_at, latest.first_collected_at) < (row.observed_at, row.collected_at)
-        ):
-            return Fact(
-                "membership_since",
-                "Membership since",
-                row.observed_at.isoformat(),
-                Reference("change", str(row.id)),
-                model_eligible=True,
-            )
+        if row:
+            ref = Reference("change", str(row.id))
+            return Fact("membership_since", "Membership since", row.observed_at.isoformat(), ref, model_eligible=True)
     return Fact("membership_since", "Membership since", "No confirming membership change recorded")
 
 
@@ -121,12 +174,39 @@ async def _criterion_facts(db, pop, conn, criteria, ref):
             answers[key] = await db.scalar(select(query.c.answer))
         value = answers[key]
         target = Reference("attribute", key)
-        facts.append(Fact("criterion_field", label + " · Field", name, target, model_eligible=key in builtin))
+        facts.append(
+            Fact(
+                "criterion_field",
+                label + " · Field",
+                name,
+                target,
+                model_eligible=key in builtin and builtin[key].classification == "plain",
+            )
+        )
+        operator, threshold = item.get("searchType"), item.get("value")
+        comparable = name in {"Operating System Version", "Model Identifier"}
+        if name in {"Total Number of Cores", "Total RAM MB", "Number of Processors", "Available RAM Slots"}:
+            comparable = isinstance(threshold, str) and threshold.isascii() and threshold.isdecimal() and len(threshold) <= 9
+            threshold = int(threshold) if comparable else None
+        if (
+            comparable
+            and isinstance(operator, str)
+            and operator.casefold() in OPERATORS
+            and shareable_value(builtin.get(key), threshold)
+        ):
+            comparison = f"{label} · {name}: {operator.casefold()} {threshold}"
+            facts.append(Fact("criterion_comparison", label + " · Comparison", comparison, target, model_eligible=True))
         shown = display_value(value, key.startswith("ea:") and value is not None)
         # Preserve the pairing in the model JSON, which deliberately drops reader labels.
         share = shareable_value(builtin.get(key), value)
         facts.append(
-            Fact("criterion_device_value", label + " · Mac", f"{name}: {shown}" if share else shown, target, model_eligible=share)
+            Fact(
+                "criterion_device_value",
+                label + " · Mac",
+                f"{label} · {name}: {shown}" if share else shown,
+                target,
+                model_eligible=share,
+            )
         )
     return facts
 
