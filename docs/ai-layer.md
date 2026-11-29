@@ -814,26 +814,17 @@ omitted for space. Its disclosure contains exactly the field names in that prefi
 
 ### When a smart group refers to another computer group
 
-With Inventory and Definitions enabled, Explain follows the first `Computer Group`
-criterion if its operator is `member of` or `not member of` and its value names one
-current group on the same Jamf connection. Duplicate matches, a missing group, or an
-extension attribute also named `Computer Group` leave the reference unresolved.
-The membership fact gives the selected Mac’s last reported membership in the child
-group. Even for `not member of`, `in` means the inventory listed the Mac in that group.
+With Inventory and Definitions enabled, Explain follows the first `Computer Group` rule using `member of` or `not member of`.
+The name must identify one current group on the same connection. Missing or duplicate names, conflicting smart/static catalogs,
+or a current EA named `Computer Group` (even quarantined) leave the reference unresolved.
+The child membership fact comes from the selected Mac’s inventory. Even for `not member of`, `in` means the Mac was listed.
 Jamf determines whether the parent rule matches.
 
-A conflict between the smart and static catalogs leaves nested references on that connection unresolved.
-Explain omits a child Mac operand whose JSON exceeds 4 KiB and reports the size limit.
-Explain expands one level. For a static child it reports manual assignment. For a
-smart child it reads up to the first four criteria in recorded order and reports
-available Mac values. A missing criterion or one whose stored JSON exceeds 4 KiB is
-marked unknown. Self-references, deeper group references and additional rules carry
-a note where expansion stops. The reader can inspect the recorded grouping.
-A numbered structure fact can identify a uniquely resolved extension attribute by type
-and carry the recorded AND/OR and boolean parenthesis flags. Missing flags stay absent.
-Model-eligible facts can include observed membership and approved built-in comparisons
-and values. Custom group names, extension attribute names and their raw values stay
-out of the model copy.
+A static child shows manual assignment. For a smart child, Explain reads the first four rules in recorded order, one level deep.
+It flags missing rules, rules or Mac operands over 4 KiB of JSON, and where a self-reference, deeper reference or limit stops expansion.
+Numbered model facts can carry recorded AND/OR and boolean parenthesis flags, observed membership, approved built-in comparisons
+and values. They may identify a uniquely resolved operand as an extension attribute. Missing flags stay absent.
+Custom group names, EA names and raw EA values stay reader-only.
 
 ### Explain held-out evaluation
 

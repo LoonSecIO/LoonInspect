@@ -4,12 +4,12 @@ import asyncio
 import json
 
 import pytest
-from sqlalchemy import event, select, update
+from sqlalchemy import event, select
 
 from app.ai.explain_evidence import SYSTEM
 from app.api import explain
 from app.mdm.jamf import contract
-from app.models.schema import AIUsageAttempt, AIUsageWork, DeviceExtensionAttribute, ExplainSettings, SubjectDeparture
+from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings, SubjectDeparture
 from tests.explain_http_fixtures import click, disclosed_fields, disconnect_when_queued, observe_handoff  # noqa: F401
 from tests.explain_reader_fixtures import attribute_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_changes_prompt_db import _ai_rows, _reply
@@ -300,7 +300,10 @@ async def test_related_definition_row_is_readable_outside_the_mac_scope(db, admi
 @pytest.mark.parametrize("oversized", [False, True])
 async def test_nested_group_observation_and_disclosure(db, admin, connection, click, oversized):  # noqa: F811
     _, provider = click
-    target = await group_subject(db, connection)
+    child_name = "Private child group"
+    parent_rule = {"name": "Computer Group", "searchType": "member of", "value": child_name, "andOr": "AND", "openingParen": True}
+    answer = "secret-prefix".ljust(128 * 1024, "x") if oversized else "reader-only sample"
+    target = await group_subject(db, connection, criteria=[parent_rule], answer=answer)
     from app.core.sensitive_text import replace_current_text
 
     script = "synthetic private EA script"
@@ -309,51 +312,24 @@ async def test_nested_group_observation_and_disclosure(db, admin, connection, cl
     )
     await record(db, connection, definition, NOW + HOUR)
     await replace_current_text(db, connection.id, definition.subject_kind, "9", script)
-    child_name = "Private child group"
-    for gid, name, criteria in [
-        (
-            7,
-            "Fixture",
-            [{"name": "Computer Group", "searchType": "member of", "value": child_name, "andOr": "AND", "openingParen": True}],
-        ),
-        (
-            8,
-            child_name,
-            [
-                {
-                    "name": "Linked answer",
-                    "searchType": "custom operator",
-                    "value": "private target",
-                    "andOr": "OR",
-                    "openingParen": False,
-                    "closingParen": True,
-                },
-                {"name": "Unknown private field", "andOr": "custom conjunction", "openingParen": "true", "closingParen": 1},
-                {"name": "Another unknown"},
-            ],
-        ),
-    ]:
-        raw = {"id": gid, "name": name, "criteria": criteria}
-        await record(db, connection, contract.canonicalize_smart_group(raw), NOW + HOUR)
+    ea_rule = {"name": "Linked answer", "searchType": "custom operator", "value": "private target"}
+    child_rules = [
+        ea_rule | {"andOr": "OR", "openingParen": False, "closingParen": True},
+        {"name": "Unknown private field", "andOr": "custom conjunction", "openingParen": "true", "closingParen": 1},
+        {"name": "Another unknown"},
+    ]
+    child = contract.canonicalize_smart_group({"id": 8, "name": child_name, "criteria": child_rules})
+    await record(db, connection, child, NOW + HOUR)
     if oversized:
-        await db.execute(
-            update(DeviceExtensionAttribute)
-            .where(
-                DeviceExtensionAttribute.device_id == target["subject"]["deviceId"], DeviceExtensionAttribute.definition_id == "9"
-            )
-            .values(values=["secret-prefix".ljust(128 * 1024, "x")])
-        )
-        db.add_all(
-            [
+        for i in range(51):
+            db.add(
                 SubjectDeparture(
                     mdm_connection_id=connection.id,
                     subject_kind=definition.subject_kind,
                     subject_id=str(100 + i),
                     departed_at=NOW,
                 )
-                for i in range(51)
-            ]
-        )
+            )
     await db.commit()
     provider.body = _reply('{"summary":"Membership was observed.","inference":null}')
     from sqlalchemy.orm import Session
