@@ -57,9 +57,18 @@ it.each(["{", "", '{"match":"all","rules":[{}]}'])("keeps an invalid link closed
   expect(url().toString()).toBe("site=North");
 });
 
-it("opens a malformed Devices link without requesting the fleet and recovers with its flat filters", async () => {
+it.each([["{}", defaultScope], ['{"connectionId":7}', { ...defaultScope, connectionId: 7 }]] as const)(
+  "loads the API scope from a Devices link with omitted rules (%s)", async (raw, deviceScope) => {
+    vi.mocked(listDevices).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 50, corpusAsOf: null });
+    render(<MemoryRouter initialEntries={[`/devices?${new URLSearchParams({ deviceScope: raw })}`]}><LocaleProvider><DevicesPage /></LocaleProvider></MemoryRouter>);
+    await waitFor(() => expect(listDevices).toHaveBeenCalledWith(expect.objectContaining({ deviceScope })));
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+);
+
+it.each(["broken", '{"match":null,"rules":[]}'])("holds a malformed Devices link (%s) until cleared", async raw => {
   vi.mocked(listDevices).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 50, corpusAsOf: null });
-  render(<MemoryRouter initialEntries={["/devices?deviceScope=broken&site=North"]}><LocaleProvider><DevicesPage /></LocaleProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[`/devices?${new URLSearchParams({ deviceScope: raw, site: "North" })}`]}><LocaleProvider><DevicesPage /></LocaleProvider></MemoryRouter>);
   expect(screen.getByRole("alert")).toBeTruthy();
   expect(screen.queryByRole("table")).toBeNull();
   expect(listDevices).not.toHaveBeenCalled();

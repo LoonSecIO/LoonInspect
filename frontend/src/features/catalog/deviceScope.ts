@@ -52,12 +52,12 @@ export function readScope(raw: string): DeviceScope | null {
     function node(value: unknown, depth: number, root = false): ScopeNode {
       if (!value || typeof value !== "object" || Array.isArray(value)) return fail();
       const item = value as Record<string, unknown>;
-      if ("rules" in item) {
-        if (++groups > 10 || depth > 4 || !Array.isArray(item.rules) || item.rules.length > 20 || (!root && !item.rules.length)) return fail();
-        if (Object.keys(item).some(key => !["rules", "match", ...(root ? ["connectionId", "mode"] : [])].includes(key))) return fail();
-        const match = item.match ?? "all";
+      if (root || "rules" in item) {
+        const { rules = [], match = "all" } = item;
+        if (++groups > 10 || depth > 4 || !Array.isArray(rules) || rules.length > 20 || (!root && !rules.length)) return fail();
+        if (Object.keys(item).some(key => !["rules", "match", ...(root ? ["connectionId", "connection_id", "mode"] : [])].includes(key))) return fail();
         if (match !== "all" && match !== "any") return fail();
-        return { match, rules: item.rules.map(child => node(child, depth + 1)) };
+        return { match, rules: rules.map(child => node(child, depth + 1)) };
       }
       if (++conditions > 20 || Object.keys(item).some(key => !["field", "operator", "value", "key"].includes(key))) return fail();
       const { field, operator = "is", value: ruleValue = "", key = "" } = item;
@@ -75,7 +75,8 @@ export function readScope(raw: string): DeviceScope | null {
     const parsed = JSON.parse(raw);
     const scope = node(parsed, 1, true);
     if (!isScopeGroup(scope)) return null;
-    const connectionId = parsed.connectionId;
+    if ("connectionId" in parsed && "connection_id" in parsed) return null;
+    const connectionId = parsed.connectionId ?? parsed.connection_id;
     if (connectionId != null && (!Number.isInteger(connectionId) || connectionId < 1 || connectionId > 2147483647)) return null;
     const mode = parsed.mode;
     if (mode !== undefined && mode !== "advanced_search" && mode !== "smart_group") return null;

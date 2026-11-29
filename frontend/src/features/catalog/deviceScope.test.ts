@@ -11,6 +11,22 @@ describe("nested device scope JSON", () => {
     expect(next.connectionId).toBe(7);
     expect(scopeSize(scope).conditions).toBe(3);
   });
+  it("applies omitted defaults at the root, group and rule, and accepts a nullable connection", () => {
+    for (const input of [{}, { connectionId: null }, { mode: "advanced_search" }, { match: "any" }]) {
+      expect(readScope(JSON.stringify(input))).toEqual({ ...defaultScope, ...("mode" in input ? { mode: input.mode } : {}), match: input.match ?? "all" });
+    }
+    expect(readScope('{"connection_id":7}')).toEqual({ ...defaultScope, connectionId: 7 });
+    expect(readScope('{"rules":[{"rules":[{"field":"site","operator":"unknown"}]}]}')).toEqual({
+      ...defaultScope, rules: [{ match: "all", rules: [{ field: "site", operator: "unknown", value: "", key: "" }] }],
+    });
+  });
+  it("rejects explicit nulls outside the nullable connection and missing required children", () => {
+    for (const input of [
+      null, { mode: null }, { match: null }, { rules: null }, { connection_id: 7, connectionId: 8 },
+      { rules: [{ match: "any" }] }, { rules: [{ match: null, rules: [newRule()] }] },
+      { rules: [{ value: "true" }] }, ...["field", "key", "value", "operator"].map(key => ({ rules: [{ ...newRule(), [key]: null }] })),
+    ]) expect(readScope(JSON.stringify(input))).toBeNull();
+  });
   it("rejects malformed imports, empty inner groups, unsupported fields and global limits", () => {
     const bad = ["{", '{"rules":[],"match":"xor"}', '{"rules":[],"connectionId":true}',
       JSON.stringify({ rules: [{ match: "any", rules: [] }] }),
