@@ -581,6 +581,15 @@ export const de: Translations = {
     loadError: "Attribute konnten nicht geladen werden. Laden Sie die Seite erneut.",
     saveError: (key: string) => `Die Diagrammfreigabe für ${key} konnte nicht bestätigt werden. Laden Sie die Seite erneut, um Einstellung und Verfügbarkeit zu prüfen.`
   },
+  groupDetail: {
+    ambiguous: "Dieselbe ID kam in beiden Jamf-Gruppenkatalogen vor. Prüfen Sie die Gruppentypen in Jamf und starten Sie die Katalogerfassung erneut.",
+    empty: "Der letzte vollständige Katalog enthielt keine Gruppen dieser Art. Hier sehen Sie die gespeicherte Definition.", unreadable: "Der letzte Katalogabruf war unvollständig. Prüfen Sie den Erfassungslauf.",
+    jamf: "In Jamf Pro öffnen", manual: "Die Mitgliedschaft in einer statischen Gruppe wird manuell zugewiesen.", all: "Alle Macs im Gerätefilter",
+    denied: "Jamf hat das Lesen eines Gruppenkatalogs verweigert. Prüfen Sie die API-Rolle dieser Verbindung.", help: "Fehlersuche zur Gruppenerfassung (§15)",
+    unavailable: "Gruppe nicht verfügbar. Prüfen Sie Verbindung und Gruppen-ID.", failed: "Gruppe konnte nicht geladen werden. Laden Sie die Seite neu und prüfen Sie den Gerätefilter.",
+    limit: "Dieser Filter erlaubt keine weitere Mitgliedschaftsbedingung. Vereinfachen Sie den Filter, um diese Macs anzuzeigen.",
+    join: "Und/oder", noSite: "Kein Standort",
+  },
   groupList: {
     list: "Gruppenliste",
     search: "Nach Name suchen",
@@ -1279,6 +1288,7 @@ export const de: Translations = {
     setupHiddenForRole: "Die Einrichtung dieses Pods wird von einer Administratorin oder einem Administrator verwaltet."
   },
   devices: {
+    inventoryLinks: { attribute: "Attribut öffnen", single: "Andere Macs mit diesem Wert finden", match: "Andere Macs mit allen diesen Werten finden", base: "Attribut im aktuellen Gerätefilter ohne zusätzlichen Wertfilter öffnen", group: "Gruppe öffnen" },
     exportCsv: "CSV exportieren",
     exportCount: (count: number) => `CSV exportieren (${count} Geräte)`,
     preparingCsv: "CSV wird vorbereitet…",
@@ -2743,6 +2753,8 @@ export const de: Translations = {
     modelNotListed: "Der Endpunkt hat dieses Modell nicht gelistet. Er akzeptiert es möglicherweise trotzdem.",
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",
+    verifiedContext: "Bestätigtes Kontextlimit (Token)",
+    verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",
     prompt: "Prompt",

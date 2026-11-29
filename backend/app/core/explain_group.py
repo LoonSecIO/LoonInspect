@@ -139,29 +139,41 @@ async def _since(db, pop, mac, conn, gid, state):
     return Fact("membership_since", "Membership since", "No confirming membership change recorded")
 
 
-async def _criterion_facts(db, pop, conn, criteria, ref):
+async def criterion_keys(db, conn, criteria):
+    """Resolve only unambiguous Jamf criterion names on this connection."""
     if not criteria:
-        return []
+        return {}
     span = ObservationSpan
     names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
     candidates = defaultdict(list)
-    visible = visible_definitions().with_only_columns(span.id).correlate(None)
+    visible = (
+        visible_definitions()
+        .where(span.mdm_connection_id == conn, span.label.in_(names))
+        .with_only_columns(span.id)
+        .correlate(None)
+    )
     rows = select(span.label, span.subject_id, span.id.in_(visible)).where(
         span.is_current,
         span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
         span.mdm_connection_id == conn,
         span.label.in_(names),
     )
-    departed = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
+    departed = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, connection_id=conn)
     for label, definition, eligible in await db.execute(rows):
         key = f"ea:{conn}:{definition}" if eligible and (conn, definition) not in departed else None
         candidates[label].append(key)
+    for name in names.intersection(CRITERION_FIELDS):
+        candidates[name].append(CRITERION_FIELDS[name])
+    return {name: keys[0] for name, keys in candidates.items() if len(keys) == 1 and keys[0] is not None}
+
+
+async def _criterion_facts(db, pop, conn, criteria, ref):
+    keys = await criterion_keys(db, conn, criteria)
     facts, answers = [], {}
     for position, item in enumerate(criteria, 1):
         name = item.get("name")
         name = name if isinstance(name, str) else ""
-        mappings = candidates[name] + ([CRITERION_FIELDS[name]] if name in CRITERION_FIELDS else [])
-        key = mappings[0] if len(mappings) == 1 else None
+        key = keys.get(name)
         label = f"Criterion {position}"
         facts.append(Fact("criterion", label, json.dumps(item, ensure_ascii=False), ref))
         if key is None:

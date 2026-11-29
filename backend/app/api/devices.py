@@ -64,13 +64,17 @@ _DeviceOutT = TypeVar("_DeviceOutT", bound=DeviceOut)
 
 def jamf_computer_url(base_url: str | None, external_id: str) -> str | None:
     """A record link from the device's own connection, never a credential-bearing URL."""
+    return jamf_record_url(base_url, "computers.html", external_id, o="r")
+
+
+def jamf_record_url(base_url: str | None, page: str, external_id: str, **params: str) -> str | None:
     if not base_url or not external_id:
         return None
     try:
         base = validate_mdm_base_url(base_url).rstrip("/")
     except BlockedBaseUrl:
         return None
-    return f"{base}/computers.html?{urlencode({'id': external_id, 'o': 'r'})}"
+    return f"{base}/{page}?{urlencode({'id': external_id, **params})}"
 
 
 @router.post("/{device_id}/refresh", dependencies=[Depends(require(Permission.DEVICE_SYNC))])

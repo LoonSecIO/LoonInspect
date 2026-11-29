@@ -301,7 +301,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, actions }: Devic
             {!error && devices.map((device) => (
               <tr key={device.id} className="border-b last:border-0">
                 <td className="px-4 py-2">
-                  <Link to={`/devices/${device.id}`} className="font-medium hover:underline">
+                  <Link to={`/devices/${device.id}` + (filters.deviceScope ? "?" + new URLSearchParams({ deviceScope: scopeJson(filters.deviceScope) }) : "")} className="font-medium hover:underline">
                     {device.hostname}
                   </Link>
                   {device.departedAt && (

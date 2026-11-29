@@ -128,6 +128,9 @@ class MdmConnection(Base):
 
     user_agent_override: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # Per-kind outcome from the Jamf group catalog; old connections have no evidence yet.
+    group_catalog_status: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
+
     # Devices per computers-inventory page, defined as the page size *at full
     # sections* — the worst case this connection's collections can ask for, since
     # sections are per collection (#27). Null means the default
@@ -1104,6 +1107,7 @@ class AIProviderConfig(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[uuid.UUID] = tenant_id_column()
     # app.ai.providers.Provider: apple_fm | openai_compatible | anthropic
+    verified_window: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     ollama_policy: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     service_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, server_default=text("gen_random_uuid()"))
     service_label: Mapped[str | None] = mapped_column(String(64), nullable=True)

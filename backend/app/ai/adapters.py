@@ -40,6 +40,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -536,6 +537,33 @@ async def list_models(
     return parse_models_response(wire, _json_or_raise(reply))
 
 
+def positive_window(value):
+    return value if type(value) is int and value > 0 else None
+
+
+async def pinned_window(wire, base, model, *, key, host, transport):
+    """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
+    if wire is Wire.anthropic_messages and model in {".", ".."}:
+        return None
+    anthropic = wire is Wire.anthropic_messages
+    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
+    try:
+        reply = await _request(
+            "GET", _joined_base(base, path), headers=_headers(wire, key, host), transport=transport, timeout_seconds=5
+        )
+        data = _json_or_raise(reply)
+        if isinstance(data, dict):
+            rows = [data] if anthropic else data.get("data")
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("id") == model:
+                        return positive_window(row.get("max_input_tokens" if anthropic else "max_model_len"))
+    except AdapterError as exc:
+        if exc.kind in {"timeout", "unreachable"}:
+            raise
+        return None
+
+
 async def discover_ollama(base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False):
     """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin."""
     root = base_url.rstrip("/").removesuffix("/v1")
@@ -561,7 +589,7 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
         if not isinstance(entries, list):
             raise AdapterError("malformed", "Ollama did not return its model list.")
         return {
-            entry["name"]: entry.get("digest")
+            entry["name"]: entry
             for entry in entries[:MAX_MODELS_LISTED]
             if isinstance(entry, dict) and isinstance(entry.get("name"), str) and 0 < len(entry["name"]) <= MAX_MODEL_ID_CHARS
         }
@@ -590,10 +618,14 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
             }
             for name in ordered:
                 if name in running and await compatible(name):
-                    return {**response, "model": name, "digest": running[name], "reason": "loaded"}
+                    entry = running[name]
+                    window = positive_window(entry.get("context_length"))
+                    if not preview and window:
+                        response["contextTokens"] = window
+                    return {**response, "model": name, "digest": entry.get("digest"), "reason": "loaded"}
             fallback = policy.get("fallback")
             if fallback and fallback not in running and await compatible(fallback):
-                return {**response, "model": fallback, "digest": installed.get(fallback), "reason": "fallback"}
+                return {**response, "model": fallback, "digest": installed.get(fallback, {}).get("digest"), "reason": "fallback"}
             return response
     except TimeoutError as exc:
         raise AdapterError("timeout", "Ollama discovery exceeded its time limit.") from exc

@@ -453,6 +453,15 @@ export const en = {
     loadError: "Could not load attributes. Reload the page to retry.",
     saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`
   },
+  groupDetail: {
+    ambiguous: "The same ID appeared in both Jamf group catalogs. Check the group types in Jamf and rerun the catalog.",
+    empty: "The last complete catalog returned no groups of this kind. This is the retained definition.", unreadable: "The last catalog read was incomplete. Check the collection run.",
+    jamf: "Open in Jamf Pro", manual: "Static group membership is assigned by hand.", all: "All Macs in scope",
+    denied: "Jamf denied a group catalog read. Check the API role on this connection.", help: "Group collection troubleshooting (§15)",
+    unavailable: "Group unavailable. Check the connection and group ID.", failed: "Could not load the group. Reload and check the device scope.",
+    limit: "This scope cannot include another membership condition. Simplify the scope to view these Macs.",
+    join: "And/or", noSite: "No site",
+  },
   groupList: {
     list: "Group list",
     search: "Search by name",
@@ -1210,6 +1219,7 @@ export const en = {
     setupHiddenForRole: "Setup for this pod is managed by an administrator."
   },
   devices: {
+    inventoryLinks: { attribute: "Open attribute", single: "Find other Macs with this value", match: "Find other Macs with all these values", base: "Open attribute in the current scope without adding a value filter", group: "Open group" },
     exportCsv: "Export CSV",
     exportCount: (count: number) => `Export CSV (${count} devices)`,
     preparingCsv: "Preparing CSV…",
@@ -2822,6 +2832,8 @@ export const en = {
     // wherever a card saved by an older build is dialled.
     appleModelOnly:
       "The Apple card uses only Apple's on-device model, system: Send and Save refuse any other. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the card again with the model system.",
+    verifiedContext: "Verified context limit (tokens)",
+    verifiedContextHelp: "Enter the active limit you verified for this base URL, host reach and model. The limit applies when the selected model omits its window.",
     reasoningEffort: "Reasoning effort",
     reasoningDefault: "Endpoint default",
     prompt: "Prompt",

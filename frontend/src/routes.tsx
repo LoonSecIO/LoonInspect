@@ -1,3 +1,4 @@
+import { GroupDetailPage } from "@/features/smartGroups/GroupDetailPage";
 import { AttributeDetail } from "@/features/attributes/AttributeDetail";
 import { AttributesPage } from "@/features/attributes/AttributesPage";
 import { Navigate, Route, Routes } from "react-router";
@@ -91,6 +92,7 @@ export function AppRoutes() {
         <Route element={<RequirePermission permission={PERMISSIONS.DEVICE_READ} />}>
           <Route path="devices/groups" element={<GroupsPage />}>
             <Route index element={<GroupList />} />
+            <Route path=":connectionId/:groupId" element={<GroupDetailPage />} />
             <Route path="cost" element={<SmartGroupCostPage />} />
           </Route>
           <Route path="devices/attributes/:key" element={<AttributeDetail />} />

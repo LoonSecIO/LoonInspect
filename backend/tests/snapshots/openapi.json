@@ -99,6 +99,16 @@
               }
             ],
             "title": "Servicelabel"
+          },
+          "verifiedWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifiedWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -211,6 +221,16 @@
               }
             ],
             "title": "Updatedby"
+          },
+          "verifiedWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifiedWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6297,12 +6317,37 @@
             "title": "Attributekey",
             "type": "string"
           },
+          "catalogStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ambiguous",
+                  "denied",
+                  "empty",
+                  "unreadable",
+                  "observed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalogstatus"
+          },
           "criteria": {
             "items": {
               "$ref": "#/components/schemas/GroupCriterion"
             },
             "title": "Criteria",
             "type": "array"
+          },
+          "criterionAttributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Criterionattributes",
+            "type": "object"
           },
           "definitionChanges": {
             "items": {
@@ -6327,6 +6372,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "jamfUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jamfurl"
           },
           "kind": {
             "enum": [
@@ -6385,10 +6441,13 @@
         },
         "required": [
           "attributeKey",
+          "catalogStatus",
           "criteria",
+          "criterionAttributes",
           "definitionChanges",
           "departedAt",
           "id",
+          "jamfUrl",
           "kind",
           "mdmConnectionId",
           "members",
@@ -13997,6 +14056,46 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VerifiedWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "baseUrl": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Baseurl",
+            "type": "string"
+          },
+          "hostReach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostReach"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "tokens": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "baseUrl",
+          "model",
+          "tokens"
+        ],
+        "title": "VerifiedWindow",
         "type": "object"
       },
       "VersionImpact": {

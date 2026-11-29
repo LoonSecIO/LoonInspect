@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { InventoryLink } from "../devices/InventoryLink";
 import { useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { HistoricalFilters } from "@/features/changes/HistoricalFilters";
@@ -21,6 +22,7 @@ import {
   departmentNamesFromPolicy,
   labelsFromPolicy,
   SECTION_ORDER,
+  changeTarget,
   whatOf,
   type LabelMap
 } from "@/features/changes/render";
@@ -446,8 +448,15 @@ export function ChangesPage() {
               const detail = detailText(row, tc);
               const what = whatOf(row, labels, sectionLabels);
               // Offered only where the filter would actually find the row again — see
-              // `artifactValueOf`. A certificate and a field change get plain text.
+              // `artifactValueOf`. Keep this filter alongside the inventory link.
               const artifact = artifactValueOf(row);
+              const target = changeTarget(row, labels);
+              const artifactButton = artifact && (
+                <button type="button" className="text-left underline decoration-dotted underline-offset-4 hover:decoration-solid"
+                  title={tc.filterTo(artifact)} onClick={() => update({ artifact })}>
+                  {target ? what.head : what.identity}
+                </button>
+              );
               return (
                 <tr key={row.id} className="border-b align-top last:border-0">
                   <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}</td>
@@ -480,20 +489,10 @@ export function ChangesPage() {
                     )}
                   </td>
                   <td className="px-4 py-2">
-                    <div className="text-xs text-muted-foreground">{what.head}</div>
-                    {what.identity &&
-                      (artifact ? (
-                        <button
-                          type="button"
-                          className="text-left underline decoration-dotted underline-offset-4 hover:decoration-solid"
-                          title={tc.filterTo(artifact)}
-                          onClick={() => update({ artifact })}
-                        >
-                          {what.identity}
-                        </button>
-                      ) : (
-                        <div>{what.identity}</div>
-                      ))}
+                    <div className="text-xs text-muted-foreground">{target && artifactButton ? artifactButton : what.head}</div>
+                    {what.identity && <div>{target
+                      ? <InventoryLink target={target}>{what.identity}</InventoryLink>
+                      : artifactButton || what.identity}</div>}
                     {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
                   </td>
                   <td className="px-4 py-2">{tc.changeKinds[row.change] ?? row.change}</td>
