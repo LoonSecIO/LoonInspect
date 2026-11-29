@@ -310,6 +310,7 @@ async def list_changes(
     since: datetime | None = None,
     until: datetime | None = None,
     trigger: str | None = None,
+    change_id: int | None = Query(default=None, alias="changeId", ge=1, le=9223372036854775807),
     span_id: str | None = Query(default=None, alias="spanId"),
     version: str | None = None,
     model: str | None = None,
@@ -398,6 +399,8 @@ async def list_changes(
         user=user,
     )
 
+    if change_id is not None:
+        conditions.append(DeviceChange.id == change_id)
     if device_scope is not None:
         scope = parse_scope(device_scope)
         await prepare_scope(db, scope)

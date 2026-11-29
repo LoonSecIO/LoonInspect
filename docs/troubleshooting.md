@@ -2112,6 +2112,7 @@ When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check 
    available to the reader. A count of omitted facts means lower-priority facts
    did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
    report the code, subject type and installed version to support.
+   In the Explain panel, follow a fact label to inspect its source. A change link selects the recorded row. If the current device scope excludes it, Changes shows no matching rows. The model summary and “A guess” each name the provider and model.
    Explain allows five seconds per local evidence and access check. `local_read_timeout` withholds the unverified facts and model text. After the initial read, model selection, capacity waits and inference share 30 seconds. If rechecking the evidence uses that time before the model is called, Explain returns current facts with `budget_exhausted`. For `evidence_changed`, the facts or allowed sources changed during completion. Ask again on the current facts. With all sources off the result is empty. Closing the request while it waits for a model slot cancels the attempt.
    For `subject_unavailable`, check the Mac and scope, the Jamf connection on the group or attribute key, or the change row in this tenant.
    For `context_window_unknown`, verify the provider’s input limit on Settings › AI. The reader facts are still available.

@@ -219,6 +219,7 @@ export function ChangesPage() {
       since: (value) => tc.sinceChip(new Date(value).toLocaleString()),
       until: (value) => `${tc.historical.end}: ${new Date(value).toLocaleString()}`,
       trigger: (value) => words.trigger(tc.triggers[value] ?? value),
+      changeId: value => t.nav.changes + " #" + value,
       spanId: () => words.span,
       version: words.version,
       model: words.model,
