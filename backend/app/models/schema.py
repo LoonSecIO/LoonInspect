@@ -128,6 +128,9 @@ class MdmConnection(Base):
 
     user_agent_override: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
+    # Per-kind outcome from the Jamf group catalog; old connections have no evidence yet.
+    group_catalog_status: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
+
     # Devices per computers-inventory page, defined as the page size *at full
     # sections* — the worst case this connection's collections can ask for, since
     # sections are per collection (#27). Null means the default

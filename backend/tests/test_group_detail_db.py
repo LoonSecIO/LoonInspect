@@ -11,8 +11,13 @@ from sqlalchemy import delete, select
 
 from app.changes.derive import derive_and_record, merge_policy_settings
 from app.core.database import session_for_tenant
-from app.mdm.jamf.contract import canonicalize_computer, canonicalize_smart_group, canonicalize_static_group
-from app.models.schema import Device, DeviceChange, MdmConnection
+from app.mdm.jamf.contract import (
+    canonicalize_computer,
+    canonicalize_extension_attribute_definition,
+    canonicalize_smart_group,
+    canonicalize_static_group,
+)
+from app.models.schema import Collection, Device, DeviceChange, MdmConnection
 from app.observations.departure import reconcile_census
 from app.observations.ledger import record_observation
 from tests.test_route_sweep_db import _client, tenants  # noqa: F401
@@ -27,8 +32,15 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
     owner = tenants["t2"]
     start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=13)
     criteria = [
-        {"priority": 1, "name": "Model", "andOr": "and", "searchType": "is", "value": "sample", "openingParen": True},
-        {"priority": 2, "name": "Site", "andOr": "or", "searchType": "like", "value": "sample", "closingParen": True},
+        {
+            "priority": 1,
+            "name": "Operating System Version",
+            "andOr": "and",
+            "searchType": "is",
+            "value": "sample",
+            "openingParen": True,
+        },
+        {"priority": 2, "name": "Rollout", "andOr": "or", "searchType": "like", "value": "sample", "closingParen": True},
     ]
     async with session_for_tenant(owner["tenant_id"]) as db:
         source = MdmConnection(name=uuid.uuid4().hex, provider="jamf", base_url="https://group.example.invalid")
@@ -41,6 +53,10 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
             result = await record_observation(db, connection_id=connection.id, aperture_digest="test", **event)
             await derive_and_record(db, connection=connection, result=result, **event)
 
+        criteria.append({"priority": 3, "name": "Duplicate", "value": "x"})
+        db.add(Collection(mdm_connection_id=cid, name="Group detail", kind="webhook", quarantined_extension_attributes=["8"]))
+        for gid, label in (("5", "Rollout"), ("6", "Operating System Version"), ("7", "Duplicate"), ("8", "Duplicate")):
+            await observe(canonicalize_extension_attribute_definition({"id": gid, "name": label}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Old"}))
         await observe(canonicalize_smart_group({"id": 7, "name": "Selected", "siteId": "1", "criteria": criteria[::-1]}), 24)
         await observe(canonicalize_static_group({"id": 8, "name": "Static"}), 96)
@@ -49,6 +65,7 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         db.add(peer)
         await db.flush()
         peer_id = peer.id
+        await observe(canonicalize_extension_attribute_definition({"id": "12", "name": "Rollout"}), connection=peer)
         for connection, subject in [(source, "changing"), (source, "missing"), (source, "unmanaged"), (peer, "changing")]:
             identity = {"mdm_connection_id": connection.id, "mdm_provider": "jamf", "external_id": subject}
             db.add(Device(**identity, hostname=subject, serial_number=subject, managed=subject != "unmanaged"))
@@ -61,7 +78,7 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
             await observe(canonicalize_computer(raw, ["general"] if ids is None else ["group_memberships"]), hour, connection)
 
         long_id = "9" * 255
-        for gid in ("7", long_id):
+        for gid in ("7", long_id, "42&other=3"):
             await observe(canonicalize_smart_group({"id": gid, "name": "Selected"}), connection=peer)
         for hour, ids in [(49, []), (72, [7]), (95, [])]:
             await membership(hour, [9, *ids])
@@ -87,12 +104,18 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
             return (await client.get(url, params=query)).raise_for_status().json()
 
         detail = await get(path)
+        assert detail["criterionAttributes"] == {"Rollout": f"ea:{cid}:5"}
+        assert detail["jamfUrl"] == "https://group.example.invalid/smartComputerGroups.html?id=7"
+        assert (await get(f"/api/attributes/ea:{cid}:5"))["label"] == "Rollout"
         assert detail["criteria"] == criteria
         assert (detail["name"], detail["siteId"]) == ("Selected", "1")
         assert (detail["kind"], detail["membershipBasis"]) == ("smart", "last_inventory")
         assert [datetime.fromisoformat(d) for d in detail["definitionChanges"]] == [start + timedelta(days=1)]
         assert (detail["members"], detail["notMembers"], detail["unknown"], detail["attributeKey"]) == (1, 0, 1, attr)
+        encoded = await get(f"/api/groups/{peer_id}/42%26other%3D3")
+        assert encoded["jamfUrl"] == "https://peer.example.invalid/smartComputerGroups.html?id=42%26other%3D3"
         static = await get(f"/api/groups/{cid}/8")
+        assert static["jamfUrl"] == "https://group.example.invalid/staticComputerGroups.html?id=8"
         assert (static["criteria"], static["membershipBasis"], static["kind"]) == ([], "manual_assignment", "static")
         assert any(row["key"] == attr and row["tracked"] for row in await get("/api/attributes", {}))
         summary = await get(f"/api/attributes/{attr}/breakdown", params | {"limit": 1})
@@ -138,10 +161,13 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
                 counts = dict(zip(timeline["values"], row["counts"], strict=True))
                 assert {key: n for key, n in counts.items() if n} == dict(Counter(["unknown", state]))
         async with session_for_tenant(owner["tenant_id"]) as db:
+            source = await db.get(MdmConnection, cid)
+            source.base_url = "https://reader:private@group.example.invalid"
             await merge_policy_settings(db, {"mutedGroups": ["7"]})
             await db.commit()
         assert (await get(f"/api/attributes/{attr}/history"))["reason"] == "muted"
-        assert (await get(path))["members"] == 1
+        detail = await get(path)
+        assert detail["members"] == 1 and detail["jamfUrl"] is None
     async with _client(tenants["t1"]) as foreign:
         for url in (path, f"/api/attributes/{attr}/breakdown", f"/api/attributes/{attr}/history"):
             assert (await foreign.get(url)).status_code == 404

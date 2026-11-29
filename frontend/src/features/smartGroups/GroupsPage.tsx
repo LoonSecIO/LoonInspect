@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation, useSearchParams } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
 import { ScopeBar } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
+import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
 import { useLocale } from "@/i18n/LocaleContext";
 
 interface Group {
@@ -94,7 +95,7 @@ function Census({ scope }: { scope: string | null }) {
         <thead><tr>{[w.name, w.kind, w.site, w.members, w.notMembers, w.unknown, w.criteria, w.changed, w.rank].map(text =>
           <th key={text} className="px-3 py-2">{text}</th>)}</tr></thead>
         <tbody>{rows.map(row => <tr key={JSON.stringify([row.mdmConnectionId, row.id])} className="border-t">
-          <th scope="row" className="px-3 py-2">{row.name ?? row.id}{row.departedAt && <small className="block">{w.departed}</small>}</th>
+          <th scope="row" className="px-3 py-2"><Link className="underline" to={row.mdmConnectionId + "/" + encodeURIComponent(row.id) + "?" + new URLSearchParams({ deviceScope: scope ?? scopeJson(defaultScope) })}>{row.name ?? row.id}</Link>{row.departedAt && <small className="block">{w.departed}</small>}</th>
           {[row.smartGroup ? w.smart : w.static, row.siteId, row.members, row.notMembers, row.unknown, row.criteriaCount,
             row.lastDefinitionChange && new Date(row.lastDefinitionChange).toLocaleString(locale), row.costRank].map((v, i) =>
             <td key={i} className="px-3 py-2">{v ?? "—"}</td>)}

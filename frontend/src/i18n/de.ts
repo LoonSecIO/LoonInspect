@@ -581,6 +581,15 @@ export const de: Translations = {
     loadError: "Attribute konnten nicht geladen werden. Laden Sie die Seite erneut.",
     saveError: (key: string) => `Die Diagrammfreigabe für ${key} konnte nicht bestätigt werden. Laden Sie die Seite erneut, um Einstellung und Verfügbarkeit zu prüfen.`
   },
+  groupDetail: {
+    ambiguous: "Dieselbe ID kam in beiden Jamf-Gruppenkatalogen vor. Prüfen Sie die Gruppentypen in Jamf und starten Sie die Katalogerfassung erneut.",
+    empty: "Der letzte vollständige Katalog enthielt keine Gruppen dieser Art. Hier sehen Sie die gespeicherte Definition.", unreadable: "Der letzte Katalogabruf war unvollständig. Prüfen Sie den Erfassungslauf.",
+    jamf: "In Jamf Pro öffnen", manual: "Die Mitgliedschaft in einer statischen Gruppe wird manuell zugewiesen.", all: "Alle Macs im Gerätefilter",
+    denied: "Jamf hat das Lesen eines Gruppenkatalogs verweigert. Prüfen Sie die API-Rolle dieser Verbindung.", help: "Fehlersuche zur Gruppenerfassung (§15)",
+    unavailable: "Gruppe nicht verfügbar. Prüfen Sie Verbindung und Gruppen-ID.", failed: "Gruppe konnte nicht geladen werden. Laden Sie die Seite neu und prüfen Sie den Gerätefilter.",
+    limit: "Dieser Filter erlaubt keine weitere Mitgliedschaftsbedingung. Vereinfachen Sie den Filter, um diese Macs anzuzeigen.",
+    join: "Und/oder", noSite: "Kein Standort",
+  },
   groupList: {
     list: "Gruppenliste",
     search: "Nach Name suchen",
