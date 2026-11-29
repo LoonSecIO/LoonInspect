@@ -5,6 +5,7 @@ import { Suspense, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
 import { LocaleProvider } from "@/i18n/LocaleContext";
+import { ChangeTrackingPage } from "./ChangeTrackingPage";
 import { ChangesPage } from "./ChangesPage";
 import { getChangePolicy, getPromptStatus, listChanges } from "./api";
 import { localTime } from "./filters";
@@ -210,4 +211,19 @@ describe("Changes deterministic filters", () => {
     await screen.findByRole("option", { name: "OS version" });
     expect(screen.queryByRole("button", { name: "Retry field choices" })).toBeNull();
   });
+});
+
+it.each([
+  ["en", "Muted groups", "Group definitions"],
+  ["de", "Stummgeschaltete Gruppen", "Gruppendefinitionen"]
+])("labels mixed group settings in %s", async (locale, heading, definitions) => {
+  localStorage.setItem("locale", locale);
+  vi.mocked(getChangePolicy).mockResolvedValue({
+    ...policy, sections: [{ section: "definition", fields: [{ ...policy.sections[0].fields[0], key: "definition.siteId", field: "siteId", label: "Group site" }] }],
+    mutedGroups: ["978"], knownGroups: [{ id: "978", name: "Static rollout" }]
+  });
+  render(<LocaleProvider><ChangeTrackingPage /></LocaleProvider>);
+  expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: definitions })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Static rollout/, checked: true })).toBeTruthy();
 });

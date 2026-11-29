@@ -28,6 +28,7 @@ _TLS_MODES = frozenset({"require", "verify-ca", "verify-full"})
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    device_export_row_cap: int = Field(default=100_000, ge=1)
     app_name: str = "LoonInspect"
     debug: bool = False
 
