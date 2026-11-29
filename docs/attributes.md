@@ -25,3 +25,19 @@ for grouping. The tenant stores each decision separately by connection and defin
 For #968, check the registry's `chartable` flag on each breakdown request, including
 saved links. An EA's `plain` class alone grants no access. Chart approval grants no
 model permission. #987 applies the existing AI disclosure policy separately.
+
+### Current value breakdown
+
+`GET /api/attributes/{key}/breakdown` accepts the same JSON `deviceScope` as Devices.
+It counts current Jamf Macs. A missing EA row (including Macs on another connection)
+counts as `notReported`. An EA row without a nonempty answer counts as `noValue`.
+Built-ins use their current ledger section and nested field path. The ledger prunes
+empty fields, so an absent built-in path counts as `notReported`. False and zero are values.
+
+Each Mac counts once per distinct answer. `multiValued` means at least one scoped Mac
+has multiple distinct answers. Rows are ordered by descending count and then value.
+`limit` defaults to 25 (1–1000). Configured pop-up choices always appear, even at zero.
+`otherValues` counts omitted values and `otherDevices` counts distinct Macs holding
+any of them. `distinctCount` counts observed nonempty values. Identifier and personal
+attributes return `unique: true` and only aggregate counts. EA chart approval and
+quarantine are checked on every request, including saved links.

@@ -4846,3 +4846,8 @@ the build (§8).
 If saving EA chartability returns “Extension attribute unavailable”, check that the
 definition appears in the current tenant’s attribute registry for that connection.
 Check the collection quarantine and whether a sweep has observed the definition.
+
+If a breakdown says “Value charts are off for this extension attribute”, ask an admin
+to review the chart setting for that definition on that connection. For “Unknown
+attribute”, copy the current key from `GET /api/attributes` in the same tenant.
+A quarantined definition is hidden there too.
