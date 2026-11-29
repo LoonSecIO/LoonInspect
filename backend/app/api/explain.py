@@ -1,33 +1,44 @@
 """Tenant settings and reader-visible availability for Explain."""
 
 import asyncio
+import json
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.adapters import AdapterError
 from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
 from app.ai.providers import Provider
-from app.core.ai import ai_features_enabled
+from app.api.ai import judged_endpoint, selected_window
+from app.api.changes_prompt import chosen_config
+from app.core.ai import AIRefused, ai_features_enabled
 from app.core.ai_configs import saved_config
 from app.core.audit import AuditAction, audit
 from app.core.auth import authenticate, require
+from app.core.crypto import StoredValueUnreadable
 from app.core.database import begin_snapshot, get_db, session_for_tenant
 from app.core.device_scope_queries import REGEX_TIMEOUT
 from app.core.explain_attribute import FIELDS_BY_SOURCE as ATTRIBUTE_FIELDS
 from app.core.explain_attribute import attribute_facts
 from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
+from app.core.explain_completion import complete_explain
 from app.core.explain_group import FIELDS_BY_SOURCE as GROUP_FIELDS
 from app.core.explain_group import group_facts
+from app.core.ollama import select_model, selected
 from app.core.permissions import Permission
 from app.core.tenancy import set_tenant_id
 from app.models.schema import DataSharingSettings, ExplainSettings
 from app.schemas.explain import ChangeRequest
 
+RESERVE_TOKENS = 512
+transport_override = None
 LOCAL_READ_SECONDS = 5
 read_devices = require(Permission.DEVICE_READ)
 
@@ -181,3 +192,89 @@ async def current_reader(db, request: Request, response: Response, payload, tena
         raise HTTPException(503, "Explain could not read current inventory. Check database health and retry.") from exc
     finally:
         set_tenant_id(tenant)
+
+
+async def complete_click(db, answer, deadline, refresh):
+    provider = answer.provider
+    try:
+        config = await chosen_config(db, provider)
+        key = config.api_key_encrypted
+        wire, base, destination, host = await judged_endpoint(provider, config.host_reach, config.base_url, carries_key=bool(key))
+        endpoint = {"base": base, "destination": destination, "host": host, "key": key, "transport": transport_override}
+        selection = await select_model(
+            db, provider=provider, pinned=config.model, policy=config.ollama_policy, gate_at_admission=True, **endpoint
+        )
+        model = answer.model = selected(selection)
+        window = await selected_window(db, config, selection, base, destination, host, transport_override)
+    except (StoredValueUnreadable, AdapterError, HTTPException) as exc:
+        if isinstance(exc.__cause__, AIRefused):
+            raise exc.__cause__ from exc
+        return "unreachable"
+    if window is None:
+        return "context_window_unknown"
+
+    async def prepare():
+        try:
+            fresh, evidence, reason, latest = await refresh()
+        except asyncio.CancelledError:
+            if deadline.expired():
+                answer.reason = "budget_exhausted"
+            raise
+        if evidence is None or reason:
+            raise FactsOnly(reason)
+        if fresh.provider != provider or latest is None or latest.updated_at != config.updated_at:
+            raise FactsOnly("unreachable")
+        answer.omittedFacts = sum(fact.model_eligible for fact in evidence.facts)
+        rendered = evidence.for_model(context_tokens=window, reserve_tokens=RESERVE_TOKENS)
+        answer.omittedFacts = json.loads(rendered.data)["omitted"]
+        if not rendered.fields:
+            raise FactsOnly("budget_exhausted" if answer.omittedFacts else None)
+        return rendered
+
+    fallback = "fallback" in selection["reason"]
+    return await complete_explain(
+        db, prepare, provider=provider, wire=wire, model=model, config=config, fallback=fallback, deadline=deadline, **endpoint
+    )
+
+
+class FactsOnly(Exception):
+    """The dispatch check found a factual answer without a model call."""
+
+
+@asynccontextmanager
+async def while_connected(request):
+    attempt = asyncio.current_task()
+
+    async def listen():
+        while (await request.receive())["type"] != "http.disconnect":
+            continue
+        attempt.cancel()
+
+    watcher = asyncio.create_task(listen())
+    try:
+        yield
+    except asyncio.CancelledError:
+        if watcher.done() and not watcher.cancelled() and watcher.exception() is None:
+            raise HTTPException(499, "Explain request disconnected") from None
+        raise
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+class MeteredAnswer(JSONResponse):
+    """Commit the display outcome after ASGI accepts the body, including a failed send."""
+
+    def __init__(self, answer, headers, pending):
+        super().__init__(answer.model_dump(mode="json"))
+        self.raw_headers.extend(headers)
+        self.finish = pending.finish
+        self.has_summary = answer.summary is not None
+
+    async def __call__(self, scope, receive, send):
+        visible = False
+        try:
+            await super().__call__(scope, receive, send)
+            visible = self.has_summary
+        finally:
+            await self.finish(visible)
