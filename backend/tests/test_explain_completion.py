@@ -29,24 +29,22 @@ def test_both_fields_checked_against_only_rendered_values(field, text):
 
 
 def test_accepts_grounded_literals_and_keeps_the_inference_separate():
-    data = {"summary": "On 2020-03-01 the version was 14.3.", "inference": "Possible values include -7, 7e7 and 7.5."}
-    assert ModelReply.checked(json.dumps(data), [*ROWS, {"values": "-7 7e7 7.5"}]).model_dump() == data
+    data = {"summary": "On 2020-03-01 the version was 14.3.", "inference": "Possible values include − 7, 7e7, 7.5 and ½."}
+    assert ModelReply.checked(json.dumps(data), [*ROWS, {"values": "-7 7e7 7.5 ½"}]).model_dump() == data
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
+def test_closed_reply():
+    invalid = [
         '{"summary":"ok","summary":"other","inference":null}',
         '{"summary":"ok"}',
+        "[]",
         '{"summary":42,"inference":null}',
         '{"summary":"ok","inference":null,"extra":true}',
         '{"summary":"ok","inference":false}',
-        "[]",
-    ],
-)
-def test_closed_reply(raw):
-    with pytest.raises(ValueError):
-        ModelReply.checked(raw, ROWS)
+    ]
+    for raw in invalid:
+        with pytest.raises(ValueError):
+            ModelReply.checked(raw, ROWS)
 
 
 @pytest.mark.parametrize(

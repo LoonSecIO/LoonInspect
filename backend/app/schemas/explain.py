@@ -52,7 +52,7 @@ class GroupRequest(ClosedModel):
 
 MARKUP = re.compile(
     r"^\[[^\]]+\]:|`|\*\*|__|~~|"
-    r"\]\s*[(\[]|(?:[a-z][a-z0-9+.-]*://|www\.|mailto:)|^\s*(?:#{1,6}|>|[-*+]|[0-9]{1,9}[.)])\s|(?<!\w)([*_])\S.*?\1(?!\w)",
+    r"\]\s*[(\[]|(?:[a-z][a-z0-9+.-]*://|www\.|mailto:)|^\s*(?:#{1,6}|>|[-*+]|[0-9]{1,9}[.)])\s|(?<!\\)(?:\\\\)*\*(?=\S)(?:\\.|[^\\*])*?(?<=\S)\*|(?<!\w)_\S.*?_(?!\w)",
     re.I,
 )
 
@@ -64,7 +64,11 @@ NUMBER = re.compile(r"\d{4}-\d{2}-\d{2}|[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\.?[eE]
 
 
 def numbers(text):
-    return set(NUMBER.findall(text.replace("−", "-").lower()))
+    text = re.sub(r"([+-])\s+", r"\1", text.replace("−", "-").lower())
+    # Locate complete numeric literals including Unicode fractions, superscripts and numerals.
+    # Compare the original glyphs: a fraction in the answer cannot match a digit in a fact.
+    digits = "".join("0" if ch.isnumeric() else ch for ch in text)
+    return {text[m.start() : m.end()] for m in NUMBER.finditer(digits)}
 
 
 class ModelReply(ClosedModel):
@@ -80,13 +84,13 @@ class ModelReply(ClosedModel):
             return fields
 
         reply = cls.model_validate(json.loads(content, object_pairs_hook=unique_fields))
-        values = " ".join(value for row in rows for value in row.values())
-        grounded = numbers(values)
+        values = [value for row in rows for value in row.values()]
+        grounded = {number for value in values for number in numbers(value)}
         for text in (reply.summary, reply.inference):
             if text is not None:
                 if text != plain_text(text) or MARKUP.search(text) or THEMATIC_BREAK.fullmatch(text) or numbers(text) - grounded:
                     raise ValueError("unusable_reply")
-                checked_reply(text, values)
+                checked_reply(text, " ".join(values))
         return reply
 
 
