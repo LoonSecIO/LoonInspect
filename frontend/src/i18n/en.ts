@@ -448,6 +448,7 @@ export const en = {
     saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`
   },
   groupDetail: {
+    ambiguous: "The same ID appeared in both Jamf group catalogs. Check the group types in Jamf and rerun the catalog.",
     empty: "The last complete catalog returned no groups of this kind. This is the retained definition.", unreadable: "The last catalog read was incomplete. Check the collection run.",
     jamf: "Open in Jamf Pro", manual: "Static group membership is assigned by hand.", all: "All Macs in scope",
     denied: "Jamf denied a group catalog read. Check the API role on this connection.", help: "Group collection troubleshooting (§15)",

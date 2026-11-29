@@ -522,6 +522,7 @@ async def _observe_groups(
     smart = await client.fetch_smart_groups(http, between_waves=heartbeat)
     static = await client.fetch_static_groups(http, between_waves=heartbeat)
     if smart and static and {row["id"] for row in smart}.intersection(row["id"] for row in static):
+        connection.group_catalog_status = {"smart": "ambiguous", "static": "ambiguous"}
         if run is not None:
             await run_log(db, run, "warning", "Group ID appears in both Jamf lists; check group types and rerun the catalog.")
         return None, 0

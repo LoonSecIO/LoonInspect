@@ -6301,6 +6301,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "ambiguous",
                   "denied",
                   "empty",
                   "unreadable",

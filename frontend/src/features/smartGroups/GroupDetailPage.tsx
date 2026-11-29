@@ -16,7 +16,7 @@ const help = "https://github.com/LoonSecIO/LoonInspect/blob/main/docs/troublesho
 interface Criterion { name?: string; andOr?: string; searchType?: string; value?: string; openingParen?: boolean; closingParen?: boolean }
 interface Detail {
   name: string | null; mdmConnectionId: number; id: string; kind: "smart" | "static"; siteId: string | null;
-  jamfUrl: string | null; catalogStatus: "denied" | "empty" | "unreadable" | "observed" | null; departedAt: string | null; criteria: Criterion[];
+  jamfUrl: string | null; catalogStatus: "ambiguous" | "denied" | "empty" | "unreadable" | "observed" | null; departedAt: string | null; criteria: Criterion[];
   criterionAttributes: Record<string, string>; attributeKey: string; members: number; notMembers: number; unknown: number;
 }
 

@@ -26,6 +26,7 @@ pytestmark = [
 
 from app.core.runs import TRIGGER_SWEEP  # noqa: E402
 from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
+from tests.test_route_sweep_db import _client, tenants  # noqa: E402, F401
 
 GROUP = "computer_group"
 DEFINITION = "extension_attribute_definition"
@@ -124,7 +125,7 @@ async def test_a_deleted_group_departs_once_and_returns_when_it_is_named_again(d
     assert len(rows) == 2 and rows[-1].returned_at is None and rows[0].returned_at is not None
 
 
-async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: FakeJamf, connection) -> None:
+async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: FakeJamf, connection, tenants) -> None:  # noqa: F811
     from app.api.groups import group_detail
     from app.api.smart_groups import smart_group_cost
     from app.mdm.collections import run_enabled_collections
@@ -174,15 +175,22 @@ async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: Fa
     ):
         assert f"Read {kind} Computer Groups" in line
 
+    async def details():
+        async with _client(tenants["t1"]) as client:
+            return [(await client.get(f"/api/groups/{connection.id}/{gid}")).raise_for_status().json() for gid in ("1", "978")]
+
+    before = await details()
+    assert [row["catalogStatus"] for row in before] == ["denied", "empty"]
     jamf.static_groups = [{"id": "1", "name": "Conflicting group kind"}]
     conflicted = await run_jamf_catalog(db, connection, trigger="manual")
     assert conflicted.ok and conflicted.group_count == 0
+    assert await details() == [row | {"catalogStatus": "ambiguous"} for row in before]
     assert await _departures(db, connection.id, GROUP) == []
 
     jamf.static_groups = []
     catalog = await run_jamf_catalog(db, connection, trigger="manual")
     assert catalog.ok and catalog.group_count == 1
-    assert (await group_detail(connection.id, "978", None, db)).catalog_status == "empty"
+    assert [row["catalogStatus"] for row in await details()] == ["observed", "empty"]
     (gone,) = await _departures(db, connection.id, GROUP)
     assert gone.subject_id == "978" and gone.returned_at is None
 
