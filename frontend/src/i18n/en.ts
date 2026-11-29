@@ -409,6 +409,9 @@ export const en = {
     reload: "Reload the page"
   },
   attributeDetail: {
+    definition: "Definition", description: "Description", reason: "Reason", input: "Input type", choices: "Pop-up choices", enabled: "Enabled", definitionFailed: "Could not load the definition. Reload and check its connection and collection quarantine.",
+    inputs: {"SCRIPT": "Script", "POPUP": "Pop-up menu", "TEXT": "Text field", "LDAP": "Directory mapping", "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING": "Directory mapping"} as Record<string, string>,
+    reasons: {} as Record<string, string>,
     unique: "Identifier and personal attributes show per-device values only.", empty: "No Macs match this scope.",
     noValue: "No value", notReported: "Not reported", multi: "A Mac with two values is counted under both.",
     other: (n: number) => "Other (" + n + " values)", unparsed: "Unparsed", noExact: "This count has no exact filter in this scope.",
@@ -424,7 +427,7 @@ export const en = {
     label: "Label", type: "Type", tracking: "Tracking", trackedOnly: "Tracked only", tracked: "Tracked", untracked: "Not tracked",
     allowCharts: "Allow value charts", chartLabel: (label: string, key: string) => `Allow value charts for ${label} (${key})`,
     origins: { jamf_group: "Jamf group membership", jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
-    types: { string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
+    types: { date_time: "Date and time", string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
     unknown: "Unknown", departed: "Departed", empty: "No attributes match these filters.",
     loadError: "Could not load attributes. Reload the page to retry.",
     saveError: (key: string) => `Could not confirm chart permission for ${key}. Reload to check its current setting and availability.`

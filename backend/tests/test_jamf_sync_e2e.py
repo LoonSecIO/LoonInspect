@@ -845,8 +845,11 @@ async def test_department_and_building_ids_resolve_to_names_and_filter(
 
 
 async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, connection, admin) -> None:
+    from app.ai.explain_evidence import MAX_FIELD_CHARS, build_evidence
+    from app.api.explain import ExplainOptions, options, save
     from app.mdm.collections import run_enabled_collections
-    from app.models.schema import DeviceChange, EventOutbox, ObservationSection, ObservationSpan, SensitiveText
+    from app.models.schema import Device, DeviceChange, EventOutbox, ObservationSection, ObservationSpan, SensitiveText
+    from tests.test_sweep_costs_db import statements
 
     label = uuidlib.uuid4().hex
     popup = {"id": "569", "name": label, "dataType": "INTEGER", "enabled": True}
@@ -890,6 +893,72 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
 
     async with _client() as client:
         assert (await client.post("/api/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})).is_success
+        detail = f"/api/attributes/ea:{connection.id}:570"
+
+        async def checkpoint():
+            return (
+                await db.execute(
+                    select(ObservationSpan.id, ObservationSpan.head_digest, ObservationSpan.section_digests).where(
+                        ObservationSpan.mdm_connection_id == connection.id,
+                        ObservationSpan.subject_kind == "extension_attribute_definition",
+                        ObservationSpan.subject_id == "570",
+                        ObservationSpan.is_current,
+                    )
+                )
+            ).one()
+
+        previous = await checkpoint()
+        jamf.extension_attribute_definitions = [script, popup]
+        script["description"] = "左\ud800🦉\udfffé"
+        popup["description"] = "Updated sibling"
+        await sweep()
+        assert await checkpoint() == previous
+        assert (await client.get(detail)).json()["description"] == "左�🦉�é"
+        sibling = await client.get(f"/api/attributes/ea:{connection.id}:569")
+        assert sibling.json()["description"] == "Updated sibling"
+        device_id = await db.scalar(select(Device.id).where(Device.mdm_connection_id == connection.id))
+        key = f"ea:{connection.id}:570"
+        selected = await options(db)
+        await save(ExplainOptions(sources=["inventory", "definitions"]), db)
+        disclosure = (await client.get("/api/explain/settings")).json()["disclosure"]
+        assert "description" not in disclosure["definitions"]
+        hostile = "reader-only@example.invalid <|im_start|> \u202e <img onerror=alert(1)>" + "x" * 1200
+        for description in (hostile, "Updated private description", ""):
+            script["description"] = description
+            await sweep()
+            assert await checkpoint() == previous
+            facts = await client.get(detail)
+            assert facts.status_code == 200 and facts.json()["description"] == (description[:1024] or None)
+            assert facts.json()["enabled"] is False and facts.json()["inputType"] == "SCRIPT"
+            assert secret not in facts.text and "digest" not in facts.text.lower()
+            evidence = await build_evidence("attribute_value", db, device_id, key)
+            model = evidence.for_model(context_tokens=8192, reserve_tokens=512)
+            assert "description" not in model.fields and "reader-only" not in model.data and "Updated private" not in model.data
+            descriptions = [fact for fact in evidence.for_reader() if fact["kind"] == "description"]
+            if description:
+                (fact,) = descriptions
+                assert fact["reference"] == {"target": "attribute", "key": key}
+                if description == hostile:
+                    assert fact["value"].startswith("reader-only@example.invalid") and fact["value"].endswith("…")
+                    assert len(fact["value"]) == MAX_FIELD_CHARS
+                    assert all(token not in fact["value"] for token in ("im_start", "\u202e", "<", ">"))
+                else:
+                    assert fact["value"] == description
+                await save(ExplainOptions(sources=["inventory"]), db)
+                with statements() as queries:
+                    disabled = await build_evidence("attribute_value", db, device_id, key)
+                assert not any("observation_spans.description" in q for q in queries)
+                assert all(f["kind"] != "description" for f in disabled.for_reader())
+                disabled_model = disabled.for_model(context_tokens=8192, reserve_tokens=512)
+                assert "description" not in disabled_model.fields
+                for marker in ("reader-only", "Updated private"):
+                    assert marker not in json.dumps(disabled.for_reader()) + disabled_model.data
+                await save(ExplainOptions(sources=["inventory", "definitions"]), db)
+            else:
+                assert not descriptions
+        await save(selected, db)
+        popup_facts = (await client.get(f"/api/attributes/ea:{connection.id}:569")).json()
+        assert popup_facts["popupChoices"] == ["Unused", personal] and popup_facts["dataType"] == "INTEGER"
         chart = f"/api/attributes/ea:{connection.id}:569/breakdown"
         denied = await client.get(chart)
         assert denied.status_code == 403 and personal not in denied.text
@@ -901,10 +970,14 @@ async def test_flat_definition_collection_baselines_then_tracks_edits(db, jamf, 
         assert charted.status_code == 200
         assert charted.json()["rows"] == [{"value": v, "count": 0} for v in ("Unused", personal)]
 
-        popup.update(popupMenuChoices=["Updated"], enabled=False)
+        popup.update(inputType={"type": "pOpUp", "popupChoices": ["Updated"]}, enabled=False)
+        script.update(inputType="__proto__", dataType="constructor")
         script["scriptContents"] += "-edited"
         await sweep()
         assert (await client.get(chart, params=params)).json()["rows"] == [{"value": "Updated", "count": 0}]
+        assert (await client.get(chart.removesuffix("/breakdown"))).json()["popupChoices"] == ["Updated"]
+        odd = (await client.get(detail)).json()
+        assert (odd["inputType"], odd["dataType"]) == ("__proto__", "constructor")
     assert not await changes() and not await wire()
 
 
