@@ -27,7 +27,32 @@ export const en = {
   patchPolicy: patchPolicyEnglish,
   patchPolicyWalk: walkEnglish,
   mcp: mcpEnglish,
-  explain: { action: "Explain this", facts: "What is this?" },
+  explain: { action: "Explain this", facts: "What is this?",
+    close: "Close", loading: "Reading evidence…", verified: "Verified facts", empty: "No verified facts available.",
+    summary: "Model summary", guess: "A guess", omissions: "What was withheld or not read", budget: "Facts omitted from model input to fit its budget:",
+    withheld: {
+      "The current value is withheld from the model.": "The current value is withheld from the model.",
+      "Script exists and was withheld. No model provider is configured.": "The script was withheld because no provider is configured.",
+      "Script exists and was withheld. On-device execution is unverified.": "The script was withheld because on-device execution is unverified.",
+      "Script exists and was withheld. Script collection is unavailable.": "The script was withheld because script collection is unavailable."
+    },
+    subject: { change: "Change", attribute_value: "Attribute on device", group_membership: "Group membership on device" },
+    sources: { inventory: "Inventory is switched off.", change_log: "Change log is switched off.", definitions: "Definitions are switched off." },
+    reason: {
+      flag_off: "AI features are off.", consent_off: "AI inference is off in Data Sharing.", setting_off: "Explain is off in AI settings.",
+      no_provider: "Explain has no configured provider.", inventory_disabled: "This subject needs the inventory source in Explain settings.",
+      change_log_disabled: "This subject needs the change log source in Explain settings.", context_window_unknown: "The model input limit could not be verified.",
+      evidence_changed: "The evidence changed. These are the current facts. Ask again for a new summary.",
+      local_read_timeout: "Access and evidence could not be verified in time. Check database load and device scope, then retry.",
+      unreachable: "The provider could not answer in time. Check its connection and try again.", unusable_reply: "The model reply could not be used. Try again.",
+      budget_exhausted: "The evidence did not fit the model input budget."
+    },
+    error: { access: "Current access could not be verified. Check the session and retry.", 499: "The request disconnected. Ask again.",
+      0: "Could not read the answer. Check the server connection and retry.", 401: "Sign in again to read this evidence.",
+      403: "This account cannot read this evidence.", 404: "The subject is unavailable. Check its identity and device scope.",
+      408: "The scope query timed out. Narrow the scope and retry.", 422: "Check the subject and device scope, including regular expressions.",
+      503: "Local access or inventory could not be verified. Check database health and retry." }
+  },
   aiActivity: aiActivityEnglish,
   fleetPlanning: fleetPlanningEnglish,
   fleetDetail: fleetDetailEnglish,

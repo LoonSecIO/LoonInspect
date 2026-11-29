@@ -77,6 +77,7 @@ export interface ChangeFilters {
   deviceScope?: string;
   /** What started the observation the change was found in: sweep | manual | webhook. */
   trigger?: string;
+  changeId?: string;
   /** One observation of one subject — every change that pull found on that Mac (#447). */
   spanId?: string;
   /** A prefix of the version a change moved TO: "153" finds 153.0.7049.84. */
@@ -107,6 +108,7 @@ export interface ChangeFilters {
 export const HIDDEN_KEYS = [
   "attributeKey", "deviceScope",
   "trigger",
+  "changeId",
   "spanId",
   "version",
   "model",

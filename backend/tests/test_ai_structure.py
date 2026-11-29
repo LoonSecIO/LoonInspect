@@ -302,7 +302,7 @@ def test_s2_every_module_that_dials_a_model_asks_the_gate() -> None:
 # hosts it — slot 1 on Changes, slot 2's AI lever on Vulnerabilities (#534). Globbed, so the
 # files are covered from the day they exist.
 def _rendering_files() -> list[Path]:
-    files = [path for path in (_FEATURES / "ai").rglob("*") if path.suffix in {".ts", ".tsx"}]
+    files = [path for area in ("ai", "explain") for path in (_FEATURES / area).rglob("*") if path.suffix in {".ts", ".tsx"}]
     for folder, page in ((_FEATURES / "changes", "ChangesPage.tsx"), (_FEATURES / "vulnerabilities", "VulnerabilitiesPage.tsx")):
         for pattern in ("[Pp]rompt*.ts", "[Pp]rompt*.tsx", "SearchBox.tsx", page):
             files.extend(folder.glob(pattern))
@@ -342,6 +342,7 @@ def test_s4_model_text_is_rendered_as_text_never_as_markup() -> None:
     files = _rendering_files()
     assert any(path.parent.name == "ai" for path in files), "S4's scan no longer finds frontend/src/features/ai"
 
+    assert _FEATURES / "explain" / "ExplainPanel.tsx" in files
     offences: dict[str, list[str]] = {}
     for path in files:
         for number, line in enumerate(_code(path.read_text()).splitlines(), start=1):
