@@ -2609,7 +2609,7 @@ export const en = {
       definition: "Smart group definitions"
     } as Record<string, string>,
     levels: { high: "high", normal: "normal", low: "low" } as Record<string, string>,
-    mutedGroups: "Muted smart groups",
+    mutedGroups: "Muted groups",
     mutedGroupsHelp: "Joining or leaving these groups is not logged — for groups that churn by design.",
     mutedEas: "Muted extension attributes",
     mutedEasHelp: "Value changes of these attributes are not logged. Quarantine (on the collection) goes further and keeps them out of the ledger entirely.",

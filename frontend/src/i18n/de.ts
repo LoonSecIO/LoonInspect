@@ -2377,7 +2377,7 @@ export const de: Translations = {
       definition: "Smart-Group-Definitionen"
     } as Record<string, string>,
     levels: { high: "hoch", normal: "normal", low: "niedrig" } as Record<string, string>,
-    mutedGroups: "Stummgeschaltete Smart Groups",
+    mutedGroups: "Stummgeschaltete Gruppen",
     mutedGroupsHelp: "Beitritt und Austritt bei diesen Gruppen werden nicht protokolliert – für Gruppen, die absichtlich fluktuieren.",
     mutedEas: "Stummgeschaltete Erweiterungsattribute",
     mutedEasHelp: "Wertänderungen dieser Attribute werden nicht protokolliert. Die Quarantäne (in der Sammlung) geht weiter und hält sie ganz aus dem Ledger heraus.",

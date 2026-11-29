@@ -168,24 +168,31 @@ async def test_invalid_smart_group_id_is_skipped_before_detail_request(caplog):
     assert "invalid-private-value" not in caplog.text
 
 
-async def test_static_group_paging_discards_partial_census_on_denial():
+@pytest.mark.parametrize("kind", ["smart", "static"])
+async def test_group_paging_stops_at_total_and_discards_partial_census_on_denial(kind):
     client = JamfClient("https://jamf.test", "id", "secret")
     client._tokens.token = "token"
     groups = [{"id": "1", "name": "First"}, {"id": "2", "name": "Second"}]
     denied = False
 
     def answer(request):
-        assert request.url.path == "/api/v3/computer-groups/static-groups"
+        path = f"/api/v3/computer-groups/{kind}-groups"
+        if kind == "smart" and request.url.path.startswith(path + "/"):
+            group = groups[int(request.url.path.rsplit("/", 1)[1]) - 1]
+            return httpx.Response(200, json={**group, "criteria": []})
+        assert request.url.path == path
         page = int(request.url.params["page"])
         assert request.url.params["sort"] == "id:asc" and request.url.params["page-size"] == "1"
+        assert page < len(groups), "requested another page after receiving totalCount distinct IDs"
         if denied and page == 1:
             return httpx.Response(403)
         return httpx.Response(200, json={"totalCount": len(groups), "results": groups[page : page + 1]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
-        assert await client.fetch_static_groups(http, page_size=1) == groups
+        fetch = client.fetch_smart_groups if kind == "smart" else client.fetch_static_groups
+        assert await fetch(http, page_size=1) == ([{**g, "criteria": []} for g in groups] if kind == "smart" else groups)
         denied = True
-        assert await client.fetch_static_groups(http, page_size=1) is None
+        assert await fetch(http, page_size=1) is None
 
 
 @pytest.mark.parametrize("kind", ["smart", "static"])

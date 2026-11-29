@@ -827,7 +827,7 @@ class JamfClient:
                 groups[group_id] = {**row, "id": group_id}
             if between_waves is not None:
                 await between_waves()
-            if len(rows) < page_size:
+            if len(groups) == total:
                 return list(groups.values())
             page += 1
 
