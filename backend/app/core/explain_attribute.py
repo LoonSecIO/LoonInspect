@@ -13,7 +13,7 @@ from app.core.attribute_registry import ea_chartable, inventory_attributes, visi
 from app.core.attribute_scope import display_values
 from app.core.attribute_values import answer_members, current_answers
 from app.core.device_scope import scoped_devices
-from app.core.device_scope_queries import prepare_scope
+from app.core.device_scope_queries import prepare_scope, scoped_read
 from app.core.explain_change import OS_VERSION
 from app.core.local_inference import sensitive_text_destination
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
@@ -126,9 +126,10 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
     if "inventory" not in settings.sources:
         raise ValueError("inventory_disabled")
     scope = device_scope or DeviceScope()
-    await prepare_scope(db, scope)
+    await scoped_read(db, prepare_scope(db, scope))
     population = scoped_devices(scope)
-    mac = await db.scalar(select(Device).join(population, population.c.id == Device.id).where(Device.id == device_id))
+    device = select(Device).join(population, population.c.id == Device.id).where(Device.id == device_id)
+    mac = await scoped_read(db, db.scalar(device))
     if mac is None:
         raise ValueError("attribute_subject_unavailable")
     ref = Reference("attribute", key)
@@ -159,8 +160,8 @@ async def attribute_facts(db, device_id, key, settings, device_scope):
             Fact("data_type", "Data type", attribute.dataType, ref, model_eligible=True),
         ]
     answers = current_answers(population, key).cte()
-    value = await db.scalar(select(answers.c.answer).where(answers.c.id == device_id))
-    counts = await _frequencies(db, answers, device_id, chartable) if chartable or not ea else []
+    value = await scoped_read(db, db.scalar(select(answers.c.answer).where(answers.c.id == device_id)))
+    counts = await scoped_read(db, _frequencies(db, answers, device_id, chartable)) if chartable or not ea else []
     current = display_value(value, ea and value is not None)
     share_current = shareable_value(attribute, value)
     facts = [Fact("current_value", "Current value", current, ref, model_eligible=share_current)]
