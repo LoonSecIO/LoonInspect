@@ -26,6 +26,7 @@ pytestmark = [
 
 from app.core.runs import TRIGGER_SWEEP  # noqa: E402
 from tests.jamf_fake import HOST, FakeJamf  # noqa: E402
+from tests.test_route_sweep_db import _client, tenants  # noqa: E402, F401
 
 GROUP = "computer_group"
 DEFINITION = "extension_attribute_definition"
@@ -124,6 +125,76 @@ async def test_a_deleted_group_departs_once_and_returns_when_it_is_named_again(d
     assert len(rows) == 2 and rows[-1].returned_at is None and rows[0].returned_at is not None
 
 
+async def test_static_group_census_requires_both_reads_to_reconcile(db, jamf: FakeJamf, connection, tenants) -> None:  # noqa: F811
+    from app.api.groups import group_detail
+    from app.api.smart_groups import smart_group_cost
+    from app.mdm.collections import run_enabled_collections
+    from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION
+    from app.mdm.service import run_jamf_catalog
+    from app.models.schema import ObservationSection, ObservationSpan, Run, RunLogLine
+
+    jamf.static_groups = [{"id": "978", "name": "Empty rollout", "siteId": "3", "count": 0}]
+    first = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+    assert first.ok and first.group_count == 2
+    definitions = (
+        select(ObservationSpan.subject_id, ObservationSection.body)
+        .join(ObservationSpan, ObservationSection.digest == ObservationSpan.section_digests[GROUP_DEFINITION_SECTION].astext)
+        .filter_by(mdm_connection_id=connection.id, subject_kind=GROUP, is_current=True)
+    )
+    baseline = dict((await db.execute(definitions)).all())
+    assert baseline["978"] == {"name": "Empty rollout", "siteId": "3", "smartGroup": False}
+    costs = await smart_group_cost(db)
+    assert [item.id for item in costs.items if item.mdm_connection_id == connection.id] == ["1"]
+
+    # The fake's transient 200 is an object with no results array or group detail.
+    for endpoint in ("static-groups?", "smart-groups?", "smart-groups/1"):
+        gid = "978" if endpoint.startswith("static") else "1"
+        for status in (403, 200):
+            jamf.transient = [(f"/computer-groups/{endpoint}", status, {})]
+            sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+            assert sweep.ok and sweep.group_count == 1 and sweep.devices_processed == len(jamf.computers)
+            assert (await group_detail(connection.id, gid, None, db)).catalog_status == "denied"
+            assert await _departures(db, connection.id, GROUP) == []
+
+    jamf.static_groups = []
+    jamf.smart_groups[0]["siteId"] = {"unexpected": "value"}
+    sweep = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+    assert sweep.ok and sweep.devices_processed == len(jamf.computers) and sweep.group_count == 0
+    assert dict((await db.execute(definitions)).all()) == baseline
+    assert await _departures(db, connection.id, GROUP) == []
+    jamf.smart_groups[0]["siteId"] = baseline["1"]["siteId"]
+
+    warnings = (
+        select(RunLogLine.message)
+        .join(Run, RunLogLine.run_id == Run.id)
+        .where(Run.mdm_connection_id == connection.id, RunLogLine.message.contains("group definitions unreadable"))
+        .order_by(RunLogLine.id)
+    )
+    for line, kind in zip(
+        await db.scalars(warnings), ("Static", "Static", "Smart", "Smart", "Smart", "Smart", "Smart"), strict=True
+    ):
+        assert f"Read {kind} Computer Groups" in line
+
+    async def details():
+        async with _client(tenants["t1"]) as client:
+            return [(await client.get(f"/api/groups/{connection.id}/{gid}")).raise_for_status().json() for gid in ("1", "978")]
+
+    before = await details()
+    assert [row["catalogStatus"] for row in before] == ["denied", "empty"]
+    jamf.static_groups = [{"id": "1", "name": "Conflicting group kind"}]
+    conflicted = await run_jamf_catalog(db, connection, trigger="manual")
+    assert conflicted.ok and conflicted.group_count == 0
+    assert await details() == [row | {"catalogStatus": "ambiguous"} for row in before]
+    assert await _departures(db, connection.id, GROUP) == []
+
+    jamf.static_groups = []
+    catalog = await run_jamf_catalog(db, connection, trigger="manual")
+    assert catalog.ok and catalog.group_count == 1
+    assert [row["catalogStatus"] for row in await details()] == ["observed", "empty"]
+    (gone,) = await _departures(db, connection.id, GROUP)
+    assert gone.subject_id == "978" and gone.returned_at is None
+
+
 async def test_a_deleted_definition_departs_and_a_refused_read_departs_nobody(db, jamf: FakeJamf, connection) -> None:
     from app.mdm.collections import run_enabled_collections
 
@@ -141,8 +212,7 @@ async def test_a_deleted_definition_departs_and_a_refused_read_departs_nobody(db
 
 
 async def test_an_empty_census_departs_nobody(db, jamf: FakeJamf, connection) -> None:
-    """`fetch_smart_groups` answers an empty list for a lost privilege as well as for a
-    tenant with no groups; the zero rule is what keeps that from departing every group."""
+    """The zero rule protects a previously nonempty population on a successful empty census."""
     from app.mdm.collections import run_enabled_collections
 
     assert (await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)).ok

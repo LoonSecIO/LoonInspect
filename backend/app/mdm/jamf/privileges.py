@@ -43,12 +43,13 @@ REQUIRED_PRIVILEGES: tuple[JamfPrivilege, ...] = (
         name="Read Computers",
         paths=("/api/v3/computers-inventory", "/api/v4/computers-inventory", "/api/v4/computers-inventory-detail/"),
     ),
-    # Absent → 403, an empty group list and a log line; devices still sweep, group
+    # Absent → 403, a skipped group census and a log line; devices still sweep, group
     # definitions are simply not observed.
     JamfPrivilege(
         name="Read Smart Computer Groups",
         paths=("/api/v3/computer-groups/smart-groups", "/api/v3/computer-groups/smart-groups/"),
     ),
+    JamfPrivilege(name="Read Static Computer Groups", paths=("/api/v3/computer-groups/static-groups",)),
     # Absent → the definition census is skipped (None, not an empty list — the
     # difference is what a departure is detected against) and the run log says so;
     # devices still sweep, and their EA values are still read (#178).

@@ -143,13 +143,14 @@ claim() {
 # script rather than like the stale number that is the actual finding (#402). It had
 # reached its end again by #529's sixteenth path, so it ran to twenty, and again at the
 # change log's twenty-first (#785) and the macOS app's twenty-second (docs/macos-app.md), so it
-# now runs to thirty.
-PATH_COUNT_MARKER='\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(-(one|two|three|four|five|six|seven|eight|nine))?|thirty) (ordered )?paths\b'
+# now runs through thirty-nine.
+PATH_COUNT_MARKER='\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(-(one|two|three|four|five|six|seven|eight|nine))?|thirty(-(one|two|three|four|five|six|seven|eight|nine))?) (ordered )?paths\b'
 
 readme_path_count_matches_troubleshooting() {
   local doc=docs/troubleshooting.md counted written
   local words=(zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty
-               twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty)
+               twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty
+               thirty-one thirty-two thirty-three thirty-four thirty-five thirty-six thirty-seven thirty-eight thirty-nine)
   [[ -f $doc ]] || return 1
   counted=$(grep -cE '^## [0-9]+\. "' "$doc")
   written=$(grep -oiE "$PATH_COUNT_MARKER" "$README" | head -1 | tr '[:upper:]' '[:lower:]' | cut -d' ' -f1)
@@ -232,6 +233,10 @@ RETENTION_NOT_A_CLOCK=(
   # LoonSec's patch-policy document past the last two copies (#614): by count when a newer one
   # is stored, never by age, so a stopped publisher leaves the held copy answering.
   backend/app/core/patch_policy_feed.py:PatchPolicyDoc
+  # The current observation no longer includes the membership section (#979).
+  backend/app/observations/ledger.py:DeviceGroupMembership
+  # A definition losing its script clears its current encrypted body in the same transaction (#976).
+  backend/app/core/sensitive_text.py:SensitiveText
 )
 
 # `comm` wants one line per item and an empty set as an empty stream, not a blank line.

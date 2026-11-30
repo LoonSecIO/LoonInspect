@@ -81,6 +81,8 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
    alongside as labels (`observation_entries.label`, or the group's own definition
    observation). The exception is content that *is* a name — an application's name, a
    certificate's common name, a local account's username.
+   An extension attribute definition also stores its description beside the span label,
+   capped at 1,024 characters. Editing or clearing the description updates it on the existing span.
    Departments and buildings are the sharpest case, because the inventory record gives
    nothing else: `userAndLocation` carries `departmentId` and `buildingId` and no names
    at all. The ids are what is hashed *and* what `devices.department_id` /
@@ -261,6 +263,11 @@ path inherits the latest aperture recorded on its connection.
 
 ## 7. Extension attributes
 
+An EA-enabled device sweep reads script contents from the Jamf definition list. Its
+definition stores an internal edit marker. The encrypted current body is replaced on
+each successful read, including an explicitly empty string. An unreadable or missing
+script leaves the preceding observation intact. The first readable script is a baseline.
+
 Jamf reports EAs in **six** places — a top-level array and one nested inside each of the
 five sections an admin can choose as an EA's "inventory display": `general`, `hardware`,
 `operatingSystem`, `userAndLocation`, `purchasing`. One helper,
@@ -345,6 +352,15 @@ observations t₁ and t₂, a derived layer checks whether the group's definitio
 in (t₁, t₂] — *criteria moved* — or not — *device drifted*. Jamf keeps only the current
 definition; the ledger keeps both histories.
 
+The group census is available with `device:read` at `GET /api/groups`. Its optional
+`deviceScope` filter selects the Macs counted on each group's own connection. The list
+includes static, empty, departed and muted groups. A Mac whose current observation lacks
+the membership section counts under `unknown` for every group on its connection. A Mac
+with an observed empty section counts under `notMembers`. Both the census and group
+filter rules read the current group IDs projected from the ledger at ingest.
+`lastDefinitionChange` is null until a definition changes between observations.
+Smart groups carry their position in the tenant's full recalculation-cost ranking.
+
 **Extension-attribute definitions are subjects on the same footing** (#178, from the #135
 ruling): an EA is how an org injects its own grouping values into smart groups, and it is
 deleted on the same cadence and for the same reasons, so a departure needs a census to be
@@ -352,7 +368,7 @@ absent from. `extension_attribute_definition`, observed once per catalog pass fr
 `/v1/computer-extension-attributes`, with a single `definition` section over what decides
 what a value *means* — `dataType`, `enabled`, `inventoryDisplayType`, the input type and its
 popup choices. The definition id is the subject id — the identity the device-side entries
-(§7) hash on — and the name is a label, so a rename moves nothing. Spans only: what a SIEM
+(§7) hash on — and the name is a label, so a rename moves nothing. Script edits are also recorded as value-free changes. What a SIEM
 receives when a definition moves or departs is a separate ruling (#179), and the census is
 what that emission reads. A tenant whose client cannot read the endpoint yields *no* census
 rather than an empty one, because an empty census would say every definition departed at
@@ -579,7 +595,7 @@ a privilege was revoked leaves the last known names standing. Nothing here is an
 observation: no span, no digest, no change row.
 
 Jamf privileges the API client needs: Read Computers (inventory), Read Smart Computer
-Groups (definitions; absent → groups are not observed, logged), Read Computer Extension
+Groups and Read Static Computer Groups (definitions; if either read is unavailable, the other kind is still observed and group departures are skipped), Read Computer Extension
 Attributes (definitions; absent → the census is skipped and logged — skipped, never read
 as empty), Read Computer Inventory Collection Settings (aperture; absent →
 `available: false`), Read Departments and Read Buildings (names; absent → the ids are

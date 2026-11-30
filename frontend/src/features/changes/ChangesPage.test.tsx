@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import { ExplainMenuProvider } from "@/features/explain/ExplainMenu";
+import { en } from "@/i18n/en";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
 import { Suspense, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
 import { LocaleProvider } from "@/i18n/LocaleContext";
+import { ChangeTrackingPage } from "./ChangeTrackingPage";
 import { ChangesPage } from "./ChangesPage";
 import { getChangePolicy, getPromptStatus, listChanges } from "./api";
 import { localTime } from "./filters";
@@ -63,6 +66,23 @@ describe("Changes deterministic filters", () => {
     expect((screen.getByLabelText("Observed until (exclusive)") as HTMLInputElement).value).toBe(localTime(applied.until).replace(/:00\.000$/, ""));
     fireEvent.click(screen.getByRole("button", { name: "Forward" }));
     await waitFor(() => expect(screen.getByTestId("query").textContent).toBe(""));
+  });
+  it.each(["ea:7:19", "group:7:19"])("preserves the %s day until the OS example replaces the attribute", async attributeKey => {
+    const bookmark = { attributeKey, deviceScope: '{"connectionId":7,"rules":[{"field":"site","value":"North"}]}',
+      since: "2026-11-23T00:00:00Z", until: "2026-11-24T00:00:00Z" };
+    vi.mocked(listChanges).mockResolvedValue({ items: [row], total: 51, devicesTotal: 3, page: 1, pageSize: 50, userFilter: null });
+    open("?" + new URLSearchParams(bookmark));
+    fireEvent.change(screen.getByLabelText("Department ID"), { target: { value: "870" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply field, time and device filters" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, department: "870" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, page: 2 }));
+    expect(Object.fromEntries(new URLSearchParams(screen.getByTestId("query").textContent!))).toMatchObject(bookmark);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, page: 1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Example: OS changed to 27.2.1" }));
+    await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ ...bookmark, attributeKey: undefined, section: "operating_system", field: "version", changedTo: "27.2.1" }));
+    expect(new URLSearchParams(screen.getByTestId("query").textContent!).has("attributeKey")).toBe(false);
   });
   it("restores drafts when browser Back cancels a filter render before it commits", async () => {
     const initial = "/devices/changes?section=operating_system&field=version&changedTo=27.2.1&q=Original";
@@ -210,4 +230,44 @@ describe("Changes deterministic filters", () => {
     await screen.findByRole("option", { name: "OS version" });
     expect(screen.queryByRole("button", { name: "Retry field choices" })).toBeNull();
   });
+});
+
+it.each([
+  ["en", "Muted groups", "Group definitions"],
+  ["de", "Stummgeschaltete Gruppen", "Gruppendefinitionen"]
+])("labels mixed group settings in %s", async (locale, heading, definitions) => {
+  localStorage.setItem("locale", locale);
+  vi.mocked(getChangePolicy).mockResolvedValue({
+    ...policy, sections: [{ section: "definition", fields: [{ ...policy.sections[0].fields[0], key: "definition.siteId", field: "siteId", label: "Group site" }] }],
+    mutedGroups: ["978"], knownGroups: [{ id: "978", name: "Static rollout" }]
+  });
+  render(<LocaleProvider><ChangeTrackingPage /></LocaleProvider>);
+  expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: definitions })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Static rollout/, checked: true })).toBeTruthy();
+});
+
+it("links What by the row's connection and identity, retaining the scope and artifact filter", async () => {
+  const entry = { ...row, field: null, section: "extension_attributes", entryKind: "extension_attribute", entryLabel: "Rollout", entryIdentity: { definitionId: 5 } };
+  const group = { ...entry, id: 871, mdmConnectionId: 8, section: "group_memberships", entryKind: "group_membership", entryLabel: "Group", entryIdentity: { groupId: "5" } };
+  vi.mocked(listChanges).mockResolvedValue({ items: [entry, group, { ...entry, id: 872, entryIdentity: null, entryLabel: "Missing" }], total: 3, devicesTotal: 1, page: 1, pageSize: 50 });
+  const scope = '{"rules":[{"field":"managed","value":"true"}]}';
+  const query = "?" + new URLSearchParams({ deviceScope: scope });
+  open(query);
+  expect((await screen.findByRole("link", { name: "Rollout" })).getAttribute("href")).toBe("/devices/attributes/ea%3A7%3A5" + query);
+  expect(screen.getByRole("link", { name: "Group" }).getAttribute("href")).toBe("/devices/groups/8/5" + query);
+  expect(screen.getByText("Missing").closest("a")).toBeNull();
+  fireEvent.click(screen.getByTitle(en.changes.filterTo("Rollout")));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)?.[0].artifact).toBe("Rollout"));
+});
+
+it("opens a Change from the keyboard using the recorded row ID", async () => {
+  const ask = vi.fn();
+  render(<LocaleProvider><MemoryRouter initialEntries={["/devices/changes?changedTo=27.2.1"]}>
+    <ExplainMenuProvider aiAvailable={false} onExplain={ask}><ChangesPage /></ExplainMenuProvider></MemoryRouter></LocaleProvider>);
+  const marked = (await screen.findByText("Synthetic Mac")).closest("tr")!;
+  const opener = marked.querySelector("button[data-explain-ask]")!;
+  fireEvent.keyDown(opener, { key: "F10", shiftKey: true });
+  fireEvent.click(screen.getByRole("menuitem"));
+  expect(ask).toHaveBeenCalledWith({ kind: "change", subject: { changeId: 870 } }, opener);
 });

@@ -16,6 +16,7 @@ has no opinion about it.
 
 from __future__ import annotations
 
+import json
 import os
 import uuid as uuidlib
 from datetime import UTC, datetime, timedelta
@@ -441,6 +442,10 @@ async def test_exact_os_target_and_window_count_distinct_computers(client, scala
     assert {r["subjectId"] for r in all_rows} == {"870-a", "870-b", "870-unknown"}
     assert len({r["mdmConnectionId"] for r in all_rows}) == 2
     assert all(r["newValue"] == {"value": "27.2.1"} and r["field"] == "version" for r in all_rows)
+    exact = {"changeId": str(all_rows[0]["id"])}
+    assert (await client.get("/api/changes", params=exact)).json()["items"] == [all_rows[0]]
+    excluded = json.dumps({"connectionId": 2147483647, "rules": []})
+    assert (await client.get("/api/changes", params={**exact, "deviceScope": excluded})).json()["total"] == 0
     # Same bounds expressed in a local offset select the same instants.
     local = {**scalar_changes, "since": "2026-08-30T07:00:00-05:00", "until": "2026-08-30T09:00:00-05:00"}
     assert (await client.get("/api/changes", params=local)).json()["total"] == 5

@@ -75,7 +75,7 @@ export function HistoricalFilters({ filters, policy, policyError, userFilter, on
       fileVault: draft.fileVault || undefined, site: draft.site.trim() || undefined,
       department: draft.department.trim() || undefined, managed: draft.managed || undefined, user: draft.user.trim() || undefined,
       ...(example ? { section: "operating_system", field: "version", changedTo: "27.2.1", change: "changed",
-        subjectKind: "computer", artifact: undefined, version: undefined, spanId: undefined, trigger: undefined,
+        subjectKind: "computer", artifact: undefined, version: undefined, changeId: undefined, spanId: undefined, trigger: undefined,
         level: undefined, minLevel: undefined } : {})
     });
   }

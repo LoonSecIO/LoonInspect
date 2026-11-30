@@ -46,7 +46,7 @@ async def scope_options(
     groups = (
         await db.execute(
             select(ObservationSpan.mdm_connection_id, ObservationSpan.subject_id, ObservationSpan.label)
-            .where(ObservationSpan.subject_kind == "computer_group", ObservationSpan.is_current.is_(True))
+            .where(ObservationSpan.subject_kind == "computer_group", ObservationSpan.is_current)
             .order_by(ObservationSpan.label)
             .limit(1500)
         )
