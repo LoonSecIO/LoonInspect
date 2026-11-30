@@ -11,7 +11,7 @@ import { ApiError } from "@/config/api";
 import { PatchAnswerCell } from "@/features/catalog/PatchAnswerCell";
 import { DiffCell } from "@/features/changes/DiffCell";
 import { getChangePolicy, listChanges } from "@/features/changes/api";
-import { changeTarget, detailText, diffLines, labelsFromPolicy, whatOf, type LabelMap } from "@/features/changes/render";
+import { changeLabel, changeTarget, detailText, diffLines, labelsFromPolicy, whatOf, type LabelMap } from "@/features/changes/render";
 import type { DeviceChange } from "@/features/changes/types";
 import { getDevice, refreshDevice } from "@/features/devices/api";
 import { departureState, leavesTheFleetAt } from "@/features/devices/departure";
@@ -465,7 +465,7 @@ function DevicePageContent() {
                         {what.identity && <div><InventoryLink target={changeTarget(row, labels)}>{what.identity}</InventoryLink></div>}
                         {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
                       </td>
-                      <td className="px-4 py-2">{tc.changeKinds[row.change] ?? row.change}</td>
+                      <td className="px-4 py-2">{changeLabel(row, tc)}</td>
                       <td className="px-4 py-2">
                         <DiffCell lines={diffLines(row, labels)} />
                       </td>

@@ -23,6 +23,7 @@ import {
   departmentNamesFromPolicy,
   labelsFromPolicy,
   SECTION_ORDER,
+  changeLabel,
   changeTarget,
   whatOf,
   type LabelMap
@@ -497,7 +498,7 @@ export function ChangesPage() {
                       : artifactButton || what.identity}</div>}
                     {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
                   </td>
-                  <td className="px-4 py-2">{tc.changeKinds[row.change] ?? row.change}</td>
+                  <td className="px-4 py-2">{changeLabel(row, tc)}</td>
                   <td className="px-4 py-2">
                     <DiffCell lines={diffLines(row, labels)} />
                   </td>

@@ -2646,6 +2646,12 @@ export const en = {
     colChange: "Change",
     colWhatChanged: "What changed",
     levels: { high: "High", normal: "Normal", low: "Low" } as Record<string, string>,
+    recordedAddition: "Recorded addition.",
+    recordedRemoval: "Recorded removal.",
+    listedBoth: "Both observations listed the Mac in this group.",
+    unidentifiedGroup: "The entry has no usable Jamf group ID. Which group it refers to is unknown.",
+    previousMembershipUnknown: "The Mac was listed as a member. Earlier membership is unverified.",
+    currentMembershipUnknown: "The Mac was previously listed as a member. Membership at this observation is unverified.",
     changeKinds: { changed: "Changed", added: "Added", removed: "Removed", updated: "Updated" } as Record<string, string>,
     entryKinds: {
       application: "Application",

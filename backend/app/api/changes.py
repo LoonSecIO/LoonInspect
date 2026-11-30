@@ -12,6 +12,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import ColumnElement, String, func, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.changes.derive import merge_policy_settings
 from app.changes.person_token import is_person_token
@@ -23,6 +24,7 @@ from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_db, prepare_scope
+from app.core.group_membership import membership_edit_evidence
 from app.core.permissions import Permission
 from app.core.runs import TRIGGER_MANUAL, TRIGGER_SWEEP, TRIGGER_WEBHOOK
 from app.mdm.org_units import DEPARTMENT
@@ -41,7 +43,7 @@ from app.schemas.changes import (
 router = APIRouter(prefix="/api/changes", tags=["changes"])
 
 
-def _to_out(row: DeviceChange) -> DeviceChangeOut:
+def _to_out(row: DeviceChange, qualification: str | None = None) -> DeviceChangeOut:
     return DeviceChangeOut(
         id=row.id,
         mdm_connection_id=row.mdm_connection_id,
@@ -61,6 +63,7 @@ def _to_out(row: DeviceChange) -> DeviceChangeOut:
         entry_identity=row.entry_identity,
         entry_label=row.entry_label,
         change=row.change,
+        membership_edit_evidence=qualification,
         old_value=row.old_value,
         new_value=row.new_value,
         level=row.level,
@@ -432,22 +435,22 @@ async def list_changes(
             )
         )
     ).one()
-    rows = (
-        (
-            await db.execute(
-                select(DeviceChange)
-                .where(*conditions)
-                .order_by(DeviceChange.observed_at.desc(), DeviceChange.id.desc())
-                .offset((page - 1) * page_size)
-                .limit(page_size)
-            )
-        )
-        .scalars()
-        .all()
+    # Apply the offset before inspecting a retained observation's membership list.
+    page_rows = aliased(
+        DeviceChange,
+        select(DeviceChange)
+        .where(*conditions)
+        .order_by(DeviceChange.observed_at.desc(), DeviceChange.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .subquery(),
+    )
+    rows = await db.execute(
+        select(page_rows, membership_edit_evidence(page_rows)).order_by(page_rows.observed_at.desc(), page_rows.id.desc())
     )
     resolved = await _resolve_user_filter(db, conditions, user.strip()) if user and user.strip() else None
     return DeviceChangeListResponse(
-        items=[_to_out(r) for r in rows],
+        items=[_to_out(row, qualification) for row, qualification in rows],
         total=total,
         devices_total=devices_total,
         page=page,

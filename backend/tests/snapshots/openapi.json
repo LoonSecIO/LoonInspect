@@ -4249,6 +4249,23 @@
             "title": "Mdmconnectionid",
             "type": "integer"
           },
+          "membershipEditEvidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unverified_absence",
+                  "listed_both",
+                  "unidentified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Qualification of a recorded group addition or removal based on retained evidence.",
+            "title": "Membershipeditevidence"
+          },
           "newValue": {
             "anyOf": [
               {

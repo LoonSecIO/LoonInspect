@@ -15,8 +15,8 @@ tenant an unauthenticated request is bound to, as the lockout counter does.
 Additive only: an earlier release neither reads nor writes any of it. Downgrade drops the table and the
 columns, and with them every passkey; each account still signs in with its password.
 
-Revision ID: c955b7a2d4e1
-Revises: c1044a7e1b20
+Revision ID: c955b7a2d4e2
+Revises: d1044b7e1c30
 Create Date: 2026-11-28
 """
 
@@ -24,8 +24,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "c955b7a2d4e1"
-down_revision = "c1044a7e1b20"
+revision = "c955b7a2d4e2"
+down_revision = "d1044b7e1c30"
 branch_labels = None
 depends_on = None
 

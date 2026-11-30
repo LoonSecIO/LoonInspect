@@ -2244,6 +2244,8 @@ If the group is still missing, open the latest catalog or device sweep run log f
 
 If a group detail request says “Group unavailable”, check its connection and group ID, then check that the catalog collection observed its definition. Membership counts use the Macs in scope on that connection. A Mac without a membership observation counts as unknown.
 
+**Changes shows a recorded addition or removal with unverified membership.** An addition records that the group appeared in the Mac’s inventory. A removal records that it appeared in the previous inventory. To establish a join or leave, LoonInspect also needs a complete group list from the observation where the group was absent. If both observations list the same group, Changes says so on the retained edit. For an entry without a usable group ID, Changes identifies the group as unknown. Older observations can also lack completeness information. In the group’s Explain panel, **Membership at last inventory** gives the observed state. **Membership since** shows a date and a link when a recorded edit confirms the start of that state.
+
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
 LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a
@@ -2598,6 +2600,12 @@ On the device page, check the selected observation and its collection time. “N
 that field was missing; “Not collected in this observation” means the recorded collection did not
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
 Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
+
+For a saved group field, **Not present** means a complete membership list omitted that group.
+**Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
+for the same group ID. Check the group on that Mac in Jamf and compare a later complete inventory.
+To find Macs whose membership itself is unverified, select **Unknown** for the group and export
+the filtered device list if needed. A listed group ID still establishes membership when its Smart flags disagree.
 
 **The newest state is dated today, but its Observed clock is days old.** Not a fault. A dot, the
 *Last recorded change* line and the Recent changes table carry the collection clock, when
@@ -5085,9 +5093,12 @@ did not return that field. Descriptions first populate on a successful census af
 5. For **Daily attribute history**, compare the selected period with the start of the retained change log. Counts use UTC days and the current device filter. Open **Daily counts table** for the Macs present and each value’s count. A Mac can contribute to several values. If tracking is off or the definition is muted, check **Settings › Change tracking**. With no recorded changes, try a longer period. For an identifier or personal attribute, use the current device table. With more than twelve values, **Other values** counts Macs with at least one omitted answer on that day. Select the day in the chart or table to open Changes for that attribute, UTC day and device scope. A day with counts can have no edits. Group history also uses inventory observations. Changes lists only recorded membership additions and removals for the selected group and Jamf connection. For an unavailable attribute, check the key, connection and collection quarantine.
 6. On a group page, the three membership counts and history use the page scope on that group's connection. Select a segment to filter the device table and CSV; **All Macs in scope** restores all three. If the scope cannot include another condition, simplify it before selecting the segment. A denied catalog read keeps the saved definition: check the connection's Jamf API role in [§15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing). An incomplete read does not clear an earlier denial. If both catalogs report the same ID, check its group type in Jamf and rerun the catalog. Both kinds show the conflict until a new read. A successful empty read reports an empty catalog; the existing departure safeguards determine which definitions are marked gone.
    - **Unknown after an upgrade.** Earlier inventory stored an empty list and a missing list identically. A group ID recorded for a Mac still counts under **Members**. For any other group, membership stays **Unknown** until a complete list arrives. Earlier days in **Daily attribute history** can still show **Unknown** after the current count changes.
+   - An older collector could convert a malformed numeric group ID into text. For a projected ID such as `7.5`, the upgrade checks whether the stored inventory actually listed that text ID. A genuine text ID, including one with a leading zero, keeps its identity. Compare the Mac’s group list with the next complete inventory on its Jamf connection.
    - Open the Mac on the same connection and check **Group memberships** and the inventory time. In the connection's device sweep, include group memberships and run the sweep. A catalog run refreshes group definitions. The device sweep reads the Mac's memberships.
    - If Jamf returns a complete list, an omitted group counts under **Not in**, including when Jamf returns an empty list. If the count stays **Unknown**, check whether the device inventory response includes `groupMemberships` as a list and every entry has a usable `groupId`. A partial list confirms the IDs it contains. Recheck the Mac after Jamf supplies the complete list.
 7. On a Mac, the attribute link matches each listed value within the current device scope. If the ledger values differ from the current device answer (including whitespace), the current answer is missing, there are no values, or adding them would exceed a scope limit, the link opens the attribute in the original scope. Check the link title for which scope it uses. A missing connection or definition/group ID leaves the label as text. An ID containing a slash or an encoded slash also stays as text because the page URL cannot identify it reliably.
+
+For missing nested group evidence, check Inventory and Definitions under **Settings › AI**, then check that Jamf returned both the smart and static group catalogs. Confirm the referenced group appears in its catalog. For denied or incomplete reads, check the API role and rerun the catalog. If the census cannot confirm current definitions, check the catalog run’s departure counts and rerun the catalog after the short or empty read. Existing installations establish that evidence on the first complete census after upgrade. Check duplicate group names or conflicting group IDs in Jamf. Explain follows one level and reads four rules at most. See [nested group evidence](ai-layer.md#when-a-smart-group-refers-to-another-computer-group) for lookup limits and §36 for other Explain failures.
 
 ## 36. "Explain this is not offered, or it shows facts and no answer"
 

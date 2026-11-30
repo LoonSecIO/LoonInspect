@@ -412,13 +412,14 @@ checks, the challenge, the sentences) and `app/api/passkeys.py` (the routes); th
 Beside it: the COSE public key, the signature counter, the transports the browser reported, the two backup flags,
 the host (`rp_id`) and the name its owner gave it. A `local` or `totp` row leaves them all null.
 
-Passkey storage follows the group-coverage revision `c1044a7e1b20` on main. A database from an earlier
-passkey build still upgrades with the usual `alembic upgrade head`. Alembic follows its recorded branch,
-applies missing main migrations, and joins the same schema at `f958d63e1b20`. Existing keys and session
-verification times survive this upgrade. Existing group observations retain unknown coverage until a fresh read.
+Passkey storage follows main’s historical group-projection repair `d1044b7e1c30`.
+Run `alembic upgrade head` for both main and archived passkey installations. The migration
+planner uses the recorded passkey revision to apply missing steps and converge at
+`f958d63e1b21`. The upgrade preserves complete keys and recorded session proof times.
+Group coverage on historical observations stays unknown until a fresh read.
 
 Rolling back across the passkey schema retires the keys and their sessions before dropping key material.
-The forward repair at `e9581b8d902a` also removes incomplete keys left by earlier downgrades.
+The forward repair at `e9581b8d902b` also removes incomplete keys left by earlier downgrades.
 It revokes their sessions and requires a fresh sign-in for password sessions that added a key on an
 affected account, since those sessions record the password identity. Password and TOTP
 identities remain available. After upgrading, the operator can register a new passkey.

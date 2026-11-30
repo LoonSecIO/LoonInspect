@@ -812,6 +812,21 @@ Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping gro
 The model receives a prefix of the eligible facts, in priority order, plus the number
 omitted for space. Its disclosure contains exactly the field names in that prefix.
 
+### When a smart group refers to another computer group
+
+With Inventory and Definitions enabled, Explain follows the first `Computer Group` rule using `member of` or `not member of`.
+The name must identify one current group on the same connection after both catalogs were read. A missing, denied or unreadable
+catalog leaves membership unknown. The census must also pass the existing departure checks. A short census can retain a child it omitted. A saved definition whose catalog reported empty also stays unresolved. Missing or duplicate names, conflicting smart/static catalogs,
+or a current EA named `Computer Group` (even quarantined) leave the reference unresolved.
+The child membership fact comes from the selected Mac’s inventory. Even for `not member of`, `in` means the Mac was listed.
+Jamf determines whether the parent rule matches.
+
+A static child shows manual assignment. For a smart child, Explain reads the first four rules in recorded order, one level deep.
+It flags missing rules, rules or Mac operands over 4 KiB of JSON, and where a self-reference, deeper reference or limit stops expansion.
+Numbered model facts can carry recorded AND/OR and boolean parenthesis flags, observed membership, approved built-in comparisons
+and values. They may identify a uniquely resolved operand as an extension attribute. Missing flags stay absent.
+Custom group names, EA names and raw EA values stay reader-only.
+
 ### Explain held-out evaluation
 
 The frozen set in `backend/tests/fixtures/explain/held_out.tsv` has 15 change, 15 attribute-value

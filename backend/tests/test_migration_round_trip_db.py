@@ -171,39 +171,51 @@ def _unlike(expected: frozenset, found: frozenset, step: str) -> str | None:
     return None if found == expected else f"{step} left {sorted(found - expected)} and lacks {sorted(expected - found)}"
 
 
-@pytest.fixture
-def earlier_passkey_scripts(tmp_path):
-    """The two historical edges; the migration bodies run normally and Alembic records their real heads."""
+def archived_passkey_scripts(tmp_path: Path, lineage: str) -> Path:
+    """Build the published fork or cleared c1044 graph with real migrations and their recorded IDs."""
     scripts = tmp_path / "migrations"
     shutil.copytree(Path(__file__).resolve().parents[1] / "migrations", scripts, ignore=shutil.ignore_patterns("__pycache__"))
-    for revision, parent in [
-        ("c955b7a2d4e1", "c614b3d2e8f4"),
-        ("d958f3a7c2b1", ("ab990d0a1027", "c955b7a2d4e1")),
+    fork = lineage == "fork"
+    for current, old, parent in [
+        ("c955b7a2d4e2", "c955b7a2d4e1", "c614b3d2e8f4" if fork else "c1044a7e1b20"),
+        ("d958f3a7c2b2", "d958f3a7c2b1", ("ab990d0a1027", "c955b7a2d4e1") if fork else "c955b7a2d4e1"),
+        ("e9581b8d902b", "e9581b8d902a", "d958f3a7c2b1"),
+        ("f958d63e1b21", "f958d63e1b20", "e9581b8d902a"),
     ]:
-        file = next((scripts / "versions").glob(f"{revision}_*.py"))
-        file.write_text(re.sub(r"^down_revision = .*$", f"down_revision = {parent!r}", file.read_text(), flags=re.MULTILINE))
+        file = next((scripts / "versions").glob(f"{current}_*.py"))
+        source = file.read_text().replace(f'revision = "{current}"', f'revision = "{old}"')
+        file.write_text(re.sub(r"^down_revision = .*$", f"down_revision = {parent!r}", source, flags=re.MULTILINE))
     return scripts
 
 
 @pytest.mark.parametrize(
-    "starting_revisions",
+    ("lineage", "starting_revisions", "needs_projection_repair"),
     [
-        ("c955b7a2d4e1",),  # published feature, forked at c614
-        ("d958f3a7c2b1",),  # original integration with main at ab990
-        ("e9581b8d902a",),  # reviewed repair
-        ("c1044a7e1b20",),  # published main alone
-        ("ab990d0a1027", "c955b7a2d4e1"),  # the two parents immediately below the old d958 merge
+        ("fork", ("c955b7a2d4e1",), True),
+        ("fork", ("d958f3a7c2b1",), True),
+        ("fork", ("e9581b8d902a",), True),
+        ("fork", ("ab990d0a1027", "c955b7a2d4e1"), True),
+        *(("cleared", (revision,), True) for revision in ("c955b7a2d4e1", "d958f3a7c2b1", "e9581b8d902a", "f958d63e1b20")),
+        ("main", ("c1044a7e1b20",), True),
+        ("main", ("d1044b7e1c30",), False),
+        *(("final", (revision,), False) for revision in ("c955b7a2d4e2", "d958f3a7c2b2", "e9581b8d902b", "f958d63e1b21")),
     ],
 )
-async def test_real_feature_and_main_upgrades_converge(earlier_passkey_scripts, starting_revisions):
+async def test_real_feature_and_main_upgrades_converge(tmp_path, caplog, lineage, starting_revisions, needs_projection_repair):
+    scripts = archived_passkey_scripts(tmp_path, lineage) if lineage in {"fork", "cleared"} else None
     async with _database() as (url, engine), engine.connect() as catalog:
         for revision in starting_revisions:
-            await _alembic(url, "upgrade", revision, earlier_passkey_scripts)
+            await _alembic(url, "upgrade", revision, scripts)
         versions = text("SELECT version_num FROM alembic_version")
         assert set((await catalog.execute(versions)).scalars()) == set(starting_revisions)
         await catalog.rollback()
-        await _alembic(url, "upgrade", "head")
-        await _alembic(url, "upgrade", "head")
+
+        caplog.clear()
+        with caplog.at_level("INFO", logger="alembic.runtime.migration"):
+            await _alembic(url, "upgrade", "head")
+            await _alembic(url, "upgrade", "head")
+        repairs = [m for m in caplog.messages if m.startswith("Running upgrade c1044a7e1b20 -> d1044b7e1c30")]
+        assert len(repairs) == int(needs_projection_repair)
         expected_head = ScriptDirectory.from_config(database._alembic_config()).get_current_head()
         assert (await catalog.execute(versions)).scalars().all() == [expected_head]
         # Compare the physical result with a clean upgrade, including RLS, columns, indexes and constraints.
@@ -213,7 +225,8 @@ async def test_real_feature_and_main_upgrades_converge(earlier_passkey_scripts, 
         assert await _schema(catalog) == upgraded
 
 
-async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors_and_sessions():
+@pytest.mark.parametrize("cleared", [False, True], ids=["final", "cleared"])
+async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors_and_sessions(tmp_path, cleared):
     from fido2 import cbor
     from fido2.cose import ES256
 
@@ -256,7 +269,8 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
         )
 
     async with _database() as (url, engine):
-        await _alembic(url, "upgrade", "head")
+        scripts = archived_passkey_scripts(tmp_path, "cleared") if cleared else None
+        await _alembic(url, "upgrade", "f958d63e1b20" if cleared else "head", scripts)
         async with engine.begin() as db:
             await db.execute(insert(Tenant).values(id=OPERATIONAL_TENANT_ID, name="Demo", slug="demo"))
             await db.execute(BIND)
@@ -271,7 +285,7 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
             key_session = await session(db, account, key, passkeys.METHOD)
             enrolled = await session(db, account, password, passkeys.METHOD_ADDED)
 
-        await _alembic(url, "downgrade", "c1044a7e1b20")
+        await _alembic(url, "downgrade", "c1044a7e1b20" if cleared else "d1044b7e1c30", scripts)
         async with engine.begin() as db:
             await db.execute(BIND)
             assert set((await db.execute(text("SELECT id FROM auth_identities"))).scalars()) == {password, totp}
@@ -281,7 +295,7 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
             }
 
         # At the earlier PR head a keyless identity from the old downgrade/reupgrade can coexist with a new valid key.
-        await _alembic(url, "upgrade", "d958f3a7c2b1")
+        await _alembic(url, "upgrade", "d958f3a7c2b1" if cleared else "d958f3a7c2b2", scripts)
         async with engine.begin() as db:
             await db.execute(BIND)
             residual = await identity(db, account, "webauthn", passkeys.subject_for(SoftPasskey().credential_id))

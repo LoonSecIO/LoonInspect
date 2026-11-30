@@ -60,6 +60,8 @@ async def _reconcile_departures(
             at=at,
             census_run_id=run.id if run is not None else None,
         )
+        if subject_kind == SUBJECT_COMPUTER_GROUP:
+            connection.group_catalog_status = {**(connection.group_catalog_status or {}), "census": verdict.skipped or "complete"}
         if subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION:
             for row in verdict.departed:
                 await write_definition_script(db, connection.id, row.subject_id, None)

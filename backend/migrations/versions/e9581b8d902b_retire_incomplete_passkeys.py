@@ -1,14 +1,14 @@
 """Retire credentials left without their verification material by an earlier downgrade.
 
-Revision ID: e9581b8d902a
-Revises: d958f3a7c2b1
+Revision ID: e9581b8d902b
+Revises: d958f3a7c2b2
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "e9581b8d902a"
-down_revision = "d958f3a7c2b1"
+revision = "e9581b8d902b"
+down_revision = "d958f3a7c2b2"
 branch_labels = None
 depends_on = None
 

@@ -7,8 +7,8 @@ factor when policy requires recent verification for a factor change.
 import sqlalchemy as sa
 from alembic import op
 
-revision = "d958f3a7c2b1"
-down_revision = "c955b7a2d4e1"
+revision = "d958f3a7c2b2"
+down_revision = "c955b7a2d4e2"
 branch_labels = None
 depends_on = None
 
