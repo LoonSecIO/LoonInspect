@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -80,6 +81,23 @@ async def point_for(db, device, key):
     return row, span, point
 
 
+def group_documents(rows):
+    """The History Smart flag is one scalar per logical Jamf ID, including in old v0 sections."""
+    groups = {}
+    for row in rows:
+        if has_group_id(row):
+            groups.setdefault(str(row["groupId"]), []).append(row)
+    result = []
+    for gid, copies in groups.items():
+        label = min((r["_label"] for r in copies if r.get("_label")), default=None)
+        body = {"groupId": gid, "_label": label}
+        flags = [r["smartGroup"] for r in copies if r.get("smartGroup") is not None]
+        if flags and isinstance(flags[0], bool) and all(flag is flags[0] for flag in flags):
+            body["smartGroup"] = flags[0]
+        result.append(body)
+    return result
+
+
 async def documents(db, span, only=None, entries=None):
     """Each section's document; `only` reads one section, and `entries` keeps entry rows across calls (#617)."""
     if not span:
@@ -93,7 +111,7 @@ async def documents(db, span, only=None, entries=None):
         if entry_ids
         else {}
     )
-    return {
+    docs = {
         s.section: (
             dict(s.body or {})
             if s.entry_digests is None
@@ -101,6 +119,9 @@ async def documents(db, span, only=None, entries=None):
         )
         for s in sections
     }
+    if "group_memberships" in docs:
+        docs["group_memberships"] = group_documents(docs["group_memberships"])
+    return docs
 
 
 def path_value(body, path):
@@ -128,6 +149,10 @@ def eligible(choice, policy):
     return policy.field_enabled(choice["section"], choice["field"])
 
 
+def entry_key(connection, kind, identity, field):
+    return "entry:" + digest([connection, kind, identity, field])
+
+
 def choices_for(docs, policy, connection_id):
     choices = {}
     choices["observation.lastCheckIn"] = {
@@ -148,13 +173,11 @@ def choices_for(docs, policy, connection_id):
         choices[key] = {"key": key, "label": label, "section": "applications", "field": key.split(".")[1]}
     for rule in ENTRY_RULES:
         for body in docs.get(rule.section, []):
-            if rule.kind == "group_membership" and not has_group_id(body):
-                continue
             identity = {k: body.get(k) for k in rule.identity}
             # Connection-local definition IDs must not identify an EA/group on another connector.
             connection = None if rule.kind == "application" else connection_id
             for field in rule.fields:
-                key = "entry:" + digest([connection, rule.kind, identity, field.name])
+                key = entry_key(connection, rule.kind, identity, field.name)
                 label = str(body.get("_label") or body.get("name") or body.get("username") or next(iter(identity.values())))
                 choices[key] = {
                     "key": key,
@@ -190,17 +213,14 @@ def value_for(choice, docs, aperture, assessment, connection_id, *, group_member
         if choice.get("connectionId") not in (None, connection_id):
             return {"state": "not_observed", "value": None}
         identity = choice["identity"]
-        if choice["kind"] == "group_membership":
+        group = choice["kind"] == "group_membership"
+        if group:
             if not has_group_id(identity):  # A saved slot from a malformed legacy entry.
                 return {"state": "not_observed", "value": None}
-            group_id = str(identity["groupId"])
-            matches = [body for body in docs[section] if has_group_id(body) and str(body["groupId"]) == group_id]
-            if not matches and not group_memberships_complete:
-                return {"state": "not_observed", "value": None}
-        else:
-            matches = [body for body in docs[section] if all(body.get(k) == v for k, v in identity.items())]
+            identity = {"groupId": str(identity["groupId"])}
+        matches = [body for body in docs[section] if all(body.get(k) == v for k, v in identity.items())]
         if not matches:
-            return {"state": "empty", "value": None}
+            return {"state": "not_observed" if group and not group_memberships_complete else "empty", "value": None}
         values = [path_value(body, choice["field"]) for body in matches]
         value = values[0] if len(values) == 1 else values
         if choice.get("kind") == "extension_attribute" and isinstance(value, list):
@@ -239,6 +259,30 @@ async def history(device_id: int, page: int = Query(1, ge=1), db=Depends(get_db)
     }
 
 
+class SlotLayout(NamedTuple):
+    choices: dict[str, dict]
+    slots: list[dict]
+    aliases: dict[str, str]
+
+
+def slot_layout(options, saved, policy):
+    # Old preferences hashed the raw JSON ID. Keep the first saved key and its position even
+    # if a layout contains both representations. Requests from an older open page can use either.
+    by_identity, aliases = {}, {}
+    for slot in saved:
+        key = slot["key"]
+        if slot.get("kind") == "group_membership" and has_group_id(slot["identity"]):
+            identity = {"groupId": str(slot["identity"]["groupId"])}
+            key = entry_key(slot["connectionId"], slot["kind"], identity, slot["field"])
+        first = by_identity.setdefault(key, slot)
+        aliases[key] = aliases[slot["key"]] = first["key"]
+    for key, slot in by_identity.items():
+        if key != slot["key"] and key in options:
+            options[slot["key"]] = {**options.pop(key), "key": slot["key"]}
+    slots = [{**options.get(s["key"], s), "enabled": eligible(s, policy)} for s in by_identity.values()]
+    return SlotLayout(options, slots, aliases)
+
+
 async def context(db, device, key, principal):
     row, span, point = await point_for(db, device, key)
     policy = await load_policy(db)
@@ -258,8 +302,7 @@ async def context(db, device, key, principal):
     }
     pref = await db.get(Preference, (principal.tenant_id, principal.account.id))
     slots = pref.slots if pref else [options[key] for key in DEFAULTS]
-    slots = [{**options.get(c["key"], c), "enabled": eligible(c, policy)} for c in slots]
-    return row, span, point, docs, options, slots
+    return row, span, point, docs, slot_layout(options, slots, policy)
 
 
 @router.get("/{device_id}/history/point")
@@ -267,7 +310,7 @@ async def detail(
     device_id: int, point: str = Query(max_length=40), db=Depends(get_db), principal: Principal = Depends(current_principal)
 ):
     device = await device_for(db, device_id)
-    row, span, recorded, docs, options, slots = await context(db, device, point, principal)
+    row, span, recorded, docs, layout = await context(db, device, point, principal)
     query = points_query(device)
     # Same total ordering as the timeline, including equal inventory timestamps.
     prior_key = await db.scalar(
@@ -298,7 +341,7 @@ async def detail(
         )
 
     values = []
-    for choice in slots:
+    for choice in layout.slots:
         values.append(
             {
                 **choice,
@@ -336,7 +379,7 @@ async def detail(
         "observedAt": row["observed_at"],
         "collectedAt": row["collected_at"],
         "values": values,
-        "choices": [{**choice, "sample": selected_value(choice)} for choice in options.values()],
+        "choices": [{**choice, "sample": selected_value(choice)} for choice in layout.choices.values()],
         "baseline": prior_key is None,
         "recordedSections": recorded_sections,
         "assessment": recorded.assessment if recorded else None,
@@ -358,11 +401,14 @@ async def save_preferences(
         raise HTTPException(422, "Choose each value only once")
     if not body.point:
         raise HTTPException(422, "Select a recorded observation first")
-    _, _, _, _, choices, old = await context(db, device, body.point, principal)
-    existing = {s["key"]: s for s in old}
+    _, _, _, _, layout = await context(db, device, body.point, principal)
+    keys = [layout.aliases.get(key, key) for key in body.slots]
+    if len(set(keys)) != len(keys):
+        raise HTTPException(422, "Choose each value only once")
+    existing = {s["key"]: s for s in layout.slots}
     chosen = []
-    for key in body.slots:
-        choice = choices.get(key)
+    for key in keys:
+        choice = layout.choices.get(key)
         if choice and choice["enabled"]:
             chosen.append({k: v for k, v in choice.items() if k != "preview"})
         elif key in existing:  # A disabled or absent saved slot may remain while another slot is edited.
@@ -386,8 +432,9 @@ async def previous_value(
     """The newest state before `point` recording a different value for `slot` than `point` does (#617), from recorded
     content and retained assessments only; at most SCAN earlier states, each section's content read once."""
     device = await device_for(db, device_id)
-    row, span, recorded, docs, options, slots = await context(db, device, point, principal)
-    choice = next((c for c in slots if c["key"] == slot), None) or options.get(slot)
+    row, span, recorded, docs, layout = await context(db, device, point, principal)
+    slot = layout.aliases.get(slot, slot)
+    choice = next((c for c in layout.slots if c["key"] == slot), None) or layout.choices.get(slot)
     if choice is None:
         raise HTTPException(404, "This value is not recorded for this device")
     section, apertures, entries = choice["section"], {}, {}

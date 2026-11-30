@@ -88,6 +88,7 @@ async def test_group_slot_uses_each_points_coverage(admin, db, connection):
     from app.changes.derive import merge_policy_settings
     from app.mdm.service import ingest_computer
     from app.models.schema import ChangePolicy, Device, DeviceHistoryPoint, DeviceHistoryPreference, ObservationSpan
+    from app.summaries.evidence import digest
 
     # Legacy spans have a NULL coverage flag. The differently covered empty lists share the same section digest.
     cases = [
@@ -100,6 +101,8 @@ async def test_group_slot_uses_each_points_coverage(admin, db, connection):
         ({"groupMemberships": {}}, "not_observed", None),
         (None, "outside_aperture", None),
         ({"groupMemberships": [{"groupId": 1, "smartGroup": False}]}, "present", False),
+        ({"groupMemberships": [{"groupId": "1", "smartGroup": False}, {"groupId": 1, "smartGroup": False}]}, "present", False),
+        ({"groupMemberships": [{"groupId": "1", "smartGroup": False}, {"groupId": 1, "smartGroup": True}]}, "not_observed", None),
         ({"groupMemberships": [{"groupId": "1", "smartGroup": False}, {"smartGroup": True}]}, "present", False),
     ]
     start = datetime.now(UTC) - timedelta(days=len(cases))
@@ -136,21 +139,35 @@ async def test_group_slot_uses_each_points_coverage(admin, db, connection):
     try:
         choices = [c for c in (await detail(points[-1]))["choices"] if c.get("kind") == "group_membership"]
         assert [c["identity"] for c in choices] == [{"groupId": "1"}]
-        slot = choices[0]["key"]
-        (await admin.put(url + "/preferences", json={"point": points[-1], "slots": [slot]})).raise_for_status()
+        canonical_key = choices[0]["key"]
+        save_url = url + "/preferences"
+        (await admin.put(save_url, json={"point": points[-1], "slots": [canonical_key]})).raise_for_status()
+        # The original writer could save both representations. The first slot keeps its key and position.
+        pref = (await db.scalars(preference.execution_options(populate_existing=True))).one()
+        (string_slot,) = pref.slots
+        slot = "entry:" + digest([connection.id, "group_membership", {"groupId": 1}, "smartGroup"])
+        pref.slots = [{**string_slot, "key": slot, "identity": {"groupId": 1}}, string_slot]
+        await db.commit()
         expected = [{"state": state, "value": value} for _, state, value in cases]
         for i, point in enumerate(points):
             body = await detail(point)
             (value,) = body["values"]
+            assert value["key"] == slot
             assert {key: value[key] for key in ("state", "value")} == expected[i]
             assert value["before"] == (expected[i - 1] if i else None)
-            assert next(c["sample"] for c in body["choices"] if c["key"] == slot) == expected[i]
+            (sample,) = [c for c in body["choices"] if c.get("kind") == "group_membership" and c["identity"] == {"groupId": "1"}]
+            assert sample["key"] == slot and sample["sample"] == expected[i]
             previous = (await admin.get(url + "/previous", params={"point": point, "slot": slot})).raise_for_status().json()
             prior = next((j for j in reversed(range(i)) if expected[j] != expected[i]), None)
             if prior is None:
                 assert previous["previous"] is None
             else:
                 assert {k: previous["previous"][k] for k in ("id", "state", "value")} == {"id": points[prior], **expected[prior]}
+        stale = {"point": points[-1], "slots": [slot, canonical_key]}
+        assert (await admin.put(save_url, json=stale)).status_code == 422
+        saved = (await admin.put(save_url, json={**stale, "slots": [canonical_key]})).raise_for_status().json()
+        assert saved["slots"] == [slot]
+        assert (await detail(points[-1]))["values"][0]["key"] == slot
     finally:
         if original_slots is None:
             await db.execute(delete(DeviceHistoryPreference).filter_by(account_id=account_id))
