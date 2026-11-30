@@ -511,7 +511,9 @@ export function AISettingsPage() {
 
       <AIActivityEntry />
       <InventorySummarySettings />
-      <ExplainSettingsCard saved={saved} canWrite={canWrite} />
+      <ExplainSettingsCard saved={saved} canWrite={canWrite} openConnection={next => {
+        if (providers && !cardsLocked && provider !== next) selectCard(providers, detection, next);
+      }} />
 
       {detection && (
         <div className="rounded-lg border bg-card p-4">
@@ -536,7 +538,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 className="font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" className="font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&
@@ -602,7 +604,7 @@ export function AISettingsPage() {
           <select className="rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
             <option value="auto">{de ? "Automatisch" : "Automatic"}</option><option value="openai">OpenAI</option><option value="ollama">Ollama</option>
             <option value="compatible">{de ? "Anderer kompatibler Dienst" : "Another compatible service"}</option>
-          </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Ändert weder die URL noch das Protokoll." : "Attributes future calls. Does not change the endpoint or protocol."}</span>
+          </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Mit Ollama kann Erklären das aktive Kontextlimit eines festen Modells abfragen." : "Identifies the service in AI Activity. Choose Ollama to let Explain check the active context limit of a pinned model."}</span>
         </label>}
       </div>
 

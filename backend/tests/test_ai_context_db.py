@@ -60,6 +60,8 @@ async def test_pinned_input_window_and_exact_confirmation(db, client, provider):
         "apiKey": "synthetic-key",
         "hostReach": "custom" if anthropic else "docker_desktop",
     }
+    if not anthropic:
+        card["serviceKind"] = "compatible"
     path = f"/api/system/ai/configs/{provider.value}"
     assert (await client.put(path, json=card)).status_code == 200
     metadata = {"id": "fixture", "max_tokens": 9999}
@@ -104,6 +106,53 @@ async def test_pinned_input_window_and_exact_confirmation(db, client, provider):
     with pytest.raises(AIConsentMissing):
         await resolve(db, provider, respond)
     assert len(calls) == 6
+
+
+@pytest.mark.parametrize("custom", [False, True], ids=["native-auto", "configured-proxy"])
+async def test_pinned_ollama_uses_exact_running_model_then_its_saved_limit(db, client, custom):  # noqa: F811
+    base = BASE.replace("/v1", "/team/v1") if custom else "http://127.0.0.1:11434/v1"
+    pair = {"baseUrl": base, "model": "fixture:27b"}
+    card = pair | ({"serviceKind": "ollama", "apiKey": "synthetic-key"} if custom else {})
+    path = "/api/system/ai/configs/openai_compatible"
+    assert (await client.put(path, json=card)).status_code == 200
+    rows = [{"name": "fixture:2b", "context_length": 99999}]
+
+    def running(req):
+        assert req.url.path == ("/team/api/ps" if custom else "/api/ps")
+        assert req.method == "GET" and not req.content and "authorization" not in req.headers
+        return httpx.Response(200, json={"models": rows})
+
+    assert await resolve(db, Provider.openai_compatible, running) is None
+    assert (await client.put(path, json=card | {"verifiedWindow": pair | {"tokens": 4096}})).status_code == 200
+    for reported, expected in [(None, 4096), (False, 4096), ("32768", 4096), (8192, 8192), (2048, 2048)]:
+        rows[:] = [rows[0], {"name": pair["model"], "context_length": reported}]
+        assert await resolve(db, Provider.openai_compatible, running) == expected
+    assert [row.payload for row in await _ai_rows(db)] == [{"feature": "ai_model_listing", "fields": []}] * 6
+
+
+async def test_pinned_optional_census_preserves_compatible_metadata_and_consent(db, client):  # noqa: F811
+    card = {"baseUrl": BASE, "model": "fixture", "serviceKind": "ollama", "apiKey": "synthetic-key"}
+    assert (await client.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+    paths = []
+    withdraw = False
+
+    async def reply(req):
+        paths.append(req.url.path)
+        if req.url.path == "/api/ps":
+            assert "authorization" not in req.headers
+            if withdraw:
+                async with session_for_tenant(bound_tenant_id(db)) as admin:
+                    await _switches(admin, flag=True, consent=False)
+            return httpx.Response(404)
+        assert req.headers["authorization"] == "Bearer synthetic-key"
+        return httpx.Response(200, json={"data": [{"id": "fixture", "max_model_len": 2048}]})
+
+    assert await resolve(db, Provider.openai_compatible, reply) == 2048
+    withdraw = True
+    with pytest.raises(AIConsentMissing):
+        await resolve(db, Provider.openai_compatible, reply)
+    assert paths == ["/api/ps", "/v1/models", "/api/ps"]
+    assert len(await _ai_rows(db)) == 2
 
 
 @pytest.mark.parametrize(("reported", "version", "expected"), [(2048, "27.3", 2048), (None, "27.3", 8192), (None, "26.4", 4096)])

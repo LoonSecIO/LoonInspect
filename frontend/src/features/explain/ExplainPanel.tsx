@@ -100,7 +100,7 @@ function Panel({ click, close }: { click: Click; close: () => void }) {
   const flags = useHasPermission(PERMISSIONS.FEATURE_FLAG_WRITE);
   const reason = answer?.reason;
   const settings = reason === "flag_off" && flags ? "/settings/feature-flags" : read && write &&
-    (reason === "consent_off" ? "/settings/data-sharing" : ["no_provider", "setting_off", "inventory_disabled", "change_log_disabled"].includes(reason ?? "") && "/settings/ai");
+    (reason === "consent_off" ? "/settings/data-sharing" : ["no_provider", "setting_off", "inventory_disabled", "change_log_disabled", "context_window_unknown"].includes(reason ?? "") && "/settings/ai");
   const provenance = answer && [providerLabel(answer.provider ?? "", t.ai.providerLabels), answer.model].filter(Boolean).join(" / ");
   const omitted = answer?.facts.filter(f => f.kind === "script_status" || f.kind === "privacy") ?? [];
   function factText(fact: Fact) {
