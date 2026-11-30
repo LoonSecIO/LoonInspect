@@ -82,7 +82,7 @@ export function ExplainPanelProvider({ children }: PropsWithChildren) {
         error.detail === "Explain could not verify current access. Check the session and retry." ? "access" : code });
     }
   }
-  return <ExplainMenuProvider aiAvailable={available} onExplain={ask}>{children}
+  return <ExplainMenuProvider aiAvailable={available} onExplain={ask} contextKey={context}>{children}
     {click && <Panel click={click} close={close} />}
   </ExplainMenuProvider>;
 }

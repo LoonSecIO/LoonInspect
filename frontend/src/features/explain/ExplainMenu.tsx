@@ -22,8 +22,9 @@ function refocus(opener: HTMLElement) {
   opener.focus({ preventScroll: true });
 }
 
-export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsWithChildren<{
+export function ExplainMenuProvider({ aiAvailable, onExplain, contextKey, children }: PropsWithChildren<{
   aiAvailable: boolean;
+  contextKey?: string;
   /** `opener` already has focus again when this runs, so a dialog opened from here records
    *  it as the place to return to. */
   onExplain: (target: ExplainTarget, opener: HTMLElement) => void;
@@ -35,6 +36,8 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsW
   const item = useRef<HTMLButtonElement>(null);
   const handler = useRef(onExplain);
   useEffect(() => { handler.current = onExplain; }, [onExplain]);
+  // Back or a scope change can keep the same DOM node while changing what a click would explain.
+  useLayoutEffect(() => () => setMenu(null), [contextKey]);
 
   useLayoutEffect(() => {
     if (!menu || !box.current) return;
