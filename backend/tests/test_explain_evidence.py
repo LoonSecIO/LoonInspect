@@ -61,7 +61,8 @@ async def test_disclosure_tracks_actual_json_after_privacy_and_budget(collect):
     large = Fact("second", "label", "🌐" * 200, model_eligible=True)
     last = Fact("third", "small", "x", model_eligible=True)
     evidence = await collect(private, kept, kept, large, last)
-    model = evidence.for_model(context_tokens=1024, reserve_tokens=512)
+    # Leave room for the two small rows but not the next UTF-8 value, independent of the instruction version.
+    model = evidence.for_model(context_tokens=512 + len(explain.SYSTEM.encode()) + 128, reserve_tokens=512)
     payload = json.loads(model.data)
     assert payload == {"facts": [{"first": "一"}, {"first": "一"}], "omitted": 2}
     assert model.fields == tuple(sorted({key for row in payload["facts"] for key in row})) == ("first",)

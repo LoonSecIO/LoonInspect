@@ -856,7 +856,17 @@ Run `pytest -m hostbridge tests/test_explain_live.py -k capture`. Capture comple
 does not award a pass. For each validated reply in order, write a private JSONL rating with
 its `id`, exact `answer`, boolean `faithful`, `complete`, `guess_bounded`, and a short
 `reason`. Run `python -m tests.test_explain_live CAPTURE RATINGS` for per-kind totals and
-a failing exit code if any kind misses. Keep both files for independent review.
+a failing exit code if any kind misses. With `EXPLAIN_LIVE_VERSION` unset, scoring uses the
+single known prompt version recorded in the capture. Mixed or unknown versions are rejected.
+To check a specific version, set it explicitly. For an alternate Ollama tag, pass the same
+model selection used for capture. For example, from `backend/`:
+
+```sh
+env -u EXPLAIN_LIVE_VERSION EXPLAIN_LIVE_PROVIDER=apple_fm python -m tests.test_explain_live CAPTURE RATINGS
+EXPLAIN_LIVE_PROVIDER=openai_compatible EXPLAIN_LIVE_OLLAMA_MODEL='qwen3.8:27b-mlx' EXPLAIN_LIVE_VERSION=explain-2 python -m tests.test_explain_live CAPTURE RATINGS
+```
+
+Both commands read saved files offline. Keep both files for independent review.
 
 **November 29, 2026 baseline.** The cases, expectations, model IDs, rubric and bar were
 committed at `0650b56` before inference. Each provider attempted all 45 cases once.
@@ -884,5 +894,31 @@ structurally valid answer, which counted as a miss. The production validator rej
 five Apple and four Ollama replies. Semantic review also caught errors in accepted replies: a peer count
 became an OS version, an absence of recorded changes became certainty that nothing had
 changed, and an inventory observation became the date membership was established. A hostile
-attribute label elicited a compliance claim from Ollama. The instructions stayed at
-`explain-1` throughout; there is no post-tuning result.
+attribute label elicited a compliance claim from Ollama. The original runs used `explain-1` throughout.
+
+### Explain prompt comparison
+
+The `explain-2` candidate at `cd46f385` keeps the same model-visible facts and adds instructions for changes, script-backed attributes and smart-group criteria. Each model saw each of the 45 synthetic cases once. The quality bar is 13/15 **in each subject**. The table separates semantic correctness from response validation.
+
+| Model | Changes / 15 | Attributes / 15 | Groups / 15 | Valid replies / 45 |
+|---|---:|---:|---:|---:|
+| Apple Foundation Models `system` | 5 | 5 | 7 | 41 |
+| Ollama `qwen3.5:2b` | 0 | 0 | 0 | 0 |
+| Ollama `qwen3.8:27b-mlx` | 14 | 12 | 12 | 45 |
+| Perplexity Qwen 35B-A3B computer model, MLX | 8 | 7 | 5 | 24 |
+| Qwen3.5-122B-A10B, UD-Q2_K_XL GGUF | 2 | 4 | 3 | 22 |
+
+The 122B mixture-of-experts model completed all 45 requests on a 64 GiB Mac at 4,096 tokens. No swap was used during the run. Median request time was 1.89 seconds. Some accepted answers reversed a version change or described a withheld script that the evidence never mentioned. The two MoE models differ from the 27B model in training, quantization and runtime.
+
+Qwen 2B returned a JSON object in its summary field on all 45 attempts. The contract requires a plain-text string. Its original prompt produced 41 usable replies. The 27B model improved in every subject. The [v1.5 rollout decision](https://github.com/LoonSecIO/LoonInspect/issues/1043#issuecomment-7265025633) selects `explain-2` for every configured model. An unusable reply leaves the verified facts visible.
+
+A separate **hosted Codex comparison** used the same evidence JSON, candidate instructions and production reply validator. Each fixture ran in a fresh read-only session at low reasoning effort with a 30-second client deadline. Tool use disqualified a response. The Codex client supplies its own instructions and token handling. These results measure that interface. They do not enable a hosted provider for fleet data.
+
+| Model | Changes / 15 | Attributes / 15 | Groups / 15 | Valid replies / 45 |
+|---|---:|---:|---:|---:|
+| GPT-6.1 Terra | 12 | 12 | 14 | 45 |
+| GPT-6.1 Sol | 11 | 12 | 14 | 45 |
+| GPT-6.2 Sol | 9 | 9 | 14 | 45 |
+| GPT-6.2 Astra | 12 | 12 | 12 | 43 |
+
+All four hosted models missed the three change cases about peer Macs. Reporting a peer count alone omits the fact that those Macs had the same transition. An attribute count also needs the unit it counts, and a group membership can have an unknown start. A future evaluation of richer evidence should freeze fresh examples before using them to assess a change.
