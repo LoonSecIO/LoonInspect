@@ -18,6 +18,8 @@ import { PROVIDER_ORDER, type SavedByProvider } from "@/features/ai/savedState";
  * a hint for which offered card opens selected, and it gates nothing in the backend: a call
  * naming `apple_fm` is judged, gated and logged like any other, wherever this runs.
  *
+ * The native Apple silicon app reaches the same provider directly over loopback.
+ *
  * The two cut opposite ways: a card is offered where the reading proves its default can work
  * or this server holds settings for it, a default withheld only where the reading proves it
  * cannot. Before the read there is neither.
@@ -29,7 +31,7 @@ import { PROVIDER_ORDER, type SavedByProvider } from "@/features/ai/savedState";
 export const HOST_ALIAS = "host.docker.internal";
 
 /** What the two decisions read, and `null` until `GET /api/system/ai/host` has settled. */
-export type DetectionReading = Pick<HostDetection, "alias" | "aliasResolves" | "dockerDesktopOnMacos"> | null;
+export type DetectionReading = Pick<HostDetection, "runtime" | "alias" | "aliasResolves" | "dockerDesktopOnMacos"> | null;
 
 /** The cards the page offers, in the order it shows them, from the reading and the cards
  *  this server holds settings for. The Apple card's default needs both halves of its reach:
@@ -46,7 +48,7 @@ export type DetectionReading = Pick<HostDetection, "alias" | "aliasResolves" | "
  *
  *  The other two are offered everywhere — one takes any URL, the other a public endpoint. */
 export function offeredProviders(detection: DetectionReading, saved: SavedByProvider): readonly Provider[] {
-  const appleWorks = detection !== null && detection.dockerDesktopOnMacos && detection.aliasResolves;
+  const appleWorks = detection?.runtime === "mac_app" || (detection?.dockerDesktopOnMacos && detection.aliasResolves);
   const appleOffered = appleWorks || saved.apple_fm !== undefined;
   return appleOffered ? PROVIDER_ORDER : PROVIDER_ORDER.filter((candidate) => candidate !== "apple_fm");
 }

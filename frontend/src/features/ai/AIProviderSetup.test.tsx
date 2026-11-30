@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { apiRequest } from "@/config/api";
+import { LocaleProvider } from "@/i18n/LocaleContext";
+import { AISettingsPage } from "./AISettingsPage";
+
+vi.mock("@/config/api", async (original) => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
+vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
+vi.mock("@/features/settings/flagStore", () => ({ useFeatureFlagStore: () => true }));
+vi.mock("./AIActivityEntry", () => ({ AIActivityEntry: () => null }));
+vi.mock("./ExplainSettingsCard", () => ({ ExplainSettingsCard: () => null }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+const apple = { provider: "apple_fm", baseUrl: "http://127.0.0.1:1976/v1", model: "system", key: "none" };
+const compatible = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", model: "initial", key: "optional" };
+const summary = { enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" };
+
+const modelList = (ids: string[]) => ({ models: ids.map(id => ({ id })), latencyMs: 10, error: null });
+function setup(list = async () => modelList(["other-model"])) {
+  const configs: unknown[] = [];
+  const reads: Record<string, unknown> = {
+    "/system/data-sharing": { aiInference: true },
+    "/system/ai/host": { runtime: "mac_app", hostOs: "macos", appleSilicon: true, evidence: {} },
+    "/system/ai/providers": { entries: [apple, compatible].map(e => ({ ...e, models: [e.model], usesHostReach: false })), reasoningEfforts: [] },
+    "/system/ai/configs": { configs }, "/inventory-summaries/settings": summary
+  };
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+    if (path === "/system/ai/configs/apple_fm" && opts?.method === "PUT") {
+      const card = { ...apple, hostReach: "custom", hasKey: false, reasoningEffort: null };
+      configs.push(card);
+      return card;
+    }
+    if (path === "/inventory-summaries/settings" && opts?.method === "PUT") return opts.json;
+    if (path === "/system/ai/models") return list();
+    return reads[path];
+  });
+  render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+}
+
+it("takes an unsaved Apple inventory provider through endpoint setup and then enables summaries", async () => {
+  setup();
+  await screen.findByDisplayValue(apple.baseUrl);
+  fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+  fireEvent.click(screen.getByLabelText("Enable inventory summaries"));
+  const save = screen.getByRole("button", { name: "Save inventory settings" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("link", { name: /configure.*endpoint/i }));
+  await screen.findByDisplayValue(apple.baseUrl);
+  fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  expect(await screen.findByText("Inventory summary settings saved.")).toBeTruthy();
+  expect(apiRequest).toHaveBeenCalledWith("/inventory-summaries/settings", { method: "PUT", json: { ...summary, enabled: true } });
+});
+
+it("lets the operator pick a returned model alongside the editable model field", async () => {
+  setup();
+  await screen.findByDisplayValue(apple.baseUrl);
+  fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Load models" }));
+  const choices = await screen.findByRole("combobox", { name: "Models from this endpoint" });
+  expect((screen.getByLabelText("Model", { exact: true }) as HTMLInputElement).value).toBe("initial");
+  fireEvent.change(choices, { target: { value: "other-model" } });
+  expect((screen.getByLabelText("Model", { exact: true }) as HTMLInputElement).value).toBe("other-model");
+  fireEvent.change(screen.getByDisplayValue(compatible.baseUrl), { target: { value: "https://different.example/v1" } });
+  expect(screen.queryByRole("combobox", { name: "Models from this endpoint" })).toBeNull();
+});
+
+it("keeps an empty listing editable and discards a late reply from the previous endpoint", async () => {
+  let resolve!: (reply: ReturnType<typeof modelList>) => void;
+  const pending = new Promise<ReturnType<typeof modelList>>(done => { resolve = done; });
+  const list = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(modelList([]));
+  setup(list);
+  await screen.findByDisplayValue(apple.baseUrl);
+  fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Load models" }));
+  fireEvent.change(screen.getByDisplayValue(compatible.baseUrl), { target: { value: "https://second.example/v1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Load models" }));
+  await screen.findByText(/The endpoint returned no models/);
+  await act(async () => { resolve(modelList(["previous-model"])); await pending; });
+  expect(screen.queryByText("previous-model")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Model", { exact: true }), { target: { value: "manual-id" } });
+  expect(screen.getByDisplayValue("manual-id")).toBeTruthy();
+});

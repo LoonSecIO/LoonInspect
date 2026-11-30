@@ -351,7 +351,7 @@ What ships, where it lives, and what was proven against it.
   verbatim. English and German.
 - **Model listing (#322, same day).** "Load models" beside the Model field asks the endpoint
   what it serves — `GET {base}/models` on the OpenAI wire, `GET {base}/v1/models?limit=500` on
-  Anthropic's — through `POST /api/system/ai/models`, and fills the suggestions from the reply.
+  Anthropic's — through `POST /api/system/ai/models`, and lists the returned IDs in a picker beside the editable Model field.
   The gate learned one word for it: `require_ai(..., carries_no_fleet_data=True)` declares a
   control-plane call that leaves the pod carrying nothing of the fleet; the flag, the consent
   and the share-log row are all still required, and the row records `fields: []`, which is

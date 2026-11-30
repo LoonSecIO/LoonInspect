@@ -2711,6 +2711,10 @@ export const de: Translations = {
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      configureEndpoint: "Diesen Anbieter unter Endpunkt konfigurieren",
+      saveEndpointFirst: "Speichern Sie die Verbindung des Anbieters, bevor Sie Zusammenfassungen aktivieren.",
+      providerNotOffered: "Dieser Anbieter ist hier nicht verfügbar. Wählen Sie einen anderen Anbieter für Inventar-Zusammenfassungen.",
+      checkingConnections: "Gespeicherte Verbindungen werden abgerufen. Laden Sie Einstellungen › KI bei einem Lesefehler erneut.",
       "title": "Inventar-Zusammenfassungen",
       "description": "Nur relevante Änderungen senden eine separate SIEM-Zusammenfassung: Apps und ihre Befunde, Betriebssystemversion und Build, FileVault, SIP, Gatekeeper, Firewall und die Erweiterungsattribute, die das Änderungsprotokoll erfasst. Ohne Änderungen wird lokal „No updates“ gespeichert, ohne KI-Aufruf oder zusätzliches SIEM-Ereignis. Ausstehende Zusammenfassungen verfallen nach einer Stunde.",
       "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsprotokoll bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
@@ -2756,7 +2760,13 @@ export const de: Translations = {
     consentToggleOn: "Einwilligung erteilen",
     consentToggleOff: "Einwilligung widerrufen",
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
-    detectionHeading: "Wo dieser Container läuft",
+    detectionHeading: "Wo LoonInspect läuft",
+    nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
+    nativeAppleHelp: "Starten Sie fm serve auf diesem Mac und verwenden Sie das Modell system.",
+    listedModels: "Modelle von diesem Endpunkt",
+    chooseListedModel: "Ein aufgeführtes Modell auswählen",
+    modelsLoadFailed: "Die Modellliste konnte nicht gelesen werden. Prüfen Sie die Basis-URL, geben Sie bei Bedarf den API-Schlüssel ein und versuchen Sie es erneut.",
+    noListedModels: "Der Endpunkt hat keine Modelle geliefert. Prüfen Sie seine Basis-URL und verfügbaren Modelle oder geben Sie einen Modellnamen ein.",
     detectionDockerDesktopMac: "Docker Desktop unter macOS erkannt.",
     detectionDockerDesktop: "Docker Desktop erkannt; das Host-Betriebssystem ließ sich aus dem Container nicht erkennen.",
     detectionUnknown: "Laufzeitumgebung aus dem Container nicht erkannt. Wählen Sie selbst eine Karte.",
@@ -2770,7 +2780,7 @@ export const de: Translations = {
       "host.docker.internal ist aus diesem Container nicht auflösbar, der lokale Standardwert kann hier also nicht funktionieren. Geben Sie die Adresse eines Endpunkts ein, den dieser Container erreicht.",
     providersHeading: "Endpunkt",
     providerLabels: {
-      apple_fm: "Apple Foundation Models über Docker Desktop",
+      apple_fm: "Apple Foundation Models",
       openai_compatible: "OpenAI-kompatibel",
       anthropic: "Anthropic"
     },

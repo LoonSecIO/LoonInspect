@@ -173,7 +173,7 @@ describe("the Prompt bar's status line — never a status the page no longer kno
   it("reads as it did before", () => {
     expect(statusLine(null, ta)).toBeNull();
     expect(statusLine(reading, ta)).toEqual({
-      text: "Changes Prompt bar: shown (uses Apple Foundation Models via Docker Desktop unless a user picks another; 2 providers saved)",
+      text: "Changes Prompt bar: shown (uses Apple Foundation Models unless a user picks another; 2 providers saved)",
       failed: false
     });
     expect(statusLine({ status: { available: true, reason: null, providers: [shown.providers[1]] } }, ta)?.text).toBe(
@@ -358,8 +358,8 @@ describe("openingCard — the newest read of the saved cards wins the opening se
  */
 describe("cardAfterOffer — the page never sits on a card the row does not show", () => {
   // The pod's reading and this Mac's, as `GET /api/system/ai/host` returns them.
-  const POD: DetectionReading = { alias: "host.docker.internal", aliasResolves: false, dockerDesktopOnMacos: false };
-  const MAC: DetectionReading = { alias: "host.docker.internal", aliasResolves: true, dockerDesktopOnMacos: true };
+  const POD: DetectionReading = { runtime: "unknown", alias: "host.docker.internal", aliasResolves: false, dockerDesktopOnMacos: false };
+  const MAC: DetectionReading = { runtime: "docker_desktop", alias: "host.docker.internal", aliasResolves: true, dockerDesktopOnMacos: true };
   const APPLE_ONLY: SavedByProvider = byProvider([config("apple_fm")]);
 
   it("nothing moves under an operator who did not ask it to", () => {

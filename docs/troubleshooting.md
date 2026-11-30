@@ -105,7 +105,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **O** | §11 | The Prompt bar reads *shown* and stays missing after a reload |
 | **P** | §12 | A connection's row says nothing while every one of its runs fails |
 | **Q** | §13 | **AI features** reads **On** and Settings › AI still refuses |
-| **R** | §14 | *Where this container runs* names a runtime the machine is not |
+| **R** | §14 | *Where LoonInspect runs* names a runtime the machine is not |
 | **S** | §15 | A collapse line for an object that still exists in Jamf |
 | **T** | §16 | A finished device sweep whose log has no *device census* line |
 | **U** | §17 | The baseline rule catalogue will not load, or a sum does not close |
@@ -2153,16 +2153,24 @@ If the card cannot load Explain settings, reload Settings › AI. During an upgr
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
-That card is offered where its default can work: LoonInspect under **Docker Desktop on
-an Apple Silicon Mac**, with **`host.docker.internal` resolving from inside the container**.
-Apple's `fm serve` runs on the Mac, never in the container, and that name is how the
-container reaches it. Anywhere else the card is withheld on purpose — it is not a feature
-this build lost, and the panel **Where this container runs** says so in a sentence under its
-evidence. One exception keeps it on the page anywhere: a server that holds settings saved for
-that card shows it, saying on the card itself that that is why, so **Remove** stays reachable
-(step 3). The **OpenAI-compatible** and **Anthropic** cards are offered everywhere.
+In the **Apple silicon Mac app**, open **Settings › AI › Endpoint** and select **Apple
+Foundation Models**. Start `fm serve` on the Mac, use `http://127.0.0.1:1976/v1` with
+model `system`, then click **Save** under Endpoint. Return to **Inventory summaries**,
+select Apple, enable summaries, and click **Save inventory settings**. The inventory
+form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
+in the inventory selector while hiding its Endpoint card.
 
-1. **Read *Where this container runs*, and the *Evidence* line under it** — the kernel, the
+**OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
+Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
+If the list is empty, check that the server has installed models and that its base URL
+ends in `/v1` for Ollama. In the native Mac app the local Ollama default is
+`http://127.0.0.1:11434/v1`. If the server requires authentication, enter its key in
+the card for this request. Click **Save** to keep the selected model.
+
+**In a container**, the Apple card is offered under Docker Desktop on Apple silicon
+when the host alias resolves, or when an Apple connection is already saved.
+
+1. **Read *Where LoonInspect runs*, and the *Evidence* line under it** — the kernel, the
    CPU implementer, and the alias. They decide whether the card is offered on the reading
    alone; a card this server holds settings for is on the page whatever they say (step 3):
    - *host.docker.internal resolves*, and the verdict names macOS → the card is offered.
@@ -2185,7 +2193,7 @@ that card shows it, saying on the card itself that that is why, so **Remove** st
    `localhost`, which inside a container is the container — press **Send** once to prove it
    answers, then **Save**. Anthropic's card needs no local endpoint at all.
 3. **The Prompt bar names the card while the evidence says it cannot work.** *Changes Prompt
-   bar: shown (uses Apple Foundation Models via Docker Desktop)* under an evidence line saying
+   bar: shown (uses Apple Foundation Models)* under an evidence line saying
    the alias does not resolve means this server holds settings saved for that card — from a
    Mac, or from a database restored here — and the bar will dial it and fail. That is why the
    card is on this page at all, and the card says so. Select it, press **Remove**: the card
@@ -2200,7 +2208,7 @@ that card shows it, saying on the card itself that that is why, so **Remove** st
    implementer is Apple's `0x61`. Neither of those on an Apple Silicon Mac under Docker
    Desktop is reportable state **R**.
 
-**R.** *Where this container runs* reads a runtime or host OS the machine is not, under
+**R.** *Where LoonInspect runs* reads a runtime or host OS the machine is not, under
 Docker Desktop on an Apple Silicon Mac; or the alias reads *does not resolve* while `docker
 compose exec -T app getent hosts host.docker.internal` answers with an address. Report the
 *Evidence* line, the body of `GET /api/system/ai/host`, `docker compose exec -T app cat
