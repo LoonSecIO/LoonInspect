@@ -6,7 +6,7 @@ from io import StringIO
 
 from sqlalchemy import select
 
-from app.mdm.jamf.contract import canonicalize_computer, canonicalize_extension_attribute_definition
+from app.mdm.jamf.contract import canonicalize_computer, canonicalize_extension_attribute_definition, canonicalize_static_group
 from app.models.schema import Collection, Device, DeviceExtensionAttribute, InstalledApp
 from app.observations.ledger import record_observation
 from tests.patch_plan_fixtures import accounts, admin, flag_off, github, inventory, pytestmark, viewer  # noqa: F401
@@ -24,6 +24,9 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
         )
 
     ea = f"ea:{connection}:19"
+    group_key = f"group:{connection}:41"
+    await observe(canonicalize_static_group({"id": "41", "name": "Pilot group"}))
+    await observe(canonicalize_computer({"id": "3", "groupMemberships": [{"groupId": "17"}, {}]}, ["group_memberships"]))
     boolean = "field:general.remoteManagement.managed"
     for subject, managed in (("1", False), ("2", True)):
         await observe(
@@ -32,7 +35,7 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
                     "id": subject,
                     "general": {"remoteManagement": {"managed": managed}},
                     "hardware": {"openRamSlots": int(managed)},
-                    "groupMemberships": [{"groupId": "41"}] if subject == "1" else [],
+                    "groupMemberships": [{"groupId": "41"}, {}] if subject == "1" else [],
                 }
             )
         )
@@ -77,13 +80,18 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
         (boolean, "false", {"1": [False], "2": [True], "3": None}),
         ("field:hardware.openRamSlots", "0", {"1": [0], "2": [1], "3": None}),
         (ea, "Pilot", {"1": ["Pilot", "50%", " "], "2": ["Beta"], "3": []}),
+        (group_key, "in", {"1": ["in"], "2": ["not_in"], "3": ["unknown"]}),
     ):
         for operator, ids in ((None, "123"), ("is", "1"), ("is_not", "2"), ("unknown", "3")):
-            response = await listing(key, [rule(key, operator, target)] if operator else [])
+            response = await listing(key, [rule(key, operator, "" if operator == "unknown" else target)] if operator else [])
             assert response.status_code == 200, response.text
             rows = {row["externalId"]: row["attributeValues"] for row in response.json()["items"]}
             assert rows == {i: expected[i] for i in ids}
             await assert_csv_parity(response)
+    for operator, value, ids in (("is_not", "not_in", "1"), ("is_not", "unknown", "12"), ("is", "unknown", "3")):
+        response = (await listing(group_key, [rule(group_key, operator, value)])).raise_for_status()
+        assert {row["externalId"] for row in response.json()["items"]} == set(ids)
+        await assert_csv_parity(response)
     for operator, expected in (("is", "1"), ("is_not", "2")):
         group = {"field": "group", "key": str(connection), "operator": operator, "value": "41"}
         for answer, device in (("Pilot", "1"), ("Beta", "2")):
@@ -105,6 +113,10 @@ async def test_registry_conditions_and_page_answers(db, admin, viewer, inventory
     await db.commit()
     response = await listing(ea, [rule(ea, "unknown", "")], remote.mdm_connection_id)
     assert response.json()["items"] and all(row["attributeValues"] is None for row in response.json()["items"])
+    for operator, value in (("unknown", ""), ("is_not", "in")):
+        response = (await listing(group_key, [rule(group_key, operator, value)], remote.mdm_connection_id)).raise_for_status()
+        assert response.json()["total"] == 0
+        await assert_csv_parity(response)
     scope = {"connectionId": connection, "rules": [rule(ea, "is", "Pilot")]}
     response = await admin.post("/api/application-patch-plans", json={"scope": scope, "appHashes": [app_hash]})
     assert response.status_code == 201, response.text

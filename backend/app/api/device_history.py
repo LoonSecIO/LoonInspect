@@ -14,6 +14,7 @@ from app.core.ai import ai_features_enabled
 from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
 from app.core.permissions import Permission
+from app.mdm.jamf.contract import has_group_id
 from app.models.schema import Device, InventorySummarySettings, ObservationEntry, ObservationSection
 from app.models.schema import DeviceHistoryPoint as Point
 from app.models.schema import DeviceHistoryPreference as Preference
@@ -147,6 +148,8 @@ def choices_for(docs, policy, connection_id):
         choices[key] = {"key": key, "label": label, "section": "applications", "field": key.split(".")[1]}
     for rule in ENTRY_RULES:
         for body in docs.get(rule.section, []):
+            if rule.kind == "group_membership" and not has_group_id(body):
+                continue
             identity = {k: body.get(k) for k in rule.identity}
             # Connection-local definition IDs must not identify an EA/group on another connector.
             connection = None if rule.kind == "application" else connection_id
@@ -169,7 +172,7 @@ def choices_for(docs, policy, connection_id):
     return {key: {**c, "enabled": eligible(c, policy)} for key, c in choices.items()}
 
 
-def value_for(choice, docs, aperture, assessment, connection_id):
+def value_for(choice, docs, aperture, assessment, connection_id, *, group_memberships_complete=None):
     if not choice["enabled"]:
         return {"state": "disabled", "value": None}
     section, key = choice["section"], choice["key"]
@@ -186,7 +189,16 @@ def value_for(choice, docs, aperture, assessment, connection_id):
     if choice.get("kind"):
         if choice.get("connectionId") not in (None, connection_id):
             return {"state": "not_observed", "value": None}
-        matches = [body for body in docs[section] if all(body.get(k) == v for k, v in choice["identity"].items())]
+        identity = choice["identity"]
+        if choice["kind"] == "group_membership":
+            if not has_group_id(identity):  # A saved slot from a malformed legacy entry.
+                return {"state": "not_observed", "value": None}
+            group_id = str(identity["groupId"])
+            matches = [body for body in docs[section] if has_group_id(body) and str(body["groupId"]) == group_id]
+            if not matches and not group_memberships_complete:
+                return {"state": "not_observed", "value": None}
+        else:
+            matches = [body for body in docs[section] if all(body.get(k) == v for k, v in identity.items())]
         if not matches:
             return {"state": "empty", "value": None}
         values = [path_value(body, choice["field"]) for body in matches]
@@ -274,13 +286,31 @@ async def detail(
         previous_assessment = previous.assessment if previous else None
         previous_aperture = await aperture_sections(db, previous_span.aperture_digest)
     aperture = await aperture_sections(db, span.aperture_digest)
+
+    def selected_value(choice):
+        return value_for(
+            choice,
+            docs,
+            aperture,
+            recorded.assessment if recorded else None,
+            device.mdm_connection_id,
+            group_memberships_complete=span.group_memberships_complete,
+        )
+
     values = []
     for choice in slots:
         values.append(
             {
                 **choice,
-                **value_for(choice, docs, aperture, recorded.assessment if recorded else None, device.mdm_connection_id),
-                "before": value_for(choice, previous_docs, previous_aperture, previous_assessment, device.mdm_connection_id)
+                **selected_value(choice),
+                "before": value_for(
+                    choice,
+                    previous_docs,
+                    previous_aperture,
+                    previous_assessment,
+                    device.mdm_connection_id,
+                    group_memberships_complete=previous_span.group_memberships_complete,
+                )
                 if prior_key
                 else None,
             }
@@ -306,13 +336,7 @@ async def detail(
         "observedAt": row["observed_at"],
         "collectedAt": row["collected_at"],
         "values": values,
-        "choices": [
-            {
-                **choice,
-                "sample": value_for(choice, docs, aperture, recorded.assessment if recorded else None, device.mdm_connection_id),
-            }
-            for choice in options.values()
-        ],
+        "choices": [{**choice, "sample": selected_value(choice)} for choice in options.values()],
         "baseline": prior_key is None,
         "recordedSections": recorded_sections,
         "assessment": recorded.assessment if recorded else None,
@@ -376,7 +400,14 @@ async def previous_value(
             contents[digest] = ({section: []} if digest else {}) if own else await documents(db, then, section, entries)
         if then.aperture_digest not in apertures:
             apertures[then.aperture_digest] = await aperture_sections(db, then.aperture_digest)
-        value = value_for(choice, contents[digest], apertures[then.aperture_digest], assessment, device.mdm_connection_id)
+        value = value_for(
+            choice,
+            contents[digest],
+            apertures[then.aperture_digest],
+            assessment,
+            device.mdm_connection_id,
+            group_memberships_complete=then.group_memberships_complete,
+        )
         return value, (value["state"], json.dumps(value["value"], sort_keys=True, default=str))
 
     selected = (await value_at(span, recorded.assessment if recorded else None))[1]  # State and JSON: 0, false, missing differ.
