@@ -41,10 +41,13 @@ it("dismisses the menu on Back even when the same value stays mounted", async ()
   { initialEntries: ["/devices?days=30", "/devices?days=90"], initialIndex: 1 });
   render(<RouterProvider router={router} />);
   const row = screen.getByText("Selected change");
-  fireEvent.contextMenu(row);
-  expect(screen.getByRole("menuitem")).toBeTruthy();
+  const opener = screen.getByRole("button");
+  opener.focus();
+  fireEvent.keyDown(opener, { key: "ContextMenu" });
+  expect(document.activeElement).toBe(screen.getByRole("menuitem"));
   await act(() => router.navigate(-1));
   expect(screen.getByText("Selected change")).toBe(row);
+  expect(document.activeElement).toBe(opener);
   expect(screen.queryByRole("menuitem")).toBeNull();
   expect(vi.mocked(apiRequest).mock.calls.every(([path]) => path === "/explain/status")).toBe(true);
 });

@@ -124,12 +124,14 @@ it.each(["viewport", "container"])("ignores a queued %s scroll but closes when t
   try {
     scroller.scrollTop = 12;
     fireEvent.contextMenu(marked);
+    expect(scroller.classList.contains("explain-menu-no-anchor")).toBe(true);
     fireEvent.scroll(eventTarget);
     expect(screen.getByRole("menuitem")).toBe(document.activeElement);
     scroller.scrollTop = 13;
     fireEvent.scroll(eventTarget);
     expect(screen.queryByRole("menuitem")).toBeNull();
     expect(document.activeElement).toBe(ask);
+    expect(scroller.classList.contains("explain-menu-no-anchor")).toBe(false);
   } finally {
     scroller.scrollTop = previous;
   }

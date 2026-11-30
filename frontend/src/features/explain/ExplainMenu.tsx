@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { CircleQuestionMark } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -37,7 +37,14 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, contextKey, childr
   const handler = useRef(onExplain);
   useEffect(() => { handler.current = onExplain; }, [onExplain]);
   // Back or a scope change can keep the same DOM node while changing what a click would explain.
-  useLayoutEffect(() => () => setMenu(null), [contextKey]);
+  const dismissForContext = useEffectEvent(() => {
+    if (menu && box.current?.contains(document.activeElement)) {
+      // After the portal unmounts, preserve focus chosen by the new page, if any.
+      queueMicrotask(() => { if (document.activeElement === document.body) refocus(menu.opener); });
+    }
+    setMenu(null);
+  });
+  useLayoutEffect(() => () => dismissForContext(), [contextKey]);
 
   useLayoutEffect(() => {
     if (!menu || !box.current) return;
@@ -52,6 +59,8 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, contextKey, childr
     const positions = new Map<Element, [number, number]>();
     for (let node: Element | null = menu.opener; node; node = node.parentElement) {
       positions.set(node, [node.scrollLeft, node.scrollTop]);
+      // Keep a late inventory render from scrolling this container to maintain its anchor.
+      node.classList.add("explain-menu-no-anchor");
     }
     const outside = (event: PointerEvent) => {
       if (!box.current?.contains(event.target as Node)) setMenu(null);
@@ -76,6 +85,7 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, contextKey, childr
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", scrolled, true);
       gone.disconnect();
+      for (const node of positions.keys()) node.classList.remove("explain-menu-no-anchor");
     };
   }, [menu]);
 
