@@ -31,7 +31,7 @@ it("links from a Mac's inventory, observation and Changes using exact source IDs
       change: "added", details: {}, newValue: {}, observedAt: "2026-11-28", collectedAt: "2026-11-28" },
       { id: 2, mdmConnectionId: 7, subjectKind: "computer", subjectId: "23", section: "group_memberships",
         entryKind: "group_membership", entryLabel: "Earlier group", entryIdentity: { groupId: "6" }, change: "removed",
-        membershipUnknownSide: "current", details: { criteriaChanged: false }, observedAt: "2026-11-28" }] };
+        membershipEditEvidence: "unverified_absence", details: { criteriaChanged: false }, observedAt: "2026-11-28" }] };
     return { sections: [], entries: [] };
   });
   const ask = vi.fn();

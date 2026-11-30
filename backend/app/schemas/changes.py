@@ -30,8 +30,8 @@ class DeviceChangeOut(_Base):
     entry_identity: dict | None
     entry_label: str | None
     change: str
-    membership_unknown_side: Literal["previous", "current"] | None = Field(
-        default=None, description="Side of a recorded group edit whose inventory cannot establish nonmembership."
+    membership_edit_evidence: Literal["unverified_absence", "listed_both", "unidentified"] | None = Field(
+        default=None, description="Qualification of a recorded group addition or removal based on retained evidence."
     )
     old_value: dict | None
     new_value: dict | None

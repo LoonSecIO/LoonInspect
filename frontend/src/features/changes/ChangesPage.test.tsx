@@ -265,13 +265,17 @@ it("qualifies retained membership edits and suppresses their unverified cause", 
   const group = { ...row, field: null, section: "group_memberships", entryKind: "group_membership",
     entryIdentity: { groupId: "7" }, details: { criteriaChanged: false } };
   const items: DeviceChange[] = [
-    { ...group, change: "added", membershipUnknownSide: "previous" },
-    { ...group, id: 871, change: "removed", membershipUnknownSide: "current" }
+    { ...group, change: "added", membershipEditEvidence: "unverified_absence" },
+    { ...group, id: 871, change: "removed", membershipEditEvidence: "unverified_absence" },
+    { ...group, id: 872, change: "removed", membershipEditEvidence: "listed_both" },
+    { ...group, id: 873, change: "added", entryIdentity: { groupId: null }, membershipEditEvidence: "unidentified" }
   ];
-  vi.mocked(listChanges).mockResolvedValue({ items, total: 2, devicesTotal: 1, page: 1, pageSize: 50 });
+  vi.mocked(listChanges).mockResolvedValue({ items, total: items.length, devicesTotal: 1, page: 1, pageSize: 50 });
   open();
-  expect(await screen.findByRole("cell", { name: en.changes.previousMembershipUnknown })).toBeTruthy();
-  expect(screen.getByRole("cell", { name: en.changes.currentMembershipUnknown })).toBeTruthy();
+  expect(await screen.findByRole("cell", { name: en.changes.recordedAddition + " " + en.changes.previousMembershipUnknown })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: en.changes.recordedRemoval + " " + en.changes.currentMembershipUnknown })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: en.changes.recordedRemoval + " " + en.changes.listedBoth })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: en.changes.recordedAddition + " " + en.changes.unidentifiedGroup })).toBeTruthy();
   expect(screen.queryByText(en.changes.deviceDrifted)).toBeNull();
 });
 

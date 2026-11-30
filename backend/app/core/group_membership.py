@@ -1,6 +1,6 @@
 """Jamf's observed group definitions and connection-local membership projection."""
 
-from sqlalchemy import and_, case, func, null, or_, select
+from sqlalchemy import and_, case, func, null, or_, select, true
 from sqlalchemy.orm import aliased
 
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP
@@ -48,50 +48,78 @@ def membership_answers(devices, connection, group):
     )
 
 
-def membership_absent_span():
-    return case((DeviceChange.change == "added", DeviceChange.previous_span_id), else_=DeviceChange.span_id)
+def opposite_membership_span(change=DeviceChange):
+    return case((change.change == "added", change.previous_span_id), else_=change.span_id)
 
 
-def membership_unknown_side(*, use_inventory=True):
-    """Which side of a retained group edit lacks evidence of absence, if either."""
-    change = DeviceChange
+def valid_group_id(gid):
+    kind = func.jsonb_typeof(gid)
+    return or_(
+        and_(kind == "string", func.btrim(gid.astext) != ""),
+        and_(kind == "number", gid.astext.regexp_match(r"^-?[0-9]+$")),
+    )
+
+
+def membership_edit_evidence(change=DeviceChange, *, use_inventory=True):
+    """Qualify a retained add/remove using the entry's ID and the observation on its opposite side."""
+    span, section, entry = ObservationSpan, ObservationSection, ObservationEntry
+    gid = change.entry_identity["groupId"]
     membership_edit = and_(
         change.subject_kind == SUBJECT_COMPUTER,
         change.section == "group_memberships",
         change.entry_kind == "group_membership",
         change.change.in_(("added", "removed")),
     )
-    side = case((change.change == "added", "previous"), else_="current")
+    evidence = "unverified_absence"
     if use_inventory:
-        complete = (
-            select(ObservationSpan.id)
-            .where(ObservationSpan.id == membership_absent_span(), ObservationSpan.group_memberships_complete.is_(True))
-            .correlate(change)
+        # The retained edit supplies one sighting. Check the *other* observation for the
+        # same logical ID before interpreting coverage, including in pre-migration spans.
+        digests = func.jsonb_array_elements_text(section.entry_digests).table_valued("value").render_derived()
+        entry_id = entry.body["groupId"]
+        listed = (
+            select(1)
+            .select_from(section)
+            .join(digests, true())
+            .join(entry, entry.digest == digests.c.value)
+            .where(
+                section.digest == span.section_digests["group_memberships"].astext,
+                section.section == "group_memberships",
+                entry.kind == "group_membership",
+                valid_group_id(entry_id),
+                entry_id.astext == gid.astext,
+            )
+            .correlate(span, change)
             .exists()
         )
-        side = case((~complete, side))
-    return case((membership_edit, side))
+        state = (
+            select(_membership_state(listed, span.group_memberships_complete))
+            .where(span.id == opposite_membership_span(change))
+            .correlate(change)
+            .scalar_subquery()
+        )
+        evidence = case({"in": "listed_both", "not_in": null()}, value=state, else_=evidence)
+    return case((membership_edit, case((valid_group_id(gid).is_not(True), "unidentified"), else_=evidence)))
 
 
 def membership_tracked(policy, group):
     return not policy.group_muted(group) and all(policy.entry_enabled("group_membership", op) for op in ("added", "removed"))
 
 
-def membership_transitions(pop, same_subject, connection, group, recorded_spans=None):
-    """Observed transitions without a recorded edit, including suppressed removals and aperture changes."""
-    span, previous = ObservationSpan, aliased(ObservationSpan)
+def group_section_members(group):
     section, entry = ObservationSection, ObservationEntry
-    digest = span.section_digests["group_memberships"].astext
-    was = previous.section_digests["group_memberships"].astext
     gid = entry.body["groupId"]
-    gid_type = func.jsonb_typeof(gid)
     matching = select(func.array_agg(entry.digest)).where(
-        entry.kind == "group_membership",
-        gid.astext == group,
-        or_(gid_type == "string", and_(gid_type == "number", gid.astext.regexp_match(r"^-?[0-9]+$"))),
+        entry.kind == "group_membership", valid_group_id(gid), gid.astext == group
     )
     member = section.entry_digests.has_any(matching.scalar_subquery())
-    states = select(section.digest, member.label("member")).where(section.section == "group_memberships").cte()
+    return select(section.digest, member.label("member")).where(section.section == "group_memberships").cte()
+
+
+def membership_transitions(pop, same_subject, connection, states, recorded_spans=None):
+    """Observed transitions without a recorded edit, including suppressed removals and aperture changes."""
+    span, previous = ObservationSpan, aliased(ObservationSpan)
+    digest = span.section_digests["group_memberships"].astext
+    was = previous.section_digests["group_memberships"].astext
     old = states.alias()
     before = _membership_state(old.c.member, previous.group_memberships_complete)
     after = _membership_state(states.c.member, span.group_memberships_complete)

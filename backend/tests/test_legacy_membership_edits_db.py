@@ -6,7 +6,7 @@ from sqlalchemy import delete, select, update
 
 from app.mdm.jamf.contract import canonicalize_static_group
 from app.mdm.service import ingest_computer
-from app.models.schema import Device, ObservationSpan
+from app.models.schema import Device, DeviceChange, ObservationSpan
 from tests.test_departure_db import connection  # noqa: F401
 from tests.test_explain_change_db import record
 from tests.test_explain_settings_db import accounts, admin, pytestmark  # noqa: F401
@@ -58,7 +58,7 @@ async def test_retained_membership_edits(db, connection, admin):  # noqa: F811
     await ingest(3, present)
     added, removed, first_add = (await changes(by_group))["items"]
     assert [r["change"] for r in (added, removed, first_add)] == ["added", "removed", "added"]
-    assert all(r["membershipUnknownSide"] is None for r in (added, removed, first_add))
+    assert all(r["membershipEditEvidence"] is None for r in (added, removed, first_add))
     await check_since("in", added)
 
     # A pre-upgrade span can contain the same empty list without recording its coverage.
@@ -68,8 +68,8 @@ async def test_retained_membership_edits(db, connection, admin):  # noqa: F811
     feed = await changes(by_group)
     assert (feed["total"], feed["devicesTotal"]) == (3, 1)
     assert feed["items"] == [
-        added | {"membershipUnknownSide": "previous"},
-        removed | {"membershipUnknownSide": "current"},
+        added | {"membershipEditEvidence": "unverified_absence"},
+        removed | {"membershipEditEvidence": "unverified_absence"},
         first_add,
     ]
     await check_since("in")  # An older confirmed addition must not supply the date either.
@@ -91,10 +91,97 @@ async def test_retained_membership_edits(db, connection, admin):  # noqa: F811
     await db.execute(delete(ObservationSpan).where(ObservationSpan.id == absent))
     await db.commit()
     retained = (await changes(by_group))["items"]
-    assert [(r["id"], r["membershipUnknownSide"]) for r in retained] == [
-        (added["id"], "previous"),
-        (removed["id"], "current"),
+    assert [(r["id"], r["membershipEditEvidence"]) for r in retained] == [
+        (added["id"], "unverified_absence"),
+        (removed["id"], "unverified_absence"),
         (first_add["id"], None),
     ]
     assert retained[0]["previousSpanId"] is None and retained[1]["spanId"] is None
     await check_since("in")
+
+
+async def check_legacy_group_id_edits(client, cid, device_id, subject):
+    key = f"group:{cid}:7"
+    device = {"subjectId": subject, "subjectKind": "computer", "connectionId": cid}
+    feed = (await client.get("/api/changes", params=device)).raise_for_status().json()
+    rows = [r for r in feed["items"] if r["entryKind"] == "group_membership"]
+    assert len(rows) == 4
+    identified = [r for r in rows if r["entryIdentity"]["groupId"] is not None]
+    assert sorted(r["change"] for r in identified) == ["added", "removed"]
+    group_feed = (await client.get("/api/changes", params={"attributeKey": key})).raise_for_status().json()
+    assert group_feed["items"] == identified
+    qualifications = {}
+    for row in rows:
+        listed = row in identified
+        assert row["membershipEditEvidence"] == ("listed_both" if listed else "unidentified")
+        label = {"added": "Recorded addition.", "removed": "Recorded removal."}[row["change"]]
+        note = (
+            "Both observations listed the Mac in this group."
+            if listed
+            else ("The entry has no usable Jamf group ID. Which group it refers to is unknown.")
+        )
+        qualifications[str(row["id"])] = f"{label} {note}"
+    for row in rows:
+        response = await client.post("/api/explain", json={"kind": "change", "subject": {"changeId": row["id"]}})
+        body = response.raise_for_status().json()
+        operations = [f for f in body["facts"] if f["kind"] == "operation"]
+        assert body["reason"] == "flag_off" and operations[0]["reference"]["key"] == str(row["id"])
+        assert all(f["value"] == qualifications[f["reference"]["key"]] for f in operations)
+
+    response = await client.post(
+        "/api/explain", json={"kind": "group_membership", "subject": {"key": key, "deviceId": device_id}}
+    )
+    facts = {f["kind"]: f for f in response.raise_for_status().json()["facts"]}
+    assert facts["membership"]["value"] == "in"
+    assert facts["membership_since"]["value"] == "No confirming membership change recorded"
+    assert facts["membership_since"]["reference"] is None
+    history = (await client.get(f"/api/attributes/{key}/history", params={"days": 4})).raise_for_status().json()
+    assert history["reason"] == "no_changes_recorded"
+    assert history["values"] == ["in"] and len(history["days"]) == 4
+    assert all(d["counts"] == [1] for d in history["days"])
+
+
+async def test_legacy_group_aliases_and_unidentified_entries(db, connection, admin):  # noqa: F811
+    cid, subject = connection.id, "83"
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=3)
+    await record(db, connection, canonicalize_static_group({"id": "7", "name": "Pilots"}), start)
+    num, string, unnamed = {"groupId": 7, "smartGroup": False}, {"groupId": "7", "smartGroup": False}, {"smartGroup": True}
+    spans = []
+    for day, groups in enumerate(([num], [string, unnamed], [string])):
+        stamp = start + timedelta(days=day)
+        result = await ingest_computer(
+            db,
+            connection,
+            {"id": subject, "general": {"reportDate": stamp.isoformat()}, "groupMemberships": groups},
+            sections=["group_memberships"],
+            trigger="sweep",
+            aperture_digest="inventory",
+        )
+        spans.append(result.span_id)
+    # These four edit shapes and NULL coverage are the rows retained after upgrading from ff95aa79.
+    for day, op, body in ((1, "removed", num), (1, "added", string), (1, "added", unnamed), (2, "removed", unnamed)):
+        stamp = start + timedelta(days=day)
+        db.add(
+            DeviceChange(
+                mdm_connection_id=cid,
+                subject_id=subject,
+                subject_kind="computer",
+                span_id=spans[day],
+                previous_span_id=spans[day - 1],
+                observed_at=stamp,
+                collected_at=stamp,
+                trigger="sweep",
+                section="group_memberships",
+                entry_kind="group_membership",
+                entry_identity={"groupId": body.get("groupId")},
+                change=op,
+                level="normal",
+                old_value=body if op == "removed" else None,
+                new_value=body if op == "added" else None,
+                policy_version="v0",
+            )
+        )
+    await db.execute(update(ObservationSpan).where(ObservationSpan.id.in_(spans)).values(group_memberships_complete=None))
+    await db.commit()
+    device_id = await db.scalar(select(Device.id).filter_by(mdm_connection_id=cid, external_id=subject))
+    await check_legacy_group_id_edits(admin, cid, device_id, subject)

@@ -12,7 +12,7 @@ from sqlalchemy.orm import aliased
 from app.ai.explain_evidence import Fact, Reference
 from app.changes.derive import SCRIPT_FIELD
 from app.changes.policy import ENTRY_RULES_BY_KIND, FIELD_RULES_BY_KEY, LEVELS
-from app.core.group_membership import membership_unknown_side
+from app.core.group_membership import membership_edit_evidence
 from app.core.runs import TRIGGER_MANUAL, TRIGGER_SWEEP, TRIGGER_WEBHOOK
 from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, SUBJECT_COMPUTER, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import DeviceChange as Change
@@ -41,13 +41,20 @@ def _values(row):
         yield name, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), safe
 
 
-_MEMBERSHIP_OPERATIONS = {
-    "previous": "Recorded addition. The Mac was listed as a member. Earlier membership is unverified.",
-    "current": "Recorded removal. The Mac was previously listed as a member. Membership at this observation is unverified.",
-}
+def membership_operation(operation, qualification):
+    if qualification is None:
+        return operation
+    label = "Recorded addition." if operation == "added" else "Recorded removal."
+    if qualification == "unidentified":
+        return f"{label} The entry has no usable Jamf group ID. Which group it refers to is unknown."
+    if qualification == "listed_both":
+        return f"{label} Both observations listed the Mac in this group."
+    if operation == "added":
+        return f"{label} The Mac was listed as a member. Earlier membership is unverified."
+    return f"{label} The Mac was previously listed as a member. Membership at this observation is unverified."
 
 
-def _facts(row, unknown_side, *, related=False):
+def _facts(row, qualification, *, related=False):
     ref = Reference("change", str(row.id))
     is_definition = row.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
     script = is_definition and (row.field or "").rpartition(".")[2] in {SCRIPT_FIELD, DEFINITION_SCRIPT_DIGEST}
@@ -57,7 +64,7 @@ def _facts(row, unknown_side, *, related=False):
     yield Fact(field, "Related change" if related else "Change", what, ref, model_eligible=script or bool(rule))
     if row.entry_label and not script:
         yield Fact("entry", "Entry", row.entry_label, ref)
-    operation = _MEMBERSHIP_OPERATIONS.get(unknown_side, row.change)
+    operation = membership_operation(row.change, qualification)
     yield Fact("operation", "Operation", operation, ref, model_eligible=row.change in {"added", "removed", "updated", "changed"})
     yield Fact("level", "Level", row.level, ref, model_eligible=row.level in LEVELS)
     if not script:
@@ -81,7 +88,7 @@ async def _logged_events(db, row, start, end, collected, sources):
     rank = case({level: i for i, level in enumerate(LEVELS)}, value=Change.level, else_=len(LEVELS))
     time = Change.collected_at if collected else Change.observed_at
     query = (
-        select(Change, rank, time, membership_unknown_side(use_inventory="inventory" in sources))
+        select(Change, rank, time, membership_edit_evidence(use_inventory="inventory" in sources))
         .where(
             Change.id != row.id,
             Change.mdm_connection_id == row.mdm_connection_id,
@@ -93,8 +100,8 @@ async def _logged_events(db, row, start, end, collected, sources):
         .limit(RELATED_LIMIT)
     )
     return [
-        WindowEvent(priority, stamp, item.id, list(_facts(item, unknown_side, related=True)))
-        for item, priority, stamp, unknown_side in await db.execute(query)
+        WindowEvent(priority, stamp, item.id, list(_facts(item, qualification, related=True)))
+        for item, priority, stamp, qualification in await db.execute(query)
     ]
 
 
@@ -142,14 +149,14 @@ async def _other_macs(db, row):
 async def change_facts(db: AsyncSession, change_id: int, sources: list[str]) -> list[Fact]:
     if "change_log" not in sources:
         raise ValueError("change_log_disabled")
-    query = select(Change, membership_unknown_side(use_inventory="inventory" in sources)).where(Change.id == change_id)
+    query = select(Change, membership_edit_evidence(use_inventory="inventory" in sources)).where(Change.id == change_id)
     if "definitions" not in sources:
         query = query.where(Change.subject_kind == SUBJECT_COMPUTER)
     result = (await db.execute(query)).one_or_none()
     if result is None:
         raise ValueError("change_unavailable")
-    row, unknown_side = result
-    facts = list(_facts(row, unknown_side))
+    row, qualification = result
+    facts = list(_facts(row, qualification))
     stamp = row.observed_at
     collected = False
     previous = None
