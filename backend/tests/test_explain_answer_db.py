@@ -3,13 +3,15 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 from sqlalchemy import event, select
 
 from app.ai.explain_evidence import SYSTEM
 from app.api import explain
+from app.core.sensitive_text import replace_current_text
 from app.mdm.jamf import contract
-from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings, SubjectDeparture
+from app.models.schema import AIUsageAttempt, AIUsageWork, DeviceExtensionAttribute, ExplainSettings, SubjectDeparture
 from tests.explain_http_fixtures import click, disclosed_fields, disconnect_when_queued, observe_handoff  # noqa: F401
 from tests.explain_reader_fixtures import attribute_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_changes_prompt_db import _ai_rows, _reply
@@ -21,6 +23,45 @@ from tests.test_explain_settings_db import accounts, admin, pytestmark  # noqa: 
 from tests.test_identity_resolution_db import _client
 
 URL = "/api/explain"
+
+
+async def test_pinned_ollama_explains_a_script_ea_using_eligible_facts(db, admin, connection, click, monkeypatch):  # noqa: F811
+    _, recorder = click
+    model = "fixture:27b"
+    card = {"model": model, "baseUrl": "http://127.0.0.1:11434/v1"}
+    assert (await admin.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+    options = {"enabled": True, "provider": "openai_compatible", "sources": ["inventory", "definitions"]}
+    assert (await admin.put(URL + "/settings", json=options)).status_code == 200
+    definition = {"id": "9", "name": "Cooling profile", "inputType": "SCRIPT", "scriptContents": "private-fixture-body"}
+    target = await attribute_subject(db, connection, definition)
+    await replace_current_text(
+        db, connection.id, contract.SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, "9", definition["scriptContents"]
+    )
+    db.add(
+        DeviceExtensionAttribute(
+            device_id=target["subject"]["deviceId"], definition_id="9", values=["private-result"], source="general"
+        )
+    )
+    await db.commit()
+    running = []
+    recorder.body = _reply('{"summary":"Cooling profile uses a script.","inference":null}')
+
+    def serve(req):
+        if req.method == "GET":
+            assert req.url.path == "/api/ps" and not req.content
+            return httpx.Response(200, json={"models": running})
+        assert req.url.path == "/v1/chat/completions" and json.loads(req.content)["model"] == model
+        return recorder(req)
+
+    monkeypatch.setattr(explain, "transport_override", httpx.MockTransport(serve))
+    answer = (await admin.post(URL, json=target)).json()
+    assert answer["facts"] and answer["reason"] == "context_window_unknown" and not recorder.requests
+    running.append({"name": model, "context_length": 8192})
+    answer = (await admin.post(URL, json=target)).json()
+    assert answer["reason"] is None and answer["summary"] == "Cooling profile uses a script."
+    assert "private-result" in str(answer["facts"])
+    assert "script_status" in await disclosed_fields(db, recorder)
+    assert all(marker not in recorder.requests[0].content.decode() for marker in ("private-result", "private-fixture-body"))
 
 
 @pytest.mark.parametrize("field", ["summary", "inference"])

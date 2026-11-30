@@ -2100,7 +2100,8 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
-**Verifying a model’s context limit.** Pinned providers can report an input limit and loaded Ollama models can report their active window.
+**Verifying a model’s context limit.** On Settings › AI, the Explain card shows the saved endpoint and its model selection policy. Follow **Configure this connection under Endpoint** to open the provider settings. A pinned model keeps its name even when another model is loaded.
+For a pinned Ollama model, Explain reads the exact model's active `context_length` from the server's `GET /api/ps`. Existing connections using the standard local Ollama address on port 11434 are recognized automatically. For a custom Ollama URL ending in `/v1`, select **Ollama** as the service type and save the connection. The running-model check sends no credentials. If a proxy blocks that route, Explain can still read the configured model listing. If the running list is available but the model is absent, load that model or enter its verified active limit. Other providers can report the input limit in their model metadata.
 If a non-Apple server omits it, verify the token limit and save it on Settings › AI for that base URL, host reach and model.
 For Apple’s local `system` model, run `sw_vers -productVersion` on the inference Mac. In the deployment’s `.env`, set
 `APPLE_FM_HOST_VERSION` and `APPLE_FM_HOST_ENDPOINT` to that release and exact base URL. Set `APPLE_FM_HOST_REACH=custom`
@@ -2148,7 +2149,7 @@ For `consent_off`, review AI inference consent under Settings › Data Sharing.
 For `setting_off`, enable Explain on the Explain this card in Settings › AI. For
 `no_provider`, save a connection in Settings › AI and select it in Explain settings.
 
-If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. The card shows the saved endpoint and model. An empty field list means no model fields are registered for the selected sources.
+If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. Expand **Fields eligible to be sent** to inspect the fields for the selected sources. Each Explain request filters those fields again for its subject and privacy rules. For a custom EA, the reader can see its reported value under Verified facts. The model can receive its input type and script status. The current providers withhold its script body. An empty field list means no model fields are registered for the selected sources.
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
