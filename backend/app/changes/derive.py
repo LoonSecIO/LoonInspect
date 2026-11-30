@@ -58,6 +58,7 @@ from app.mdm.jamf.contract import (
     SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
     Observation,
     SectionContent,
+    has_group_id,
 )
 from app.models.schema import (
     ChangePolicy,
@@ -364,7 +365,24 @@ async def derive_and_record(
             kind = spec.entry_kind if spec and spec.entry_kind else name
             rule = ENTRY_RULES_BY_KIND.get(kind)
             identity = rule.identity if rule else ("name",)
-            entry_changes.extend(diff_entries(name, kind, identity, old_entries, _entries_of(content)))
+            new_entries = _entries_of(content)
+            if name == "group_memberships":
+                old_entries = [e for e in old_entries if has_group_id(e.body)]
+                new_entries = [e for e in new_entries if has_group_id(e.body)]
+                old_ids = {str(e.body["groupId"]) for e in old_entries}
+                new_ids = {str(e.body["groupId"]) for e in new_entries}
+                # Joining needs a known prior absence. Leaving needs a known new absence.
+                confirmed = {
+                    "added": new_ids - old_ids if previous.group_memberships_complete else set(),
+                    "removed": old_ids - new_ids if observation.group_memberships_complete else set(),
+                }
+                entry_changes.extend(
+                    change
+                    for change in diff_entries(name, kind, identity, old_entries, new_entries)
+                    if change.change not in confirmed or str(change.identity["groupId"]) in confirmed[change.change]
+                )
+            else:
+                entry_changes.extend(diff_entries(name, kind, identity, old_entries, new_entries))
         else:
             changes = diff_scalar(name, old_body, content.body)
             if definition_script_only:

@@ -1,9 +1,9 @@
 """Jamf's observed group definitions and connection-local membership projection."""
 
-from sqlalchemy import and_, case, func, null, select
+from sqlalchemy import and_, case, func, null, or_, select
 from sqlalchemy.orm import aliased
 
-from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
+from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP
 from app.models.schema import DeviceGroupMembership, ObservationEntry, ObservationSection, ObservationSpan
 
 
@@ -17,17 +17,33 @@ def group_rows(*columns):
     )
 
 
-def projection_join(devices):
-    p = DeviceGroupMembership
-    return devices.outerjoin(p, and_(p.mdm_connection_id == devices.c.mdm_connection_id, p.subject_id == devices.c.external_id))
+def current_memberships():
+    p, span = DeviceGroupMembership, ObservationSpan
+    return (
+        select(p.mdm_connection_id, p.subject_id, p.group_ids, span.group_memberships_complete.label("complete"))
+        .join(span, and_(span.mdm_connection_id == p.mdm_connection_id, span.subject_id == p.subject_id))
+        .where(span.subject_kind == SUBJECT_COMPUTER, span.is_current)
+        .subquery()
+    )
+
+
+def projection_join(devices, memberships):
+    p = memberships.c
+    return devices.outerjoin(
+        memberships, and_(p.mdm_connection_id == devices.c.mdm_connection_id, p.subject_id == devices.c.external_id)
+    )
+
+
+def _membership_state(member, complete):
+    return case((member, "in"), (complete, "not_in"), else_="unknown")
 
 
 def membership_answers(devices, connection, group):
-    ids = DeviceGroupMembership.group_ids
-    state = case((ids.is_(None), "unknown"), (ids.contains([group]), "in"), else_="not_in")
+    memberships = current_memberships()
+    state = _membership_state(memberships.c.group_ids.contains([group]), memberships.c.complete)
     return (
         select(devices.c.id, func.to_jsonb(state).label("answer"))
-        .select_from(projection_join(devices))
+        .select_from(projection_join(devices, memberships))
         .where(devices.c.mdm_connection_id == connection)
     )
 
@@ -42,11 +58,18 @@ def membership_transitions(pop, same_subject, connection, group, recorded_spans=
     section, entry = ObservationSection, ObservationEntry
     digest = span.section_digests["group_memberships"].astext
     was = previous.section_digests["group_memberships"].astext
-    matching = select(func.array_agg(entry.digest)).where(entry.kind == "group_membership", entry.body["groupId"].astext == group)
-    state = case((section.entry_digests.has_any(matching.scalar_subquery()), "in"), else_="not_in")
-    states = select(section.digest, state.label("value")).where(section.section == "group_memberships").cte()
+    gid = entry.body["groupId"]
+    gid_type = func.jsonb_typeof(gid)
+    matching = select(func.array_agg(entry.digest)).where(
+        entry.kind == "group_membership",
+        gid.astext == group,
+        or_(gid_type == "string", and_(gid_type == "number", gid.astext.regexp_match(r"^-?[0-9]+$"))),
+    )
+    member = section.entry_digests.has_any(matching.scalar_subquery())
+    states = select(section.digest, member.label("member")).where(section.section == "group_memberships").cte()
     old = states.alias()
-    before, after = func.coalesce(old.c.value, "unknown"), func.coalesce(states.c.value, "unknown")
+    before = _membership_state(old.c.member, previous.group_memberships_complete)
+    after = _membership_state(states.c.member, span.group_memberships_complete)
     subject = pop.c.mdm_connection_id, pop.c.external_id
     values = func.jsonb_build_object("value", before), func.jsonb_build_object("value", after)
     transitions = (
