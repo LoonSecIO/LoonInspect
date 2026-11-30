@@ -947,6 +947,21 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
     expect(definitionButton(words.definitionNames["kev-only"], words).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it.each(["en", "de"] as const)("labels an unreadable KEV date on the selected delay stop (%s)", async (language) => {
+    locale.current = language;
+    const refusal = { reason: "kev_unknown", sentence: "The KEV date 'not-a-date' cannot be read." };
+    const walk = walkFixture({ policy_refusals: { "kev-only": refusal, "30d-or-kev": refusal } });
+    delete walk.policies["kev-only"];
+    delete walk.policies["30d-or-kev"];
+    walk.cves[0].kev_date_added = null;
+    walk.cves[0].kev_date_unreadable = true;
+    walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
+    await open("?policy=7d");
+    const row = screen.getByRole("cell", { name: walk.cves[0].cve_id }).closest("tr")!;
+    expect(row.children[5].textContent).toBe(language === "en" ? "KEV date unreadable" : "KEV-Datum nicht lesbar");
+    expect(text()).toContain(refusal.sentence);
+  });
+
   it.each(["en", "de"] as const)("shows the opening day's first critical rating even after a downgrade (%s)", async (language) => {
     locale.current = language;
     const walk = walkFixture();

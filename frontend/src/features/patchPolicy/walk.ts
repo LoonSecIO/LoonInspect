@@ -101,6 +101,7 @@ export interface WalkCve {
   detectable_source?: string | null;
   severity: unknown;
   kev_date_added: string | null;
+  kev_date_unreadable?: boolean;
   affected_text?: string | null;
   configurations_changed_after_detectable?: boolean | null;
   /** Absent from an instance older than the ruling: read as none. */

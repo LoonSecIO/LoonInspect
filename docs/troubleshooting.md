@@ -4799,7 +4799,8 @@ refusal: the sentence is the whole report.
        list (…), so the policy definition … was not walked; every stop was.*** The bracket names
        the gap. *it names no source of KEV dates, sources.kev* is a copy whose null `kev_date_added`
        says nothing, because only a named KEV source makes a null mean "not listed". *CVE-… has no
-       kev_date_added*, or *CVE-…'s kev_date_added … is not a date*, is one row that does not say.
+       kev_date_added*, or *CVE-…'s kev_date_added … is not a date*, identifies a row. When a
+       date is unreadable the CVE table shows *KEV date unreadable*. The refusal names the raw value.
        The definitions that read KEV are refused; *Patch only on a critical* still walks.
      - `severity_unknown`: ***LoonSec's patch-policy data for … cannot say which CVEs are critical
        (…), so the policy definition … was not walked; every stop was.*** The bracket names the row:
@@ -4994,7 +4995,7 @@ refusal: the sentence is the whole report.
       first.
     - It installs the fixing release it names, not the newest: a CVE listed after newer releases are
       out installs its fix, and the newer releases wait for their own days. *The N updates this Mac
-      makes* says what installed each one: *… for CVE-…, on KEV since …*, *… critical since …*, or,
+      makes* says what installed each one: *… for CVE-…, on KEV since …*, *… first rated critical on …*, or,
       under *30 days, same day on a KEV*, *30 days after its date* for a release no trigger named
       sooner.
     - A severity trigger counts from the day LoonSec's data says the CVE first scored critical (or
@@ -5006,8 +5007,8 @@ refusal: the sentence is the whole report.
       a CVE that became critical only later is counted as critical from its clock day, before its
       score was known: read that row's outcome with the basis beside it. The walk's
       `cves[].knowable` gives each day and its basis, and `counts.knowable` counts them.
-    - The window can open on a release a trigger installed before it: *… was installed before the
-      window opened, for CVE-…*. Under *30 days, same day on a KEV*, that is a release the 30-day stop
+    - The window can open on a release a trigger installed before or on its first day: *The Mac
+      started the window on … because of …*. Under *30 days, same day on a KEV*, that is a release the 30-day stop
       has not installed yet. Under *Patch on a KEV* and *Patch only on a critical*, the window opens
       on the release the never stop keeps.
 

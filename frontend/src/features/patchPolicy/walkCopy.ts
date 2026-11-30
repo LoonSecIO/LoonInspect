@@ -261,6 +261,7 @@ export const walkEnglish = {
   colClock: "Clock day",
   clocked: { detectable_at: "first detectable", published: "NVD publication" } as Record<string, string>,
   colKev: "KEV",
+  kevDateUnreadable: "KEV date unreadable",
   kevListed: (date: string) => `listed ${date}`,
   notOpen: "Not open in the window",
   /** Above the line under each CVE that gives each fix as `fix_dated_by` says this source dated it (troubleshooting.md §33 step 12). */
@@ -614,6 +615,7 @@ export const walkGerman: WalkCopy = {
   colClock: "Uhrtag",
   clocked: { detectable_at: "zuerst erkennbar", published: "Veröffentlichung bei NVD" },
   colKev: "KEV",
+  kevDateUnreadable: "KEV-Datum nicht lesbar",
   kevListed: (date: string) => `gelistet ${date}`,
   notOpen: "Im Zeitfenster nicht offen",
   fixDatedLead: (cve: string, count: number) => `${mehrzahl(count, "Fix", "Fixes")} von ${cve}, wie diese Quelle ${mehrzahl(count, "ihn", "sie")} datiert:`,

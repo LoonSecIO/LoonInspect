@@ -351,7 +351,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
                             return fact ? <span key={kind} className="block text-xs text-muted-foreground"><KeepDates text={words.rowBasis(kind, fact)} /></span> : null;
                           })}
                         </td>
-                        <td className={`${ledger} tabular-nums`}>{row.kev_date_added ? <KeepDates text={words.kevListed(row.kev_date_added)} /> : "—"}</td>
+                        <td className={`${ledger} tabular-nums`}>{row.kev_date_unreadable ? words.kevDateUnreadable : row.kev_date_added ? <KeepDates text={words.kevListed(row.kev_date_added)} /> : "—"}</td>
                       </tr>
                       {fixes.length > 0 && (
                         <tr className="border-b last:border-0">

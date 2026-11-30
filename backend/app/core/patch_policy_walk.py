@@ -321,8 +321,9 @@ DEFINITIONS = {
     "built into this walk, beside the stops, and LoonSec's published check holds each one's totals "
     "as it holds a stop's; none is an organization's own rule, none is named for a framework, and "
     "none says a policy is met. Each CVE's outcome, the series and the totals follow a definition "
-    "exactly as they follow a stop, under the definition's id. A definition adds no line to the "
-    "path: exclusions and `fix_dated_by` are judged on the lines the eight stops visit.",
+    "exactly as they follow a stop, under the definition's id. A definition can run a release "
+    "line the eight stops skip. Its fix dates count in `fix_dated_by`. If its affected range is "
+    "ambiguous on that line on or after the CVE's clock day, the definition carries its own refusal.",
     "trigger_day": "A trigger names the release that fixes a CVE of its kind: for each of the CVE's "
     "fixes, the version `fix_dating` dates it by, where the path can install it; the walk compares "
     "no version strings, and reads the fixes LoonSec's data compiled. That release's trigger day is "
@@ -2088,6 +2089,12 @@ def _cve_row(
         "affected_text": raw.get("affected_text"),
         "fix_dated_by": fix_dated_by,
     }
+    if not compat_v1:
+        try:
+            out["kev_date_added"] = _iso(_trigger_date(raw.get("kev_date_added")))
+        except (TypeError, ValueError):
+            out["kev_date_added"] = None
+            out["kev_date_unreadable"] = True
     if knowable is not None:
         # The day each trigger's fact was knowable for this CVE, and its basis, as `clock` says which
         # clock placed it (`severity_day`); null where the CVE is not of the kind, or the data cannot say.

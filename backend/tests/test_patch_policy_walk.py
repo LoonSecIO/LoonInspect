@@ -2267,11 +2267,12 @@ def test_golden_j_a_definition_walks_a_line_every_day_stop_skips() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "reason", "refused", "key"),
     [
+        ("kev_date_added", "not-a-date", "kev_unknown", {"kev-only", "30d-or-kev"}, "kev_date_added"),
         ("kev_date_added", "", "kev_unknown", {"kev-only", "30d-or-kev"}, "kev_date_added"),
         ("first_scored", {"critical": ""}, "severity_unknown", {"critical-only"}, "first_scored.critical"),
     ],
 )
-def test_empty_trigger_dates_refuse_only_definitions_that_read_them(
+def test_unreadable_trigger_dates_refuse_only_definitions_that_read_them(
     field: str, value: str | dict[str, str], reason: str, refused: set[str], key: str
 ) -> None:
     doc, observed = golden_g()
@@ -2280,10 +2281,14 @@ def test_empty_trigger_dates_refuse_only_definitions_that_read_them(
     row = _track(doc)["cves"][2]  # critical today, unlisted on KEV
     row[field] = value
     result = walk(doc, **options)
+    if field == "kev_date_added":
+        ledger = next(item for item in result["cves"] if item["cve_id"] == row["cve_id"])
+        assert ledger["kev_date_unreadable"] is True and ledger["kev_date_added"] is None
     assert set(result["policy_refusals"]) == refused
     for policy in refused:
         assert check_totals(result, policy) == {"refused": reason}
-        assert f"{row['cve_id']}'s {key} '' is not a date" in result["policy_refusals"][policy]["sentence"]
+        invalid_date = value["critical"] if isinstance(value, dict) else value
+        assert f"{row['cve_id']}'s {key} {invalid_date!r} is not a date" in result["policy_refusals"][policy]["sentence"]
     assert result["policies"] == {k: v for k, v in original["policies"].items() if k not in refused}
 
 
