@@ -71,7 +71,7 @@ class Preset:
 # Cyber Essentials resources page still links `url` as the current version, effective
 # 27 April 2026, with no later version announced. The 14-day rule and the English/German
 # requires/maps/differs copy still match.
-# Re-read 2026-11-30 for v1.5.0: control 3, pages 17–18, still matches this rule and its EN/DE copy.
+# Re-read 2026-11-30 for v1.5.0: control 3, pages 17-18, still matches this rule and its EN/DE copy.
 CYBER_ESSENTIALS_3_3 = Preset(
     id="cyber-essentials-3.3",
     framework="Cyber Essentials",
