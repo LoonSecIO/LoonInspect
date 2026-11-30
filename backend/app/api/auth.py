@@ -1,6 +1,8 @@
 """Sign-in, sign-out, the first-run setup, the tenant switch and the caller's own account.
 
-The password step and the second step (#653) share one lockout per address and client.
+The password step and the second step (#653) share one lockout per address and client. A passkey's
+sign-in (#955) is app.api.passkeys, which uses the helpers here and neither counts toward nor waits on
+that lockout: a signature over a fresh challenge is not a guess.
 """
 
 from __future__ import annotations
@@ -23,11 +25,11 @@ from app.core.auth import (
     SESSION_COOKIE,
     Principal,
     account_for_session,
-    act_as_tenant,
     as_utc,
     clear_session_cookies,
     create_session,
     current_principal,
+    lock_active_session,
     membership_roles,
     memberships_for,
     resolve_session,
@@ -333,7 +335,8 @@ async def login(
         return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=challenge.model_dump(by_alias=True))
 
     roles = sorted({row.role for row in account.roles})
-    enrolment_required = await mfa.enrolment_required(db, account, roles, account.tenant_id)
+    # A password session: a passkey the account holds answers the policy only when it signs a session in (#955).
+    enrolment_required = await mfa.enrolment_required(db, account, roles, account.tenant_id, "password")
     if account.is_break_glass and await mfa.policy_asks(db, roles, account.tenant_id):
         logger.info("break-glass sign-in without a second factor: the policy exempts it", extra={"account_id": account.id})
 
@@ -429,7 +432,13 @@ async def login_mfa(
 
     await _clear_failures(db, account.email, ip)
     session, raw_token = await create_session(
-        db, account, identity_id=identity.id, auth_method=method, ip=ip, user_agent=request.headers.get("user-agent")
+        db,
+        account,
+        identity_id=identity.id,
+        auth_method=method,
+        factor_verified_at=now,
+        ip=ip,
+        user_agent=request.headers.get("user-agent"),
     )
     account.last_login_at = now
     identity.last_used_at = now
@@ -573,7 +582,7 @@ async def switch_tenant(
     """
     if principal.session is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a signed-in session can switch tenants")
-    account = principal.account
+    account, source = await lock_active_session(db, principal)
     target = payload.tenant_id
     roles = await membership_roles(db, account, target)
     if roles is None:
@@ -582,13 +591,13 @@ async def switch_tenant(
 
     # The session row and the account live at home; the new row goes there too, and
     # the index says which tenant it acts for.
-    await act_as_tenant(db, account.tenant_id)
-    await revoke_session(db, principal.session)
+    await revoke_session(db, source)
     session, raw_token = await create_session(
         db,
         account,
-        identity_id=principal.session.identity_id,
-        auth_method=principal.session.auth_method,
+        identity_id=source.identity_id,
+        auth_method=source.auth_method,
+        factor_verified_at=source.factor_verified_at,
         ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
         acting_tenant_id=target,
@@ -607,5 +616,6 @@ async def switch_tenant(
             roles=roles,
         )
     logger.info("tenant switched", extra={"account_id": account.id, "from_tenant": str(left), "to_tenant": str(target)})
-    memberships, owed = await memberships_for(db, account), await mfa.enrolment_required(db, account, roles, target)
+    memberships = await memberships_for(db, account)
+    owed = await mfa.enrolment_required(db, account, roles, target, session.auth_method)
     return _account_out(account, roles=roles, acting=target, memberships=memberships, mfa_enrolment_required=owed)

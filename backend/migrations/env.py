@@ -2,7 +2,9 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from alembic.script import Script
+from alembic.script.revision import RevisionMap
+from sqlalchemy import inspect, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -59,10 +61,41 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def use_recorded_passkey_lineage(connection: Connection) -> None:
+    """Plan from the parents an earlier feature build actually applied.
+
+    Alembic identifies an applied revision by ID alone. The old c955 branch started at c614 and d958
+    merged it with ab990. Reparenting c955 on disk cannot install missing main migrations in those
+    databases. Give the ordinary planner the historical edges for this connection and let it run each
+    outstanding main revision and its data migrations before merging at f958. No stamps or DDL are faked.
+    """
+    migration = context.get_context()
+    heads = migration.get_current_heads()
+    if not {"c955b7a2d4e1", "d958f3a7c2b1", "e9581b8d902a"}.intersection(heads):
+        return
+    if any(column["name"] == "group_memberships_complete" for column in inspect(connection).get_columns("observation_spans")):
+        return  # The linear c955 lineage includes this column from c1044.
+    historical_parents = {
+        "c955b7a2d4e1": "c614b3d2e8f4",
+        "d958f3a7c2b1": ("ab990d0a1027", "c955b7a2d4e1"),
+        "f958d63e1b20": ("c1044a7e1b20", "e9581b8d902a"),
+    }
+    # ScriptDirectory is per Alembic invocation. Rebuild its map with fresh nodes so the canonical
+    # graph's cached children and branch points are never shared with the historical plan.
+    directory = migration.script
+    nodes = []
+    for script in directory.walk_revisions():
+        node = Script(script.module, script.revision, script.path)
+        node.down_revision = historical_parents.get(node.revision, node.down_revision)
+        nodes.append(node)
+    directory.revision_map = RevisionMap(lambda: iter(nodes))
+
+
 def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
 
     with context.begin_transaction():
+        use_recorded_passkey_lineage(connection)
         context.run_migrations()
 
 

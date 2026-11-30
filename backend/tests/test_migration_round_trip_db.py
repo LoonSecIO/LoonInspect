@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -138,13 +141,16 @@ async def _database():
         await admin.dispose()
 
 
-async def _alembic(url: str, verb: str, target: str) -> None:
+async def _alembic(url: str, verb: str, target: str, scripts: Path | None = None) -> None:
     """`alembic <verb> <target>` on `url`. migrations/env.py reads the URL from settings, so that is what moves."""
 
     def run() -> None:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(settings, "database_url", url)
-            getattr(command, verb)(database._alembic_config(), target)
+            config = database._alembic_config()
+            if scripts is not None:
+                config.set_main_option("script_location", str(scripts))
+            getattr(command, verb)(config, target)
 
     await asyncio.to_thread(run)  # env.py runs its own event loop
 
@@ -163,6 +169,141 @@ async def _schema(connection) -> frozenset[tuple[str, str, str]]:
 
 def _unlike(expected: frozenset, found: frozenset, step: str) -> str | None:
     return None if found == expected else f"{step} left {sorted(found - expected)} and lacks {sorted(expected - found)}"
+
+
+@pytest.fixture
+def earlier_passkey_scripts(tmp_path):
+    """The two historical edges; the migration bodies run normally and Alembic records their real heads."""
+    scripts = tmp_path / "migrations"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "migrations", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    for revision, parent in [
+        ("c955b7a2d4e1", "c614b3d2e8f4"),
+        ("d958f3a7c2b1", ("ab990d0a1027", "c955b7a2d4e1")),
+    ]:
+        file = next((scripts / "versions").glob(f"{revision}_*.py"))
+        file.write_text(re.sub(r"^down_revision = .*$", f"down_revision = {parent!r}", file.read_text(), flags=re.MULTILINE))
+    return scripts
+
+
+@pytest.mark.parametrize(
+    "starting_revisions",
+    [
+        ("c955b7a2d4e1",),  # published feature, forked at c614
+        ("d958f3a7c2b1",),  # original integration with main at ab990
+        ("e9581b8d902a",),  # reviewed repair
+        ("c1044a7e1b20",),  # published main alone
+        ("ab990d0a1027", "c955b7a2d4e1"),  # the two parents immediately below the old d958 merge
+    ],
+)
+async def test_real_feature_and_main_upgrades_converge(earlier_passkey_scripts, starting_revisions):
+    async with _database() as (url, engine), engine.connect() as catalog:
+        for revision in starting_revisions:
+            await _alembic(url, "upgrade", revision, earlier_passkey_scripts)
+        versions = text("SELECT version_num FROM alembic_version")
+        assert set((await catalog.execute(versions)).scalars()) == set(starting_revisions)
+        await catalog.rollback()
+        await _alembic(url, "upgrade", "head")
+        await _alembic(url, "upgrade", "head")
+        expected_head = ScriptDirectory.from_config(database._alembic_config()).get_current_head()
+        assert (await catalog.execute(versions)).scalars().all() == [expected_head]
+        # Compare the physical result with a clean upgrade, including RLS, columns, indexes and constraints.
+        upgraded = await _schema(catalog)
+        await _alembic(url, "downgrade", "base")
+        await _alembic(url, "upgrade", "head")
+        assert await _schema(catalog) == upgraded
+
+
+async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors_and_sessions():
+    from fido2 import cbor
+    from fido2.cose import ES256
+
+    from app.core import mfa, passkeys
+    from app.core.security import hash_password
+    from app.models.schema import Account, AuthIdentity, Tenant, UserSession
+    from tests.soft_passkey import SoftPasskey
+
+    async def identity(db, account, provider, subject, **fields):
+        return await db.scalar(
+            insert(AuthIdentity)
+            .values(account_id=account, provider=provider, subject=subject, **fields)
+            .returning(AuthIdentity.id)
+        )
+
+    async def key_for(db, account):
+        key = SoftPasskey()
+        return await identity(
+            db,
+            account,
+            "webauthn",
+            passkeys.subject_for(key.credential_id),
+            rp_id="localhost",
+            credential_id=key.credential_id,
+            public_key=cbor.encode(ES256.from_cryptography_key(key.key.public_key())),
+            sign_count=0,
+        )
+
+    async def session(db, account, factor, method):
+        return await db.scalar(
+            insert(UserSession)
+            .values(
+                account_id=account,
+                identity_id=factor,
+                auth_method=method,
+                token_hash=uuid.uuid4().hex,
+                csrf_token=uuid.uuid4().hex,
+            )
+            .returning(UserSession.id)
+        )
+
+    async with _database() as (url, engine):
+        await _alembic(url, "upgrade", "head")
+        async with engine.begin() as db:
+            await db.execute(insert(Tenant).values(id=OPERATIONAL_TENANT_ID, name="Demo", slug="demo"))
+            await db.execute(BIND)
+            account = await db.scalar(insert(Account).values(email="demo@example.com", display_name="Demo").returning(Account.id))
+            password = await identity(db, account, "local", "demo@example.com", secret_hash=hash_password(uuid.uuid4().hex))
+            totp = await identity(
+                db, account, "totp", account, secret_encrypted=mfa.mint_secret(), confirmed_at=datetime.now(UTC)
+            )
+            key = await key_for(db, account)
+            password_session = await session(db, account, password, "password")
+            totp_session = await session(db, account, totp, mfa.METHOD_TOTP)
+            key_session = await session(db, account, key, passkeys.METHOD)
+            enrolled = await session(db, account, password, passkeys.METHOD_ADDED)
+
+        await _alembic(url, "downgrade", "c1044a7e1b20")
+        async with engine.begin() as db:
+            await db.execute(BIND)
+            assert set((await db.execute(text("SELECT id FROM auth_identities"))).scalars()) == {password, totp}
+            assert set((await db.execute(text("SELECT id FROM sessions WHERE revoked_at IS NULL"))).scalars()) == {
+                password_session,
+                totp_session,
+            }
+
+        # At the earlier PR head a keyless identity from the old downgrade/reupgrade can coexist with a new valid key.
+        await _alembic(url, "upgrade", "d958f3a7c2b1")
+        async with engine.begin() as db:
+            await db.execute(BIND)
+            residual = await identity(db, account, "webauthn", passkeys.subject_for(SoftPasskey().credential_id))
+            residual_session = await session(db, account, residual, passkeys.METHOD)
+            residual_added = await session(db, account, password, passkeys.METHOD_ADDED)
+            new_key = await key_for(db, account)
+            new_session = await session(db, account, new_key, passkeys.METHOD)
+
+        await _alembic(url, "upgrade", "head")
+        async with engine.begin() as db:
+            await db.execute(BIND)
+            assert set((await db.execute(select(AuthIdentity.id))).scalars()) == {password, totp, new_key}
+            rows = (await db.execute(select(UserSession.id, UserSession.identity_id, UserSession.revoked_at))).all()
+            assert {sid: (factor, revoked is not None) for sid, factor, revoked in rows} == {
+                password_session: (password, False),
+                totp_session: (totp, False),
+                new_session: (new_key, False),
+                key_session: (None, True),
+                enrolled: (password, True),
+                residual_session: (None, True),
+                residual_added: (password, True),
+            }
 
 
 async def test_upgrade_head_downgrade_base_upgrade_head():
