@@ -152,7 +152,7 @@ async def _groups(db: AsyncSession, connection_id: int, entries: tuple[ObservedE
                 select(ObservationSpan.subject_id, ObservationSpan.label).where(
                     ObservationSpan.mdm_connection_id == connection_id,
                     ObservationSpan.subject_kind == SUBJECT_COMPUTER_GROUP,
-                    ObservationSpan.is_current.is_(True),
+                    ObservationSpan.is_current,
                     ObservationSpan.subject_id.in_(ids),
                 )
             )

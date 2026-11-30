@@ -1,8 +1,10 @@
+import type { DeviceScope } from "@/features/catalog/deviceScope";
 import type { CatalogTitleRef } from "@/features/catalog/types";
 import type { DeviceVulnRollup } from "@/features/vulnerabilities/deviceRollup";
 import type { AppTitleUpdate, AppUpdate, AppVulnerability } from "@/features/vulnerabilities/types";
 
 export interface Device {
+  attributeValues?: (string | number | boolean)[] | null;
   id: number;
   mdmProvider: string;
   mdmConnectionId: number | null;
@@ -106,6 +108,9 @@ export interface DeviceListResponse {
 export type VersionOperator = "eq" | "lt" | "lte" | "gt" | "gte" | "regex";
 
 export interface DeviceFilters {
+  mdmConnectionId?: number;
+  withAttribute?: string;
+  deviceScope?: DeviceScope | string;
   q?: string;
   osVersion?: string;
   osVersionOperator?: VersionOperator;

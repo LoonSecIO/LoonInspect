@@ -288,7 +288,8 @@ async def test_recording_failure_never_looks_like_empty_success_and_recovers_win
     _recording_failures.pop(TENANT)
     _last_recording_failures.pop(TENANT)
     assert (await live_report(db))["state"] == "keeping_up"
-    assert (await activity_report(db, today, today))["state"] == "unavailable"
+    # Before 01:00 UTC the simulated gap belongs to the previous day's history.
+    assert (await activity_report(db, old.date(), old.date()))["state"] == "unavailable"
 
 
 async def test_fm_wait_is_visible_and_timeout_does_not_count_as_provider_dispatch(activity_db):

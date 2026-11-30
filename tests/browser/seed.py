@@ -15,7 +15,7 @@ async def seed():
         connection = MdmConnection(name="Browser smoke fixture", provider="jamf", base_url="https://smoke.invalid")
         db.add(connection)
         await db.flush()
-        sections = ("general", "hardware", "applications")
+        sections = ("general", "hardware", "operating_system", "applications")
         aperture = build_aperture(host="smoke.invalid", jamf_version=None, sections=sections, inventory_collection=None)
         digest = await ensure_aperture(db, connection_id=connection.id, aperture=aperture)
         record = {
@@ -26,6 +26,7 @@ async def seed():
                 "reportDate": "2026-08-21T07:15:42Z",
                 "remoteManagement": {"managed": True},
             },
+            "operatingSystem": {"version": "15.4.1"},
             "hardware": {"serialNumber": "SMOKEFIXTURE17"},
             "applications": [{"name": "Smoke Catalog.app", "bundleId": "com.example.smoke", "version": "4.2.1"}],
         }

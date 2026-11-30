@@ -8,7 +8,7 @@ Target: V0
 > user-facing name **collection** (`collections` table, `app/mdm/collections.py`,
 > `app/api/collections.py`, Settings → Connections → Collections). Three kinds:
 > `device_sweep` (sections + RSQL selector pushed into Jamf's query; always begins with a
-> catalog refresh, §6.2), `catalog` (smart-group definitions with criteria on their own
+> catalog refresh, §6.2), `catalog` (smart and static group definitions, including smart group criteria, on their own
 > cadence), `webhook` (event-driven; scopes the fetch-by-jssID). Connection setup creates
 > the three defaults as real rows (§3.2); the old `SYNC_HOUR` / `SYNC_MINUTE` /
 > `SYNC_TIMEZONE` became the default sweep's schedule rather than a global cron. A minute

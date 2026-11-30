@@ -20,6 +20,7 @@ ends with a reading order through the rest.
 | [`app-catalog.md`](app-catalog.md) | v0, 2026-08-22 (#67) | The tenant's distinct apps, first and last seen, and what Jamf says about each. |
 | [`application-patch-plans.md`](application-patch-plans.md) | 2026-11-22 | Installed-app device scopes, saved Jamf patch plans, background investigation and auditor PDF exports. |
 | [`baseline-rules.yml`](baseline-rules.yml) | catalogue v1, 2026-09-16 (#463) | The macOS baseline rule vocabulary the evidence report is printed from. Code reads this file. |
+| [`attributes.md`](attributes.md) | #967 | Inventory field and extension attribute registry. |
 | [`change-log.md`](change-log.md) | v0, 2026-08-22 (#61) | Which differences between two observations become change rows and events, at what level. |
 | [`compliance-evidence.md`](compliance-evidence.md) | built, ruled 2026-09-16 (#219 R5) | The evidence artefact an auditor is handed, and what it may claim. |
 | [`controls.yml`](controls.yml) | version 1 | `BRANCHING.md` §6 made machine-readable; the policy workflow runs from it. |
@@ -47,6 +48,7 @@ ends with a reading order through the rest.
 | [`ai-threat-model.md`](ai-threat-model.md) | review of 2026-09-05, findings closed in #323 | The fleet as untrusted input: the attack surface, the principles, the tests that hold them. |
 | [`auth-design.md`](auth-design.md) | implemented through Phase 6, re-checked 2026-09-16 | Accounts, sessions, audit log, and the seam OIDC drops into. |
 | [`data-access-grain.md`](data-access-grain.md) | ruled, 2026-08-30 (#111) | Why row-level scoping is v-never and tenancy is the answer. Prose only. |
+| [`spikes/attribute-breakdown-at-40k.md`](spikes/attribute-breakdown-at-40k.md) | finding, 2026-11-28 (#966) | Whether the ledger answers attribute and group counts inside a second at 40,000 Macs: yes for values, no for a group rule once the ledger has history. |
 
 ## Runbook
 

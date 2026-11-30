@@ -1,5 +1,7 @@
+import { catalogTarget, deviceTarget } from "@/features/explain/useExplainable";
+import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { ExternalLink } from "@/components/ui/external-link";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
@@ -9,12 +11,13 @@ import { ApiError } from "@/config/api";
 import { PatchAnswerCell } from "@/features/catalog/PatchAnswerCell";
 import { DiffCell } from "@/features/changes/DiffCell";
 import { getChangePolicy, listChanges } from "@/features/changes/api";
-import { detailText, diffLines, labelsFromPolicy, whatOf, type LabelMap } from "@/features/changes/render";
+import { changeTarget, detailText, diffLines, labelsFromPolicy, whatOf, type LabelMap } from "@/features/changes/render";
 import type { DeviceChange } from "@/features/changes/types";
 import { getDevice, refreshDevice } from "@/features/devices/api";
 import { departureState, leavesTheFleetAt } from "@/features/devices/departure";
 import { collectedNotOnPage } from "@/features/devices/ledgerSections";
 import { DeviceHistoryCard } from "@/features/devices/DeviceHistoryCard";
+import { InventoryLink } from "./InventoryLink";
 import { ObservationBlock } from "@/features/devices/ObservationBlock";
 import type { DeviceDetail, ExtensionAttribute } from "@/features/devices/types";
 import { AssessmentCell, CorpusBanner } from "@/features/vulnerabilities/AppAssessment";
@@ -53,6 +56,8 @@ export function DevicePage() {
 
 function DevicePageContent() {
   const { t } = useLocale();
+  const [params] = useSearchParams();
+  const deviceScope = params.get("deviceScope");
   const td = t.devices.detail;
   const tc = t.changes;
   const { deviceId } = useParams<{ deviceId: string }>();
@@ -189,7 +194,7 @@ function DevicePageContent() {
   }
 
   const filteredAttributes = device.extensionAttributes.filter((ea) =>
-    `${ea.name ?? ""} ${ea.definitionId} ${ea.values[0] ?? ""}`.toLowerCase().includes(eaFilter.toLowerCase())
+    `${ea.name ?? ""} ${ea.definitionId} ${ea.values.join(" ")}`.toLowerCase().includes(eaFilter.toLowerCase())
   );
   const eaColumnCount = 2 + Object.values(eaColumns).filter(Boolean).length;
   const changes = changesLoaded && changesLoaded.key === changesKey ? changesLoaded.result : null;
@@ -199,6 +204,7 @@ function DevicePageContent() {
     changesKey === null
       ? null
       : `/devices/changes?${new URLSearchParams({
+          ...(deviceScope ? { deviceScope } : {}),
           connectionId: String(connectionId),
           subjectKind: SUBJECT_KIND,
           subjectId: externalId ?? ""
@@ -388,7 +394,7 @@ function DevicePageContent() {
                 </tr>
               )}
               {filteredAttributes.map((ea) => (
-                <ExtensionAttributeRow key={`${ea.definitionId}:${ea.source}`} ea={ea} td={td} columns={eaColumns} />
+                <ExtensionAttributeRow key={`${ea.definitionId}:${ea.source}`} ea={ea} device={device} td={td} columns={eaColumns} />
               ))}
             </tbody>
           </table>
@@ -447,16 +453,16 @@ function DevicePageContent() {
                   const what = whatOf(row, labels, sectionLabels);
                   const detail = detailText(row, tc);
                   return (
-                    <tr key={row.id} className="border-b align-top last:border-0">
+                    <ExplainRow target={{ kind: "change", subject: { changeId: row.id } }} key={row.id} className="border-b align-top last:border-0">{ask => <>
                       <td
                         className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground"
                         title={td.changes.observedTitle(new Date(row.observedAt).toLocaleString())}
                       >
                         {new Date(row.collectedAt).toLocaleString()}
-                      </td>
+                      {ask}</td>
                       <td className="px-4 py-2">
                         <div className="text-xs text-muted-foreground">{what.head}</div>
-                        {what.identity && <div>{what.identity}</div>}
+                        {what.identity && <div><InventoryLink target={changeTarget(row, labels)}>{what.identity}</InventoryLink></div>}
                         {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
                       </td>
                       <td className="px-4 py-2">{tc.changeKinds[row.change] ?? row.change}</td>
@@ -472,7 +478,7 @@ function DevicePageContent() {
                           {tc.levels[row.level] ?? row.level}
                         </span>
                       </td>
-                    </tr>
+                    </>}</ExplainRow>
                   );
                 })}
               </tbody>
@@ -482,7 +488,7 @@ function DevicePageContent() {
       </section>
 
       {/* What the ledger holds, section by section, lazily (#368). */}
-      <ObservationBlock key={revision} deviceId={device.id} />
+      <ObservationBlock key={`observation-${revision}`} device={device} />
 
       {/* Named from the wire's own registry (`ledgerSections.ts` mirrors `SECTION_WRAPPERS`,
           pinned by a backend test), so this list and the Splunk event enumerate identically.
@@ -538,22 +544,22 @@ function orgUnit(name: string | null, id: string | null, td: Translations["devic
 
 function Placement({ device, td, t }: { device: DeviceDetail; td: Translations["devices"]["detail"]; t: Translations }) {
   const yesNo = (value: boolean | null) => (value === null ? td.placement.notRead : value ? t.devices.yes : t.devices.no);
-  const facts: [string, string][] = [
-    [td.placement.managed, yesNo(device.managed)],
-    [td.placement.supervised, yesNo(device.supervised)],
-    [td.placement.osVersion, device.osVersion ?? td.placement.notRead],
-    [td.placement.site, device.site ?? td.placement.notSet],
-    [td.placement.building, orgUnit(device.building, device.buildingId, td)],
-    [td.placement.department, orgUnit(device.department, device.departmentId, td)]
+  const facts: [string, string, string][] = [
+    ["field:general.remoteManagement.managed", td.placement.managed, yesNo(device.managed)],
+    ["field:general.supervised", td.placement.supervised, yesNo(device.supervised)],
+    ["field:operating_system.version", td.placement.osVersion, device.osVersion ?? td.placement.notRead],
+    ["field:general.site.id", td.placement.site, device.site ?? td.placement.notSet],
+    ["field:user_and_location.buildingId", td.placement.building, orgUnit(device.building, device.buildingId, td)],
+    ["field:user_and_location.departmentId", td.placement.department, orgUnit(device.department, device.departmentId, td)]
   ];
   return (
     <section className="space-y-2">
       <h2 className="text-lg font-semibold">{td.placement.heading}</h2>
       <dl className="grid gap-x-6 gap-y-2 rounded-lg border bg-card p-4 text-sm sm:grid-cols-3">
-        {facts.map(([label, value]) => (
+        {facts.map(([key, label, value]) => (
           <div key={label}>
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd>{value}</dd>
+            <dd><ExplainValue target={deviceTarget(device, key)}>{value}</ExplainValue></dd>
           </div>
         ))}
       </dl>
@@ -561,15 +567,17 @@ function Placement({ device, td, t }: { device: DeviceDetail; td: Translations["
   );
 }
 
-function ExtensionAttributeRow({ ea, td, columns }: { ea: ExtensionAttribute; td: Translations["devices"]["detail"]; columns: { id: boolean; source: boolean; enabled: boolean } }) {
+function ExtensionAttributeRow({ ea, td, columns, device }: { device: DeviceDetail; ea: ExtensionAttribute; td: Translations["devices"]["detail"]; columns: { id: boolean; source: boolean; enabled: boolean } }) {
   return (
     <tr className="border-b align-top last:border-0">
       <td className="px-4 py-2">
-        {ea.name ?? <span className="font-mono text-xs">{ea.definitionId}</span>}
+        <InventoryLink target={{ kind: "ea", id: ea.definitionId, connection: device.mdmConnectionId }} values={ea.values}>{ea.name ?? ea.definitionId}</InventoryLink>
         {ea.name === null && <span className="ml-1 text-xs text-muted-foreground">({td.eas.noName})</span>}
       </td>
       <td className="px-4 py-2 break-words">
-        {ea.values.length === 0 ? <span className="text-muted-foreground">{td.eas.noValue}</span> : ea.values[0]}
+        <ExplainValue target={catalogTarget(device, "ea", ea.definitionId)}>
+          {ea.values.every(value => value === "") ? <span className="text-muted-foreground">{td.eas.noValue}</span> : ea.values.map((value, i) => <span className="block" key={i}>{value || td.eas.noValue}</span>)}
+        </ExplainValue>
       </td>
       {columns.id && <td className="px-4 py-2 font-mono text-xs">{ea.definitionId}</td>}
       {columns.source && <td className="px-4 py-2 font-mono text-xs text-muted-foreground">{ea.source}</td>}

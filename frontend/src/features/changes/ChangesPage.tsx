@@ -1,4 +1,6 @@
+import { ExplainRow } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState } from "react";
+import { InventoryLink } from "../devices/InventoryLink";
 import { useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { HistoricalFilters } from "@/features/changes/HistoricalFilters";
@@ -21,6 +23,7 @@ import {
   departmentNamesFromPolicy,
   labelsFromPolicy,
   SECTION_ORDER,
+  changeTarget,
   whatOf,
   type LabelMap
 } from "@/features/changes/render";
@@ -156,7 +159,8 @@ export function ChangesPage() {
     // the first touch of the dropdown would turn a working feed into a 422 the operator
     // did nothing to deserve.
     const cleared = "level" in next && next.level ? { minLevel: undefined } : {};
-    return paramsFromFilters({ ...filters, ...next, ...cleared, page: next.page ?? 1 });
+    const replacesAttribute = next.section || (next.field && next.field !== filters.field);
+    return paramsFromFilters({ ...filters, ...(replacesAttribute && { attributeKey: undefined }), ...next, ...cleared, page: next.page ?? 1 });
   }
 
   function update(next: Partial<ChangeFilters>) {
@@ -211,9 +215,12 @@ export function ChangesPage() {
   const hiddenChips = useMemo(() => {
     const words = tc.hiddenChips;
     const of: Partial<Record<keyof ChangeFilters, (value: string) => string>> = {
+      attributeKey: value => t.nav.attributes + ": " + value,
+      deviceScope: () => t.scopeBar.title,
       since: (value) => tc.sinceChip(new Date(value).toLocaleString()),
       until: (value) => `${tc.historical.end}: ${new Date(value).toLocaleString()}`,
       trigger: (value) => words.trigger(tc.triggers[value] ?? value),
+      changeId: value => t.nav.changes + " #" + value,
       spanId: () => words.span,
       version: words.version,
       model: words.model,
@@ -234,7 +241,7 @@ export function ChangesPage() {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, departmentNames, userFilter]);
+  }, [filters, tc, t, departmentNames, userFilter]);
 
   const sectionLabels = useMemo(
     () => ({
@@ -443,11 +450,18 @@ export function ChangesPage() {
               const detail = detailText(row, tc);
               const what = whatOf(row, labels, sectionLabels);
               // Offered only where the filter would actually find the row again — see
-              // `artifactValueOf`. A certificate and a field change get plain text.
+              // `artifactValueOf`. Keep this filter alongside the inventory link.
               const artifact = artifactValueOf(row);
+              const target = changeTarget(row, labels);
+              const artifactButton = artifact && (
+                <button type="button" className="text-left underline decoration-dotted underline-offset-4 hover:decoration-solid"
+                  title={tc.filterTo(artifact)} onClick={() => update({ artifact })}>
+                  {target ? what.head : what.identity}
+                </button>
+              );
               return (
-                <tr key={row.id} className="border-b align-top last:border-0">
-                  <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}</td>
+                <ExplainRow target={{ kind: "change", subject: { changeId: row.id } }} key={row.id} className="border-b align-top last:border-0">{ask => <>
+                  <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}{ask}</td>
                   <td className="px-4 py-2">
                     <div>{row.subjectLabel ?? row.subjectId}</div>
                     <div className="text-xs text-muted-foreground">{row.serialNumber ?? row.subjectKind}</div>
@@ -477,20 +491,10 @@ export function ChangesPage() {
                     )}
                   </td>
                   <td className="px-4 py-2">
-                    <div className="text-xs text-muted-foreground">{what.head}</div>
-                    {what.identity &&
-                      (artifact ? (
-                        <button
-                          type="button"
-                          className="text-left underline decoration-dotted underline-offset-4 hover:decoration-solid"
-                          title={tc.filterTo(artifact)}
-                          onClick={() => update({ artifact })}
-                        >
-                          {what.identity}
-                        </button>
-                      ) : (
-                        <div>{what.identity}</div>
-                      ))}
+                    <div className="text-xs text-muted-foreground">{target && artifactButton ? artifactButton : what.head}</div>
+                    {what.identity && <div>{target
+                      ? <InventoryLink target={target}>{what.identity}</InventoryLink>
+                      : artifactButton || what.identity}</div>}
                     {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
                   </td>
                   <td className="px-4 py-2">{tc.changeKinds[row.change] ?? row.change}</td>
@@ -502,7 +506,7 @@ export function ChangesPage() {
                       {tc.levels[row.level]}
                     </span>
                   </td>
-                </tr>
+                </>}</ExplainRow>
               );
             })}
           </tbody>

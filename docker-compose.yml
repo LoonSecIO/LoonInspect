@@ -53,6 +53,9 @@ services:
       DATABASE_URL: postgresql+asyncpg://looninspect_app:${POSTGRES_APP_PASSWORD}@db:5432/looninspect
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env — see backend/.env.example}
       ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
+      APPLE_FM_HOST_ENDPOINT: ${APPLE_FM_HOST_ENDPOINT:-}
+      APPLE_FM_HOST_REACH: ${APPLE_FM_HOST_REACH:-docker_desktop}
+      APPLE_FM_HOST_VERSION: ${APPLE_FM_HOST_VERSION:-}
       # MCP binds to the app listener but accepts only these Host/Origin values.
       # Add the HTTPS hostname in .env when connecting to a hosted deployment.
       MCP_ALLOWED_HOSTS: '${MCP_ALLOWED_HOSTS:-["127.0.0.1","127.0.0.1:*","localhost","localhost:*","[::1]","[::1]:*"]}'
@@ -170,6 +173,7 @@ services:
       # event, runs with their log lines and closed alert latches, the audit log's daily files.
       EVENT_OUTBOX_RETENTION_DAYS: ${EVENT_OUTBOX_RETENTION_DAYS:-7}
       DEAD_LETTER_RETENTION_DAYS: ${DEAD_LETTER_RETENTION_DAYS:-30}
+      DEVICE_EXPORT_ROW_CAP: ${DEVICE_EXPORT_ROW_CAP:-100000}
       RUN_RETENTION_DAYS: ${RUN_RETENTION_DAYS:-30}
       CHANGE_LOG_RETENTION_DAYS: ${CHANGE_LOG_RETENTION_DAYS:-0}
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-30}

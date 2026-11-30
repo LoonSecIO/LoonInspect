@@ -1,3 +1,4 @@
+import { ExplainPanelProvider } from "@/features/explain/ExplainPanel";
 import { Outlet, useLocation } from "react-router";
 import { MainContainer } from "@/components/layout/MainContainer";
 import { Navbar } from "@/components/layout/Navbar";
@@ -29,7 +30,7 @@ export function App() {
                 main.tsx would replace those too. Resetting on the path is what makes
                 clicking somewhere else actually work. */}
             <ErrorBoundary resetKey={location.pathname}>
-              <Outlet />
+              <ExplainPanelProvider><Outlet /></ExplainPanelProvider>
             </ErrorBoundary>
           </MainContainer>
         </div>

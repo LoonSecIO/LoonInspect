@@ -93,7 +93,7 @@ def rollout_steps(name, target):
 
 
 async def build_snapshot(db, payload, organization):
-    await prepare_scope(db, payload.scope)
+    attributes = await prepare_scope(db, payload.scope)
     now = datetime.now(UTC)
     devices = scoped_devices(payload.scope, now)
     app = InstalledApp
@@ -310,7 +310,7 @@ async def build_snapshot(db, payload, organization):
         "organization": organization,
         "asOf": now.isoformat(),
         "scope": payload.scope.model_dump(by_alias=True),
-        "scopeDescription": scope_description(payload.scope),
+        "scopeDescription": scope_description(payload.scope, attributes),
         "applicationScope": payload.application_scope.model_dump(by_alias=True),
         "applicationScopeDescription": application_scope_description(payload.application_scope),
         "vulnerabilitySource": {"asOf": iso(stamp), "release": epoch},

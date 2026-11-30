@@ -1,9 +1,12 @@
+import { scopeJson } from "@/features/catalog/deviceScope";
 import { apiRequest } from "@/config/api";
 import type { DeviceDetail, DeviceFilters, DeviceListResponse, DeviceObservation } from "@/features/devices/types";
 
-export function listDevices(filters: DeviceFilters): Promise<DeviceListResponse> {
+export function deviceFilterParams(filters: DeviceFilters): URLSearchParams {
   const params = new URLSearchParams();
 
+  if (filters.mdmConnectionId !== undefined) params.set("mdmConnectionId", String(filters.mdmConnectionId));
+  if (filters.deviceScope) params.set("deviceScope", scopeJson(filters.deviceScope));
   if (filters.q) params.set("q", filters.q);
   if (filters.osVersion) {
     params.set("osVersion", filters.osVersion);
@@ -20,6 +23,12 @@ export function listDevices(filters: DeviceFilters): Promise<DeviceListResponse>
   if (filters.versionHash) params.set("versionHash", filters.versionHash);
   if (filters.includeDeparted) params.set("includeDeparted", "true");
   if (filters.vuln) params.set("vuln", filters.vuln);
+  return params;
+}
+
+export function listDevices(filters: DeviceFilters): Promise<DeviceListResponse> {
+  const params = deviceFilterParams(filters);
+  if (filters.withAttribute !== undefined) params.set("withAttribute", filters.withAttribute);
   params.set("page", String(filters.page ?? 1));
   params.set("pageSize", String(filters.pageSize ?? 50));
 

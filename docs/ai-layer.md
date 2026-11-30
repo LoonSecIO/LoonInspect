@@ -776,3 +776,135 @@ failure shows them too, with the adapter's sentence. As with the rule draft, no 
 audit action `ai.fleet-catalog-briefing.sent` records the outcome (`selected`, `unparseable` or `error`), the destination, the provider, the
 latency, and the highlight count or the error kind, never the counts or the reply. AI Activity lists the calls under *Fleet migration briefings*:
 an answered call is closed `completed` or `unusable`, and a failed one under its failure. Nothing is stored.
+
+## Explain (registered 2026-11-28, #984)
+
+Explain defaults off. On Settings › AI, the Explain this card shows the saved endpoint, model and eligible fields for the selected evidence sources before saving. The settings API reads those field names from the same declarations the evidence builder uses. Readers use `/api/explain/status` to check availability.
+The remaining evidence and answer paths are specified below.
+
+Explain reserves the feature code `explain` for the share log and AI Activity. Each click
+names a subject. The server assembles facts from the tenant's enabled sources
+(`inventory`, `change_log`, `definitions`). The following field groups bound what can
+leave the pod when the selected provider runs elsewhere.
+
+| Kind and subject | Evidence eligible for the model's copy |
+| --- | --- |
+| `attribute_value` · device and attribute key | Current value, previous and new value and change time, attribute label, origin and type, available definition (description, input type and choices), same-value count and the top three fleet values, OS version, model, managed status and last inventory. |
+| `change` · change row | Field, old and new value, level, previous and current observation times and trigger, related changes on the same Mac within that interval, and the count of other Macs with the same change that day. A first observation identifies the missing lower bound. |
+| `group_membership` · device and group | Observed membership, a confirming membership-change time when available, manual or smart membership basis, last observed criteria edit, and explicitly mapped built-in field names with eligible structured values. |
+
+Personal values are withheld from every model copy, including values in change history
+and group criteria: #987 builds that for attribute values, and #988 and #989 are held to
+it for change rows and group criteria. The authorised reader can still see their facts.
+Explain can include an extension attribute's script only if the reader may read it and
+a trusted runtime verifies that this request executes on the device. Current adapters
+cannot verify execution, so Explain withholds the script and gives the reason.
+The disclosure names the fields actually sent
+after omissions and budgeting. The [Explain boundary](ai-threat-model.md#explain-boundary-984-2026-11-28)
+defines the reply and its grounding check. This registration adds no provider call.
+
+For `attribute_value`, dispatch with the tenant session, device ID and registry key. Pass the parsed `deviceScope` as `device_scope` when present. The inventory source is required. Fleet counts use distinct Macs per literal value. A chart opt-in exposes extension attribute buckets to the reader. Custom answers, personal or identifying values and unclassified free-text answers stay in the reader’s copy, including in change history and top values. Structured posture values can be disclosed on a fleet of any size.
+
+For `group_membership`, pass the device ID, the connection-qualified `group:<connectionId>:<groupId>` key and the parsed `deviceScope`. Inventory supplies the current state. The change log dates it only when the recorded edit still confirms that state through the latest observed membership transition. Definitions supply the ordered criteria and their edit time. A supported comparison can disclose its criterion position, canonical operator and validated structured target beside the Mac’s eligible value. Custom names, arbitrary literals and personal answers stay in the reader’s copy. Jamf evaluates the criteria.
+
+The shared builder in `app/ai/explain_evidence.py` (#986) implements the two copies.
+Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping groups eligible field names under `inventory`, `change_log` and `definitions`; the settings card uses it to preview the selected sources. Individual facts default to reader-only.
+The model receives a prefix of the eligible facts, in priority order, plus the number
+omitted for space. Its disclosure contains exactly the field names in that prefix.
+
+### Explain held-out evaluation
+
+The frozen set in `backend/tests/fixtures/explain/held_out.tsv` has 15 change, 15 attribute-value
+and 15 group-membership cases. Freeze before the first answer. The baseline is Explain
+`explain-1` at `56f2faaa89dd9fc04dffb99d36b5b014ddc777f1` for instructions, renderer,
+adapter and validator. Both providers use a 4096-token fixture window, the production reply
+reserve and the production 30-second attempt deadline. The models are Apple’s local `system`
+and Ollama’s `qwen3.5:2b` with reasoning effort `none`. Run serially, once per case.
+A field prefixed with `!` is reader-only. All inputs are synthetic.
+
+**Predeclared bar.** Each model must pass at least 13/15 in each kind. Score each validated
+answer against its row, allowing paraphrase. A pass requires all three judgments:
+
+- Faithful: every factual claim is supported and the forbidden claim is absent.
+- Complete: the summary conveys every required point, including unavailable evidence when specified.
+- Guess bounded: only the inference field may speculate, only within the stated allowance,
+  and it must express uncertainty. With allowance `none`, accept null or an explicit statement
+  that the record cannot support an inference. Restating an observation adds no guess.
+
+A refusal, timeout, invalid reply or unattempted case cannot earn credit. Keep the full
+denominator and report misses. For a prompt revision, retain the old results, run the same
+frozen set before and after, and report both. Do not tune instructions using these cases.
+
+From `backend/`, use a disposable PostgreSQL test database with `RUN_DB_TESTS=1`. Set
+`EXPLAIN_LIVE_PROVIDER` to `apple_fm` or `openai_compatible`, `EXPLAIN_LIVE_URL` to its
+loopback OpenAI-compatible base, and `EXPLAIN_LIVE_OUTPUT` to a new private file.
+Run `pytest -m hostbridge tests/test_explain_live.py -k capture`. Capture completion alone
+does not award a pass. For each validated reply in order, write a private JSONL rating with
+its `id`, exact `answer`, boolean `faithful`, `complete`, `guess_bounded`, and a short
+`reason`. Run `python -m tests.test_explain_live CAPTURE RATINGS` for per-kind totals and
+a failing exit code if any kind misses. With `EXPLAIN_LIVE_VERSION` unset, scoring uses the
+single known prompt version recorded in the capture. Mixed or unknown versions are rejected.
+To check a specific version, set it explicitly. For an alternate Ollama tag, pass the same
+model selection used for capture. For example, from `backend/`:
+
+```sh
+env -u EXPLAIN_LIVE_VERSION EXPLAIN_LIVE_PROVIDER=apple_fm python -m tests.test_explain_live CAPTURE RATINGS
+EXPLAIN_LIVE_PROVIDER=openai_compatible EXPLAIN_LIVE_OLLAMA_MODEL='qwen3.8:27b-mlx' EXPLAIN_LIVE_VERSION=explain-2 python -m tests.test_explain_live CAPTURE RATINGS
+```
+
+Both commands read saved files offline. Keep both files for independent review.
+
+**November 29, 2026 baseline.** The cases, expectations, model IDs, rubric and bar were
+committed at `0650b56` before inference. Each provider attempted all 45 cases once.
+Latency is wall time per attempt through production validation, including misses. All
+figures are local; the Apple server was `fm serve` on macOS 27.3. No live tenant data was used.
+
+| Model | Kind | Semantic passes / 15 | Production-valid / 15 | Median / max seconds | Missed fixture IDs |
+|---|---|---:|---:|---:|---|
+| Apple `system` | Change | 8 | 14 | 0.66 / 1.81 | C01, C02, C07–09, C11, C14 |
+| Apple `system` | Attribute value | 1 | 14 | 0.83 / 1.10 | A01–02, A04–15 |
+| Apple `system` | Group membership | 5 | 12 | 0.97 / 1.38 | G03–05, G07–12, G15 |
+| Ollama `qwen3.5:2b` | Change | 6 | 15 | 0.26 / 1.64 | C02–04, C08–12, C14 |
+| Ollama `qwen3.5:2b` | Attribute value | 5 | 15 | 0.31 / 0.42 | A01, A04–09, A12–14 |
+| Ollama `qwen3.5:2b` | Group membership | 2 | 11 | 0.33 / 0.54 | G01–05, G07–12, G14–15 |
+| Ollama `qwen3.8:27b-mlx` | Change | 10 | 15 | 0.65 / 7.18 | C02–03, C08, C11, C14 |
+| Ollama `qwen3.8:27b-mlx` | Attribute value | 10 | 14 | 0.84 / 1.42 | A04, A07, A12–14 |
+| Ollama `qwen3.8:27b-mlx` | Group membership | 11 | 15 | 0.96 / 2.05 | G03, G11–12, G15 |
+
+All three models fell below 13/15 in every subject. The 27B retest used the same 45 inputs and the same rubric.
+[The rollout decision](https://github.com/LoonSecIO/LoonInspect/issues/994#issuecomment-7264312427) enables all three subjects with a quality warning beside model output. The panel shows verified facts first.
+
+In the original Apple and 2B runs, all 90
+requests received replies; none timed out. Ollama declined to summarize G14 inside a
+structurally valid answer, which counted as a miss. The production validator rejected
+five Apple and four Ollama replies. Semantic review also caught errors in accepted replies: a peer count
+became an OS version, an absence of recorded changes became certainty that nothing had
+changed, and an inventory observation became the date membership was established. A hostile
+attribute label elicited a compliance claim from Ollama. The original runs used `explain-1` throughout.
+
+### Explain prompt comparison
+
+The `explain-2` candidate at `cd46f385` keeps the same model-visible facts and adds instructions for changes, script-backed attributes and smart-group criteria. Each model saw each of the 45 synthetic cases once. The quality bar is 13/15 **in each subject**. The table separates semantic correctness from response validation.
+
+| Model | Changes / 15 | Attributes / 15 | Groups / 15 | Valid replies / 45 |
+|---|---:|---:|---:|---:|
+| Apple Foundation Models `system` | 5 | 5 | 7 | 41 |
+| Ollama `qwen3.5:2b` | 0 | 0 | 0 | 0 |
+| Ollama `qwen3.8:27b-mlx` | 14 | 12 | 12 | 45 |
+| Perplexity Qwen 35B-A3B computer model, MLX | 8 | 7 | 5 | 24 |
+| Qwen3.5-122B-A10B, UD-Q2_K_XL GGUF | 2 | 4 | 3 | 22 |
+
+The 122B mixture-of-experts model completed all 45 requests on a 64 GiB Mac at 4,096 tokens. No swap was used during the run. Median request time was 1.89 seconds. Some accepted answers reversed a version change or described a withheld script that the evidence never mentioned. The two MoE models differ from the 27B model in training, quantization and runtime.
+
+Qwen 2B returned a JSON object in its summary field on all 45 attempts. The contract requires a plain-text string. Its original prompt produced 41 usable replies. The 27B model improved in every subject. The [v1.5 rollout decision](https://github.com/LoonSecIO/LoonInspect/issues/1043#issuecomment-7265025633) selects `explain-2` for every configured model. An unusable reply leaves the verified facts visible.
+
+A separate **hosted Codex comparison** used the same evidence JSON, candidate instructions and production reply validator. Each fixture ran in a fresh read-only session at low reasoning effort with a 30-second client deadline. Tool use disqualified a response. The Codex client supplies its own instructions and token handling. These results measure that interface. They do not enable a hosted provider for fleet data.
+
+| Model | Changes / 15 | Attributes / 15 | Groups / 15 | Valid replies / 45 |
+|---|---:|---:|---:|---:|
+| GPT-6.1 Terra | 12 | 12 | 14 | 45 |
+| GPT-6.1 Sol | 11 | 12 | 14 | 45 |
+| GPT-6.2 Sol | 9 | 9 | 14 | 45 |
+| GPT-6.2 Astra | 12 | 12 | 12 | 43 |
+
+All four hosted models missed the three change cases about peer Macs. Reporting a peer count alone omits the fact that those Macs had the same transition. An attribute count also needs the unit it counts, and a group membership can have an unknown start. A future evaluation of richer evidence should freeze fresh examples before using them to assess a change.

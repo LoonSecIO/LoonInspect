@@ -61,7 +61,7 @@ CONTRACT_VERSION = "v1"
 # different namespaces, and neither was renamed to match the other.
 
 
-async def get_or_create_settings(db: AsyncSession) -> DataSharingSettings:
+async def get_or_create_settings(db: AsyncSession, *, refresh: bool = False) -> DataSharingSettings:
     """The tenant's consent row, created with the defaults on first access.
 
     Lazy creation mirrors FeatureFlag: an absent row and the defaults are the same
@@ -73,7 +73,8 @@ async def get_or_create_settings(db: AsyncSession) -> DataSharingSettings:
     answered for, the first thing that touches consent is the machinery that acts on
     it. A permissive default here is consent manufactured by the reader.
     """
-    row = (await db.execute(select(DataSharingSettings))).scalar_one_or_none()
+    query = select(DataSharingSettings).execution_options(populate_existing=refresh)
+    row = (await db.execute(query)).scalar_one_or_none()
     if row is None:
         row = DataSharingSettings()
         db.add(row)
