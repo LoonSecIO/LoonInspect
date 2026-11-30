@@ -21,7 +21,7 @@ common window, says its own numbers are not. An app LoonSec holds no public date
 nothing to check, so no view of it is shown from any source.
 
 **Trimmed, never re-counted** (2026-11-24). A Chrome-sized walk is several megabytes,
-most of it per-CVE day intervals under six stops. The response keeps every total and the whole
+most of it per-CVE day intervals under eight stops. The response keeps every total and the whole
 per-day series of every stop, keeps each CVE's outcome under every stop, keeps the day intervals
 only for the stop asked for (`stop`), and pages `cves[]`. `run_id` names the walk as computed,
 before it was trimmed or paged.
@@ -338,9 +338,9 @@ def check_for(
                 "Nothing on this instance is wrong.",
                 facts={"windows": windows},
             )
-        broken = next((judged for judged in states.values() if judged.reason == walk.REFUSED_DOCUMENT), None)
-        if broken is not None:
-            raise Refused(walk.REFUSED_DOCUMENT, str(broken.sentence), facts={"windows": windows, **broken.facts})
+        for judged in states.values():
+            if judged.reason in (walk.REFUSED_DOCUMENT, walk.REFUSED_DOCUMENT_KIND, walk.REFUSED_ALGORITHM):
+                raise Refused(judged.reason, str(judged.sentence), facts={"windows": windows, **judged.facts})
         raise Refused(
             REFUSED_UNCHECKED,
             f"LoonSec has published no totals this build could match for any window of {name}, so no view of {name} is "

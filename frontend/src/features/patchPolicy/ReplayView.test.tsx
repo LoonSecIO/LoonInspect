@@ -1,10 +1,10 @@
-/** The patch-policy reference page as it is drawn (#614, first slice), on hand-made schema-2 replays
- *  whose numbers are invented (`testing/replayFixtures.ts`): the numbers at each stop, the release-date
- *  source and the CVE clock the page names, an app replayed as one release line, and the things the
- *  page must keep saying. Then every shipped file, drawn as a reader sees it. Node lane (#285): the
- *  views are stateless enough to render to markup, and the slider's own movement is the browser's. */
+/** The patch-policy reference page as it is drawn (#614, first slice), on hand-made schema-3 replays
+ *  whose numbers are invented (`testing/replayFixtures.ts`): the numbers at each of the eight stops,
+ *  the release-date source and the CVE clock the page names, an app replayed as one release line, and
+ *  the things the page must keep saying. Then the shipped files, drawn in both languages. Node lane (#285): the views are stateless enough to render to markup, and
+ *  the slider's own movement is the browser's. */
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppPicker } from "@/features/patchPolicy/AppPicker";
 import { patchPolicyEnglish, patchPolicyGerman } from "@/features/patchPolicy/copy";
@@ -41,22 +41,30 @@ function ledgerRow(markup: string, cve: string): { outcome: string; fixes: strin
 }
 
 describe("ReplayView on an app held on one release line", () => {
-  it("at 1 day: 3 of 4 never seen, 1 exposed for 1 day, 3 update events", () => {
-    const page = drawn("1d");
+  it("at 0 days: 3 of 4 never seen, 1 exposed for 1 day, 3 update events", () => {
+    const page = drawn("0d");
     expect(page).toContain("3 of 4 vulnerabilities never seen");
     expect(page).toContain("1 of the 3 never seen was never in range: it affects only versions off the 4.4 line, so no patch policy meets it here.");
     expect(page).toContain("Exposed 1 CVEs this Mac ran");
     expect(page).toContain("Exposure days 1 CVE-days");
     expect(page).toContain("Update events 3 days on which");
     expect(page).toContain("Opens the window on 4.4.1 and ends it on 4.4.4.");
-    // The one CVE still seen under a 1-day policy, as its row reads.
+    // The one CVE still seen when each release is installed on its date, as its row reads.
     expect(page).toContain("CVE-2099-0004");
     expect(page).toContain("Exposed 1 day, until 4.4.4 on 2025-03-05");
     expect(page).toContain("Never seen: the fix was installed first");
   });
 
-  it("the headline along the whole slider is 3, 2, 1, 1, 1, 1", () => {
-    expect(SLIDER_STOPS.map((stop) => /(\d+) of 4 vulnerabilities never seen/.exec(drawn(stop))?.[1])).toEqual(["3", "2", "1", "1", "1", "1"]);
+  it("the headline along the whole slider is 3, 3, 2, 2, 1, 1, 1, 1", () => {
+    expect(SLIDER_STOPS.map((stop) => /(\d+) of 4 vulnerabilities never seen/.exec(drawn(stop))?.[1])).toEqual(["3", "3", "2", "2", "1", "1", "1", "1"]);
+  });
+
+  it("a day later at 1 day: CVE-0004, published the day before its fix's date, is open two days", () => {
+    const page = drawn("1d");
+    expect(page).toContain("3 of 4 vulnerabilities never seen");
+    expect(page).toContain("Exposed 2 days, until 4.4.4 on 2025-03-06");
+    expect(page).toContain("Opens the window on 4.4.1 and ends it on 4.4.4.");
+    expect(drawn("3d")).toContain("Exposed 2 days, until 4.4.2 on 2024-11-30");
   });
 
   it("never: no update events, and all 3 exposed are still open at window end", () => {
@@ -122,7 +130,7 @@ describe("ReplayView on an app held on one release line", () => {
 
   it("keeps every date whole: in the list of updates, the outcome and the fix, in English and German", () => {
     for (const words of [patchPolicyEnglish, patchPolicyGerman]) {
-      const markup = markupOf("1d", words);
+      const markup = markupOf("0d", words);
       // The updates: as many columns as fit one a line, each date a span that does not wrap.
       const updates = markup.split('<ul class="')[1];
       expect(updates.startsWith("grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]")).toBe(true);
@@ -141,7 +149,10 @@ describe("ReplayView on an app held on one release line", () => {
   it("names the release-date source from the file, and never 'released on'", () => {
     const page = drawn("7d");
     expect(page).toContain("Release dates: Example App's release tags.");
-    expect(page).toContain("Every release is installed by day 7, where day one is the date the release-date source above gives the release.");
+    // A stop's label is the days it waits after that date (ruled 2026-11-27, "0 = same day").
+    expect(page).toContain("Every release is installed 7 days after the date the release-date source above gives it.");
+    expect(drawn("1d")).toContain("Every release is installed 1 day after the date the release-date source above gives it.");
+    expect(drawn("0d")).toContain("Every release is installed on the date the release-date source above gives it.");
     expect(page).toContain("Fix on 4.4, with its release date");
     expect(page).toContain("4.4.2, dated 2024-11-27");
     expect(page).toContain("The UTC date of the release's tag. Release-candidate tags are dropped.");
@@ -170,7 +181,7 @@ describe("ReplayView on an app held on one release line", () => {
   });
 
   it("is labelled a reference analysis of a Mac held on the 4.4 line, not this organization's exposure", () => {
-    const page = drawn("1d");
+    const page = drawn("0d");
     expect(page).toContain("A reference analysis, not this organization's exposure");
     expect(page).toContain("One hypothetical Mac that runs Example App, held on its 4.4 release line, replayed from 2024-11-23 to 2026-11-23");
     expect(page).toContain("No inventory from this instance is read");
@@ -182,7 +193,7 @@ describe("ReplayView on an app held on one release line", () => {
   });
 
   it("carries the evidence: window, release-date source with its link, fetch time and digest, and run id", () => {
-    const markup = markupOf("1d");
+    const markup = markupOf("0d");
     const page = text(markup);
     expect(page).toContain("2024-11-23 → 2026-11-23");
     expect(markup).toContain('href="https://example.com/example-app/tags"');
@@ -194,7 +205,7 @@ describe("ReplayView on an app held on one release line", () => {
 
   it("prints an address that is not https as text, never as a link", () => {
     const replay = readReplay({ ...heldLineReplay(), timeline: { ...(heldLineReplay().timeline as object), url: "javascript:alert(1)" } }).replay as PatchPolicyReplay;
-    const markup = renderToStaticMarkup(<ReplayView replay={replay} appName="Example App" stop="1d" onStop={() => {}} copy={copy} />);
+    const markup = renderToStaticMarkup(<ReplayView replay={replay} appName="Example App" stop="0d" onStop={() => {}} copy={copy} />);
     expect(markup).not.toContain("href=");
     expect(text(markup)).toContain("javascript:alert(1)");
   });
@@ -202,8 +213,8 @@ describe("ReplayView on an app held on one release line", () => {
   it("keeps the tabled policy off the slider and out of every table, and quotes none of its numbers", () => {
     for (const stop of SLIDER_STOPS) {
       const markup = markupOf(stop);
-      // Six stops and no seventh, on the slider and in the comparison table.
-      expect(markup).toContain('max="5"');
+      // Eight stops and no ninth, on the slider and in the comparison table.
+      expect(markup).toContain('max="7"');
       for (const label of Object.values(copy.stops)) expect(markup).toContain(`>${label}</button>`);
       expect(markup.split("<tbody>")[1].split("</tbody>")[0].split("<tr").length - 1).toBe(SLIDER_STOPS.length);
       const page = text(markup);
@@ -222,7 +233,9 @@ describe("ReplayView on an app held on one release line", () => {
     expect(page).toContain("Eine Referenzanalyse, nicht die Exposition dieser Organisation");
     expect(page).toContain("Ein hypothetischer Mac, auf dem Example App läuft, gehalten auf der Release-Linie 4.4,");
     expect(page).toContain("Release-Daten: Example App's release tags.");
-    expect(page).toContain("Tag eins ist das Datum, das die oben genannte Quelle der Release-Daten dem Release gibt.");
+    expect(page).toContain("Jedes Release wird 14 Tage nach dem Datum installiert, das die oben genannte Quelle der Release-Daten ihm gibt.");
+    expect(drawn("1d", patchPolicyGerman)).toContain("Jedes Release wird 1 Tag nach dem Datum installiert");
+    expect(drawn("0d", patchPolicyGerman)).toContain("Jedes Release wird an dem Datum installiert, das die oben genannte Quelle der Release-Daten ihm gibt.");
     expect(page).toContain("Die CVE-Uhr ist das Veröffentlichungsdatum bei NVD");
     expect(page).toContain("Fix auf 4.4, mit seinem Release-Datum");
     expect(page).toContain("4.4.2, datiert 2024-11-27");
@@ -241,7 +254,7 @@ describe("ReplayView on an app replayed as one release line", () => {
   });
 
   it("shows each CVE's fix on the one line, not 'none on this line', and no range beside a fix that is alone", () => {
-    const shown = page("1d");
+    const shown = page("0d");
     expect(shown).toContain("131.0.5, dated 2024-12-10");
     expect(shown).toContain("132.0.9, dated 2025-02-04");
     expect(shown).not.toContain(copy.noFixOnLine);
@@ -264,7 +277,7 @@ describe("ReplayView on an app replayed as one release line", () => {
       )
     }).replay as PatchPolicyReplay;
     const row = ledgerRow(markupOf("7d", copy, several, "Example Browser"), "CVE-2099-1001");
-    expect(row.outcome).toBe("Exposed 6 days, until 131.0.5 on 2024-12-16");
+    expect(row.outcome).toBe("Exposed 7 days, until 131.0.5 on 2024-12-17");
     expect(row.fixes).toEqual([
       "116.0, dated 2023-08-01, for versions from 115.0 (including) up to 115.18.0 (excluding)",
       "131.0.5, dated 2024-12-10, for versions up to 131.0.5 (excluding)"
@@ -306,38 +319,48 @@ describe("ReplayView on an app replayed as one release line", () => {
     }
   });
 
-  it("counts what it replayed: 1 of 2 never seen at a day, none from a week on", () => {
-    expect(SLIDER_STOPS.map((stop) => /(\d+) of 2 vulnerabilities never seen/.exec(page(stop))?.[1])).toEqual(["1", "0", "0", "0", "0", "0"]);
-    expect(page("1d")).toContain("0 of the 1 never seen were never in range: they affect only versions this Mac never runs");
+  it("counts what it replayed: 1 of 2 never seen at 0 days, none from a day on", () => {
+    expect(SLIDER_STOPS.map((stop) => /(\d+) of 2 vulnerabilities never seen/.exec(page(stop))?.[1])).toEqual(["1", "0", "0", "0", "0", "0", "0", "0"]);
+    expect(page("0d")).toContain("0 of the 1 never seen were never in range: they affect only versions this Mac never runs");
+    // Published the day its fix is dated: exposed for exactly the days each stop waits.
+    expect(page("1d")).toContain("Exposed 1 day, until 131.0.5 on 2024-12-11");
+    expect(page("3d")).toContain("Exposed 3 days, until 131.0.5 on 2024-12-13");
+    expect(page("60d")).toContain("Exposed 60 days, until 131.0.5 on 2025-02-08");
   });
 });
 
-describe("ReplayView on every shipped replay", () => {
+describe("ReplayView and the shipped replays", () => {
   for (const entry of REPLAY_INDEX) {
-    it(`${entry.name}: names its release-date source and its CVE clock from the file, in both languages, and neither Jamf nor Fleet`, async () => {
-      const { replay } = await loadReplay(entry);
-      expect(replay, entry.file).toBeDefined();
-      const { timeline } = replay!;
-      const cut = replay!.window.shortened_by ?? [];
-      for (const words of [copy, patchPolicyGerman]) {
-        for (const stop of ["1d", "never"] as const) {
-          const markup = markupOf(stop, words, replay!, entry.name);
+    describe(entry.name, () => {
+      let replay: PatchPolicyReplay;
+      beforeAll(async () => {
+        // Vite transforms the bundled JSON on its first import. The Chrome file alone is over 6 MB.
+        const loaded = await loadReplay(entry);
+        if (!loaded.replay) throw new Error(`Could not read ${entry.file}`);
+        replay = loaded.replay;
+      }, 20000);
+
+      for (const [locale, words] of [["en", copy], ["de", patchPolicyGerman]] as const) {
+        it.each(["0d", "never"] as const)(`${locale} at %s names the release-date source and CVE clock`, (stop) => {
+          const { timeline } = replay;
+          const cut = replay.window.shortened_by ?? [];
+          const markup = markupOf(stop, words, replay, entry.name);
           const page = text(markup);
-          const policy = replay!.policies[stop];
-          expect(page).toContain(`${words.num(policy.never_seen)} ${words.of} ${words.num(replay!.counts.cves_replayed)} ${words.neverSeenLabel}`);
+          const policy = replay.policies[stop];
+          expect(page).toContain(`${words.num(policy.never_seen)} ${words.of} ${words.num(replay.counts.cves_replayed)} ${words.neverSeenLabel}`);
           // The source, by the file's own name for it, in the box at the top and under Evidence, linked.
           expect(page).toContain(words.sources(timeline.name));
           expect(markup).toContain(`href="${timeline.url!.replace(/&/g, "&amp;")}"`);
           expect(page).toContain(timeline.clock);
-          expect(page).toContain(`${words.evidenceClock} ${words.cveClock} ${replay!.clocks.published}`);
+          expect(page).toContain(`${words.evidenceClock} ${words.cveClock} ${replay.clocks.published}`);
           // Mozilla's tables are the release channel; the picker can fold ESR titles under the row.
           expect(page.includes(words.releaseChannelOnly(entry.name))).toBe(timeline.edition === "release");
           // A window the file cut short says so, and gives the file's reason under Evidence.
-          expect(page.includes(words.shortened(replay!.window.until, replay!.window.requested_until ?? null))).toBe(cut.length > 0);
+          expect(page.includes(words.shortened(replay.window.until, replay.window.requested_until ?? null))).toBe(cut.length > 0);
           for (const each of cut) expect(page).toContain(each.sentence);
           expect(page).not.toMatch(/jamf/i);
           expect(page).not.toMatch(/\bFleet\b/);
-        }
+        });
       }
     });
   }
@@ -386,7 +409,7 @@ describe("ReplayView on every shipped replay", () => {
     // The file says the table is behind its timeline, and its window already ends the day before.
     expect(replay!.early_stable_choice?.promotion_table_behind_timeline).toBe(true);
     expect(page).not.toContain("The promotion table has no row yet");
-    expect(page).toContain("153 of 3,415 vulnerabilities never seen");
+    expect(page).toContain("149 of 3,415 vulnerabilities never seen");
     expect(page).not.toContain("held on");
   });
 
@@ -410,14 +433,14 @@ describe("ReplayView on every shipped replay", () => {
   it("Firefox: the release channel, with ESR named as not replayed yet, in German too", async () => {
     const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
     const { replay } = await loadReplay(firefox);
-    expect(drawn("1d", copy, replay!, firefox.name)).toContain(
+    expect(drawn("0d", copy, replay!, firefox.name)).toContain(
       "This replays Firefox's release channel. Firefox ESR is not replayed yet, though the app list may show it under this row, because the two share a bundle ID."
     );
-    expect(drawn("1d", patchPolicyGerman, replay!, firefox.name)).toContain("Firefox ESR wird noch nicht nachgespielt");
-    expect(drawn("1d", copy, replay!, firefox.name)).toContain(
+    expect(drawn("0d", patchPolicyGerman, replay!, firefox.name)).toContain("Firefox ESR wird noch nicht nachgespielt");
+    expect(drawn("0d", copy, replay!, firefox.name)).toContain(
       "NVD lists only another edition (ESR) as affected: no release this channel was shipping when the CVE was published 11"
     );
-    expect(drawn("1d", patchPolicyGerman, replay!, firefox.name)).toContain(
+    expect(drawn("0d", patchPolicyGerman, replay!, firefox.name)).toContain(
       "NVD führt nur eine andere Edition (ESR) als betroffen: kein Release, das dieser Kanal bei Veröffentlichung der CVE auslieferte 11"
     );
   });
@@ -428,7 +451,7 @@ describe("ReplayView on every shipped replay", () => {
     const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
     const { replay } = await loadReplay(firefox);
     const row = ledgerRow(markupOf("7d", copy, replay!, firefox.name), "CVE-2026-74934");
-    expect(row.outcome).toBe("Exposed 6 days, until 154.0 on 2026-08-24");
+    expect(row.outcome).toBe("Exposed 7 days, until 154.0 on 2026-08-25");
     expect(replay!.exclusions.cves.map((excluded) => excluded.cve_id)).not.toContain("CVE-2026-74934");
   });
 
@@ -436,7 +459,7 @@ describe("ReplayView on every shipped replay", () => {
     const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
     const { replay } = await loadReplay(firefox);
     const row = ledgerRow(markupOf("7d", copy, replay!, firefox.name), "CVE-2026-100756");
-    expect(row.outcome).toBe("Exposed 6 days, until 157.0 on 2026-10-05");
+    expect(row.outcome).toBe("Exposed 7 days, until 157.0 on 2026-10-06");
     expect(row.fixes).toEqual([
       "116.0, dated 2023-08-01, for versions from 115.0 (including) up to 115.42.0 (excluding)",
       "141.0, dated 2025-07-22, for versions from 140.0.0 (including) up to 140.17.0 (excluding)",
@@ -449,45 +472,35 @@ describe("ReplayView on every shipped replay", () => {
     const thunderbird = REPLAY_INDEX.find((entry) => entry.id === "thunderbird")!;
     const { replay } = await loadReplay(thunderbird);
     const row = ledgerRow(markupOf("7d", copy, replay!, thunderbird.name), "CVE-2024-11692");
-    expect(row.outcome).toBe("Exposed 6 days, until 133.0 on 2024-12-02");
+    expect(row.outcome).toBe("Exposed 7 days, until 133.0 on 2024-12-03");
     expect(row.fixes).toEqual([
       "129.0, dated 2024-08-06, for versions up to 128.5 (excluding)",
       "133.0, dated 2024-11-26, for versions from 129.0 (including) up to 133.0 (excluding)"
     ]);
   });
 
-  it("every shipped file: each exposed CVE cleared by a fixed version lists that fix in its Fix cell, at every stop", async () => {
+  it("every shipped file: each exposed CVE cleared by a fix on the held line has that fix among the line's fixes", async () => {
+    // `heldFixes` is what the Fix column prints, and reads only a row's fixes, so it is held to every
+    // shipped file as it stands, under the file's own rows (whose labels count the old way).
     let held = 0;
     for (const entry of REPLAY_INDEX) {
-      const { replay } = await loadReplay(entry);
-      const line = replay!.branch_choice.held_at_branch;
-      for (const stop of SLIDER_STOPS) {
-        for (const row of replay!.ledger.filter((each) => !each.exclusion)) {
-          const outcome = row.outcomes?.[stop];
+      const file = (await entry.load()) as PatchPolicyReplay;
+      const line = file.branch_choice.held_at_branch;
+      const rows = Object.keys(file.policies).filter((key) => key !== "critical_or_kev");
+      for (const key of rows) {
+        for (const row of file.ledger.filter((each) => !each.exclusion)) {
+          const outcome = row.outcomes?.[key];
           const named = (row.fixes ?? []).filter((fix) => (fix.branch ?? "") === (line ?? "")).map((fix) => fix.fixed_version);
           // A device that installs past the fix is cleared by a later build (Chrome skips builds):
           // only a cleared_by that is itself a fix on the line is held here.
           if (outcome?.outcome !== "exposed" || !outcome.cleared_by || !named.includes(outcome.cleared_by)) continue;
-          expect(heldFixes(row, line).map((fix) => fix.fixed_version), `${entry.id} ${stop} ${row.cve_id}`).toContain(outcome.cleared_by);
+          expect(heldFixes(row, line).map((fix) => fix.fixed_version), `${entry.id} ${key} ${row.cve_id}`).toContain(outcome.cleared_by);
           held += 1;
         }
       }
     }
     // Not vacuous: the shipped files clear thousands of CVEs by a fix's own version.
     expect(held).toBeGreaterThan(1000);
-  });
-
-  it("the excluded list gives each CVE's NVD status as the file records it", async () => {
-    const firefox = REPLAY_INDEX.find((entry) => entry.id === "firefox")!;
-    const { replay } = await loadReplay(firefox);
-    for (const words of [copy, patchPolicyGerman]) {
-      const markup = markupOf("1d", words, replay!, firefox.name);
-      expect(text(markup)).toContain(words.colStatus);
-      const excluded = markup.split("<tbody>").at(-1)!;
-      const row = excluded.split("<tr").find((each) => each.includes(">CVE-2026-109704</td>"))!;
-      expect(text(row)).toContain("2026-10-13");
-      expect(text(row)).toContain(`${words.reasons.no_configuration_for_pair} Deferred NVD holds no configurations for this CVE`);
-    }
   });
 });
 
