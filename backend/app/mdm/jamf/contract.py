@@ -622,6 +622,7 @@ class Observation:
     warnings: tuple[str, ...] = field(default=())
     description: str | None = None  # EA display metadata, outside the hashed section
     flat_definition_input: bool = False  # collection provenance, outside the hashed section
+    group_memberships_complete: bool | None = None  # response provenance, outside the v0 content digest
 
     @property
     def section_digests(self) -> dict[str, str]:
@@ -629,6 +630,11 @@ class Observation:
 
 
 # --- computers ----------------------------------------------------------------------
+
+
+def has_group_id(item: Any) -> bool:
+    gid = item.get("groupId") if isinstance(item, Mapping) else None
+    return type(gid) is int or (isinstance(gid, str) and bool(canonical_string(gid).strip()))
 
 
 def _scalar_section(spec: SectionSpec, raw: Mapping) -> SectionContent:
@@ -792,6 +798,7 @@ def canonicalize_computer(
     record = hoist.computer
 
     contents: dict[str, SectionContent] = {}
+    memberships_complete = None
     for name in sections:
         spec = SECTIONS[name]
         if name == "extension_attributes":
@@ -800,6 +807,8 @@ def canonicalize_computer(
             contents[name] = _list_section(spec, [hoisted.item for hoisted in hoist.items])
         elif spec.is_list:
             items = record.get(spec.response_key)
+            if name == "group_memberships":
+                memberships_complete = isinstance(items, list) and all(has_group_id(item) for item in items)
             contents[name] = _list_section(spec, items if isinstance(items, list) else [])
         else:
             contents[name] = _scalar_section(spec, record)
@@ -815,6 +824,7 @@ def canonicalize_computer(
 
     return Observation(
         subject_kind=SUBJECT_COMPUTER,
+        group_memberships_complete=memberships_complete,
         subject_id=str(subject_id),
         sections=contents,
         observed_at=parse_jamf_datetime(general.get("reportDate")),

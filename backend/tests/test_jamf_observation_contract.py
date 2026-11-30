@@ -92,6 +92,26 @@ def test_group_membership_entry_recipe_vector(raw: dict) -> None:
     assert any(e.digest == expected and e.label == "Falcon Installed" for e in entries)
 
 
+@pytest.mark.parametrize(
+    ("fields", "complete"),
+    [
+        ({}, False),
+        ({"groupMemberships": None}, False),
+        ({"groupMemberships": {"groupId": 7}}, False),
+        ({"groupMemberships": []}, True),
+        ({"groupMemberships": [{"groupId": 7}, {"groupId": "7"}]}, True),
+        *[
+            ({"groupMemberships": [{"groupId": 7}, item]}, False)
+            for item in (None, "7", {}, {"groupId": " "}, {"groupId": True}, {"groupId": ["8"]}, {"groupName": "Unidentified"})
+        ],
+    ],
+)
+def test_membership_coverage_is_measured_before_v0_pruning(fields, complete):
+    raw = {"id": "42", **fields}
+    assert c.canonicalize_computer(raw, ["group_memberships"]).group_memberships_complete is complete
+    assert c.canonicalize_computer(raw, ["general"]).group_memberships_complete is None
+
+
 def test_list_section_recipe_vector(raw: dict) -> None:
     """A list section's digest is the digest of the sorted array of its entry digests."""
     entry = _recipe("entry:software_update", {"name": "macOS Sonoma 14.6.1", "version": "14.6.1"})

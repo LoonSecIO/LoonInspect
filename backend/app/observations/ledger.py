@@ -40,6 +40,7 @@ from app.mdm.jamf.contract import (
     Observation,
     SectionContent,
     compute_head_digest,
+    has_group_id,
 )
 from app.models.schema import (
     DeviceGroupMembership,
@@ -266,11 +267,13 @@ async def record_observation(
             subject_id=observation.subject_id,
         )
 
+    same_coverage = current is not None and current.group_memberships_complete == observation.group_memberships_complete
     if current is not None:
         if is_stale(current, observed_at):
             return RecordResult(outcome="stale", head_digest=head_digest, span_id=current.id)
 
-        if current.head_digest == head_digest:
+        # v0 hashes contents alone. A fresh empty census can match a legacy or incomplete head byte for byte.
+        if current.head_digest == head_digest and same_coverage:
             if observation.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION:
                 current.description = observation.description
             if observed_at == current.last_observed_at:
@@ -302,8 +305,8 @@ async def record_observation(
     if observation.subject_kind == SUBJECT_COMPUTER:
         section = observation.sections.get("group_memberships")
         previous = current.section_digests.get("group_memberships") if current else None
-        if section and section.digest != previous:
-            ids = sorted({str(e.body["groupId"]) for e in section.entries if e.body.get("groupId") is not None})
+        if section and (section.digest != previous or not same_coverage):
+            ids = sorted({str(e.body["groupId"]) for e in section.entries if has_group_id(e.body)})
             insert = pg_insert(DeviceGroupMembership).values(
                 mdm_connection_id=connection_id, subject_id=observation.subject_id, group_ids=ids
             )
@@ -335,6 +338,7 @@ async def record_observation(
         contract_version=CONTRACT_VERSION,
         aperture_digest=aperture_digest,
         head_digest=head_digest,
+        group_memberships_complete=observation.group_memberships_complete,
         section_digests=observation.section_digests,
         first_run_id=run.id if (run := get_run()) else None,
         report_at=observation.observed_at,

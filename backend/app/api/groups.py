@@ -11,10 +11,10 @@ from app.core.auth import require
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_snapshot_db, prepare_scope
 from app.core.explain_group import criterion_keys
-from app.core.group_membership import group_rows, membership_answers, projection_join
+from app.core.group_membership import current_memberships, group_rows, membership_answers, projection_join
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
-from app.models.schema import DeviceGroupMembership, MdmConnection, ObservationSpan
+from app.models.schema import MdmConnection, ObservationSpan
 from app.observations.departure import open_departures
 from app.schemas.smart_groups import GroupDetail, GroupList, GroupOut
 
@@ -23,25 +23,36 @@ router = APIRouter(tags=["groups"])
 
 async def membership_counts(db, scope):
     devices = scoped_devices(scope)
-    p = DeviceGroupMembership
-    population = select(devices.c.mdm_connection_id.label("connection"), p.group_ids).select_from(projection_join(devices)).cte()
+    projection = current_memberships()
+    population = (
+        select(devices.c.mdm_connection_id.label("connection"), projection.c.group_ids, projection.c.complete)
+        .select_from(projection_join(devices, projection))
+        .cte()
+    )
     totals = (
-        select(population.c.connection, func.count().label("total"), func.count(population.c.group_ids).label("known"))
+        select(population.c.connection, func.count().label("total"), func.count().filter(population.c.complete).label("complete"))
         .group_by(population.c.connection)
         .subquery()
     )
-    expanded = select(population.c.connection, func.unnest(population.c.group_ids).label("gid")).subquery()
+    expanded = select(population.c.connection, population.c.complete, func.unnest(population.c.group_ids).label("gid")).subquery()
     counts = (
-        select(expanded.c.connection, expanded.c.gid, func.count().label("members"))
+        select(
+            expanded.c.connection,
+            expanded.c.gid,
+            func.count().label("members"),
+            func.count().filter(expanded.c.complete).label("complete_members"),
+        )
         .group_by(expanded.c.connection, expanded.c.gid)
         .subquery()
     )
-    rows = select(totals, counts.c.gid, counts.c.members).outerjoin(counts, counts.c.connection == totals.c.connection)
+    rows = select(totals, counts.c.gid, counts.c.members, counts.c.complete_members).outerjoin(
+        counts, counts.c.connection == totals.c.connection
+    )
     populations, members = {}, {}
-    for conn, total, known, gid, count in await db.execute(rows):
-        populations[conn] = total, known
+    for conn, total, complete, gid, count, complete_members in await db.execute(rows):
+        populations[conn] = total, complete
         if gid is not None:
-            members[conn, gid] = count
+            members[conn, gid] = count, complete_members
     return populations, members
 
 
@@ -80,8 +91,9 @@ async def groups(
         if scope.connection_id is not None and conn != scope.connection_id:
             continue
         key = (conn, span.subject_id)
-        total, known = totals.get(conn, (0, 0))
-        members = counts.get(key, 0)
+        total, complete = totals.get(conn, (0, 0))
+        members, complete_members = counts.get(key, (0, 0))
+        not_members = complete - complete_members
         items.append(
             GroupOut(
                 mdm_connection_id=conn,
@@ -90,8 +102,8 @@ async def groups(
                 smart_group=body.get("smartGroup") is not False,
                 site_id=str(body["siteId"]) if body.get("siteId") is not None else None,
                 members=members,
-                not_members=known - members,
-                unknown=total - known,
+                not_members=not_members,
+                unknown=total - not_members - members,
                 criteria_count=len(body.get("criteria", [])),
                 last_definition_change=last_change.get(key),
                 departed_at=departed.get(key),

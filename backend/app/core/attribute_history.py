@@ -212,8 +212,9 @@ async def history(db, key, scope, days):
     before, after = change.old_value.label("before"), change.new_value.label("after")
     if group:
         added = change.change == "added"
-        before = func.jsonb_build_object("value", case((added, "not_in"), else_="in")).label("before")
-        after = func.jsonb_build_object("value", case((added, "in"), else_="not_in")).label("after")
+        absence = case((span.group_memberships_complete, "not_in"), else_="unknown")
+        before = func.jsonb_build_object("value", case((added, absence), else_="in")).label("before")
+        after = func.jsonb_build_object("value", case((added, "in"), else_=absence)).label("after")
     predicate = attribute_change_predicate(key)
     query = (
         select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
@@ -223,7 +224,11 @@ async def history(db, key, scope, days):
     cutoff = datetime.combine(start, time.min, UTC)
     identity, latest = mac.id, (stamp.desc(), change.id.desc())
     if group:
-        recorded_edits = query.add_columns(mac.id, change.collected_at, change.id.label("edit_id"))
+        # A legacy edit still contains the positive sighting. Its absent side needs coverage from that span.
+        absent_span = case((added, change.previous_span_id), else_=change.span_id)
+        recorded_edits = query.outerjoin(span, span.id == absent_span).add_columns(
+            mac.id, change.collected_at, case((span.group_memberships_complete, change.id)).label("edit_id")
+        )
         recorded_spans = select(change.span_id).where(predicate, change.span_id.is_not(None))
         observed = membership_transitions(pop, same_subject, int(connection), gid, recorded_spans)
         events = recorded_edits.union_all(observed).subquery()
