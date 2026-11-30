@@ -2595,6 +2595,12 @@ that field was missing; “Not collected in this observation” means the record
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
 Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
 
+For a saved group field, **Not present** means a complete membership list omitted that group.
+**Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
+for the same group ID. Check the group on that Mac in Jamf and compare a later complete inventory.
+To find Macs whose membership itself is unverified, select **Unknown** for the group and export
+the filtered device list if needed. A listed group ID still establishes membership when its Smart flags disagree.
+
 **The newest state is dated today, but its Observed clock is days old.** Not a fault. A dot, the
 *Last recorded change* line and the Recent changes table carry the collection clock, when
 LoonInspect recorded the state; *Observed* is the Mac's own report time in Jamf. The two part when
