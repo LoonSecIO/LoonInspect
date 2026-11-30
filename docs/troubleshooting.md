@@ -3112,10 +3112,15 @@ the replays, and step 11 about how the page chooses between the two.
    instance. If the flag is not listed, a missing entry means the account lacks app:read:
    `GET /api/auth/me` lists the account's permissions. The address opens either way for an
    account that holds it, so a link somebody sent still works.
-2. **Only a few apps can be picked; every other app reads *No reference replay yet*.** Not a fault.
-   An app is selectable once a replay file for it ships with the build. *No reference replay yet*
-   means nobody has replayed that app. It never means the app has no vulnerabilities, and the page
-   prints no count for it. Firefox and Thunderbird are replayed on their release channel only: an
+2. **The title is in Jamf’s catalog but has no analysis.** Search the app picker. *Available to
+   analyze* lists titles with a bundled replay in example mode, or with a dated track in the
+   installed LoonSec feed. Choose any bundled example to compare patch delays. Feed-backed titles
+   use LoonSec’s product and version evidence with an available date source, which can be this
+   instance’s Jamf catalog. Adding coverage that way does not require another bundled replay.
+   *Catalog titles without coverage* means exposure is unknown. A search with no matching title
+   has its own message. Follow the feed-status link to Settings › Support to check why examples
+   are showing. A covered title awaiting dates can be opened to inspect its date sources.
+   Firefox and Thunderbird are replayed on their release channel only: an
    ESR title shares its app's bundle ID, so the list shows it under that app's row, and the page
    says *… ESR is not replayed yet*. If no app can be picked and the page says *No reference
    replay ships with this build*, the build carries no replay file at all: that is reportable state
