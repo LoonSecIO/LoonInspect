@@ -4,12 +4,12 @@ import asyncio
 import json
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.ai.explain_evidence import SYSTEM
 from app.api import explain
 from app.mdm.jamf import contract
-from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings
+from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings, SubjectDeparture
 from tests.explain_http_fixtures import click, disclosed_fields, disconnect_when_queued, observe_handoff  # noqa: F401
 from tests.explain_reader_fixtures import attribute_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_changes_prompt_db import _ai_rows, _reply
@@ -295,3 +295,132 @@ async def test_related_definition_row_is_readable_outside_the_mac_scope(db, admi
         feed = await admin.get("/api/changes", params={"changeId": row.id, **filters})
         assert feed.status_code == 200
         assert [item["id"] for item in feed.json()["items"]] == expected
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+async def test_nested_group_observation_and_disclosure(db, admin, connection, click, oversized):  # noqa: F811
+    _, provider = click
+    connection.group_catalog_status = {"smart": "observed", "static": "empty", "census": "complete"}
+    child_name = "Private child group"
+    parent_rule = {"name": "Computer Group", "searchType": "member of", "value": child_name, "andOr": "AND", "openingParen": True}
+    answer = "secret-prefix".ljust(128 * 1024, "x") if oversized else "reader-only sample"
+    target = await group_subject(db, connection, criteria=[parent_rule], answer=answer)
+    from app.core.sensitive_text import replace_current_text
+
+    script = "synthetic private EA script"
+    definition = contract.canonicalize_extension_attribute_definition(
+        {"id": "9", "name": "Linked answer", "inputType": "SCRIPT"}, script_body=script
+    )
+    await record(db, connection, definition, NOW + HOUR)
+    await replace_current_text(db, connection.id, definition.subject_kind, "9", script)
+    ea_rule = {"name": "Linked answer", "searchType": "custom operator", "value": "private target"}
+    child_rules = [
+        ea_rule | {"andOr": "OR", "openingParen": False, "closingParen": True},
+        {"name": "Unknown private field", "andOr": "custom conjunction", "openingParen": "true", "closingParen": 1},
+        {"name": "Another unknown"},
+    ]
+    child = contract.canonicalize_smart_group({"id": 8, "name": child_name, "criteria": child_rules})
+    await record(db, connection, child, NOW + HOUR)
+    if oversized:
+        for i in range(51):
+            db.add(
+                SubjectDeparture(
+                    mdm_connection_id=connection.id,
+                    subject_kind=definition.subject_kind,
+                    subject_id=str(100 + i),
+                    departed_at=NOW,
+                )
+            )
+    await db.commit()
+    provider.body = _reply('{"summary":"Membership was observed.","inference":null}')
+    from sqlalchemy.orm import Session
+
+    operands, loaded_departures = [], []
+
+    def capture(state):
+        if "bounded_operand" in getattr(state.statement, "selected_columns", ()):
+            rows = state.invoke_statement().freeze()
+            operands.extend(rows.data)
+            return rows()
+
+    def departure_loaded(obj, context):
+        loaded_departures.append(obj.subject_id)
+
+    event.listen(Session, "do_orm_execute", capture, retval=True)
+    event.listen(SubjectDeparture, "load", departure_loaded)
+    try:
+        response = await admin.post(URL, json=target | {"deviceScope": {"connectionId": connection.id, "rules": []}})
+    finally:
+        event.remove(Session, "do_orm_execute", capture)
+        event.remove(SubjectDeparture, "load", departure_loaded)
+    assert response.status_code == 200 and response.json()["reason"] is None
+    assert operands and not loaded_departures
+    assert all(tuple(row) == ((None, True) if oversized else (["reader-only sample"], False)) for row in operands)
+    reader = str(response.json()["facts"])
+    assert ("Mac value exceeds 4 KiB" if oversized else "reader-only sample") in reader and "secret-prefix" not in reader
+    assert {"nested_definition", "nested_membership", "criterion_structure"} <= await disclosed_fields(db, provider)
+    wire = provider.requests[0].content.decode()
+    facts = json.loads(json.loads(wire)["messages"][-1]["content"])["facts"]
+    assert [f["criterion_structure"] for f in facts if "criterion_structure" in f] == [
+        "Criterion 1 · AND, open=true",
+        "Criterion 1.1 · OR, open=false, close=true, extension attribute",
+    ]
+    assert ("Mac value exceeds 4 KiB" in wire) == oversized and "secret-prefix" not in wire
+    assert "observed membership: not_in" in wire
+    for private in (
+        script,
+        contract.digest("ea-script", script),
+        contract.DEFINITION_SCRIPT_DIGEST,
+        child_name,
+        "Linked answer",
+        "reader-only sample",
+        "private target",
+        "custom operator",
+        "custom conjunction",
+        "Unknown private field",
+        "Another unknown",
+    ):
+        assert private not in wire
+
+
+async def test_nested_group_requires_both_catalogs_and_uses_first_supported_reference(db, admin, connection, click):  # noqa: F811
+    _, _provider = click
+    rule = {"name": "Computer Group", "value": "Manual"}
+    target = await group_subject(db, connection, criteria=[rule | {"searchType": "is"}, rule | {"searchType": "member of"}])
+    await record(db, connection, contract.canonicalize_static_group({"id": 8, "name": "Manual"}), NOW + HOUR)
+    for catalog, message in (
+        ({"smart": "denied", "static": "empty"}, "incomplete"),
+        ({"smart": "observed", "static": "unreadable"}, "incomplete"),
+        ({}, "incomplete"),
+        ({"smart": "observed", "static": "empty", "census": "complete"}, "no current definition"),
+        ({"smart": "observed", "static": "observed"}, "census has not confirmed"),
+        ({"smart": "observed", "static": "observed", "census": "complete"}, "assigned by hand"),
+    ):
+        connection.group_catalog_status = catalog
+        await db.commit()
+        response = await admin.post(URL, json=target)
+        assert response.status_code == 200
+        facts = response.json()["facts"]
+        messages = [f["value"] for f in facts if f["kind"] == "nested_definition"]
+        assert any("unsupported group criterion" in value for value in messages)
+        assert any(message in value for value in messages)
+        assert any(f["kind"] == "nested_membership" for f in facts) == (message == "assigned by hand")
+
+
+async def test_short_group_census_withholds_retained_child_until_recovery(db, admin, connection, click):  # noqa: F811
+    from app.mdm.census import _reconcile_departures
+
+    rule = {"name": "Computer Group", "searchType": "member of", "value": "Manual"}
+    target = await group_subject(db, connection, criteria=[rule])
+    await record(db, connection, contract.canonicalize_static_group({"id": 8, "name": "Manual"}), NOW + HOUR)
+    for gid in range(9, 19):
+        await record(db, connection, contract.canonicalize_smart_group({"id": gid, "name": f"Group {gid}"}), NOW + HOUR)
+    all_ids = [str(gid) for gid in range(7, 19)]
+    for observed, expected in ((all_ids, True), (["7", "9"], False), (all_ids, True)):
+        connection.group_catalog_status = {"smart": "observed", "static": "observed"}
+        await _reconcile_departures(db, connection, None, groups=observed, definitions=None)
+        response = await admin.post(URL, json=target)
+        assert response.status_code == 200
+        facts = response.json()["facts"]
+        assert any(f["kind"] == "nested_membership" for f in facts) == expected
+        assert any("census has not confirmed" in str(f["value"]) for f in facts) != expected

@@ -532,6 +532,8 @@ async def _observe_groups(
             await run_log(db, run, "warning", "Group ID appears in both Jamf lists; check group types and rerun the catalog.")
         return None, 0
     status = dict(connection.group_catalog_status or {})
+    # A new pair of catalog reads has to pass departure reconciliation before it can establish current names.
+    status.pop("census", None)
     for kind, records in (("smart", smart), ("static", static)):
         if records is not None:
             status[kind] = "observed" if records else "empty"
