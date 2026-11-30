@@ -13,7 +13,13 @@ from app.core.attribute_values import current_answers
 from app.core.device_scope import scoped_devices
 from app.core.device_scope_queries import prepare_scope, scoped_read
 from app.core.explain_attribute import display_value, shareable_value
-from app.core.group_membership import group_rows, membership_answers, membership_transitions
+from app.core.group_membership import (
+    group_rows,
+    group_section_members,
+    membership_answers,
+    membership_edit_evidence,
+    membership_transitions,
+)
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import DeviceChange, ObservationSection, ObservationSpan
 from app.observations.departure import open_departures
@@ -119,7 +125,7 @@ async def _since(db, pop, mac, conn, gid, state):
     def same_mac(table):
         return and_(table.subject_kind == "computer", table.subject_id == mac.external_id, table.mdm_connection_id == conn)
 
-    transitions = membership_transitions(pop, same_mac, conn, gid).with_only_columns(span.id)
+    transitions = membership_transitions(pop, same_mac, conn, group_section_members(gid)).with_only_columns(span.id)
     latest = transitions.order_by(span.first_observed_at.desc(), span.first_collected_at.desc(), span.id.desc()).limit(1)
     direction = {"in": "added", "not_in": "removed"}.get(state)
     if direction:
@@ -131,6 +137,7 @@ async def _since(db, pop, mac, conn, gid, state):
                 change.entry_kind == "group_membership",
                 change.entry_identity["groupId"].astext == gid,
                 change.change == direction,
+                membership_edit_evidence().is_(None),
             )
         )
         if row:

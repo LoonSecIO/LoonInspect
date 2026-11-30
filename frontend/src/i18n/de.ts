@@ -2516,6 +2516,12 @@ export const de: Translations = {
     colChange: "Änderung",
     colWhatChanged: "Was sich geändert hat",
     levels: { high: "Hoch", normal: "Normal", low: "Niedrig" } as Record<string, string>,
+    recordedAddition: "Zugang protokolliert.",
+    recordedRemoval: "Abgang protokolliert.",
+    listedBoth: "Beide Inventarmeldungen führten den Mac als Mitglied dieser Gruppe.",
+    unidentifiedGroup: "Der Eintrag enthält keine verwendbare Jamf-Gruppen-ID. Welche Gruppe gemeint ist, ist unbekannt.",
+    previousMembershipUnknown: "Der Mac war als Mitglied aufgeführt. Die frühere Mitgliedschaft ist ungeklärt.",
+    currentMembershipUnknown: "Der Mac war zuvor als Mitglied aufgeführt. Die Mitgliedschaft zum Zeitpunkt dieser Beobachtung ist ungeklärt.",
     changeKinds: { changed: "Geändert", added: "Hinzugefügt", removed: "Entfernt", updated: "Aktualisiert" } as Record<string, string>,
     entryKinds: {
       application: "Anwendung",
