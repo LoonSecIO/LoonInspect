@@ -58,6 +58,7 @@ from app.mdm.jamf.contract import (
     SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
     Observation,
     SectionContent,
+    canonical_json,
     has_group_id,
 )
 from app.models.schema import (
@@ -279,6 +280,26 @@ def _entries_of(content: SectionContent) -> list[Entry]:
     return [Entry(digest=e.digest, body=e.body, label=e.label) for e in content.entries]
 
 
+def _membership_entries(entries: list[Entry]) -> tuple[list[Entry], set[str]]:
+    """One logical membership per Jamf ID for change derivation. Stored v0 entries retain their original types."""
+    groups: dict[str, list[Entry]] = {}
+    for entry in entries:
+        if has_group_id(entry.body):
+            groups.setdefault(str(entry.body["groupId"]), []).append(entry)
+    normalized, conflicting = [], set()
+    for gid, copies in groups.items():
+        body = {"groupId": gid}
+        flags = {canonical_json(e.body["smartGroup"]): e.body["smartGroup"] for e in copies if "smartGroup" in e.body}
+        if len(flags) == 1:
+            body["smartGroup"] = next(iter(flags.values()))
+        elif flags:
+            conflicting.add(gid)  # The ID was seen, but these copies disagree about its smart flag.
+        label = min((e.label for e in copies if e.label), default=None)
+        # diff_entries uses this key only to compare the two in-memory sets.
+        normalized.append(Entry(canonical_json(body), body, label))
+    return normalized, conflicting
+
+
 def _at(body: object, path: str) -> object:
     """A dotted path through a section's canonical body, as the policy names its fields
     (`remoteManagement.managed`, `site.id`)."""
@@ -367,20 +388,17 @@ async def derive_and_record(
             identity = rule.identity if rule else ("name",)
             new_entries = _entries_of(content)
             if name == "group_memberships":
-                old_entries = [e for e in old_entries if has_group_id(e.body)]
-                new_entries = [e for e in new_entries if has_group_id(e.body)]
-                old_ids = {str(e.body["groupId"]) for e in old_entries}
-                new_ids = {str(e.body["groupId"]) for e in new_entries}
-                # Joining needs a known prior absence. Leaving needs a known new absence.
-                confirmed = {
-                    "added": new_ids - old_ids if previous.group_memberships_complete else set(),
-                    "removed": old_ids - new_ids if observation.group_memberships_complete else set(),
-                }
-                entry_changes.extend(
-                    change
-                    for change in diff_entries(name, kind, identity, old_entries, new_entries)
-                    if change.change not in confirmed or str(change.identity["groupId"]) in confirmed[change.change]
-                )
+                old_entries, old_conflicts = _membership_entries(old_entries)
+                new_entries, new_conflicts = _membership_entries(new_entries)
+                conflicts = old_conflicts | new_conflicts
+                for change in diff_entries(name, kind, identity, old_entries, new_entries):
+                    if change.change == "added" and not previous.group_memberships_complete:
+                        continue
+                    if change.change == "removed" and not observation.group_memberships_complete:
+                        continue
+                    if change.change == "updated" and change.identity["groupId"] in conflicts:
+                        continue
+                    entry_changes.append(change)
             else:
                 entry_changes.extend(diff_entries(name, kind, identity, old_entries, new_entries))
         else:
