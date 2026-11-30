@@ -896,7 +896,7 @@ The `explain-2` candidate at `cd46f385` keeps the same model-visible facts and a
 
 The 122B mixture-of-experts model completed all 45 requests on a 64 GiB Mac at 4,096 tokens. No swap was used during the run. Median request time was 1.89 seconds. Some accepted answers reversed a version change or described a withheld script that the evidence never mentioned. The two MoE models differ from the 27B model in training, quantization and runtime.
 
-Qwen 2B returned a JSON object in its summary field on all 45 attempts. The contract requires a plain-text string. Its original prompt produced 41 usable replies. The 27B model improved in every subject.
+Qwen 2B returned a JSON object in its summary field on all 45 attempts. The contract requires a plain-text string. Its original prompt produced 41 usable replies. The 27B model improved in every subject. The [v1.5 rollout decision](https://github.com/LoonSecIO/LoonInspect/issues/1043#issuecomment-7265025633) selects `explain-2` for every configured model. An unusable reply leaves the verified facts visible.
 
 A separate **hosted Codex comparison** used the same evidence JSON, candidate instructions and production reply validator. Each fixture ran in a fresh read-only session at low reasoning effort with a 30-second client deadline. Tool use disqualified a response. The Codex client supplies its own instructions and token handling. These results measure that interface. They do not enable a hosted provider for fleet data.
 
