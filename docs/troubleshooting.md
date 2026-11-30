@@ -4575,7 +4575,7 @@ refusal: the sentence is the whole report.
    own `algorithm_unknown` is the one case of a copy held that this build cannot walk:
    ***This build reads patch_walk/2; the patch-policy data on this instance is …*** This build stores
    only a copy it reads, so the copy held was stored by a build that reads it another way, before
-   this one replaced it, and it is walked for no app.
+   this one replaced it. Each source on the page shows the same reason as the walk endpoint.
    - ***…, which older builds read, so nothing was walked. Nothing on this instance needs
      updating…*** → the copy is older (`patch_walk/1`, the six stops on the old count). The next
      exchange that brings LoonSec's data for this build replaces it (§32 step 4 if it brings none;

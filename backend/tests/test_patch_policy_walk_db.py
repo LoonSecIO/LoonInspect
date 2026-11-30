@@ -244,6 +244,30 @@ async def _walk(client, expect: int = 200, **query) -> dict:
 # --- the public source -----------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("algorithm", "advice"),
+    [("patch_walk/1", "Nothing on this instance needs updating"), ("patch_walk/3", "Update LoonInspect")],
+)
+async def test_held_copy_algorithm_refusal(db, held, viewer, monkeypatch, algorithm, advice) -> None:  # noqa: F811
+    # Store the copy using the build that reads it, then open the two routes with this build.
+    doc = {**held, "algorithm": algorithm}
+    doc["doc_id"] = feed.canonical_doc_id(doc)
+    payload = gzip.compress(json.dumps(doc).encode(), mtime=0)
+    with monkeypatch.context() as previous:
+        previous.setattr(feed, "ALGORITHM", algorithm)
+        offer = feed.read_offer({algorithm: {"signature": doc["doc_id"], "asof": "2026-11-23T20:00:00Z", "url": LINK}})
+        assert await feed.deliver_from_exchange(db, offer, transport=_serving(payload)) == "stored"
+
+    refused = await _walk(viewer, 409, app="wireshark")
+    assert refused["reason"] == "algorithm_unknown" and advice in refused["detail"]
+    response = await viewer.get("/api/patch-policy/apps")
+    response.raise_for_status()
+    for app in response.json()["apps"]:
+        for source in app["sources"].values():
+            for row in (source, *source["tracks"]):
+                assert (row["available"], row["state"], row["sentence"]) == (False, refused["reason"], refused["detail"])
+
+
 async def test_a_public_walk_is_served_whole_in_its_totals_and_paged_in_its_rows(held, viewer) -> None:  # noqa: F811
     body = await _walk(viewer, app="wireshark")
     assert (body["kind"], body["schema"], body["algorithm"]) == ("patch_policy_walk", 1, "patch_walk/2")

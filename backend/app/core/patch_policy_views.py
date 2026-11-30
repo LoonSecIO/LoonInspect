@@ -338,9 +338,9 @@ def check_for(
                 "Nothing on this instance is wrong.",
                 facts={"windows": windows},
             )
-        broken = next((judged for judged in states.values() if judged.reason == walk.REFUSED_DOCUMENT), None)
-        if broken is not None:
-            raise Refused(walk.REFUSED_DOCUMENT, str(broken.sentence), facts={"windows": windows, **broken.facts})
+        for judged in states.values():
+            if judged.reason in (walk.REFUSED_DOCUMENT, walk.REFUSED_DOCUMENT_KIND, walk.REFUSED_ALGORITHM):
+                raise Refused(judged.reason, str(judged.sentence), facts={"windows": windows, **judged.facts})
         raise Refused(
             REFUSED_UNCHECKED,
             f"LoonSec has published no totals this build could match for any window of {name}, so no view of {name} is "
