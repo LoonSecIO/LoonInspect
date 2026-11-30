@@ -2516,6 +2516,8 @@ export const de: Translations = {
     colChange: "Änderung",
     colWhatChanged: "Was sich geändert hat",
     levels: { high: "Hoch", normal: "Normal", low: "Niedrig" } as Record<string, string>,
+    previousMembershipUnknown: "Zugang protokolliert. Der Mac war als Mitglied aufgeführt. Die frühere Mitgliedschaft ist ungeklärt.",
+    currentMembershipUnknown: "Abgang protokolliert. Der Mac war zuvor als Mitglied aufgeführt. Die Mitgliedschaft zum Zeitpunkt dieser Beobachtung ist ungeklärt.",
     changeKinds: { changed: "Geändert", added: "Hinzugefügt", removed: "Entfernt", updated: "Aktualisiert" } as Record<string, string>,
     entryKinds: {
       application: "Anwendung",

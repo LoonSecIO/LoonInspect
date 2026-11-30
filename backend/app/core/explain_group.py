@@ -13,7 +13,7 @@ from app.core.attribute_values import current_answers
 from app.core.device_scope import scoped_devices
 from app.core.device_scope_queries import prepare_scope, scoped_read
 from app.core.explain_attribute import display_value, shareable_value
-from app.core.group_membership import group_rows, membership_answers, membership_transitions
+from app.core.group_membership import group_rows, membership_answers, membership_transitions, membership_unknown_side
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import DeviceChange, ObservationSection, ObservationSpan
 from app.observations.departure import open_departures
@@ -131,6 +131,7 @@ async def _since(db, pop, mac, conn, gid, state):
                 change.entry_kind == "group_membership",
                 change.entry_identity["groupId"].astext == gid,
                 change.change == direction,
+                membership_unknown_side().is_(None),
             )
         )
         if row:

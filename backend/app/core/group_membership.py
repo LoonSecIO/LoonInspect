@@ -4,7 +4,7 @@ from sqlalchemy import and_, case, func, null, or_, select
 from sqlalchemy.orm import aliased
 
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP
-from app.models.schema import DeviceGroupMembership, ObservationEntry, ObservationSection, ObservationSpan
+from app.models.schema import DeviceChange, DeviceGroupMembership, ObservationEntry, ObservationSection, ObservationSpan
 
 
 def group_rows(*columns):
@@ -46,6 +46,31 @@ def membership_answers(devices, connection, group):
         .select_from(projection_join(devices, memberships))
         .where(devices.c.mdm_connection_id == connection)
     )
+
+
+def membership_absent_span():
+    return case((DeviceChange.change == "added", DeviceChange.previous_span_id), else_=DeviceChange.span_id)
+
+
+def membership_unknown_side(*, use_inventory=True):
+    """Which side of a retained group edit lacks evidence of absence, if either."""
+    change = DeviceChange
+    membership_edit = and_(
+        change.subject_kind == SUBJECT_COMPUTER,
+        change.section == "group_memberships",
+        change.entry_kind == "group_membership",
+        change.change.in_(("added", "removed")),
+    )
+    side = case((change.change == "added", "previous"), else_="current")
+    if use_inventory:
+        complete = (
+            select(ObservationSpan.id)
+            .where(ObservationSpan.id == membership_absent_span(), ObservationSpan.group_memberships_complete.is_(True))
+            .correlate(change)
+            .exists()
+        )
+        side = case((~complete, side))
+    return case((membership_edit, side))
 
 
 def membership_tracked(policy, group):

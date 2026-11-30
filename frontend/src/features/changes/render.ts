@@ -312,6 +312,15 @@ export function whatOf(
   };
 }
 
+export function changeLabel(
+  row: DeviceChange,
+  tc: { changeKinds: Record<string, string>; previousMembershipUnknown: string; currentMembershipUnknown: string }
+): string {
+  if (row.membershipUnknownSide === "previous") return tc.previousMembershipUnknown;
+  if (row.membershipUnknownSide === "current") return tc.currentMembershipUnknown;
+  return tc.changeKinds[row.change] ?? row.change;
+}
+
 /**
  * The sentence under What for rows whose detail is a count or a verdict rather than an
  * entry: the collapsed system-apps row, and a group-membership row saying whether the
@@ -323,6 +332,7 @@ export function detailText(
   row: DeviceChange,
   tc: { systemAppsUpdated: (n: number) => string; criteriaMoved: string; deviceDrifted: string }
 ): string | null {
+  if (row.membershipUnknownSide) return null;
   const details = row.details ?? {};
   const parts: string[] = [];
   if (typeof details.systemAppsUpdated === "number") parts.push(tc.systemAppsUpdated(details.systemAppsUpdated));

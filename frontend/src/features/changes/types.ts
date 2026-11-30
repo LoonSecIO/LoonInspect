@@ -26,6 +26,7 @@ export interface DeviceChange {
   entryIdentity: Record<string, unknown> | null;
   entryLabel: string | null;
   change: ChangeKind;
+  membershipUnknownSide?: "previous" | "current" | null;
   oldValue: Record<string, unknown> | null;
   newValue: Record<string, unknown> | null;
   level: ChangeLevel;

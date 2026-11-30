@@ -261,6 +261,20 @@ it("links What by the row's connection and identity, retaining the scope and art
   await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)?.[0].artifact).toBe("Rollout"));
 });
 
+it("qualifies retained membership edits and suppresses their unverified cause", async () => {
+  const group = { ...row, field: null, section: "group_memberships", entryKind: "group_membership",
+    entryIdentity: { groupId: "7" }, details: { criteriaChanged: false } };
+  const items: DeviceChange[] = [
+    { ...group, change: "added", membershipUnknownSide: "previous" },
+    { ...group, id: 871, change: "removed", membershipUnknownSide: "current" }
+  ];
+  vi.mocked(listChanges).mockResolvedValue({ items, total: 2, devicesTotal: 1, page: 1, pageSize: 50 });
+  open();
+  expect(await screen.findByRole("cell", { name: en.changes.previousMembershipUnknown })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: en.changes.currentMembershipUnknown })).toBeTruthy();
+  expect(screen.queryByText(en.changes.deviceDrifted)).toBeNull();
+});
+
 it("opens a Change from the keyboard using the recorded row ID", async () => {
   const ask = vi.fn();
   render(<LocaleProvider><MemoryRouter initialEntries={["/devices/changes?changedTo=27.2.1"]}>

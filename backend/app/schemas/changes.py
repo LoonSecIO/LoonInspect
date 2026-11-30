@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -29,6 +30,9 @@ class DeviceChangeOut(_Base):
     entry_identity: dict | None
     entry_label: str | None
     change: str
+    membership_unknown_side: Literal["previous", "current"] | None = Field(
+        default=None, description="Side of a recorded group edit whose inventory cannot establish nonmembership."
+    )
     old_value: dict | None
     new_value: dict | None
     level: str

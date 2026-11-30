@@ -2240,6 +2240,8 @@ If the group is still missing, open the latest catalog or device sweep run log f
 
 If a group detail request says “Group unavailable”, check its connection and group ID, then check that the catalog collection observed its definition. Membership counts use the Macs in scope on that connection. A Mac without a membership observation counts as unknown.
 
+**Changes shows a recorded addition or removal with unverified membership.** An addition records that the group appeared in the Mac’s inventory. A removal records that it appeared in the previous inventory. To establish a join or leave, LoonInspect also needs a complete group list from the observation where the group was absent. Older observations can lack that detail. In the group’s Explain panel, **Membership at last inventory** gives the observed state. **Membership since** shows a date and a link when a recorded edit confirms the start of that state.
+
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
 LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a

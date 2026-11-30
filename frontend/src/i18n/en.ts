@@ -2589,6 +2589,8 @@ export const en = {
     colChange: "Change",
     colWhatChanged: "What changed",
     levels: { high: "High", normal: "Normal", low: "Low" } as Record<string, string>,
+    previousMembershipUnknown: "Recorded addition. The Mac was listed as a member. Earlier membership is unverified.",
+    currentMembershipUnknown: "Recorded removal. The Mac was previously listed as a member. Membership at this observation is unverified.",
     changeKinds: { changed: "Changed", added: "Added", removed: "Removed", updated: "Updated" } as Record<string, string>,
     entryKinds: {
       application: "Application",

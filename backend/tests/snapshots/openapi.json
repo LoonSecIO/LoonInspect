@@ -4244,6 +4244,22 @@
             "title": "Mdmconnectionid",
             "type": "integer"
           },
+          "membershipUnknownSide": {
+            "anyOf": [
+              {
+                "enum": [
+                  "previous",
+                  "current"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Side of a recorded group edit whose inventory cannot establish nonmembership.",
+            "title": "Membershipunknownside"
+          },
           "newValue": {
             "anyOf": [
               {

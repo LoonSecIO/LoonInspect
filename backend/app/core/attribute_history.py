@@ -13,7 +13,7 @@ from app.core.attribute_breakdown import chart_policy
 from app.core.attribute_values import current_answers
 from app.core.config import settings
 from app.core.device_scope import scoped_devices
-from app.core.group_membership import membership_tracked, membership_transitions
+from app.core.group_membership import membership_absent_span, membership_tracked, membership_transitions
 from app.models.schema import DeviceChange, ObservationSpan
 from app.observations.departure import departure_windows
 
@@ -225,8 +225,7 @@ async def history(db, key, scope, days):
     identity, latest = mac.id, (stamp.desc(), change.id.desc())
     if group:
         # A legacy edit still contains the positive sighting. Its absent side needs coverage from that span.
-        absent_span = case((added, change.previous_span_id), else_=change.span_id)
-        recorded_edits = query.outerjoin(span, span.id == absent_span).add_columns(
+        recorded_edits = query.outerjoin(span, span.id == membership_absent_span()).add_columns(
             mac.id, change.collected_at, case((span.group_memberships_complete, change.id)).label("edit_id")
         )
         recorded_spans = select(change.span_id).where(predicate, change.span_id.is_not(None))

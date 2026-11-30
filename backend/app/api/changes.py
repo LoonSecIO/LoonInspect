@@ -23,6 +23,7 @@ from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_queries import get_scope_db, prepare_scope
+from app.core.group_membership import membership_unknown_side
 from app.core.permissions import Permission
 from app.core.runs import TRIGGER_MANUAL, TRIGGER_SWEEP, TRIGGER_WEBHOOK
 from app.mdm.org_units import DEPARTMENT
@@ -41,7 +42,7 @@ from app.schemas.changes import (
 router = APIRouter(prefix="/api/changes", tags=["changes"])
 
 
-def _to_out(row: DeviceChange) -> DeviceChangeOut:
+def _to_out(row: DeviceChange, unknown_side: str | None = None) -> DeviceChangeOut:
     return DeviceChangeOut(
         id=row.id,
         mdm_connection_id=row.mdm_connection_id,
@@ -61,6 +62,7 @@ def _to_out(row: DeviceChange) -> DeviceChangeOut:
         entry_identity=row.entry_identity,
         entry_label=row.entry_label,
         change=row.change,
+        membership_unknown_side=unknown_side,
         old_value=row.old_value,
         new_value=row.new_value,
         level=row.level,
@@ -432,22 +434,16 @@ async def list_changes(
             )
         )
     ).one()
-    rows = (
-        (
-            await db.execute(
-                select(DeviceChange)
-                .where(*conditions)
-                .order_by(DeviceChange.observed_at.desc(), DeviceChange.id.desc())
-                .offset((page - 1) * page_size)
-                .limit(page_size)
-            )
-        )
-        .scalars()
-        .all()
+    rows = await db.execute(
+        select(DeviceChange, membership_unknown_side())
+        .where(*conditions)
+        .order_by(DeviceChange.observed_at.desc(), DeviceChange.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     resolved = await _resolve_user_filter(db, conditions, user.strip()) if user and user.strip() else None
     return DeviceChangeListResponse(
-        items=[_to_out(r) for r in rows],
+        items=[_to_out(row, unknown_side) for row, unknown_side in rows],
         total=total,
         devices_total=devices_total,
         page=page,
