@@ -529,8 +529,8 @@ describe("ReplayView and the shipped replays", () => {
 
 describe("AppPicker", () => {
   const apps = [
-    { key: "wireshark", name: "Wireshark", replayId: "wireshark" },
-    { key: "com.google.chrome", name: "Google Chrome", replayId: null }
+    { key: "wireshark", name: "Wireshark", catalogNames: [], replayId: "wireshark" },
+    { key: "com.google.chrome", name: "Google Chrome", catalogNames: [], replayId: null }
   ];
   const markup = renderToStaticMarkup(<AppPicker apps={apps} selected="wireshark" onSelect={() => {}} copy={copy} />);
 

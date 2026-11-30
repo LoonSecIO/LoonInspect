@@ -77,6 +77,43 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe.each(["en", "de"] as const)("title search in %s", language => {
+  it.each(["examples", "feed"] as const)("separates available, catalog-only and unknown titles in %s mode", async mode => {
+    locale.current = language;
+    const copy = language === "en" ? patchPolicyEnglish : patchPolicyGerman;
+    jamfApi.listJamfPatchTitles.mockResolvedValue({ items: [
+      { name: "Other App", bundleId: "com.example.other" },
+      { name: "Other App Enterprise", bundleId: "com.example.other" }
+    ] });
+    const undated = appFixture({ app: "undated", name: "Undated title", bundleIds: [] });
+    undated.sources.public = undated.sources.jamf;
+    const examples = mode === "examples";
+    feedApi.getPatchPolicyApps.mockResolvedValue(examples
+      ? appsFixture(null, { state: "never", docId: null, asOf: null })
+      : appsFixture([undated, appFixture()]));
+    await open();
+    expect(screen.getByText(examples ? copy.exampleCoverage(4) : copy.feedCoverage(1))).toBeTruthy();
+    if (examples) {
+      expect(screen.getByRole("link", { name: copy.feedStatus }).getAttribute("href")).toBe("/settings/support#patch-policy-data");
+    } else {
+      expect(screen.getByRole("list", { name: copy.missingDates }).textContent).toContain("Undated title");
+    }
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: examples ? " FIREFOX " : "examp" } });
+    const available = screen.getByRole("list", { name: copy.availableTitles });
+    fireEvent.click(available.querySelector("button")!);
+    expect(address().get("app")).toBe(examples ? "firefox" : "example");
+    fireEvent.change(search, { target: { value: "enterprise" } });
+    const catalog = screen.getByRole("list", { name: copy.catalogOnly });
+    expect(catalog.textContent).toContain(copy.matchingTitle("Other App Enterprise"));
+    expect(catalog.querySelector("button")).toBeNull();
+    expect(screen.getByText(copy.unknownExposure)).toBeTruthy();
+    fireEvent.change(search, { target: { value: "no such title" } });
+    expect(screen.getByText(copy.appNoMatches)).toBeTruthy();
+    expect(screen.queryByText(copy.unknownExposure)).toBeNull();
+  });
+});
+
 describe("without LoonSec's data, the page falls back to the reference replays", () => {
   it("says the data has not arrived, in the feed's own sentence, and draws the build’s replay", async () => {
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture(null, { state: "never", docId: null, asOf: null }));
@@ -593,6 +630,10 @@ describe("with LoonSec's data, the page walks it", () => {
 
   it("keeps Public as the default when it cannot date the track, says why, and walks nothing until a source is picked", async () => {
     const app = openApp();
+    jamfApi.listJamfPatchTitles.mockResolvedValue({ items: [
+      { name: "Other App", bundleId: "com.example.other" },
+      { name: "Other App Enterprise", bundleId: "com.example.other" }
+    ] });
     const undated = "LoonSec's patch-policy data lists Example's versions without public release dates.";
     const none = { ...app.sources.public, available: false, state: "no_public_dates", sentence: undated, tracks: app.sources.public.tracks.map((each) => ({ ...each, available: false, state: "no_public_dates", sentence: undated })) };
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture([{ ...app, sources: { ...app.sources, public: none } }]));

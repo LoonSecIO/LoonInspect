@@ -548,7 +548,7 @@ describe("pickerApps", () => {
   const index = [{ id: "wireshark", name: "Wireshark", bundleIds: ["org.wireshark.Wireshark"] }];
 
   it("lists the replays when there is no catalog to read", () => {
-    expect(pickerApps([], index)).toEqual([{ key: "wireshark", name: "Wireshark", replayId: "wireshark" }]);
+    expect(pickerApps([], index)).toEqual([{ key: "wireshark", name: "Wireshark", replayId: "wireshark", catalogNames: [] }]);
   });
 
   it("puts the replays first, folds a replay's own catalog titles into its row, and marks the rest as having none", () => {
@@ -562,9 +562,9 @@ describe("pickerApps", () => {
       index
     );
     expect(apps).toEqual([
-      { key: "wireshark", name: "Wireshark", replayId: "wireshark" },
-      { key: "com.google.chrome", name: "Google Chrome", replayId: null },
-      { key: "us.zoom.xos", name: "Zoom", replayId: null }
+      { key: "wireshark", name: "Wireshark", replayId: "wireshark", catalogNames: ["Wireshark 4.4", "Wireshark"] },
+      { key: "com.google.chrome", name: "Google Chrome", catalogNames: ["Google Chrome"], replayId: null },
+      { key: "us.zoom.xos", name: "Zoom", catalogNames: ["Zoom"], replayId: null }
     ]);
   });
 
@@ -578,8 +578,8 @@ describe("pickerApps", () => {
       []
     );
     expect(apps).toEqual([
-      { key: "org.mozilla.firefox", name: "Firefox", replayId: null },
-      { key: "title:Some Driver", name: "Some Driver", replayId: null }
+      { key: "org.mozilla.firefox", name: "Firefox", catalogNames: ["Firefox", "Firefox ESR 140"], replayId: null },
+      { key: "title:Some Driver", name: "Some Driver", catalogNames: ["Some Driver"], replayId: null }
     ]);
   });
 });
