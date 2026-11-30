@@ -229,17 +229,20 @@ async def test_a_collapsed_census_departs_nobody_but_a_real_deletion_still_does(
     jamf.smart_groups = [_group(i) for i in range(MIN_POPULATION_FOR_COLLAPSE + 2)]
     assert (await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)).ok
     population = len(jamf.smart_groups)
+    assert connection.group_catalog_status["census"] == "complete"
 
     # Fewer than half named: refused, and nobody departs.
     jamf.smart_groups = jamf.smart_groups[: int(population * COLLAPSE_RATIO) - 1]
     assert (await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)).ok
     assert await _departures(db, connection.id, GROUP) == []
+    assert connection.group_catalog_status["census"] == "collapsed_census"
 
     # All but one named: one real deletion, and it departs.
     jamf.smart_groups = [_group(i) for i in range(1, population)]
     assert (await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)).ok
     (gone,) = await _departures(db, connection.id, GROUP)
     assert gone.subject_id == _group(0)["id"]
+    assert connection.group_catalog_status["census"] == "complete"
 
 
 async def test_the_cost_page_says_which_group_is_gone(db, jamf: FakeJamf, connection) -> None:
