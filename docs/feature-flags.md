@@ -3,7 +3,8 @@
 Status: **verdicts ruled 2026-09-26 (#652) and 2026-09-27 (#692), with the #692 row's kill
 condition per Kyle's instruction of 2026-09-27; the v1.1.0 gate ruled 2026-11-15 (#797); the
 v1.2.0 gate ruled 2026-11-19 (#813); v1.3.0 gate recorded 2026-11-23 (#867); `patch_policy`
-promoted and removed between gates, 2026-11-24; the v1.4.0 gate ruled 2026-11-27 (#946)**.
+promoted and removed between gates, 2026-11-24; the v1.4.0 gate ruled 2026-11-27 (#946);
+Kyle selected existing defaults for the v1.5.0 build on 2026-11-30. The final tag ruling is pending**.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -164,12 +165,33 @@ review, the migration detail pages and the migration briefing (the change log, 2
 | `fleet_maintained_apps` | **keep off**; operator opt-in to the catalog source and its licence remains required, and it now also lists Migration review (#893) | verdict at v2.0.0 |
 | `INSTANCE_KIND`, **Check for Updates Daily** | **keep**; shell identity and the Mac user's update preference remain necessary | never |
 
+## The v1.5.0 gate
+
+**Proposed 2026-11-30** on main `5efa203d`. The inventory is the same 21 controls verified for
+v1.4.0: 13 boolean environment settings, five organization registry keys, `DATABASE_MODE`,
+`INSTANCE_KIND` and the Mac update preference. Kyle selected their existing defaults for this build.
+The maintainer records the final, dated flag decisions before tagging v1.5.0. `DEVICE_EXPORT_ROW_CAP` is a numeric limit.
+The patch-policy stops and built-in definitions add no switch. The day-walk depends on the data
+the instance holds. `PATCH_POLICY_FEED_FILE` specifies a file path.
+
+| Switch | Proposed v1.5.0 verdict and reason | Retirement or next decision |
+| --- | --- | --- |
+| `INTELLIGENCE_ACCESS`, `CONTRIBUTION_RECEIPTS`, `VULN_TENANT_SELECTION`, `VULN_RELEASE_RETENTION` | **Keep off** until the v2 promotion checks are complete. | v2.1 after promotion |
+| `INTELLIGENCE_SUBMISSIONS` | **Keep off** until Support enables submissions and the submission-to-publication walk passes. | One release after promotion |
+| `COMMUNITY_SHARING`, `UPDATE_CHECK`, `SCHEDULER_ENABLED`, `SECURE_COOKIES`, `SECURITY_HEADERS` | **Keep on** by default. Operators still need the outbound, topology and security controls. | Permanent |
+| `DEBUG`, `ALLOW_INSECURE_MDM_BASE_URL`, `ai_features` | **Keep off** by default. These control development diagnostics, an MDM transport exception and organization-wide AI access. | Permanent |
+| `DATABASE_MODE`, `INSTANCE_KIND`, **Check for Updates Daily** | **Keep** the bundled database default, container identity (the Mac shell sets `mac-app`) and the Mac user's update preference (on). | Permanent |
+| `ALLOW_INSECURE_DESTINATION_URL` | **Keep off**. Older destinations can still inherit the instance setting. | Reconsider in v2.1 after inherited choices migrate |
+| `jamf_patch`, `vulnerabilities` | **Keep off**. Labs can opt into listing the areas before their data is ready. | Reconsider in v2.1 |
+| `app_promotion` | **Keep off** pending an end-to-end walk from a promoted title to coverage. | Promote or delete after that walk |
+| `fleet_maintained_apps` | **Keep off**. Operators opt into the Fleet catalog source and its licensing terms. | Reconsider at v2.0.0 |
+
 ## Explain (#984)
 
-Explain will require the organization's `ai_features` flag (the flag is stored for each
-organization, not for the instance), AI-inference consent, and its own per-tenant setting
-with a saved provider. That setting is #985's and defaults off on new and upgraded
-instances alike, so turning on the flag alone leaves Explain off.
+Generating a model answer requires the organization's `ai_features` flag, AI-inference consent,
+a saved provider, and the per-tenant Explain setting (#985), which defaults off on new and
+upgraded instances. The facts-only panel works with AI off. The per-tenant setting is outside the
+release flag inventory, like other stored customer controls.
 
 ## How a gate runs
 
@@ -206,3 +228,4 @@ instances alike, so turning on the flag alone leaves Explain off.
 | 2026-11-25 | `fleet_maintained_apps` also gates the migration report's AI briefing, `GET` and `POST /api/fleet-catalog/briefing` (#910): off, both answer `409` with the flag's sentence and nothing is sent. On, the briefing also needs `ai_features`, inference consent and a saved provider, sends only aggregate counts and is logged in the share log as `fleet_catalog_briefing`, so no new switch. Its verdict at v1.3.0 (keep off) stands. |
 | 2026-11-27 | The v1.4.0 gate as ruled (#946, "Carry all forward"): every v1.3.0 verdict stands for the twenty-one switches. No switch was added since v1.3.0, and `PATCH_POLICY_FEED_FILE` is a path, not a switch. No default flipped. |
 | 2026-11-28 | Explain (#984) is registered behind `ai_features`, AI-inference consent and a setting of its own (#985, default off). The registration adds no switch and changes no default. |
+| 2026-11-30 | Kyle selected the existing defaults for all 21 controls for the v1.5.0 build. The maintainer’s dated tag ruling is pending. |
