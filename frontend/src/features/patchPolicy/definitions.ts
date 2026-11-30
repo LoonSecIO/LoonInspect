@@ -58,18 +58,16 @@ export interface DefinitionRefusal {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The definitions an answer carries, read tolerantly: an entry this build cannot read is skipped. */
-export function definitionsOf(value: unknown): PolicyDefinition[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry): PolicyDefinition[] => {
-    if (!isObject(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") return [];
-    const otherwise = entry.otherwise === "never" || typeof entry.otherwise === "number" ? entry.otherwise : null;
-    if (otherwise === null || !Array.isArray(entry.when)) return [];
-    const when = entry.when.flatMap((trigger): PolicyTrigger[] =>
-      isObject(trigger) && typeof trigger.fixes === "string" && typeof trigger.within_days === "number" ? [{ fixes: trigger.fixes, within_days: trigger.within_days }] : []
-    );
-    return [{ id: entry.id, name: entry.name, otherwise, when }];
-  });
+/** Read the rule only when the walk has run it. A refusal needs only its ID. */
+export function definitionOf(entry: unknown): PolicyDefinition | null {
+  if (!isObject(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") return null;
+  if ((entry.otherwise !== "never" && typeof entry.otherwise !== "number") || !Array.isArray(entry.when)) return null;
+  const when: PolicyTrigger[] = [];
+  for (const trigger of entry.when) {
+    if (!isObject(trigger) || typeof trigger.fixes !== "string" || typeof trigger.within_days !== "number") return null;
+    when.push({ fixes: trigger.fixes, within_days: trigger.within_days });
+  }
+  return { id: entry.id, name: entry.name, otherwise: entry.otherwise, when };
 }
 
 /** Whether a definition reads a severity, so the page says which day stood in for each CVE. */

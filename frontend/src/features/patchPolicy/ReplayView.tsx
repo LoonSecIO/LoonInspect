@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import type { PatchPolicyCopy } from "@/features/patchPolicy/copy";
+import { severityLabel, type PatchPolicyCopy } from "@/features/patchPolicy/copy";
 import { KeepDates } from "@/features/patchPolicy/KeepDates";
 import { isDefinitionId } from "@/features/patchPolicy/definitions";
 import { PolicySlider } from "@/features/patchPolicy/PolicySlider";
@@ -123,12 +123,11 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
           <span className="text-xl font-semibold">{copy.neverSeenLabel}</span>
         </p>
         {/* As on the walk view: the never stop's device keeps its first version, so its never seen is split
-            by why, already fixed in that version or outside every range NVD names. `outside` would say the
-            second kind never affects this Mac, the conclusion the split warns against. */}
+            by why, already fixed in that version or outside every range NVD names. */}
         <p className="pt-3 text-sm">
           {stop === "never"
             ? copy.neverStays(policy.initial_version, policy.never_seen, policy.never_seen_outside_affected_range)
-            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, line)}
+            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, copy.stops[stop])}
         </p>
         <p className="pt-1 text-sm">{copy.denominators(replayed, inWindow, excluded)}</p>
         <p className="pt-1 text-sm text-muted-foreground">{copy.neverSeenSaid}</p>
@@ -231,7 +230,7 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
                     <td className={`${ledger} whitespace-nowrap font-mono text-xs`}>{row.cve_id}</td>
                     <td className={ledger}><KeepDates text={outcomeWords(row.outcomes?.[stop], copy)} /></td>
                     <td className={`${ledger} whitespace-nowrap tabular-nums`}>{row.published ?? "—"}</td>
-                    <td className={ledger}>{row.severity ? (copy.severity[row.severity] ?? row.severity) : copy.unscored}</td>
+                    <td className={ledger}>{severityLabel(row.severity, copy)}</td>
                     <td className={`${ledger} tabular-nums`}>
                       {fixes.length === 0 ? (
                         <span className="text-muted-foreground">{copy.noFixOnLine}</span>

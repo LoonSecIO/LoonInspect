@@ -121,7 +121,7 @@ export interface LedgerRow {
   published?: string;
   /** NVD's status for the record when the file was made (`Analyzed`, `Awaiting Analysis`, `Deferred`, …). */
   status?: string | null;
-  severity?: string | null;
+  severity?: unknown;
   fixes?: LedgerFix[];
   exclusion?: string | null;
   /** Absent on an excluded CVE, which no policy was replayed against. */

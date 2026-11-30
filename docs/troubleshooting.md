@@ -4806,7 +4806,13 @@ refusal: the sentence is the whole report.
        a severity this build does not read, or a `first_scored` that is not an object of days, or a
        first-scored day that is not a date. The definitions that read KEV still walk.
 
-     Nothing on this instance can fix either: the data is the same on every instance. Reportable
+     - `branch_ambiguity` identifies the CVE, the definition, the release it runs, the release
+       line and the day the device ran it. Open that CVE on the same app, track and source. Its
+       affected range is ambiguous on that line on or after the CVE's clock day. Other policies
+       that can be evaluated still show their own results. Report the sentence and the data date
+       from Settings › Support if it persists after the next exchange.
+
+     These refusals come from the shared patch-policy data. Reportable
      state **AD** if it reads the same after the next day's exchange.
 8. **A defect on our side.** `invariant` (***…was refused because its own totals disagree…***),
    `timeline_invalid` (***The release timeline given to the walk cannot be read…***) and
@@ -4901,7 +4907,7 @@ refusal: the sentence is the whole report.
     affected included (a build of the fix's own train, or of the train of the version that dated
     it, is spared). Each CVE row says which version dated each fix in `fix_dated_by`: one entry for
     each fix LoonSec's data lists for the CVE on a line the path visits (the line of any version a
-    device under any stop runs during the window), in the data's order. LoonSec's data can list
+    device under any stop or requested definition runs during the window), in the data's order. LoonSec's data can list
     several fixes at one version (the fix itself, then each of NVD's bounds that lands there), and
     each is its own entry, counted on its own:
     - `fix` is the fix LoonSec's data names, and `named` is NVD's own fix version where the version
@@ -4971,7 +4977,7 @@ refusal: the sentence is the whole report.
     the timeline's first day (`inputs.timeline.first`), the line goes on *Fleet's history begins
     here* (or Jamf's): the fix is older than anything the source holds, and its `on` is where that
     history starts, not a day the fix shipped. Evidence › *Fixes dated* gives `counts.fix_dating`,
-    over the lines a device under any stop runs in the window.
+    over the lines a device under any stop or requested definition runs in the window.
     A copy of LoonSec's data from before 2026-11-25 still lists `fixed_version_not_in_timeline`
     among the exclusion reasons; the walk counts it 0, and the page's exclusion table says it is no
     longer a reason. Since the same day LoonSec's data no longer excludes a CVE as
@@ -5005,8 +5011,9 @@ refusal: the sentence is the whole report.
       has not installed yet. Under *Patch on a KEV* and *Patch only on a critical*, the window opens
       on the release the never stop keeps.
 
-    The definitions add no line to the path: exclusions and `fix_dated_by` are judged on the lines the
-    eight stops run. Not a fault.
+    A definition can install a release that all eight stops skip. The CVE's fix list includes
+    fixes on that line. If its affected range is ambiguous there when the definition runs it,
+    read the definition's refusal in step 7.
 
 **AD.** A patch-policy walk is refused because LoonSec's data does not hold up — the walk of
 LoonSec's own dates disagrees with the totals published with it (`parity`), no window of the app
@@ -5015,7 +5022,7 @@ has totals this build matched (`unchecked`), the data fails the walk's check
 Public), or a Jamf or Fleet timeline is refused over builds of a channel the data names under
 `other_channels` and does not list in full (`too_many_unmatched`, with Firefox ESR builds among
 `facts.in_reach.unmatched`, say), or a policy definition is not walked on it (`kev_unknown`,
-`severity_unknown`, step 7) — and reads the same after the next day's exchange. Report the
+`severity_unknown`, or `branch_ambiguity`, step 7) — and reads the same after the next day's exchange. Report the
 sentence as worded, the app, track, source and window asked for, `feed.docId` and `feed.asOf`
 from `GET /api/patch-policy/apps`, and the build from Settings › Support (§8). A walk that was
 shown is reportable state **AD** too when a CVE row's `fix_dated_by` names a `fix` the row's own

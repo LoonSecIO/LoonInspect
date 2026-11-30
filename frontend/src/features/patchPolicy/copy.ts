@@ -104,8 +104,8 @@ export const patchPolicyEnglish = {
   neverSeenLabel: "vulnerabilities never seen",
   of: "of",
   neverSeenSaid: "Never seen: on or after the day NVD published the CVE, this Mac ran no version the CVE affects.",
-  outside: (outside: number, neverSeen: number, line: string | null) =>
-    `${outside} of the ${neverSeen} never seen ${plural(outside, "was", "were")} never in range: ${plural(outside, "it affects", "they affect")} only versions ${line ? `off the ${line} line` : "this Mac never runs"}, so no patch policy meets ${plural(outside, "it", "them")} here.`,
+  outside: (outside: number, neverSeen: number, policy: string) =>
+    `Under “${policy}”, the Mac stayed outside the affected range for ${outside} ${plural(outside, "CVE", "CVEs")} (${neverSeen} never seen in total).`,
   /** The never stop, in place of `outside`, in the walk and in the reference replays alike: the device
    *  keeps one version, so its never-seen count is split by why. Those already fixed in that version
    *  are a real never seen; those outside every range NVD names may only be a line NVD stopped
@@ -174,6 +174,7 @@ export const patchPolicyEnglish = {
   },
   severity: { critical: "Critical", high: "High", medium: "Medium", low: "Low" } as Record<string, string>,
   unscored: "Not scored",
+  unrecognizedSeverity: "Unrecognized severity",
 
   exclusionsHeading: (excluded: number) => `Excluded: ${excluded} ${plural(excluded, "CVE", "CVEs")}`,
   exclusionsSaid:
@@ -202,7 +203,7 @@ export const patchPolicyEnglish = {
   clocks: "Clocks",
   supersededHeading: "Not on the slider",
   supersededSaid:
-    "The file also carries a policy that installs a release only when a fix is critical or KEV-listed. The built-in policy definitions superseded it on 2026-11-28, and LoonSec's next replay files replace it with rows on them, so this page shows none of its numbers. Its definition, as the file states it:",
+    "This replay includes an older policy that installs a release when a fix is critical or KEV-listed. The built-in definitions superseded it on 2026-11-28. The original rule appears below in the file's own words.",
 
   evidenceHeading: "Evidence",
   evidenceWindow: "Window",
@@ -217,6 +218,12 @@ export const patchPolicyEnglish = {
 };
 
 export type PatchPolicyCopy = typeof patchPolicyEnglish;
+
+export function severityLabel(value: unknown, copy: PatchPolicyCopy): string {
+  if (value === null || value === undefined || value === "") return copy.unscored;
+  if (typeof value !== "string") return copy.unrecognizedSeverity;
+  return Object.hasOwn(copy.severity, value) ? copy.severity[value] : value;
+}
 
 const mehrzahl = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
@@ -297,8 +304,8 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   neverSeenLabel: "Schwachstellen nie gesehen",
   of: "von",
   neverSeenSaid: "Nie gesehen: Ab dem Tag, an dem NVD die CVE veröffentlicht hat, lief auf diesem Mac keine Version, die sie betrifft.",
-  outside: (outside: number, neverSeen: number, line: string | null) =>
-    `${outside} der ${neverSeen} nie gesehenen ${mehrzahl(outside, "war", "waren")} nie im betroffenen Bereich: ${mehrzahl(outside, "Sie betrifft", "Sie betreffen")} nur Versionen${line ? ` außerhalb der Linie ${line}` : ", die dieser Mac nie ausführt"}, sodass ${mehrzahl(outside, "ihr", "ihnen")} hier keine Patch-Richtlinie begegnet.`,
+  outside: (outside: number, neverSeen: number, policy: string) =>
+    `Unter „${policy}“ blieb der Mac bei ${outside} ${mehrzahl(outside, "CVE", "CVEs")} außerhalb des betroffenen Versionsbereichs (insgesamt ${neverSeen} nie gesehen).`,
   neverStays: (version: string | null, neverSeen: number, outside: number) => {
     const fixed = neverSeen - outside;
     const kept = version ?? "der Version, mit der es das Zeitfenster beginnt";
@@ -364,6 +371,7 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   },
   severity: { critical: "Kritisch", high: "Hoch", medium: "Mittel", low: "Niedrig" },
   unscored: "Nicht bewertet",
+  unrecognizedSeverity: "Schweregrad nicht lesbar",
 
   exclusionsHeading: (excluded: number) => `Ausgeschlossen: ${excluded} ${mehrzahl(excluded, "CVE", "CVEs")}`,
   exclusionsSaid:
@@ -390,7 +398,7 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   clocks: "Uhren",
   supersededHeading: "Nicht auf dem Regler",
   supersededSaid:
-    "Die Datei enthält außerdem eine Richtlinie, die ein Release nur installiert, wenn ein Fix kritisch oder KEV-gelistet ist. Die eingebauten Richtliniendefinitionen haben sie am 2026-11-28 abgelöst, und die nächsten Replay-Dateien von LoonSec ersetzen sie durch Zeilen zu diesen; diese Seite zeigt daher keine ihrer Zahlen. Ihre Definition, wie die Datei sie angibt:",
+    "Dieses Replay enthält eine ältere Richtlinie, die ein Release installiert, wenn ein Fix kritisch oder KEV-gelistet ist. Die eingebauten Richtliniendefinitionen haben sie am 2026-11-28 abgelöst. Unten steht die ursprüngliche Regel im Wortlaut der Datei.",
 
   evidenceHeading: "Belege",
   evidenceWindow: "Zeitfenster",

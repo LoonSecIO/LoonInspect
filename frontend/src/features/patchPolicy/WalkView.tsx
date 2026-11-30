@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import type { PatchPolicyCopy } from "@/features/patchPolicy/copy";
+import { severityLabel, type PatchPolicyCopy } from "@/features/patchPolicy/copy";
 import { DayGraph } from "@/features/patchPolicy/DayGraph";
 import { DefinitionPicker } from "@/features/patchPolicy/DefinitionPicker";
 import { SEVERITY_KINDS, isDefinitionId, readsSeverity, type InstallCause, type PolicyDefinition } from "@/features/patchPolicy/definitions";
@@ -208,12 +208,11 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
         </p>
         {/* The never stop's device keeps its first version, so its never-seen count is split by why:
             already fixed in that version, or outside every range NVD names, which can be a line NVD
-            stopped listing at its end of life. `outside` would say the second kind never affects
-            this Mac, which is the conclusion that split warns against. */}
+            stopped listing at its end of life. */}
         <p className="pt-3 text-sm">
           {stop === "never"
             ? copy.neverStays(policy.initial_version, policy.never_seen, policy.never_seen_outside_affected_range)
-            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, line)}
+            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, name)}
         </p>
         <p className="pt-1 text-sm">{words.denominators(counts.replayed, counts.in_window, counts.excluded)}</p>
         {counts.before_window > 0 && (
@@ -239,7 +238,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
 
       <div className="space-y-1 text-sm text-muted-foreground">
         {policy.initial_version && policy.final_version && <p>{copy.versions(policy.initial_version, policy.final_version)}</p>}
-        {/* A definition's trigger can install a release before the window opens (`definition_opening`). */}
+        {/* A definition's trigger can set the version installed by the first day (`definition_opening`). */}
         {definition && policy.initial_version && policy.opening_by && policy.opening_by.rule !== "otherwise" && (
           <p><KeepDates text={words.openedBy(policy.initial_version, words.causeWords(policy.opening_by))} /></p>
         )}
@@ -344,7 +343,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
                           {row.clock && <span className="block text-xs text-muted-foreground">{words.clocked[row.clock] ?? row.clock}</span>}
                         </td>
                         <td className={ledger}>
-                          {row.severity ? (copy.severity[row.severity] ?? row.severity) : copy.unscored}
+                          {severityLabel(row.severity, copy)}
                           {/* Under a definition that reads severity, the day that counted and its basis: where
                               LoonSec's data states no first-scored day, the page says the clock day stood in. */}
                           {severityKinds.map((kind) => {

@@ -2200,6 +2200,93 @@ def test_golden_i_a_trigger_due_before_the_windows_first_day_raises_the_opening(
     assert invariant_failures(result) == []
 
 
+def test_golden_j_a_definition_walks_a_line_every_day_stop_skips() -> None:
+    """2.0 and 3.0 ship together on d40. A KEV fixes on 2.0, so its trigger installs 2.0.
+    The mixed policy advances to 3.0 on d70. KEV-only still runs 2.0 when CVE-902 clocks in."""
+    versions = [version("1.0", d(-100), "1"), version("2.0", d(40), "2"), version("3.0", d(40), "3")]
+    trigger = cve(
+        "CVE-2026-0901",
+        published=d(35),
+        detectable=d(35),
+        affected=[[0, 0]],
+        fixes=[fix(1, "2")],
+        kev_date_added=d(40),
+        severity="medium",
+    )
+    doc, observed = definition_case(versions, [trigger])
+    options = {"app": "demo", "track": "demo/stable", "timeline": observed}
+    known = walk(doc, **options)
+    installed = (d(40), "2.0", by("kev_listed", trigger["cve_id"], 40, "kev_date_added"))
+    assert installs_of(known, "kev-only") == [installed]
+    assert installs_of(known, "30d-or-kev") == [installed, (d(70), "3.0", by("otherwise"))]
+    evidence = [{"line": "2", "fix": "2.0", "named": None, "dated_as": "2.0", "on": d(40), "how": "fix"}]
+    assert known["cves"][0]["fix_dated_by"] == evidence
+    assert known["counts"]["fix_dating"]["fix"] == 1
+
+    ambiguous = cve(
+        "CVE-2026-0902",
+        published=d(70),
+        detectable=d(70),
+        affected=[],
+        fixes=[],
+        ambiguous_lines=["2"],
+        kev_date_added=None,
+        severity="low",
+    )
+    _track(doc)["cves"].append(ambiguous)
+    result = walk(doc, **options)
+    ordinary = walk(doc, **options, stops=STOPS)
+    for stop, last_exposed in zip(STOPS, [39, 40, 42, 46, 53, 69, 99, 180], strict=True):
+        assert outcome(result, trigger["cve_id"], stop)["intervals"] == [[d(35), d(last_exposed)]]
+        assert result["policies"][stop] == ordinary["policies"][stop]
+        assert result["policies"][stop]["final_version"] == ("1.0" if stop == "never" else "3.0")
+        for row in ordinary["cves"]:
+            assert outcome(result, row["cve_id"], stop) == row["outcomes"][stop]
+    assert result["exclusions"] == ordinary["exclusions"]
+    assert ordinary["counts"]["fix_dating"]["fix"] == 0
+    assert list(result["policy_refusals"]) == ["kev-only"]
+    refusal = result["policy_refusals"]["kev-only"]
+    assert refusal["reason"] == "branch_ambiguity"
+    assert all(word in refusal["sentence"] for word in ("kev-only", ambiguous["cve_id"], "line '2'", "Settings"))
+    assert "kev-only" not in result["policies"]
+    assert all("kev-only" not in row["outcomes"] for row in result["cves"])
+    assert check_totals(result, "kev-only") == {"refused": "branch_ambiguity"}
+    assert outcome(result, ambiguous["cve_id"], "30d-or-kev")["why"] == "outside_affected_range"
+    assert result["cves"][0]["fix_dated_by"] == evidence
+
+    # On the preceding day both KEV definitions still run 2.0. The ordinary stops still skip it.
+    ambiguous.update(published=d(69), detectable_at=d(69))
+    overlap = walk(doc, **options)
+    assert {key: value["reason"] for key, value in overlap["policy_refusals"].items()} == {
+        "kev-only": "branch_ambiguity",
+        "30d-or-kev": "branch_ambiguity",
+    }
+    assert overlap["policies"]["critical-only"] == result["policies"]["critical-only"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason", "refused", "key"),
+    [
+        ("kev_date_added", "", "kev_unknown", {"kev-only", "30d-or-kev"}, "kev_date_added"),
+        ("first_scored", {"critical": ""}, "severity_unknown", {"critical-only"}, "first_scored.critical"),
+    ],
+)
+def test_empty_trigger_dates_refuse_only_definitions_that_read_them(
+    field: str, value: str | dict[str, str], reason: str, refused: set[str], key: str
+) -> None:
+    doc, observed = golden_g()
+    options = {"app": "demo", "track": "demo/stable", "timeline": observed}
+    original = walk(doc, **options)
+    row = _track(doc)["cves"][2]  # critical today, unlisted on KEV
+    row[field] = value
+    result = walk(doc, **options)
+    assert set(result["policy_refusals"]) == refused
+    for policy in refused:
+        assert check_totals(result, policy) == {"refused": reason}
+        assert f"{row['cve_id']}'s {key} '' is not a date" in result["policy_refusals"][policy]["sentence"]
+    assert result["policies"] == {k: v for k, v in original["policies"].items() if k not in refused}
+
+
 def test_the_stops_walk_the_same_with_the_definitions_beside_them() -> None:
     """The definitions change no stop: every stop's run, and every CVE's outcome under it, is the
     same asked alone as beside every definition, and the exclusions and counts are the same."""

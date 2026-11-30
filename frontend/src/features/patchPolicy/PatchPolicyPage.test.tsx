@@ -399,11 +399,11 @@ describe("with LoonSec's data, the page walks it", () => {
       "A device that never updates stays on 4.4.1. Of the 120 never seen, 7 were already fixed in 4.4.1, so the device never ran a version they affect. The other 113 fall outside every range NVD names: either they affect only other versions, or NVD names no range for 4.4.1's line, since NVD often stops naming a line once it reaches end of life. They do not show the device was safe (troubleshooting.md §33 step 11)."
     );
     // In its place, not beside it: `outside` would say those 113 never affect this Mac.
-    expect(text()).not.toContain("never seen were never in range");
+    expect(text()).not.toContain("Under “Never”");
     cleanup();
     await open("?policy=30d");
     expect(text()).not.toContain("A device that never updates stays on");
-    expect(text()).toContain("1 of the 1 never seen was never in range");
+    expect(text()).toContain("Under “30 days”, the Mac stayed outside the affected range for 1 CVE (1 never seen in total)");
   });
 
   it("says how each fix was dated beside the CVE, and counts the fixes so dated under Evidence", async () => {
@@ -861,7 +861,7 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
       "Every release is installed 30 days after the date the release-date source above gives it, or sooner if it fixes a CVE on CISA's KEV list, on the day it is out or the day the CVE was added to the list, whichever is later."
     );
     expect(range().value).toBe(String(SLIDER_STOPS.indexOf("30d")));
-    expect(text()).toContain("4.4.2 was installed before the window opened, for CVE-2099-0004, on KEV since 2024-12-30.");
+    expect(text()).toContain("The Mac started the window on 4.4.2 because of CVE-2099-0004, on KEV since 2024-12-30.");
     expect(text()).toContain("4.4.3 · 2025-01-10 · 30 days after its date");
   });
 
@@ -894,6 +894,92 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
     expect(text()).toContain(walkEnglish.serverSaid(sentence));
     // It has no row among the totals; the two it ran do.
     expect(compared().map((each) => each.firstElementChild!.textContent).slice(SLIDER_STOPS.length)).toEqual(["Patch only on a critical", "30 days, same day on a KEV"]);
+  });
+
+  it.each(["en", "de"] as const)("keeps each refusal beside its definition through policy changes (%s)", async (language) => {
+    locale.current = language;
+    const words = language === "en" ? walkEnglish : walkGerman;
+    const copy = language === "en" ? patchPolicyEnglish : patchPolicyGerman;
+    const refusals = {
+      "critical-only": { reason: "definition_invalid", sentence: "The critical-only definition has a malformed when field." },
+      "kev-only": { reason: "branch_ambiguity", sentence: "CVE-2099-0001 has an ambiguous range on the 4.2 line visited by kev-only." }
+    };
+    const walk = walkFixture({
+      policy_definitions: DEFINITIONS_FIXTURE.map((d) => d.id === "critical-only" ? { ...d, when: {} } : d),
+      policy_refusals: refusals
+    });
+    for (const id of Object.keys(refusals)) delete walk.policies[id];
+    walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
+    await open("?policy=critical-only");
+
+    const name = words.definitionNames["critical-only"];
+    expect(text()).toContain(words.definitionRefusedHere(name, copy.stops["0d"]));
+    expect(text()).not.toContain(words.definitionNotOffered(name, copy.stops["0d"]));
+    expect(range().value).toBe("0");
+    const available = definitionButton(words.definitionNames["30d-or-kev"], words);
+    fireEvent.click(available);
+    await settle();
+    expect(address().get("policy")).toBe("30d-or-kev");
+    expect(available.getAttribute("aria-pressed")).toBe("true");
+    for (const [id, { reason, sentence }] of Object.entries(refusals)) {
+      const refused = definitionButton(words.definitionNames[id], words);
+      expect(refused.disabled).toBe(true);
+      const note = document.getElementById(refused.getAttribute("aria-describedby")!)!;
+      expect(note.querySelector("code")?.textContent).toBe(reason);
+      expect(note.textContent).toContain(words.reasons[reason]({ app: "", track: "", source: "", sourceId: "public" }));
+      expect(note.textContent).toContain(sentence);
+    }
+    expect(compared().slice(SLIDER_STOPS.length).map((row) => row.firstElementChild!.textContent)).toEqual([words.definitionNames["30d-or-kev"]]);
+  });
+
+  it.each(["en", "de"] as const)("shows the ledger and the severity refusal when a raw severity is an object (%s)", async (language) => {
+    locale.current = language;
+    const words = language === "en" ? walkEnglish : walkGerman;
+    const sentence = "The critical-only policy cannot read the severity of CVE-2099-0001.";
+    const walk = walkFixture({ policy_refusals: { "critical-only": { reason: "severity_unknown", sentence } } });
+    delete walk.policies["critical-only"];
+    walk.cves[0].severity = { score: 9 };
+    walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
+    await open("?policy=kev-only");
+    const row = screen.getByRole("cell", { name: walk.cves[0].cve_id }).closest("tr")!;
+    expect(row.children[4].textContent).toBe(language === "en" ? "Unrecognized severity" : "Schweregrad nicht lesbar");
+    expect(text()).toContain(sentence);
+    expect(definitionButton(words.definitionNames["kev-only"], words).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it.each(["en", "de"] as const)("shows the opening day's first critical rating even after a downgrade (%s)", async (language) => {
+    locale.current = language;
+    const walk = walkFixture();
+    const policy = walk.policies["critical-only"]!;
+    const row = walk.cves.find((cve) => cve.cve_id === "CVE-2099-0003")!;
+    const day = walk.window.since;
+    policy.opening_by = { rule: "critical", basis: "first_scored", on: day, cve_id: row.cve_id };
+    policy.initial_version = "4.4.2";
+    policy.installs = [];
+    policy.update_events = 0;
+    row.severity = "medium";
+    row.knowable = { critical: { basis: "first_scored", on: day } };
+    walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
+    await open("?policy=critical-only");
+    expect(text()).toContain(language === "en"
+      ? "The Mac started the window on 4.4.2 because of CVE-2099-0003, first rated critical on 2025-01-01."
+      : "Zu Beginn des Zeitfensters lief Version 4.4.2 auf dem Mac. Auslöser war CVE-2099-0003 (am 2025-01-01 erstmals als kritisch eingestuft).");
+    const severity = screen.getByRole("cell", { name: row.cve_id }).closest("tr")!.children[4];
+    expect(severity.textContent).toBe(language === "en" ? "Mediumfirst critical 2025-01-01" : "Mittelzuerst kritisch 2025-01-01");
+  });
+
+  it.each(["en", "de"] as const)("scopes the outside-range count to the selected policy (%s)", async (language) => {
+    locale.current = language;
+    await open("?policy=kev-only");
+    expect(text()).toContain(language === "en"
+      ? "Under “Patch on a KEV”, the Mac stayed outside the affected range for 1 CVE (1 never seen in total)."
+      : "Unter „Patchen bei KEV“ blieb der Mac bei 1 CVE außerhalb des betroffenen Versionsbereichs (insgesamt 1 nie gesehen).");
+    const words = language === "en" ? walkEnglish : walkGerman;
+    fireEvent.click(definitionButton(words.definitionNames["critical-only"], words));
+    await settle();
+    expect(text()).toContain(language === "en"
+      ? "Under “Patch only on a critical”, the Mac stayed outside the affected range for 0 CVEs (0 never seen in total)."
+      : "Unter „Nur bei Kritisch patchen“ blieb der Mac bei 0 CVEs außerhalb des betroffenen Versionsbereichs (insgesamt 0 nie gesehen).");
   });
 
   it("says an address naming a policy this page does not have opens the first stop", async () => {

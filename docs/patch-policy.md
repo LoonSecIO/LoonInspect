@@ -160,6 +160,10 @@ page draws it disabled beside the slider with that sentence:
   with a value that is not a date.
 - `severity_unknown`: a severity the walk does not read, or a `first_scored` that is not an object
   of days.
+- `branch_ambiguity`: a definition runs a release on a line where the affected range is ambiguous
+  on or after the CVE's clock day. The refusal identifies the CVE, release, line and date. Other
+  policies keep their own results. The fix list includes fixes on lines reached by the requested
+  definitions as well as those reached by the eight stops.
 - `definition_invalid`: a definition names a trigger outside the closed set, or a day count the
   slider does not have. That is a defect in LoonInspect.
 
@@ -168,10 +172,11 @@ address naming a policy the page does not have, or a definition the walk does no
 first stop under a sentence that says so. `GET /api/patch-policy/walk?stop=` takes a definition's id
 as it takes a stop's, and answers an id it does not know with a 422 that names every id it accepts.
 
-**The reference replays' row.** The replay files carry a `critical_or_kev` row, computed in the file
-and never drawn. The ruled definitions superseded it on 2026-11-28, and LoonSec replaces it with rows
-on them when it writes the files again. The page reads a file with that row, without it, or with
-rows keyed by a definition's id, and draws and quotes none of them in this release.
+**Definition rows in reference replays.** The four files shipped with this build contain rows
+for `kev-only`, `critical-only` and `30d-or-kev`. The fallback displays the eight slider stops.
+Load a definition on the day-walk to see its totals and the trigger behind each update.
+The replay reader also accepts older files of the supported schema that carry the superseded
+`critical_or_kev` row.
 
 ## The three sources of release dates
 

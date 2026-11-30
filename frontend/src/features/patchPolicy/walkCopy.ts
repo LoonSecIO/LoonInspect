@@ -164,6 +164,8 @@ export const walkEnglish = {
       "LoonSec's patch-policy data cannot say whether a CVE is on CISA's KEV list, so this definition is not walked; every stop is. Nothing on this instance can fix it (troubleshooting.md §33 step 7, state AD).",
     severity_unknown: () =>
       "LoonSec's patch-policy data gives a severity, or a first-scored day, this build cannot read, so this definition is not walked; every stop is (troubleshooting.md §33 step 7, state AD).",
+    branch_ambiguity: () =>
+      "This policy runs a release line where a CVE’s affected range is ambiguous. Choose a slider stop or another available definition.",
     definition_invalid: () =>
       "This build's definition names a trigger or a day count its walk does not run, so it is not walked; every stop is. That is a defect in this build (troubleshooting.md §33 step 8, state AE)."
   } as Record<string, (context: ReasonContext) => string>,
@@ -322,10 +324,9 @@ export const walkEnglish = {
     `Every CVE placed against the window: ${detectable} by the first detectable day, ${published} by NVD publication.`,
   uncertain: (count: number) => `${count} counted ${plural(count, "CVE has", "CVEs have")} a first detectable day uncertain by more than a day.`,
   evidenceFixDating: "Fixes dated",
-  /** Over the lines a device under any stop runs in the window (the lines the walk's paths visit), not
-   *  one device's: `counts.fix_dating` counts the entries of every listed CVE on those lines. */
+  /** The count includes release lines visited only by a definition's install steps. */
   fixDating: (fix: number, next: number, undated: number) =>
-    `Of the fixes the listed CVEs name on the lines a device under any stop runs: ${fix} dated by the fix itself, ${next} by the first version at or above the fix that this source dates outside the CVE's affected range, ${undated} by none${undated > 0 ? plural(undated, ", so that CVE is walked by its affected ranges there", ", so those CVEs are walked by their affected ranges there") : ""} (troubleshooting.md §33 step 12).`,
+    `Of the fixes the listed CVEs name on release lines visited by the slider stops or policy definitions: ${fix} dated by the fix itself, ${next} by the first version at or above the fix that this source dates outside the CVE's affected range, ${undated} by none${undated > 0 ? plural(undated, ", so that CVE is walked by its affected ranges there", ", so those CVEs are walked by their affected ranges there") : ""} (troubleshooting.md §33 step 12).`,
   evidenceCheck: "Check",
   checks: {
     matched: "Matches the totals LoonSec published for this window.",
@@ -376,13 +377,13 @@ export const walkEnglish = {
     const cve = by.cve_id ?? "a CVE";
     const what = by.rule === "critical" ? "critical" : by.rule === "critical_or_high" ? "high or critical" : null;
     if (by.rule === "kev_listed") return `${cve}, on KEV since ${by.on}`;
-    if (what && by.basis === "first_scored") return `${cve}, ${what} since ${by.on}`;
+    if (what && by.basis === "first_scored") return `${cve}, first rated ${what} on ${by.on}`;
     if (what && by.basis === "clock_day") return `${cve}, ${what} today, its clock day ${by.on} standing in`;
     return `${cve} (${by.rule})`;
   },
   installedFor: (reason: string) => `for ${reason}`,
   installedOtherwise: (days: number) => (days === 0 ? "on its date" : `${days} ${plural(days, "day", "days")} after its date`),
-  openedBy: (version: string, reason: string) => `${version} was installed before the window opened, for ${reason}.`,
+  openedBy: (version: string, reason: string) => `The Mac started the window on ${version} because of ${reason}.`,
   /** Beside a CVE's severity, under a definition that reads it: the day that counted, and its basis. */
   rowBasis: (kind: string, fact: KnowableFact) =>
     fact.basis === "first_scored"
@@ -519,6 +520,8 @@ export const walkGerman: WalkCopy = {
       "Die Patch-Policy-Daten von LoonSec können nicht sagen, ob eine CVE auf der KEV-Liste der CISA steht; diese Definition wird daher nicht nachgespielt, jede Stufe schon. Auf dieser Instanz lässt sich das nicht beheben (troubleshooting.md §33 Schritt 7, Zustand AD).",
     severity_unknown: () =>
       "Die Patch-Policy-Daten von LoonSec nennen einen Schweregrad oder einen Tag der ersten Bewertung, den dieser Build nicht lesen kann; diese Definition wird daher nicht nachgespielt, jede Stufe schon (troubleshooting.md §33 Schritt 7, Zustand AD).",
+    branch_ambiguity: () =>
+      "Mit dieser Richtlinie läuft eine Versionslinie, für die der betroffene Bereich einer CVE mehrdeutig ist. Wählen Sie eine Reglerstufe oder eine andere verfügbare Definition.",
     definition_invalid: () =>
       "Die Definition dieses Builds nennt einen Auslöser oder eine Zahl von Tagen, die sein Durchlauf nicht ausführt; sie wird daher nicht nachgespielt, jede Stufe schon. Das ist ein Fehler dieses Builds (troubleshooting.md §33 Schritt 8, Zustand AE)."
   },
@@ -664,7 +667,7 @@ export const walkGerman: WalkCopy = {
     `${mehrzahl(count, "Eine gezählte CVE hat", `${count} gezählte CVEs haben`)} einen ersten erkennbaren Tag, der um mehr als einen Tag unsicher ist.`,
   evidenceFixDating: "Datierte Fixes",
   fixDating: (fix: number, next: number, undated: number) =>
-    `Von den Fixes, die die aufgeführten CVEs auf den Linien nennen, die ein Gerät unter irgendeiner Stufe ausführt: ${fix} durch den Fix selbst datiert, ${next} durch die erste Version an oder über dem Fix, die diese Quelle datiert und die außerhalb des betroffenen Bereichs der CVE liegt, ${undated} durch keine${undated > 0 ? mehrzahl(undated, "; diese CVE wird dort nach ihren betroffenen Bereichen nachgespielt", "; diese CVEs werden dort nach ihren betroffenen Bereichen nachgespielt") : ""} (troubleshooting.md §33 Schritt 12).`,
+    `Von den Fixes der aufgeführten CVEs auf Versionslinien, die der Durchlauf bei einer Reglerstufe oder Richtliniendefinition besucht: ${fix} durch den Fix selbst datiert, ${next} durch die erste Version an oder über dem Fix, die diese Quelle datiert und die außerhalb des betroffenen Bereichs der CVE liegt, ${undated} durch keine${undated > 0 ? mehrzahl(undated, "; diese CVE wird dort nach ihren betroffenen Bereichen nachgespielt", "; diese CVEs werden dort nach ihren betroffenen Bereichen nachgespielt") : ""} (troubleshooting.md §33 Schritt 12).`,
   evidenceCheck: "Prüfung",
   checks: {
     matched: "Stimmt mit den Summen überein, die LoonSec für dieses Zeitfenster veröffentlicht hat.",
@@ -711,13 +714,13 @@ export const walkGerman: WalkCopy = {
     const cve = by.cve_id ?? "eine CVE";
     const what = by.rule === "critical" ? "kritisch" : by.rule === "critical_or_high" ? "hoch oder kritisch" : null;
     if (by.rule === "kev_listed") return `${cve}, seit ${by.on} auf der KEV-Liste`;
-    if (what && by.basis === "first_scored") return `${cve}, seit ${by.on} ${what}`;
+    if (what && by.basis === "first_scored") return `${cve} (am ${by.on} erstmals als ${what} eingestuft)`;
     if (what && by.basis === "clock_day") return `${cve}, heute ${what}, ihr Uhrtag ${by.on} steht dafür`;
     return `${cve} (${by.rule})`;
   },
   installedFor: (reason: string) => `wegen ${reason}`,
   installedOtherwise: (days: number) => (days === 0 ? "an seinem Datum" : `${days} ${mehrzahl(days, "Tag", "Tage")} nach seinem Datum`),
-  openedBy: (version: string, reason: string) => `${version} wurde vor Beginn des Zeitfensters installiert, wegen ${reason}.`,
+  openedBy: (version: string, reason: string) => `Zu Beginn des Zeitfensters lief Version ${version} auf dem Mac. Auslöser war ${reason}.`,
   rowBasis: (kind: string, fact: KnowableFact) =>
     fact.basis === "first_scored"
       ? `zuerst ${kind === "critical" ? "kritisch" : "hoch oder kritisch"} ${fact.on}`

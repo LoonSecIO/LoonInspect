@@ -1,5 +1,5 @@
 import { ApiError, apiRequest } from "@/config/api";
-import { definitionsOf, type DefinitionRefusal, type InstallCause, type KnowableFact, type PolicyDefinition, type TriggerKind } from "@/features/patchPolicy/definitions";
+import { definitionOf, type DefinitionRefusal, type InstallCause, type KnowableFact, type PolicyDefinition, type TriggerKind } from "@/features/patchPolicy/definitions";
 import { SLIDER_STOPS, type SliderStop } from "@/features/patchPolicy/replay";
 import type { PatchPolicyApp, PatchPolicySourceTrack } from "@/features/support/patchPolicyFeed";
 
@@ -99,7 +99,7 @@ export interface WalkCve {
   detectable_not_before?: string | null;
   detectable_censored?: boolean | null;
   detectable_source?: string | null;
-  severity: string | null;
+  severity: unknown;
   kev_date_added: string | null;
   affected_text?: string | null;
   configurations_changed_after_detectable?: boolean | null;
@@ -208,8 +208,8 @@ export interface PatchPolicyWalk {
   };
   /** Every stop, then each built-in definition the walk ran (#954), under its id. */
   policies: Record<SliderStop, WalkPolicy> & Partial<Record<string, WalkPolicy>>;
-  /** Each built-in definition walked, as data; absent from an instance without them. */
-  policy_definitions?: PolicyDefinition[];
+  /** Definitions requested from the instance. A refused entry may carry a malformed rule. */
+  policy_definitions?: unknown[];
   /** Each definition the walk could not run on this data, with its reason and the instance's sentence. */
   policy_refusals?: Record<string, DefinitionRefusal>;
   cves: WalkCve[];
@@ -298,19 +298,28 @@ export function channelsSetAside(value: unknown): WalkChannelSetAside[] {
 
 /** One built-in definition as the page offers it: its data, and either its run or why the walk did
  *  not run it on this data. A definition the answer names but neither ran nor refused is left out. */
-export interface OfferedDefinition {
-  definition: PolicyDefinition;
-  run?: WalkPolicy;
-  refusal?: DefinitionRefusal;
-}
+export type OfferedDefinition =
+  | { definition: PolicyDefinition; run: WalkPolicy; refusal?: undefined }
+  | { definition: Pick<PolicyDefinition, "id" | "name">; refusal: DefinitionRefusal; run?: undefined };
 
-/** The built-in definitions a walk offers, in its order (#954). An instance without them offers none. */
+/** Keep refusals keyed by ID even when the definition itself is what the server could not read. */
 export function offeredDefinitions(walk: Pick<PatchPolicyWalk, "policies" | "policy_definitions" | "policy_refusals">): OfferedDefinition[] {
-  return definitionsOf(walk.policy_definitions).flatMap((definition): OfferedDefinition[] => {
-    const run = walk.policies[definition.id];
-    const refusal = walk.policy_refusals?.[definition.id];
-    if (run) return [{ definition, run }];
-    return refusal && typeof refusal.sentence === "string" ? [{ definition, refusal }] : [];
+  const entries = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(walk.policy_definitions)) {
+    for (const entry of walk.policy_definitions) {
+      if (isObject(entry) && typeof entry.id === "string") entries.set(entry.id, entry);
+    }
+  }
+  const ids = new Set([...entries.keys(), ...Object.keys(walk.policy_refusals ?? {})]);
+  return [...ids].flatMap((id): OfferedDefinition[] => {
+    const entry = entries.get(id);
+    const refusal = walk.policy_refusals?.[id];
+    if (typeof refusal?.reason === "string" && typeof refusal.sentence === "string") {
+      return [{ definition: { id, name: typeof entry?.name === "string" ? entry.name : id }, refusal }];
+    }
+    const run = walk.policies[id];
+    const definition = definitionOf(entry);
+    return run && definition ? [{ definition, run }] : [];
   });
 }
 

@@ -268,7 +268,8 @@ DEFINITIONS = {
     "above the fix on its line outside the CVE's runs, or LoonSec's data names no fix version on "
     "the line, the line has no fix a device could install, and the CVE is walked there by its "
     "affected runs alone. Each CVE row says which version dated each fix (`fix_dated_by`), one "
-    "entry for each of the document's `fixes[]` on a line the path visits, in the document's "
+    "entry for each of the document's `fixes[]` on a line visited by the eight stops or the install steps "
+    "of a requested definition, in the document's "
     "order, so two fixes LoonSec's data points at one version, with different `named`, are two "
     "entries: `fix` is LoonSec's fix version, `named` the version NVD names where LoonSec's fix "
     "version is not that exact one, `dated_as` and `on` the version and day used, and `how`: "
@@ -358,7 +359,8 @@ DEFINITIONS = {
     "definition_refusals": "A definition the walk cannot run on this data is not walked, and every "
     "stop still is: `policy_refusals` gives its reason and sentence, `kev_unknown` for data that "
     "cannot say whether a CVE is on CISA's KEV list, `severity_unknown` for a severity or a "
-    "first-scored day the walk cannot read, and `definition_invalid` for a definition that names a "
+    "first-scored day the walk cannot read, `branch_ambiguity` when this definition runs a line with an ambiguous "
+    "affected range on or after the CVE's clock day, and `definition_invalid` for a definition that names a "
     "trigger or a day count this walk does not run. LoonSec's data says a CVE is not on KEV with a "
     "null `kev_date_added` under a named KEV source (`sources.kev`); without that source, or "
     "without the key, a row says nothing about KEV.",
@@ -1479,6 +1481,13 @@ def definition_words(definition: Mapping[str, Any]) -> str:
     return f"{definition['name']}, a built-in policy definition (`{definition['id']}`): " + "; ".join(parts) + "."
 
 
+def _trigger_date(value: Any) -> dt.date | None:
+    # A supplied empty string is a malformed date. The trigger handles a missing or null fact separately.
+    if value == "":
+        raise ValueError("empty trigger date")
+    return day_of(value)
+
+
 def _knowable(
     document: Mapping[str, Any], rows: list[_Row]
 ) -> tuple[dict[str, dict[str, tuple[dt.date, str] | None]], dict[str, tuple[str, str]]]:
@@ -1501,7 +1510,7 @@ def _knowable(
                 unknown[TRIGGER_KEV] = (REFUSED_KEV_UNKNOWN, f"{row.cve_id} has no kev_date_added")
             else:
                 try:
-                    listed = day_of(raw["kev_date_added"])
+                    listed = _trigger_date(raw["kev_date_added"])
                 except (TypeError, ValueError):
                     unknown[TRIGGER_KEV] = (
                         REFUSED_KEV_UNKNOWN,
@@ -1524,7 +1533,7 @@ def _knowable(
                 continue
             stated = (scored or {}).get(kind)
             try:
-                first = day_of(stated)
+                first = _trigger_date(stated)
             except (TypeError, ValueError):
                 unknown[kind] = (REFUSED_SEVERITY_UNKNOWN, f"{row.cve_id}'s first_scored.{kind} {stated!r} is not a date")
                 continue
@@ -1637,6 +1646,37 @@ def _definition_steps(
     return steps, opened_by, [dict(best[index][2]) for _, index in steps[1:] if index is not None]
 
 
+def _last_day_on_line(
+    versions: list[_Version], steps: list[tuple[dt.date, int | None]], until: dt.date
+) -> dict[str, tuple[dt.date, str]]:
+    """The last day and release a definition actually ran on each line, including its opening."""
+    last: dict[str, tuple[dt.date, str]] = {}
+    for at, (_, index) in enumerate(steps):
+        if index is not None:
+            end = steps[at + 1][0] - _DAY if at + 1 < len(steps) else until
+            version = versions[index]
+            last[version.line] = (end, version.v)
+    return last
+
+
+def _definition_ambiguity(
+    definition: Mapping[str, Any], label: str, rows: list[_Row], last_on_line: Mapping[str, tuple[dt.date, str]]
+) -> dict[str, str] | None:
+    """Refuse this definition if its device runs an ambiguous line on or after the CVE's clock day."""
+    for row in rows:
+        for line in sorted(row.ambiguous_lines.intersection(last_on_line)):
+            end, version = last_on_line[line]
+            if row.clock_day <= end:
+                return {
+                    "reason": BRANCH_AMBIGUITY,
+                    "sentence": f"LoonSec's patch-policy data for {label} cannot determine exposure to {row.cve_id} "
+                    f"under {definition['name']} ({definition['id']}). The definition runs {version} on line {line!r} "
+                    f"on {end.isoformat()}, when the affected range is ambiguous. Report the sentence with the "
+                    "data's date (Settings › Support).",
+                }
+    return None
+
+
 # --- The walk ---------------------------------------------------------------------------------
 
 
@@ -1725,6 +1765,7 @@ def walk(
     named = {
         kind: _named(prepared, triggering, facts, kind) for kind in TRIGGERS if kind not in unknown_kinds and asked_definitions
     }
+    fix_lines = visited.copy()
     for policy in asked_definitions:
         definition = definition_of(policy)
         refused = _definition_refused(definition, policy, unknown_kinds, prepared)
@@ -1733,6 +1774,12 @@ def walk(
         elif definition is not None:
             best = _install_days(definition, prepared.available, named)
             steps, opened_by, causes = _definition_steps(definition, prepared, best, since, until_day)
+            last_on_line = _last_day_on_line(prepared.versions, steps, until_day)
+            fix_lines.update(last_on_line)
+            ambiguity = _definition_ambiguity(definition, prepared.label, triggering, last_on_line)
+            if ambiguity is not None:
+                refusals[policy] = ambiguity
+                continue
             run = _run_stop(prepared, policy, steps, replayed, before, outcomes, since, until_day, judge)
             for install, cause in zip(run["installs"], causes, strict=True):
                 install["by"] = cause
@@ -1745,7 +1792,7 @@ def walk(
             row,
             outcomes[row.cve_id],
             compat_v1,
-            _fix_dated_by(prepared, row, visited),
+            _fix_dated_by(prepared, row, fix_lines),
             None if compat_v1 else facts.get(row.cve_id, dict.fromkeys(TRIGGERS)),
         )
         for row in sorted(listed, key=lambda r: r.cve_id)

@@ -64,7 +64,7 @@ export function DefinitionPicker({
               const lead = reasonWords(words, refusal.reason, context, refusal.sentence);
               return (
                 <li key={each.definition.id} id={`patch-policy-definition-${each.definition.id}`}>
-                  <b className="font-medium">{nameOf(each)}:</b> {lead}
+                  <b className="font-medium">{nameOf(each)}:</b> {lead} <code className="text-xs">{refusal.reason}</code>
                   {refusal.sentence !== lead && <span className="block text-xs text-muted-foreground">{words.serverSaid(refusal.sentence)}</span>}
                 </li>
               );
