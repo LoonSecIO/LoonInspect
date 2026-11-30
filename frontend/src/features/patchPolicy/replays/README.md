@@ -23,7 +23,10 @@ own `definitions.install` says (the install date is the release date + (D − 1)
 these stops each number would sit a day early. The page refuses a schema-2 file whole, in words
 (troubleshooting.md §22 step 4), and never relabels or recomputes one: LoonSec writes the replays.
 
-The four schema-3 files below carry each day policy’s install delay and the three built-in definition rows.
+The four shipped replays carry the three built-in definition rows, `kev-only`, `critical-only`
+and `30d-or-kev`, which replace the superseded `critical_or_kev` row. The fallback checks the
+rows against the file's totals and displays the eight slider stops. The day-walk offers the
+three definitions when the instance has LoonSec's patch-policy data.
 
 A replay names its own release dates: its `timeline` block says which public release record the
 dates come from, where that record is, when it was fetched, its SHA-256, and what one of its dates

@@ -41,10 +41,16 @@ function ledgerRow(markup: string, cve: string): { outcome: string; fixes: strin
 }
 
 describe("ReplayView on an app held on one release line", () => {
+  it.each([patchPolicyEnglish, patchPolicyGerman])("renders an object-valued ledger severity as unreadable", (words) => {
+    const replay = structuredClone(held);
+    replay.ledger[0].severity = { score: 9 };
+    expect(drawn("0d", words, replay)).toContain(words.unrecognizedSeverity);
+  });
+
   it("at 0 days: 3 of 4 never seen, 1 exposed for 1 day, 3 update events", () => {
     const page = drawn("0d");
     expect(page).toContain("3 of 4 vulnerabilities never seen");
-    expect(page).toContain("1 of the 3 never seen was never in range: it affects only versions off the 4.4 line, so no patch policy meets it here.");
+    expect(page).toContain("Under “0 days”, the Mac stayed outside the affected range for 1 CVE (3 never seen in total).");
     expect(page).toContain("Exposed 1 CVEs this Mac ran");
     expect(page).toContain("Exposure days 1 CVE-days");
     expect(page).toContain("Update events 3 days on which");
@@ -77,20 +83,19 @@ describe("ReplayView on an app held on one release line", () => {
   });
 
   it("never: splits the never seen by why, as the walk does, in place of 'never in range', in English and German", () => {
-    // The device keeps 4.4.1, and its one never seen is outside every range NVD names: `outside` would
-    // say it never affects this Mac, which is what the split warns against.
+    // The device keeps 4.4.1, and its one never seen is outside every range NVD names.
     const page = drawn("never");
     expect(page).toContain(copy.neverStays("4.4.1", 1, 1));
     expect(page).toContain(
       "A device that never updates stays on 4.4.1. The one never seen falls outside every range NVD names: either it affects only other versions, or NVD names no range for 4.4.1's line, since NVD often stops naming a line once it reaches end of life. It does not show the device was safe (troubleshooting.md §33 step 11)."
     );
-    expect(page).not.toContain("never seen was never in range");
+    expect(page).not.toContain("Under “Never”");
     const german = drawn("never", patchPolicyGerman);
     expect(german).toContain(patchPolicyGerman.neverStays("4.4.1", 1, 1));
     expect(german).toContain("Ein Gerät, das nie aktualisiert, bleibt auf 4.4.1. Die eine nie gesehene liegt außerhalb jedes Bereichs, den NVD nennt");
-    expect(german).not.toContain("nie gesehenen war nie im betroffenen Bereich");
+    expect(german).not.toContain("Unter „Nie“");
     // The other stops keep `outside`.
-    expect(drawn("60d")).toContain("never seen was never in range");
+    expect(drawn("60d")).toContain("Under “60 days”, the Mac stayed outside the affected range");
   });
 
   it("never presents the replayed count as all the CVEs, and shows the exclusions with their reasons", () => {
@@ -210,7 +215,7 @@ describe("ReplayView on an app held on one release line", () => {
     expect(text(markup)).toContain("javascript:alert(1)");
   });
 
-  it("keeps the tabled policy off the slider and out of every table, and quotes none of its numbers", () => {
+  it("keeps the superseded policy off the slider and out of every table, and quotes none of its numbers", () => {
     for (const stop of SLIDER_STOPS) {
       const markup = markupOf(stop);
       // Eight stops and no ninth, on the slider and in the comparison table.
@@ -218,13 +223,31 @@ describe("ReplayView on an app held on one release line", () => {
       for (const label of Object.values(copy.stops)) expect(markup).toContain(`>${label}</button>`);
       expect(markup.split("<tbody>")[1].split("</tbody>")[0].split("<tr").length - 1).toBe(SLIDER_STOPS.length);
       const page = text(markup);
-      // Its definition is shown apart, in the file's own words, which say it is tabled.
+      // Its definition is shown apart, in the file's own words, under the page's: superseded by the
+      // built-in policy definitions (ruled 2026-11-28), which LoonSec's next files replace it with.
       expect(page).toContain("Not on the slider");
-      expect(page).toContain("TABLED 2026-10-02, not ruled: do not quote this row.");
+      expect(page).toContain(copy.supersededSaid);
+      expect(page).toContain("Superseded by the ruled policy definitions: do not quote this row.");
+      expect(page).not.toMatch(/tabled/i);
       // Its exposure days appear nowhere.
       expect(page).not.toContain("147");
       expect(markup).not.toContain(">critical_or_kev</dt>");
     }
+  });
+
+  it("draws no row keyed by a built-in definition's id, nor quotes its definition: the fallback offers no definition", () => {
+    const file = heldLineReplay() as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    delete file.policies.critical_or_kev;
+    delete file.definitions.critical_or_kev;
+    file.policies["kev-only"] = { ...file.policies.never, install_delay_days: null, exposure_days: 4242 };
+    file.definitions["kev-only"] = "Patch on a KEV, as the file defines it (fixture).";
+    for (const row of file.ledger) if (row.outcomes) row.outcomes["kev-only"] = row.outcomes.never;
+    const replay = readReplay(file).replay as PatchPolicyReplay;
+    const markup = renderToStaticMarkup(<ReplayView replay={replay} appName="Example App" stop="0d" onStop={() => {}} copy={copy} />);
+    expect(markup.split("<tbody>")[1].split("</tbody>")[0].split("<tr").length - 1).toBe(SLIDER_STOPS.length);
+    expect(text(markup)).not.toContain("4242");
+    expect(text(markup)).not.toContain("as the file defines it");
+    expect(markup).not.toContain("Not on the slider");
   });
 
   it("reads in German from the same file", () => {
@@ -321,7 +344,7 @@ describe("ReplayView on an app replayed as one release line", () => {
 
   it("counts what it replayed: 1 of 2 never seen at 0 days, none from a day on", () => {
     expect(SLIDER_STOPS.map((stop) => /(\d+) of 2 vulnerabilities never seen/.exec(page(stop))?.[1])).toEqual(["1", "0", "0", "0", "0", "0", "0", "0"]);
-    expect(page("0d")).toContain("0 of the 1 never seen were never in range: they affect only versions this Mac never runs");
+    expect(page("0d")).toContain("Under “0 days”, the Mac stayed outside the affected range for 0 CVEs (1 never seen in total).");
     // Published the day its fix is dated: exposed for exactly the days each stop waits.
     expect(page("1d")).toContain("Exposed 1 day, until 131.0.5 on 2024-12-11");
     expect(page("3d")).toContain("Exposed 3 days, until 131.0.5 on 2024-12-13");
@@ -419,7 +442,7 @@ describe("ReplayView and the shipped replays", () => {
     const page = drawn("14d", copy, replay!, wireshark.name);
     expect(page).toContain("One hypothetical Mac that runs Wireshark, held on its 4.4 release line, replayed from 2024-11-23 to 2026-11-23");
     expect(page).toContain("16 of 115 vulnerabilities never seen");
-    expect(page).toContain("16 of the 16 never seen were never in range: they affect only versions off the 4.4 line");
+    expect(page).toContain("Under “14 days”, the Mac stayed outside the affected range for 16 CVEs (16 never seen in total).");
     const never = replay!.policies.never;
     expect(drawn("never", copy, replay!, wireshark.name)).toContain(
       copy.neverStays(never.initial_version, never.never_seen, never.never_seen_outside_affected_range)

@@ -3,7 +3,9 @@
  *  the day graph reads off a stop's series. Node lane: `fetch` is stubbed, nothing is drawn. */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appFixture, walkFixture } from "@/features/patchPolicy/testing/walkFixtures";
+import { DEFINITIONS_FIXTURE, appFixture, walkFixture } from "@/features/patchPolicy/testing/walkFixtures";
+import { POLICY_DEFINITION_IDS, definitionOf, isDefinitionId, readsSeverity } from "@/features/patchPolicy/definitions";
+import { isSliderStop } from "@/features/patchPolicy/replay";
 import { patchPolicyEnglish, patchPolicyGerman } from "@/features/patchPolicy/copy";
 import { walkEnglish, walkGerman } from "@/features/patchPolicy/walkCopy";
 import {
@@ -14,6 +16,7 @@ import {
   fixBelowNamedBuild,
   getPatchPolicyWalk,
   movedDays,
+  offeredDefinitions,
   seriesDay,
   sourceTrack,
   summarise,
@@ -83,6 +86,58 @@ describe("the three answers", () => {
     delete six["3d"];
     expect(unreadable({ ...walk, policies: six })).toBe("policies.0d.series");
     expect(unreadable({ ...walk, cves: null })).toBe("cves");
+    // A definition's run is drawn as a stop's is, so its series is held the same (#954).
+    const shortDefinition = { ...walk.policies, "kev-only": { ...walk.policies["kev-only"]!, series: { ...walk.policies["kev-only"]!.series, open: [0] } } };
+    expect(unreadable({ ...walk, policies: shortDefinition })).toBe("policies.kev-only.series.open");
+  });
+});
+
+describe("the built-in policy definitions a walk offers (#954)", () => {
+  it("are the ones it carries as data, each with its run or its refusal, in the walk's order", () => {
+    const walk = walkFixture();
+    expect(offeredDefinitions(walk).map((each) => [each.definition.id, Boolean(each.run), each.refusal])).toEqual([
+      ["kev-only", true, undefined],
+      ["critical-only", true, undefined],
+      ["30d-or-kev", true, undefined]
+    ]);
+    const refusal = { reason: "kev_unknown", sentence: "cannot say (fixture)" };
+    const refused = walkFixture({ policy_refusals: { "kev-only": refusal } });
+    delete (refused.policies as Record<string, unknown>)["kev-only"];
+    expect(offeredDefinitions(refused)[0]).toEqual({ definition: { id: "kev-only", name: "Patch on a KEV" }, refusal });
+    // An instance without them offers none; one it neither ran nor refused is left out; an entry this
+    // build cannot read is skipped.
+    expect(offeredDefinitions({ ...walk, policy_definitions: undefined })).toEqual([]);
+    expect(offeredDefinitions({ ...refused, policy_definitions: undefined })).toEqual([
+      { definition: { id: "kev-only", name: "kev-only" }, refusal }
+    ]);
+    const lost = walkFixture();
+    delete (lost.policies as Record<string, unknown>)["critical-only"];
+    expect(offeredDefinitions(lost).map((each) => each.definition.id)).toEqual(["kev-only", "30d-or-kev"]);
+    expect(definitionOf({ id: "y", name: "Y", otherwise: "soon", when: [] })).toBeNull();
+  });
+
+  it("are known to the build by id, so an address can name one before a walk has loaded", () => {
+    expect(POLICY_DEFINITION_IDS).toEqual(["kev-only", "critical-only", "30d-or-kev"]);
+    expect(POLICY_DEFINITION_IDS.every((id) => isDefinitionId(id) && !isSliderStop(id))).toBe(true);
+    expect([isDefinitionId("7d"), isDefinitionId("kev"), isDefinitionId(null)]).toEqual([false, false, false]);
+    expect(readsSeverity(DEFINITIONS_FIXTURE[1])).toBe(true);
+    expect(readsSeverity(DEFINITIONS_FIXTURE[0])).toBe(false);
+    // Every built-in one has its name in both languages.
+    for (const id of POLICY_DEFINITION_IDS) expect([walkEnglish.definitionNames[id], walkGerman.definitionNames[id]].every(Boolean)).toBe(true);
+  });
+
+  it("say their rule in one sentence from the data, a wait and several triggers included, in English and German", () => {
+    const both = { id: "t", name: "T", otherwise: 7, when: [{ fixes: "kev_listed", within_days: 3 }, { fixes: "critical_or_high", within_days: 0 }] };
+    expect(walkEnglish.definitionSaid(both, 2)).toBe(
+      "Every release is installed 7 days after the date the release-date source above gives it, or sooner if it fixes a CVE on CISA's KEV list, 3 days after the day it is out or the day the CVE was added to the list, whichever is later, and one that fixes a high or critical CVE, on the day it is out or the day LoonSec's data says it first scored high or critical, whichever is later; where LoonSec's data states no first-scored day, the CVE's clock day stands in, with today's severity (2 of the listed CVEs)."
+    );
+    expect(walkGerman.definitionSaid({ ...both, when: [both.when[0]] }, 0)).toBe(
+      "Jedes Release wird 7 Tage nach dem Datum installiert, das die oben genannte Quelle der Release-Daten ihm gibt, oder früher, wenn es eine CVE auf der KEV-Liste der CISA behebt, 3 Tage nach dem Tag, an dem es erscheint, oder nach dem Tag, an dem die CVE in die Liste aufgenommen wurde, je nachdem, was später ist."
+    );
+    expect(walkEnglish.definitionSaid({ ...both, otherwise: 0, when: [] }, 0)).toBe(patchPolicyEnglish.policySaid("0d"));
+    expect(walkEnglish.rowBasis("critical", { on: "2026-02-10", basis: "first_scored" })).toBe("first critical 2026-02-10");
+    expect(walkGerman.rowBasis("critical_or_high", { on: "2026-02-10", basis: "first_scored" })).toBe("zuerst hoch oder kritisch 2026-02-10");
+    expect(walkEnglish.causeWords({ rule: "critical_or_high", cve_id: "CVE-2099-0001", on: "2026-02-10", basis: "first_scored" })).toBe("CVE-2099-0001, first rated high or critical on 2026-02-10");
   });
 });
 
@@ -240,9 +295,9 @@ describe("the words for how a fix was dated", () => {
     expect(walkEnglish.fixUndated("2.0", "")).toContain("2.0: this source dates no version at or above it on its line outside the CVE's affected range");
     expect(walkEnglish.fixNone("4.2")).toBe("No fix version on the 4.2 line in LoonSec's data, so this CVE is walked by its affected ranges there");
     expect(walkEnglish.historyBegins.fleet).toBe("Fleet's history begins here");
-    // Counted over the lines a device under any stop runs, and with no "so those CVEs…" when none is undated.
+    // Counted across the stops and definitions, and with no "so those CVEs…" when none is undated.
     expect(walkEnglish.fixDating(5, 3, 0)).toBe(
-      "Of the fixes the listed CVEs name on the lines a device under any stop runs: 5 dated by the fix itself, 3 by the first version at or above the fix that this source dates outside the CVE's affected range, 0 by none (troubleshooting.md §33 step 12)."
+      "Of the fixes the listed CVEs name on release lines visited by the slider stops or policy definitions: 5 dated by the fix itself, 3 by the first version at or above the fix that this source dates outside the CVE's affected range, 0 by none (troubleshooting.md §33 step 12)."
     );
     expect(walkEnglish.fixDating(3, 2, 1)).toContain(", 1 by none, so that CVE is walked by its affected ranges there (troubleshooting.md §33 step 12).");
     expect(walkEnglish.fixDating(3, 2, 4)).toContain(", 4 by none, so those CVEs are walked by their affected ranges there (troubleshooting.md §33 step 12).");
@@ -256,7 +311,7 @@ describe("the words for how a fix was dated", () => {
     expect(walkGerman.fixUndated("4.2.9", "4.2")).toContain("4.2.9: Diese Quelle datiert keine Version an oder über ihm auf der Linie 4.2 außerhalb des betroffenen Bereichs der CVE;");
     expect(walkGerman.historyBegins.jamf).toBe("Hier beginnt Jamfs Historie");
     expect(walkGerman.fixDating(1, 2, 0)).toBe(
-      "Von den Fixes, die die aufgeführten CVEs auf den Linien nennen, die ein Gerät unter irgendeiner Stufe ausführt: 1 durch den Fix selbst datiert, 2 durch die erste Version an oder über dem Fix, die diese Quelle datiert und die außerhalb des betroffenen Bereichs der CVE liegt, 0 durch keine (troubleshooting.md §33 Schritt 12)."
+      "Von den Fixes der aufgeführten CVEs auf Versionslinien, die der Durchlauf bei einer Reglerstufe oder Richtliniendefinition besucht: 1 durch den Fix selbst datiert, 2 durch die erste Version an oder über dem Fix, die diese Quelle datiert und die außerhalb des betroffenen Bereichs der CVE liegt, 0 durch keine (troubleshooting.md §33 Schritt 12)."
     );
     expect(walkGerman.fixDating(1, 2, 1)).toContain("1 durch keine; diese CVE wird dort nach ihren betroffenen Bereichen nachgespielt (troubleshooting.md §33 Schritt 12).");
     expect(walkGerman.fixDating(1, 2, 3)).toContain("3 durch keine; diese CVEs werden dort nach ihren betroffenen Bereichen nachgespielt (troubleshooting.md §33 Schritt 12).");
@@ -329,13 +384,12 @@ describe("the never stop's words", () => {
     expect(patchPolicyGerman.neverStays("4.2.5", 3, 2)).toContain(
       "Von den 3 nie gesehenen war 1 in 4.2.5 bereits behoben; auf dem Gerät lief also nie eine Version, die sie betrifft. Die übrigen 2 liegen außerhalb"
     );
-    // The other stops' `outside`, in German: the relative clause takes its comma (wave 4b review), and
-    // a held line is named without one.
-    expect(patchPolicyGerman.outside(2, 5, null)).toBe(
-      "2 der 5 nie gesehenen waren nie im betroffenen Bereich: Sie betreffen nur Versionen, die dieser Mac nie ausführt, sodass ihnen hier keine Patch-Richtlinie begegnet."
+    // Both a stop and a definition name the policy whose device stayed outside the range.
+    expect(patchPolicyGerman.outside(2, 5, "7 Tage")).toBe(
+      "Unter „7 Tage“ blieb der Mac bei 2 CVEs außerhalb des betroffenen Versionsbereichs (insgesamt 5 nie gesehen)."
     );
-    expect(patchPolicyGerman.outside(1, 5, "4.4")).toBe(
-      "1 der 5 nie gesehenen war nie im betroffenen Bereich: Sie betrifft nur Versionen außerhalb der Linie 4.4, sodass ihr hier keine Patch-Richtlinie begegnet."
+    expect(patchPolicyGerman.outside(1, 5, "Patchen bei KEV")).toBe(
+      "Unter „Patchen bei KEV“ blieb der Mac bei 1 CVE außerhalb des betroffenen Versionsbereichs (insgesamt 5 nie gesehen)."
     );
   });
 });
