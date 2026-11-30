@@ -22,7 +22,7 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import mfa
+from app.core import mfa, passkeys
 from app.core.audit import AuditAction, audit
 from app.core.config import settings
 from app.core.context import Actor, set_actor
@@ -61,6 +61,9 @@ _PUBLIC_EXACT = frozenset(
         "/api/auth/login",
         # The second sign-in step (#653) carries a challenge token, not a session.
         "/api/auth/login/mfa",
+        # A passkey sign-in (#955): a challenge that names nobody, and the answer that mints the session.
+        "/api/auth/login/passkey/options",
+        "/api/auth/login/passkey",
         # Logout stays public so it works with an already-expired session — clearing
         # cookies should never itself require a valid one.
         "/api/auth/logout",
@@ -68,8 +71,18 @@ _PUBLIC_EXACT = frozenset(
 )
 
 # All a session reaches while the tenant's policy asks its account for a second factor it lacks (#653):
-# who it is, and enrolment (logout is public). Pinned in tests/test_auth.py like the allowlist above.
-_ENROLMENT_EXACT = frozenset({"/api/auth/me", "/api/auth/mfa", "/api/auth/mfa/enrol", "/api/auth/mfa/confirm"})
+# who it is, and enrolment (logout is public): a code, or a passkey, which answers too (#955). Pinned in
+# tests/test_auth.py like the allowlist above.
+_ENROLMENT_EXACT = frozenset(
+    {
+        "/api/auth/me",
+        "/api/auth/mfa",
+        "/api/auth/mfa/enrol",
+        "/api/auth/mfa/confirm",
+        "/api/auth/passkeys",
+        "/api/auth/passkeys/options",
+    }
+)
 MFA_ENROLMENT_REQUIRED = (
     "Your administrator requires two-step sign-in for this account. Set it up on My Account; nothing else opens until then."
 )
@@ -165,6 +178,7 @@ async def create_session(
     *,
     identity_id: str | None,
     auth_method: str = "password",
+    factor_verified_at: datetime | None = None,
     ip: str | None = None,
     user_agent: str | None = None,
     acting_tenant_id: uuid.UUID | None = None,
@@ -183,6 +197,7 @@ async def create_session(
         account_id=account.id,
         identity_id=identity_id,
         auth_method=auth_method,
+        factor_verified_at=factor_verified_at,
         csrf_token=generate_token(),
         ip=ip,
         user_agent=(user_agent or "")[:512] or None,
@@ -208,6 +223,58 @@ async def act_as_tenant(db: AsyncSession, tenant_id: uuid.UUID) -> None:
     the context every later session reads from, and the session already open."""
     set_tenant_id(tenant_id)
     await rebind_tenant(db, tenant_id)
+
+
+FACTOR_VERIFICATION_WINDOW = timedelta(minutes=5)
+RECENT_FACTOR_REQUIRED = (
+    "Two-step sign-in is required for this account. Sign in again with an existing passkey, "
+    "authenticator code or recovery code, then change your sign-in methods within five minutes. "
+    "If you lost your factor, ask another administrator to reset it."
+)
+
+
+async def lock_active_session(db: AsyncSession, principal: Principal) -> tuple[Account, UserSession]:
+    """Lock and reread the home account, then its source session, through the caller's credential write."""
+    if principal.session is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    await act_as_tenant(db, principal.home_tenant_id)
+    account = await db.get(Account, principal.account.id, with_for_update=True, populate_existing=True)
+    session = await db.get(UserSession, principal.session.id, with_for_update=True, populate_existing=True)
+    now = datetime.now(UTC)
+    if (
+        account is None
+        or account.status != "active"
+        or session is None
+        or session.account_id != account.id
+        or session.revoked_at is not None
+        or (session.expires_at is not None and as_utc(session.expires_at) <= now)
+    ):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return account, session
+
+
+async def authorize_factor_change(db: AsyncSession, principal: Principal) -> None:
+    """Serialize changes to one account's factors, including two attempts to enrol its first.
+
+    The registration answer spends its challenge in a separate transaction. Read the live session,
+    factors and policy again while holding the account lock through the credential write.
+    """
+    account, session = await lock_active_session(db, principal)
+    now = datetime.now(UTC)
+    if account.is_break_glass or not (mfa.confirmed(account) or passkeys.passkeys_of(account)):
+        return
+    verified = as_utc(session.factor_verified_at)
+    if verified is not None and now - FACTOR_VERIFICATION_WINDOW < verified <= now:
+        return
+    # A factor belongs to the home account even when the browser is acting for another tenant.
+    for tenant_id in dict.fromkeys((account.tenant_id, principal.tenant_id)):
+        roles = await membership_roles(db, account, tenant_id)
+        if roles is None or await mfa.policy_asks(db, roles, tenant_id):
+            logger.warning(
+                "factor change requires a recent sign-in with an existing factor",
+                extra={"account_id": account.id, "reason": "recent_factor_required", "detail": RECENT_FACTOR_REQUIRED},
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=RECENT_FACTOR_REQUIRED)
 
 
 async def tenants_for_session_token(db: AsyncSession, raw_token: str) -> tuple[uuid.UUID, uuid.UUID] | None:
@@ -562,7 +629,7 @@ async def _authenticate_session(db: AsyncSession, request: Request, response: Re
         auth_method="session",
         session=session,
         acting_tenant_id=acting if acting != session.tenant_id else None,
-        mfa_enrolment_required=await mfa.enrolment_required(db, account, roles, acting),
+        mfa_enrolment_required=await mfa.enrolment_required(db, account, roles, acting, session.auth_method),
     )
 
 
