@@ -700,7 +700,11 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 **not assessed** (grey — nothing is answering for your organization). The banner carries
 the date the library was generated; grey has no date, because there is nothing to date.
 
-**Grey has two causes, and the page cannot tell you which.** Either this container holds
+Community vulnerability updates require no license key. Where the paid preview is enabled,
+an administrator can check **Settings › Intelligence Access** for activation and the selected
+corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).
+
+**On a default installation, grey has two causes.** Either this container holds
 no vulnerability library at all, or it holds one and your organization's data sharing is
 **off** — the library is one artifact for the whole container and consent is per
 organization, so a container can hold a library that does not answer for you
@@ -2426,7 +2430,7 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 corpus is answering for your organization, and hidden until then — the data decides, not a
 switch. The **address is open either way**: `/posture/vulnerabilities` needs only the
 inventory permission every role holds, and with nothing answering it shows the corpus
-banner and its *Why this container says nothing* block, which is the same explanation the
+banner and its *How to get vulnerability assessments* block, which is the same explanation the
 Catalog tab carries. So a link somebody sent you works even while the entry is hidden.
 
 1. **The entry is not there.** That is § 5 steps 1 and 2, unchanged and in that order: is

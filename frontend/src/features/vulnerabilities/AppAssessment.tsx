@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { useHasPermission } from "@/features/auth/store";
+import { PERMISSIONS } from "@/features/auth/types";
+import { useIntelligenceStore } from "@/features/system/intelligenceStore";
 import { ExternalLink } from "@/components/ui/external-link";
 import type { Translations } from "@/i18n/en";
 import { Subject } from "@/features/catalog/PatchAnswerCell";
@@ -181,16 +184,13 @@ export function AssessmentCell({
  * the copy says what is not known rather than leaving a green-looking table to imply a
  * clean fleet.
  *
- * **It has two causes, and the copy is true under both.** Since the per-tenant gate
- * (#248, `docs/vulnerabilities.md` §8) `corpusAsOf === null` means *either* no epoch is
- * loaded here *or* an epoch is loaded and this organization's data sharing is off — the
- * second reachable on a single-tenant pod the moment sharing is turned off after an
- * import. Nothing on the response tells the two apart, deliberately (the `off` block is
- * byte-identical either way, §4a), so every string below argues from "nothing is
- * answering for you" and names both causes rather than asserting one.
+ * A missing date does not identify which access path or delivery step is responsible.
+ * The intelligence store holds the server's preview status for readers with SYSTEM_READ.
  */
 export function CorpusBanner({ corpusAsOf, t }: { corpusAsOf: string | null; t: Translations }) {
   const copy = t.vulnerabilities;
+  const canReadSettings = useHasPermission(PERMISSIONS.SYSTEM_READ);
+  const paidPreview = useIntelligenceStore(state => state.enabled);
   const dated = corpusAsOf === null ? null : formatCorpusDate(corpusAsOf);
 
   return (
@@ -199,23 +199,18 @@ export function CorpusBanner({ corpusAsOf, t }: { corpusAsOf: string | null; t: 
       <p className="mt-1 text-sm text-muted-foreground">{dated === null ? copy.corpusBodyNone : copy.corpusBody(dated)}</p>
       {/* The differentiator, said plainly: what the product does not know, dated. */}
       <p className="mt-1 text-sm text-muted-foreground">{dated === null ? copy.edgeNone : copy.edge(dated)}</p>
-      {/* Where "not assessed" goes (#298): one link, here, governing the whole table. Its
-          job is to say WHY this container says nothing — in the present tense, with no
-          date to borrow. #298 ruled this on the premise that "turn on data sharing" was a
-          lie, and #248 moved that premise: data sharing IS what earns the corpus now, and
-          a tenant with sharing off is exactly the one reading this. So the copy says so,
-          in the same voice, and the ruling itself is untouched — still no fourth state,
-          still nothing rendered on `off` beyond this block, still one link and not two
-          thousand (docs/vulnerabilities.md §4g, §8). */}
       {dated === null && (
         <details className="mt-2 text-sm">
           <summary className="cursor-pointer font-medium">{copy.whySummary}</summary>
           <div className="mt-2 space-y-2 text-muted-foreground">
             <p>{copy.whyNoCorpus}</p>
+            {canReadSettings && <Link className="underline" to="/settings/data-sharing">{t.nav.dataSharing}</Link>}
             <p>{copy.whyNoSwitch}</p>
-            <p>{copy.whyWhenItShips}</p>
+            {paidPreview && canReadSettings && <p>{copy.paidAccess}{" "}
+              <Link className="underline" to="/settings/intelligence-access">{t.nav.intelligenceAccess}</Link>
+            </p>}
             <p>
-              <ExternalLink href={VULNERABILITIES_DOC_TIERS}>{copy.whyLink}</ExternalLink>
+              <ExternalLink href={VULNERABILITIES_ACCESS_GUIDE}>{copy.whyLink}</ExternalLink>
             </p>
           </div>
         </details>
@@ -224,7 +219,4 @@ export function CorpusBanner({ corpusAsOf, t }: { corpusAsOf: string | null; t: 
   );
 }
 
-/** The design contract's section on tiers — what each tier gets, and that "off" is what
- *  ships. Named by section (#298 trap 4): pointing at a 530-line document without one is
- *  handing the reader homework. The repository is public, so the link survives the flip. */
-const VULNERABILITIES_DOC_TIERS = "https://github.com/LoonSecIO/LoonInspect/blob/main/docs/vulnerabilities.md#8-tiers";
+const VULNERABILITIES_ACCESS_GUIDE = "https://github.com/LoonSecIO/LoonInspect/blob/main/docs/vulnerabilities.md#assessment-access-in-15x";

@@ -1620,12 +1620,10 @@ export const en = {
     corpusHeadingNone: "Vulnerabilities: not assessed",
     corpusBody: (date: string) =>
       `These apps were checked against a corpus generated on ${date}. Anything published since then has not been looked at, and this date only moves when the corpus is refreshed.`,
-    corpusBodyNone:
-      "Nothing here has been checked against a vulnerability corpus: either this container holds none, or data sharing is off for this organization — a corpus answers only for an organization that shares. Every row reads not assessed, and carries no date — because there is no corpus date to give.",
+    corpusBodyNone: "LoonInspect has no vulnerability assessment for this organization. Community vulnerability updates require no license key.",
     edge: (date: string) =>
       `What this corpus does not cover is named rather than hidden: an app it does not know reads outside the corpus, dated ${date} — never as zero vulnerabilities.`,
-    edgeNone:
-      "What has not been looked at is named rather than hidden: with no corpus answering here, every app reads not assessed and is dated with nothing — never as zero vulnerabilities.",
+    edgeNone: "Until vulnerability data is available, exposure is unknown.",
     stateCoveredClean: "No findings",
     stateUnknownApp: "Outside the corpus",
     stateOff: "Not assessed",
@@ -1655,23 +1653,11 @@ export const en = {
     // §4g's own words for the target, in the warning colour and carrying the corpus date:
     // the release Jamf calls latest has no row in this corpus, which is not a clean bill.
     updateUnknown: (version: string, date: string) => `updating to ${version}: not in the corpus of ${date}`,
-    // #298: where "not assessed" goes. Present tense for the absence, and no date, no
-    // "last checked", no "today" — `off` carries none. Amended 2026-09-11 (#248): the
-    // premise moved, so `whyNoCorpus` argues from "none loaded" rather than from "in this
-    // build", and `whyNoSwitch` says what data sharing now actually does. Amended again
-    // the same day, on the re-verify: `off` has **two** causes since the tier gate landed
-    // — no epoch imported, and an epoch held while this organization's data sharing is
-    // off — and every string here has to be true under both. No fourth state and no
-    // second link (#298 stands); the banner just says why in one sentence that covers
-    // both, and the *why* block names them separately because that is where detail goes.
-    whySummary: "Why this container says nothing",
-    whyNoCorpus:
-      "The lookup runs locally, against a corpus this container holds and answers from for an organization that has earned it. One of those two is missing: either no vulnerability corpus is loaded here, or data sharing is off for this organization — so nobody has looked at these versions, and nothing here has been checked against anything.",
-    whyNoSwitch:
-      "Data sharing is what earns one: an organization that shares receives the Jamf-derived corpus daily on the same exchange and answers from it, and an organization with sharing off reads not assessed even where the container holds a corpus. A licence key does not; nothing in this build reads one for vulnerability data.",
-    whyWhenItShips:
-      "Once a corpus is loaded and this organization's data sharing is on, every row moves to a dated answer — checked, or outside the corpus — and the absence stops being the whole story. Until then it is named rather than hidden.",
-    whyLink: "How the corpus and its tiers are designed (docs/vulnerabilities.md §8)",
+    whySummary: "How to get vulnerability assessments",
+    whyNoCorpus: "For community updates, an administrator can review what is shared in Settings › Data Sharing and choose a sharing tier. With sharing off, the default installation cannot assess these apps.",
+    whyNoSwitch: "If sharing is already on, check the last exchange in Data Sharing. Assessments appear once this organization has a usable vulnerability corpus. The banner then shows the date of the data used.",
+    paidAccess: "This installation also offers paid updates without community sharing. Check activation, refresh status and the selected corpus in",
+    whyLink: "Vulnerability assessment access and troubleshooting",
     // #529 — the page. One row is one build, never one CVE: that is the grain the corpus
     // is keyed on and the grain a Mac admin acts on, since you push an app update.
     eyebrow: "Posture",

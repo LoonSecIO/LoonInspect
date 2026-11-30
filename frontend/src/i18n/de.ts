@@ -1656,12 +1656,10 @@ export const de: Translations = {
     corpusHeadingNone: "Schwachstellen: nicht geprüft",
     corpusBody: (date: string) =>
       `Diese Apps wurden gegen einen Korpus vom ${date} geprüft. Alles, was seither veröffentlicht wurde, wurde nicht betrachtet; dieses Datum bewegt sich nur, wenn der Korpus aktualisiert wird.`,
-    corpusBodyNone:
-      "Hier wurde nichts gegen einen Schwachstellen-Korpus geprüft: Entweder hält dieser Container keinen, oder die Datenfreigabe ist für diese Organisation ausgeschaltet – ein Korpus antwortet nur für eine Organisation, die teilt. Jede Zeile steht auf nicht geprüft und trägt kein Datum – weil es kein Korpus-Datum gibt.",
+    corpusBodyNone: "Für diese Organisation liegt keine Schwachstellenbewertung vor. Für Schwachstellenupdates über die Community ist kein Lizenzschlüssel erforderlich.",
     edge: (date: string) =>
       `Was dieser Korpus nicht abdeckt, wird benannt statt verschwiegen: Eine App, die er nicht kennt, steht auf außerhalb des Korpus, datiert auf den ${date} – nie auf null Schwachstellen.`,
-    edgeNone:
-      "Was nicht betrachtet wurde, wird benannt statt verschwiegen: Da hier kein Korpus antwortet, steht jede App auf nicht geprüft und trägt kein Datum – nie null Schwachstellen.",
+    edgeNone: "Bis Schwachstellendaten vorliegen, ist die Gefährdung unbekannt.",
     stateCoveredClean: "Keine Funde",
     stateUnknownApp: "Außerhalb des Korpus",
     stateOff: "Nicht geprüft",
@@ -1683,14 +1681,11 @@ export const de: Translations = {
     updateNetHint:
       "Mindestens eine der beiden Fundlisten ist gekürzt; dies ist die Differenz der gezählten Gesamtwerte, nicht der Listen.",
     updateUnknown: (version: string, date: string) => `Update auf ${version}: nicht im Korpus vom ${date}`,
-    whySummary: "Warum dieser Container nichts sagt",
-    whyNoCorpus:
-      "Die Abfrage läuft lokal gegen einen Korpus, den dieser Container vorhält und mit dem er für eine Organisation antwortet, die ihn sich verdient hat. Eines von beidem fehlt: Entweder ist hier kein Schwachstellen-Korpus geladen, oder die Datenfreigabe ist für diese Organisation ausgeschaltet — also hat sich niemand diese Versionen angesehen, und nichts hier wurde gegen irgendetwas geprüft.",
-    whyNoSwitch:
-      "Die Datenfreigabe ist es, die einen Korpus verdient: Eine Organisation, die teilt, erhält den aus Jamf abgeleiteten Korpus täglich über denselben Austausch und beantwortet damit ihre Fragen; bei einer Organisation mit ausgeschalteter Freigabe steht alles auf nicht geprüft, auch wenn der Container einen Korpus vorhält. Ein Lizenzschlüssel leistet das nicht; nichts in diesem Build liest einen für Schwachstellendaten.",
-    whyWhenItShips:
-      "Sobald ein Korpus geladen ist und die Datenfreigabe dieser Organisation eingeschaltet ist, bekommt jede Zeile eine datierte Antwort — geprüft oder außerhalb des Korpus — und die Abwesenheit ist nicht mehr die ganze Geschichte. Bis dahin wird sie benannt statt versteckt.",
-    whyLink: "Wie der Korpus und seine Stufen gedacht sind (docs/vulnerabilities.md §8)",
+    whySummary: "Wie erhalte ich Schwachstellenbewertungen?",
+    whyNoCorpus: "Für Community-Updates kann ein Administrator unter Einstellungen › Datenfreigabe die zu übermittelnden Daten prüfen und eine Freigabestufe wählen. Bei ausgeschalteter Freigabe kann die Standardinstallation diese Apps nicht bewerten.",
+    whyNoSwitch: "Ist die Freigabe bereits aktiv, prüfen Sie unter Datenfreigabe den letzten Austausch. Bewertungen erscheinen, sobald für diese Organisation ein nutzbarer Schwachstellenkorpus vorliegt. Dann zeigt der Hinweis das Datum der verwendeten Daten.",
+    paidAccess: "Diese Installation bietet auch kostenpflichtige Updates ohne Datenfreigabe an. Aktivierung, Aktualisierungsstatus und ausgewählten Korpus finden Sie unter",
+    whyLink: "Zugang zu Schwachstellenbewertungen und Fehlerbehebung",
     eyebrow: "Sicherheitslage",
     pageTitle: "Schwachstellen",
     pageDescription:
