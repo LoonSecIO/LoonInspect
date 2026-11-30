@@ -4,7 +4,7 @@
  *  the things the page must keep saying. Then the shipped files, drawn in both languages. Node lane (#285): the views are stateless enough to render to markup, and
  *  the slider's own movement is the browser's. */
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppPicker } from "@/features/patchPolicy/AppPicker";
 import { patchPolicyEnglish, patchPolicyGerman } from "@/features/patchPolicy/copy";
@@ -354,30 +354,36 @@ describe("ReplayView on an app replayed as one release line", () => {
 
 describe("ReplayView and the shipped replays", () => {
   for (const entry of REPLAY_INDEX) {
-    it(`${entry.name}: names its release-date source and its CVE clock from the file, in both languages, and neither Jamf nor Fleet`, async () => {
-      const { replay } = await loadReplay(entry);
-      expect(replay, entry.file).toBeDefined();
-      const { timeline } = replay!;
-      const cut = replay!.window.shortened_by ?? [];
-      for (const words of [copy, patchPolicyGerman]) {
-        for (const stop of ["0d", "never"] as const) {
-          const markup = markupOf(stop, words, replay!, entry.name);
+    describe(entry.name, () => {
+      let replay: PatchPolicyReplay;
+      beforeAll(async () => {
+        // Vite transforms the bundled JSON on its first import. The Chrome file alone is over 6 MB.
+        const loaded = await loadReplay(entry);
+        if (!loaded.replay) throw new Error(`Could not read ${entry.file}`);
+        replay = loaded.replay;
+      }, 20000);
+
+      for (const [locale, words] of [["en", copy], ["de", patchPolicyGerman]] as const) {
+        it.each(["0d", "never"] as const)(`${locale} at %s names the release-date source and CVE clock`, (stop) => {
+          const { timeline } = replay;
+          const cut = replay.window.shortened_by ?? [];
+          const markup = markupOf(stop, words, replay, entry.name);
           const page = text(markup);
-          const policy = replay!.policies[stop];
-          expect(page).toContain(`${words.num(policy.never_seen)} ${words.of} ${words.num(replay!.counts.cves_replayed)} ${words.neverSeenLabel}`);
+          const policy = replay.policies[stop];
+          expect(page).toContain(`${words.num(policy.never_seen)} ${words.of} ${words.num(replay.counts.cves_replayed)} ${words.neverSeenLabel}`);
           // The source, by the file's own name for it, in the box at the top and under Evidence, linked.
           expect(page).toContain(words.sources(timeline.name));
           expect(markup).toContain(`href="${timeline.url!.replace(/&/g, "&amp;")}"`);
           expect(page).toContain(timeline.clock);
-          expect(page).toContain(`${words.evidenceClock} ${words.cveClock} ${replay!.clocks.published}`);
+          expect(page).toContain(`${words.evidenceClock} ${words.cveClock} ${replay.clocks.published}`);
           // Mozilla's tables are the release channel; the picker can fold ESR titles under the row.
           expect(page.includes(words.releaseChannelOnly(entry.name))).toBe(timeline.edition === "release");
           // A window the file cut short says so, and gives the file's reason under Evidence.
-          expect(page.includes(words.shortened(replay!.window.until, replay!.window.requested_until ?? null))).toBe(cut.length > 0);
+          expect(page.includes(words.shortened(replay.window.until, replay.window.requested_until ?? null))).toBe(cut.length > 0);
           for (const each of cut) expect(page).toContain(each.sentence);
           expect(page).not.toMatch(/jamf/i);
           expect(page).not.toMatch(/\bFleet\b/);
-        }
+        });
       }
     });
   }
