@@ -372,7 +372,8 @@ and [failure recovery](troubleshooting.md#macos-clean-uninstall-and-reinstall).
 - **Signing in with a password manager.** If you have verified that your browser's manager fills
   the login at this instance's current address, use **Open in Browser** (⌘B) for routine sign-in.
   Otherwise, type your password in the app. The shortcut opens `http://127.0.0.1:<port>/` in your
-  default browser. If the port changes, check that the saved entry still matches. Password fill
+  default browser. In a Safari 27.2 test, the saved login worked on the original port and
+  failed to sign in after the port changed. If this happens, enter the password manually. Password fill
   and save in the signed app remain open questions.
   [Measurement details](#saved-passwords-and-passkeys-in-the-window).
 - **No update mechanism.** The app says that a newer release exists, and taking it is
@@ -421,7 +422,7 @@ On 2026-11-27, a MacBook Pro (Mac16,6) running macOS 27.3 reported that it was c
 passkeys. LoonInspect 1.4.0 build 65.1 (`v1.4.0-rc.1`, commit `5823a7a7`) was Developer ID
 signed with the hardened runtime and no entitlements. Its window was already signed in.
 Accessibility inspection showed **Edit › AutoFill** in its menu bar. That was the only observation
-made in the signed app. [Measurement record in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7230251805).
+made in the signed app that day. [Measurement record in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7230251805).
 
 The field tests used an ad-hoc signed stand-in with the hardened runtime, no entitlements, one
 `WKWebView` and the shell's Edit menu. It loaded the running release candidate's
@@ -443,14 +444,19 @@ On the stand-in's sign-in page and on headless fixture pages at both `127.0.0.1`
 returned `false` in all three cases. These were capability queries. Registration and sign-in
 with a passkey were untested.
 
+On 2026-11-30, the same Developer ID build showed no strong-password suggestion during first
+administrator setup in a disposable macOS 27.2.1 guest (26B131). Setup completed. In Safari
+27.2 (22625.2.8.11.9), Apple Passwords offered to save the login at `http://127.0.0.1:49152`.
+After sign-out, selecting the saved entry signed the user back in without retyping. The same
+installation reopened at `http://127.0.0.1:54381`. Sign-in with the existing saved entry
+failed there. [Signed app and Safari observations in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7278649747).
+
 **Still to verify for #956**
 
 - In the Developer ID app, observe the signed-out fields with a known saved login, the offer to
   save after real setup, and the four WebAuthn results in that window.
 - In the native fields, check whether choosing **Passwords…** fills a login and whether a newly
   entered password is offered for saving without an associated domain.
-- In Safari through **Open in Browser**, check Apple Passwords fill and save at the instance's
-  loopback address and whether the entry matches after a port change.
 
 [#956](https://github.com/LoonSecIO/LoonInspect/issues/956) remains open for those measurements,
 the choice of how the app should handle sign-in, and any resulting implementation issue.
