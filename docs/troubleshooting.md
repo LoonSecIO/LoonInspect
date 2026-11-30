@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§33, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§36, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -77,6 +77,9 @@ they were written — §9 ends by saying the paths continue at §10.
   refused"](#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused)
 - **§33** ["A patch-policy walk is refused, or Jamf or Fleet cannot date
   it"](#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
+- **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
+- **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
+- **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -318,11 +321,11 @@ One symptom, three unrelated causes, and only one of them is a problem.
 
 1. **Which kind of run?** `GET /api/runs/<jobId>` → `lockClass`; or the collection's
    `kind` in `GET /api/mdm/connections/<id>/collections`.
-   - **`catalog`** — a catalog refresh reads smart-group definitions and
+   - **`catalog`** — a catalog refresh reads smart and static group definitions and
      extension-attribute definitions. It never reads devices. **This is not a bug.** The
      number that matters is on the log line `group definitions observed` (`groupCount`);
-     zero *there* means Jamf has no smart groups or the role lacks `Read Smart Computer
-     Groups`, which the same line says. Done.
+     if it is zero, check the run for “group definitions unreadable” or “Group ID appears in both Jamf lists”.
+     Without either warning, both lists were read and no definitions were observed.
    - **`webhook`** — one run per Jamf event, and a run for an event LoonInspect does not
      act on processes nothing. `ComputerCheckIn` is deliberately not acted on
      ([`ingest-scheduling.md`](ingest-scheduling.md)): a check-in is not an inventory. If
@@ -535,6 +538,14 @@ the run `jobID`, the token's index settings, and the search you ran.
 
 ## 4. "It will not start" (or it starts, and every connection is unreadable)
 
+If rotation names `sensitive_text.body` or the script endpoint reports “Stored script cannot be
+opened”, run a device sweep with extension attributes selected. A successful readable
+definition replaces the encrypted body, including when its script has not changed.
+Check Read Computer Extension Attributes and collection quarantine if it stays unavailable.
+If the run says “extension attribute definitions not readable; census skipped”, also check that
+every Jamf list page has the same total and the expected rows have valid IDs. “Duplicate EA
+definition IDs” means unambiguous definitions can refresh but the list cannot establish departures.
+
 1. **Which container?** `docker compose ps`.
    - `docker build` (or `docker compose up --build`) refused with `failed to parse platform :
      "" is an invalid OS component of ""` → the Dockerfile's `FROM --platform=$BUILDPLATFORM
@@ -612,7 +623,9 @@ the run `jobID`, the token's index settings, and the search you ran.
      key in `ENCRYPTION_KEY_PREVIOUS` and restart, or re-enter those secrets
      ([`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md) §5). *did not run* → the database was not
      reachable at start; every value still opens under either key, and the rewrite runs again
-     at the next start — step 1.
+     at the next start — step 1. Where that line ends *a value kept changing while rotation was
+     rewriting it* (in its `exception` field), it names a table and column another process
+     rewrote five times running: stop any process still on the old key, then `docker compose restart app`.
    - *The database role this instance connected as is a superuser* (or *a role with
      BYPASSRLS*) *, so row-level security would not apply to it* → `DATABASE_URL` names the
      master or `postgres` user, and the app refuses before any migration. Prepare the
@@ -1442,8 +1455,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `invalid computer inventory` with `unexpected shape` names the malformed section;
    `invalid token response from /api/oauth/token` names a malformed sign-in reply. Check
    the connection base URL and run **Test connection**. `rejected computer id` logs only
-   presence, type and length: check the sender’s id format. `invalid smart-group id`
-   means that group was skipped; inspect the smart-group list in Jamf Pro.
+   presence, type and length: check the sender’s id format. `invalid group id`
+   means group departures were skipped; inspect the indicated group list in Jamf Pro.
 
    `408` with `Webhook body timed out` means the authenticated body did not arrive within
    five seconds. Check the sender and proxy connection; this request opened no run.
@@ -1701,6 +1714,9 @@ every filter, the Prompt box and its answer. The bar appears only while three th
 and Settings › AI names the one that is not, in its line *Changes Prompt bar: …*. Every question
 writes one row to the disclosure log naming the destination, the model asked for and the one
 field that left, `query_text`.
+
+When Explain returns reader facts with `unreachable`, test the selected provider in Settings › AI. For `unusable_reply`,
+check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13.
 
 1. **The bar is missing.** Read the *Changes Prompt bar* line on Settings › AI:
    - *hidden — the AI features flag is off* → Settings › Feature Flags, turn **AI features** on,
@@ -2084,11 +2100,55 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
+**Verifying a model’s context limit.** Pinned providers can report an input limit and loaded Ollama models can report their active window.
+If a non-Apple server omits it, verify the token limit and save it on Settings › AI for that base URL, host reach and model.
+For Apple’s local `system` model, run `sw_vers -productVersion` on the inference Mac. In the deployment’s `.env`, set
+`APPLE_FM_HOST_VERSION` and `APPLE_FM_HOST_ENDPOINT` to that release and exact base URL. Set `APPLE_FM_HOST_REACH=custom`
+for custom routing and run `docker compose up -d` to apply changes. The native backend checks its own OS for standard loopback FM.
+When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check the setup again after an OS or endpoint change.
+
+6. **Explain evidence was refused.** `unknown_explain_kind` names a subject this
+   version cannot explain. Check that the installed version supports that subject.
+   For `budget_exhausted`, check the selected model’s context size. Facts remain
+   available to the reader. A count of omitted facts means lower-priority facts
+   did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
+   report the code, subject type and installed version to support.
+   In the Explain panel, follow a fact label to inspect its source. A change link selects the recorded row. If the current device scope excludes it, Changes shows no matching rows. The model summary and “A guess” each name the provider and model.
+   Explain allows five seconds per local evidence and access check. `local_read_timeout` withholds the unverified facts and model text. After the initial read, model selection, capacity waits and inference share 30 seconds. If rechecking the evidence uses that time before the model is called, Explain returns current facts with `budget_exhausted`. For `evidence_changed`, the facts or allowed sources changed during completion. Ask again on the current facts. With all sources off the result is empty. Closing the request while it waits for a model slot cancels the attempt.
+   For `subject_unavailable`, check the Mac and scope, the Jamf connection on the group or attribute key, or the change row in this tenant.
+   For `context_window_unknown`, verify the provider’s input limit on Settings › AI. The reader facts are still available.
+   If Explain cannot verify current access, check the session and its device-read permission. If it cannot read current inventory,
+   check database health and retry. Each authorized read uses the acting tenant's credential, sources, device scope and subject
+   visibility in one snapshot. Edits committed afterwards apply at the next check.
+   For `inventory_disabled`, enable the inventory source in Explain settings. For
+   `attribute_subject_unavailable`, check the Mac is still in current inventory and the
+   key appears in Devices › Attributes for its connection. If a definition disappears during the read, check collection quarantine on its connection.
+   An Input type of “Unknown” means the stored definition has no recorded input method. Check the definition in Jamf Pro.
+   If the Script fact says “On-device execution is unverified”, Explain withheld the script even with a local endpoint.
+   For `group_subject_unavailable`, check that the Mac is in the selected device scope and the group key belongs to its Jamf connection.
+   “No confirming membership change recorded” means the retained change log cannot date the current membership. Check the Mac’s last inventory and membership coverage in group history.
+   A criterion marked “Not collected” has no unambiguous collected field on that connection. Check the criterion name and extension attribute definitions in Jamf Pro.
+   For `change_log_disabled`, check the change-log source in Explain settings.
+   For `change_unavailable`, check that the row still exists in this tenant and that
+   the definitions source is enabled for a definition change.
+
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
 shows, what the page says word for word, the output of
 `curl -sk -o /dev/null -w '%{http_code}\n' <address>/api/system/ai/providers` run with your
 session's cookies, and `docker compose logs app --since 30m`.
+
+Current adapters withhold script text because they cannot verify on-device execution
+for the request, and the reason they give is `on_device_execution_unverified`. A local
+endpoint alone cannot supply that verification, so no provider, model or endpoint setting
+changes it.
+
+For Explain, check `GET /api/explain/status`. For `flag_off`, enable AI features.
+For `consent_off`, review AI inference consent under Settings › Data Sharing.
+For `setting_off`, enable Explain on the Explain this card in Settings › AI. For
+`no_provider`, save a connection in Settings › AI and select it in Explain settings.
+
+If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. The card shows the saved endpoint and model. An empty field list means no model fields are registered for the selected sources.
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
@@ -2173,6 +2233,12 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
+
+**A group is missing from Devices › Groups.** If the scope bar shows a different Jamf connection from the one that owns the group, choose **Clear device scope** to see groups across connections. This also clears the other device conditions. Clear the name search, kind and site filters, and turn off the empty-groups filter. That filter shows a group only when both its member count and its unknown count are zero within the selected device scope.
+
+If the group is still missing, open the latest catalog or device sweep run log for its connection. Look for “Smart group definitions unreadable” or “Static group definitions unreadable”. Check that the Jamf API role has **Read Smart Computer Groups** or **Read Static Computer Groups** for the missing kind. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
+
+If a group detail request says “Group unavailable”, check its connection and group ID, then check that the catalog collection observed its definition. Membership counts use the Macs in scope on that connection. A Mac without a membership observation counts as unknown.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
@@ -3266,6 +3332,11 @@ complaints are the same check run in opposite directions.
    the artifact search reads only the rows that remain. A dump from before the purge is the way
    back ([`operations.md`](operations.md) §3); set the value you meant before restoring it.
 
+4. **The attribute chart starts later than expected.** Compare the requested UTC window with the
+   response’s `since` date. History starts at the later of the oldest retained change in this tenant
+   and the retention cutoff. A Mac contributes from its first observation until its departure.
+   The log cannot date when tracking was enabled or recover edits it never recorded.
+
 ## 25. "LoonInspect.app will not open, or opens and says it could not start"
 
 The macOS app ([`macos-app.md`](macos-app.md)) is the container's backend, frontend and
@@ -4139,6 +4210,11 @@ Start in **Settings → AI connections**, with the intended organization selecte
   includes only managed Macs, outside the brackets. Remove each Managed condition,
   including nested ones, or switch to Advanced search. The mode switch keeps your rules
   for review. Supervised is independent and remains available in both modes.
+- **Inventory attribute unavailable.** Copy the key from the current tenant’s attribute registry. For an EA, check its connection, definition ID and collection quarantine. Use `withAttribute` to show values or `deviceScope` to filter rows. If the API says “Contains requires a string inventory attribute”, use an exact comparison or unknown. If AI scope proposals refuse a registry condition, edit the filter manually.
+- **A saved Devices link says the device filter is invalid.** Choose **Clear device scope** to remove it, then use **Add condition** to rebuild it. Other list filters are kept. Clearing the scope also restores your previous **Show departed** setting.
+- **The device list API says the device filter is invalid.** Check the JSON in the `deviceScope`
+  query parameter, or remove that parameter and try again. A valid scope selects current Jamf
+  Macs. Each flat list filter further narrows those results.
 - **The EA regular expression is invalid.** Check unmatched brackets, parentheses and
   escaping; these filters use PostgreSQL regex syntax. Use `like` for a literal substring.
   Try the corrected filter again. A failed expression never counts as a negative match.
@@ -4957,3 +5033,50 @@ fix by a version it does not name (`fix_dated_by` with `how: fix` or `next_dated
 (`how: next_dated`, step 12). Report the sentence as worded (or the CVE row), the refusal's
 `facts`, the app, track, source and window asked for (the page's address carries all four), and
 the build (§8).
+
+### An extension attribute cannot be approved for charts
+
+If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
+
+If an integer or date breakdown reports a nonzero `unparsed` count, repeat the request
+with `exact=true` and the same `deviceScope` to see the stored answers.
+
+If saving EA chartability returns “Extension attribute unavailable”, check that the
+definition appears in the current tenant’s attribute registry for that connection.
+Check the collection quarantine and whether a sweep has observed the definition.
+
+If a breakdown says “Value charts are off for this extension attribute”, ask an admin
+to review the chart setting for that definition on that connection. For “Unknown
+attribute”, copy the current key from `GET /api/attributes` in the same tenant.
+A quarantined definition is hidden there too.
+
+## 34. "A CSV export is refused, empty, or shorter than the list"
+
+1. If the export exceeds the row limit, narrow the Devices filter by connection, site, or department and retry. The server's `DEVICE_EXPORT_ROW_CAP` defaults to 100,000 devices.
+2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.
+3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
+4. The filename carries the UTC export time and the latest successful device sweep for a single represented connection. `multiple` means the rows span connections; `none` means a single sweep ID is unavailable. The audit event lists the checkpoint for each represented connection, with null where no completed sweep is recorded. Devices can change after a checkpoint.
+5. If the Export CSV button is missing, open Devices and check that the account has `device:read`. If the button has no count and is disabled, wait for the list or resolve its refusal. If the download fails, follow the displayed refusal. For the generic download error, check connectivity and that the response still carries its attachment filename.
+
+## 35. "An attribute or group page shows no chart, no values, or a count that looks wrong"
+
+If the Definition panel says “Could not load the definition”, reload and check its
+connection and collection quarantine. Unknown metadata can mean the last Jamf census
+did not return that field. Descriptions first populate on a successful census after upgrade.
+
+
+1. Check the device scope above the chart. An empty scope result has no Macs to count. The table and CSV use the same filter. The extra attribute column appears in the table; the CSV uses its standard columns.
+2. For a personal attribute or identifier, read the values in the table. If value charts are off for a custom attribute, ask an admin to check **Allow value charts** for its definition on its connection in Devices › Attributes. For an unavailable key, check the registry and collection quarantine. For a departed definition, check whether it still exists on the named Jamf connection.
+3. A Mac with several answers can count in several bars. **Other** counts distinct Macs with omitted values. **No value** means a reported empty extension attribute. **Not reported** includes missing answers and, for built-ins, empty answers. A bucket without an exact device filter shows its count and explanation.
+4. For a missing group, follow [the connection, list filters and census checks in §15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing).
+5. For **Daily attribute history**, compare the selected period with the start of the retained change log. Counts use UTC days and the current device filter. Open **Daily counts table** for the Macs present and each value’s count. A Mac can contribute to several values. If tracking is off or the definition is muted, check **Settings › Change tracking**. With no recorded changes, try a longer period. For an identifier or personal attribute, use the current device table. With more than twelve values, **Other values** counts Macs with at least one omitted answer on that day. Select the day in the chart or table to open Changes for that attribute, UTC day and device scope. A day with counts can have no edits. Group history also uses inventory observations. Changes lists only recorded membership additions and removals for the selected group and Jamf connection. For an unavailable attribute, check the key, connection and collection quarantine.
+6. On a group page, the three membership counts and history use the page scope on that group's connection. Select a segment to filter the device table and CSV; **All Macs in scope** restores all three. Unknown means membership was not reported. If the scope cannot include another condition, simplify it before selecting the segment. A denied catalog read keeps the saved definition: check the connection's Jamf API role in [§15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing). An incomplete read does not clear an earlier denial. If both catalogs report the same ID, check its group type in Jamf and rerun the catalog. Both kinds show the conflict until a new read. A successful empty read reports an empty catalog; the existing departure safeguards determine which definitions are marked gone.
+7. On a Mac, the attribute link matches each listed value within the current device scope. If the ledger values differ from the current device answer (including whitespace), the current answer is missing, there are no values, or adding them would exceed a scope limit, the link opens the attribute in the original scope. Check the link title for which scope it uses. A missing connection or definition/group ID leaves the label as text. An ID containing a slash or an encoded slash also stays as text because the page URL cannot identify it reliably.
+
+## 36. "Explain this is not offered, or it shows facts and no answer"
+
+1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.
+2. **What is this?** opens the collected facts when AI is off. For a model answer, an administrator can check the AI feature flag, AI inference consent in **Settings › Data Sharing**, and the provider and **Explain this** switch under **Settings › AI**. See §13 for the settings and §11 for provider connectivity.
+3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
+4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
+5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.

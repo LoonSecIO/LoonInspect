@@ -21,6 +21,18 @@ function setup() {
   return change;
 }
 describe("device scope builder", () => {
+  it("shows and applies an imported registry condition without replacing its key or comparison", async () => {
+    const change = setup();
+    await screen.findByText(/42 current Jamf Macs/);
+    const rule = { field: "attribute", key: "ea:7:19", operator: "is_not", value: "Pilot" };
+    fireEvent.change(screen.getByLabelText("Import scope JSON"), { target: { value: JSON.stringify({ rules: [rule] }) } });
+    fireEvent.click(screen.getByText("Load JSON into builder"));
+    const field = screen.getByLabelText("Condition 1 field") as HTMLSelectElement;
+    expect(field.selectedOptions[0].text).toBe(rule.key);
+    expect((screen.getByLabelText("Condition 1 comparison") as HTMLSelectElement).value).toBe(rule.operator);
+    fireEvent.click(screen.getByText("Apply device filter"));
+    expect(JSON.parse(change.mock.calls[0][0]).rules).toEqual([rule]);
+  });
   it("edits indented groups and applies only on demand", async () => {
     const change = setup();
     await screen.findByText(/42 current Jamf Macs/);

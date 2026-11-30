@@ -1610,14 +1610,14 @@ async def _devices(db, **overrides):
     """`GET /api/devices` through its route function, with every parameter given by name —
     `test_catalog_db._list`'s trap one endpoint over: a parameter left out arrives as
     FastAPI's `Query(...)` sentinel rather than as its documented default."""
-    from app.api.devices import list_devices
+    from app.api.devices import device_selection, list_devices
 
     params = {"q": None, "os_version": None, "os_version_operator": "eq", "site": None, "building": None}
     params |= {"department": None, "managed": None, "supervised": None, "platform": None}
     params |= {"last_check_in_after": None, "last_check_in_before": None, "last_inventory_after": None}
     params |= {"last_inventory_before": None, "mdm_connection_id": None, "app_hash": None, "version_hash": None}
     params |= {"ea": None, "vuln": None, "include_departed": False, "page": 1, "page_size": 200}
-    return await list_devices(db=db, **(params | overrides))
+    return await list_devices(db, await device_selection(db=db, **(params | overrides)))
 
 
 def _listed(response, device) -> bool:

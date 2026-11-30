@@ -67,6 +67,7 @@ class FakeJamf:
         # The smart groups the tenant holds (#181), editable so a test can delete one
         # between two passes; group "1" reads its criteria from `smart_group_criteria`
         # above so #136's edit-between-sweeps test keeps its handle.
+        self.static_groups: list[dict] | None = []
         self.smart_groups: list[dict] = [{"id": "1", "name": "All Managed Clients", "siteId": "-1"}]
         # The extension-attribute definitions (#178), the three the fixture records
         # report values for, editable so a test can move one between two passes. None
@@ -165,14 +166,16 @@ class FakeJamf:
             page = int(request.url.params.get("page", "0"))
             size = int(request.url.params.get("page-size", "100"))
             return httpx.Response(200, json={"totalCount": len(catalog), "results": catalog[page * size : (page + 1) * size]})
-        if path == "/api/v1/computer-extension-attributes":
-            if self.extension_attribute_definitions is None:
+        if path in ("/api/v1/computer-extension-attributes", "/api/v3/computer-groups/static-groups"):
+            definitions = self.static_groups if path.endswith("static-groups") else self.extension_attribute_definitions
+            if definitions is None:
                 return httpx.Response(403, json={"httpStatus": 403, "errors": []})
             page = int(request.url.params.get("page", "0"))
             size = int(request.url.params.get("page-size", "100"))
-            definitions = self.extension_attribute_definitions
+            payload = {"totalCount": len(definitions), "results": definitions[page * size : (page + 1) * size]}
+            # Escaped JSON also represents isolated UTF-16 surrogates received from Jamf.
             return httpx.Response(
-                200, json={"totalCount": len(definitions), "results": definitions[page * size : (page + 1) * size]}
+                200, content=json.dumps(payload, ensure_ascii=True), headers={"Content-Type": "application/json"}
             )
         if path == "/api/v3/computer-groups/smart-groups":
             page = int(request.url.params.get("page", "0"))

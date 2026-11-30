@@ -5,7 +5,7 @@ import re
 import time
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import func, select
 
 from app.ai.adapters import OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
@@ -19,7 +19,7 @@ from app.core.audit import audit
 from app.core.device_scope import scoped_devices
 from app.core.device_scope_queries import prepare_scope
 from app.core.ollama import select_model, selected
-from app.schemas.patch_plans import DeviceScope, ScopeGroup
+from app.schemas.patch_plans import DeviceScope, ScopeGroup, validate_proposal_scope
 
 FEATURE = "device_scope_proposal"
 DISCLOSED_FIELDS = [
@@ -63,6 +63,8 @@ class GeneratedScope(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: DeviceScope | None
     unsupported: list[str] = Field(max_length=10)
+
+    _local_comparisons = field_validator("scope")(validate_proposal_scope)
 
 
 def proposal_context(options, scope, question):

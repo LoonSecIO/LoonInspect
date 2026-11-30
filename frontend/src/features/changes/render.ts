@@ -276,6 +276,20 @@ export function artifactValueOf(row: DeviceChange): string | null {
   return null;
 }
 
+export type InventoryTarget = { kind: "ea" | "group" | "field"; id: unknown; connection: number | null };
+
+export function changeTarget(row: DeviceChange, labels: Record<string, string>): InventoryTarget | null {
+  const connection = row.mdmConnectionId;
+  if (row.subjectKind !== "computer") return null;
+  if (row.section === "extension_attributes" && row.entryKind === "extension_attribute")
+    return { kind: "ea", connection, id: row.entryIdentity?.definitionId };
+  if (row.section === "group_memberships" && row.entryKind === "group_membership")
+    return { kind: "group", connection, id: row.entryIdentity?.groupId };
+  if (!row.field) return null;
+  const field = fieldKey(row.section, row.field);
+  return Object.hasOwn(labels, field) ? { kind: "field", connection, id: field } : null;
+}
+
 /** The What column, in two halves so a caller can make the identity clickable. */
 export interface What {
   /** The section or entry kind, already localized. */

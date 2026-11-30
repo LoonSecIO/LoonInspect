@@ -61,6 +61,7 @@ SENTENCE = "The selected intelligence is missing. Restore the database backup an
 # title, a severity rule) is not here, and answers the same way once it does.
 REFUSES = {
     "Devices and a device's page": [
+        "GET /api/devices/export.csv",
         *("GET /api/devices", "GET /api/devices/{device_id}", "POST /api/devices/{device_id}/refresh"),
     ],
     "Devices › Applications and the Catalog": ["GET /api/applications", "GET /api/catalog", "POST /api/catalog/refresh"],

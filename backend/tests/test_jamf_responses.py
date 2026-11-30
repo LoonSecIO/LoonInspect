@@ -160,9 +160,56 @@ async def test_invalid_smart_group_id_is_skipped_before_detail_request(caplog):
 
     def answer(request):
         paths.append(request.url.path)
-        return httpx.Response(200, json={"results": [{"id": "../invalid-private-value"}]})
+        return httpx.Response(200, json={"totalCount": 1, "results": [{"id": "../invalid-private-value"}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
-        assert await client.fetch_smart_groups(http) == []
-    assert len(paths) == 1 and "invalid smart-group id" in caplog.text
+        assert await client.fetch_smart_groups(http) is None
+    assert len(paths) == 1 and "invalid group id" in caplog.text
     assert "invalid-private-value" not in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["smart", "static"])
+@pytest.mark.parametrize(
+    "second",
+    [
+        None,  # complete second page
+        403,  # access lost after the first page
+        [],
+        {"totalCount": 2},
+        {"results": []},
+        {"totalCount": True, "results": []},
+        {"totalCount": 2, "results": {}},
+        {"totalCount": 2, "results": []},
+        {"totalCount": 1, "results": []},
+        {"totalCount": 2, "results": [{"id": "01", "name": "Duplicate"}]},
+        {"totalCount": 2, "results": [None]},
+        {"totalCount": 2, "results": [{"name": "No ID"}]},
+        {"totalCount": 2, "results": [{"id": "2"}]},
+    ],
+)
+async def test_group_paging_stops_at_total_and_discards_incomplete_census(kind, second):
+    client = JamfClient("https://jamf.test", "id", "secret")
+    client._tokens.token = "token"
+    groups = [{"id": "1", "name": "First"}, {"id": "2", "name": "Second"}]
+
+    def answer(request):
+        path = f"/api/v3/computer-groups/{kind}-groups"
+        if kind == "smart" and request.url.path.startswith(path + "/"):
+            assert second is None, "requested smart detail from an incomplete list"
+            group = groups[int(request.url.path.rsplit("/", 1)[1]) - 1]
+            return httpx.Response(200, json={**group, "criteria": []})
+        assert request.url.path == path
+        page = int(request.url.params["page"])
+        assert request.url.params["sort"] == "id:asc" and request.url.params["page-size"] == "1"
+        assert page < len(groups), "requested another page after receiving totalCount distinct IDs"
+        if page == 1 and second is not None:
+            return httpx.Response(403) if second == 403 else httpx.Response(200, json=second)
+        return httpx.Response(200, json={"totalCount": len(groups), "results": groups[page : page + 1]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
+        fetch = client.fetch_smart_groups if kind == "smart" else client.fetch_static_groups
+        rows = await fetch(http, page_size=1)
+    if second is None:
+        assert rows == ([{**g, "criteria": []} for g in groups] if kind == "smart" else groups)
+    else:
+        assert rows is None

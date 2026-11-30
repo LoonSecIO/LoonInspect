@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
@@ -58,3 +59,52 @@ class SmartGroupCostResponse(_Base):
     # Repeated in the payload and not only in the docs, because an API consumer that
     # never opens the page is exactly who would otherwise quote this as a measurement.
     advisory: str
+
+
+class GroupOut(_Base):
+    mdm_connection_id: int
+    id: str
+    name: str | None
+    smart_group: bool
+    site_id: str | None
+    members: int
+    not_members: int
+    unknown: int
+    criteria_count: int
+    last_definition_change: datetime | None
+    departed_at: datetime | None
+    cost_rank: int | None
+
+
+class GroupList(_Base):
+    items: list[GroupOut]
+    total: int
+
+
+class GroupCriterion(_Base):
+    name: str | None = None
+    priority: int | None = None
+    and_or: str | None = None
+    search_type: str | None = None
+    value: str | None = None
+    opening_paren: bool | None = None
+    closing_paren: bool | None = None
+
+
+class GroupDetail(_Base):
+    jamf_url: str | None
+    catalog_status: Literal["ambiguous", "denied", "empty", "unreadable", "observed"] | None
+    criterion_attributes: dict[str, str]
+    mdm_connection_id: int
+    id: str
+    name: str | None
+    kind: Literal["smart", "static"]
+    site_id: str | None
+    criteria: list[GroupCriterion]
+    membership_basis: Literal["last_inventory", "manual_assignment"]
+    definition_changes: list[datetime]
+    departed_at: datetime | None
+    attribute_key: str
+    members: int
+    not_members: int
+    unknown: int

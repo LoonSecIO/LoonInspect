@@ -1,3 +1,6 @@
+import { GroupDetailPage } from "@/features/smartGroups/GroupDetailPage";
+import { AttributeDetail } from "@/features/attributes/AttributeDetail";
+import { AttributesPage } from "@/features/attributes/AttributesPage";
 import { Navigate, Route, Routes } from "react-router";
 import { App } from "@/App";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
@@ -16,6 +19,7 @@ import { ApplicationsPage } from "@/features/devices/ApplicationsPage";
 import { PatchPlansPage } from "@/features/catalog/PatchPlansPage";
 import { ApplicationsOverviewPage } from "@/features/devices/ApplicationsOverviewPage";
 import { ApplicationRecordPage } from "@/features/devices/ApplicationRecordPage";
+import { GroupsPage, GroupList } from "@/features/smartGroups/GroupsPage";
 import { SmartGroupCostPage } from "@/features/smartGroups/SmartGroupCostPage";
 import { ChangesPage } from "@/features/changes/ChangesPage";
 import { ChangeTrackingPage } from "@/features/changes/ChangeTrackingPage";
@@ -83,13 +87,17 @@ export function AppRoutes() {
               names are two records. */}
           <Route path=":appHash" element={<ApplicationRecordPage />} />
         </Route>
-        {/* No /devices/groups: it rendered rows a developer typed (#95), and what it
-            promised already exists under a truer name — the groups the ledger holds are
-            on the cost page below, and per-title devices-on-latest is on Devices ›
-            Applications › Jamf Patch, from real matching. /devices/compliance went the
-            same day, and #95 ruled it returns when it can show something real: it has,
-            as Posture › Compliance below (#536), read from the observation ledger. */}
-        <Route path="devices/groups/cost" element={<SmartGroupCostPage />} />
+        {/* #95 removed the invented group rows. The census now supplies real definitions
+            and observed membership counts. The cost ranking remains at its original URL. */}
+        <Route element={<RequirePermission permission={PERMISSIONS.DEVICE_READ} />}>
+          <Route path="devices/groups" element={<GroupsPage />}>
+            <Route index element={<GroupList />} />
+            <Route path=":connectionId/:groupId" element={<GroupDetailPage />} />
+            <Route path="cost" element={<SmartGroupCostPage />} />
+          </Route>
+          <Route path="devices/attributes/:key" element={<AttributeDetail />} />
+          <Route path="devices/attributes" element={<AttributesPage />} />
+        </Route>
         <Route path="devices/changes" element={<ChangesPage />} />
         {/* Declared after the static /devices children on purpose: react-router ranks a
             static segment above a dynamic one, so /devices/applications and

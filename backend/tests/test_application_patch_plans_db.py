@@ -153,36 +153,24 @@ async def test_operator_review_is_versioned_and_conflicts_do_not_lose_notes(db, 
     await db.commit()
 
 
-async def test_group_filters_require_observed_membership_and_connection(db, inventory):  # noqa: F811
-    from app.models.schema import ObservationEntry, ObservationSection, ObservationSpan
+async def test_group_filters_require_observed_membership_and_connection(db, inventory, admin):  # noqa: F811
+    from app.mdm.jamf.contract import canonicalize_computer, canonicalize_smart_group, canonicalize_static_group
+    from app.models.schema import SubjectDeparture
+    from app.observations.ledger import record_observation
 
     source, _, _ = inventory
-    now = datetime.now(UTC)
 
-    def digest():
-        return "v0:" + uuid.uuid4().hex + uuid.uuid4().hex
+    async def observe(observation):
+        await record_observation(db, connection_id=source, observation=observation, aperture_digest="test", trigger="sweep")
 
-    entry_digest, member_digest, empty_digest = digest(), digest(), digest()
-    db.add(ObservationEntry(digest=entry_digest, kind="group_membership", body={"groupId": "41", "smartGroup": True}))
-    db.add(ObservationSection(digest=member_digest, section="group_memberships", entry_digests=[entry_digest], entry_count=1))
-    db.add(ObservationSection(digest=empty_digest, section="group_memberships", entry_digests=[], entry_count=0))
-    for external, section in [("1", member_digest), ("2", empty_digest)]:
-        db.add(
-            ObservationSpan(
-                mdm_connection_id=source,
-                subject_kind="computer",
-                subject_id=external,
-                contract_version="v0",
-                aperture_digest=digest(),
-                head_digest=digest(),
-                section_digests={"group_memberships": section},
-                first_observed_at=now,
-                last_observed_at=now,
-                first_collected_at=now,
-                last_collected_at=now,
-                last_trigger="sweep",
-            )
-        )
+    for external, groups in [("1", [{"groupId": "41"}]), ("2", [])]:
+        await observe(canonicalize_computer({"id": external, "groupMemberships": groups}, ["group_memberships"]))
+    await observe(canonicalize_smart_group({"id": "41", "name": "Before", "criteria": []}))
+    await observe(canonicalize_smart_group({"id": "41", "name": "After", "criteria": [{"name": "Model"}]}))
+    await observe(canonicalize_static_group({"id": "42", "name": "Empty", "siteId": "7"}))
+    db.add(
+        SubjectDeparture(mdm_connection_id=source, subject_kind="computer_group", subject_id="42", departed_at=datetime.now(UTC))
+    )
     await db.commit()
 
     async def matches(operator):
@@ -195,10 +183,32 @@ async def test_group_filters_require_observed_membership_and_connection(db, inve
 
     assert await matches("is") == {"1"}
     assert await matches("is_not") == {"2"}  # No-contact Mac has no observed group section, not an empty one.
-    await db.execute(delete(ObservationSpan).where(ObservationSpan.mdm_connection_id == source))
-    await db.execute(delete(ObservationSection).where(ObservationSection.digest.in_([member_digest, empty_digest])))
-    await db.execute(delete(ObservationEntry).where(ObservationEntry.digest == entry_digest))
+    rule = {"field": "group", "key": str(source), "value": "41", "operator": "is_not"}
+    response = await admin.get("/api/devices", params={"deviceScope": json.dumps({"rules": [rule]})})
+    assert response.status_code == 200, response.text
+    assert [row["externalId"] for row in response.json()["items"]] == ["2"]
+
+    async def census(rules):
+        response = await admin.get("/api/groups", params={"deviceScope": json.dumps({"connectionId": source, "rules": rules})})
+        assert response.status_code == 200, response.text
+        return {row["id"]: row for row in response.json()["items"]}
+
+    rows = await census([])
+    assert set(rows) == {"41", "42"}
+    smart, empty = rows["41"], rows["42"]
+    assert (smart["members"], smart["notMembers"], smart["unknown"]) == (1, 1, 1)
+    assert (empty["members"], empty["notMembers"], empty["unknown"]) == (0, 2, 1)
+    assert smart["lastDefinitionChange"] and smart["costRank"] and smart["criteriaCount"] == 1
+    assert empty["departedAt"] and empty["costRank"] is None and empty["siteId"] == "7"
+    filtered = (await census([rule]))["41"]
+    assert (filtered["members"], filtered["notMembers"], filtered["unknown"]) == (0, 1, 0)
+    assert empty["lastDefinitionChange"] is None
+    invalid = {"field": "ea", "key": "7", "operator": "matches_regex", "value": "["}
+    response = await admin.get("/api/groups", params={"deviceScope": json.dumps({"rules": [invalid]})})
+    assert response.status_code == 422
+    await observe(canonicalize_computer({"id": "1"}, ["hardware"]))
     await db.commit()
+    assert (await census([]))["41"]["unknown"] == 2
 
 
 async def test_catalog_counts_use_the_same_device_scope_as_plan(db, inventory, admin, flag_off):  # noqa: F811

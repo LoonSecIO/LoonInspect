@@ -30,7 +30,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.diff import Entry, EntryChange, FieldChange, diff_entries, diff_scalar
@@ -51,6 +51,7 @@ from app.core.wire import ENVELOPE, envelope, instance_label
 from app.core.wire_vocabulary import CHANGE_EVENT_TYPE
 from app.mdm.jamf.client import COMPUTER_PLATFORM
 from app.mdm.jamf.contract import (
+    DEFINITION_SCRIPT_DIGEST,
     SECTIONS,
     SUBJECT_COMPUTER,
     SUBJECT_COMPUTER_GROUP,
@@ -192,6 +193,8 @@ def _echoed(change: EntryChange) -> tuple[str, str, str] | None:
     if echoed is None or change.change != "removed":
         return None
     subject_kind, identity_field, object_kind = echoed
+    if change.kind == "group_membership" and (change.old or {}).get("smartGroup") is False:
+        object_kind = "static group"
     object_id = change.identity.get(identity_field)
     return None if object_id is None else (subject_kind, str(object_id), object_kind)
 
@@ -229,6 +232,25 @@ def _note_collapsed(object_kind: str, object_id: str, label: str | None, departe
     entry = tally.setdefault((object_kind, object_id), CollapsedDeparture(object_kind, object_id, label, departed_at))
     entry.rows += 1
     entry.recorded = recorded  # one policy for the whole run, so the last writer agrees with the first
+
+
+async def merge_policy_settings(db: AsyncSession, settings: dict, **metadata) -> ChangePolicy:
+    """Merge top-level settings atomically so separate admin controls cannot undo one another."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    write = insert(ChangePolicy).values(version=CHANGE_POLICY_VERSION, overrides=settings, **metadata)
+    updates = {
+        "updated_at": func.now(),
+        "version": CHANGE_POLICY_VERSION,
+        **metadata,
+        "overrides": ChangePolicy.overrides.op("||")(write.excluded.overrides),
+    }
+    return (
+        await db.scalars(
+            write.on_conflict_do_update(index_elements=[ChangePolicy.tenant_id], set_=updates).returning(ChangePolicy),
+            execution_options={"populate_existing": True},
+        )
+    ).one()
 
 
 async def load_policy(db: AsyncSession) -> EffectivePolicy:
@@ -308,6 +330,7 @@ async def derive_and_record(
     result: RecordResult,
     trigger: str,
     collected_at: datetime | None = None,
+    definition_script_only: bool = False,
 ) -> list[DeviceChange]:
     """Diff the previous span against this observation and record what the policy keeps.
     Returns the rows written (not yet committed — the caller owns the transaction)."""
@@ -343,7 +366,24 @@ async def derive_and_record(
             identity = rule.identity if rule else ("name",)
             entry_changes.extend(diff_entries(name, kind, identity, old_entries, _entries_of(content)))
         else:
-            field_changes.extend(diff_scalar(name, old_body, content.body))
+            changes = diff_scalar(name, old_body, content.body)
+            if definition_script_only:
+                changes = [change for change in changes if change.field == DEFINITION_SCRIPT_DIGEST]
+            if (
+                observation.flat_definition_input
+                and name == "definition"
+                and not (old_body or {}).get("inputType", {}).get("type")
+            ):
+                # The previous collector dropped flat input metadata. Baseline only newly
+                # recovered leaves. Keep siblings and edits to already observed choices.
+                changes = [
+                    change
+                    for change in changes
+                    if change.old is not None or change.field not in {"inputType.type", "inputType.popupChoices"}
+                ]
+            field_changes.extend(changes)
+    kind = observation.subject_kind
+    field_changes = [kept for change in field_changes if (kept := _recordable(kind, change)) is not None]
 
     rows: list[DeviceChange] = []
     # Once per boundary, not once per row: every change here was observed on the same pull of
@@ -496,6 +536,8 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
     the criteria changed in between; otherwise the device drifted. Asked only once the third cause
     is ruled out: a deleted group's span is never closed, so the caller checks for an open
     departure first (#182) — this would read that as drift."""
+    if (change.new or change.old or {}).get("smartGroup") is False:
+        return {"criteriaChanged": None}
     group_id = str(change.identity.get("groupId"))
     definition = (
         (
@@ -504,7 +546,7 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
                     ObservationSpan.mdm_connection_id == connection.id,
                     ObservationSpan.subject_kind == "computer_group",
                     ObservationSpan.subject_id == group_id,
-                    ObservationSpan.is_current.is_(True),
+                    ObservationSpan.is_current,
                 )
             )
         )
@@ -515,6 +557,21 @@ async def _membership_cause(db: AsyncSession, connection: MdmConnection, change:
         return {"criteriaChanged": None}
     moved = definition.previous_id is not None and definition.first_observed_at > previous.last_observed_at
     return {"criteriaChanged": bool(moved), "groupDefinitionSpanId": str(definition.id)}
+
+
+SCRIPT_FIELD = "script"  # what a script edit is recorded under, in place of the digest's own path
+
+
+def _recordable(subject_kind: str, change: FieldChange) -> FieldChange | None:
+    """What may be recorded of one field change: all of it, except a move of a definition's script
+    digest (tracker #960, ruling 9). That is "script changed" with neither digest, so the row has
+    none for a list, report, export or event to carry. The leaf is matched under any nesting of
+    objects. A first digest, with nothing before it, is a baseline and not an edit (#977): nothing."""
+    if subject_kind != SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION or change.field.rpartition(".")[2] != DEFINITION_SCRIPT_DIGEST:
+        return change
+    if change.old is None:
+        return None
+    return FieldChange(section=change.section, field=SCRIPT_FIELD, old=None, new=None)
 
 
 def _wrap(value) -> dict | None:

@@ -28,19 +28,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.mdm.jamf.contract import (
     CONTRACT_VERSION,
     SUBJECT_COMPUTER,
+    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
     Aperture,
     Observation,
     SectionContent,
     compute_head_digest,
 )
 from app.models.schema import (
+    DeviceGroupMembership,
     ObservationAperture,
     ObservationEntry,
     ObservationSection,
@@ -104,7 +106,7 @@ async def current_span(db: AsyncSession, *, connection_id: int, subject_kind: st
             ObservationSpan.mdm_connection_id == connection_id,
             ObservationSpan.subject_kind == subject_kind,
             ObservationSpan.subject_id == subject_id,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
         )
     )
     return result.scalar_one_or_none()
@@ -167,7 +169,7 @@ async def current_spans(db: AsyncSession, *, connection_id: int, subject_kind: s
         select(ObservationSpan).where(
             ObservationSpan.mdm_connection_id == connection_id,
             ObservationSpan.subject_kind == subject_kind,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
         )
     )
     return CensusSpans({span.subject_id: span for span in result.scalars().all()})
@@ -269,6 +271,8 @@ async def record_observation(
             return RecordResult(outcome="stale", head_digest=head_digest, span_id=current.id)
 
         if current.head_digest == head_digest:
+            if observation.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION:
+                current.description = observation.description
             if observed_at == current.last_observed_at:
                 return RecordResult(outcome="repeat", head_digest=head_digest, span_id=current.id)
             current.last_observed_at = observed_at
@@ -295,12 +299,36 @@ async def record_observation(
         previous_id = None
         outcome = "new"
 
+    if observation.subject_kind == SUBJECT_COMPUTER:
+        section = observation.sections.get("group_memberships")
+        previous = current.section_digests.get("group_memberships") if current else None
+        if section and section.digest != previous:
+            ids = sorted({str(e.body["groupId"]) for e in section.entries if e.body.get("groupId") is not None})
+            insert = pg_insert(DeviceGroupMembership).values(
+                mdm_connection_id=connection_id, subject_id=observation.subject_id, group_ids=ids
+            )
+            await db.execute(
+                insert.on_conflict_do_update(
+                    index_elements=["tenant_id", "mdm_connection_id", "subject_id"],
+                    set_={"group_ids": insert.excluded.group_ids},
+                    where=DeviceGroupMembership.group_ids != insert.excluded.group_ids,
+                )
+            )
+        elif previous and not section:
+            await db.execute(
+                delete(DeviceGroupMembership).where(
+                    DeviceGroupMembership.mdm_connection_id == connection_id,
+                    DeviceGroupMembership.subject_id == observation.subject_id,
+                )
+            )
+
     span = ObservationSpan(
         id=uuid.uuid4(),
         mdm_connection_id=connection_id,
         subject_kind=observation.subject_kind,
         subject_id=observation.subject_id,
         label=observation.label,
+        description=observation.description,
         udid=observation.udid,
         serial_number=observation.serial_number,
         management_id=observation.management_id,

@@ -18,6 +18,8 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[2]
 _APP = _ROOT / "backend" / "app"
 _AI = _APP / "ai"
@@ -120,6 +122,60 @@ def test_s1_the_ai_layer_imports_neither_the_wire_nor_the_database() -> None:
     )
 
 
+# Who may touch the sensitive-text store (#976), by module: everything else is fenced, wherever its
+# author puts the file. A collector writes and never reads, since the first one lives in a file that
+# builds wire events. #987 registers the evidence reader; #977 owns the collector.
+_SENSITIVE_TEXT_STORE = "app.core.sensitive_text"
+_SENSITIVE_TEXT_WRITERS: frozenset[str] = frozenset({"app.mdm.definition_script"})
+_SENSITIVE_TEXT_READERS: frozenset[str] = frozenset({"app.core.explain_attribute", "app.api.attributes"})
+
+
+def _sensitive_text_breaches(path: Path, module: str, writers: frozenset[str], readers: frozenset[str]) -> list[str]:
+    """What one file does with the store beyond its registration. A name counts wherever it is imported
+    from and whatever it is imported as, and wherever it is mentioned; `getattr` by string is not seen."""
+    imports = _imports(path)
+    named = {name.rpartition(".")[2] for name in imports}
+    named |= {getattr(node, "attr", None) or getattr(node, "id", None) for node in ast.walk(_parse(path))}
+    breaches = []
+    if module not in writers | readers and _within(imports, _SENSITIVE_TEXT_STORE):
+        breaches.append("imports the store")
+    if module not in readers and "read_current_text" in named:
+        breaches.append("reads plaintext")
+    if "SensitiveText" in named:
+        breaches.append("names the model")
+    return breaches
+
+
+def test_sensitive_text_reader_and_model_do_not_enter_the_wire_or_exports() -> None:
+    for path in _python_files(_APP):
+        module = _module_name(path)
+        if module in {_SENSITIVE_TEXT_STORE, "app.models.schema"}:
+            continue
+        assert not _sensitive_text_breaches(path, module, _SENSITIVE_TEXT_WRITERS, _SENSITIVE_TEXT_READERS), _rel(path)
+
+
+@pytest.mark.parametrize(
+    ("role", "source", "breaches"),
+    [
+        ("writer", "from app.core.sensitive_text import replace_current_text\n", []),
+        ("nobody", "from app.core.sensitive_text import replace_current_text\n", ["imports the store"]),
+        ("writer", "from app.core.sensitive_text import read_current_text as peek\n", ["reads plaintext"]),
+        ("writer", "from app.core import sensitive_text\nsensitive_text.read_current_text\n", ["reads plaintext"]),
+        ("nobody", "from app.explain.facts import read_current_text as peek\n", ["reads plaintext"]),
+        ("reader", "from app.core.sensitive_text import read_current_text\n", []),
+        ("reader", "from app.models import schema\nschema.SensitiveText\n", ["names the model"]),
+        ("writer", "from app.core.sensitive_text import SensitiveText as Row\n", ["names the model"]),
+    ],
+)
+def test_a_collector_may_write_sensitive_text_and_only_a_reader_may_read_it(
+    tmp_path: Path, role: str, source: str, breaches: list[str]
+) -> None:
+    path = tmp_path / "consumer.py"
+    path.write_text(source)
+    writers, readers = (frozenset({"app.consumer"} if role == wanted else ()) for wanted in ("writer", "reader"))
+    assert _sensitive_text_breaches(path, "app.consumer", writers, readers) == breaches
+
+
 # --- S2. One door ------------------------------------------------------------------------------
 
 # A client, or one of httpx's one-shot helpers, which build a client inside.
@@ -127,7 +183,13 @@ _HTTPX_DOORS = {"AsyncClient", "Client", "get", "post", "put", "patch", "delete"
 # Any other HTTP stack under app/ai would be a second door with none of the bounds.
 _OTHER_HTTP = ("urllib.request", "http.client", "aiohttp", "requests", "urllib3", "httpcore", "pycurl")
 # The adapter's two calls that dial an endpoint.
-_EGRESS = {"complete", "list_models"}
+_EGRESS = {"complete", "list_models", "pinned_window"}
+
+
+def test_explain_evidence_imports_neither_the_wire_nor_a_model_client() -> None:
+    imports = _imports(_AI / "explain_evidence.py")
+    for package in (*_UNREACHABLE_FROM_AI, "app.core.wire", "app.ai.adapters", "httpx", *_OTHER_HTTP):
+        assert not _within(imports, package), package
 
 
 def _httpx_doors(path: Path) -> list[tuple[str, int]]:
@@ -240,7 +302,7 @@ def test_s2_every_module_that_dials_a_model_asks_the_gate() -> None:
 # hosts it — slot 1 on Changes, slot 2's AI lever on Vulnerabilities (#534). Globbed, so the
 # files are covered from the day they exist.
 def _rendering_files() -> list[Path]:
-    files = [path for path in (_FEATURES / "ai").rglob("*") if path.suffix in {".ts", ".tsx"}]
+    files = [path for area in ("ai", "explain") for path in (_FEATURES / area).rglob("*") if path.suffix in {".ts", ".tsx"}]
     for folder, page in ((_FEATURES / "changes", "ChangesPage.tsx"), (_FEATURES / "vulnerabilities", "VulnerabilitiesPage.tsx")):
         for pattern in ("[Pp]rompt*.ts", "[Pp]rompt*.tsx", "SearchBox.tsx", page):
             files.extend(folder.glob(pattern))
@@ -280,6 +342,7 @@ def test_s4_model_text_is_rendered_as_text_never_as_markup() -> None:
     files = _rendering_files()
     assert any(path.parent.name == "ai" for path in files), "S4's scan no longer finds frontend/src/features/ai"
 
+    assert _FEATURES / "explain" / "ExplainPanel.tsx" in files
     offences: dict[str, list[str]] = {}
     for path in files:
         for number, line in enumerate(_code(path.read_text()).splitlines(), start=1):

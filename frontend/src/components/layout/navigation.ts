@@ -5,7 +5,7 @@ import {
   FileCheck,
   Flag,
   FlaskConical,
-  Gauge,
+  Layers3,
   History,
   Home,
   KeyRound,
@@ -70,7 +70,8 @@ export const navigationItems: NavItem[] = [
     end: false,
     children: [
       { labelKey: "applications", icon: AppWindow, to: "/devices/applications", end: false },
-      { labelKey: "smartGroupCost", icon: Gauge, to: "/devices/groups/cost", end: false },
+      { labelKey: "attributes", icon: SlidersHorizontal, to: "/devices/attributes", end: false, permission: PERMISSIONS.DEVICE_READ },
+      { labelKey: "groups", icon: Layers3, to: "/devices/groups", end: false, permission: PERMISSIONS.DEVICE_READ },
       { labelKey: "changes", icon: History, to: "/devices/changes", end: false }
     ]
   },
