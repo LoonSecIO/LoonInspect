@@ -616,7 +616,7 @@ describe("the bar's own limits and names", () => {
   });
 
   it("names the provider by its Settings › AI card, or by its id when unknown", () => {
-    expect(providerLabel("apple_fm", en.ai.providerLabels)).toBe("Apple Foundation Models via Docker Desktop");
+    expect(providerLabel("apple_fm", en.ai.providerLabels)).toBe("Apple Foundation Models");
     expect(providerLabel("someday", en.ai.providerLabels)).toBe("someday");
   });
 
@@ -633,13 +633,13 @@ describe("modelOptions — the Model picker, shown with one saved provider as wi
 
   it("one saved provider is still one option, so what answers is on screen", () => {
     expect(modelOptions([apple], en.ai.providerLabels)).toEqual([
-      { value: "apple_fm", text: "Apple Foundation Models via Docker Desktop · system" }
+      { value: "apple_fm", text: "Apple Foundation Models · system" }
     ]);
   });
 
   it("two saved: the server's order, the first the default", () => {
     expect(modelOptions([apple, anthropic], en.ai.providerLabels)).toEqual([
-      { value: "apple_fm", text: "Apple Foundation Models via Docker Desktop · system" },
+      { value: "apple_fm", text: "Apple Foundation Models · system" },
       { value: "anthropic", text: "Anthropic · claude-x" }
     ]);
   });
@@ -653,7 +653,7 @@ describe("modelOptions — the Model picker, shown with one saved provider as wi
   it("labelled Model, and German reads German", () => {
     expect(en.changes.prompt.model).toBe("Model");
     expect(de.changes.prompt.model).toBe("Modell");
-    expect(modelOptions([apple], de.ai.providerLabels)[0].text).toBe("Apple Foundation Models über Docker Desktop · system");
+    expect(modelOptions([apple], de.ai.providerLabels)[0].text).toBe("Apple Foundation Models · system");
   });
 });
 

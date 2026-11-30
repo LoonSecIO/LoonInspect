@@ -36,7 +36,7 @@ it("sends only on a press, pins the provider on screen, and words each lead and 
   expect(screen.getByRole("button", { name: words.pending }).hasAttribute("disabled")).toBe(true);
   await act(async () => release(answer({ outcome: "fallback", reason: "unusable", provider: "apple_fm", model: "system",
     highlights: [{ code: "ambiguous_apps", count: 1 }, { code: "scoped_macs", count: 1 }] })));
-  expect(screen.getByText(words.unusable("Apple Foundation Models via Docker Desktop · system"))).toBeTruthy();
+  expect(screen.getByText(words.unusable("Apple Foundation Models · system"))).toBeTruthy();
   expect(screen.getByText("1 app with a Fleet identity that needs review.")).toBeTruthy();
   expect(screen.getByText("1 Mac in the device filter.")).toBeTruthy();
   fireEvent.change(screen.getByLabelText(words.provider), { target: { value: "openai_compatible" } });

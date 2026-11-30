@@ -34,7 +34,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import MAX_MODEL_ID_CHARS, AdapterError, CompletionRequest, complete, list_models, pinned_window
-from app.ai.host_detect import apple_system_window, read_host_detection
+from app.ai.host_detect import apple_system_window, is_native_mac_app, read_host_detection
 from app.ai.providers import (
     ANTHROPIC_MODELS,
     APPLE_FM_MODELS,
@@ -104,7 +104,7 @@ transport_override: httpx.AsyncBaseTransport | None = None
 # The names on the Settings > AI cards. An operator reads these; the wire values
 # (apple_fm, openai_compatible) are nobody's vocabulary (docs/diagnosability.md §3).
 CARD_LABELS: dict[Provider, str] = {
-    Provider.apple_fm: "Apple Foundation Models via Docker Desktop",
+    Provider.apple_fm: "Apple Foundation Models",
     Provider.openai_compatible: "OpenAI-compatible",
     Provider.anthropic: "Anthropic",
 }
@@ -256,16 +256,17 @@ async def list_providers(db: AsyncSession = Depends(get_db)) -> ProvidersOut:
     """What the cards fill in, served rather than duplicated in the SPA so there is
     one table (``app.ai.providers``). Behind the flag, like everything else in the area."""
     await _flag_or_409(db, AI_PROVIDER_TABLE_FEATURE)
+    native = is_native_mac_app()
     return ProvidersOut(
         entries=[
             ProviderEntryOut(
                 provider=d.provider,
                 wire=d.wire,
-                base_url=default_base_url(d.provider),
+                base_url=d.base_url.format(host="127.0.0.1") if native else default_base_url(d.provider),
                 model=d.model,
                 key=d.key,
                 reasoning_effort=d.reasoning_effort,
-                uses_host_reach=d.uses_host_reach,
+                uses_host_reach=d.uses_host_reach and not native,
                 models=(
                     list(ANTHROPIC_MODELS)
                     if d.provider is Provider.anthropic

@@ -2782,6 +2782,10 @@ export const en = {
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      configureEndpoint: "Configure this provider under Endpoint",
+      saveEndpointFirst: "Save the provider’s connection before enabling summaries.",
+      providerNotOffered: "This provider is unavailable here. Choose another inventory summary provider.",
+      checkingConnections: "Waiting for saved connections. Reload Settings › AI if they cannot be read.",
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
       "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change Log to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
@@ -2829,7 +2833,13 @@ export const en = {
     consentToggleOn: "Grant consent",
     consentToggleOff: "Withdraw consent",
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
-    detectionHeading: "Where this container runs",
+    detectionHeading: "Where LoonInspect runs",
+    nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
+    nativeAppleHelp: "Start fm serve on this Mac and use the system model.",
+    listedModels: "Models from this endpoint",
+    chooseListedModel: "Choose a listed model",
+    modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",
+    noListedModels: "The endpoint returned no models. Check its base URL and available models, or enter a model name.",
     detectionDockerDesktopMac: "Docker Desktop on macOS detected.",
     detectionDockerDesktop: "Docker Desktop detected; the host OS could not be told from inside the container.",
     detectionUnknown: "Runtime not recognised from inside the container. Pick a card yourself.",
@@ -2848,7 +2858,7 @@ export const en = {
       "host.docker.internal does not resolve from this container, so the local default cannot work here. Type the address of an endpoint this container can reach.",
     providersHeading: "Endpoint",
     providerLabels: {
-      apple_fm: "Apple Foundation Models via Docker Desktop",
+      apple_fm: "Apple Foundation Models",
       openai_compatible: "OpenAI-compatible",
       anthropic: "Anthropic"
     },
