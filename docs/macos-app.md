@@ -377,8 +377,10 @@ and [failure recovery](troubleshooting.md#macos-clean-uninstall-and-reinstall).
   and save in the signed app remain open questions.
   [Measurement details](#saved-passwords-and-passkeys-in-the-window).
 - **No update mechanism.** The app says that a newer release exists, and taking it is
-  [by hand](#updates). Sparkle 2 (an EdDSA-signed appcast and a URL to host it) or a Homebrew
-  cask would take it. Undecided.
+  [by hand](#updates). The spike of 2026-12-01 found that Sparkle 2 with an EdDSA-signed feed can
+  take it, and what it needs first ([`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md));
+  [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where it is built. Until then
+  nothing here has changed.
 - **No `pg_dump`.** EnterpriseDB's client binaries (zonky's own upstream) with a Back Up command
   in the app menu would give `operations.md` §2 to the app.
 - **The keychain items trust `/usr/bin/security`**, so any process of the same user reads them
