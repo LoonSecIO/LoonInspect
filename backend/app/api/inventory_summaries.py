@@ -47,7 +47,10 @@ async def save(payload: Options, db: AsyncSession = Depends(get_db)):
         if not await ai_features_enabled(db) or not consent.ai_inference:
             raise HTTPException(409, "Enable AI features and inference consent before enabling inventory summaries.")
         if not await saved_config(db, Provider(payload.provider)):
-            raise HTTPException(409, "Save this provider's endpoint first.")
+            name = "Apple Foundation Models" if payload.provider == "apple_fm" else "OpenAI-compatible"
+            raise HTTPException(
+                409, f"Under Settings › AI › Endpoint, select {name} and click Save. Then save inventory settings."
+            )
     row = await db.scalar(select(Settings).with_for_update())
     if row is None:
         row = Settings(enabled_at=now())

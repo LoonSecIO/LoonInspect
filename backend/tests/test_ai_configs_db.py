@@ -354,7 +354,7 @@ async def test_apple_takes_no_reasoning_effort_and_the_saved_card_is_left_as_it_
         assert refused.status_code == 422, effort
         assert refused.json()["detail"] == (
             "Apple's on-device model takes no reasoning effort — fm serve refuses it on the system model. "
-            "Save the Apple Foundation Models via Docker Desktop card again from Settings › AI; the page sends none."
+            "Save the Apple Foundation Models card again from Settings › AI; the page sends none."
         )
     listing = (await client.get("/api/system/ai/configs")).json()["configs"]
     assert [(c["provider"], c["reasoningEffort"]) for c in listing] == [("apple_fm", None)]

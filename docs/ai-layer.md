@@ -351,7 +351,7 @@ What ships, where it lives, and what was proven against it.
   verbatim. English and German.
 - **Model listing (#322, same day).** "Load models" beside the Model field asks the endpoint
   what it serves — `GET {base}/models` on the OpenAI wire, `GET {base}/v1/models?limit=500` on
-  Anthropic's — through `POST /api/system/ai/models`, and fills the suggestions from the reply.
+  Anthropic's — through `POST /api/system/ai/models`, and lists the returned IDs in a picker beside the editable Model field.
   The gate learned one word for it: `require_ai(..., carries_no_fleet_data=True)` declares a
   control-plane call that leaves the pod carrying nothing of the fleet; the flag, the consent
   and the share-log row are all still required, and the row records `fields: []`, which is
@@ -811,6 +811,21 @@ The shared builder in `app/ai/explain_evidence.py` (#986) implements the two cop
 Register each kind with `EvidenceKind(fields_by_source, build)`. The mapping groups eligible field names under `inventory`, `change_log` and `definitions`; the settings card uses it to preview the selected sources. Individual facts default to reader-only.
 The model receives a prefix of the eligible facts, in priority order, plus the number
 omitted for space. Its disclosure contains exactly the field names in that prefix.
+
+### When a smart group refers to another computer group
+
+With Inventory and Definitions enabled, Explain follows the first `Computer Group` rule using `member of` or `not member of`.
+The name must identify one current group on the same connection after both catalogs were read. A missing, denied or unreadable
+catalog leaves membership unknown. The census must also pass the existing departure checks. A short census can retain a child it omitted. A saved definition whose catalog reported empty also stays unresolved. Missing or duplicate names, conflicting smart/static catalogs,
+or a current EA named `Computer Group` (even quarantined) leave the reference unresolved.
+The child membership fact comes from the selected Mac’s inventory. Even for `not member of`, `in` means the Mac was listed.
+Jamf determines whether the parent rule matches.
+
+A static child shows manual assignment. For a smart child, Explain reads the first four rules in recorded order, one level deep.
+It flags missing rules, rules or Mac operands over 4 KiB of JSON, and where a self-reference, deeper reference or limit stops expansion.
+Numbered model facts can carry recorded AND/OR and boolean parenthesis flags, observed membership, approved built-in comparisons
+and values. They may identify a uniquely resolved operand as an extension attribute. Missing flags stay absent.
+Custom group names, EA names and raw EA values stay reader-only.
 
 ### Explain held-out evaluation
 

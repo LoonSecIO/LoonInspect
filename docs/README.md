@@ -49,6 +49,7 @@ ends with a reading order through the rest.
 | [`auth-design.md`](auth-design.md) | implemented through Phase 6, re-checked 2026-09-16 | Accounts, sessions, audit log, and the seam OIDC drops into. |
 | [`data-access-grain.md`](data-access-grain.md) | ruled, 2026-08-30 (#111) | Why row-level scoping is v-never and tenancy is the answer. Prose only. |
 | [`spikes/attribute-breakdown-at-40k.md`](spikes/attribute-breakdown-at-40k.md) | finding, 2026-11-28 (#966) | Whether the ledger answers attribute and group counts inside a second at 40,000 Macs: yes for values, no for a group rule once the ledger has history. |
+| [`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md) | finding, 2026-12-01 (#1074) | Whether Sparkle 2 can update the SwiftPM-built Mac app in place with the feed's EdDSA signature as the only authority: yes, with three settings and a pinned feed address; what a release must add, what is Kyle's to decide, and the six pieces. |
 
 ## Runbook
 

@@ -16,7 +16,7 @@ vi.mock("@/config/api", () => ({ apiRequest: vi.fn(), setUnauthorizedHandler: vi
 afterEach(() => vi.clearAllMocks());
 const options = {
   enabled: true,
-  provider: "apple_fm",
+  provider: "apple_fm" as const,
   preprompt: "<script>untrusted</script>",
   intervalSeconds: 2,
 };
@@ -47,6 +47,9 @@ describe("inventory summary presentation and API", () => {
   it("renders German labels, enforced limits and a disabled read-only form with escaped customer text", () => {
     const html = renderToStaticMarkup(
       <InventorySummaryFields
+        saved={{}}
+        offered={["apple_fm", "openai_compatible"]}
+        openConnection={() => {}}
         value={options}
         setValue={() => {}}
         canWrite={false}

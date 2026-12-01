@@ -572,22 +572,40 @@ def positive_window(value):
     return value if type(value) is int and value > 0 else None
 
 
-async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None):
+async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False):
     """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
     if wire is Wire.anthropic_messages and model in {".", ".."}:
         return None
-    anthropic = wire is Wire.anthropic_messages
-    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
-    try:
+
+    async def metadata(url, api_key):
         reply = await _request(
             "GET",
-            _joined_base(base, path),
-            headers=_headers(wire, key, host),
+            url,
+            headers=_headers(wire, api_key, host),
             transport=transport,
             timeout_seconds=5,
             admit_metadata=admit_metadata,
         )
-        data = _json_or_raise(reply)
+        return _json_or_raise(reply)
+
+    if ollama and base.endswith("/v1"):
+        try:
+            # Pinned-model credentials belong to the configured base path. An optional
+            # probe of its sibling must never forward them to a different route.
+            running = await metadata(base.removesuffix("/v1") + "/api/ps", None)
+        except AdapterError:
+            running = None
+        if isinstance(running, dict) and isinstance(running.get("models"), list):
+            # A valid running census is authoritative, including when the model is unloaded.
+            for row in running["models"]:
+                if isinstance(row, dict) and row.get("name") == model:
+                    return positive_window(row.get("context_length"))
+            return None
+
+    anthropic = wire is Wire.anthropic_messages
+    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
+    try:
+        data = await metadata(_joined_base(base, path), key)
         if isinstance(data, dict):
             rows = [data] if anthropic else data.get("data")
             if isinstance(rows, list):

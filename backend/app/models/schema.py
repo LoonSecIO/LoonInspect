@@ -1707,7 +1707,7 @@ class SubjectDeparture(Base):
 
 
 class DeviceGroupMembership(Base):
-    """Current observed IDs. An empty array is known empty, an absent row is unknown."""
+    """Current observed IDs. The current computer span records whether this set is complete."""
 
     __tablename__ = "device_group_memberships"
 
@@ -1720,8 +1720,8 @@ class DeviceGroupMembership(Base):
 class ObservationSpan(Base):
     """A run of consecutive observations of one subject with identical content.
 
-    A new row is written only when the head digest changes — a section's content, or
-    the aperture it was taken through. An observation that matches the current span
+    A new row is written when the head digest or group membership coverage changes.
+    An observation that matches the current span
     bumps its `last_observed_at` and `observation_count` instead. That makes storage
     proportional to change rate rather than sweep count, and makes "sustained for k
     observations" a column rather than a query.
@@ -1786,6 +1786,7 @@ class ObservationSpan(Base):
     contract_version: Mapped[str] = mapped_column(String(8))
     aperture_digest: Mapped[str] = mapped_column(String(67))
     head_digest: Mapped[str] = mapped_column(String(67), index=True)
+    group_memberships_complete: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # {section name: section digest}. GIN-indexed so "every subject whose applications
     # section is X" is an index lookup — the second hop of the inverted index.
     section_digests: Mapped[dict] = mapped_column(JSONB)
