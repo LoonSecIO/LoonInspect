@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { ExplainPanelProvider } from "@/features/explain/ExplainPanel";
 import { Outlet, useLocation } from "react-router";
 import { MainContainer } from "@/components/layout/MainContainer";
@@ -12,8 +11,7 @@ import { UpdateCheckNotice } from "@/features/system/UpdateCheckNotice";
 
 export function App() {
   const location = useLocation();
-  const chrome = useRef<HTMLDivElement>(null);
-  useChromeHeight(chrome);
+  const chrome = useChromeHeight();
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
