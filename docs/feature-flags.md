@@ -4,7 +4,7 @@ Status: **verdicts ruled 2026-09-26 (#652) and 2026-09-27 (#692), with the #692 
 condition per Kyle's instruction of 2026-09-27; the v1.1.0 gate ruled 2026-11-15 (#797); the
 v1.2.0 gate ruled 2026-11-19 (#813); v1.3.0 gate recorded 2026-11-23 (#867); `patch_policy`
 promoted and removed between gates, 2026-11-24; the v1.4.0 gate ruled 2026-11-27 (#946);
-Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30**.
+Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30. The v1.5.1 patch carries those verdicts forward**.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -185,6 +185,13 @@ the instance holds. `PATCH_POLICY_FEED_FILE` specifies a file path.
 | `jamf_patch`, `vulnerabilities` | **Keep off**. Labs can opt into listing the areas before their data is ready. | Reconsider in v2.1 |
 | `app_promotion` | **Keep off** pending an end-to-end walk from a promoted title to coverage. | Promote or delete after that walk |
 | `fleet_maintained_apps` | **Keep off**. Operators opt into the Fleet catalog source and its licensing terms. | Reconsider at v2.0.0 |
+
+## The v1.5.1 gate
+
+The three fixes use existing controls. All 21 keep the defaults, reasons and
+retirement decisions recorded in [the v1.5.0 table](#the-v150-gate). The native Mac
+provider selection uses runtime detection. The vulnerability guidance uses the existing
+paid-preview status and account permissions. Patch Policy uses the current feed and catalog.
 
 ## Explain (#984)
 
