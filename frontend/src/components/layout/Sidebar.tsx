@@ -18,13 +18,19 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "app-sidebar app-nav-surface hidden flex-col border-r p-3 md:flex",
+        // Pinned under the header and as tall as the window beneath it, so the footer stays
+        // in view while the page scrolls and only the links scroll when they do not fit (#1075).
+        "app-sidebar app-nav-surface sticky top-[var(--app-chrome-h,4.25rem)] hidden h-[calc(100dvh-var(--app-chrome-h,4.25rem))] flex-col self-start border-r md:flex",
         collapsed ? "w-16" : "w-60"
       )}
     >
-      <NavTree items={items} collapsed={collapsed} />
+      {/* The padding lives inside the scroller: a focus ring is drawn outside its link,
+          and a scroller with no padding would clip it. */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <NavTree items={items} collapsed={collapsed} />
+      </div>
 
-      <div className="mt-auto pt-4">
+      <div className="shrink-0 px-3 pb-3 pt-1">
         <BuildVersion collapsed={collapsed} />
       </div>
     </aside>
