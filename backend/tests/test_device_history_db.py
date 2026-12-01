@@ -3,7 +3,7 @@
 
 import os
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -81,6 +81,103 @@ async def test_twenty_slots_can_be_saved_but_twenty_one_are_refused(admin, db, c
         assert (await admin.put(url + "/preferences", json={"point": key, "slots": choices[:21]})).status_code == 422
     finally:
         await db.execute(delete(Pref))
+        await db.commit()
+
+
+async def test_group_slot_uses_each_points_coverage(admin, db, connection):
+    from app.changes.derive import merge_policy_settings
+    from app.mdm.service import ingest_computer
+    from app.models.schema import ChangePolicy, Device, DeviceHistoryPoint, DeviceHistoryPreference, ObservationSpan
+    from app.summaries.evidence import digest
+
+    # Legacy spans have a NULL coverage flag. The differently covered empty lists share the same section digest.
+    cases = [
+        ({"groupMemberships": [{"groupId": "1", "smartGroup": False}]}, "present", False),
+        ({}, "not_observed", None),
+        ({"groupMemberships": None}, "not_observed", None),
+        ({"groupMemberships": []}, "empty", None),
+        ({"groupMemberships": []}, "not_observed", None),
+        ({"groupMemberships": [{"groupId": "2"}, {"groupId": True, "smartGroup": True}]}, "not_observed", None),
+        ({"groupMemberships": {}}, "not_observed", None),
+        (None, "outside_aperture", None),
+        ({"groupMemberships": [{"groupId": 1, "smartGroup": False}]}, "present", False),
+        ({"groupMemberships": [{"groupId": "1", "smartGroup": False}, {"groupId": 1, "smartGroup": False}]}, "present", False),
+        ({"groupMemberships": [{"groupId": "1", "smartGroup": False}, {"groupId": 1, "smartGroup": True}]}, "not_observed", None),
+        ({"groupMemberships": [{"groupId": "1", "smartGroup": False}, {"smartGroup": True}]}, "present", False),
+    ]
+    start = datetime.now(UTC) - timedelta(days=len(cases))
+    for day, (groups, _, _) in enumerate(cases):
+        at = start + timedelta(days=day)
+        raw = {"id": "17", "general": {"name": f"Mac {day}", "reportDate": at.isoformat()}, **(groups or {})}
+        sections = ["general"] if groups is None else ["general", "group_memberships"]
+        result = await ingest_computer(
+            db, connection, raw, sections=sections, aperture_digest="+".join(sections), trigger="sweep"
+        )
+        if day in (0, 4):
+            span = await db.get(ObservationSpan, result.span_id)
+            span.group_memberships_complete = None
+            await db.execute(delete(DeviceHistoryPoint).where(DeviceHistoryPoint.span_id == span.id))
+        await db.commit()
+
+    device_id = await db.scalar(select(Device.id).filter_by(mdm_connection_id=connection.id, external_id="17"))
+    url = f"/api/devices/{device_id}/history"
+    points = [p["id"] for p in reversed((await admin.get(url)).raise_for_status().json()["items"])]
+    assert len(points) == len(cases)
+    assert points[0].startswith("s:") and points[4].startswith("s:")
+
+    async def detail(point):
+        return (await admin.get(url + "/point", params={"point": point})).raise_for_status().json()
+
+    account_id = (await admin.get("/api/auth/me")).raise_for_status().json()["id"]
+    preference = select(DeviceHistoryPreference).filter_by(account_id=account_id)
+    original = await db.scalar(preference)
+    original_slots = original.slots if original else None
+    prior_policy = await db.scalar(select(ChangePolicy))
+    overrides = prior_policy.overrides if prior_policy else None
+    policy = await merge_policy_settings(db, {"entries": {"group_membership.smartGroup": True}})
+    await db.commit()
+    try:
+        choices = [c for c in (await detail(points[-1]))["choices"] if c.get("kind") == "group_membership"]
+        assert [c["identity"] for c in choices] == [{"groupId": "1"}]
+        canonical_key = choices[0]["key"]
+        save_url = url + "/preferences"
+        (await admin.put(save_url, json={"point": points[-1], "slots": [canonical_key]})).raise_for_status()
+        # The original writer could save both representations. The first slot keeps its key and position.
+        pref = (await db.scalars(preference.execution_options(populate_existing=True))).one()
+        (string_slot,) = pref.slots
+        slot = "entry:" + digest([connection.id, "group_membership", {"groupId": 1}, "smartGroup"])
+        pref.slots = [{**string_slot, "key": slot, "identity": {"groupId": 1}}, string_slot]
+        await db.commit()
+        expected = [{"state": state, "value": value} for _, state, value in cases]
+        for i, point in enumerate(points):
+            body = await detail(point)
+            (value,) = body["values"]
+            assert value["key"] == slot
+            assert {key: value[key] for key in ("state", "value")} == expected[i]
+            assert value["before"] == (expected[i - 1] if i else None)
+            (sample,) = [c for c in body["choices"] if c.get("kind") == "group_membership" and c["identity"] == {"groupId": "1"}]
+            assert sample["key"] == slot and sample["sample"] == expected[i]
+            previous = (await admin.get(url + "/previous", params={"point": point, "slot": slot})).raise_for_status().json()
+            prior = next((j for j in reversed(range(i)) if expected[j] != expected[i]), None)
+            if prior is None:
+                assert previous["previous"] is None
+            else:
+                assert {k: previous["previous"][k] for k in ("id", "state", "value")} == {"id": points[prior], **expected[prior]}
+        stale = {"point": points[-1], "slots": [slot, canonical_key]}
+        assert (await admin.put(save_url, json=stale)).status_code == 422
+        saved = (await admin.put(save_url, json={**stale, "slots": [canonical_key]})).raise_for_status().json()
+        assert saved["slots"] == [slot]
+        assert (await detail(points[-1]))["values"][0]["key"] == slot
+    finally:
+        if original_slots is None:
+            await db.execute(delete(DeviceHistoryPreference).filter_by(account_id=account_id))
+        else:
+            await db.refresh(original)
+            original.slots = original_slots
+        if overrides is None:
+            await db.delete(policy)
+        else:
+            policy.overrides = overrides
         await db.commit()
 
 

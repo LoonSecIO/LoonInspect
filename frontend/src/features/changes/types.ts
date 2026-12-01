@@ -26,6 +26,7 @@ export interface DeviceChange {
   entryIdentity: Record<string, unknown> | null;
   entryLabel: string | null;
   change: ChangeKind;
+  membershipEditEvidence?: "unverified_absence" | "listed_both" | "unidentified" | null;
   oldValue: Record<string, unknown> | null;
   newValue: Record<string, unknown> | null;
   level: ChangeLevel;

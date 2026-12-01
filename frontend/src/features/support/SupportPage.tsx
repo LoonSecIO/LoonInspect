@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ExternalLink } from "@/components/ui/external-link";
 import { PERMISSIONS } from "@/features/auth/types";
 import { useHasPermission } from "@/features/auth/store";
+import { PATCH_POLICY_FEED_ANCHOR } from "@/features/support/patchPolicyFeed";
 import { PatchPolicyFeedBlock } from "@/features/support/PatchPolicyFeedBlock";
 import { StorageBlock } from "@/features/support/StorageBlock";
 import { UpdatesBlock } from "@/features/support/UpdatesBlock";
@@ -52,8 +53,9 @@ export function SupportPage() {
   // The banner's "how to update" and the Needs Attention row land on `#updates`. A
   // client-side navigation does not scroll to a hash by itself, so the page does.
   useEffect(() => {
-    if (hash === `#${UPDATES_ANCHOR}`) document.getElementById(UPDATES_ANCHOR)?.scrollIntoView();
-  }, [hash]);
+    const anchor = hash.slice(1);
+    if (anchor === UPDATES_ANCHOR || anchor === PATCH_POLICY_FEED_ANCHOR) document.getElementById(anchor)?.scrollIntoView();
+  }, [hash, canReadApps, canSeeUpdates]);
 
   const [copied, setCopied] = useState(false);
   const copy = useCallback(() => {

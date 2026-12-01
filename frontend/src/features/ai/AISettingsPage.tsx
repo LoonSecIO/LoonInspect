@@ -21,6 +21,8 @@ import {
   type HostDetection,
   type ModelsResponse,
   type Provider,
+  type ProviderEntry,
+  type SavedConfig,
   type ProvidersResponse,
   type TestResponse
 } from "@/features/ai/api";
@@ -53,11 +55,17 @@ import { useLocale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
 
+function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading, saved: SavedConfig | undefined, base: string) {
+  if (seen?.runtime === "mac_app" && saved?.baseUrl === base) {
+    return saved.hostReach ?? (saved.provider === "anthropic" ? "custom" : "docker_desktop");
+  }
+  return entry?.usesHostReach ? "docker_desktop" : "custom";
+}
+
 /**
  * Settings › AI: the test box (#319). One prompt to an endpoint the admin names,
- * the reply shown as it came back. One card per entry; the Apple card is "via Docker
- * Desktop" because the label names the pattern the operator is on, not what powers the
- * model; since #404 it is offered where that pattern holds and, since #474, also where this
+ * the reply shown as it came back. One card per entry; the Apple card is offered in the native Mac app,
+ * on a supported Docker Desktop host and, since #474, where this
  * server already holds a saved configuration for it — which cards are
  * offered and what an unsaved one fills in are in `offered.ts`, with the reason. Every
  * model call is made by the backend, never from here.
@@ -108,6 +116,8 @@ export function AISettingsPage() {
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<TestResponse | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
+  const modelReads = useRef(0);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<ModelsResponse | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [consentError, setConsentError] = useState<string | null>(null);
@@ -136,6 +146,13 @@ export function AISettingsPage() {
   // Remove is the one control that works before the page's reads settle (it needs only the
   // saved cards); once pressed, the opening selection leaves the card and its lines alone.
   const removeAsked = useRef(false);
+
+  function clearModelListing() {
+    modelReads.current++;
+    setLoaded(null);
+    setLoadingModels(false);
+    setModelError(null);
+  }
 
   function keepSaved(next: SavedByProvider) {
     savedLatest.current = next;
@@ -230,11 +247,12 @@ export function AISettingsPage() {
     if (!entry) return false;
     const kept = savedLatest.current[next];
     const defaults = providerDefaults(entry, seen);
+    clearModelListing();
     providerLatest.current = next;
     setProvider(next);
     setBaseUrl(kept?.baseUrl ?? defaults.baseUrl);
     setModel(kept?.model ?? defaults.model);
-    const reach = entry.usesHostReach ? "docker_desktop" : "custom";
+    const reach = endpointReach(entry, seen, kept, kept?.baseUrl ?? defaults.baseUrl);
     const window = kept?.verifiedWindow;
     setWindowTokens(window && (kept.hostReach ?? reach) === reach && (window.hostReach ?? reach) === reach ? String(window.tokens) : "");
     setServiceLabel(kept?.serviceLabel ?? "");
@@ -264,7 +282,6 @@ export function AISettingsPage() {
     if (!fillCard(loaded, seen, next)) return;
     setResult(null);
     setSendError(null);
-    setLoaded(null);
     setConfigError(null);
     setConfigNotice(null);
     setConfirmRemove(false);
@@ -291,7 +308,7 @@ export function AISettingsPage() {
     setConfigError(null);
     setConfigNotice(null);
     try {
-      const hostReach = entry?.usesHostReach ? "docker_desktop" : "custom";
+      const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
       const config = await saveConfig(provider, {
         verifiedWindow: windowTokens && provider !== "apple_fm" ? { baseUrl, model, hostReach, tokens: Number(windowTokens) } : null,
         serviceLabel,
@@ -307,6 +324,7 @@ export function AISettingsPage() {
       });
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
+      if (apiKey) clearModelListing();
       setApiKey("");
       setConfigNotice(t.ai.savedNotice);
       await reloadSaved();
@@ -356,22 +374,21 @@ export function AISettingsPage() {
   async function handleLoadModels() {
     if (!providers) return;
     const entry = providers.entries.find((e) => e.provider === provider);
+    clearModelListing();
+    const read = modelReads.current;
     setLoadingModels(true);
-    setSendError(null);
     try {
-      setLoaded(
-        await listModels({
-          provider,
-          hostReach: entry?.usesHostReach ? "docker_desktop" : "custom",
-          baseUrl,
-          apiKey: apiKey.trim() ? apiKey.trim() : undefined
-        })
-      );
+      const result = await listModels({
+        provider,
+        hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
+        baseUrl,
+        apiKey: apiKey.trim() || undefined
+      });
+      if (read === modelReads.current) setLoaded(result);
     } catch (error) {
-      setLoaded(null);
-      setSendError(error instanceof ApiError && error.detail ? error.detail : t.ai.sendFailed);
+      if (read === modelReads.current) setModelError(error instanceof ApiError && error.detail ? error.detail : t.ai.modelsLoadFailed);
     } finally {
-      setLoadingModels(false);
+      if (read === modelReads.current) setLoadingModels(false);
     }
   }
 
@@ -400,7 +417,7 @@ export function AISettingsPage() {
         expectedModel: ollamaPolicy ? preview?.result.model ?? undefined : undefined,
         ollamaPolicy,
         provider,
-        hostReach: entry?.usesHostReach ? "docker_desktop" : "custom",
+        hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
         baseUrl,
         model,
         apiKey: apiKey.trim() ? apiKey.trim() : undefined,
@@ -467,6 +484,10 @@ export function AISettingsPage() {
   const cardsLocked = !providers || savingConfig;
   const promptBarLine = statusLine(statusReading, t.ai);
 
+  function openConnection(next: Provider) {
+    if (providers && !cardsLocked && provider !== next) selectCard(providers, detection, next);
+  }
+
   return (
     <section className="space-y-6">
       <div>
@@ -510,14 +531,14 @@ export function AISettingsPage() {
       </div>
 
       <AIActivityEntry />
-      <InventorySummarySettings />
-      <ExplainSettingsCard saved={saved} canWrite={canWrite} />
+      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} />
+      <ExplainSettingsCard saved={saved} canWrite={canWrite} openConnection={openConnection} />
 
       {detection && (
         <div className="rounded-lg border bg-card p-4">
           <p className="text-sm font-medium">{t.ai.detectionHeading}</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {detection.dockerDesktopOnMacos
+            {detection.runtime === "mac_app" ? t.ai.nativeMac : detection.dockerDesktopOnMacos
               ? t.ai.detectionDockerDesktopMac
               : detection.runtime === "docker_desktop"
                 ? t.ai.detectionDockerDesktop
@@ -536,7 +557,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 className="font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" className="font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&
@@ -572,7 +593,7 @@ export function AISettingsPage() {
                   </span>
                 )}
               </span>
-              <span className="text-xs text-muted-foreground">{cardHelp(candidate)}</span>
+              <span className="text-xs text-muted-foreground">{candidate === "apple_fm" && detection?.runtime === "mac_app" ? t.ai.nativeAppleHelp : cardHelp(candidate)}</span>
               {/* A card on screen only because this server holds settings for it says which
                   case it is in, and that Remove is here to press (#474). */}
               {candidate === "apple_fm" && appleSavedOnly && (
@@ -585,7 +606,7 @@ export function AISettingsPage() {
             reach — so they go with it, as #404 ruled, and with the reading that says this is
             the setup for it. Not with a card here only to be removed: setting it up is the
             one thing that card is not for, and its own sentence says so. */}
-        {appleDefaultWorks && (
+        {appleDefaultWorks && detection?.runtime !== "mac_app" && (
           <p className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
             <ExternalLink href={APPLE_FM_GUIDE_URL}>{t.ai.appleGuide}</ExternalLink>
             <span>{t.ai.otherRuntimes}</span>
@@ -602,14 +623,14 @@ export function AISettingsPage() {
           <select className="rounded-md border bg-background p-2" value={serviceKind} disabled={!canWrite || cardsLocked} onChange={event => setServiceKind(event.target.value as typeof serviceKind)}>
             <option value="auto">{de ? "Automatisch" : "Automatic"}</option><option value="openai">OpenAI</option><option value="ollama">Ollama</option>
             <option value="compatible">{de ? "Anderer kompatibler Dienst" : "Another compatible service"}</option>
-          </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Ändert weder die URL noch das Protokoll." : "Attributes future calls. Does not change the endpoint or protocol."}</span>
+          </select><span className="block text-xs text-muted-foreground">{de ? "Ordnet zukünftige Aufrufe zu. Mit Ollama kann Erklären das aktive Kontextlimit eines festen Modells abfragen." : "Identifies the service in AI Activity. Choose Ollama to let Explain check the active context limit of a pinned model."}</span>
         </label>}
       </div>
 
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.ai.baseUrl}</span>
-          <Input value={baseUrl} onChange={(e) => editEndpoint(setBaseUrl, e.target.value)} spellCheck={false} />
+          <Input value={baseUrl} onChange={(e) => { clearModelListing(); editEndpoint(setBaseUrl, e.target.value); }} spellCheck={false} />
           {/* Why the field is empty, while it is: the evidence line above said the alias
               does not resolve, and this is what that costs the field. */}
           {noLocalDefault && baseUrl.trim() === "" && (
@@ -715,14 +736,25 @@ export function AISettingsPage() {
             id="ai-model"
             value={model}
             onChange={(e) => editEndpoint(setModel, e.target.value)}
-            list="ai-models"
+            list={loaded ? undefined : "ai-models"}
             spellCheck={false}
           />
-          <datalist id="ai-models">
+          {!loaded && <datalist id="ai-models">
             {suggestions.map((m) => (
               <option key={m} value={m} />
             ))}
-          </datalist>
+          </datalist>}
+          {loaded && !loaded.error && loaded.models.length > 0 && (
+            <label className="block space-y-1">
+              <span>{t.ai.listedModels}</span>
+              <select className="block w-full rounded border bg-background p-2" value={suggestions.includes(model) ? model : ""}
+                onChange={event => editEndpoint(setModel, event.target.value)}>
+                <option value="" disabled>{t.ai.chooseListedModel}</option>
+                {loaded.models.map(m => <option key={m.id} value={m.id}>{m.id}</option>)}
+              </select>
+            </label>
+          )}
+          {modelError && <p role="alert" className="text-xs text-destructive">{modelError}</p>}
           {loaded && loaded.error && (
             <p className="text-xs text-destructive">
               {loaded.error.kind}
@@ -730,7 +762,7 @@ export function AISettingsPage() {
             </p>
           )}
           {loaded && !loaded.error && (
-            <p className="text-xs text-muted-foreground">{t.ai.modelsLoaded(loaded.models.length, loaded.latencyMs)}</p>
+            <p className="text-xs text-muted-foreground">{loaded.models.length ? t.ai.modelsLoaded(loaded.models.length, loaded.latencyMs) : t.ai.noListedModels}</p>
           )}
           {appleModelLine && <p className="text-xs text-destructive">{t.ai.appleModelOnly}</p>}
           {modelNotListed && <p className="text-xs text-muted-foreground">{t.ai.modelNotListed}</p>}
@@ -752,6 +784,7 @@ export function AISettingsPage() {
               type="password"
               value={apiKey}
               onChange={(e) => {
+                clearModelListing();
                 setApiKey(e.target.value);
                 setPreview(undefined);
               }}

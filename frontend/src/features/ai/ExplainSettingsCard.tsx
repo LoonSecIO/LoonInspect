@@ -33,7 +33,9 @@ function isSettings(value: unknown): value is Settings {
   });
 }
 
-export function ExplainSettingsCard({ saved, canWrite }: { saved: SavedByProvider; canWrite: boolean }) {
+export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
+  saved: SavedByProvider; canWrite: boolean; openConnection: (provider: Provider) => void;
+}) {
   const { t } = useLocale();
   const copy = t.ai.explainSettings;
   const [value, setValue] = useState<Settings | null>(null);
@@ -95,10 +97,19 @@ export function ExplainSettingsCard({ saved, canWrite }: { saved: SavedByProvide
               <option value="">{copy.choose}</option>
               {value.provider && !connection && <option value={value.provider} disabled>{copy.missing}</option>}
               {Object.values(saved).map((config) => <option key={config.provider} value={config.provider}>
-                {config.serviceLabel || t.ai.providerLabels[config.provider]} · {config.model}
+                {config.serviceLabel || t.ai.providerLabels[config.provider]} · {config.ollamaPolicy ? copy.loaded : config.model}
               </option>)}
             </select>
           </label>
+          {connection && <div className="space-y-1 text-sm">
+            <p className="break-all">{copy.destination}: {connection.baseUrl}</p>
+            <p>{connection.ollamaPolicy ? copy.loaded : `${copy.pinned}: ${connection.model}`}</p>
+            {!!connection.ollamaPolicy?.preferences.length && <p>{copy.preferences}: {connection.ollamaPolicy.preferences.join(", ")}</p>}
+            {connection.ollamaPolicy?.fallback && <p>{copy.fallback}: {connection.ollamaPolicy.fallback}</p>}
+            <p>{copy.windowCheck}</p>
+            {!connection.ollamaPolicy && connection.verifiedWindow && <p>{copy.savedWindow}: {connection.verifiedWindow.tokens}</p>}
+            <a className="underline" href="#ai-endpoint" onClick={() => openConnection(connection.provider)}>{copy.connectionHelp}</a>
+          </div>}
           <fieldset className="space-y-1"><legend>{copy.sources}</legend>
             {sources.map((source) => <label key={source} className="flex items-center gap-2">
               <input type="checkbox" checked={value.sources.includes(source)} onChange={(e) => edit({
@@ -107,9 +118,11 @@ export function ExplainSettingsCard({ saved, canWrite }: { saved: SavedByProvide
             </label>)}
           </fieldset>
           <div className="text-sm">
-            <p>{copy.destination}: {connection ? `${connection.baseUrl} · ${connection.model}` : copy.choose}</p>
-            <p>{copy.fields}</p>
-            {fields.length ? <ul className="list-inside list-disc">{fields.map((field) => <li key={field}>{field}</li>)}</ul> : <p>{copy.empty}</p>}
+            <p className="text-muted-foreground">{copy.disclosureHelp}</p>
+            {fields.length ? <details className="mt-2">
+              <summary className="cursor-pointer">{copy.fields} ({fields.length})</summary>
+              <ul className="mt-1 list-inside list-disc">{fields.map((field) => <li key={field}><code>{field}</code></li>)}</ul>
+            </details> : <p>{copy.empty}</p>}
           </div>
           <Button type="button" disabled={(value.enabled || !!value.provider) && !connection} onClick={() => void save()}>{copy.save}</Button>
         </fieldset>

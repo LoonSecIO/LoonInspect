@@ -63,17 +63,21 @@ def device_answers(key, device_ids=None):
 
 def attribute_predicate(rule):
     members = answer_members(device_answers(rule.key).subquery()).subquery()
-    known = select(members.c.id)
-    if rule.operator == "unknown":
-        if rule.key.startswith("group:"):
-            return Device.id.in_(known.where(members.c.value[()].astext == "unknown"))
-        return Device.id.not_in(known)
+    ids = select(members.c.id)
     # Extract scalar text, so booleans compare as true/false and string IDs keep leading zeros.
     value = members.c.value[()].astext
+    if rule.key.startswith("group:"):
+        # A group returns one explicit state per Mac on its connection, including unknown.
+        if rule.operator == "unknown":
+            return Device.id.in_(ids.where(value == "unknown"))
+        if rule.operator == "is_not":
+            return Device.id.in_(ids.where(value.in_(("in", "not_in")), value != rule.value))
+    if rule.operator == "unknown":
+        return Device.id.not_in(ids)
     comparison = value.icontains(rule.value, autoescape=True) if rule.operator == "contains" else value == rule.value
-    matching = known.where(comparison)
+    matching = ids.where(comparison)
     if rule.operator == "is_not":
-        return Device.id.in_(known) & Device.id.not_in(matching)
+        return Device.id.in_(ids) & Device.id.not_in(matching)
     return Device.id.in_(matching)
 
 

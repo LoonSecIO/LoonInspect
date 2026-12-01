@@ -45,7 +45,7 @@ export const de: Translations = {
     reason: {
       flag_off: "Die KI-Funktionen sind ausgeschaltet.", consent_off: "KI-Inferenz ist unter Datenfreigabe ausgeschaltet.", setting_off: "Erklärungen sind in den KI-Einstellungen ausgeschaltet.",
       no_provider: "Für Erklärungen ist kein Anbieter eingerichtet.", inventory_disabled: "Dieses Objekt benötigt die Inventarquelle in den Erklärungseinstellungen.",
-      change_log_disabled: "Dieses Objekt benötigt das Änderungsprotokoll in den Erklärungseinstellungen.", context_window_unknown: "Die Eingabegrenze des Modells konnte nicht bestätigt werden.",
+      change_log_disabled: "Dieses Objekt benötigt das Änderungsprotokoll in den Erklärungseinstellungen.", context_window_unknown: "Die Eingabegrenze des Modells konnte nicht bestätigt werden. Lade bei Ollama das ausgewählte Modell und versuche es erneut. Prüfe die Verbindung unter Einstellungen → KI. Für Modelle anderer Anbieter als Apple kannst du dort das bestätigte Kontextlimit eintragen.",
       evidence_changed: "Die Belege haben sich geändert. Dies sind die aktuellen Fakten. Fordern Sie eine neue Zusammenfassung an.",
       local_read_timeout: "Zugriff und Belege konnten nicht rechtzeitig geprüft werden. Prüfen Sie Datenbanklast und Geräteauswahl und versuchen Sie es erneut.",
       unreachable: "Der Anbieter konnte nicht rechtzeitig antworten. Prüfen Sie die Verbindung.", unusable_reply: "Die Modellantwort war unbrauchbar. Versuchen Sie es erneut.",
@@ -1040,6 +1040,8 @@ export const de: Translations = {
           `Angezeigt werden Patch-Policy-Daten vom ${asOf}, mehr als drei Tage alt: Der Veröffentlichungsdienst von LoonSec lief zuletzt am ${builtAt}, vor mehr als drei Tagen, und der Durchlauf endet am ${until}.`,
         not_published: "Der letzte Austausch mit LoonSec enthielt keine Patch-Policy-Daten. Auf dieser Instanz ist nichts falsch; melden Sie es, wenn es länger als einen Tag anhält.",
         algorithm_unknown: (reads: string, published: string) => `Dieser Build liest ${reads}; der letzte Austausch mit LoonSec nannte nur ${published}. Nennt der nächste Austausch dasselbe, aktualisieren Sie LoonInspect.`,
+        algorithmOlder: (reads: string, published: string) =>
+          `Dieser Build liest ${reads}; der letzte Austausch mit LoonSec nannte nur ${published}, was ältere Builds lesen. Auf dieser Instanz muss nichts aktualisiert werden; melden Sie es, wenn es länger als einen Tag anhält.`,
         downloadFailed: (host: string, reason: string) => `Die Patch-Policy-Datei konnte nicht von ${host} heruntergeladen werden: ${reason}.`,
         readFailed: (path: string, reason: string) => `Die Patch-Policy-Datei konnte nicht aus ${path} gelesen werden: ${reason}.`,
         invalid: (reason: string) => `Die Patch-Policy-Daten von LoonSec haben ihre Prüfung nicht bestanden (${reason}) und wurden nicht gespeichert.`
@@ -1654,12 +1656,10 @@ export const de: Translations = {
     corpusHeadingNone: "Schwachstellen: nicht geprüft",
     corpusBody: (date: string) =>
       `Diese Apps wurden gegen einen Korpus vom ${date} geprüft. Alles, was seither veröffentlicht wurde, wurde nicht betrachtet; dieses Datum bewegt sich nur, wenn der Korpus aktualisiert wird.`,
-    corpusBodyNone:
-      "Hier wurde nichts gegen einen Schwachstellen-Korpus geprüft: Entweder hält dieser Container keinen, oder die Datenfreigabe ist für diese Organisation ausgeschaltet – ein Korpus antwortet nur für eine Organisation, die teilt. Jede Zeile steht auf nicht geprüft und trägt kein Datum – weil es kein Korpus-Datum gibt.",
+    corpusBodyNone: "Für diese Organisation liegt keine Schwachstellenbewertung vor. Für Schwachstellenupdates über die Community ist kein Lizenzschlüssel erforderlich.",
     edge: (date: string) =>
       `Was dieser Korpus nicht abdeckt, wird benannt statt verschwiegen: Eine App, die er nicht kennt, steht auf außerhalb des Korpus, datiert auf den ${date} – nie auf null Schwachstellen.`,
-    edgeNone:
-      "Was nicht betrachtet wurde, wird benannt statt verschwiegen: Da hier kein Korpus antwortet, steht jede App auf nicht geprüft und trägt kein Datum – nie null Schwachstellen.",
+    edgeNone: "Bis Schwachstellendaten vorliegen, ist die Gefährdung unbekannt.",
     stateCoveredClean: "Keine Funde",
     stateUnknownApp: "Außerhalb des Korpus",
     stateOff: "Nicht geprüft",
@@ -1681,14 +1681,11 @@ export const de: Translations = {
     updateNetHint:
       "Mindestens eine der beiden Fundlisten ist gekürzt; dies ist die Differenz der gezählten Gesamtwerte, nicht der Listen.",
     updateUnknown: (version: string, date: string) => `Update auf ${version}: nicht im Korpus vom ${date}`,
-    whySummary: "Warum dieser Container nichts sagt",
-    whyNoCorpus:
-      "Die Abfrage läuft lokal gegen einen Korpus, den dieser Container vorhält und mit dem er für eine Organisation antwortet, die ihn sich verdient hat. Eines von beidem fehlt: Entweder ist hier kein Schwachstellen-Korpus geladen, oder die Datenfreigabe ist für diese Organisation ausgeschaltet — also hat sich niemand diese Versionen angesehen, und nichts hier wurde gegen irgendetwas geprüft.",
-    whyNoSwitch:
-      "Die Datenfreigabe ist es, die einen Korpus verdient: Eine Organisation, die teilt, erhält den aus Jamf abgeleiteten Korpus täglich über denselben Austausch und beantwortet damit ihre Fragen; bei einer Organisation mit ausgeschalteter Freigabe steht alles auf nicht geprüft, auch wenn der Container einen Korpus vorhält. Ein Lizenzschlüssel leistet das nicht; nichts in diesem Build liest einen für Schwachstellendaten.",
-    whyWhenItShips:
-      "Sobald ein Korpus geladen ist und die Datenfreigabe dieser Organisation eingeschaltet ist, bekommt jede Zeile eine datierte Antwort — geprüft oder außerhalb des Korpus — und die Abwesenheit ist nicht mehr die ganze Geschichte. Bis dahin wird sie benannt statt versteckt.",
-    whyLink: "Wie der Korpus und seine Stufen gedacht sind (docs/vulnerabilities.md §8)",
+    whySummary: "Wie erhalte ich Schwachstellenbewertungen?",
+    whyNoCorpus: "Für Community-Updates kann ein Administrator unter Einstellungen › Datenfreigabe die zu übermittelnden Daten prüfen und eine Freigabestufe wählen. Bei ausgeschalteter Freigabe kann die Standardinstallation diese Apps nicht bewerten.",
+    whyNoSwitch: "Ist die Freigabe bereits aktiv, prüfen Sie unter Datenfreigabe den letzten Austausch. Bewertungen erscheinen, sobald für diese Organisation ein nutzbarer Schwachstellenkorpus vorliegt. Dann zeigt der Hinweis das Datum der verwendeten Daten.",
+    paidAccess: "Diese Installation bietet auch kostenpflichtige Updates ohne Datenfreigabe an. Aktivierung, Aktualisierungsstatus und ausgewählten Korpus finden Sie unter",
+    whyLink: "Zugang zu Schwachstellenbewertungen und Fehlerbehebung",
     eyebrow: "Sicherheitslage",
     pageTitle: "Schwachstellen",
     pageDescription:
@@ -2514,6 +2511,12 @@ export const de: Translations = {
     colChange: "Änderung",
     colWhatChanged: "Was sich geändert hat",
     levels: { high: "Hoch", normal: "Normal", low: "Niedrig" } as Record<string, string>,
+    recordedAddition: "Zugang protokolliert.",
+    recordedRemoval: "Abgang protokolliert.",
+    listedBoth: "Beide Inventarmeldungen führten den Mac als Mitglied dieser Gruppe.",
+    unidentifiedGroup: "Der Eintrag enthält keine verwendbare Jamf-Gruppen-ID. Welche Gruppe gemeint ist, ist unbekannt.",
+    previousMembershipUnknown: "Der Mac war als Mitglied aufgeführt. Die frühere Mitgliedschaft ist ungeklärt.",
+    currentMembershipUnknown: "Der Mac war zuvor als Mitglied aufgeführt. Die Mitgliedschaft zum Zeitpunkt dieser Beobachtung ist ungeklärt.",
     changeKinds: { changed: "Geändert", added: "Hinzugefügt", removed: "Entfernt", updated: "Aktualisiert" } as Record<string, string>,
     entryKinds: {
       application: "Anwendung",
@@ -2689,12 +2692,24 @@ export const de: Translations = {
       fields: "Felder, die gesendet werden dürfen",
       empty: "Für die ausgewählten Quellen sind keine Modellfelder registriert.",
       destination: "Ziel",
+      pinned: "Festes Modell",
+      loaded: "Geladenes Ollama-Modell bevorzugen",
+      preferences: "Bevorzugte Modelle in Reihenfolge",
+      fallback: "Ersatzmodell",
+      windowCheck: "Die Eingabegrenze des gewählten Modells wird bei jeder Anfrage geprüft.",
+      savedWindow: "Gespeichertes Ersatzlimit (Token)",
+      connectionHelp: "Diese Verbindung unter Endpunkt konfigurieren",
+      disclosureHelp: "Die gewählten Quellen bestimmen, welche Fakten für die Erklärung verfügbar sind. Bei einem benutzerdefinierten Attribut bleibt der gemeldete Wert in den bestätigten Fakten. Bei einem skriptbasierten Attribut können Eingabetyp und Skriptstatus an das Modell gehen. Der Skriptinhalt bleibt privat.",
       save: "Einstellungen für Erklären speichern",
       saved: "Einstellungen für Erklären gespeichert.",
       loadError: "Einstellungen für Erklären konnten nicht geladen werden. Laden Sie die Seite erneut.",
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      configureEndpoint: "Diesen Anbieter unter Endpunkt konfigurieren",
+      saveEndpointFirst: "Speichern Sie die Verbindung des Anbieters, bevor Sie Zusammenfassungen aktivieren.",
+      providerNotOffered: "Dieser Anbieter ist hier nicht verfügbar. Wählen Sie einen anderen Anbieter für Inventar-Zusammenfassungen.",
+      checkingConnections: "Gespeicherte Verbindungen werden abgerufen. Laden Sie Einstellungen › KI bei einem Lesefehler erneut.",
       "title": "Inventar-Zusammenfassungen",
       "description": "Nur relevante Änderungen senden eine separate SIEM-Zusammenfassung: Apps und ihre Befunde, Betriebssystemversion und Build, FileVault, SIP, Gatekeeper, Firewall und die Erweiterungsattribute, die das Änderungsprotokoll erfasst. Ohne Änderungen wird lokal „No updates“ gespeichert, ohne KI-Aufruf oder zusätzliches SIEM-Ereignis. Ausstehende Zusammenfassungen verfallen nach einer Stunde.",
       "disclosure": "Der ausgewählte gespeicherte Endpunkt erhält App-Namen, Versionen, Befundzahlen, ausgewählte Sicherheitsänderungen, Namen und Werte geänderter Erweiterungsattribute und Ihre Vorgabe. Stummgeschaltete Definitionen unter Einstellungen → Änderungsprotokoll bleiben dem Endpunkt fern. Geräteidentität und CVE-Listen bleiben in den deterministischen Nachweisen. Aktivieren Sie zuvor oben die KI-Funktion und die Einwilligung.",
@@ -2740,7 +2755,13 @@ export const de: Translations = {
     consentToggleOn: "Einwilligung erteilen",
     consentToggleOff: "Einwilligung widerrufen",
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
-    detectionHeading: "Wo dieser Container läuft",
+    detectionHeading: "Wo LoonInspect läuft",
+    nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
+    nativeAppleHelp: "Starten Sie fm serve auf diesem Mac und verwenden Sie das Modell system.",
+    listedModels: "Modelle von diesem Endpunkt",
+    chooseListedModel: "Ein aufgeführtes Modell auswählen",
+    modelsLoadFailed: "Die Modellliste konnte nicht gelesen werden. Prüfen Sie die Basis-URL, geben Sie bei Bedarf den API-Schlüssel ein und versuchen Sie es erneut.",
+    noListedModels: "Der Endpunkt hat keine Modelle geliefert. Prüfen Sie seine Basis-URL und verfügbaren Modelle oder geben Sie einen Modellnamen ein.",
     detectionDockerDesktopMac: "Docker Desktop unter macOS erkannt.",
     detectionDockerDesktop: "Docker Desktop erkannt; das Host-Betriebssystem ließ sich aus dem Container nicht erkennen.",
     detectionUnknown: "Laufzeitumgebung aus dem Container nicht erkannt. Wählen Sie selbst eine Karte.",
@@ -2754,7 +2775,7 @@ export const de: Translations = {
       "host.docker.internal ist aus diesem Container nicht auflösbar, der lokale Standardwert kann hier also nicht funktionieren. Geben Sie die Adresse eines Endpunkts ein, den dieser Container erreicht.",
     providersHeading: "Endpunkt",
     providerLabels: {
-      apple_fm: "Apple Foundation Models über Docker Desktop",
+      apple_fm: "Apple Foundation Models",
       openai_compatible: "OpenAI-kompatibel",
       anthropic: "Anthropic"
     },

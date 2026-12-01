@@ -7,7 +7,8 @@ from pydantic import ValidationError
 from sqlalchemy import and_, false, func, or_, select
 
 from app.core.attribute_scope import attribute_predicate
-from app.models.schema import Device, DeviceExtensionAttribute, DeviceGroupMembership
+from app.core.group_membership import current_memberships
+from app.models.schema import Device, DeviceExtensionAttribute
 from app.observations.departure import gone_for_good
 from app.schemas.patch_plans import DeviceScope, ScopeGroup
 
@@ -61,7 +62,7 @@ def rule_predicate(rule, now):
             else and_(known.where(ea.values != []).exists(), ~matching)
         )
     if rule.field == "group":
-        projection = DeviceGroupMembership
+        projection = current_memberships().c
         member = projection.group_ids.contains([rule.value])
         return and_(
             Device.mdm_connection_id == int(rule.key),
@@ -69,7 +70,7 @@ def rule_predicate(rule, now):
             .where(
                 projection.mdm_connection_id == Device.mdm_connection_id,
                 projection.subject_id == Device.external_id,
-                member if rule.operator == "is" else ~member,
+                member if rule.operator == "is" else and_(projection.complete, ~member),
             )
             .exists(),
         )

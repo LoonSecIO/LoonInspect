@@ -5,3 +5,7 @@
     pointer-events: none;
   }
 }
+
+.explain-menu-no-anchor {
+  overflow-anchor: none;
+}

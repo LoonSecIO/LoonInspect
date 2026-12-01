@@ -129,3 +129,82 @@ test('Right-clicking the Mac OS version shows verified facts with AI off', async
   await expect(panel.getByRole('note')).toHaveCount(0);
   await expect(panel.getByRole('heading', { name: /Model summary|A guess/ })).toHaveCount(0);
 });
+
+
+test('Explain survives scroll anchoring when device history arrives after right-click', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 520 });
+  const historyPoint = /\/api\/devices\/[^/]+\/history\/point\?/;
+  const historyRequested = page.waitForRequest(historyPoint);
+  const held = Promise.withResolvers();
+  await page.route(historyPoint, async route => {
+    const response = await route.fetch();
+    await held.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+
+  const main = page.getByRole('main');
+  const version = main.getByText('OS version', { exact: true }).locator('xpath=following-sibling::dd').getByText('15.4.1', { exact: true });
+  const item = page.getByRole('menuitem', { name: 'What is this?' });
+  const position = () => version.evaluate(el => ({ scroll: window.scrollY, contentTop: window.scrollY + el.getBoundingClientRect().top }));
+  let before;
+  try {
+    await page.locator('aside nav').getByRole('link', { name: 'Devices', exact: true }).click();
+    await main.getByRole('link', { name: 'smoke-mac', exact: true }).click();
+    await historyRequested;
+    // Chromium can choose a sidebar item instead. Give it the selected value as its eligible anchor.
+    await version.evaluate(el => el.setAttribute('data-smoke-anchor', ''));
+    await page.addStyleTag({ content: 'body *:not([data-smoke-anchor]):not(:has([data-smoke-anchor])) { overflow-anchor: none }' });
+    await version.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const box = await version.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+    await expect(item).toBeFocused();
+    before = await position();
+    await page.evaluate(() => {
+      window.historyRenderScrolls = [];
+      window.addEventListener('scroll', () => window.historyRenderScrolls.push(window.scrollY), true);
+    });
+  } finally {
+    held.resolve();
+  }
+
+  await expect(main.getByRole('button', { name: /Operating system: 15.4.1/ })).toBeAttached();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const after = await position();
+  expect(after.contentTop).toBeGreaterThan(before.contentTop);
+  expect(after.scroll).toBe(before.scroll);
+  const scrolls = await page.evaluate(() => window.historyRenderScrolls);
+  for (const offset of scrolls) expect(offset).toBe(before.scroll);
+  await expect(item).toBeFocused();
+  await item.click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Verified facts' })).toBeVisible();
+});
+
+test('A scroll already committed when Explain opens leaves its menu selectable', async ({ page }) => {
+  await page.locator('aside nav').getByRole('link', { name: 'Devices', exact: true }).click();
+  const main = page.getByRole('main');
+  await main.getByRole('link', { name: 'smoke-mac', exact: true }).click();
+  await main.getByRole('button', { name: /Operating system: 15.4.1/ }).waitFor();
+  const version = main.getByText('OS version', { exact: true }).locator('xpath=following-sibling::dd').getByText('15.4.1', { exact: true });
+  await version.hover();
+  await version.evaluate(el => {
+    window.pendingOpenScroll = new Promise(resolve => {
+      el.addEventListener('contextmenu', () => {
+        const before = window.scrollY;
+        window.scrollBy({ top: 1, behavior: 'instant' });
+        const atOpen = window.scrollY;
+        window.addEventListener('scroll', () => resolve({
+          before, atOpen, atDelivery: window.scrollY,
+          menuFocused: document.activeElement?.getAttribute('role') === 'menuitem',
+        }), { capture: true, once: true });
+      }, { capture: true, once: true });
+    });
+  });
+  await version.click({ button: 'right' });
+  const captured = await page.evaluate(() => window.pendingOpenScroll);
+  expect(captured.menuFocused).toBe(true);
+  expect(captured.atOpen).toBe(captured.before + 1);
+  expect(captured.atDelivery).toBe(captured.atOpen);
+  await page.getByRole('menuitem', { name: 'What is this?' }).click({ timeout: 3000 });
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Verified facts' })).toBeVisible();
+});

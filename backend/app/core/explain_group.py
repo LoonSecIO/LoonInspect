@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 
-from sqlalchemy import and_, select
+from sqlalchemy import Text, and_, case, func, select
 from sqlalchemy.orm import aliased
 
 from app.ai.explain_evidence import Fact, Reference
@@ -13,16 +13,31 @@ from app.core.attribute_values import current_answers
 from app.core.device_scope import scoped_devices
 from app.core.device_scope_queries import prepare_scope, scoped_read
 from app.core.explain_attribute import display_value, shareable_value
-from app.core.group_membership import group_rows, membership_answers, membership_transitions
+from app.core.group_membership import (
+    group_rows,
+    group_section_members,
+    membership_answers,
+    membership_edit_evidence,
+    membership_transitions,
+)
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
-from app.models.schema import DeviceChange, ObservationSection, ObservationSpan
-from app.observations.departure import open_departures
+from app.models.schema import DeviceChange, MdmConnection, ObservationSection, ObservationSpan, SubjectDeparture
+from app.observations.departure import still_gone_under_this_id
 from app.schemas.patch_plans import DeviceScope
 
 FIELDS_BY_SOURCE = {
-    "inventory": frozenset({"membership", "criterion_device_value"}),
+    "inventory": frozenset({"membership", "criterion_device_value", "nested_membership"}),
     "change_log": frozenset({"membership_since"}),
-    "definitions": frozenset({"membership_basis", "criteria_changed", "criterion_field", "criterion_comparison"}),
+    "definitions": frozenset(
+        {
+            "membership_basis",
+            "criteria_changed",
+            "criterion_field",
+            "criterion_comparison",
+            "criterion_structure",
+            "nested_definition",
+        }
+    ),
 }
 
 # Jamf Computer Inventory and Criteria Reference. Only the listed names may
@@ -119,7 +134,7 @@ async def _since(db, pop, mac, conn, gid, state):
     def same_mac(table):
         return and_(table.subject_kind == "computer", table.subject_id == mac.external_id, table.mdm_connection_id == conn)
 
-    transitions = membership_transitions(pop, same_mac, conn, gid).with_only_columns(span.id)
+    transitions = membership_transitions(pop, same_mac, conn, group_section_members(gid)).with_only_columns(span.id)
     latest = transitions.order_by(span.first_observed_at.desc(), span.first_collected_at.desc(), span.id.desc()).limit(1)
     direction = {"in": "added", "not_in": "removed"}.get(state)
     if direction:
@@ -131,6 +146,7 @@ async def _since(db, pop, mac, conn, gid, state):
                 change.entry_kind == "group_membership",
                 change.entry_identity["groupId"].astext == gid,
                 change.change == direction,
+                membership_edit_evidence().is_(None),
             )
         )
         if row:
@@ -139,50 +155,187 @@ async def _since(db, pop, mac, conn, gid, state):
     return Fact("membership_since", "Membership since", "No confirming membership change recorded")
 
 
-async def criterion_keys(db, conn, criteria):
-    """Resolve only unambiguous Jamf criterion names on this connection."""
-    if not criteria:
-        return {}
+def _current_named(conn, kind, names):
+    span, departure = ObservationSpan, SubjectDeparture
+    gone = (
+        select(departure.id)
+        .where(
+            departure.mdm_connection_id == span.mdm_connection_id,
+            departure.subject_kind == span.subject_kind,
+            func.coalesce(departure.prior_jamf_pro_id, departure.subject_id) == span.subject_id,
+            still_gone_under_this_id(),
+        )
+        .exists()
+    )
+    return select(span.subject_id).where(
+        span.is_current, span.mdm_connection_id == conn, span.subject_kind == kind, span.label.in_(names), ~gone
+    )
+
+
+def _ea_name_candidates(conn, names):
     span = ObservationSpan
-    names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
-    candidates = defaultdict(list)
     visible = (
         visible_definitions()
         .where(span.mdm_connection_id == conn, span.label.in_(names))
         .with_only_columns(span.id)
         .correlate(None)
     )
-    rows = select(span.label, span.subject_id, span.id.in_(visible)).where(
-        span.is_current,
-        span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-        span.mdm_connection_id == conn,
-        span.label.in_(names),
-    )
-    departed = await open_departures(db, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, connection_id=conn)
-    for label, definition, eligible in await db.execute(rows):
-        key = f"ea:{conn}:{definition}" if eligible and (conn, definition) not in departed else None
-        candidates[label].append(key)
+    # One row per name, including a null marker for an ambiguous or hidden definition.
+    unique_visible = case((func.count() == 1, func.min(span.subject_id).filter(span.id.in_(visible))))
+    rows = _current_named(conn, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, names).with_only_columns(span.label, unique_visible)
+    return rows.group_by(span.label)
+
+
+async def criterion_keys(db, conn, criteria):
+    """Resolve only unambiguous Jamf criterion names on this connection."""
+    names = {item.get("name") for item in criteria if isinstance(item.get("name"), str)}
+    if not names:
+        return {}
+    candidates = defaultdict(list)
+    for label, definition in await db.execute(_ea_name_candidates(conn, names)):
+        candidates[label].append(f"ea:{conn}:{definition}" if definition is not None else None)
     for name in names.intersection(CRITERION_FIELDS):
         candidates[name].append(CRITERION_FIELDS[name])
     return {name: keys[0] for name, keys in candidates.items() if len(keys) == 1 and keys[0] is not None}
 
 
-async def _criterion_facts(db, pop, conn, criteria, ref):
+# Expand one referenced definition per answer, one level deep, with a bounded operand read.
+NESTED_CRITERIA_LIMIT = 4
+NESTED_OPERAND_BYTES = 4096
+
+
+async def _nested_group(db, pop, conn, name, operator, label, ref):
+    def status(message, target=ref):
+        return Fact("nested_definition", label, f"{label} · {message}", target, model_eligible=True)
+
+    span = ObservationSpan
+    catalog = await db.scalar(select(MdmConnection.group_catalog_status).where(MdmConnection.id == conn))
+    catalog = catalog or {}
+    if "ambiguous" in catalog.values():
+        return [status("Unknown: conflicting smart and static group catalogs")]
+    if any(catalog.get(kind) not in ("observed", "empty") for kind in ("smart", "static")):
+        return [status("Unknown: incomplete smart or static group catalog")]
+    if catalog.get("census") != "complete":
+        return [status("Unknown: group census has not confirmed current definitions")]
+    ea_collision = _current_named(conn, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, ["Computer Group"]).correlate(None).exists()
+    groups = _current_named(conn, SUBJECT_COMPUTER_GROUP, [name]).where(~ea_collision).limit(2)
+    matches = (await db.scalars(groups)).all()
+    if len(matches) != 1:
+        return [status("Unknown: no unambiguous current group")]
+    gid = matches[0]
+    target = Reference("group", f"group:{conn}:{gid}")
+    body = ObservationSection.body
+    criteria = body["criteria"]
+    bounded = [
+        case((func.octet_length(criteria[i].cast(Text)) <= NESTED_OPERAND_BYTES, criteria[i]))
+        for i in range(NESTED_CRITERIA_LIMIT)
+    ]
+    length = case((func.jsonb_typeof(criteria) == "array", func.jsonb_array_length(criteria)))
+    row = (
+        await db.execute(
+            group_rows(body["smartGroup"], length, *bounded).where(span.mdm_connection_id == conn, span.subject_id == gid)
+        )
+    ).one_or_none()
+    if row is None:
+        return [status("Unknown: referenced definition not collected", target)]
+    if catalog["static" if row[0] is False else "smart"] != "observed":
+        return [status("Unknown: no current definition in the reported catalog")]
+    answer = membership_answers(pop, conn, gid).subquery()
+    state = await scoped_read(db, db.scalar(select(answer.c.answer)))
+    facts = [
+        Fact(
+            "nested_membership",
+            label + " · Referenced group",
+            f"{label} · {operator}; observed membership: {state}",
+            target,
+            model_eligible=True,
+        )
+    ]
+    if target == ref:
+        return [*facts, status("Self-reference; definition not expanded", target)]
+    if row[0] is False:
+        return [*facts, status("Referenced group is assigned by hand", target)]
+    facts.append(status("Referenced smart group", target))
+    count = row[1]
+    if count is None:
+        return [*facts, status("No recorded criteria", target)]
+    operands = [operand if isinstance(operand, dict) else {} for operand in row[2 : 2 + count]]
+    if not count:
+        facts.append(status("No recorded criteria", target))
+    facts.extend(await _criterion_facts(db, pop, conn, operands, target, parent=label))
+    if count > NESTED_CRITERIA_LIMIT:
+        facts.append(status("Additional criteria not read", target))
+    return facts
+
+
+def _criterion_structure(label, item, key, ref):
+    """Only recorded, allowlisted syntax and an authorized operand class enter this fact."""
+    tokens = []
+    conjunction = item.get("andOr")
+    if conjunction in ("and", "or"):
+        tokens.append("AND" if conjunction == "and" else "OR")
+    for field, marker in (("openingParen", "open"), ("closingParen", "close")):
+        value = item.get(field)
+        if type(value) is bool:
+            tokens.append(f"{marker}={'true' if value else 'false'}")
+    if key and key.startswith("ea:"):
+        tokens.append("extension attribute")
+    if tokens:
+        return Fact("criterion_structure", label + " · Structure", f"{label} · {', '.join(tokens)}", ref, model_eligible=True)
+    return None
+
+
+async def _criterion_facts(db, pop, conn, criteria, ref, *, parent=None):
     keys = await criterion_keys(db, conn, criteria)
     facts, answers = [], {}
+    expanded = False
     for position, item in enumerate(criteria, 1):
         name = item.get("name")
         name = name if isinstance(name, str) else ""
         key = keys.get(name)
-        label = f"Criterion {position}"
-        facts.append(Fact("criterion", label, json.dumps(item, ensure_ascii=False), ref))
+        label = f"{parent}.{position}" if parent else f"Criterion {position}"
+        # Computer Group is resolved separately and may collide with a same-name EA.
+        structure = _criterion_structure(label, item, key if name != "Computer Group" else None, ref)
+        if structure:
+            facts.append(structure)
+        if parent and not item:
+            facts.append(
+                Fact("nested_definition", label, f"{label} · Unknown: missing or oversized operand", ref, model_eligible=True)
+            )
+            continue
+        # Unresolved nested fields may be quarantined. Retain the recorded grouping without exposing their operands.
+        reader_item = (
+            item
+            if not parent or key
+            else {k: item[k] for k in ("priority", "andOr", "openingParen", "closingParen") if k in item}
+        )
+        if reader_item:
+            facts.append(Fact("criterion", label, json.dumps(reader_item, ensure_ascii=False), ref))
+        if name == "Computer Group":
+            child_name, operator = item.get("value"), item.get("searchType")
+            if not isinstance(child_name, str) or not child_name.strip() or operator not in ("member of", "not member of"):
+                facts.append(
+                    Fact("nested_definition", label, f"{label} · Unknown: unsupported group criterion", ref, model_eligible=True)
+                )
+            elif parent or expanded:
+                limitation = "Further group reference not followed (depth limit)" if parent else "Additional group not read"
+                facts.append(Fact("nested_definition", label, f"{label} · {limitation}", ref, model_eligible=True))
+            else:
+                facts.extend(await _nested_group(db, pop, conn, child_name, operator, label, ref))
+                expanded = True
+            continue
         if key is None:
             facts.append(Fact("criterion_device_value", label + " · Mac", "Not collected", ref))
             continue
         if key not in answers:
             query = current_answers(pop, key).subquery()
-            answers[key] = await scoped_read(db, db.scalar(select(query.c.answer)))
-        value = answers[key]
+            if parent:
+                large = func.octet_length(query.c.answer.cast(Text)) > NESTED_OPERAND_BYTES
+                bounded = select(case((large, None), else_=query.c.answer).label("bounded_operand"), large.label("too_large"))
+                answers[key] = (await scoped_read(db, db.execute(bounded))).one_or_none() or (None, False)
+            else:
+                answers[key] = await scoped_read(db, db.scalar(select(query.c.answer))), False
+        value, too_large = answers[key]
         target = Reference("attribute", key)
         attribute = BUILTINS.get(key)
         plain = attribute is not None and attribute.classification == "plain"
@@ -200,6 +353,17 @@ async def _criterion_facts(db, pop, conn, criteria, ref):
         ):
             comparison = f"{label} · {name}: {operator.casefold()} {threshold}"
             facts.append(Fact("criterion_comparison", label + " · Comparison", comparison, target, model_eligible=True))
+        if too_large:
+            facts.append(
+                Fact(
+                    "criterion_device_value",
+                    label + " · Mac",
+                    f"{label} · Not read: Mac value exceeds 4 KiB",
+                    target,
+                    model_eligible=True,
+                )
+            )
+            continue
         shown = display_value(value, key.startswith("ea:") and value is not None)
         # Preserve the pairing in the model JSON, which deliberately drops reader labels.
         share = shareable_value(attribute, value)

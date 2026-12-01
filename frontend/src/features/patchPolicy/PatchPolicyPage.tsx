@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { listJamfPatchTitles } from "@/features/jamfPatch/api";
 import { AppPicker } from "@/features/patchPolicy/AppPicker";
 import { pickerApps, type CatalogTitle } from "@/features/patchPolicy/apps";
+import { isDefinitionId } from "@/features/patchPolicy/definitions";
 import { SLIDER_STOPS, isSliderStop, type ReadResult, type SliderStop } from "@/features/patchPolicy/replay";
 import { REPLAY_INDEX, loadReplay } from "@/features/patchPolicy/replayIndex";
 import { ReplayView } from "@/features/patchPolicy/ReplayView";
 import {
+  WALK_SOURCES,
   channelsSetAside,
   defaultTrack,
   esrFoldedIn,
@@ -24,7 +26,7 @@ import {
 import { reasonWords, type WalkCopy } from "@/features/patchPolicy/walkCopy";
 import { WalkControls } from "@/features/patchPolicy/WalkControls";
 import { WalkView } from "@/features/patchPolicy/WalkView";
-import { describeFeed, getPatchPolicyApps, type PatchPolicyAppsResponse } from "@/features/support/patchPolicyFeed";
+import { PATCH_POLICY_FEED_ANCHOR, describeFeed, getPatchPolicyApps, type PatchPolicyAppsResponse } from "@/features/support/patchPolicyFeed";
 import { useLocale } from "@/i18n/LocaleContext";
 
 /** `/apps`'s answer: the response, or the status of a read that failed (null for no answer). */
@@ -127,8 +129,18 @@ export function PatchPolicyPage() {
   useLayoutEffect(() => {
     latest.current = params;
   }, [params]);
+  // A stop or a built-in policy definition (#954), as the address names it. The day-walk draws either,
+  // and says why it opens the first stop for one it does not offer; the reference replays draw the
+  // stops only, so an address naming a definition or anything else opens their first stop, in words.
   const asked = params.get("policy");
   const stop: SliderStop = isSliderStop(asked) ? asked : SLIDER_STOPS[0];
+  const first = copy.stops[SLIDER_STOPS[0]];
+  const fallbackNote =
+    asked === null || isSliderStop(asked)
+      ? null
+      : isDefinitionId(asked)
+        ? words.definitionOnFallback(words.definitionNames[asked] ?? asked, first)
+        : words.policyUnknown(asked, first);
 
   // `null` until each read lands. A read that FAILED is not an empty answer (#150), so each has its sentence.
   const [titles, setTitles] = useState<CatalogTitle[] | null>(null);
@@ -192,6 +204,9 @@ export function PatchPolicyPage() {
   }, [entry]);
 
   const indexed = useMemo(() => (apps ? apps.map((each) => ({ id: each.app, name: each.name, bundleIds: each.bundleIds })) : REPLAY_INDEX), [apps]);
+  const withoutDates = useMemo(() => new Set(apps?.filter(item =>
+    !item.tracks.some(track => WALK_SOURCES.some(source => sourceTrack(item, source, track.track)?.available))
+  ).map(item => item.app)), [apps]);
   const pickable = useMemo(() => pickerApps(titles ?? [], indexed), [titles, indexed]);
   // Replaced, not pushed: a drag across the slider is one visit, not six. A new app, track, source
   // or window starts the CVE list on its first page, and a new app on its own default track.
@@ -234,8 +249,9 @@ export function PatchPolicyPage() {
               selected={walking ? (app?.app ?? null) : (entry?.id ?? null)}
               onSelect={(id) => set({ app: id })}
               copy={copy}
-              labels={walking ? { has: words.appInData, none: words.appNoReference } : undefined}
+              feed={walking ? { has: words.appInData, none: words.appNoReference, withoutDates } : undefined}
             />
+            {fallback && <Link className="block text-sm underline" to={`/settings/support#${PATCH_POLICY_FEED_ANCHOR}`}>{copy.feedStatus}</Link>}
             {titles === null && <p className="text-xs text-muted-foreground">{copy.catalogLoading}</p>}
             {/* Without the catalog the list is the walk's apps or the build's replays: each mode says which. */}
             {catalogFailed && <p className="text-xs text-destructive">{(walking ? words : copy).catalogFailed}</p>}
@@ -270,11 +286,13 @@ export function PatchPolicyPage() {
                       {answer.failed.unreadable ? words.walkUnreadable(answer.failed.unreadable) : words.walkFailed(answer.failed.status)}
                     </p>
                   )}
-                  {answer?.refusal && <RefusedWalk refusal={answer.refusal} app={app.name} track={trackLabel} source={source} words={words} stops={copy.stops} />}
+                  {answer?.refusal && (
+                    <RefusedWalk refusal={answer.refusal} app={app.name} track={trackLabel} source={source} words={words} stops={{ ...copy.stops, ...words.definitionNames }} />
+                  )}
                   {answer?.walk && (
                     <WalkView
                       walk={answer.walk}
-                      stop={stop}
+                      stop={asked ?? SLIDER_STOPS[0]}
                       onStop={(next) => set({ policy: next })}
                       onPage={(next) => set({ page: next > 1 ? String(next) : null })}
                       copy={copy}
@@ -285,8 +303,11 @@ export function PatchPolicyPage() {
               )}
             </div>
           ) : (
-            <>
+            // One column beside the app list: the address's sentence, when it names what the replays do
+            // not draw, sits above whatever the replay draws.
+            <div className="min-w-0 space-y-4">
               {!entry && <p className="text-sm">{appId === null ? copy.noReplays : copy.unknownApp(appId)}</p>}
+              {entry && fallbackNote && <p className="text-sm">{fallbackNote}</p>}
               {entry && !result && <p className="text-sm text-muted-foreground">{copy.replayLoading}</p>}
               {entry && result?.refusal && (
                 <div className="space-y-1 text-sm">
@@ -297,7 +318,7 @@ export function PatchPolicyPage() {
               {entry && result?.replay && (
                 <ReplayView replay={result.replay} appName={entry.name} stop={stop} onStop={(next) => set({ policy: next })} copy={copy} />
               )}
-            </>
+            </div>
           )}
         </div>
       )}
