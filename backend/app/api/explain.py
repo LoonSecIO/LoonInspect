@@ -27,11 +27,12 @@ from app.core.crypto import StoredValueUnreadable
 from app.core.database import begin_snapshot, bound_tenant_id, get_db, session_for_tenant
 from app.core.device_scope_queries import REGEX_TIMEOUT
 from app.core.explain_attribute import FIELDS_BY_SOURCE as ATTRIBUTE_FIELDS
-from app.core.explain_attribute import attribute_facts
 from app.core.explain_change import FIELDS_BY_SOURCE, change_facts
 from app.core.explain_completion import PendingExplainReply, complete_explain
 from app.core.explain_group import FIELDS_BY_SOURCE as GROUP_FIELDS
 from app.core.explain_group import group_facts
+from app.core.explain_relationships import FIELDS_BY_SOURCE as RELATIONSHIP_FIELDS
+from app.core.explain_relationships import attribute_relationship_facts
 from app.core.ollama import select_model, selected
 from app.core.permissions import Permission
 from app.core.tenancy import set_tenant_id
@@ -113,10 +114,17 @@ KINDS["change"] = EvidenceKind(FIELDS_BY_SOURCE, _change)
 
 
 async def _attribute(db: AsyncSession, device_id: int, key: str, *, device_scope=None, settings=None):
-    return await attribute_facts(db, device_id, key, settings or await options(db), device_scope)
+    # Spike #1076: the attribute reader's facts, led by the groups whose criteria name the attribute.
+    return await attribute_relationship_facts(db, device_id, key, settings or await options(db), device_scope)
 
 
-KINDS["attribute_value"] = EvidenceKind(ATTRIBUTE_FIELDS, _attribute)
+KINDS["attribute_value"] = EvidenceKind(
+    {
+        source: ATTRIBUTE_FIELDS.get(source, frozenset()) | RELATIONSHIP_FIELDS.get(source, frozenset())
+        for source in get_args(Source)
+    },
+    _attribute,
+)
 
 
 async def _group(db: AsyncSession, device_id: int, key: str, *, device_scope=None, settings=None):

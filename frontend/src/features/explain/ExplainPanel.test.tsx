@@ -155,3 +155,23 @@ it.each([scope, null])("keeps the Mac link exact and only offers a reachable def
   expect(links.every(p => p.get("deviceScope") === raw)).toBe(true);
   expect(!!screen.queryByText(en.explain.scopedDefinition)).toBe(raw !== null);
 });
+
+it("leads with the reader's sentences and their sources, and keeps every other fact behind a closed disclosure", async () => {
+  const attribute = { target: "attribute", key: "ea:7:201" }, group = { target: "group", key: "group:7:311" };
+  const [ask] = show(async () => ({ ...base, reason: "flag_off", facts: [
+    { kind: "lead", label: "Ring", value: "This Mac's Ring is Pilot.", reference: attribute },
+    { kind: "lead", label: "Pilot Macs", value: "Jamf lists it in Pilot Macs.", reference: group },
+    { kind: "lead", label: "Policy scope: not collected", value: "Policy scope is not collected.", reference: null },
+    { kind: "description", label: "Description", value: "A rollout wave.", reference: attribute },
+    { kind: "os", label: "OS version", value: "14.6.1", reference: null }] }));
+  fireEvent.click(ask);
+  const lead = await screen.findByRole("region", { name: en.explain.lead });
+  expect(lead.querySelector("p")?.textContent).toBe("This Mac's Ring is Pilot. Jamf lists it in Pilot Macs. Policy scope is not collected.");
+  expect([...lead.querySelectorAll("li")].map(item => item.textContent)).toEqual(["Ring: A rollout wave.", "Pilot Macs", "Policy scope: not collected"]);
+  expect([...lead.querySelectorAll("a")].map(link => link.getAttribute("href")?.split("?")[0])).toEqual(["/devices/attributes/ea%3A7%3A201", "/devices/groups/7/311"]);
+  const evidence = screen.getByText(en.explain.evidence + " (2)").closest("details")!;
+  expect(evidence.open).toBe(false);
+  expect(evidence.textContent).toContain("OS version");
+  expect(screen.queryByRole("heading", { name: en.explain.verified })).toBeNull();
+  expect(screen.getByText(en.explain.reason.flag_off)).toBeTruthy();
+});

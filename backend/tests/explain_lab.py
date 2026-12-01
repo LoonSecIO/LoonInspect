@@ -64,7 +64,7 @@ DEFINITIONS = [
         "scriptContents": (
             "#!/bin/sh\n# Inventory only. A missing bundle at this path is distinct from an unreadable version.\n"
             "app='/Applications/Google Chrome.app'\nif [ ! -d \"$app\" ]; then\n    value='Missing at standard path'\nelse\n"
-            "    version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - \"$app/Contents/Info.plist\" "
+            '    version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" '
             "2>/dev/null)\n    case \"$version\" in\n        ''|*[!0-9.]*) value='Unknown' ;;\n        *) value=$version ;;\n"
             "    esac\nfi\nprintf '<result>%s</result>\\n' \"$value\"\n"
         ),
@@ -237,8 +237,8 @@ class LabJamf(FakeJamf):
         if "polic" in request.url.path.casefold():
             # Fail loudly: the finding rests on 1.5.1 never asking for policy scope.
             raise AssertionError(f"the connector asked for policy data: {request.url.path}")
-        if request.url.path == "/api/v3/computer-groups/static-groups" and not self.static_readable:
-            if request.headers.get("Authorization") == "Bearer tok":
-                self.requests.append(f"{request.method} {request.url.path}")
-                return httpx.Response(403, json={"httpStatus": 403, "errors": []})
+        denied = request.url.path == "/api/v3/computer-groups/static-groups" and not self.static_readable
+        if denied and request.headers.get("Authorization") == "Bearer tok":
+            self.requests.append(f"{request.method} {request.url.path}")
+            return httpx.Response(403, json={"httpStatus": 403, "errors": []})
         return super().handler(request)

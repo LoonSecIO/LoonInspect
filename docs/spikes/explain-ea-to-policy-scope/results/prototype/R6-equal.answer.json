@@ -1,0 +1,233 @@
+{
+ "facts": [
+  {
+   "kind": "lead",
+   "label": "LI Lab - Data Free GiB",
+   "value": "This Mac's LI Lab - Data Free GiB is 12.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "lead",
+   "label": "LI Lab - Space Check",
+   "value": "Jamf does not list it in LI Lab - Space Check, whose criteria test this attribute (less than 12).",
+   "reference": {
+    "target": "group",
+    "key": "group:1:313"
+   }
+  },
+  {
+   "kind": "lead",
+   "label": "Policy scope: not collected",
+   "value": "LoonInspect does not collect policy scope, so what that group puts a Mac in scope for is not known.",
+   "reference": null
+  },
+  {
+   "kind": "group_reference",
+   "label": "LI Lab - Space Check · Membership at last inventory",
+   "value": "Referencing group 1 · criteria test this attribute; observed membership: not_in",
+   "reference": {
+    "target": "group",
+    "key": "group:1:313"
+   }
+  },
+  {
+   "kind": "policy_scope",
+   "label": "Policy scope",
+   "value": "Not collected",
+   "reference": null
+  },
+  {
+   "kind": "current_value",
+   "label": "Current value",
+   "value": "[\"12\"]",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "privacy",
+   "label": "Model disclosure",
+   "value": "The current value is withheld from the model.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "last_change",
+   "label": "Last recorded change",
+   "value": "No recorded change",
+   "reference": null
+  },
+  {
+   "kind": "attribute_label",
+   "label": "Attribute",
+   "value": "LI Lab - Data Free GiB",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "description",
+   "label": "Description",
+   "value": "Whole GiB available on the Data volume at the last inventory. An empty result means no measurement.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "data_type",
+   "label": "Data type",
+   "value": "INTEGER",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "input_type",
+   "label": "Input type",
+   "value": "SCRIPT",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "script_status",
+   "label": "Script",
+   "value": "Script exists and was withheld. On-device execution is unverified.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "origin",
+   "label": "Origin",
+   "value": "Jamf extension attribute",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "chart_status",
+   "label": "Fleet distribution",
+   "value": "Value charts are off for this extension attribute.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "os",
+   "label": "OS version",
+   "value": "14.6.1",
+   "reference": null
+  },
+  {
+   "kind": "model",
+   "label": "Model",
+   "value": "Mac15,7",
+   "reference": null
+  },
+  {
+   "kind": "managed",
+   "label": "Managed",
+   "value": "true",
+   "reference": null
+  },
+  {
+   "kind": "last_inventory",
+   "label": "Last inventory",
+   "value": "2026-12-01T09:06:00+00:00",
+   "reference": null
+  },
+  {
+   "kind": "criterion_structure",
+   "label": "LI Lab - Space Check · Criterion 1 · Structure",
+   "value": "Criterion 1 · AND, open=false, close=false",
+   "reference": {
+    "target": "group",
+    "key": "group:1:313"
+   }
+  },
+  {
+   "kind": "criterion",
+   "label": "LI Lab - Space Check · Criterion 1",
+   "value": "{\"name\": \"Computer Group\", \"andOr\": \"and\", \"value\": \"LI Lab - Test Macs\", \"priority\": 0, \"searchType\": \"member of\", \"closingParen\": false, \"openingParen\": false}",
+   "reference": {
+    "target": "group",
+    "key": "group:1:313"
+   }
+  },
+  {
+   "kind": "nested_membership",
+   "label": "LI Lab - Space Check · Criterion 1 · Referenced group",
+   "value": "Criterion 1 · member of; observed membership: in",
+   "reference": {
+    "target": "group",
+    "key": "group:1:301"
+   }
+  },
+  {
+   "kind": "nested_definition",
+   "label": "LI Lab - Space Check · Criterion 1",
+   "value": "Criterion 1 · Referenced group is assigned by hand",
+   "reference": {
+    "target": "group",
+    "key": "group:1:301"
+   }
+  },
+  {
+   "kind": "criterion_structure",
+   "label": "LI Lab - Space Check · Criterion 2 · Structure",
+   "value": "Criterion 2 · AND, open=false, close=false, extension attribute",
+   "reference": {
+    "target": "group",
+    "key": "group:1:313"
+   }
+  },
+  {
+   "kind": "criterion",
+   "label": "LI Lab - Space Check · Criterion 2",
+   "value": "{\"name\": \"LI Lab - Data Free GiB\", \"andOr\": \"and\", \"value\": \"12\", \"priority\": 1, \"searchType\": \"less than\", \"closingParen\": false, \"openingParen\": false}",
+   "reference": {
+    "target": "group",
+    "key": "group:1:313"
+   }
+  },
+  {
+   "kind": "criterion_field",
+   "label": "LI Lab - Space Check · Criterion 2 · Field",
+   "value": "LI Lab - Data Free GiB",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  },
+  {
+   "kind": "criterion_device_value",
+   "label": "LI Lab - Space Check · Criterion 2 · Mac",
+   "value": "[\"12\"]",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:203"
+   }
+  }
+ ],
+ "summary": null,
+ "inference": null,
+ "provider": "openai_compatible",
+ "model": "qwen3.8:27b-mlx",
+ "omittedSources": [],
+ "omittedFacts": null,
+ "reason": "flag_off"
+}

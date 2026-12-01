@@ -1,0 +1,2 @@
+Missing fixture name: LI Lab - Pilot Notice
+exit 1

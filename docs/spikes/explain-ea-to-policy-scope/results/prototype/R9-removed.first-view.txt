@@ -1,0 +1,11 @@
+Attribute on device 1 ea:1:201
+Close
+What this value does here
+This Mac's LI Lab - OS Update Ring is Pilot. Jamf lists it in LI Lab - Pilot Macs, whose criteria test this attribute (is Pilot). LoonInspect does not collect policy scope, so what that group puts a Mac in scope for is not known.
+LI Lab - OS Update Ring: Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update.
+LI Lab - Pilot Macs
+Policy scope: not collected
+Evidence (27)
+AI features are off.
+What was withheld or not read
+The current value is withheld from the model.

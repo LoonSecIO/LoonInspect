@@ -110,19 +110,38 @@ function Panel({ click, close }: { click: Click; close: () => void }) {
   }
   const definitions = new Set(answer?.facts.filter(f => f.kind === "definition_change" && f.reference?.target === "change").map(f => f.reference!.key));
   const kind = target.kind as keyof typeof w.subject;
+  // Spike #1076: a reader's lead sentences are the first view, each named source follows them,
+  // and every other fact waits behind a closed disclosure. An answer without a lead is unchanged.
+  const lead = answer?.facts.filter(f => f.kind === "lead") ?? [];
+  const evidence = answer?.facts.filter(f => f.kind !== "lead") ?? [];
+  const description = evidence.find(f => f.kind === "description")?.value;
+  const facts = <dl>{evidence.map((fact, i) => {
+    const scopedDefinition = click.scope !== null && fact.reference?.target === "change" && definitions.has(fact.reference.key);
+    const to = scopedDefinition ? null : destination(fact.reference, click.scope);
+    return <div key={i} className="mb-2"><dt className="font-medium">{to ? <Link className="underline" to={to}>{fact.label}</Link> : fact.label}</dt><dd>{factText(fact)}</dd></div>;
+  })}</dl>;
   return <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
     <aside ref={dialog} role="dialog" aria-modal="true" aria-labelledby="explain-title"
       className="h-full w-full max-w-lg space-y-4 overflow-y-auto border-l bg-background p-5 text-foreground shadow-lg [overflow-wrap:anywhere]">
       <header className="flex items-start justify-between gap-3"><h2 id="explain-title" className="text-lg font-semibold">{w.subject[kind]} {target.subject.changeId ?? target.subject.deviceId} {target.subject.key}</h2>
         <button onClick={close}>{w.close}</button></header>
       {click.error !== undefined ? <p role="alert">{w.error[click.error]}</p> : !answer ? <p role="status">{w.loading}</p> : <>
-        <h3 className="font-semibold">{w.verified}</h3>
-        {answer.facts.length === 0 && <p>{w.empty}</p>}
-        <dl>{answer.facts.map((fact, i) => {
-          const scopedDefinition = click.scope !== null && fact.reference?.target === "change" && definitions.has(fact.reference.key);
-          const to = scopedDefinition ? null : destination(fact.reference, click.scope);
-          return <div key={i} className="mb-2"><dt className="font-medium">{to ? <Link className="underline" to={to}>{fact.label}</Link> : fact.label}</dt><dd>{factText(fact)}</dd></div>;
-        })}</dl>
+        {lead.length > 0 ? <>
+          <section aria-labelledby="explain-lead" className="space-y-2">
+            <h3 id="explain-lead" className="font-semibold">{w.lead}</h3>
+            <p>{lead.map(fact => fact.value).join(" ")}</p>
+            <ul className="text-sm">{lead.filter((fact, i) => lead.findIndex(f => f.label === fact.label) === i).map((fact, i) => {
+              const to = destination(fact.reference, click.scope);
+              return <li key={i}>{to ? <Link className="underline" to={to}>{fact.label}</Link> : fact.label}
+                {fact.reference?.target === "attribute" && description ? ": " + description : ""}</li>;
+            })}</ul>
+          </section>
+          <details><summary className="cursor-pointer font-semibold">{w.evidence} ({evidence.length})</summary>{facts}</details>
+        </> : <>
+          <h3 className="font-semibold">{w.verified}</h3>
+          {answer.facts.length === 0 && <p>{w.empty}</p>}
+          {facts}
+        </>}
         {click.scope !== null && definitions.size > 0 && <p>{w.scopedDefinition}</p>}
         {(answer.summary || answer.inference) && <p role="note" className="rounded border border-amber-500/60 p-3 text-sm">{w.qualityWarning}</p>}
         {answer.summary && <section className="rounded border p-3"><h3>{w.summary} · {provenance}</h3><p>{answer.summary}</p></section>}

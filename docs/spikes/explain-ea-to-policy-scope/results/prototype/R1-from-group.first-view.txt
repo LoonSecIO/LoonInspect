@@ -1,0 +1,28 @@
+Group membership on device 1 group:1:311
+Close
+Verified facts
+Membership at last inventory
+in
+Membership since
+No confirming membership change recorded
+Membership basis
+Jamf smart group membership at last inventory
+Last criteria change
+No recorded criteria change
+Criterion 1 · Structure
+Criterion 1 · AND, open=false, close=false
+Criterion 1
+{"name": "Computer Group", "andOr": "and", "value": "LI Lab - Test Macs", "priority": 0, "searchType": "member of", "closingParen": false, "openingParen": false}
+Criterion 1 · Referenced group
+Criterion 1 · member of; observed membership: in
+Criterion 1
+Criterion 1 · Referenced group is assigned by hand
+Criterion 2 · Structure
+Criterion 2 · AND, open=false, close=false, extension attribute
+Criterion 2
+{"name": "LI Lab - OS Update Ring", "andOr": "and", "value": "Pilot", "priority": 1, "searchType": "is", "closingParen": false, "openingParen": false}
+Criterion 2 · Field
+LI Lab - OS Update Ring
+Criterion 2 · Mac
+["Pilot"]
+AI features are off.

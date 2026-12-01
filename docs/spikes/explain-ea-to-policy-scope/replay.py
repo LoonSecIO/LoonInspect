@@ -31,7 +31,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "backend"))
 
-from tests import explain_lab as lab  # noqa: E402
+from tests import explain_lab as lab
 
 OLLAMA = "http://127.0.0.1:11434/v1"
 
@@ -61,7 +61,6 @@ async def main(out: Path, models: list[str]) -> None:
 
     JamfClient.http = lab_http
     jamf, twin = tenants.values()
-    out.mkdir(parents=True, exist_ok=True)
     cases: list[dict] = []
 
     async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
@@ -112,7 +111,9 @@ async def main(out: Path, models: list[str]) -> None:
                 answer = reply.json() if reply.status_code == 200 else None
                 if answer is not None:
                     (out / f"{case}.answer.json").write_text(json.dumps(answer, indent=1, ensure_ascii=False) + "\n")
-                listed = {group["name"]: tenant.lists(group["id"], mac) for group in [*tenant.static_groups, *tenant.smart_groups]}
+                listed = {
+                    group["name"]: tenant.lists(group["id"], mac) for group in [*tenant.static_groups, *tenant.smart_groups]
+                }
                 cases.append(
                     {
                         "case": case,
@@ -135,7 +136,9 @@ async def main(out: Path, models: list[str]) -> None:
             await sweep(twin, peer)
 
             # R1, facts only: the AI flag, consent and the Explain setting are all at their defaults (off).
-            await click("R1", "The lab as built. A is Pilot, in Test Macs, not in Exceptions. No policy event triggered.", a, lab.RING_ID)
+            await click(
+                "R1", "The lab as built. A is Pilot, in Test Macs, not in Exceptions. No policy event triggered.", a, lab.RING_ID
+            )
             await click(
                 "R1-from-group",
                 "The same sweep, clicked from the other side: A's membership of Pilot Macs.",
@@ -159,7 +162,11 @@ async def main(out: Path, models: list[str]) -> None:
                 card = {"model": model, "baseUrl": OLLAMA, "reasoningEffort": "none"}
                 saved = await panel.put("/api/system/ai/configs/openai_compatible", json=card)
                 assert saved.status_code == 200, (saved.status_code, saved.text)
-                options = {"enabled": True, "provider": "openai_compatible", "sources": ["inventory", "change_log", "definitions"]}
+                options = {
+                    "enabled": True,
+                    "provider": "openai_compatible",
+                    "sources": ["inventory", "change_log", "definitions"],
+                }
                 assert (await panel.put("/api/explain/settings", json=options)).status_code == 200
                 name = "R1-model-" + "".join(ch if ch.isalnum() else "-" for ch in model)
                 await click(name, f"The same sweep and the same click as R1, answered with {model} on this Mac.", a, lab.RING_ID)
@@ -180,7 +187,9 @@ async def main(out: Path, models: list[str]) -> None:
             jamf.static_members[lab.EXCEPTIONS_ID].add(a)
             jamf.submit_inventory()
             await sweep()
-            await click("R3", "A back to Pilot and added to Exceptions. Pilot Notice excludes Exceptions in the lab.", a, lab.RING_ID)
+            await click(
+                "R3", "A back to Pilot and added to Exceptions. Pilot Notice excludes Exceptions in the lab.", a, lab.RING_ID
+            )
 
             jamf.static_members[lab.TEST_MACS_ID].discard(a)
             jamf.submit_inventory()
@@ -207,7 +216,9 @@ async def main(out: Path, models: list[str]) -> None:
                 space["criteria"] = lab.lab_criteria(lab.SPACE, "less than", threshold)
                 # No inventory submission: the same snapshot, a criteria edit only.
                 observed = await sweep()
-                await click(case, f"Threshold set to {threshold}, same inventory snapshot. Sweep saw {observed}.", b, lab.SPACE_ID)
+                await click(
+                    case, f"Threshold set to {threshold}, same inventory snapshot. Sweep saw {observed}.", b, lab.SPACE_ID
+                )
             space["criteria"] = lab.lab_criteria(lab.SPACE, "less than", "20")
             jamf.values[b][lab.SPACE_ID] = []
             jamf.submit_inventory()
@@ -241,8 +252,12 @@ async def main(out: Path, models: list[str]) -> None:
             twin.group(lab.PILOT_MACS_ID)["criteria"] = lab.lab_criteria(lab.RING, "is", "Hold")
             twin.submit_inventory()
             await sweep(twin, peer)
-            await click("R8-twin-own", "Clicked on the second connection's Mac 101 (Hold).", a, lab.RING_ID, connection=peer, tenant=twin)
-            await click("R8-twin-crossed-key", "First connection's Mac, second connection's key.", a, lab.RING_ID, key_connection=peer)
+            await click(
+                "R8-twin-own", "Clicked on the second connection's Mac 101 (Hold).", a, lab.RING_ID, connection=peer, tenant=twin
+            )
+            await click(
+                "R8-twin-crossed-key", "First connection's Mac, second connection's key.", a, lab.RING_ID, key_connection=peer
+            )
             await click(
                 "R8-twin-crossed-scope",
                 "First connection's Mac under a device scope bound to the second connection.",
@@ -256,7 +271,12 @@ async def main(out: Path, models: list[str]) -> None:
             jamf.extension_attribute_definitions.append(decoy)
             jamf.values[a]["204"] = ["Pilot"]
             jamf.smart_groups.append(
-                {"id": "315", "name": "LI Lab - Decoy Literal", "siteId": "-1", "criteria": lab.lab_criteria(decoy["name"], "is", "Pilot")}
+                {
+                    "id": "315",
+                    "name": "LI Lab - Decoy Literal",
+                    "siteId": "-1",
+                    "criteria": lab.lab_criteria(decoy["name"], "is", "Pilot"),
+                }
             )
             jamf.static_groups.append({"id": "303", "name": "LI Lab - Unrelated", "siteId": "-1"})
             jamf.static_members["303"] = {a}
@@ -273,7 +293,9 @@ async def main(out: Path, models: list[str]) -> None:
             jamf.submit_inventory()
             await sweep()
             await click("R8-duplicate-name", "A second definition takes the name LI Lab - OS Update Ring.", a, lab.RING_ID)
-            jamf.extension_attribute_definitions = [d for d in jamf.extension_attribute_definitions if d["id"] not in ("204", "205")]
+            jamf.extension_attribute_definitions = [
+                d for d in jamf.extension_attribute_definitions if d["id"] not in ("204", "205")
+            ]
             del jamf.values[a]["204"], jamf.static_members["303"]
             jamf.smart_groups = [g for g in jamf.smart_groups if g["id"] != "315"]
             jamf.static_groups = [g for g in jamf.static_groups if g["id"] != "303"]
@@ -289,7 +311,9 @@ async def main(out: Path, models: list[str]) -> None:
             )
             jamf.submit_inventory()
             await sweep()
-            await click("R9-nested", "Nested Pilot requires membership of Pilot Macs; Pilot Notice targets it in the lab.", a, lab.RING_ID)
+            await click(
+                "R9-nested", "Nested Pilot requires membership of Pilot Macs; Pilot Notice targets it in the lab.", a, lab.RING_ID
+            )
             jamf.smart_groups = [g for g in jamf.smart_groups if g["id"] != lab.NESTED_PILOT_ID]
             jamf.submit_inventory()
             await sweep()
@@ -311,4 +335,5 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--model", action="append", default=[])
     arguments = parser.parse_args()
+    arguments.out.mkdir(parents=True, exist_ok=True)
     asyncio.run(main(arguments.out, arguments.model))

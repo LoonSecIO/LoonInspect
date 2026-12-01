@@ -1,0 +1,12 @@
+Attribute on device 2 ea:1:203
+Close
+What this value does here
+This Mac's LI Lab - Data Free GiB is 12. Jamf does not list it in LI Lab - Space Check, whose criteria test this attribute (less than 12). LoonInspect does not collect policy scope, so what that group puts a Mac in scope for is not known.
+LI Lab - Data Free GiB: Whole GiB available on the Data volume at the last inventory. An empty result means no measurement.
+LI Lab - Space Check
+Policy scope: not collected
+Evidence (24)
+AI features are off.
+What was withheld or not read
+The current value is withheld from the model.
+The script was withheld because on-device execution is unverified.

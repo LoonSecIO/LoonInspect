@@ -1,0 +1,116 @@
+{
+ "facts": [
+  {
+   "kind": "membership",
+   "label": "Membership at last inventory",
+   "value": "in",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "membership_since",
+   "label": "Membership since",
+   "value": "No confirming membership change recorded",
+   "reference": null
+  },
+  {
+   "kind": "membership_basis",
+   "label": "Membership basis",
+   "value": "Jamf smart group membership at last inventory",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "criteria_changed",
+   "label": "Last criteria change",
+   "value": "No recorded criteria change",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "criterion_structure",
+   "label": "Criterion 1 · Structure",
+   "value": "Criterion 1 · AND, open=false, close=false",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "criterion",
+   "label": "Criterion 1",
+   "value": "{\"name\": \"Computer Group\", \"andOr\": \"and\", \"value\": \"LI Lab - Test Macs\", \"priority\": 0, \"searchType\": \"member of\", \"closingParen\": false, \"openingParen\": false}",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "nested_membership",
+   "label": "Criterion 1 · Referenced group",
+   "value": "Criterion 1 · member of; observed membership: in",
+   "reference": {
+    "target": "group",
+    "key": "group:1:301"
+   }
+  },
+  {
+   "kind": "nested_definition",
+   "label": "Criterion 1",
+   "value": "Criterion 1 · Referenced group is assigned by hand",
+   "reference": {
+    "target": "group",
+    "key": "group:1:301"
+   }
+  },
+  {
+   "kind": "criterion_structure",
+   "label": "Criterion 2 · Structure",
+   "value": "Criterion 2 · AND, open=false, close=false, extension attribute",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "criterion",
+   "label": "Criterion 2",
+   "value": "{\"name\": \"LI Lab - OS Update Ring\", \"andOr\": \"and\", \"value\": \"Pilot\", \"priority\": 1, \"searchType\": \"is\", \"closingParen\": false, \"openingParen\": false}",
+   "reference": {
+    "target": "group",
+    "key": "group:1:311"
+   }
+  },
+  {
+   "kind": "criterion_field",
+   "label": "Criterion 2 · Field",
+   "value": "LI Lab - OS Update Ring",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:201"
+   }
+  },
+  {
+   "kind": "criterion_device_value",
+   "label": "Criterion 2 · Mac",
+   "value": "[\"Pilot\"]",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:201"
+   }
+  }
+ ],
+ "summary": null,
+ "inference": null,
+ "provider": null,
+ "model": null,
+ "omittedSources": [],
+ "omittedFacts": null,
+ "reason": "flag_off"
+}

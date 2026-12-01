@@ -29,6 +29,7 @@ export const en = {
   mcp: mcpEnglish,
   explain: { action: "Explain this", facts: "What is this?",
     close: "Close", loading: "Reading evidence…", verified: "Verified facts", empty: "No verified facts available.",
+    lead: "What this value does here", evidence: "Evidence",
     qualityWarning: "In testing, AI explanations had a low success rate. Accuracy depends heavily on the model. Check its interpretation against the verified facts before acting.",
     summary: "Model summary", guess: "A guess", omissions: "What was withheld or not read", budget: "Facts omitted from model input to fit its budget:",
     scopedDefinition: "Changes in this device scope shows Mac rows only. The related definition change is shown here as text.",

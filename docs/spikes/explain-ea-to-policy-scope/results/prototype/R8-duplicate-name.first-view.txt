@@ -1,0 +1,10 @@
+Attribute on device 1 ea:1:201
+Close
+What this value does here
+This Mac's LI Lab - OS Update Ring is Pilot. A group's criteria name an attribute called LI Lab - OS Update Ring, but that name does not resolve to this definition alone on this Jamf connection, so the reference is not attributed to it.
+LI Lab - OS Update Ring: Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update.
+Ambiguous criterion name
+Evidence (16)
+AI features are off.
+What was withheld or not read
+The current value is withheld from the model.
