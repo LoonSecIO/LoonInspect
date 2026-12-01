@@ -17,9 +17,9 @@ Create an integration in **Jamf Account › Integrations** at **Platform environ
 | --- | --- | --- |
 | `GET /blueprints/v1/blueprints` | `blueprints:read` | A page of summaries is readable. An empty page is a valid observation. |
 | `GET /blueprints/v1/blueprints/{id}` | `blueprints:read` | The returned ID matches the selected Blueprint, its scope contains the expected group ID, and its steps contain the expected component. Record any activation predicate's presence. |
-| `GET /pro/v4/computers-inventory/{id}` | `devices:read` | The same Platform token and environment header can read the designated NFR Mac. Confirm its identity privately against the direct Jamf Pro record. |
+| `GET /pro/v4/computers-inventory` with `section=GENERAL` and an exact numeric ID filter | `devices:read` | The same Platform token and environment header can read the inventory list used by LoonInspect, filtered to the designated NFR Mac. Compare its UDID privately against the direct Pro record. |
 
-The detail schema names `scope.deviceGroups` and `steps[].components[].identifier`. These are configuration evidence. Delivery and application on a Mac need device-side status; a configured component alone does not establish either. A successful inventory comparison establishes overlap for that operation only. Other LoonInspect reads, including Classic policy history, require their own evidence before any credential replacement decision. [List](https://developer.jamf.com/platform-api/reference/listblueprints) · [Detail](https://developer.jamf.com/platform-api/reference/getblueprint) · [Computer inventory](https://developer.jamf.com/platform-api/reference/get_v4-computers-inventory-id-1)
+The detail schema names `scope.deviceGroups` and `steps[].components[].identifier`. These are configuration evidence. Delivery and application on a Mac need device-side status. A successful inventory comparison establishes overlap for that operation only. Other LoonInspect reads, including Classic policy history, require their own evidence before any credential replacement decision. [List](https://developer.jamf.com/platform-api/reference/listblueprints) · [Detail](https://developer.jamf.com/platform-api/reference/getblueprint) · [Computer inventory](https://developer.jamf.com/platform-api/reference/get_v4-computers-inventory-1)
 
 ## NFR handoff
 
