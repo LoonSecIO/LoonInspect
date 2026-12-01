@@ -1,0 +1,35 @@
+Attribute on device 1 ea:1:202
+Close
+Verified facts
+Current value
+["142.0.7444.60"]
+Model disclosure
+The current value is withheld from the model.
+Last recorded change
+No recorded change
+Attribute
+LI Lab - Chrome Version
+Description
+Chrome release version at the standard app path. Reports Missing at standard path or Unknown when the release version cannot be read.
+Data type
+STRING
+Input type
+SCRIPT
+Script
+The script was withheld because on-device execution is unverified.
+Origin
+Jamf extension attribute
+Fleet distribution
+Value charts are off for this extension attribute.
+OS version
+14.6.1
+Model
+Mac15,7
+Managed
+true
+Last inventory
+2026-12-01T09:04:00+00:00
+AI features are off.
+What was withheld or not read
+The current value is withheld from the model.
+The script was withheld because on-device execution is unverified.

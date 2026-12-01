@@ -1,0 +1,35 @@
+Attribute on device 2 ea:1:203
+Close
+Verified facts
+Current value
+["12"]
+Model disclosure
+The current value is withheld from the model.
+Last recorded change
+No recorded change
+Attribute
+LI Lab - Data Free GiB
+Description
+Whole GiB available on the Data volume at the last inventory. An empty result means no measurement.
+Data type
+INTEGER
+Input type
+SCRIPT
+Script
+The script was withheld because on-device execution is unverified.
+Origin
+Jamf extension attribute
+Fleet distribution
+Value charts are off for this extension attribute.
+OS version
+14.6.1
+Model
+Mac15,7
+Managed
+true
+Last inventory
+2026-12-01T09:06:00+00:00
+AI features are off.
+What was withheld or not read
+The current value is withheld from the model.
+The script was withheld because on-device execution is unverified.

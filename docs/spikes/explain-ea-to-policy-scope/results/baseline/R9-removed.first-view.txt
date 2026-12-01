@@ -1,0 +1,38 @@
+Attribute on device 1 ea:1:201
+Close
+Verified facts
+Current value
+["Pilot"]
+Model disclosure
+The current value is withheld from the model.
+Last recorded change
+2026-12-01T09:02:00+00:00
+Previous value
+["Broad"]
+New value
+["Pilot"]
+Attribute
+LI Lab - OS Update Ring
+Description
+Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update.
+Data type
+STRING
+Input type
+POPUP
+Pop-up choices
+["Broad", "Hold", "Pilot"]
+Origin
+Jamf extension attribute
+Fleet distribution
+Value charts are off for this extension attribute.
+OS version
+14.6.1
+Model
+Mac15,7
+Managed
+true
+Last inventory
+2026-12-01T09:16:00+00:00
+AI features are off.
+What was withheld or not read
+The current value is withheld from the model.

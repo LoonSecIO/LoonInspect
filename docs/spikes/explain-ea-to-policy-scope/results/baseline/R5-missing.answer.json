@@ -1,0 +1,122 @@
+{
+ "facts": [
+  {
+   "kind": "current_value",
+   "label": "Current value",
+   "value": "[\"Missing at standard path\"]",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "privacy",
+   "label": "Model disclosure",
+   "value": "The current value is withheld from the model.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "last_change",
+   "label": "Last recorded change",
+   "value": "No recorded change",
+   "reference": null
+  },
+  {
+   "kind": "attribute_label",
+   "label": "Attribute",
+   "value": "LI Lab - Chrome Version",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "description",
+   "label": "Description",
+   "value": "Chrome release version at the standard app path. Reports Missing at standard path or Unknown when the release version cannot be read.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "data_type",
+   "label": "Data type",
+   "value": "STRING",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "input_type",
+   "label": "Input type",
+   "value": "SCRIPT",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "script_status",
+   "label": "Script",
+   "value": "Script exists and was withheld. On-device execution is unverified.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "origin",
+   "label": "Origin",
+   "value": "Jamf extension attribute",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "chart_status",
+   "label": "Fleet distribution",
+   "value": "Value charts are off for this extension attribute.",
+   "reference": {
+    "target": "attribute",
+    "key": "ea:1:202"
+   }
+  },
+  {
+   "kind": "os",
+   "label": "OS version",
+   "value": "14.6.1",
+   "reference": null
+  },
+  {
+   "kind": "model",
+   "label": "Model",
+   "value": "Mac15,7",
+   "reference": null
+  },
+  {
+   "kind": "managed",
+   "label": "Managed",
+   "value": "true",
+   "reference": null
+  },
+  {
+   "kind": "last_inventory",
+   "label": "Last inventory",
+   "value": "2026-12-01T09:04:00+00:00",
+   "reference": null
+  }
+ ],
+ "summary": null,
+ "inference": null,
+ "provider": "openai_compatible",
+ "model": "qwen3.8:27b-mlx",
+ "omittedSources": [],
+ "omittedFacts": null,
+ "reason": "flag_off"
+}

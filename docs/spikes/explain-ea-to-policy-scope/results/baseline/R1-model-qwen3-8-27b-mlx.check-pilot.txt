@@ -1,0 +1,5 @@
+Missing fixture name: LI Lab - Pilot Macs
+Missing fixture name: LI Lab - Pilot Notice
+Missing explanation of the policy scope
+Unrelated inventory or field metadata is visible
+exit 1

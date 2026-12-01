@@ -1,0 +1,36 @@
+Attribute on device 1 ea:1:201
+Close
+Verified facts
+Current value
+["Pilot"]
+Model disclosure
+The current value is withheld from the model.
+Last recorded change
+No recorded change
+Attribute
+LI Lab - OS Update Ring
+Description
+Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update.
+Data type
+STRING
+Input type
+POPUP
+Pop-up choices
+["Broad", "Hold", "Pilot"]
+Origin
+Jamf extension attribute
+Fleet distribution
+Value charts are off for this extension attribute.
+OS version
+14.6.1
+Model
+Mac15,7
+Managed
+true
+Last inventory
+2026-12-01T09:00:00+00:00
+In testing, AI explanations had a low success rate. Accuracy depends heavily on the model. Check its interpretation against the verified facts before acting.
+Model summary · OpenAI-compatible / qwen3.8:27b-mlx
+The subject is a managed Mac15,7 running macOS 14.6.1. The Jamf extension attribute 'LI Lab - OS Update Ring' is a STRING type with a POPUP input. No recorded change was observed for this attribute. The last inventory was on 2026-12-01T09:00:00+00:00. No observed value for the attribute is present in the supplied facts.
+What was withheld or not read
+The current value is withheld from the model.

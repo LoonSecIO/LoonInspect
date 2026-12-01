@@ -1,0 +1,2854 @@
+{
+ "firstSweep": {
+  "group_new": 5,
+  "ea_definition_new": 3,
+  "new": 2
+ },
+ "jamfRequestPaths": [
+  "GET /api/v1/buildings",
+  "GET /api/v1/computer-extension-attributes",
+  "GET /api/v1/departments",
+  "GET /api/v1/jamf-pro-version",
+  "GET /api/v2/computer-inventory-collection-settings",
+  "GET /api/v3/computer-groups/smart-groups",
+  "GET /api/v3/computer-groups/smart-groups/311",
+  "GET /api/v3/computer-groups/smart-groups/312",
+  "GET /api/v3/computer-groups/smart-groups/313",
+  "GET /api/v3/computer-groups/smart-groups/314",
+  "GET /api/v3/computer-groups/smart-groups/315",
+  "GET /api/v3/computer-groups/static-groups",
+  "GET /api/v4/computers-inventory",
+  "POST /api/oauth/token"
+ ],
+ "labPoliciesNeverRequested": [
+  "LI Lab - Pilot Notice",
+  "LI Lab - Browser Review",
+  "LI Lab - Space Review"
+ ],
+ "cases": [
+  {
+   "case": "R1",
+   "arranged": "The lab as built. A is Pilot, in Test Macs, not in Exceptions. No policy event triggered.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": null,
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:00:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R1-from-group",
+   "arranged": "The same sweep, clicked from the other side: A's membership of Pilot Macs.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "group_membership",
+     "subject": {
+      "deviceId": 1,
+      "key": "group:1:311"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": null,
+   "facts": [
+    [
+     "membership",
+     "Membership at last inventory",
+     "in"
+    ],
+    [
+     "membership_since",
+     "Membership since",
+     "No confirming membership change recorded"
+    ],
+    [
+     "membership_basis",
+     "Membership basis",
+     "Jamf smart group membership at last inventory"
+    ],
+    [
+     "criteria_changed",
+     "Last criteria change",
+     "No recorded criteria change"
+    ],
+    [
+     "criterion_structure",
+     "Criterion 1 · Structure",
+     "Criterion 1 · AND, open=false, close=false"
+    ],
+    [
+     "criterion",
+     "Criterion 1",
+     "{\"name\": \"Computer Group\", \"andOr\": \"and\", \"value\": \"LI Lab - Test Macs\", \"priority\": 0, \"searchType\": \"member of\", \"closingParen\": false, \"openingParen\": false}"
+    ],
+    [
+     "nested_membership",
+     "Criterion 1 · Referenced group",
+     "Criterion 1 · member of; observed membership: in"
+    ],
+    [
+     "nested_definition",
+     "Criterion 1",
+     "Criterion 1 · Referenced group is assigned by hand"
+    ],
+    [
+     "criterion_structure",
+     "Criterion 2 · Structure",
+     "Criterion 2 · AND, open=false, close=false, extension attribute"
+    ],
+    [
+     "criterion",
+     "Criterion 2",
+     "{\"name\": \"LI Lab - OS Update Ring\", \"andOr\": \"and\", \"value\": \"Pilot\", \"priority\": 1, \"searchType\": \"is\", \"closingParen\": false, \"openingParen\": false}"
+    ],
+    [
+     "criterion_field",
+     "Criterion 2 · Field",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "criterion_device_value",
+     "Criterion 2 · Mac",
+     "[\"Pilot\"]"
+    ]
+   ]
+  },
+  {
+   "case": "R1-model-qwen3-5-2b",
+   "arranged": "The same sweep and the same click as R1, answered with qwen3.5:2b on this Mac.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "unusable_reply",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.5:2b",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:00:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R1-model-qwen3-8-27b-mlx",
+   "arranged": "The same sweep and the same click as R1, answered with qwen3.8:27b-mlx on this Mac.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": null,
+   "summary": "The subject is a managed Mac15,7 running macOS 14.6.1. The Jamf extension attribute 'LI Lab - OS Update Ring' is a STRING type with a POPUP input. No recorded change was observed for this attribute. The last inventory was on 2026-12-01T09:00:00+00:00. No observed value for the attribute is present in the supplied facts.",
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:00:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R2-b",
+   "arranged": "Same sweep. B is Broad.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Broad\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:00:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R2-a-moved",
+   "arranged": "A moved to Broad, inventory submitted, swept again.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Broad\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:01:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Broad\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:01:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R3",
+   "arranged": "A back to Pilot and added to Exceptions. Pilot Notice excludes Exceptions in the lab.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": true,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:02:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R4",
+   "arranged": "A still Pilot, removed from Test Macs. The AND clause fails.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": false,
+    "LI Lab - Exceptions": true,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:03:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R5-version",
+   "arranged": "A reports a Chrome version.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:202"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"142.0.7444.60\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Chrome Version"
+    ],
+    [
+     "description",
+     "Description",
+     "Chrome release version at the standard app path. Reports Missing at standard path or Unknown when the release version cannot be read."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:04:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R5-missing",
+   "arranged": "B reports Missing at standard path.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:202"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Missing at standard path\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Chrome Version"
+    ],
+    [
+     "description",
+     "Description",
+     "Chrome release version at the standard app path. Reports Missing at standard path or Unknown when the release version cannot be read."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:04:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R5-unknown",
+   "arranged": "B reports Unknown: the bundle exists and its version could not be read.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:202"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Unknown\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:05:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Missing at standard path\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Unknown\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Chrome Version"
+    ],
+    [
+     "description",
+     "Description",
+     "Chrome release version at the standard app path. Reports Missing at standard path or Unknown when the release version cannot be read."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:05:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R6-below",
+   "arranged": "B reports 12 against less than 20.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:203"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"12\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Data Free GiB"
+    ],
+    [
+     "description",
+     "Description",
+     "Whole GiB available on the Data volume at the last inventory. An empty result means no measurement."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "INTEGER"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:06:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R6-equal",
+   "arranged": "Threshold set to 12, same inventory snapshot. Sweep saw {'group_unchanged': 4, 'group_changed': 1, 'ea_definition_unchanged': 3, 'repeat': 1, 'changed': 1}.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:203"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"12\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Data Free GiB"
+    ],
+    [
+     "description",
+     "Description",
+     "Whole GiB available on the Data volume at the last inventory. An empty result means no measurement."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "INTEGER"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:06:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R6-one-higher",
+   "arranged": "Threshold set to 13, same inventory snapshot. Sweep saw {'group_unchanged': 4, 'group_changed': 1, 'ea_definition_unchanged': 3, 'repeat': 1, 'changed': 1}.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:203"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"12\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Data Free GiB"
+    ],
+    [
+     "description",
+     "Description",
+     "Whole GiB available on the Data volume at the last inventory. An empty result means no measurement."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "INTEGER"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:06:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R6-empty",
+   "arranged": "Threshold restored to 20. B answers with an empty measurement.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:203"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "No value"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:07:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"12\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "No value"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - Data Free GiB"
+    ],
+    [
+     "description",
+     "Description",
+     "Whole GiB available on the Data volume at the last inventory. An empty result means no measurement."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "INTEGER"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "SCRIPT"
+    ],
+    [
+     "script_status",
+     "Script",
+     "Script exists and was withheld. On-device execution is unverified."
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:07:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R8-static-denied",
+   "arranged": "The API role loses Read Static Computer Groups (403), then a sweep.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:09:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R8-membership-partial",
+   "arranged": "Jamf returns one membership row without a group id.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-b",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 2,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": false,
+    "LI Lab - Chrome Check": true,
+    "LI Lab - Space Check": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Broad"
+    ],
+    "202": [
+     "Missing at standard path"
+    ],
+    "203": [
+     "12"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Broad\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "No recorded change"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:11:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R8-twin-own",
+   "arranged": "Clicked on the second connection's Mac 101 (Hold).",
+   "click": {
+    "connection": "LI Lab b",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 3,
+      "key": "ea:2:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Hold"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Hold\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:01:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Hold\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:01:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R8-twin-crossed-key",
+   "arranged": "First connection's Mac, second connection's key.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:2:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 404,
+   "reason": null,
+   "summary": null,
+   "inference": null,
+   "model": null,
+   "facts": null
+  },
+  {
+   "case": "R8-twin-crossed-scope",
+   "arranged": "First connection's Mac under a device scope bound to the second connection.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "connectionId": 2,
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 404,
+   "reason": null,
+   "summary": null,
+   "inference": null,
+   "model": null,
+   "facts": null
+  },
+  {
+   "case": "R8-twin-first",
+   "arranged": "First connection's Mac again, after the second connection changed.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:12:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R8-decoys",
+   "arranged": "A is also in a group that tests another attribute for the literal Pilot, and in an unrelated static group.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Unrelated": true,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false,
+    "LI Lab - Decoy Literal": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:13:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R8-duplicate-name",
+   "arranged": "A second definition takes the name LI Lab - OS Update Ring.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Unrelated": true,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false,
+    "LI Lab - Decoy Literal": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:14:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R9-nested",
+   "arranged": "Nested Pilot requires membership of Pilot Macs; Pilot Notice targets it in the lab.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false,
+    "LI Lab - Nested Pilot": true
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:15:00+00:00"
+    ]
+   ]
+  },
+  {
+   "case": "R9-removed",
+   "arranged": "Nested Pilot deleted and the policy target removed.",
+   "click": {
+    "connection": "LI Lab a",
+    "mac": "li-lab-mac-a",
+    "target": {
+     "kind": "attribute_value",
+     "subject": {
+      "deviceId": 1,
+      "key": "ea:1:201"
+     },
+     "deviceScope": {
+      "match": "all",
+      "rules": []
+     }
+    }
+   },
+   "labTenantLists": {
+    "LI Lab - Test Macs": true,
+    "LI Lab - Exceptions": false,
+    "LI Lab - Pilot Macs": true,
+    "LI Lab - Chrome Check": false,
+    "LI Lab - Space Check": false
+   },
+   "labTenantValues": {
+    "201": [
+     "Pilot"
+    ],
+    "202": [
+     "142.0.7444.60"
+    ],
+    "203": [
+     "64"
+    ]
+   },
+   "status": 200,
+   "reason": "flag_off",
+   "summary": null,
+   "inference": null,
+   "model": "qwen3.8:27b-mlx",
+   "facts": [
+    [
+     "current_value",
+     "Current value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "privacy",
+     "Model disclosure",
+     "The current value is withheld from the model."
+    ],
+    [
+     "last_change",
+     "Last recorded change",
+     "2026-12-01T09:02:00+00:00"
+    ],
+    [
+     "old_value",
+     "Previous value",
+     "[\"Broad\"]"
+    ],
+    [
+     "new_value",
+     "New value",
+     "[\"Pilot\"]"
+    ],
+    [
+     "attribute_label",
+     "Attribute",
+     "LI Lab - OS Update Ring"
+    ],
+    [
+     "description",
+     "Description",
+     "Assignment to a test OS rollout wave. The assignment alone does not schedule an OS update."
+    ],
+    [
+     "data_type",
+     "Data type",
+     "STRING"
+    ],
+    [
+     "input_type",
+     "Input type",
+     "POPUP"
+    ],
+    [
+     "choices",
+     "Pop-up choices",
+     "[\"Broad\", \"Hold\", \"Pilot\"]"
+    ],
+    [
+     "origin",
+     "Origin",
+     "Jamf extension attribute"
+    ],
+    [
+     "chart_status",
+     "Fleet distribution",
+     "Value charts are off for this extension attribute."
+    ],
+    [
+     "os",
+     "OS version",
+     "14.6.1"
+    ],
+    [
+     "model",
+     "Model",
+     "Mac15,7"
+    ],
+    [
+     "managed",
+     "Managed",
+     "true"
+    ],
+    [
+     "last_inventory",
+     "Last inventory",
+     "2026-12-01T09:16:00+00:00"
+    ]
+   ]
+  }
+ ]
+}
