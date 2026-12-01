@@ -43,7 +43,7 @@ export const en = {
     reason: {
       flag_off: "AI features are off.", consent_off: "AI inference is off in Data Sharing.", setting_off: "Explain is off in AI settings.",
       no_provider: "Explain has no configured provider.", inventory_disabled: "This subject needs the inventory source in Explain settings.",
-      change_log_disabled: "This subject needs the change log source in Explain settings.", context_window_unknown: "The model input limit could not be verified.",
+      change_log_disabled: "This subject needs the change log source in Explain settings.", context_window_unknown: "Explain could not verify the model’s input limit. If you use Ollama, load the selected model and retry. Check the connection in Settings → AI. For a non-Apple model, you can enter its verified context limit there.",
       evidence_changed: "The evidence changed. These are the current facts. Ask again for a new summary.",
       local_read_timeout: "Access and evidence could not be verified in time. Check database load and device scope, then retry.",
       unreachable: "The provider could not answer in time. Check its connection and try again.", unusable_reply: "The model reply could not be used. Try again.",
@@ -937,6 +937,10 @@ export const en = {
           `Showing patch-policy data dated ${asOf}, more than three days old: LoonSec's publisher last ran on ${builtAt}, more than three days ago, and the walk ends ${until}.`,
         not_published: "LoonSec's last exchange carried no patch-policy data. Nothing on this instance is wrong; report it if it lasts a day.",
         algorithm_unknown: (reads: string, published: string) => `This build reads ${reads}; LoonSec's last exchange named only ${published}. If the next exchange names the same, update LoonInspect.`,
+        // The same state when every algorithm named is older than this build's (patch_walk/1 is never
+        // published, ruled 2026-11-27): no update can reach that data, so the sentence says not to.
+        algorithmOlder: (reads: string, published: string) =>
+          `This build reads ${reads}; LoonSec's last exchange named only ${published}, which older builds read. Nothing on this instance needs updating; report it if it lasts a day.`,
         downloadFailed: (host: string, reason: string) => `The patch-policy file could not be downloaded from ${host}: ${reason}.`,
         readFailed: (path: string, reason: string) => `The patch-policy file could not be read from ${path}: ${reason}.`,
         invalid: (reason: string) => `LoonSec's patch-policy data failed its check (${reason}), so it was not stored.`
@@ -1616,12 +1620,10 @@ export const en = {
     corpusHeadingNone: "Vulnerabilities: not assessed",
     corpusBody: (date: string) =>
       `These apps were checked against a corpus generated on ${date}. Anything published since then has not been looked at, and this date only moves when the corpus is refreshed.`,
-    corpusBodyNone:
-      "Nothing here has been checked against a vulnerability corpus: either this container holds none, or data sharing is off for this organization — a corpus answers only for an organization that shares. Every row reads not assessed, and carries no date — because there is no corpus date to give.",
+    corpusBodyNone: "LoonInspect has no vulnerability assessment for this organization. Community vulnerability updates require no license key.",
     edge: (date: string) =>
       `What this corpus does not cover is named rather than hidden: an app it does not know reads outside the corpus, dated ${date} — never as zero vulnerabilities.`,
-    edgeNone:
-      "What has not been looked at is named rather than hidden: with no corpus answering here, every app reads not assessed and is dated with nothing — never as zero vulnerabilities.",
+    edgeNone: "Until vulnerability data is available, exposure is unknown.",
     stateCoveredClean: "No findings",
     stateUnknownApp: "Outside the corpus",
     stateOff: "Not assessed",
@@ -1651,23 +1653,11 @@ export const en = {
     // §4g's own words for the target, in the warning colour and carrying the corpus date:
     // the release Jamf calls latest has no row in this corpus, which is not a clean bill.
     updateUnknown: (version: string, date: string) => `updating to ${version}: not in the corpus of ${date}`,
-    // #298: where "not assessed" goes. Present tense for the absence, and no date, no
-    // "last checked", no "today" — `off` carries none. Amended 2026-09-11 (#248): the
-    // premise moved, so `whyNoCorpus` argues from "none loaded" rather than from "in this
-    // build", and `whyNoSwitch` says what data sharing now actually does. Amended again
-    // the same day, on the re-verify: `off` has **two** causes since the tier gate landed
-    // — no epoch imported, and an epoch held while this organization's data sharing is
-    // off — and every string here has to be true under both. No fourth state and no
-    // second link (#298 stands); the banner just says why in one sentence that covers
-    // both, and the *why* block names them separately because that is where detail goes.
-    whySummary: "Why this container says nothing",
-    whyNoCorpus:
-      "The lookup runs locally, against a corpus this container holds and answers from for an organization that has earned it. One of those two is missing: either no vulnerability corpus is loaded here, or data sharing is off for this organization — so nobody has looked at these versions, and nothing here has been checked against anything.",
-    whyNoSwitch:
-      "Data sharing is what earns one: an organization that shares receives the Jamf-derived corpus daily on the same exchange and answers from it, and an organization with sharing off reads not assessed even where the container holds a corpus. A licence key does not; nothing in this build reads one for vulnerability data.",
-    whyWhenItShips:
-      "Once a corpus is loaded and this organization's data sharing is on, every row moves to a dated answer — checked, or outside the corpus — and the absence stops being the whole story. Until then it is named rather than hidden.",
-    whyLink: "How the corpus and its tiers are designed (docs/vulnerabilities.md §8)",
+    whySummary: "How to get vulnerability assessments",
+    whyNoCorpus: "For community updates, an administrator can review what is shared in Settings › Data Sharing and choose a sharing tier. With sharing off, the default installation cannot assess these apps.",
+    whyNoSwitch: "If sharing is already on, check the last exchange in Data Sharing. Assessments appear once this organization has a usable vulnerability corpus. The banner then shows the date of the data used.",
+    paidAccess: "This installation also offers paid updates without community sharing. Check activation, refresh status and the selected corpus in",
+    whyLink: "Vulnerability assessment access and troubleshooting",
     // #529 — the page. One row is one build, never one CVE: that is the grain the corpus
     // is keyed on and the grain a Mac admin acts on, since you push an app update.
     eyebrow: "Posture",
@@ -2585,6 +2575,12 @@ export const en = {
     colChange: "Change",
     colWhatChanged: "What changed",
     levels: { high: "High", normal: "Normal", low: "Low" } as Record<string, string>,
+    recordedAddition: "Recorded addition.",
+    recordedRemoval: "Recorded removal.",
+    listedBoth: "Both observations listed the Mac in this group.",
+    unidentifiedGroup: "The entry has no usable Jamf group ID. Which group it refers to is unknown.",
+    previousMembershipUnknown: "The Mac was listed as a member. Earlier membership is unverified.",
+    currentMembershipUnknown: "The Mac was previously listed as a member. Membership at this observation is unverified.",
     changeKinds: { changed: "Changed", added: "Added", removed: "Removed", updated: "Updated" } as Record<string, string>,
     entryKinds: {
       application: "Application",
@@ -2758,12 +2754,24 @@ export const en = {
       fields: "Fields eligible to be sent",
       empty: "No model fields are registered for the selected sources.",
       destination: "Destination",
+      pinned: "Pinned model",
+      loaded: "Prefer a loaded Ollama model",
+      preferences: "Model preference order",
+      fallback: "Fallback model",
+      windowCheck: "Explain checks the selected model’s input limit when you ask.",
+      savedWindow: "Saved fallback limit (tokens)",
+      connectionHelp: "Configure this connection under Endpoint",
+      disclosureHelp: "The selected sources determine which facts Explain can use. For a custom attribute, its reported value stays in Verified facts. A script-backed attribute can share its input type and script status. Its script body stays private.",
       save: "Save Explain settings",
       saved: "Explain settings saved.",
       loadError: "Could not load Explain settings. Reload this page to retry.",
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      configureEndpoint: "Configure this provider under Endpoint",
+      saveEndpointFirst: "Save the provider’s connection before enabling summaries.",
+      providerNotOffered: "This provider is unavailable here. Choose another inventory summary provider.",
+      checkingConnections: "Waiting for saved connections. Reload Settings › AI if they cannot be read.",
       "title": "Inventory summaries",
       "description": "Only meaningful changes send a separate SIEM briefing: apps and their findings, OS version and build, FileVault, SIP, Gatekeeper, the firewall, and the extension attributes the Change Log records. No changes means “No updates” locally, with no AI call or extra SIEM event. Pending summaries expire after one hour.",
       "disclosure": "The selected saved endpoint receives app names, versions, finding counts, selected posture changes, the names and values of extension attributes that changed, and your preference. Mute a definition in Settings → Change Log to keep its values off the endpoint. Device identity and CVE lists remain in deterministic evidence. Enable the flag and consent above before enabling summaries.",
@@ -2811,7 +2819,13 @@ export const en = {
     consentToggleOn: "Grant consent",
     consentToggleOff: "Withdraw consent",
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
-    detectionHeading: "Where this container runs",
+    detectionHeading: "Where LoonInspect runs",
+    nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
+    nativeAppleHelp: "Start fm serve on this Mac and use the system model.",
+    listedModels: "Models from this endpoint",
+    chooseListedModel: "Choose a listed model",
+    modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",
+    noListedModels: "The endpoint returned no models. Check its base URL and available models, or enter a model name.",
     detectionDockerDesktopMac: "Docker Desktop on macOS detected.",
     detectionDockerDesktop: "Docker Desktop detected; the host OS could not be told from inside the container.",
     detectionUnknown: "Runtime not recognised from inside the container. Pick a card yourself.",
@@ -2830,7 +2844,7 @@ export const en = {
       "host.docker.internal does not resolve from this container, so the local default cannot work here. Type the address of an endpoint this container can reach.",
     providersHeading: "Endpoint",
     providerLabels: {
-      apple_fm: "Apple Foundation Models via Docker Desktop",
+      apple_fm: "Apple Foundation Models",
       openai_compatible: "OpenAI-compatible",
       anthropic: "Anthropic"
     },

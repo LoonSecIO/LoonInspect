@@ -13,7 +13,13 @@ from app.core.attribute_breakdown import chart_policy
 from app.core.attribute_values import current_answers
 from app.core.config import settings
 from app.core.device_scope import scoped_devices
-from app.core.group_membership import membership_tracked, membership_transitions
+from app.core.group_membership import (
+    group_section_members,
+    membership_tracked,
+    membership_transitions,
+    opposite_membership_span,
+    valid_group_id,
+)
 from app.models.schema import DeviceChange, ObservationSpan
 from app.observations.departure import departure_windows
 
@@ -128,6 +134,7 @@ def attribute_change_predicate(key):
             source,
             change.section == "group_memberships",
             change.entry_kind == "group_membership",
+            valid_group_id(change.entry_identity["groupId"]),
             change.entry_identity["groupId"].astext == identity,
             change.change.in_(("added", "removed")),
         )
@@ -212,8 +219,10 @@ async def history(db, key, scope, days):
     before, after = change.old_value.label("before"), change.new_value.label("after")
     if group:
         added = change.change == "added"
-        before = func.jsonb_build_object("value", case((added, "not_in"), else_="in")).label("before")
-        after = func.jsonb_build_object("value", case((added, "in"), else_="not_in")).label("after")
+        states = group_section_members(gid)
+        opposite = case((states.c.member, "in"), (span.group_memberships_complete, "not_in"), else_="unknown")
+        before = func.jsonb_build_object("value", case((added, opposite), else_="in")).label("before")
+        after = func.jsonb_build_object("value", case((added, "in"), else_=opposite)).label("after")
     predicate = attribute_change_predicate(key)
     query = (
         select(mac.mdm_connection_id, mac.external_id, stamp, before, after)
@@ -223,9 +232,14 @@ async def history(db, key, scope, days):
     cutoff = datetime.combine(start, time.min, UTC)
     identity, latest = mac.id, (stamp.desc(), change.id.desc())
     if group:
-        recorded_edits = query.add_columns(mac.id, change.collected_at, change.id.label("edit_id"))
+        # A raw ID can change JSON type while both observations still list the same group.
+        recorded_edits = (
+            query.outerjoin(span, span.id == opposite_membership_span())
+            .outerjoin(states, states.c.digest == span.section_digests["group_memberships"].astext)
+            .add_columns(mac.id, change.collected_at, case((opposite == "not_in", change.id)).label("edit_id"))
+        )
         recorded_spans = select(change.span_id).where(predicate, change.span_id.is_not(None))
-        observed = membership_transitions(pop, same_subject, int(connection), gid, recorded_spans)
+        observed = membership_transitions(pop, same_subject, int(connection), states, recorded_spans)
         events = recorded_edits.union_all(observed).subquery()
         query = select(events)
         identity, stamp = events.c.id, events.c.stamp

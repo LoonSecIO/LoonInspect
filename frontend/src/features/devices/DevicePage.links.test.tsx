@@ -28,7 +28,10 @@ it("links from a Mac's inventory, observation and Changes using exact source IDs
     ] };
     if (String(path).startsWith("/changes?")) return { items: [{ id: 1, mdmConnectionId: 11, subjectKind: "computer", subjectId: "23",
       section: "extension_attributes", entryKind: "extension_attribute", entryLabel: "Changed labels", entryIdentity: { definitionId: 5 },
-      change: "added", details: {}, newValue: {}, observedAt: "2026-11-28", collectedAt: "2026-11-28" }] };
+      change: "added", details: {}, newValue: {}, observedAt: "2026-11-28", collectedAt: "2026-11-28" },
+      { id: 2, mdmConnectionId: 7, subjectKind: "computer", subjectId: "23", section: "group_memberships",
+        entryKind: "group_membership", entryLabel: "Earlier group", entryIdentity: { groupId: "6" }, change: "removed",
+        membershipEditEvidence: "unverified_absence", details: { criteriaChanged: false }, observedAt: "2026-11-28" }] };
     return { sections: [], entries: [] };
   });
   const ask = vi.fn();
@@ -56,6 +59,7 @@ it("links from a Mac's inventory, observation and Changes using exact source IDs
   expect(screen.getAllByText("Green").length).toBeGreaterThan(0);
   expect((await link("Changed labels")).pathname).toBe("/devices/attributes/ea%3A11%3A5");
   choose(screen.getByText("Changed labels").closest("tr"), "change", { changeId: 1 });
+  choose(screen.getByRole("cell", { name: /Recorded removal.*previously listed.*unverified/ }).closest("tr"), "change", { changeId: 2 });
   fireEvent.click(screen.getByText("What the ledger holds"));
   expect((await link("Rollout group")).pathname).toBe("/devices/groups/7/5");
   expect(screen.getByText("Group without ID").closest("a")).toBeNull();

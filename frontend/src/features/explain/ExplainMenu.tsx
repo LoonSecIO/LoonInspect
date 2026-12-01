@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { CircleQuestionMark } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -22,8 +22,9 @@ function refocus(opener: HTMLElement) {
   opener.focus({ preventScroll: true });
 }
 
-export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsWithChildren<{
+export function ExplainMenuProvider({ aiAvailable, onExplain, contextKey, children }: PropsWithChildren<{
   aiAvailable: boolean;
+  contextKey?: string;
   /** `opener` already has focus again when this runs, so a dialog opened from here records
    *  it as the place to return to. */
   onExplain: (target: ExplainTarget, opener: HTMLElement) => void;
@@ -35,6 +36,15 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsW
   const item = useRef<HTMLButtonElement>(null);
   const handler = useRef(onExplain);
   useEffect(() => { handler.current = onExplain; }, [onExplain]);
+  // Back or a scope change can keep the same DOM node while changing what a click would explain.
+  const dismissForContext = useEffectEvent(() => {
+    if (menu && box.current?.contains(document.activeElement)) {
+      // After the portal unmounts, preserve focus chosen by the new page, if any.
+      queueMicrotask(() => { if (document.activeElement === document.body) refocus(menu.opener); });
+    }
+    setMenu(null);
+  });
+  useLayoutEffect(() => () => dismissForContext(), [contextKey]);
 
   useLayoutEffect(() => {
     if (!menu || !box.current) return;
@@ -44,13 +54,22 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsW
     item.current?.focus({ preventScroll: true });
   }, [menu, label]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menu) return;
+    const positions = new Map<Element, [number, number]>();
+    for (let node: Element | null = menu.opener; node; node = node.parentElement) {
+      positions.set(node, [node.scrollLeft, node.scrollTop]);
+      // Keep a late inventory render from scrolling this container to maintain its anchor.
+      node.classList.add("explain-menu-no-anchor");
+    }
     const outside = (event: PointerEvent) => {
       if (!box.current?.contains(event.target as Node)) setMenu(null);
     };
-    // A keyboard scroll (Page Down) happens with focus inside the menu, which is about to go.
-    const scrolled = () => {
+    const scrolled = (event: Event) => {
+      // Browsers can deliver the scroll that brought the opener into view after the menu has opened.
+      const node = event.target instanceof Element ? event.target : document.scrollingElement ?? document.documentElement;
+      const start = positions.get(node);
+      if (start && node.scrollLeft === start[0] && node.scrollTop === start[1]) return;
       if (box.current?.contains(document.activeElement)) refocus(menu.opener);
       setMenu(null);
     };
@@ -66,6 +85,7 @@ export function ExplainMenuProvider({ aiAvailable, onExplain, children }: PropsW
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("scroll", scrolled, true);
       gone.disconnect();
+      for (const node of positions.keys()) node.classList.remove("explain-menu-no-anchor");
     };
   }, [menu]);
 

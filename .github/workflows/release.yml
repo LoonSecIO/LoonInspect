@@ -46,7 +46,7 @@ jobs:
           echo "SHA=$sha" >> "$GITHUB_ENV"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Assume the ECR push role (it trusts v* tags once ops/aws/images.template.yml is redeployed with them, ops/aws/README.md §1)
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.AWS_ECR_PUSH_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -105,7 +105,7 @@ jobs:
       SHA: ${{ needs.images.outputs.sha }}
     steps:
       - name: Assume the ECR push role, to read the images
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.AWS_ECR_PUSH_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}

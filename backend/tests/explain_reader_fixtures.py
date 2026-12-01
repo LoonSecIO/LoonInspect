@@ -28,12 +28,13 @@ async def attribute_subject(db, connection, definition):
     return {"kind": "attribute_value", "subject": {"deviceId": device.id, "key": f"ea:{connection.id}:{definition['id']}"}}
 
 
-async def group_subject(db, connection):
+async def group_subject(db, connection, *, criteria=None, answer="reader-only sample"):
     target = await attribute_subject(db, connection, {"id": "9", "name": "Linked answer"})
     device_id = target["subject"]["deviceId"]
-    criteria = [{"priority": 1, "name": "Linked answer", "searchType": "is", "value": "sample"}]
+    if criteria is None:
+        criteria = [{"priority": 1, "name": "Linked answer", "searchType": "is", "value": "sample"}]
     await record(db, connection, contract.canonicalize_smart_group({"id": 7, "name": "Fixture", "criteria": criteria}), NOW)
-    db.add(DeviceExtensionAttribute(device_id=device_id, definition_id="9", values=["reader-only sample"], source="general"))
+    db.add(DeviceExtensionAttribute(device_id=device_id, definition_id="9", values=[answer], source="general"))
     raw = {"id": "17", "groupMemberships": [{"groupId": "7"}]}
     await record(db, connection, contract.canonicalize_computer(raw, ["group_memberships"]), NOW)
     await db.commit()

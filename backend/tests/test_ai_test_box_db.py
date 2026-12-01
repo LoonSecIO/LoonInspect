@@ -271,7 +271,7 @@ async def test_apple_takes_no_reasoning_effort_and_is_refused_before_the_gate(cl
         assert refused.status_code == 422, effort
         assert refused.json()["detail"] == (
             "Apple's on-device model takes no reasoning effort — fm serve refuses it on the system model. "
-            "Save the Apple Foundation Models via Docker Desktop card again from Settings › AI; the page sends none."
+            "Save the Apple Foundation Models card again from Settings › AI; the page sends none."
         )
     assert endpoint.requests == []
     assert await _ai_rows(db) == []
@@ -284,7 +284,7 @@ async def test_apple_takes_no_reasoning_effort_and_is_refused_before_the_gate(cl
 
 SYSTEM_ONLY = (
     "The Apple card uses only Apple's on-device model, system. pcc is Private Cloud Compute, which runs on Apple's "
-    "servers, not on this Mac. An admin saves the Apple Foundation Models via Docker Desktop card again in "
+    "servers, not on this Mac. An admin saves the Apple Foundation Models card again in "
     "Settings › AI with the model system."
 )
 

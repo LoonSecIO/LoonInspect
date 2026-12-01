@@ -13,6 +13,7 @@ export interface PickerApp {
   /** The replay to open, or `null`: an app with no reference replay yet, which is listed and cannot
    *  be picked. Never a replay of zeros. */
   replayId: string | null;
+  catalogNames: string[];
 }
 
 /**
@@ -22,17 +23,28 @@ export interface PickerApp {
  * replay's row and not a second one. With no catalog to read, the replays are still listed.
  */
 export function pickerApps(titles: readonly CatalogTitle[], index: readonly Pick<ReplayEntry, "id" | "name" | "bundleIds">[]): PickerApp[] {
-  const replayed = new Set(index.flatMap((entry) => entry.bundleIds.map((bundleId) => bundleId.toLowerCase())));
-  const others = new Map<string, string>();
+  const namesByBundle = new Map<string, Set<string>>();
   for (const title of titles) {
-    const bundleId = title.bundleId?.trim().toLowerCase() || null;
-    if (bundleId && replayed.has(bundleId)) continue;
-    const key = bundleId ?? `title:${title.name}`;
-    const known = others.get(key);
-    if (known === undefined || title.name.length < known.length) others.set(key, title.name);
+    const key = title.bundleId?.trim().toLowerCase() || `title:${title.name}`;
+    const names = namesByBundle.get(key) ?? new Set<string>();
+    names.add(title.name);
+    namesByBundle.set(key, names);
   }
-  return [
-    ...index.map((entry) => ({ key: entry.id, name: entry.name, replayId: entry.id })),
-    ...[...others].map(([key, name]) => ({ key, name, replayId: null })).sort((a, b) => a.name.localeCompare(b.name))
-  ];
+  const covered = new Set<string>();
+  const known = index.map(entry => {
+    const catalogNames = new Set<string>();
+    for (const id of entry.bundleIds) {
+      const key = id.toLowerCase();
+      covered.add(key);
+      for (const name of namesByBundle.get(key) ?? []) catalogNames.add(name);
+    }
+    return { key: entry.id, name: entry.name, replayId: entry.id, catalogNames: [...catalogNames] };
+  });
+  const others: PickerApp[] = [];
+  for (const [key, names] of namesByBundle) {
+    if (covered.has(key)) continue;
+    const catalogNames = [...names].sort((a, b) => a.length - b.length);
+    others.push({ key, name: catalogNames[0], catalogNames, replayId: null });
+  }
+  return [...known, ...others.sort((a, b) => a.name.localeCompare(b.name))];
 }

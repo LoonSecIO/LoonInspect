@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, useSearchParams } from "react-router";
+import { createMemoryRouter, MemoryRouter, RouterProvider, useSearchParams } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError, apiRequest } from "@/config/api";
 import { LocaleProvider } from "@/i18n/LocaleContext";
@@ -8,6 +8,7 @@ import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { ExplainButton } from "./ExplainMenu";
 import { ExplainPanelProvider } from "./ExplainPanel";
+import { useExplainable } from "./useExplainable";
 
 vi.mock("@/config/api", async original => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
 const auth = vi.hoisted(() => ({ admin: false }));
@@ -29,6 +30,27 @@ function show(reply: () => Promise<unknown>, rawScope: string | null = scope, ta
   return screen.getAllByRole("button", { name: /What is this|Was ist das/ });
 }
 afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); auth.admin = false; });
+it("dismisses the menu on Back even when the same value stays mounted", async () => {
+  const target = { kind: "change", subject: { changeId: 47 } };
+  function Row() {
+    return <span {...useExplainable(target)}>Selected change<ExplainButton target={target} /></span>;
+  }
+  vi.mocked(apiRequest).mockResolvedValue({ available: false });
+  const router = createMemoryRouter([{ path: "/devices", element:
+    <LocaleProvider><ExplainPanelProvider><Row /></ExplainPanelProvider></LocaleProvider> }],
+  { initialEntries: ["/devices?days=30", "/devices?days=90"], initialIndex: 1 });
+  render(<RouterProvider router={router} />);
+  const row = screen.getByText("Selected change");
+  const opener = screen.getByRole("button");
+  opener.focus();
+  fireEvent.keyDown(opener, { key: "ContextMenu" });
+  expect(document.activeElement).toBe(screen.getByRole("menuitem"));
+  await act(() => router.navigate(-1));
+  expect(screen.getByText("Selected change")).toBe(row);
+  expect(document.activeElement).toBe(opener);
+  expect(screen.queryByRole("menuitem")).toBeNull();
+  expect(vi.mocked(apiRequest).mock.calls.every(([path]) => path === "/explain/status")).toBe(true);
+});
 it.each(Object.entries(en.explain.reason))("shows current reader facts with %s", async (reason, words) => {
   const [ask] = show(async () => ({ ...base, reason, facts: reason === "local_read_timeout" ? [] : base.facts }));
   fireEvent.click(ask);
@@ -51,7 +73,7 @@ it("keeps model prose inert, orders the evidence and links exact scoped identiti
     omittedSources: ["definitions"], omittedFacts: 2 }));
   fireEvent.click(ask);
   expect((await screen.findByText("<a href='/bad'>summary</a>")).children.length).toBe(0);
-  expect(screen.getAllByRole("heading").map(h => h.textContent)).toEqual(["Group membership on device 3 group:7:A:B", "Verified facts", "Model summary · Apple Foundation Models via Docker Desktop / system", "A guess · Apple Foundation Models via Docker Desktop / system", en.explain.omissions]);
+  expect(screen.getAllByRole("heading").map(h => h.textContent)).toEqual(["Group membership on device 3 group:7:A:B", "Verified facts", "Model summary · Apple Foundation Models / system", "A guess · Apple Foundation Models / system", en.explain.omissions]);
   expect(screen.getByText(en.explain.sources.definitions)).toBeTruthy();
   const warning = screen.getByRole("note");
   expect(warning.textContent).toBe(en.explain.qualityWarning);
@@ -92,7 +114,7 @@ it("localizes disclosure and model provenance in German while keeping fleet and 
   const facts = Object.keys(de.explain.withheld).map((value, i) => ({ kind: i ? "script_status" : "privacy", label: "Disclosure", value, reference: null }));
   const [ask] = show(async () => ({ ...base, facts: [...facts, ...base.facts], summary: "Application changed.", inference: "Possibly related." }));
   fireEvent.click(ask);
-  expect(await screen.findByText("Modellzusammenfassung · Apple Foundation Models über Docker Desktop / system")).toBeTruthy();
+  expect(await screen.findByText("Modellzusammenfassung · Apple Foundation Models / system")).toBeTruthy();
   expect(screen.getByRole("note").textContent).toBe(de.explain.qualityWarning);
   for (const value of Object.values(de.explain.withheld)) expect(screen.getAllByText(value)).toHaveLength(2);
   for (const literal of ["Current observation", "Application changed.", "Possibly related."]) expect(screen.getByText(literal)).toBeTruthy();

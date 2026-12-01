@@ -16,7 +16,7 @@ import os
 import uuid as uuidlib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -452,3 +452,39 @@ async def test_the_batched_events_are_what_the_per_row_path_wrote(db, connection
     finally:
         await db.execute(delete(EventOutbox).where(EventOutbox.id > floor))
         await db.commit()
+
+
+async def test_mixed_group_id_types_derive_one_membership_and_keep_smart_flag_edits(db, connection):
+    from app.changes.derive import merge_policy_settings
+    from app.mdm.service import ingest_computer
+    from app.models.schema import DeviceChange, DeviceGroupMembership
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    numeric = {"groupId": 7, "smartGroup": False}
+    string = {"groupId": "7", "smartGroup": False}
+    smart = string | {"smartGroup": True}
+    await merge_policy_settings(db, {"minimumLevel": "low"})
+    reports = [[], [numeric, string], [numeric], [smart], [numeric | {"smartGroup": True}, smart], []]
+    # A conflict still proves membership. Only agreeing flags can establish a metadata edit.
+    reports.extend([[numeric, smart, {"groupId": "07"}], [smart], [numeric], [string]])
+    heads = []
+    for day, entries in enumerate(reports):
+        raw = {"id": "17", "general": {"reportDate": (start + timedelta(days=day)).isoformat()}, "groupMemberships": entries}
+        result = await ingest_computer(db, connection, raw, sections=["group_memberships"], aperture_digest="v0", trigger="sweep")
+        heads.append(result.head_digest)
+        ids = await db.scalar(select(DeviceGroupMembership.group_ids).filter_by(mdm_connection_id=connection.id, subject_id="17"))
+        assert ids == sorted({str(entry["groupId"]) for entry in entries})
+    assert len(set(heads[1:5])) == 4  # The v0 ledger still distinguishes the original contents.
+    rows = list(
+        await db.scalars(
+            select(DeviceChange)
+            .filter_by(mdm_connection_id=connection.id, entry_kind="group_membership")
+            .order_by(DeviceChange.observed_at, DeviceChange.id)
+        )
+    )
+    assert [row.change for row in rows] == ["added", "updated", "removed", "added", "added", "removed", "updated"]
+    assert [row.entry_identity["groupId"] for row in rows] == ["7", "7", "7", "07", "7", "07", "7"]
+    assert "smartGroup" not in rows[4].new_value
+    edit = rows[1]
+    assert edit.observed_at == start + timedelta(days=3) and edit.details["changedFields"] == ["smartGroup"]
+    assert (edit.old_value["smartGroup"], edit.new_value["smartGroup"]) == (False, True)
