@@ -53,3 +53,17 @@ def test_denied_and_unknown_reads_stay_distinct_from_empty_lists():
     with patch.object(probe, "request", return_value=({"status": 401}, {})) as req:
         denied = probe.measure("us", "env", "id", "secret", "blueprint", "", "", "")
     assert req.call_count == 1 and denied["token"] == {"status": 401}
+
+
+def test_custom_declarations_count_only_known_types():
+    kind = "com.apple.configuration.package"
+    components = [
+        {
+            "identifier": "com.jamf.ddm.custom-declarations",
+            "configuration": {"declarations": [{"type": kind, "payload": {"ManifestURL": "private"}}, {"type": "private"}]},
+        },
+        {"identifier": "com.jamf.ddm.custom-declarations"},
+    ]
+    report = probe.shape({"steps": [{"components": components}]}, "")
+    assert report["custom_declarations_by_component"] == [{kind: 1, "unrecognized": 1}, None]
+    assert "private" not in json.dumps(report)

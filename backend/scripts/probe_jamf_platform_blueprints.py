@@ -51,6 +51,36 @@ def request(host, path, headers, form=None):
         conn.close()
 
 
+KNOWN_DECLARATIONS = {
+    "com.apple.configuration." + suffix
+    for suffix in (
+        "app.managed",
+        "app.settings",
+        "content-cache.settings",
+        "external-intelligence.settings",
+        "intelligence.settings",
+        "keyboard.settings",
+        "package",
+        "screensharing.connection",
+        "screensharing.connection.group",
+        "screensharing.host.settings",
+        "siri.settings",
+    )
+}
+
+
+def declaration_types(component):
+    config = component.get("configuration")
+    items = config.get("declarations") if isinstance(config, dict) else None
+    if not isinstance(items, list):
+        return None
+    result = Counter()
+    for item in items:
+        key = item.get("type") if isinstance(item, dict) else None
+        result[key if isinstance(key, str) and key in KNOWN_DECLARATIONS else "unrecognized"] += 1
+    return dict(result)
+
+
 def shape(detail, group):
     scope = detail.get("scope")
     groups = scope.get("deviceGroups") if isinstance(scope, dict) else None
@@ -72,6 +102,8 @@ def shape(detail, group):
             for component in components:
                 key = component.get("identifier") if isinstance(component, dict) else None
                 types[key if isinstance(key, str) and key in KNOWN_COMPONENTS else "unrecognized"] += 1
+                if key == "com.jamf.ddm.custom-declarations":
+                    result.setdefault("custom_declarations_by_component", []).append(declaration_types(component))
         result["component_types"] = dict(types)
         result["steps_with_predicate"] = sum(isinstance(s, dict) and bool(s.get("activationPredicate")) for s in steps)
     return result
