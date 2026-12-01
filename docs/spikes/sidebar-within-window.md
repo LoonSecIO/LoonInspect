@@ -59,8 +59,8 @@ branch is reference only (§3.1): the implementation is cut fresh from `origin/m
 
 Why measured and not `calc(100dvh - 72px)`: a notice adds a strip and a wrapping header
 changes height with no change to the window, so a hard-coded number is wrong exactly then.
-Why not make `<main>` the scroller (a fixed-height shell): `useModal.ts` locks the page
-with `window.scrollX/scrollY`, and `PatchPolicyPage.tsx` uses `lg:sticky lg:top-24`
+Why not make `<main>` the scroller (a fixed-height shell): `useModal.ts` saves and restores
+the page's `window.scrollX/scrollY`, and `PatchPolicyPage.tsx` uses `lg:sticky lg:top-24`
 against window scroll; both would have to be re-derived. The sticky layout leaves them
 alone.
 
