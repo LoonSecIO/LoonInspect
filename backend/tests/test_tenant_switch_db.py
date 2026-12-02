@@ -147,6 +147,85 @@ async def test_a_switch_is_a_new_session_that_acts_for_the_target_and_sees_only_
     assert "second tenant's jamf" not in names
 
 
+async def test_either_tenants_policy_requires_recent_proof_for_a_replacement(admin, db, second_tenant) -> None:
+    from app.core.auth import RECENT_FACTOR_REQUIRED
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.models.schema import AuthIdentity, Tenant
+    from tests.soft_passkey import SoftPasskey
+
+    options_url = "/api/auth/passkeys/options"
+    password = {"currentPassword": ADMIN[1]}
+    options = await admin.post(options_url, json=password)
+    credential = SoftPasskey().create(options.json()["publicKey"], origin="https://switch.example.com")
+    added = await admin.post("/api/auth/passkeys", json={"name": "Original", "credential": credential})
+    assert added.status_code == 201
+    home = await db.get(Tenant, OPERATIONAL_TENANT_ID)
+    acting = await db.get(Tenant, second_tenant)
+    original_policies = home.mfa_required, acting.mfa_required
+    try:
+        switched = await admin.post("/api/auth/switch-tenant", json={"tenantId": str(second_tenant)})
+        assert switched.status_code == 200
+        admin.headers["X-CSRF-Token"] = admin.cookies["loon_csrf"]
+        for home.mfa_required, acting.mfa_required in (("admins", "off"), ("off", "admins")):
+            await db.commit()
+            refused = await admin.post(options_url, json=password)
+            assert (refused.status_code, refused.json()["detail"]) == (403, RECENT_FACTOR_REQUIRED)
+    finally:
+        home.mfa_required, acting.mfa_required = original_policies
+        await db.execute(delete(AuthIdentity).where(AuthIdentity.id == added.json()["id"]))
+        await db.commit()
+
+
+async def test_rotation_holds_the_account_and_source_session_while_issuing_the_new_session(admin, db, second_tenant, monkeypatch):
+    from app.api import auth as auth_api
+    from app.core.auth import resolve_session
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.models.schema import Account, UserSession
+
+    source = await resolve_session(db, admin.cookies["loon_session"])
+    issue = auth_api.create_session
+    locks = []
+
+    async def issue_under_lock(writer, account, **kwargs):
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as observer:
+            for model, row_id in ((Account, account.id), (UserSession, source.id)):
+                row = select(model.id).where(model.id == row_id)
+                assert await observer.scalar(row) == row_id
+                assert await observer.scalar(row.with_for_update(skip_locked=True)) is None
+                locks.append(model)
+        return await issue(writer, account, **kwargs)
+
+    monkeypatch.setattr(auth_api, "create_session", issue_under_lock)
+    assert (await admin.post("/api/auth/switch-tenant", json={"tenantId": str(second_tenant)})).status_code == 200
+    assert locks == [Account, UserSession]
+
+
+@pytest.mark.parametrize("ended_by", ["revoked_at", "expires_at"])
+async def test_a_session_rechecked_for_rotation_must_still_be_live(admin, db, ended_by):
+    from datetime import UTC, datetime, timedelta
+
+    from fastapi import HTTPException
+    from sqlalchemy import update
+
+    from app.core.auth import Principal, lock_active_session, resolve_session
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.models.schema import Account, UserSession
+
+    session = await resolve_session(db, admin.cookies["loon_session"])
+    account = await db.get(Account, session.account_id)
+    principal = Principal(account=account, permissions=frozenset(), auth_method="session", session=session)
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as writer:
+        await writer.execute(
+            update(UserSession).where(UserSession.id == session.id).values({ended_by: datetime.now(UTC) - timedelta(seconds=1)})
+        )
+        await writer.commit()
+    with pytest.raises(HTTPException) as refused:
+        await lock_active_session(db, principal)
+    assert (refused.value.status_code, refused.value.detail) == (401, "Not authenticated")
+
+
 async def test_a_tenant_without_a_membership_is_refused(admin, second_tenant) -> None:
     refused = await admin.post("/api/auth/switch-tenant", json={"tenantId": str(uuidlib.uuid4())})
     assert refused.status_code == 403

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import _clear_failures, _client_ip, _get_attempt, _record_failure
 from app.core import mfa
 from app.core.audit import AuditAction, audit
-from app.core.auth import Principal, as_utc, current_principal
+from app.core.auth import Principal, as_utc, authorize_factor_change, current_principal
 from app.core.database import get_db
 from app.models.schema import AuthIdentity
 from app.schemas.mfa import MfaCodeRequest, MfaConfirmOut, MfaEnrolOut, MfaStatusOut
@@ -49,6 +49,7 @@ async def enrol(principal: Principal = Depends(current_principal), db: AsyncSess
     """A fresh secret, shown once. Replaces an unconfirmed enrolment; a confirmed one has to
     be removed first, so a session that was hijacked cannot quietly swap the factor."""
     _session_only(principal)
+    await authorize_factor_change(db, principal)
     account = principal.account
     identity = mfa.identity_for(account)
     if identity is not None and identity.confirmed_at is not None:
@@ -75,6 +76,7 @@ async def confirm(
     """One valid code proves the phone holds the secret; from then on the password alone
     no longer signs this account in. Answers with the recovery codes, once."""
     _session_only(principal)
+    await authorize_factor_change(db, principal)
     account = principal.account
     identity = mfa.identity_for(account)
     if identity is None or identity.confirmed_at is not None or not identity.secret_encrypted:
