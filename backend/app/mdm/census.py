@@ -27,6 +27,7 @@ from app.changes.derive import CollapsedDeparture
 from app.core.findings import close_departed_device_findings
 from app.core.runs import fence_write
 from app.core.runs import log as run_log
+from app.mdm.definition_script import write_definition_script
 from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import MdmConnection, Run
 from app.observations.departure import DEPARTURE_TAIL_DAYS, SKIP_COLLAPSED, reconcile_census, tail_counts
@@ -48,6 +49,7 @@ async def _reconcile_departures(
     verdict carries the rows. A census that departed a group and then failed to commit has
     told no SIEM that it did."""
     at = datetime.now(UTC)
+    logs = []
     for subject_kind, observed in ((SUBJECT_COMPUTER_GROUP, groups), (SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, definitions)):
         fence_write(db)
         verdict = await reconcile_census(
@@ -58,11 +60,18 @@ async def _reconcile_departures(
             at=at,
             census_run_id=run.id if run is not None else None,
         )
+        if subject_kind == SUBJECT_COMPUTER_GROUP:
+            connection.group_catalog_status = {**(connection.group_catalog_status or {}), "census": verdict.skipped or "complete"}
+        if subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION:
+            for row in verdict.departed:
+                await write_definition_script(db, connection.id, row.subject_id, None)
         emitted = await emit_census_events(db, connection=connection, verdict=verdict, at=at)
         if run is not None:
             level = "warning" if verdict.skipped else "info"
-            await run_log(db, run, level, "departures reconciled", **verdict.as_log(), eventsEnqueued=emitted)
+            logs.append((level, verdict.as_log(), emitted))
     await db.commit()
+    for level, details, emitted in logs:
+        await run_log(db, run, level, "departures reconciled", **details, eventsEnqueued=emitted)
 
 
 async def _log_collapsed_departures(db: AsyncSession, run: Run, collapsed: Mapping[tuple[str, str], CollapsedDeparture]) -> None:

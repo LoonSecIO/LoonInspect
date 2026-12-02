@@ -448,10 +448,13 @@ ignores it, which is the same clause every other field of this response lives un
 
 **The patch-policy document rides the same response** (#614, consent-gated as ruled R21 on
 2026-11-24). Beside `corpus`, the response may carry `patch_policy`, a map from the algorithm
-that reads the document to a link of the corpus's shape, all three keys or none:
+that reads the document to a link of the corpus's shape, all three keys or none. This build reads
+`patch_walk/2`, the walk of the eight stops whose labels are the days waited and of the built-in
+policy definitions beside them (#954), each held to a published check of its own; publication
+starts there, and `patch_walk/1` is never published (ruled 2026-11-27):
 
 ```jsonc
-"patch_policy": { "patch_walk/1": { "signature": "<doc_id>", "asof": "2026-11-23T20:00:00Z", "url": "https://…",
+"patch_policy": { "patch_walk/2": { "signature": "<doc_id>", "asof": "2026-11-23T20:00:00Z", "url": "https://…",
                                     "built_at": "2026-11-24T07:12:03Z" } }
 ```
 
@@ -766,3 +769,21 @@ reads only this page.
   (Settings › Intelligence Access) is separate and needs no sharing, and either route keeps
   update eligibility on its own (`backend/tests/test_v2_release_gate_db.py`). Not anonymity:
   the receipt is linkable to this instance's submission UUID.
+
+## Sensitive fleet text
+
+Fleet text that holds secrets, an extension attribute's script first, has a dedicated,
+tenant-isolated store. Bodies are encrypted with the instance key and take part in its
+ordinary rotation. The store holds one current body for each owner: a kind of object and
+its id on one connection. Deleting the connection clears its bodies, and no observation
+holds a script body. An EA-enabled sweep replaces the encrypted current body on a successful read. A type
+change or confirmed departure clears it in the same transaction. The Definition panel
+requires connection editing permission to reveal the current script.
+
+A script edit is recorded as "script changed" with empty old and new values, so the change
+lists, reports, exports and outbound events that read that record receive neither the
+script nor its digest. The same restriction applies to sharing and MCP.
+
+Sensitive text inference requires trusted runtime evidence that this request executes
+on the device. The current adapters supply no such evidence, so every configured
+destination is refused, including Apple Foundation Models and loopback services.

@@ -54,7 +54,7 @@ from app.schemas.payload import MdmProvider, SyncStatus
 logger = logging.getLogger(__name__)
 
 DEFAULT_SWEEP_NAME = "Full device sweep"
-DEFAULT_CATALOG_NAME = "Smart group definitions"
+DEFAULT_CATALOG_NAME = "Group definitions"
 DEFAULT_WEBHOOK_NAME = "Webhook"
 
 

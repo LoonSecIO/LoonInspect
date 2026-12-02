@@ -83,7 +83,7 @@ span's section contents by digest, diffs:
 
 - scalar sections leaf by leaf on the canonical documents (dotted paths; lists such as
   FileVault users or group criteria are compared whole), producing `changed` rows with
-  `old`/`new`;
+  `old`/`new`. An EA script edit records a high-level “script changed” row without values;
 - list sections as entry sets, then pairs removed/added entries by the kind's identity so
   a change within an entry is one `updated` naming `changedFields`;
 
@@ -132,7 +132,7 @@ since body keys freeze at the public flip. Nineteen keys:
 | `event` | `device.change` — the family's single subscribable type, whatever the sourcetype |
 | `jobID` | The run. Hoisted to the root on every family (#220), so one bare `jobID=$id$` joins them all |
 | `deviceMeta` | #189's block, whole — and **the only place this event names the device** |
-| `subjectKind` | `computer` \| `computer_group` |
+| `subjectKind` | `computer` \| `computer_group` \| `extension_attribute_definition` |
 | `subjectLabel` | The subject's own name. Equal to `deviceMeta.hostName` for a computer; for a smart group it is the only name the event carries |
 | `udid` | The Mac's UDID. Absent on a group |
 | `observedAt` | When the device was observed — see the note below |
@@ -143,7 +143,7 @@ since body keys freeze at the public flip. Nineteen keys:
 | `entryIdentity` | The entry's identity fields, whatever the kind — so one search reads `entryIdentity.name` without a per-kind table |
 | `entryLabel` | The kind's own label field where it declares one. Absent for applications, local user accounts, certificates and software updates |
 | `change` | `added` \| `removed` \| `updated` \| `changed` |
-| `old` / `new` | The entry or value on each side. `old` is absent on `added`, `new` on `removed` |
+| `old` / `new` | The entry or value on each side. `old` is absent on `added`, `new` on `removed`. Both are absent on a script edit |
 | `level` | `high` \| `normal` \| `low` — the policy's grade, what a saved search alerts on |
 | `details` | Per-change extras: `changedFields`, `criteriaChanged`, `collapsedSystemApps`, `objectDeparted` / `departedAt` |
 | `spanID` / `previousSpanID` | Both ledger spans, so any change walks back to its evidence |

@@ -858,3 +858,41 @@ async def test_web_only_process_reports_not_running_only_when_nothing_drains_inv
     assert live["state"] == "not_running" and "scheduler_enabled" in live["nextCheck"]
     monkeypatch.setattr(settings, "scheduler_enabled", True)
     assert (await live_report(db))["state"] != "not_running"
+
+
+async def test_native_apple_endpoint_can_be_saved_then_used_for_inventory(summary_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.ai import host_detect
+    from app.ai.providers import Provider
+    from app.api import ai, inventory_summaries
+    from app.models.schema import AIProviderConfig
+    from app.schemas.ai import AIConfigIn
+
+    db, _ = summary_db
+    await db.execute(delete(AIProviderConfig))
+    await db.commit()
+    monkeypatch.setattr(host_detect.settings, "instance_kind", "mac-app")
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(host_detect.platform, "machine", lambda: "arm64")
+    assert (await ai.host(db)).runtime == "mac_app"
+    providers = {entry.provider: entry for entry in (await ai.list_providers(db)).entries}
+    apple = providers[Provider.apple_fm]
+    assert (apple.base_url, apple.model, apple.uses_host_reach) == ("http://127.0.0.1:1976/v1", "system", False)
+    assert providers[Provider.openai_compatible].base_url == "http://127.0.0.1:11434/v1"
+
+    await inventory_summaries.save(inventory_summaries.Options(enabled=False), db)
+    options = inventory_summaries.Options(enabled=True)
+    with pytest.raises(HTTPException, match="select Apple Foundation Models") as error:
+        await inventory_summaries.save(options, db)
+    assert error.value.status_code == 409
+    await ai.save_provider_config(
+        Provider.apple_fm,
+        AIConfigIn(base_url=apple.base_url, model=apple.model, host_reach="custom"),
+        SimpleNamespace(account=SimpleNamespace(email="admin@example.test")),
+        db,
+    )
+    await inventory_summaries.save(options, db)
+    assert await inventory_summaries.options(db) == options

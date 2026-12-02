@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.wire_vocabulary import SECTION_WRAPPERS
-from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, V0_SECTIONS
+from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, V0_SECTIONS, has_group_id
 from app.models.schema import Collection, Device, ObservationAperture, ObservationEntry, ObservationSection, ObservationSpan
 from app.observations.departure import open_departures
 from app.observations.ledger import current_span
@@ -152,7 +152,7 @@ async def _groups(db: AsyncSession, connection_id: int, entries: tuple[ObservedE
                 select(ObservationSpan.subject_id, ObservationSpan.label).where(
                     ObservationSpan.mdm_connection_id == connection_id,
                     ObservationSpan.subject_kind == SUBJECT_COMPUTER_GROUP,
-                    ObservationSpan.is_current.is_(True),
+                    ObservationSpan.is_current,
                     ObservationSpan.subject_id.in_(ids),
                 )
             )
@@ -195,15 +195,17 @@ async def device_observation(db: AsyncSession, device: Device) -> DeviceObservat
     for name, wrapper in SECTION_WRAPPERS.items():
         digest = digests.get(name)
         body, entries = (await _section(db, name, digest)) if digest else (None, ())
+        if name == _GROUP_MEMBERSHIPS:
+            group_entries = entries = tuple(e for e in entries if has_group_id(e.body))
         populated = bool(body) or bool(entries)
         state = classify(digested=digest is not None, populated=populated, in_sweep=name in in_sweep)
+        if name == _GROUP_MEMBERSHIPS and state == EMPTY and not span.group_memberships_complete:
+            state = NOT_OBSERVED
         sections.append(
             SectionObservation(
                 name=name, wrapper=wrapper, state=state, body=body if state == PRESENT and body else None, entries=entries
             )
         )
-        if name == _GROUP_MEMBERSHIPS:
-            group_entries = entries
 
     return DeviceObservation(
         device_id=device.id,

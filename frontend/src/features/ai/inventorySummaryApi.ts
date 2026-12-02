@@ -1,8 +1,11 @@
 import { apiRequest } from "@/config/api";
 
+export const summaryProviders = ["apple_fm", "openai_compatible"] as const;
+export type SummaryProvider = typeof summaryProviders[number];
+
 export interface SummaryOptions {
   enabled: boolean;
-  provider: string;
+  provider: SummaryProvider;
   preprompt: string;
   intervalSeconds: number;
 }

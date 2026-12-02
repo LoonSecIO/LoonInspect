@@ -234,6 +234,19 @@ it got before, the closest filters; one that talks it into refusing gets nothing
 reaches a row the filters could not.
 
 
+Kyle, 2026-08-29, on what a model may do in this product, written down here on 2026-11-28
+because it was recorded nowhere in the repository (#984): a model compresses what the
+product already knows. It never concludes.
+
+Kyle, 2026-11-28, for Explain alone (#960, ruling 5): the reader sees the facts code
+selected first. Explain may then show one inference, labelled as the model's guess. A
+click asks for one answer, and there is no typed follow-up. This amends the rule above
+for this slot and for no other.
+
+Kyle, 2026-11-28, on script text (#976). Keep only the current encrypted body.
+Change reports say the script changed and omit its digest. Inference requires verified
+on-device execution. Current adapters cannot establish that fact and withhold the body.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -273,3 +286,36 @@ apart from them (P2). Its output is a closed list, one to three distinct codes t
 words each code itself, so the model has no text channel to the page (P4). `FleetBriefing.tsx` is in S4's text-only scan. Nothing it returns is
 stored or applied: it only picks which of the report's own counts lead (P5). `tests/test_fleet_briefing.py` holds the reply corpus, and
 `tests/test_fleet_briefing_db.py` what leaves.
+
+## Explain boundary (#984, 2026-11-28)
+
+Explain exposes tenant settings and availability. The evidence and answer paths in
+#986 to #995 follow this contract and each kind lands with the tests §6 asks for.
+
+A request declares a kind and its subject. The server checks access to the subject and
+reads the enabled evidence sources. Page text, selections and free-form questions are
+outside the input contract. The reader receives linkable facts even with AI off or if a
+provider fails. Fleet values, definitions and scripts are untrusted data.
+
+The model's copy contains only eligible facts. Personal values stay in the reader's copy.
+Including script text requires both permission for the reader to see the script (#977)
+and trusted runtime verification that this request executes on the device (#976).
+A reply based on a script could disclose its contents to the reader. Current adapters
+cannot verify execution, so the model's copy omits the script and the facts say why.
+The builder sanitises fleet text, marks truncated values and drops whole lower-priority
+facts to fit the context budget. Static instructions are separate from the JSON data.
+The share log records the actual field names, destination and requested model before
+dispatch through the adapter, under the feature code `explain`.
+
+The evidence builder (#986) counts the UTF-8 bytes of the instructions and serialized
+JSON against the context budget after reserving space for chat framing and the reply.
+Its pure tests exercise the reader and model copies independently of any provider.
+
+One bounded call can return a plain-text `summary` and an optional plain-text `inference`.
+Reject extra fields, markup, and any number in the summary or the inference that the facts
+do not contain: no number in the product comes from a model (`v-never.md`), and a guess is
+no exception.
+Render accepted text as text, keeping the guess separate from the summary. On refusal,
+timeout or invalid output, the reader still has the facts. The answer cannot take an
+action or alter a record. AI Activity records the outcome. Neither the answer nor the
+evidence is exported to Splunk, and model output is never saved.

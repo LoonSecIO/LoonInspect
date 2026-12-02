@@ -33,8 +33,8 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.adapters import MAX_MODEL_ID_CHARS, AdapterError, CompletionRequest, complete, list_models
-from app.ai.host_detect import read_host_detection
+from app.ai.adapters import MAX_MODEL_ID_CHARS, AdapterError, CompletionRequest, complete, list_models, pinned_window
+from app.ai.host_detect import apple_system_window, is_native_mac_app, read_host_detection
 from app.ai.providers import (
     ANTHROPIC_MODELS,
     APPLE_FM_MODELS,
@@ -47,15 +47,17 @@ from app.ai.providers import (
     Wire,
     apple_model_refused,
     default_base_url,
+    effective_reach,
     hostname_for,
     presented_host,
 )
-from app.core.ai import AIConsentMissing, AIFeaturesDisabled, require_ai
+from app.core.ai import AIConsentMissing, AIFeaturesDisabled, metadata_admission, require_ai
 from app.core.ai_activity import activity_report, live_report
 from app.core.ai_configs import SavedConfig, delete_config, keeps_key, list_configs, save_config, saved_config
 from app.core.ai_usage import RETENTION_DAYS, accepted, recorder, usage_report
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
+from app.core.config import settings as deployment
 from app.core.database import get_db
 from app.core.egress import (
     BlockedBaseUrl,
@@ -102,7 +104,7 @@ transport_override: httpx.AsyncBaseTransport | None = None
 # The names on the Settings > AI cards. An operator reads these; the wire values
 # (apple_fm, openai_compatible) are nobody's vocabulary (docs/diagnosability.md §3).
 CARD_LABELS: dict[Provider, str] = {
-    Provider.apple_fm: "Apple Foundation Models via Docker Desktop",
+    Provider.apple_fm: "Apple Foundation Models",
     Provider.openai_compatible: "OpenAI-compatible",
     Provider.anthropic: "Anthropic",
 }
@@ -189,7 +191,7 @@ async def judged_endpoint(
     if defaults.key == "required" and not carries_key:
         raise HTTPException(status_code=422, detail=f"{provider.value} needs an API key")
 
-    reach = host_reach or (HostReach.docker_desktop if defaults.uses_host_reach else HostReach.custom)
+    reach = effective_reach(provider, host_reach)
     if reach not in IMPLEMENTED_REACH:
         try:
             hostname_for(reach)
@@ -204,6 +206,47 @@ async def judged_endpoint(
     return WIRE_FOR[provider], judged, destination_for_log(judged), presented_host(reach, judged)
 
 
+async def selected_window(db, config, selection, base, destination, host, transport):
+    """A window belongs to the exact endpoint and the concrete model this selection will call."""
+    provider, model = Provider(config.provider), selected(selection)
+    if apple_model_refused(provider, model):
+        return None
+    window = selection.get("contextTokens")
+    if window is None and selection["reason"] == "pinned":
+        url = httpx.URL(base)
+        # Older native and Docker saves use the default Ollama address with no service type.
+        standard_ollama = (
+            config.service_kind in (None, "auto")
+            and url.host in {"127.0.0.1", "localhost", "::1", hostname_for(HostReach.docker_desktop)}
+            and url.port == 11434
+            and url.path == "/v1"
+        )
+        window = await pinned_window(
+            WIRE_FOR[provider],
+            base,
+            model,
+            ollama=provider is Provider.openai_compatible and (config.service_kind == "ollama" or standard_ollama),
+            key=config.api_key_encrypted,
+            host=host,
+            transport=transport,
+            admit_metadata=metadata_admission(db, AI_MODEL_LISTING_FEATURE, destination),
+        )
+    if window is not None:
+        return window
+    if provider is Provider.apple_fm:
+        if host != presented_host(HostReach(deployment.apple_fm_host_reach), base):
+            return None
+        return apple_system_window(base, deployment.apple_fm_host_endpoint, deployment.apple_fm_host_version)
+    return (matching_window(config, base, model, host) or {}).get("tokens")
+
+
+def matching_window(config, base, model, host):
+    confirmed = config.verified_window or {}
+    bound_host = presented_host(effective_reach(config.provider, confirmed.get("host_reach")), base)
+    identity = (confirmed.get("base_url"), confirmed.get("model"), bound_host)
+    return confirmed if identity == (base, model, host) else None
+
+
 @router.get(
     "/providers",
     response_model=ProvidersOut,
@@ -213,16 +256,17 @@ async def list_providers(db: AsyncSession = Depends(get_db)) -> ProvidersOut:
     """What the cards fill in, served rather than duplicated in the SPA so there is
     one table (``app.ai.providers``). Behind the flag, like everything else in the area."""
     await _flag_or_409(db, AI_PROVIDER_TABLE_FEATURE)
+    native = is_native_mac_app()
     return ProvidersOut(
         entries=[
             ProviderEntryOut(
                 provider=d.provider,
                 wire=d.wire,
-                base_url=default_base_url(d.provider),
+                base_url=d.base_url.format(host="127.0.0.1") if native else default_base_url(d.provider),
                 model=d.model,
                 key=d.key,
                 reasoning_effort=d.reasoning_effort,
-                uses_host_reach=d.uses_host_reach,
+                uses_host_reach=d.uses_host_reach and not native,
                 models=(
                     list(ANTHROPIC_MODELS)
                     if d.provider is Provider.anthropic
@@ -436,6 +480,7 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
 
 
 def config_out(config: SavedConfig) -> AIConfigOut:
+    host = presented_host(effective_reach(config.provider, config.host_reach), config.base_url)
     return AIConfigOut(
         provider=config.provider,
         service_id=str(config.service_id) if config.service_id else None,
@@ -448,6 +493,7 @@ def config_out(config: SavedConfig) -> AIConfigOut:
         has_key=config.has_key,
         updated_at=config.updated_at,
         updated_by=config.updated_by,
+        verified_window=matching_window(config, config.base_url, config.model, host),
         ollama_policy=config.ollama_policy,
     )
 
@@ -487,6 +533,14 @@ async def save_provider_config(
     _, base_url, destination, _ = await judged_endpoint(provider, payload.host_reach, payload.base_url, carries_key=has_key)
 
     validate_policy(provider, base_url, payload.ollama_policy)
+    window = payload.verified_window
+    if window and (
+        provider is Provider.apple_fm
+        or window.base_url.strip().rstrip("/") != base_url
+        or window.model != payload.model
+        or effective_reach(provider, window.host_reach) != effective_reach(provider, payload.host_reach)
+    ):
+        raise HTTPException(422, "Confirm the context limit for the non-Apple endpoint, host reach and model on this card.")
     config = await save_config(
         db,
         provider,
@@ -496,6 +550,8 @@ async def save_provider_config(
         reasoning_effort=payload.reasoning_effort,
         api_key=payload.api_key,
         clear_key=payload.clear_key,
+        verified_window={**window.model_dump(), "base_url": base_url} if window else None,
+        update_window="verified_window" in payload.model_fields_set,
         updated_by=principal.account.email,
         ollama_policy=payload.ollama_policy.model_dump() if payload.ollama_policy else None,
         service_label=payload.service_label,

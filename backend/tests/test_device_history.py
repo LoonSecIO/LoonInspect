@@ -1,6 +1,6 @@
 """Truthful history values and policy eligibility independent of the database (#605)."""
 
-from app.api.device_history import choices_for, value_for
+from app.api.device_history import choices_for, group_documents, value_for
 from app.changes.policy import EffectivePolicy, Overrides
 from app.observations.history_capture import assessment_totals
 
@@ -79,3 +79,18 @@ def test_last_check_in_uses_only_the_recorded_clock():
     assert choice["enabled"]
     assert value_for(choice, {}, [], None, 1)["state"] == "not_recorded"
     assert value_for(choice, {}, [], {"lastCheckIn": "2026-09-20T12:00:00Z"}, 1)["value"] == "2026-09-20T12:00:00Z"
+
+
+def test_group_flags_only_combine_identical_booleans_for_the_same_jamf_id():
+    rows = [
+        {"groupId": 7, "smartGroup": False, "_label": "Pilot"},
+        {"groupId": "7"},  # A missing flag does not contradict the observed one.
+        {"groupId": "07", "smartGroup": True},
+        {"groupId": True, "smartGroup": True},  # A boolean cannot identify a group.
+    ]
+    assert group_documents(rows) == [
+        {"groupId": "7", "_label": "Pilot", "smartGroup": False},
+        {"groupId": "07", "_label": None, "smartGroup": True},
+    ]
+    for conflicting in (True, 0, {"value": False}):
+        assert group_documents([*rows, {"groupId": "7", "smartGroup": conflicting}])[0] == {"groupId": "7", "_label": "Pilot"}

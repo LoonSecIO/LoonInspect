@@ -265,7 +265,8 @@ class UsageRecorder:
         total_ms = max(0, int((clock - self.started_clock) * 1000))
         wait_ms = max(0, int(((self.dispatch_clock or clock) - self.started_clock) * 1000))
         request_ms = max(0, int((clock - self.dispatch_clock) * 1000)) if self.dispatch_clock is not None else None
-        reported = metadata_model(getattr(result, "model", ""))
+        upstream_model = getattr(result, "model", "")
+        reported = metadata_model(upstream_model) if self.feature != "explain" or upstream_model == self.requested else ""
         category = failure_category(outcome, status, self.dispatched_at is not None)
         self.outcome = category
         measured = {

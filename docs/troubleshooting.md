@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§33, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§36, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -77,6 +77,9 @@ they were written — §9 ends by saying the paths continue at §10.
   refused"](#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused)
 - **§33** ["A patch-policy walk is refused, or Jamf or Fleet cannot date
   it"](#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
+- **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
+- **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
+- **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -102,7 +105,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **O** | §11 | The Prompt bar reads *shown* and stays missing after a reload |
 | **P** | §12 | A connection's row says nothing while every one of its runs fails |
 | **Q** | §13 | **AI features** reads **On** and Settings › AI still refuses |
-| **R** | §14 | *Where this container runs* names a runtime the machine is not |
+| **R** | §14 | *Where LoonInspect runs* names a runtime the machine is not |
 | **S** | §15 | A collapse line for an object that still exists in Jamf |
 | **T** | §16 | A finished device sweep whose log has no *device census* line |
 | **U** | §17 | The baseline rule catalogue will not load, or a sum does not close |
@@ -318,11 +321,11 @@ One symptom, three unrelated causes, and only one of them is a problem.
 
 1. **Which kind of run?** `GET /api/runs/<jobId>` → `lockClass`; or the collection's
    `kind` in `GET /api/mdm/connections/<id>/collections`.
-   - **`catalog`** — a catalog refresh reads smart-group definitions and
+   - **`catalog`** — a catalog refresh reads smart and static group definitions and
      extension-attribute definitions. It never reads devices. **This is not a bug.** The
      number that matters is on the log line `group definitions observed` (`groupCount`);
-     zero *there* means Jamf has no smart groups or the role lacks `Read Smart Computer
-     Groups`, which the same line says. Done.
+     if it is zero, check the run for “group definitions unreadable” or “Group ID appears in both Jamf lists”.
+     Without either warning, both lists were read and no definitions were observed.
    - **`webhook`** — one run per Jamf event, and a run for an event LoonInspect does not
      act on processes nothing. `ComputerCheckIn` is deliberately not acted on
      ([`ingest-scheduling.md`](ingest-scheduling.md)): a check-in is not an inventory. If
@@ -535,6 +538,14 @@ the run `jobID`, the token's index settings, and the search you ran.
 
 ## 4. "It will not start" (or it starts, and every connection is unreadable)
 
+If rotation names `sensitive_text.body` or the script endpoint reports “Stored script cannot be
+opened”, run a device sweep with extension attributes selected. A successful readable
+definition replaces the encrypted body, including when its script has not changed.
+Check Read Computer Extension Attributes and collection quarantine if it stays unavailable.
+If the run says “extension attribute definitions not readable; census skipped”, also check that
+every Jamf list page has the same total and the expected rows have valid IDs. “Duplicate EA
+definition IDs” means unambiguous definitions can refresh but the list cannot establish departures.
+
 1. **Which container?** `docker compose ps`.
    - `docker build` (or `docker compose up --build`) refused with `failed to parse platform :
      "" is an invalid OS component of ""` → the Dockerfile's `FROM --platform=$BUILDPLATFORM
@@ -612,7 +623,9 @@ the run `jobID`, the token's index settings, and the search you ran.
      key in `ENCRYPTION_KEY_PREVIOUS` and restart, or re-enter those secrets
      ([`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md) §5). *did not run* → the database was not
      reachable at start; every value still opens under either key, and the rewrite runs again
-     at the next start — step 1.
+     at the next start — step 1. Where that line ends *a value kept changing while rotation was
+     rewriting it* (in its `exception` field), it names a table and column another process
+     rewrote five times running: stop any process still on the old key, then `docker compose restart app`.
    - *The database role this instance connected as is a superuser* (or *a role with
      BYPASSRLS*) *, so row-level security would not apply to it* → `DATABASE_URL` names the
      master or `postgres` user, and the app refuses before any migration. Prepare the
@@ -687,7 +700,11 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 **not assessed** (grey — nothing is answering for your organization). The banner carries
 the date the library was generated; grey has no date, because there is nothing to date.
 
-**Grey has two causes, and the page cannot tell you which.** Either this container holds
+Community vulnerability updates require no license key. Where the paid preview is enabled,
+an administrator can check **Settings › Intelligence Access** for activation and the selected
+corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).
+
+**On a default installation, grey has two causes.** Either this container holds
 no vulnerability library at all, or it holds one and your organization's data sharing is
 **off** — the library is one artifact for the whole container and consent is per
 organization, so a container can hold a library that does not answer for you
@@ -1442,8 +1459,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    `invalid computer inventory` with `unexpected shape` names the malformed section;
    `invalid token response from /api/oauth/token` names a malformed sign-in reply. Check
    the connection base URL and run **Test connection**. `rejected computer id` logs only
-   presence, type and length: check the sender’s id format. `invalid smart-group id`
-   means that group was skipped; inspect the smart-group list in Jamf Pro.
+   presence, type and length: check the sender’s id format. `invalid group id`
+   means group departures were skipped; inspect the indicated group list in Jamf Pro.
 
    `408` with `Webhook body timed out` means the authenticated body did not arrive within
    five seconds. Check the sender and proxy connection; this request opened no run.
@@ -1701,6 +1718,9 @@ every filter, the Prompt box and its answer. The bar appears only while three th
 and Settings › AI names the one that is not, in its line *Changes Prompt bar: …*. Every question
 writes one row to the disclosure log naming the destination, the model asked for and the one
 field that left, `query_text`.
+
+When Explain returns reader facts with `unreachable`, test the selected provider in Settings › AI. For `unusable_reply`,
+check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13.
 
 1. **The bar is missing.** Read the *Changes Prompt bar* line on Settings › AI:
    - *hidden — the AI features flag is off* → Settings › Feature Flags, turn **AI features** on,
@@ -2084,24 +2104,77 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
+**Verifying a model’s context limit.** On Settings › AI, the Explain card shows the saved endpoint and its model selection policy. Follow **Configure this connection under Endpoint** to open the provider settings. A pinned model keeps its name even when another model is loaded.
+For a pinned Ollama model, Explain reads the exact model's active `context_length` from the server's `GET /api/ps`. Existing connections using the standard local Ollama address on port 11434 are recognized automatically. For a custom Ollama URL ending in `/v1`, select **Ollama** as the service type and save the connection. The running-model check sends no credentials. If a proxy blocks that route, Explain can still read the configured model listing. If the running list is available but the model is absent, load that model or enter its verified active limit. Other providers can report the input limit in their model metadata.
+If a non-Apple server omits it, verify the token limit and save it on Settings › AI for that base URL, host reach and model.
+For Apple’s local `system` model, run `sw_vers -productVersion` on the inference Mac. In the deployment’s `.env`, set
+`APPLE_FM_HOST_VERSION` and `APPLE_FM_HOST_ENDPOINT` to that release and exact base URL. Set `APPLE_FM_HOST_REACH=custom`
+for custom routing and run `docker compose up -d` to apply changes. The native backend checks its own OS for standard loopback FM.
+When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check the setup again after an OS or endpoint change.
+
+6. **Explain evidence was refused.** `unknown_explain_kind` names a subject this
+   version cannot explain. Check that the installed version supports that subject.
+   For `budget_exhausted`, check the selected model’s context size. Facts remain
+   available to the reader. A count of omitted facts means lower-priority facts
+   did not fit. For `undeclared_evidence_field` or `invalid_context_reserve`,
+   report the code, subject type and installed version to support.
+   In the Explain panel, follow a fact label to inspect its source. A change link selects the recorded row. If the current device scope excludes it, Changes shows no matching rows. The model summary and “A guess” each name the provider and model.
+   Explain allows five seconds per local evidence and access check. `local_read_timeout` withholds the unverified facts and model text. After the initial read, model selection, capacity waits and inference share 30 seconds. If rechecking the evidence uses that time before the model is called, Explain returns current facts with `budget_exhausted`. For `evidence_changed`, the facts or allowed sources changed during completion. Ask again on the current facts. With all sources off the result is empty. Closing the request while it waits for a model slot cancels the attempt.
+   For `subject_unavailable`, check the Mac and scope, the Jamf connection on the group or attribute key, or the change row in this tenant.
+   For `context_window_unknown`, verify the provider’s input limit on Settings › AI. The reader facts are still available.
+   If Explain cannot verify current access, check the session and its device-read permission. If it cannot read current inventory,
+   check database health and retry. Each authorized read uses the acting tenant's credential, sources, device scope and subject
+   visibility in one snapshot. Edits committed afterwards apply at the next check.
+   For `inventory_disabled`, enable the inventory source in Explain settings. For
+   `attribute_subject_unavailable`, check the Mac is still in current inventory and the
+   key appears in Devices › Attributes for its connection. If a definition disappears during the read, check collection quarantine on its connection.
+   An Input type of “Unknown” means the stored definition has no recorded input method. Check the definition in Jamf Pro.
+   If the Script fact says “On-device execution is unverified”, Explain withheld the script even with a local endpoint.
+   For `group_subject_unavailable`, check that the Mac is in the selected device scope and the group key belongs to its Jamf connection.
+   “No confirming membership change recorded” means the retained change log cannot date the current membership. Check the Mac’s last inventory and membership coverage in group history.
+   A criterion marked “Not collected” has no unambiguous collected field on that connection. Check the criterion name and extension attribute definitions in Jamf Pro.
+   For `change_log_disabled`, check the change-log source in Explain settings.
+   For `change_unavailable`, check that the row still exists in this tenant and that
+   the definitions source is enabled for a definition change.
+
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
 shows, what the page says word for word, the output of
 `curl -sk -o /dev/null -w '%{http_code}\n' <address>/api/system/ai/providers` run with your
 session's cookies, and `docker compose logs app --since 30m`.
 
+Current adapters withhold script text because they cannot verify on-device execution
+for the request, and the reason they give is `on_device_execution_unverified`. A local
+endpoint alone cannot supply that verification, so no provider, model or endpoint setting
+changes it.
+
+For Explain, check `GET /api/explain/status`. For `flag_off`, enable AI features.
+For `consent_off`, review AI inference consent under Settings › Data Sharing.
+For `setting_off`, enable Explain on the Explain this card in Settings › AI. For
+`no_provider`, save a connection in Settings › AI and select it in Explain settings.
+
+If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. Expand **Fields eligible to be sent** to inspect the fields for the selected sources. Each Explain request filters those fields again for its subject and privacy rules. For a custom EA, the reader can see its reported value under Verified facts. The model can receive its input type and script status. The current providers withhold its script body. An empty field list means no model fields are registered for the selected sources.
+
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
-That card is offered where its default can work: LoonInspect under **Docker Desktop on
-an Apple Silicon Mac**, with **`host.docker.internal` resolving from inside the container**.
-Apple's `fm serve` runs on the Mac, never in the container, and that name is how the
-container reaches it. Anywhere else the card is withheld on purpose — it is not a feature
-this build lost, and the panel **Where this container runs** says so in a sentence under its
-evidence. One exception keeps it on the page anywhere: a server that holds settings saved for
-that card shows it, saying on the card itself that that is why, so **Remove** stays reachable
-(step 3). The **OpenAI-compatible** and **Anthropic** cards are offered everywhere.
+In the **Apple silicon Mac app**, open **Settings › AI › Endpoint** and select **Apple
+Foundation Models**. Start `fm serve` on the Mac, use `http://127.0.0.1:1976/v1` with
+model `system`, then click **Save** under Endpoint. Return to **Inventory summaries**,
+select Apple, enable summaries, and click **Save inventory settings**. The inventory
+form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
+in the inventory selector while hiding its Endpoint card.
 
-1. **Read *Where this container runs*, and the *Evidence* line under it** — the kernel, the
+**OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
+Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
+If the list is empty, check that the server has installed models and that its base URL
+ends in `/v1` for Ollama. In the native Mac app the local Ollama default is
+`http://127.0.0.1:11434/v1`. If the server requires authentication, enter its key in
+the card for this request. Click **Save** to keep the selected model.
+
+**In a container**, the Apple card is offered under Docker Desktop on Apple silicon
+when the host alias resolves, or when an Apple connection is already saved.
+
+1. **Read *Where LoonInspect runs*, and the *Evidence* line under it** — the kernel, the
    CPU implementer, and the alias. They decide whether the card is offered on the reading
    alone; a card this server holds settings for is on the page whatever they say (step 3):
    - *host.docker.internal resolves*, and the verdict names macOS → the card is offered.
@@ -2124,7 +2197,7 @@ that card shows it, saying on the card itself that that is why, so **Remove** st
    `localhost`, which inside a container is the container — press **Send** once to prove it
    answers, then **Save**. Anthropic's card needs no local endpoint at all.
 3. **The Prompt bar names the card while the evidence says it cannot work.** *Changes Prompt
-   bar: shown (uses Apple Foundation Models via Docker Desktop)* under an evidence line saying
+   bar: shown (uses Apple Foundation Models)* under an evidence line saying
    the alias does not resolve means this server holds settings saved for that card — from a
    Mac, or from a database restored here — and the bar will dial it and fail. That is why the
    card is on this page at all, and the card says so. Select it, press **Remove**: the card
@@ -2139,7 +2212,7 @@ that card shows it, saying on the card itself that that is why, so **Remove** st
    implementer is Apple's `0x61`. Neither of those on an Apple Silicon Mac under Docker
    Desktop is reportable state **R**.
 
-**R.** *Where this container runs* reads a runtime or host OS the machine is not, under
+**R.** *Where LoonInspect runs* reads a runtime or host OS the machine is not, under
 Docker Desktop on an Apple Silicon Mac; or the alias reads *does not resolve* while `docker
 compose exec -T app getent hosts host.docker.internal` answers with an address. Report the
 *Evidence* line, the body of `GET /api/system/ai/host`, `docker compose exec -T app cat
@@ -2173,6 +2246,14 @@ record at all, and the sweep writes one line per deleted object instead ([`chang
 
 **S.** A collapse line for an object that still exists in Jamf. Report the line, the
 `jobID`, and the build from Settings › Support.
+
+**A group is missing from Devices › Groups.** If the scope bar shows a different Jamf connection from the one that owns the group, choose **Clear device scope** to see groups across connections. This also clears the other device conditions. Clear the name search, kind and site filters, and turn off the empty-groups filter. That filter shows a group only when both its member count and its unknown count are zero within the selected device scope.
+
+If the group is still missing, open the latest catalog or device sweep run log for its connection. Look for “Smart group definitions unreadable” or “Static group definitions unreadable”. Check that the Jamf API role has **Read Smart Computer Groups** or **Read Static Computer Groups** for the missing kind. Check that the v3 group list returns complete pages with distinct group IDs and a consistent total count. For smart groups, check that each detail contains a nonblank name and a criteria array. If the detail supplies an ID, it must match the requested group. A supplied siteId must be a string or null. Rerun the catalog after correcting an incomplete response. A successful read includes groups with zero members.
+
+If a group detail request says “Group unavailable”, check its connection and group ID, then check that the catalog collection observed its definition. Membership counts use the Macs in scope on that connection. A Mac without a membership observation counts as unknown.
+
+**Changes shows a recorded addition or removal with unverified membership.** An addition records that the group appeared in the Mac’s inventory. A removal records that it appeared in the previous inventory. To establish a join or leave, LoonInspect also needs a complete group list from the observation where the group was absent. If both observations list the same group, Changes says so on the retained edit. For an entry without a usable group ID, Changes identifies the group as unknown. Older observations can also lack completeness information. In the group’s Explain panel, **Membership at last inventory** gives the observed state. **Membership since** shows a date and a link when a recorded edit confirms the start of that state.
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
@@ -2349,7 +2430,7 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 corpus is answering for your organization, and hidden until then — the data decides, not a
 switch. The **address is open either way**: `/posture/vulnerabilities` needs only the
 inventory permission every role holds, and with nothing answering it shows the corpus
-banner and its *Why this container says nothing* block, which is the same explanation the
+banner and its *How to get vulnerability assessments* block, which is the same explanation the
 Catalog tab carries. So a link somebody sent you works even while the entry is hidden.
 
 1. **The entry is not there.** That is § 5 steps 1 and 2, unchanged and in that order: is
@@ -2528,6 +2609,12 @@ On the device page, check the selected observation and its collection time. “N
 that field was missing; “Not collected in this observation” means the recorded collection did not
 include its section. “Disabled in Change Log” is a display-policy choice: enable that field in
 Settings → Change Log or replace the slot. Layouts are personal to the active tenant.
+
+For a saved group field, **Not present** means a complete membership list omitted that group.
+**Not observed** can mean Jamf returned only part of the list or supplied conflicting Smart flags
+for the same group ID. Check the group on that Mac in Jamf and compare a later complete inventory.
+To find Macs whose membership itself is unverified, select **Unknown** for the group and export
+the filtered device list if needed. A listed group ID still establishes membership when its Smart flags disagree.
 
 **The newest state is dated today, but its Observed clock is days old.** Not a fault. A dot, the
 *Last recorded change* line and the Recent changes table carry the collection clock, when
@@ -3009,7 +3096,12 @@ that log, then repeat the act.
 Posture › Patch policy (#614, first slice) is a **reference analysis**: one hypothetical Mac that
 runs one app, replayed against public CVE records under each stop of a patch-policy slider. It is
 not this organization's exposure. It reads no inventory, sends nothing, and stores nothing. The page
-is at `/posture/patch-policy` and needs **app:read**, which every role holds.
+is at `/posture/patch-policy` and needs **app:read**, which every role holds. The slider has eight
+stops: 0, 1, 3, 7, 14, 30 and 60 days, and Never. A stop's label is the days it waits (ruled
+2026-11-27, "0 = same day"): the 0-day stop installs each release on the date its release record
+gives it, the 1-day stop the day after, and so on; the sentence under the slider says the same.
+The built-in policy definitions beside the slider (*Patch on a KEV* and the others; #954) are
+offered on the day-walk only, never over the replays (step 11).
 
 The page has two modes. Once LoonSec's patch-policy data (§32) is held for this organization, it
 walks that data day by day, with a source toggle (Public, Jamf, Fleet) and a day graph: that page is
@@ -3024,10 +3116,15 @@ the replays, and step 11 about how the page chooses between the two.
    instance. If the flag is not listed, a missing entry means the account lacks app:read:
    `GET /api/auth/me` lists the account's permissions. The address opens either way for an
    account that holds it, so a link somebody sent still works.
-2. **Only a few apps can be picked; every other app reads *No reference replay yet*.** Not a fault.
-   An app is selectable once a replay file for it ships with the build. *No reference replay yet*
-   means nobody has replayed that app. It never means the app has no vulnerabilities, and the page
-   prints no count for it. Firefox and Thunderbird are replayed on their release channel only: an
+2. **The title is in Jamf’s catalog but has no analysis.** Search the app picker. *Available to
+   analyze* lists titles with a bundled replay in example mode, or with a dated track in the
+   installed LoonSec feed. Choose any bundled example to compare patch delays. Feed-backed titles
+   use LoonSec’s product and version evidence with an available date source, which can be this
+   instance’s Jamf catalog. Adding coverage that way does not require another bundled replay.
+   *Catalog titles without coverage* means exposure is unknown. A search with no matching title
+   has its own message. Follow the feed-status link to Settings › Support to check why examples
+   are showing. A covered title awaiting dates can be opened to inspect its date sources.
+   Firefox and Thunderbird are replayed on their release channel only: an
    ESR title shares its app's bundle ID, so the list shows it under that app's row, and the page
    says *… ESR is not replayed yet*. If no app can be picked and the page says *No reference
    replay ships with this build*, the build carries no replay file at all: that is reportable state
@@ -3049,6 +3146,18 @@ the replays, and step 11 about how the page chooses between the two.
      the replay this build does not read. *Its schema is 1, the earlier replay format…* is a file
      with no `timeline` block, the part of the file this page reads to name and link where its
      release dates come from; this build reads only replays that have one.
+   - *Its schema is 2, the replay that counts the old way…* → the file was written before the
+     2026-11-27 ruling that a stop's label is the days it waits. Its N-day row is N − 1 days waited
+     (its own `definitions.install` says the install date is the release date + (D − 1) days), so
+     drawn under this page's stops every number would sit a day early. The page refuses it whole and
+     relabels nothing, because the file is LoonSec's and the page computes nothing in it; this build
+     reads schema 3, which counts the days waited. `replays/README.md` beside the files lists the
+     replays a build ships and says which, if any, are still on the old count.
+   - *Its 7d row does not state the days it waits…* or *Its 7d row states install_delay_days …, but
+     its label means … days waited…* → a schema-3 file whose day row does not state, as
+     `install_delay_days`, the days its stop's label names. The page reads each row's count from the
+     row, never from its label, so a row that waits otherwise, or does not say, is not drawn under
+     that label, and neither is the rest of the file.
    - *Its CVE clock is …* → the file places each CVE on a clock other than NVD's publication date
      (its `cve_clock` is not `published`). The page's words state that one clock, so the file is
      refused rather than drawn under words that would misstate it.
@@ -3061,7 +3170,7 @@ the replays, and step 11 about how the page chooses between the two.
      for every policy, `never_seen` plus `exposed` is `counts.cves_replayed`; the excluded counts
      sum to `counts.cves_excluded`; and the per-CVE rows count to the same totals as the headline.
 
-   Reload once. None of the last four can be fixed on the instance, because the file is part of the
+   Reload once. None but the first can be fixed on the instance, because the file is part of the
    build and no setting or data of yours is read: the same sentence after a reload is reportable
    state **Z**, below.
 5. **The numbers differ from another copy of the same analysis.** Compare the **Run** line under
@@ -3118,9 +3227,20 @@ the replays, and step 11 about how the page chooses between the two.
       failed, which is not missing data. The bracket gives what answered: `HTTP 403` is an account
       without **app:read**; *no answer* is a container that did not answer, which is §4; any other
       status, with the container up, is reportable state **AE**.
+    - Above the replay, *… is a policy definition, which this page walks only over LoonSec's
+      patch-policy data, never over the reference replays it shows until that data arrives, so it
+      opens on the first stop, 0 days* → the address names a built-in policy definition
+      (`?policy=kev-only`, a link saved from a day-walk, say). The replays carry no definition the
+      page draws, so the replay opens on its first stop. Not a fault: once this instance holds
+      LoonSec's data, the same link opens the definition on the day-walk (§33 step 13). *The address
+      names a patch policy this page does not have (…)* is an address naming no stop and no
+      definition at all; the replay opens on its first stop the same way.
 
     Either way the replay underneath is complete and correct on its own terms. Nothing on this page
     mixes the two: a replay is never drawn under the walk's words, or a walk under the replay's.
+    Where the replay underneath is one the page refuses (step 4: a schema-2 file on the old count,
+    say), the refusal stands in its place under the same first sentence, in words, and no number of
+    it is drawn.
 
 **Z.** A reference replay that shipped with the build is refused, and reads the same after a reload,
 or the page says no reference replay ships with the build. Report the page's sentence as it is
@@ -3237,6 +3357,11 @@ complaints are the same check run in opposite directions.
    holds the evidence those rows were derived from, but the Changes page does not re-derive, and
    the artifact search reads only the rows that remain. A dump from before the purge is the way
    back ([`operations.md`](operations.md) §3); set the value you meant before restoring it.
+
+4. **The attribute chart starts later than expected.** Compare the requested UTC window with the
+   response’s `since` date. History starts at the later of the oldest retained change in this tenant
+   and the retention cutoff. A Mac contributes from its first observation until its departure.
+   The log cannot date when tracking was enabled or recover edits it never recorded.
 
 ## 25. "LoonInspect.app will not open, or opens and says it could not start"
 
@@ -4111,6 +4236,11 @@ Start in **Settings → AI connections**, with the intended organization selecte
   includes only managed Macs, outside the brackets. Remove each Managed condition,
   including nested ones, or switch to Advanced search. The mode switch keeps your rules
   for review. Supervised is independent and remains available in both modes.
+- **Inventory attribute unavailable.** Copy the key from the current tenant’s attribute registry. For an EA, check its connection, definition ID and collection quarantine. Use `withAttribute` to show values or `deviceScope` to filter rows. If the API says “Contains requires a string inventory attribute”, use an exact comparison or unknown. If AI scope proposals refuse a registry condition, edit the filter manually.
+- **A saved Devices link says the device filter is invalid.** Choose **Clear device scope** to remove it, then use **Add condition** to rebuild it. Other list filters are kept. Clearing the scope also restores your previous **Show departed** setting.
+- **The device list API says the device filter is invalid.** Check the JSON in the `deviceScope`
+  query parameter, or remove that parameter and try again. A valid scope selects current Jamf
+  Macs. Each flat list filter further narrows those results.
 - **The EA regular expression is invalid.** Check unmatched brackets, parentheses and
   escaping; these filters use PostgreSQL regex syntax. Use `like` for a literal substring.
   Try the corrected filter again. A failed expression never counts as a negative match.
@@ -4286,14 +4416,26 @@ stored, and nothing is deleted to make room for one.
    no document. Nothing on this instance is wrong, and a copy already held keeps answering
    (the sentence then ends *Showing the copy dated …*). If it reads the same after the next
    day's exchange, that is reportable state **AA**, below.
-4. ***This build reads patch_walk/1; LoonSec's last exchange named only …*** The exchange named
-   the document only for a newer way of reading it. Once, it is usually a passing gap at
-   LoonSec: while LoonSec publishes two ways at once, after a move, an exchange that could not
-   read one of them leaves it out for a few minutes, and the next exchange (or **Send now**)
-   names it again; nothing needs updating. If the next exchange names the same, LoonSec has moved
-   on: it keeps publishing the older way for at least 90 days after a move, so the instance has
-   stayed behind longer than that. Update LoonInspect (§10); the held copy keeps answering until
-   then.
+4. ***This build reads patch_walk/2; LoonSec's last exchange named only …*** The exchange named
+   the document only for another way of reading it than this build's, so nothing was downloaded.
+   This build reads `patch_walk/2`, the walk of Posture › Patch policy's eight stops (0, 1, 3, 7,
+   14, 30 and 60 days, and Never), each labelled by the days it waits (ruled 2026-11-27);
+   `patch_walk/1`, the six stops on the old count, is never published, and only an older build
+   reads it. A copy already held keeps answering either way (the sentence then ends *Showing the
+   copy dated …*); with none, Posture › Patch policy draws the reference replays that ship with the
+   build, under this sentence (§22 step 11). The sentence goes on in one of two ways:
+   - ***…, which older builds read. Nothing on this instance needs updating…*** → the exchange
+     named only an older way, so updating changes nothing. Once, it is usually a passing gap at
+     LoonSec: while LoonSec publishes two ways at once, an exchange that could not read one of them
+     leaves it out for a few minutes, and the next exchange (or **Send now**) names it again. If the
+     next day's exchange names the same, LoonSec is not publishing its data for this build:
+     reportable state **AA**, below. The container log says the same, beginning
+     `patch-policy data not updated: this build reads patch_walk/2 and LoonSec's exchange named only`.
+   - ***… If the next exchange names the same, update LoonInspect.*** → the exchange named the
+     document only for a newer way of reading it. Once, it is the same passing gap, and nothing
+     needs updating. If the next exchange names the same, LoonSec has moved on: it keeps publishing
+     the older way for at least 90 days after a move, so the instance has stayed behind longer than
+     that. Update LoonInspect (§10); the held copy keeps answering until then.
 5. ***The patch-policy file could not be downloaded from …*** The host it names is the object
    store the exchange's link pointed at, **not** the exchange's own host
    (`api.next.loonsec.io`), so an egress rule that lets the exchange through can still stop
@@ -4323,7 +4465,11 @@ stored, and nothing is deleted to make room for one.
    - *it is not JSON* or *it is not a gzip file* or *its gzip stream is cut short* → the bytes
      did not survive the trip, usually a proxy that rewrote or truncated them.
    - *its kind is …*, *its schema is …*, *its algorithm is …* → the document is not one this
-     build reads. Update LoonInspect (§10).
+     build reads. Update LoonInspect (§10). Except an algorithm older than this build's: *its
+     algorithm is "patch_walk/1"; this build reads patch_walk/2* is a document only older builds
+     read, which LoonSec never publishes (step 4), so updating changes nothing. On an instance that
+     reads the file (step 8), put the file LoonSec provides for this build in its place; from the
+     exchange, it is reportable state **AB**.
    - *its doc_id … is not what its contents hash to*, *it is not the document the exchange
      named* → the content changed after LoonSec built it, or the link served another
      document.
@@ -4385,18 +4531,20 @@ running, the held copy keeps answering, and the next exchange or change to the f
 Report it as state **AB**, with that line, the error type and stack locations logged with it, and
 the build (§8).
 
-**AA.** The exchange answers and LoonSec names no patch-policy document, or names one dated more
-than three days ago (step 7), on two consecutive days. The sentence's cause is the part that
-matters:
+**AA.** The exchange answers and LoonSec names no patch-policy document, names it only for a way
+of reading it older than this build's (step 4), or names one dated more than three days ago (step
+7), on two consecutive days. The sentence's cause is the part that matters:
 - *…LoonSec's publisher last ran on …, but its NVD data has not advanced since …* → LoonSec's
   publisher is running and its NVD data has stood still: LoonSec's to fix, and nothing an
   instance can change.
 - *…LoonSec's publisher last ran on …, more than three days ago…*, or no `feed.builtAt` at all →
   LoonSec's publisher has finished no build that reached this instance since that day.
+- *…, which older builds read. Nothing on this instance needs updating…* → LoonSec is not
+  publishing its data for the way this build reads it: LoonSec's to fix.
 
-Report the sentence as worded, `feed.attemptedAt`, `feed.docId`, `feed.asOf`, `feed.builtAt` and
-`feed.publisherRunning` from `GET /api/patch-policy/apps`, and the build from Settings › Support
-(§8).
+Report the sentence as worded, `feed.attemptedAt`, `feed.docId`, `feed.asOf`, `feed.builtAt`,
+`feed.publisherRunning`, `feed.algorithm` and `feed.detail` from `GET /api/patch-policy/apps`, and
+the build from Settings › Support (§8).
 
 **AB.** A downloaded document is refused by its check on two consecutive exchanges, with no
 proxy between the container and the store; or the check, or the file read, fails with an
@@ -4415,9 +4563,12 @@ or logs it.
 
 A patch-policy walk (#614) takes one app's track from LoonSec's patch-policy data (§32) and one
 timeline of release dates, and replays a Mac that installs each release a set number of days
-after it is dated, under every stop of the slider, for a window of two or three years. It is a
-reference analysis: it reads no device, and its result is neither stored nor sent anywhere. The
-timeline is one of three, the **source**:
+after it is dated, under every stop of the slider, for a window of two or three years. The eight
+stops are 0, 1, 3, 7, 14, 30 and 60 days, and Never, and a stop's label is the days it waits
+(ruled 2026-11-27, "0 = same day"): the 0-day stop installs a release on the day the timeline dates
+it, the 1-day stop the day after. Each stop's `install_delay_days` in the walk is its label's number,
+and `definitions.install` states the rule. It is a reference analysis: it reads no device, and its
+result is neither stored nor sent anywhere. The timeline is one of three, the **source**:
 
 - **Public**: the release dates LoonSec publishes with its data, from the public release records
   each timeline names (`sources.timelines`): a vendor's own feed (Google's VersionHistory,
@@ -4446,6 +4597,13 @@ LoonSec, englisch)*). Under the slider the day graph draws the CVEs open
 on each day at the selected stop, with the days CVEs opened and the days an install resolved them
 marked in a strip beneath; *The days the count moved, as a table* lists every one of those days.
 
+Beside the slider, under *Or load a policy definition*, the day-walk lists the built-in policy
+definitions ([patch-policy.md › Policy definitions](patch-policy.md#policy-definitions)): *Patch on
+a KEV*, *Patch only on a critical* and *30 days, same day on a KEV*. A loaded one is drawn as a stop
+is, under its id (`?policy=kev-only`), and is held to LoonSec's published totals as a stop is
+(step 7). One the walk cannot run on the data held is drawn disabled with its sentence, and every
+stop still walks (steps 7 and 8). Step 13 says what a definition installs and why.
+
 The same answers, read directly: `GET /api/patch-policy/apps` (**app:read**) lists, for each app, each source and
 each track, `available`, a `state` word and, when it is not available, the sentence that says why;
 `GET /api/patch-policy/walk?app=…&track=…&source=public|jamf|fleet&years=2|3` answers the walk,
@@ -4456,7 +4614,17 @@ below are those reasons. Nothing a walk reads is written, so no container log li
 refusal: the sentence is the whole report.
 
 1. **A sentence from §32** (*…does not share data with LoonSec…*, *…has not arrived…*, a refused
-   copy with none held). The walk needs the copy §32 is about; follow that path first.
+   copy with none held). The walk needs the copy §32 is about; follow that path first. The walk's
+   own `algorithm_unknown` is the one case of a copy held that this build cannot walk:
+   ***This build reads patch_walk/2; the patch-policy data on this instance is …*** This build stores
+   only a copy it reads, so the copy held was stored by a build that reads it another way, before
+   this one replaced it. Each source on the page shows the same reason as the walk endpoint.
+   - ***…, which older builds read, so nothing was walked. Nothing on this instance needs
+     updating…*** → the copy is older (`patch_walk/1`, the six stops on the old count). The next
+     exchange that brings LoonSec's data for this build replaces it (§32 step 4 if it brings none;
+     on an instance that reads the file, §32 step 8: the file LoonSec provides for this build).
+   - ***… Update LoonInspect.*** → the copy is newer, stored by a later build before this one was
+     put back: update LoonInspect (§10) to walk it.
 2. ***No reference yet for …*** (`app_unknown`) or ***… has no … track in LoonSec's patch-policy
    data yet; it has …*** (`track_unknown`). Not a fault and not a count of zero: LoonSec's data
    does not reference that app, or that track of it, yet. The tracks it does have are named.
@@ -4645,10 +4813,43 @@ refusal: the sentence is the whole report.
    - `document_invalid`: ***LoonSec's patch-policy data for … failed this build's check (…)…***
      The data does not hold together for this app in a way the copy's own check (§32 step 6)
      does not test. Reportable state **AD**.
+   - A policy definition's totals are held the same way. `facts.stop` can be a definition's id: a
+     check that lacks a definition's entry reads ***(kev-only: since is '…' here and None in the
+     data)***, as one that lacks a stop's entry does. LoonSec published that copy from a walk
+     without the definitions, so no view of the app is shown: a definition is never drawn
+     unchecked. Reportable state **AD** if it reads the same after the next day's exchange.
+   - Not a refusal of the walk: one definition drawn disabled beside the slider, *Not walked on this
+     data*, with the page's sentence under the buttons and the instance's beneath it. Every stop,
+     and every other definition, is walked and shown.
+     - `kev_unknown`: ***LoonSec's patch-policy data for … cannot say whether a CVE is on CISA's KEV
+       list (…), so the policy definition … was not walked; every stop was.*** The bracket names
+       the gap. *it names no source of KEV dates, sources.kev* is a copy whose null `kev_date_added`
+       says nothing, because only a named KEV source makes a null mean "not listed". *CVE-… has no
+       kev_date_added*, or *CVE-…'s kev_date_added … is not a date*, identifies a row. When a
+       date is unreadable the CVE table shows *KEV date unreadable*. The refusal names the raw value.
+       The definitions that read KEV are refused; *Patch only on a critical* still walks.
+     - `severity_unknown`: ***LoonSec's patch-policy data for … cannot say which CVEs are critical
+       (…), so the policy definition … was not walked; every stop was.*** The bracket names the row:
+       a severity this build does not read, or a `first_scored` that is not an object of days, or a
+       first-scored day that is not a date. The definitions that read KEV still walk.
+
+     - `branch_ambiguity` identifies the CVE, the definition, the release it runs, the release
+       line and the day the device ran it. Open that CVE on the same app, track and source. Its
+       affected range is ambiguous on that line on or after the CVE's clock day. Other policies
+       that can be evaluated still show their own results. Report the sentence and the data date
+       from Settings › Support if it persists after the next exchange.
+
+     These refusals come from the shared patch-policy data. Reportable
+     state **AD** if it reads the same after the next day's exchange.
 8. **A defect on our side.** `invariant` (***…was refused because its own totals disagree…***),
    `timeline_invalid` (***The release timeline given to the walk cannot be read…***) and
-   `request_invalid` (***A window is 2 or 3 years…*** or ***The stops asked for are…***, for a
-   request the page built) are LoonInspect's own and say so. Reportable state **AE**.
+   `request_invalid` (***A window is 2 or 3 years…*** or ***The stops and policy definitions asked
+   for are…***, for a request the page built) are LoonInspect's own and say so. So is
+   `definition_invalid`, one definition drawn disabled beside the slider while every stop walks:
+   ***The built-in policy definition … cannot be walked (…), so it was not walked; every stop was.***
+   The bracket names what the build's own definition gets wrong: a trigger outside the closed set
+   (`kev_listed`, `critical`, `critical_or_high`), or a day count the slider does not have.
+   Reportable state **AE**.
 9. **Two sources give different numbers.** They should: their dates differ, and so do the days
    each covers. Compare them only with `align=common`, which cuts every view to the days all the
    sources that can date the track share (`window.aligned` names them, and any left out with its
@@ -4678,6 +4879,22 @@ refusal: the sentence is the whole report.
       when the link was saved: each new copy of LoonSec's data can change how many CVEs a window
       lists. The route answers such a page with no rows and `cves_page.page` above
       `cves_page.pages`. **Show page M** opens the last page. Not a fault.
+    - Above the slider, a sentence about the address's `policy=`, and the first stop drawn:
+      - *The address names a patch policy this page does not have ("…"), so it opens on the first
+        stop, 0 days* → the address names neither a stop nor a built-in definition: a mistyped
+        link, or one from a build that had a definition this one does not. Pick a stop or a
+        definition.
+      - *… is not walked on this data (the reason is beside it, under the slider)…* → the address
+        names a definition the walk refused on the data held; its sentence beside the slider is
+        step 7 or 8.
+      - *This instance's walk carries no …, as a build without the policy definitions answers…* →
+        the page knows the definition and the instance's answer carries none: a page left open
+        across an update or a rollback of the instance. Reload; if it reads the same, it is
+        reportable state **AE**.
+
+      Read directly, `GET /api/patch-policy/walk?stop=` takes a stop's id or a definition's; an id it
+      does not know is a `422` whose `detail` says *Input should be '0d', '1d', … or '30d-or-kev'*,
+      every id the build accepts. The page never sends `stop`.
 11. **The never stop's never-seen count, and what it does not show.** A device kept to the never
     stop never leaves the first version the window starts it on (the walk's
     `policies.never.initial_version`), so under that stop's count the page splits it by why, in
@@ -4698,9 +4915,9 @@ refusal: the sentence is the whole report.
     track and window, and it moves whenever a new copy of LoonSec's data moves the window: the
     page prints both numbers for the view on screen. That version is the newest release available
     by the window's first day (`definitions.steady_state`): the never stop is a device that stops
-    updating that day, not one already behind, so for the window's first 59 days it can run a
+    updating that day, not one already behind, so for the window's first 60 days it can run a
     newer release than the 60-day stop, which opens the window on the newest release it would
-    already have installed. Where most were already fixed, the never stop can count fewer never
+    already have installed. The 0-day stop opens the window on the release the never stop keeps. Where most were already fixed, the never stop can count fewer never
     seen than the 30-day stop, because the CVEs fixed before the version the device keeps are ones
     it never ran. Read the second kind as "NVD names no range here", not as "this device was never
     exposed"; the stops that install are the comparison that means something. The reference
@@ -4717,7 +4934,7 @@ refusal: the sentence is the whole report.
     affected included (a build of the fix's own train, or of the train of the version that dated
     it, is spared). Each CVE row says which version dated each fix in `fix_dated_by`: one entry for
     each fix LoonSec's data lists for the CVE on a line the path visits (the line of any version a
-    device under any stop runs during the window), in the data's order. LoonSec's data can list
+    device under any stop or requested definition runs during the window), in the data's order. LoonSec's data can list
     several fixes at one version (the fix itself, then each of NVD's bounds that lands there), and
     each is its own entry, counted on its own:
     - `fix` is the fix LoonSec's data names, and `named` is NVD's own fix version where the version
@@ -4787,13 +5004,43 @@ refusal: the sentence is the whole report.
     the timeline's first day (`inputs.timeline.first`), the line goes on *Fleet's history begins
     here* (or Jamf's): the fix is older than anything the source holds, and its `on` is where that
     history starts, not a day the fix shipped. Evidence › *Fixes dated* gives `counts.fix_dating`,
-    over the lines a device under any stop runs in the window.
+    over the lines a device under any stop or requested definition runs in the window.
     A copy of LoonSec's data from before 2026-11-25 still lists `fixed_version_not_in_timeline`
     among the exclusion reasons; the walk counts it 0, and the page's exclusion table says it is no
     longer a reason. Since the same day LoonSec's data no longer excludes a CVE as
     `fixed_version_not_in_catalog` either: it lists a fix the track's version list does not hold
     at the next version at or above it, with `named`. A copy built since counts that reason 0, and
     the table says it is no longer a reason; an older copy can still count some. Not a fault.
+13. **A loaded policy definition installs a release no stop does, or a severity counts from a
+    CVE's clock day.** Not a refusal. A definition is walked by the rule
+    [patch-policy.md › Policy definitions](patch-policy.md#policy-definitions) states:
+    - A trigger names the release that fixes a CVE of its kind, dated as step 12 dates a fix. It is
+      due `within_days` after the later of two days: the day that release is available, and the day
+      the fact was knowable. *Patch on a KEV* installs a fixing release on the day the CVE was added
+      to the list when the release was out first, and on the release's own day when the listing came
+      first.
+    - It installs the fixing release it names, not the newest: a CVE listed after newer releases are
+      out installs its fix, and the newer releases wait for their own days. *The N updates this Mac
+      makes* says what installed each one: *… for CVE-…, on KEV since …*, *… first rated critical on …*, or,
+      under *30 days, same day on a KEV*, *30 days after its date* for a release no trigger named
+      sooner.
+    - A severity trigger counts from the day LoonSec's data says the CVE first scored critical (or
+      high or critical), where the data states it (`first_scored`, read when present). Where it does
+      not, the CVE's clock day stands in, with today's severity (ruled 2026-11-28). The sentence under
+      the slider gives how many listed CVEs that is (*… the CVE's clock day stands in, with today's
+      severity (N of the listed CVEs)*). Each such CVE's severity carries *today's severity; its
+      clock day stands in*, and a stated day reads *first critical …*. Where the clock day stands in,
+      a CVE that became critical only later is counted as critical from its clock day, before its
+      score was known: read that row's outcome with the basis beside it. The walk's
+      `cves[].knowable` gives each day and its basis, and `counts.knowable` counts them.
+    - The window can open on a release a trigger installed before or on its first day: *The Mac
+      started the window on … because of …*. Under *30 days, same day on a KEV*, that is a release the 30-day stop
+      has not installed yet. Under *Patch on a KEV* and *Patch only on a critical*, the window opens
+      on the release the never stop keeps.
+
+    A definition can install a release that all eight stops skip. The CVE's fix list includes
+    fixes on that line. If its affected range is ambiguous there when the definition runs it,
+    read the definition's refusal in step 7.
 
 **AD.** A patch-policy walk is refused because LoonSec's data does not hold up — the walk of
 LoonSec's own dates disagrees with the totals published with it (`parity`), no window of the app
@@ -4801,7 +5048,8 @@ has totals this build matched (`unchecked`), the data fails the walk's check
 (`document_invalid`), it names a held line it does not date (`ceiling_line_undated` on
 Public), or a Jamf or Fleet timeline is refused over builds of a channel the data names under
 `other_channels` and does not list in full (`too_many_unmatched`, with Firefox ESR builds among
-`facts.in_reach.unmatched`, say) — and reads the same after the next day's exchange. Report the
+`facts.in_reach.unmatched`, say), or a policy definition is not walked on it (`kev_unknown`,
+`severity_unknown`, or `branch_ambiguity`, step 7) — and reads the same after the next day's exchange. Report the
 sentence as worded, the app, track, source and window asked for, `feed.docId` and `feed.asOf`
 from `GET /api/patch-policy/apps`, and the build from Settings › Support (§8). A walk that was
 shown is reportable state **AD** too when a CVE row's `fix_dated_by` names a `fix` the row's own
@@ -4809,7 +5057,8 @@ shown is reportable state **AD** too when a CVE row's `fix_dated_by` names a `fi
 
 **AE.** A patch-policy walk is refused as a defect in LoonInspect: its own totals disagree
 (`invariant`), the timeline or the request it built is refused (`timeline_invalid`,
-`request_invalid`), or a Jamf or Fleet timeline is refused over versions that are plainly the
+`request_invalid`), a built-in policy definition cannot be walked (`definition_invalid`, step 8),
+or a Jamf or Fleet timeline is refused over versions that are plainly the
 track's own (`too_many_unmatched`, `no_matched_versions`); or, with the container up and the
 account holding **app:read**, the page cannot read LoonSec's data's state or a walk (§22 step 11,
 step 10), or cannot draw a walk it read, after a reload; or a walk that was shown says it dated a
@@ -4818,3 +5067,56 @@ fix by a version it does not name (`fix_dated_by` with `how: fix` or `next_dated
 (`how: next_dated`, step 12). Report the sentence as worded (or the CVE row), the refusal's
 `facts`, the app, track, source and window asked for (the page's address carries all four), and
 the build (§8).
+
+### An extension attribute cannot be approved for charts
+
+If Devices › Attributes says it could not confirm chart permission, reload the page and check the checkbox for that connection and definition. If the row has disappeared, check the collection quarantine.
+
+If an integer or date breakdown reports a nonzero `unparsed` count, repeat the request
+with `exact=true` and the same `deviceScope` to see the stored answers.
+
+If saving EA chartability returns “Extension attribute unavailable”, check that the
+definition appears in the current tenant’s attribute registry for that connection.
+Check the collection quarantine and whether a sweep has observed the definition.
+
+If a breakdown says “Value charts are off for this extension attribute”, ask an admin
+to review the chart setting for that definition on that connection. For “Unknown
+attribute”, copy the current key from `GET /api/attributes` in the same tenant.
+A quarantined definition is hidden there too.
+
+## 34. "A CSV export is refused, empty, or shorter than the list"
+
+1. If the export exceeds the row limit, narrow the Devices filter by connection, site, or department and retry. The server's `DEVICE_EXPORT_ROW_CAP` defaults to 100,000 devices.
+2. If the file contains only headers, compare the list and export using the same filters, including `deviceScope` and the setting for departed devices.
+3. If the download stops early, check the download status and compare the number of data records with the row count in the export audit event. A quoted CSV cell can span several lines. Retry the download if it was interrupted.
+4. The filename carries the UTC export time and the latest successful device sweep for a single represented connection. `multiple` means the rows span connections; `none` means a single sweep ID is unavailable. The audit event lists the checkpoint for each represented connection, with null where no completed sweep is recorded. Devices can change after a checkpoint.
+5. If the Export CSV button is missing, open Devices and check that the account has `device:read`. If the button has no count and is disabled, wait for the list or resolve its refusal. If the download fails, follow the displayed refusal. For the generic download error, check connectivity and that the response still carries its attachment filename.
+
+## 35. "An attribute or group page shows no chart, no values, or a count that looks wrong"
+
+If the Definition panel says “Could not load the definition”, reload and check its
+connection and collection quarantine. Unknown metadata can mean the last Jamf census
+did not return that field. Descriptions first populate on a successful census after upgrade.
+
+
+1. Check the device scope above the chart. An empty scope result has no Macs to count. The table and CSV use the same filter. The extra attribute column appears in the table; the CSV uses its standard columns.
+2. For a personal attribute or identifier, read the values in the table. If value charts are off for a custom attribute, ask an admin to check **Allow value charts** for its definition on its connection in Devices › Attributes. For an unavailable key, check the registry and collection quarantine. For a departed definition, check whether it still exists on the named Jamf connection.
+3. A Mac with several answers can count in several bars. **Other** counts distinct Macs with omitted values. **No value** means a reported empty extension attribute. **Not reported** includes missing answers and, for built-ins, empty answers. A bucket without an exact device filter shows its count and explanation.
+4. For a missing group, follow [the connection, list filters and census checks in §15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing).
+5. For **Daily attribute history**, compare the selected period with the start of the retained change log. Counts use UTC days and the current device filter. Open **Daily counts table** for the Macs present and each value’s count. A Mac can contribute to several values. If tracking is off or the definition is muted, check **Settings › Change tracking**. With no recorded changes, try a longer period. For an identifier or personal attribute, use the current device table. With more than twelve values, **Other values** counts Macs with at least one omitted answer on that day. Select the day in the chart or table to open Changes for that attribute, UTC day and device scope. A day with counts can have no edits. Group history also uses inventory observations. Changes lists only recorded membership additions and removals for the selected group and Jamf connection. For an unavailable attribute, check the key, connection and collection quarantine.
+6. On a group page, the three membership counts and history use the page scope on that group's connection. Select a segment to filter the device table and CSV; **All Macs in scope** restores all three. If the scope cannot include another condition, simplify it before selecting the segment. A denied catalog read keeps the saved definition: check the connection's Jamf API role in [§15](#15-i-deleted-a-smart-group-and-the-changes-page-says-nothing). An incomplete read does not clear an earlier denial. If both catalogs report the same ID, check its group type in Jamf and rerun the catalog. Both kinds show the conflict until a new read. A successful empty read reports an empty catalog; the existing departure safeguards determine which definitions are marked gone.
+   - **Unknown after an upgrade.** Earlier inventory stored an empty list and a missing list identically. A group ID recorded for a Mac still counts under **Members**. For any other group, membership stays **Unknown** until a complete list arrives. Earlier days in **Daily attribute history** can still show **Unknown** after the current count changes.
+   - An older collector could convert a malformed numeric group ID into text. For a projected ID such as `7.5`, the upgrade checks whether the stored inventory actually listed that text ID. A genuine text ID, including one with a leading zero, keeps its identity. Compare the Mac’s group list with the next complete inventory on its Jamf connection.
+   - Open the Mac on the same connection and check **Group memberships** and the inventory time. In the connection's device sweep, include group memberships and run the sweep. A catalog run refreshes group definitions. The device sweep reads the Mac's memberships.
+   - If Jamf returns a complete list, an omitted group counts under **Not in**, including when Jamf returns an empty list. If the count stays **Unknown**, check whether the device inventory response includes `groupMemberships` as a list and every entry has a usable `groupId`. A partial list confirms the IDs it contains. Recheck the Mac after Jamf supplies the complete list.
+7. On a Mac, the attribute link matches each listed value within the current device scope. If the ledger values differ from the current device answer (including whitespace), the current answer is missing, there are no values, or adding them would exceed a scope limit, the link opens the attribute in the original scope. Check the link title for which scope it uses. A missing connection or definition/group ID leaves the label as text. An ID containing a slash or an encoded slash also stays as text because the page URL cannot identify it reliably.
+
+For missing nested group evidence, check Inventory and Definitions under **Settings › AI**, then check that Jamf returned both the smart and static group catalogs. Confirm the referenced group appears in its catalog. For denied or incomplete reads, check the API role and rerun the catalog. If the census cannot confirm current definitions, check the catalog run’s departure counts and rerun the catalog after the short or empty read. Existing installations establish that evidence on the first complete census after upgrade. Check duplicate group names or conflicting group IDs in Jamf. Explain follows one level and reads four rules at most. See [nested group evidence](ai-layer.md#when-a-smart-group-refers-to-another-computer-group) for lookup limits and §36 for other Explain failures.
+
+## 36. "Explain this is not offered, or it shows facts and no answer"
+
+1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.
+2. **What is this?** opens the collected facts when AI is off. For a model answer, an administrator can check the AI feature flag, AI inference consent in **Settings › Data Sharing**, and the provider and **Explain this** switch under **Settings › AI**. See §13 for the settings and §11 for provider connectivity.
+3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
+4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
+5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.

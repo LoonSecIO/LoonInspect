@@ -276,6 +276,20 @@ export function artifactValueOf(row: DeviceChange): string | null {
   return null;
 }
 
+export type InventoryTarget = { kind: "ea" | "group" | "field"; id: unknown; connection: number | null };
+
+export function changeTarget(row: DeviceChange, labels: Record<string, string>): InventoryTarget | null {
+  const connection = row.mdmConnectionId;
+  if (row.subjectKind !== "computer") return null;
+  if (row.section === "extension_attributes" && row.entryKind === "extension_attribute")
+    return { kind: "ea", connection, id: row.entryIdentity?.definitionId };
+  if (row.section === "group_memberships" && row.entryKind === "group_membership")
+    return row.membershipEditEvidence === "unidentified" ? null : { kind: "group", connection, id: row.entryIdentity?.groupId };
+  if (!row.field) return null;
+  const field = fieldKey(row.section, row.field);
+  return Object.hasOwn(labels, field) ? { kind: "field", connection, id: field } : null;
+}
+
 /** The What column, in two halves so a caller can make the identity clickable. */
 export interface What {
   /** The section or entry kind, already localized. */
@@ -298,6 +312,31 @@ export function whatOf(
   };
 }
 
+export function changeLabel(
+  row: DeviceChange,
+  tc: {
+    changeKinds: Record<string, string>;
+    recordedAddition: string;
+    recordedRemoval: string;
+    previousMembershipUnknown: string;
+    currentMembershipUnknown: string;
+    listedBoth: string;
+    unidentifiedGroup: string;
+  }
+): string {
+  const evidence = row.membershipEditEvidence;
+  if (evidence) {
+    const operation = row.change === "added" ? tc.recordedAddition : tc.recordedRemoval;
+    const notes = {
+      listed_both: tc.listedBoth,
+      unidentified: tc.unidentifiedGroup,
+      unverified_absence: row.change === "added" ? tc.previousMembershipUnknown : tc.currentMembershipUnknown
+    };
+    return `${operation} ${notes[evidence]}`;
+  }
+  return tc.changeKinds[row.change] ?? row.change;
+}
+
 /**
  * The sentence under What for rows whose detail is a count or a verdict rather than an
  * entry: the collapsed system-apps row, and a group-membership row saying whether the
@@ -309,6 +348,7 @@ export function detailText(
   row: DeviceChange,
   tc: { systemAppsUpdated: (n: number) => string; criteriaMoved: string; deviceDrifted: string }
 ): string | null {
+  if (row.membershipEditEvidence) return null;
   const details = row.details ?? {};
   const parts: string[] = [];
   if (typeof details.systemAppsUpdated === "number") parts.push(tc.systemAppsUpdated(details.systemAppsUpdated));

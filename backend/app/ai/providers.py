@@ -169,6 +169,10 @@ def hostname_for(reach: HostReach) -> str:
     return _REACH_HOSTNAME[reach]
 
 
+def effective_reach(provider: Provider, reach: HostReach | None) -> HostReach:
+    return reach or (HostReach.docker_desktop if DEFAULTS[provider].uses_host_reach else HostReach.custom)
+
+
 def default_base_url(provider: Provider, reach: HostReach = HostReach.docker_desktop) -> str:
     """The URL a card fills in: the entry's template with ``{host}`` resolved."""
     template = DEFAULTS[provider].base_url

@@ -32,7 +32,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.crypto import EncryptedString
@@ -127,6 +127,9 @@ class MdmConnection(Base):
     loonsecio_data_sharing_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
 
     user_agent_override: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Per-kind outcome from the Jamf group catalog; old connections have no evidence yet.
+    group_catalog_status: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
 
     # Devices per computers-inventory page, defined as the page size *at full
     # sections* — the worst case this connection's collections can ask for, since
@@ -1104,6 +1107,7 @@ class AIProviderConfig(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[uuid.UUID] = tenant_id_column()
     # app.ai.providers.Provider: apple_fm | openai_compatible | anthropic
+    verified_window: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     ollama_policy: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     service_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, server_default=text("gen_random_uuid()"))
     service_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -1702,11 +1706,22 @@ class SubjectDeparture(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class DeviceGroupMembership(Base):
+    """Current observed IDs. The current computer span records whether this set is complete."""
+
+    __tablename__ = "device_group_memberships"
+
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
+    mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    group_ids: Mapped[list[str]] = mapped_column(ARRAY(Text))
+
+
 class ObservationSpan(Base):
     """A run of consecutive observations of one subject with identical content.
 
-    A new row is written only when the head digest changes — a section's content, or
-    the aperture it was taken through. An observation that matches the current span
+    A new row is written when the head digest or group membership coverage changes.
+    An observation that matches the current span
     bumps its `last_observed_at` and `observation_count` instead. That makes storage
     proportional to change rate rather than sweep count, and makes "sustained for k
     observations" a column rather than a query.
@@ -1761,6 +1776,7 @@ class ObservationSpan(Base):
     mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), index=True)
     subject_kind: Mapped[str] = mapped_column(String(32))
     subject_id: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     udid: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -1770,6 +1786,7 @@ class ObservationSpan(Base):
     contract_version: Mapped[str] = mapped_column(String(8))
     aperture_digest: Mapped[str] = mapped_column(String(67))
     head_digest: Mapped[str] = mapped_column(String(67), index=True)
+    group_memberships_complete: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # {section name: section digest}. GIN-indexed so "every subject whose applications
     # section is X" is an index lookup — the second hop of the inverted index.
     section_digests: Mapped[dict] = mapped_column(JSONB)
@@ -1785,6 +1802,20 @@ class ObservationSpan(Base):
 
     previous_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("observation_spans.id", ondelete="SET NULL"), nullable=True)
     is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SensitiveText(Base):
+    """One current body per owner: a kind of subject and its id on one connection. Only
+    app.core.sensitive_text hands the plaintext to a caller. EncryptedString registers body for key
+    rotation, which opens a value only to write it again under the current key."""
+
+    __tablename__ = "sensitive_text"
+
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
+    mdm_connection_id: Mapped[int] = mapped_column(ForeignKey("mdm_connections.id", ondelete="CASCADE"), primary_key=True)
+    subject_kind: Mapped[str] = mapped_column(String(64), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    body: Mapped[str] = mapped_column(EncryptedString())
 
 
 class ObservationSection(Base):
@@ -2322,6 +2353,14 @@ class PostureSnapshot(Base):
     full_sweep_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL"), nullable=True, index=True
     )
+
+
+class ExplainSettings(Base):
+    __tablename__ = "explain_settings"
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    provider: Mapped[str | None] = mapped_column(String(32))
+    sources: Mapped[list[str]] = mapped_column(JSONB)
 
 
 class InventorySummarySettings(Base):

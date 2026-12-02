@@ -40,8 +40,8 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import ColumnElement, and_, event, or_, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import event, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -181,6 +181,16 @@ class RunContext:
 
 
 _run: ContextVar[RunContext | None] = ContextVar("run", default=None)
+
+
+def successful_device_sweep() -> ColumnElement[bool]:
+    """A sweep checkpoint excludes other work that can hold the device-sweep lock."""
+    return and_(
+        Run.lock_class == LOCK_DEVICE_SWEEP,
+        Run.coverage_scope["kind"].astext.is_distinct_from("recent_activity"),
+        Run.trigger != TRIGGER_WEBHOOK,
+        Run.status == STATUS_SUCCEEDED,
+    )
 
 
 def get_run() -> RunContext | None:

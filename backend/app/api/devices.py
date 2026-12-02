@@ -1,22 +1,32 @@
+"""Serve device inventory, scope-filtered lists and CSV exports using app.core.device_scope and app.core.device_csv."""
+
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, NamedTuple, TypeVar
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.dependencies.utils import get_dependant
+from fastapi.responses import StreamingResponse
+from sqlalchemy import ARRAY, ColumnElement, Integer, Select, and_, any_, cast, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.catalog.service import title_names
+from app.core.attribute_scope import device_answers, display_values, resolve_attributes
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
+from app.core.config import settings
 from app.core.database import get_db, get_vuln_read_db
+from app.core.device_csv import encode_rows
+from app.core.device_scope import parse_scope, scoped_devices
+from app.core.device_scope_queries import get_scope_snapshot_db, get_scope_vuln_read_db, prepare_scope
 from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.core.permissions import Permission
+from app.core.runs import successful_device_sweep
 from app.core.vuln import VulnCorpus
 from app.core.vuln_answer import counted, served, stored_corpus
 from app.core.vuln_library import earned_corpus, loaded_epoch_signature
@@ -25,7 +35,7 @@ from app.core.vuln_targets import load_title_updates
 from app.mdm.device_refresh import DeviceRefreshError, refresh_device
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.mdm.org_units import BUILDING, DEPARTMENT, OrgUnitNames, ids_for_name, load_names, name_for
-from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection
+from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, ObservationSpan, Run
 from app.observations.departure import gone_for_good, open_departures
 from app.observations.read import device_observation
 from app.schemas.catalog import CatalogTitleRef, VulnTitleUpdateOut
@@ -54,13 +64,17 @@ _DeviceOutT = TypeVar("_DeviceOutT", bound=DeviceOut)
 
 def jamf_computer_url(base_url: str | None, external_id: str) -> str | None:
     """A record link from the device's own connection, never a credential-bearing URL."""
+    return jamf_record_url(base_url, "computers.html", external_id, o="r")
+
+
+def jamf_record_url(base_url: str | None, page: str, external_id: str, **params: str) -> str | None:
     if not base_url or not external_id:
         return None
     try:
         base = validate_mdm_base_url(base_url).rstrip("/")
     except BlockedBaseUrl:
         return None
-    return f"{base}/computers.html?{urlencode({'id': external_id, 'o': 'r'})}"
+    return f"{base}/{page}?{urlencode({'id': external_id, **params})}"
 
 
 @router.post("/{device_id}/refresh", dependencies=[Depends(require(Permission.DEVICE_SYNC))])
@@ -202,9 +216,19 @@ def _version_matches(device_version: str | None, operator: VersionOperator, valu
     return device_version == value
 
 
-@router.get("", response_model=DeviceListResponse)
-async def list_devices(
-    db: AsyncSession = Depends(get_vuln_read_db),
+class DeviceSelection(NamedTuple):
+    stmt: Select
+    corpus: VulnCorpus
+    epoch: str | None
+    version: str | None
+    operator: VersionOperator
+    page: int
+    page_size: int
+    attribute_keys: set[str]
+
+
+async def device_selection(
+    db: AsyncSession = Depends(get_db),
     q: str | None = Query(default=None),
     os_version: str | None = Query(default=None, alias="osVersion"),
     os_version_operator: VersionOperator = Query(default=VersionOperator.eq, alias="osVersionOperator"),
@@ -228,13 +252,33 @@ async def list_devices(
     include_departed: bool = Query(
         default=False,
         alias="includeDeparted",
-        description="Also list Macs that left the fleet — absent from every clean census for seven days.",
+        description=(
+            "Also list Macs that left the fleet — absent from every clean census for seven days. "
+            "Has no effect with `deviceScope`, which lists current Macs only."
+        ),
     ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200, alias="pageSize"),
-) -> DeviceListResponse:
+    device_scope: Annotated[
+        str | None,
+        Query(
+            alias="deviceScope",
+            max_length=12000,
+            description=(
+                "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, "
+                "whatever `includeDeparted` says."
+            ),
+        ),
+    ] = None,
+) -> DeviceSelection:
+    attribute_keys = set()
     stmt = select(Device)
-    if not include_departed:
+    if device_scope is not None:
+        scope = parse_scope(device_scope)
+        attribute_keys = set(await prepare_scope(db, scope))
+        population = scoped_devices(scope)
+        stmt = stmt.where(Device.id.in_(select(population.c.id)))
+    elif not include_departed:
         # The default answer is the current fleet (#183), pushed into the WHERE clause rather
         # than filtered after paging, so `total` and page 2 are about the same population.
         stmt = stmt.where(~gone_for_good(Device.mdm_connection_id, Device.external_id, at=datetime.now(UTC)))
@@ -322,21 +366,32 @@ async def list_devices(
     # "10.15.7 Beta"). A cast that raises on one device's version string would take out
     # the whole page. Revisit if this list ever gets large enough for the in-Python
     # pass to matter. The eq case (the default) stays a normal indexed SQL filter.
-    needs_python_version_filter = bool(os_version) and os_version_operator != VersionOperator.eq
+    version = os_version if os_version_operator != VersionOperator.eq else None
+    return DeviceSelection(
+        stmt.order_by(Device.hostname, Device.id), corpus, epoch, version, os_version_operator, page, page_size, attribute_keys
+    )
 
-    if needs_python_version_filter:
-        result = await db.execute(stmt.order_by(Device.hostname))
-        matching = [
-            device for device in result.scalars().all() if _version_matches(device.os_version, os_version_operator, os_version)
-        ]
+
+@router.get("", response_model=DeviceListResponse)
+async def list_devices(
+    db: AsyncSession = Depends(get_scope_vuln_read_db),
+    selection: DeviceSelection = Depends(device_selection),
+    with_attribute: Annotated[str | None, Query(alias="withAttribute", max_length=255)] = None,
+):
+    stmt, corpus, epoch, version, operator, page, page_size, keys = selection
+    if with_attribute is not None and with_attribute not in keys:
+        await resolve_attributes(db, {with_attribute})
+    if version:
+        result = await db.execute(stmt)
+        matching = [device for device in result.scalars().all() if _version_matches(device.os_version, operator, version)]
         total = len(matching)
         start = (page - 1) * page_size
         devices = matching[start : start + page_size]
     else:
-        count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
+        count_result = await db.execute(select(func.count()).select_from(stmt.order_by(None).subquery()))
         total = count_result.scalar_one()
 
-        stmt = stmt.order_by(Device.hostname).offset((page - 1) * page_size).limit(page_size)
+        stmt = stmt.offset((page - 1) * page_size).limit(page_size)
         result = await db.execute(stmt)
         devices = result.scalars().all()
 
@@ -346,10 +401,14 @@ async def list_devices(
     # and `corpusAsOf` is null, which is how the page knows there is no column to render
     # rather than a row of zeros to explain away (§4a).
     rollup = {} if corpus.as_of is None else await _vuln_apps(db, [device.id for device in devices], epoch=epoch)
+    values = {}
+    if with_attribute is not None and devices:
+        query = device_answers(with_attribute, [device.id for device in devices])
+        values = {device_id: display_values(answer) for device_id, answer in await db.execute(query)}
     return DeviceListResponse(
         items=[
             _stamped(DeviceListItemOut.model_validate(device), device, names, departed).model_copy(
-                update={"vuln_apps": rollup.get(device.id)}
+                update={"vuln_apps": rollup.get(device.id), "attribute_values": values.get(device.id)}
             )
             for device in devices
         ],
@@ -357,6 +416,139 @@ async def list_devices(
         page=page,
         page_size=page_size,
         corpus_as_of=corpus_as_of(corpus),
+    )
+
+
+_CSV_BATCH = 256
+_EXPORT_FILTER_KEYS = {p.alias for p in get_dependant(path="", call=device_selection).query_params} - {"page", "pageSize"}
+
+
+async def _export_population(db: AsyncSession, selection: DeviceSelection, cap: int) -> tuple[int, set[int]]:
+    stmt = selection.stmt.order_by(None).with_only_columns(Device.mdm_connection_id, Device.os_version)
+    if not selection.version:
+        stmt = stmt.limit(cap + 1)
+    rows = await db.stream(stmt.execution_options(yield_per=_CSV_BATCH))
+    count, connections = 0, set()
+    try:
+        async for connection, version in rows:
+            if selection.version and not _version_matches(version, selection.operator, selection.version):
+                continue
+            count += 1
+            if count > cap:
+                break
+            if connection is not None:
+                connections.add(connection)
+    finally:
+        await rows.close()
+    return count, connections
+
+
+async def _sweep_checkpoints(db: AsyncSession, connections: set[int]) -> dict[str, str | None]:
+    checkpoints = dict.fromkeys(str(connection) for connection in sorted(connections))
+    if connections:
+        rows = await db.execute(
+            select(Run.mdm_connection_id, Run.id)
+            .where(
+                Run.mdm_connection_id == any_(cast(list(connections), ARRAY(Integer))),
+                successful_device_sweep(),
+                Run.finished_at.is_not(None),
+            )
+            .distinct(Run.mdm_connection_id)
+            .order_by(Run.mdm_connection_id, Run.finished_at.desc(), Run.id.desc())
+        )
+        checkpoints.update((str(connection), str(run)) for connection, run in rows)
+    return checkpoints
+
+
+@router.get(
+    "/export.csv", response_class=StreamingResponse, responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}}
+)
+async def export_devices(
+    request: Request, db: AsyncSession = Depends(get_scope_snapshot_db), selection: DeviceSelection = Depends(device_selection)
+):
+    """Download every matching device. Pagination controls only the interactive list."""
+    cap = settings.device_export_row_cap
+    count, connections = await _export_population(db, selection, cap)
+    if count > cap:
+        raise HTTPException(
+            413, f"The export exceeds {cap} devices. Narrow the device filter by connection, site, or department and retry."
+        )
+    names = await load_names(db)
+    span = ObservationSpan
+    stmt = (
+        selection.stmt.add_columns(span.udid, MdmConnection.name)
+        .outerjoin(MdmConnection, Device.mdm_connection_id == MdmConnection.id)
+        .outerjoin(
+            span,
+            and_(
+                Device.platform == "macos",
+                Device.mdm_provider == "jamf",
+                span.is_current,
+                span.subject_kind == SUBJECT_COMPUTER,
+                span.mdm_connection_id == Device.mdm_connection_id,
+                span.subject_id == Device.external_id,
+            ),
+        )
+    )
+
+    async def chunks():
+        yield (
+            "Hostname,Serial number,OS version,Site,Department,Managed,Supervised,Last check-in,"
+            "Apps with findings,Apps on KEV,Apps outside corpus,UDID,Jamf ID,Connection\r\n"
+        )
+        result = await db.stream(stmt.execution_options(yield_per=_CSV_BATCH))
+        try:
+            async for batch in result.partitions(_CSV_BATCH):
+                rows = [
+                    (d, udid, connection)
+                    for d, udid, connection in batch
+                    if not selection.version or _version_matches(d.os_version, selection.operator, selection.version)
+                ]
+                counts = await _vuln_apps(db, [d.id for d, _, _ in rows], epoch=selection.epoch) if selection.corpus.as_of else {}
+                output = []
+                for d, udid, connection in rows:
+                    apps = counts.get(d.id)
+                    department = name_for(names, connection_id=d.mdm_connection_id, kind=DEPARTMENT, external_id=d.department_id)
+                    output.append(
+                        [
+                            d.hostname,
+                            d.serial_number,
+                            d.os_version,
+                            d.site,
+                            department,
+                            d.managed,
+                            d.supervised,
+                            d.last_check_in.isoformat() if d.last_check_in else None,
+                            apps.with_findings if apps else None,
+                            apps.on_kev if apps else None,
+                            apps.outside_corpus if apps else None,
+                            udid,
+                            d.external_id if d.mdm_provider == "jamf" else None,
+                            connection,
+                        ]
+                    )
+                if output:
+                    yield encode_rows(output)
+        finally:
+            await result.close()
+
+    filters = {key: request.query_params.getlist(key) for key in _EXPORT_FILTER_KEYS if key in request.query_params}
+    at = datetime.now(UTC)
+    checkpoints = await _sweep_checkpoints(db, connections)
+    checkpoint = "multiple" if len(connections) > 1 else next(iter(checkpoints.values()), None) or "none"
+    filename = f"devices_{at:%Y%m%dT%H%M%SZ}_{checkpoint}.csv"
+    audit(
+        AuditAction.DEVICE_EXPORTED,
+        row_count=count,
+        filters=filters,
+        exported_at=at.isoformat(),
+        checkpoints=checkpoints,
+        filename=filename,
+    )
+    return StreamingResponse(
+        chunks(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
 
 
