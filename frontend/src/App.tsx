@@ -19,8 +19,9 @@ export function App() {
           the drawer the navbar opens below `md` (#141). */}
       <NavigationProvider>
         {/* The header and the notices under it are one pinned stack, so the sidebar can be
-            sized to the window beneath all of it (#1075). */}
-        <div ref={chrome} className="sticky top-0 z-40">
+            sized to the window beneath all of it (#1075). Opaque, because a notice's own
+            background is a tint: pinned without this, list rows show through it. */}
+        <div ref={chrome} className="sticky top-0 z-40 bg-background">
           <Navbar />
           <UpdateBanner />
           {/* The once-only notice that the update check now asks LoonSec (#819): its own strip, under the banner. */}
