@@ -4,13 +4,22 @@ import { PERMISSIONS } from "@/features/auth/types";
 import { useLocale } from "@/i18n/LocaleContext";
 import type { Translations } from "@/i18n/en";
 import {
+  summaryProviders,
   loadSummarySettings,
   saveSummarySettings,
   loadSummaryMetrics,
 } from "./inventorySummaryApi";
-import type { SummaryOptions, SummaryMetrics } from "./inventorySummaryApi";
+import type { Provider } from "./api";
+import type { SavedByProvider } from "./savedState";
+import type { SummaryProvider, SummaryOptions, SummaryMetrics } from "./inventorySummaryApi";
 
 type Copy = Translations["ai"]["inventorySummary"];
+
+interface Connections {
+  saved: SavedByProvider | null;
+  offered: readonly Provider[];
+  openConnection: (provider: SummaryProvider) => void;
+}
 
 export function InventorySummaryFields({
   value,
@@ -19,7 +28,10 @@ export function InventorySummaryFields({
   busy,
   save,
   copy,
-}: {
+  saved,
+  offered,
+  openConnection,
+}: Connections & {
   value: SummaryOptions;
   setValue: (value: SummaryOptions) => void;
   canWrite: boolean;
@@ -27,6 +39,8 @@ export function InventorySummaryFields({
   save: () => void;
   copy: Copy;
 }) {
+  const available = Boolean(saved?.[value.provider]);
+  const canConfigure = offered.includes(value.provider);
   return (
     <fieldset disabled={!canWrite || busy} className="space-y-3">
       <label className="flex items-center gap-2">
@@ -42,12 +56,24 @@ export function InventorySummaryFields({
         <select
           className="ml-3 rounded border bg-background p-2"
           value={value.provider}
-          onChange={(e) => setValue({ ...value, provider: e.target.value })}
+          onChange={(e) => {
+            const provider = summaryProviders.find(candidate => candidate === e.target.value);
+            if (provider) setValue({ ...value, provider });
+          }}
         >
-          <option value="apple_fm">Apple Foundation Models</option>
-          <option value="openai_compatible">{copy.compatible}</option>
+          {summaryProviders.filter(p => p === value.provider || offered.includes(p)).map(p => (
+            <option key={p} value={p} disabled={!offered.includes(p)}>
+              {p === "apple_fm" ? "Apple Foundation Models" : copy.compatible}
+            </option>
+          ))}
         </select>
       </label>
+      {!available && <p className="text-sm text-muted-foreground">
+        {saved === null ? copy.checkingConnections : canConfigure ? <>
+          {copy.saveEndpointFirst}{" "}
+          <a className="underline" href="#ai-endpoint" onClick={() => openConnection(value.provider)}>{copy.configureEndpoint}</a>
+        </> : copy.providerNotOffered}
+      </p>}
       <label className="block">
         {copy.preference}
         <textarea
@@ -79,6 +105,7 @@ export function InventorySummaryFields({
       <button
         type="button"
         className="rounded bg-primary px-4 py-2 text-primary-foreground"
+        disabled={value.enabled && !available}
         onClick={save}
       >
         {busy ? copy.saving : copy.save}
@@ -87,7 +114,7 @@ export function InventorySummaryFields({
   );
 }
 
-export function InventorySummarySettings() {
+export function InventorySummarySettings(connections: Connections) {
   const { t } = useLocale();
   const copy = t.ai.inventorySummary;
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
@@ -134,7 +161,8 @@ export function InventorySummarySettings() {
       {value && (
         <InventorySummaryFields
           value={value}
-          setValue={setValue}
+          setValue={v => { setValue(v); setStatus(""); setDetail(""); }}
+          {...connections}
           canWrite={canWrite}
           busy={busy}
           save={save}

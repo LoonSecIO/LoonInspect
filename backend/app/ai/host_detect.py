@@ -23,11 +23,14 @@ anything: a call naming ``apple_fm`` is judged, gated and logged like any other.
 from __future__ import annotations
 
 import asyncio
+import platform
 import re
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from app.core.config import settings
 
 DOCKER_DESKTOP_ALIAS = "host.docker.internal"
 
@@ -36,7 +39,7 @@ _APPLE_IMPLEMENTER = re.compile(r"CPU implementer\s*:\s*0x61\b")
 
 @dataclass(frozen=True)
 class HostDetection:
-    # docker_desktop | orbstack | wsl2 | unknown
+    # mac_app | docker_desktop | orbstack | wsl2 | unknown
     runtime: str
     # macos | unknown
     host_os: str
@@ -105,13 +108,39 @@ def _resolves(alias: str) -> bool:
         return False
 
 
+def is_native_mac_app() -> bool:
+    return settings.instance_kind == "mac-app" and platform.system() == "Darwin" and platform.machine() == "arm64"
+
+
 async def read_host_detection(
     *,
     proc_version_path: str = "/proc/version",
     cpuinfo_path: str = "/proc/cpuinfo",
     resolve: Callable[[str], bool] = _resolves,
 ) -> HostDetection:
-    """The live reading. Off Linux (a developer's Mac, the pure-logic test lane) both
-    files are absent, which reads as "unknown" rather than an error."""
+    """The packaged Apple silicon app reaches its Mac directly. Containers use the Linux and DNS probes."""
+    if is_native_mac_app():
+        return HostDetection(
+            runtime="mac_app",
+            host_os="macos",
+            apple_silicon=True,
+            alias="",
+            alias_resolves=False,
+            evidence={"platform": f"macOS {platform.mac_ver()[0]} (arm64)"},
+        )
     alias_resolves = await asyncio.to_thread(resolve, DOCKER_DESKTOP_ALIAS)
     return detect(_read(proc_version_path), _read(cpuinfo_path), alias_resolves=alias_resolves)
+
+
+def apple_system_window(base_url: str, setup_endpoint: str, setup_version: str) -> int | None:
+    """Read the native inference Mac, or the operator's version for this exact fm serve endpoint."""
+    native = {"http://127.0.0.1:1976/v1", "http://[::1]:1976/v1", "http://localhost:1976/v1"}
+    if platform.system() == "Darwin" and base_url in native:
+        version = platform.mac_ver()[0]
+    elif base_url == setup_endpoint.rstrip("/"):
+        version = setup_version
+    else:
+        return None
+    if re.fullmatch(r"27\.3(?:\.[0-9]+)?", version):
+        return 8192
+    return 4096 if re.fullmatch(r"26(?:\.[0-9]+){0,2}", version) else None

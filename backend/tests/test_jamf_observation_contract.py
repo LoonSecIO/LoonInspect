@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pytest
 
+from app.changes.diff import diff_scalar
 from app.mdm.jamf import contract as c
 
 FIXTURE = Path(__file__).parent / "fixtures" / "jamf" / "computer_inventory_detail.json"
@@ -89,6 +90,26 @@ def test_group_membership_entry_recipe_vector(raw: dict) -> None:
     assert _recipe("entry:group_membership", {"groupId": "17", "smartGroup": True}) == expected
     entries = c.canonicalize_computer(raw).sections["group_memberships"].entries
     assert any(e.digest == expected and e.label == "Falcon Installed" for e in entries)
+
+
+@pytest.mark.parametrize(
+    ("fields", "complete"),
+    [
+        ({}, False),
+        ({"groupMemberships": None}, False),
+        ({"groupMemberships": {"groupId": 7}}, False),
+        ({"groupMemberships": []}, True),
+        ({"groupMemberships": [{"groupId": 7}, {"groupId": "7"}]}, True),
+        *[
+            ({"groupMemberships": [{"groupId": 7}, item]}, False)
+            for item in (None, "7", {}, {"groupId": " "}, {"groupId": True}, {"groupId": ["8"]}, {"groupName": "Unidentified"})
+        ],
+    ],
+)
+def test_membership_coverage_is_measured_before_v0_pruning(fields, complete):
+    raw = {"id": "42", **fields}
+    assert c.canonicalize_computer(raw, ["group_memberships"]).group_memberships_complete is complete
+    assert c.canonicalize_computer(raw, ["general"]).group_memberships_complete is None
 
 
 def test_list_section_recipe_vector(raw: dict) -> None:
@@ -403,6 +424,21 @@ def test_extension_attribute_definition_name_is_a_label_and_meaning_is_content()
 
     with pytest.raises(ValueError):
         c.canonicalize_extension_attribute_definition({"name": "no id"})
+
+
+@pytest.mark.parametrize("key", ["script", "scriptContents"])
+def test_a_definitions_script_enters_the_section_only_as_its_declared_digest(key: str) -> None:
+    """Ruling 9 on tracker #960: the script's text is never in the ledger, and a script edit moves only the
+    one leaf the change log records without its values. The text, or a digest spelled otherwise, fails here."""
+
+    def body(script: str) -> dict:
+        raw = {**EA_DEFINITION, "inputType": {"type": "SCRIPT", key: script}, key: script}
+        return c.canonicalize_extension_attribute_definition(raw, script_body=script).sections["definition"].body
+
+    first, second = body("echo canary-one"), body("echo canary-two")
+    assert "canary" not in json.dumps(first)
+    moved = [change.field for change in diff_scalar("definition", first, second)]
+    assert moved == [c.DEFINITION_SCRIPT_DIGEST]
 
 
 def test_group_rename_is_a_definition_change() -> None:

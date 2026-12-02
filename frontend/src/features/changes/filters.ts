@@ -20,7 +20,7 @@ export function paramsFromFilters(filters: ChangeFilters): URLSearchParams {
   const params = new URLSearchParams();
   for (const key of [...TEXT_KEYS, "level", "minLevel", "change"] as const) {
     const value = filters[key];
-    if (value !== undefined && (value !== "" || key === "changedTo")) params.set(key, value);
+    if (value !== undefined && (value !== "" || key === "changedTo" || key === "deviceScope" || key === "attributeKey")) params.set(key, value);
   }
   if (filters.connectionId !== undefined) params.set("connectionId", String(filters.connectionId));
   if (filters.page && filters.page !== 1) params.set("page", String(filters.page));

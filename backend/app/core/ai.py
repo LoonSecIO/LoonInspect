@@ -50,6 +50,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import MAX_MODEL_ID_CHARS
+from app.core.database import bound_tenant_id, session_for_tenant
 from app.core.feature_flags import AI_FEATURES_FLAG
 from app.core.sharing import get_or_create_settings
 from app.models.schema import FeatureFlag, ShareLog
@@ -76,12 +77,23 @@ class AIConsentMissing(AIRefused):
     """The flag is on but AI-inference consent is not granted — nothing may leave
     the pod, though on-device work may proceed."""
 
+    @classmethod
+    def for_destination(cls, feature, destination):
+        return cls(f"AI-inference consent is off; {feature} may not send bytes to {destination}")
+
 
 async def ai_features_enabled(db: AsyncSession) -> bool:
     """The master flag, read the way the flags API reads it: an absent row and
     False are the same state."""
-    flag = (await db.execute(select(FeatureFlag).where(FeatureFlag.key == AI_FEATURES_FLAG))).scalar_one_or_none()
-    return flag is not None and flag.enabled
+    return bool(await db.scalar(select(FeatureFlag.enabled).where(FeatureFlag.key == AI_FEATURES_FLAG)))
+
+
+async def prune_ai_share_log(db: AsyncSession) -> None:
+    expired = (
+        select(ShareLog.id).where(ShareLog.occurred_at < datetime.now(UTC) - _LOG_RETENTION).with_for_update(skip_locked=True)
+    )
+    # retention-clock: share-log — locked rows remain eligible on the next write.
+    await db.execute(delete(ShareLog).where(ShareLog.id.in_(expired)).execution_options(synchronize_session=False))
 
 
 async def require_ai(
@@ -92,6 +104,7 @@ async def require_ai(
     fields: Sequence[str] = (),
     model: str | None = None,
     carries_no_fleet_data: bool = False,
+    retention_checked: bool = False,
 ) -> None:
     """The one call every AI feature makes before doing anything.
 
@@ -133,9 +146,9 @@ async def require_ai(
     elif not model:
         raise ValueError(f"off-pod inference for {feature} must name the model it asks for beside the fields it sends")
 
-    settings_row = await get_or_create_settings(db)
+    settings_row = await get_or_create_settings(db, refresh=True)
     if not settings_row.ai_inference:
-        raise AIConsentMissing(f"AI-inference consent is off; {feature} may not send bytes to {destination}")
+        raise AIConsentMissing.for_destination(feature, destination)
 
     # Field names, destination and model only, never payload contents: the log's job is
     # disclosure, and contents would make it a second copy of the very data whose leaving
@@ -153,8 +166,33 @@ async def require_ai(
             payload=payload,
         )
     )
-    # The same 90-day retention the exchange enforces, applied here too so a tenant
-    # with community sharing off but AI on still keeps the log's pruning promise.
-    # retention-clock: share-log — named in README.md and KNOWN_ISSUES.md §1; check-readme-claims.sh reads this token.
-    await db.execute(delete(ShareLog).where(ShareLog.occurred_at < now - _LOG_RETENTION))
+    if not retention_checked:
+        await prune_ai_share_log(db)
     await db.commit()
+
+
+def metadata_admission(db, feature, destination):
+    """One disclosure per discovery operation. Recheck both switches on every exchange."""
+    tenant = bound_tenant_id(db)
+    recorded = False
+
+    async def admit():
+        nonlocal recorded
+        if not recorded:
+            async with session_for_tenant(tenant) as maintenance:
+                await prune_ai_share_log(maintenance)
+                await maintenance.commit()
+        async with session_for_tenant(tenant) as live:
+            await live.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            if recorded:
+                await require_ai(live, feature=feature)
+                settings = await get_or_create_settings(live)
+                if not settings.ai_inference:
+                    raise AIConsentMissing.for_destination(feature, destination)
+            else:
+                await require_ai(
+                    live, feature=feature, destination=destination, carries_no_fleet_data=True, retention_checked=True
+                )
+                recorded = True
+
+    return admit

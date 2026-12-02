@@ -636,7 +636,7 @@ Seven keys, in each of two locales:
 | String | Was | Is |
 | --- | --- | --- |
 | `system.sharing.pageDescription` | *"None ships yet, and nothing flows back to this instance in this build."* | The corpus is named as the one thing that does come back, by where it is read (so it is visibly not the "feeds" of the previous sentence), and only for an **organization** that shares |
-| `whyNoSwitch` (`vulnerabilities.*`, and every key below) | *"Turning on data sharing does not change that in this build: the daily exchange contributes inventory and receives no verdicts and no feeds back."* | Data sharing is what earns the corpus; an **organization** with sharing off reads *not assessed* even where the container holds a corpus. The licence-key clause is unchanged and still true |
+| `whyNoSwitch` (`vulnerabilities.*`, and every key below) | *"Turning on data sharing does not change that in this build: the daily exchange contributes inventory and receives no verdicts and no feeds back."* | Data sharing is what earns the corpus; an **organization** with sharing off reads *not assessed* even where the container holds a corpus. The default community route requires no licence key. See the current access guidance below |
 | `whyNoCorpus` | *"No vulnerability corpus ships with LoonInspect in this build …"*, then *"none is loaded in this container"* | Names the two conditions and says one of them is missing — no epoch loaded, or sharing off for this organization |
 | `whyWhenItShips` | *"When a corpus ships …"* | *"Once a corpus is loaded and this organization's data sharing is on …"* — both conditions, because a corpus that has shipped is no longer the whole of what is missing |
 | `corpusBodyNone` | *"No vulnerability corpus is loaded in this container …"* | *"Nothing here has been checked against a vulnerability corpus: either this container holds none, or data sharing is off for this organization …"* |
@@ -884,6 +884,19 @@ rule, and the time to argue about both. The **grain** was not reserved — #102'
 which a reserved key with no rows behind it is allowed exactly once
 ([`posture-snapshot.md`](posture-snapshot.md), *Vulnerabilities*). From that date the
 standing rule holds: a definition change mints a new key and retires the old.
+
+### Assessment access in 1.5.x
+
+Community vulnerability updates require no license key. An administrator can review the
+contribution and choose a tier under **Settings › Data Sharing**. With the default settings,
+sharing off leaves the organization’s apps unassessed. With sharing on, check the last
+exchange. Once usable intelligence is available, the assessment banner shows its date.
+An individual build outside that corpus still has unknown exposure.
+
+Installations that enable the separate paid preview can receive updates with sharing off.
+**Settings › Intelligence Access** shows activation, refresh status and the selected corpus.
+See [missing or old assessments](troubleshooting.md#5-applications-say-not-assessed-or-the-vulnerability-date-is-old)
+or the [paid preview troubleshooting steps](troubleshooting.md#paid-intelligence-preview-622).
 
 ## 8. Tiers
 

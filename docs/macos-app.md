@@ -369,9 +369,18 @@ and [failure recovery](troubleshooting.md#macos-clean-uninstall-and-reinstall).
   **Quit** means.
 - **The setup claim exchange** stays, shell-held, by Kyle's ruling of 2026-10-06; gutting it is a
   backend change and a ruling, owed before a public release.
+- **Signing in with a password manager.** If you have verified that your browser's manager fills
+  the login at this instance's current address, use **Open in Browser** (⌘B) for routine sign-in.
+  Otherwise, type your password in the app. The shortcut opens `http://127.0.0.1:<port>/` in your
+  default browser. In a Safari 27.2 test, the saved login worked on the original port and
+  failed to sign in after the port changed. If this happens, enter the password manually. Password fill
+  and save in the signed app remain open questions.
+  [Measurement details](#saved-passwords-and-passkeys-in-the-window).
 - **No update mechanism.** The app says that a newer release exists, and taking it is
-  [by hand](#updates). Sparkle 2 (an EdDSA-signed appcast and a URL to host it) or a Homebrew
-  cask would take it. Undecided.
+  [by hand](#updates). The spike of 2026-12-01 found that Sparkle 2 with an EdDSA-signed feed can
+  take it, and what it needs first ([`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md));
+  [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where it is built. Until then
+  nothing here has changed.
 - **No `pg_dump`.** EnterpriseDB's client binaries (zonky's own upstream) with a Back Up command
   in the app menu would give `operations.md` §2 to the app.
 - **The keychain items trust `/usr/bin/security`**, so any process of the same user reads them
@@ -408,6 +417,51 @@ support directory and no keychain items.
 | Shell SIGKILLed | Backend and Postgres both gone 0.45 s later, through the watchdog; Postgres logged a fast shutdown and *database system is shut down* |
 | Memory at rest, sign-in page shown | Shell 99 MB RSS (WebKit's own processes not counted), backend 184 MB, the postmaster 23 MB |
 | Support directory after setup | 50 MB |
+
+### Saved passwords and passkeys in the window
+
+On 2026-11-27, a MacBook Pro (Mac16,6) running macOS 27.3 reported that it was configured for
+passkeys. LoonInspect 1.4.0 build 65.1 (`v1.4.0-rc.1`, commit `5823a7a7`) was Developer ID
+signed with the hardened runtime and no entitlements. Its window was already signed in.
+Accessibility inspection showed **Edit › AutoFill** in its menu bar. That was the only observation
+made in the signed app that day. [Measurement record in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7230251805).
+
+The field tests used an ad-hoc signed stand-in with the hardened runtime, no entitlements, one
+`WKWebView` and the shell's Edit menu. It loaded the running release candidate's
+`http://127.0.0.1:<port>/login` in a non-persistent data store. The signed app uses the default
+store. The stand-in was active and its window was key when it received the field events.
+
+| Surface in the stand-in | Observation |
+| --- | --- |
+| Email (`autocomplete="username"`) and password (`current-password`) fields on focus | The probe observed no new window when either field received focus. Inline fill with a known saved login remains unverified because the contents of Apple Passwords were unknown. |
+| Email field context menu | Cut, Copy, Paste, Spelling and Grammar, Substitutions, Font, Speech, Paragraph Direction. AutoFill was absent. |
+| Password field context menu | Cut, Copy, Paste. AutoFill was absent. |
+| **Edit › AutoFill** with a web field focused | **Passwords…**, **Contact…** and **Credit Card…** were disabled. Only `NSApplication` answered the Passwords command. |
+| **Edit › AutoFill › Passwords…** with a native field focused | The item was enabled for both `NSTextField` and `NSSecureTextField`. The field editor answered the command. The picker stayed closed. |
+| Setup fixture with `username` and `new-password` fields | The probe saw no new window or sheet on focus or after the fixture redrew the form on submit. Strong-password suggestions inline and saving after real setup remain unverified. |
+
+On the stand-in's sign-in page and on headless fixture pages at both `127.0.0.1` and `localhost`,
+`isSecureContext` was `true` and `PublicKeyCredential` was present.
+`isUserVerifyingPlatformAuthenticatorAvailable()` and `isConditionalMediationAvailable()` both
+returned `false` in all three cases. These were capability queries. Registration and sign-in
+with a passkey were untested.
+
+On 2026-11-30, the same Developer ID build showed no strong-password suggestion during first
+administrator setup in a disposable macOS 27.2.1 guest (26B131). Setup completed. In Safari
+27.2 (22625.2.8.11.9), Apple Passwords offered to save the login at `http://127.0.0.1:49152`.
+After sign-out, selecting the saved entry signed the user back in without retyping. The same
+installation reopened at `http://127.0.0.1:54381`. Sign-in with the existing saved entry
+failed there. [Signed app and Safari observations in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7278649747).
+
+**Still to verify for #956**
+
+- In the Developer ID app, observe the signed-out fields with a known saved login, the offer to
+  save after real setup, and the four WebAuthn results in that window.
+- In the native fields, check whether choosing **Passwords…** fills a login and whether a newly
+  entered password is offered for saving without an associated domain.
+
+[#956](https://github.com/LoonSecIO/LoonInspect/issues/956) remains open for those measurements,
+the choice of how the app should handle sign-in, and any resulting implementation issue.
 
 ## Validation (1.2.0)
 

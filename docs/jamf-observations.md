@@ -81,6 +81,8 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
    alongside as labels (`observation_entries.label`, or the group's own definition
    observation). The exception is content that *is* a name — an application's name, a
    certificate's common name, a local account's username.
+   An extension attribute definition also stores its description beside the span label,
+   capped at 1,024 characters. Editing or clearing the description updates it on the existing span.
    Departments and buildings are the sharpest case, because the inventory record gives
    nothing else: `userAndLocation` carries `departmentId` and `buildingId` and no names
    at all. The ids are what is hashed *and* what `devices.department_id` /
@@ -155,15 +157,15 @@ Two clocks, never conflated:
 | `observed_at` | the device's own inventory time | Jamf `general.reportDate`; our clock for subjects without one (groups) |
 | `collected_at` | when we read it | our clock |
 
-A span is a run of consecutive observations with the same head digest. Recording an
-observation has exactly five outcomes:
+A span is a run of consecutive observations with the same head digest and group membership coverage.
+The ledger checks device time first and records one of five outcomes.
 
 | Outcome | Condition | Effect |
 | --- | --- | --- |
 | `new` | no current span for the subject | span opened, all content written |
-| `changed` | head digest differs | old span closed, new one opened with `previous_id`; only sections whose digest changed have content written |
-| `unchanged` | same head, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance |
-| `repeat` | same head, same `observed_at` | nothing written — Jamf served the same submission twice (a sweep after a webhook) |
+| `changed` | head digest or membership coverage differs | old span closed, new one opened with `previous_id`; only sections whose digest changed have content written |
+| `unchanged` | same head and coverage, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance |
+| `repeat` | same head and coverage, same `observed_at` | nothing written — Jamf served the same submission twice (a sweep after a webhook) |
 | `stale` | `observed_at` older than the current span's | ignored entirely |
 
 `stale` is the monotonic write guard from `docs/ingest-scheduling.md` §4.4: a sweep
@@ -261,6 +263,11 @@ path inherits the latest aperture recorded on its connection.
 
 ## 7. Extension attributes
 
+An EA-enabled device sweep reads script contents from the Jamf definition list. Its
+definition stores an internal edit marker. The encrypted current body is replaced on
+each successful read, including an explicitly empty string. An unreadable or missing
+script leaves the preceding observation intact. The first readable script is a baseline.
+
 Jamf reports EAs in **six** places — a top-level array and one nested inside each of the
 five sections an admin can choose as an EA's "inventory display": `general`, `hardware`,
 `operatingSystem`, `userAndLocation`, `purchasing`. One helper,
@@ -345,6 +352,19 @@ observations t₁ and t₂, a derived layer checks whether the group's definitio
 in (t₁, t₂] — *criteria moved* — or not — *device drifted*. Jamf keeps only the current
 definition; the ledger keeps both histories.
 
+The group census is available with `device:read` at `GET /api/groups`. Its optional
+`deviceScope` filter selects the Macs counted on each group's own connection. The list
+includes static, empty, departed and muted groups. A reported group ID counts as a member.
+An omitted ID counts under `notMembers` only when Jamf returned a list with a usable ID on every
+entry. An explicit empty list establishes absence for all groups on that connection. An unrequested,
+missing, null or malformed list leaves unreported IDs under `unknown`.
+Membership coverage is stored on each computer span, outside the v0 content digest. Spans from
+before this distinction have unknown coverage. A fresh device sweep can establish absence even
+when the digest is identical. An addition needs evidence of prior absence and a removal needs
+evidence of subsequent absence. See [the group count runbook](troubleshooting.md#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong).
+`lastDefinitionChange` is null until a definition changes between observations.
+Smart groups carry their position in the tenant's full recalculation-cost ranking.
+
 **Extension-attribute definitions are subjects on the same footing** (#178, from the #135
 ruling): an EA is how an org injects its own grouping values into smart groups, and it is
 deleted on the same cadence and for the same reasons, so a departure needs a census to be
@@ -352,7 +372,7 @@ absent from. `extension_attribute_definition`, observed once per catalog pass fr
 `/v1/computer-extension-attributes`, with a single `definition` section over what decides
 what a value *means* — `dataType`, `enabled`, `inventoryDisplayType`, the input type and its
 popup choices. The definition id is the subject id — the identity the device-side entries
-(§7) hash on — and the name is a label, so a rename moves nothing. Spans only: what a SIEM
+(§7) hash on — and the name is a label, so a rename moves nothing. Script edits are also recorded as value-free changes. What a SIEM
 receives when a definition moves or departs is a separate ruling (#179), and the census is
 what that emission reads. A tenant whose client cannot read the endpoint yields *no* census
 rather than an empty one, because an empty census would say every definition departed at
@@ -506,7 +526,7 @@ sentence an operator finally gets to read:
 
 | Table | Row | Mutability |
 | --- | --- | --- |
-| `observation_spans` | one span per subject per head digest | `last_*`, `observation_count`, `label`, `is_current` |
+| `observation_spans` | one span per run of matching subject content and membership coverage | `last_*`, `observation_count`, `label`, `is_current` |
 | `observation_sections` | one per (tenant, section digest): scalar body, or the sorted entry-digest array | immutable |
 | `observation_entries` | one per (tenant, entry digest): canonical body | `label` only |
 | `observation_apertures` | one per (tenant, aperture digest) | `last_seen_at` only |
@@ -579,7 +599,7 @@ a privilege was revoked leaves the last known names standing. Nothing here is an
 observation: no span, no digest, no change row.
 
 Jamf privileges the API client needs: Read Computers (inventory), Read Smart Computer
-Groups (definitions; absent → groups are not observed, logged), Read Computer Extension
+Groups and Read Static Computer Groups (definitions; if either read is unavailable, the other kind is still observed and group departures are skipped), Read Computer Extension
 Attributes (definitions; absent → the census is skipped and logged — skipped, never read
 as empty), Read Computer Inventory Collection Settings (aperture; absent →
 `available: false`), Read Departments and Read Buildings (names; absent → the ids are
@@ -617,6 +637,8 @@ by wire section, in registry order, with **the four-state absence vocabulary exp
 
 `state` is always present, so an absent body beside it is a statement, never an
 omission — the refusal `vuln.assessment` makes for the corpus, applied a layer down.
+For group memberships, `empty` requires an explicitly empty list. With incomplete or legacy coverage,
+valid entries yield `present`. Zero valid entries in a digested section yield `not_observed`.
 Groups ride beside the sections off the `group_memberships` entries, named from each
 group's own current span where one exists and marked `departedAt` rather than dropped
 when the group has departed (#181). The read is the two-hop one the smart-group cost page

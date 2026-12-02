@@ -40,6 +40,10 @@ export function isSavedConfigList(value: unknown): value is SavedConfig[] {
         typeof config.baseUrl === "string" &&
         typeof config.model === "string" &&
         (config.reasoningEffort === null || typeof config.reasoningEffort === "string") &&
+        (config.verifiedWindow == null || (isRecord(config.verifiedWindow) &&
+          config.verifiedWindow.baseUrl === config.baseUrl && config.verifiedWindow.model === config.model &&
+          typeof config.verifiedWindow.tokens === "number" && Number.isInteger(config.verifiedWindow.tokens) &&
+          config.verifiedWindow.tokens > 0 && config.verifiedWindow.tokens <= 2147483647)) &&
         typeof config.hasKey === "boolean"
     )
   );

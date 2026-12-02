@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import copy
 import json
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from app.changes.diff import Entry, diff_entries, diff_scalar, flatten
+from app.api.changes import _to_out
+from app.changes import derive
+from app.changes.diff import Entry, FieldChange, diff_entries, diff_scalar, flatten
+from app.changes.policy import EffectivePolicy
 from app.mdm.jamf import contract as c
+from app.observations.ledger import RecordResult
 
 REAL = Path(__file__).parent / "fixtures" / "jamf" / "computer_inventory_detail_real.json"
 
@@ -163,3 +170,60 @@ def test_identical_observations_produce_no_changes(real: dict) -> None:
             assert diff_entries(name, kind, ("name",), _entries(before, name), _entries(after, name)) == []
         else:
             assert diff_scalar(name, content.body, after.sections[name].body) == []
+
+
+SCRIPT, OLD, NEW = c.DEFINITION_SCRIPT_DIGEST, "a" * 64, "b" * 64
+
+
+async def _derive_definition(monkeypatch, section: str, before: dict, after: dict) -> tuple[list, list[dict]]:
+    """One definition observed twice through the real `derive_and_record`: its stored rows and its event payloads."""
+    definition = c.SectionContent(section, "current-section", body=after)
+    observation = c.Observation(c.SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, "1", {section: definition})
+    previous = SimpleNamespace(section_digests={section: "previous-section"})
+    db = SimpleNamespace(info={"tenant_id": uuid.uuid4()}, get=AsyncMock(return_value=previous), flush=AsyncMock(), add=Mock())
+    enqueue = AsyncMock()
+    monkeypatch.setattr(derive, "_load_section", AsyncMock(return_value=(before, [])))
+    monkeypatch.setattr(derive, "load_policy", AsyncMock(return_value=EffectivePolicy()))
+    monkeypatch.setattr(derive, "enqueue_events", enqueue)
+    rows = await derive.derive_and_record(
+        db,
+        connection=SimpleNamespace(id=1, base_url="https://example.test"),
+        observation=observation,
+        result=RecordResult("changed", "current-head", uuid.uuid4(), (section,), uuid.uuid4()),
+        trigger="sweep",
+    )
+    assert [call.args[0] for call in db.add.call_args_list] == rows
+    return rows, enqueue.await_args.args[2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nested", [False, True], ids=["top", "under inputType"])
+@pytest.mark.parametrize("section", ["definition", "input"])
+@pytest.mark.parametrize("new", [NEW, None], ids=["edited", "removed"])
+async def test_a_script_edit_is_stored_and_sent_with_neither_digest(monkeypatch, nested, section, new):
+    def body(digest: str | None) -> dict:
+        leaf = {SCRIPT: digest} if digest else {}
+        return {"inputType": leaf} if nested else leaf
+
+    rows, events = await _derive_definition(monkeypatch, section, body(OLD), body(new))
+    (row,), (event,) = rows, events
+    assert (row.field, row.change, row.old_value, row.new_value, row.details) == ("script", "changed", None, None, None)
+    assert event["field"] == "script" and {"old", "new", "details"}.isdisjoint(event)
+    row.id = 1  # Normally assigned on flush.
+    for carried in (_to_out(row).model_dump_json(), json.dumps(event)):
+        assert all(value not in carried for value in (SCRIPT, OLD, NEW))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("before", "after"), [({}, {SCRIPT: NEW}), ({SCRIPT: OLD}, {SCRIPT: OLD})], ids=["first", "same"])
+async def test_a_definitions_first_digest_is_a_baseline_and_an_unmoved_one_is_nothing(monkeypatch, before, after):
+    assert await _derive_definition(monkeypatch, "definition", before, after) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_only_a_definitions_script_digest_loses_its_values(monkeypatch):
+    before, after = {"dataType": "STRING", SCRIPT: OLD}, {"dataType": "INTEGER", SCRIPT: OLD}
+    ((row,), _) = await _derive_definition(monkeypatch, "definition", before, after)
+    assert (row.field, row.old_value, row.new_value) == ("dataType", {"value": "STRING"}, {"value": "INTEGER"})
+    on_a_mac = FieldChange("general", SCRIPT, OLD, NEW)
+    assert derive._recordable(c.SUBJECT_COMPUTER, on_a_mac) is on_a_mac

@@ -40,6 +40,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -87,6 +88,7 @@ class CompletionRequest:
     record_usage: Callable[[str, CompletionResult | None, int], Awaitable[None]] | None = field(
         default=None, repr=False, compare=False
     )
+    request_deadline: asyncio.Timeout | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -193,6 +195,13 @@ def build_models_request(
 # --- reply parsing ----------------------------------------------------------------------------
 
 
+def _block_text(blocks: list, kind: str, separator: str) -> str:
+    parts = [block.get(kind) for block in blocks if isinstance(block, dict) and block.get("type") == kind]
+    if any(not isinstance(value, str) for value in parts):
+        raise AdapterError("malformed", f"the reply contained a non-string {kind} part")
+    return separator.join(parts)
+
+
 def _text_of(content: Any) -> str:
     """OpenAI ``content`` is a string, null, or a list of parts; only the text parts
     are an answer."""
@@ -201,7 +210,7 @@ def _text_of(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+        return _block_text(content, "text", "")
     raise AdapterError("malformed", "the reply's content was neither text nor a list of parts")
 
 
@@ -261,14 +270,14 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
         blocks = payload.get("content")
         if not isinstance(blocks, list):
             raise AdapterError("malformed", "the reply carried no content blocks")
-        content = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
-        thinking = "\n".join(b.get("thinking", "") for b in blocks if isinstance(b, dict) and b.get("type") == "thinking")
+        content = _text_of(blocks)
+        thinking = _block_text(blocks, "thinking", "\n")
         stop_reason = payload.get("stop_reason")
+        if stop_reason is not None and not isinstance(stop_reason, str):
+            raise AdapterError("malformed", "the reply contained a non-string stop reason")
         # Anthropic's vocabulary into OpenAI's, so the outcome rule above is the same
         # rule for both wires.
-        finish_reason = {"max_tokens": "length", "end_turn": "stop", "stop_sequence": "stop"}.get(
-            stop_reason, stop_reason if isinstance(stop_reason, str) else None
-        )
+        finish_reason = {"max_tokens": "length", "end_turn": "stop", "stop_sequence": "stop"}.get(stop_reason, stop_reason)
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         tokens = usage.get("output_tokens")
         reasoning = thinking or None
@@ -329,6 +338,9 @@ def _wire_slots() -> asyncio.Semaphore:
     return slots
 
 
+PreparedBody = Callable[[], Awaitable[dict[str, Any]]]
+
+
 async def _request(
     method: str,
     url: str,
@@ -338,7 +350,9 @@ async def _request(
     transport: httpx.AsyncBaseTransport | None,
     timeout_seconds: float,
     connect_ip: str | None = None,
+    admit_metadata: Callable[[], Awaitable[None]] | None = None,
     on_dispatch: Callable[[], None] | None = None,
+    prepare_body: PreparedBody | None = None,
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
     limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
@@ -356,8 +370,12 @@ async def _request(
                     timeout=limits, transport=transport, follow_redirects=False, trust_env=connect_ip is None
                 ) as client,
             ):
+                if prepare_body is not None:
+                    json_body = await prepare_body()
                 if on_dispatch:
                     on_dispatch()
+                if admit_metadata is not None:
+                    await admit_metadata()
                 async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
                     chunks: list[bytes] = []
                     size = 0
@@ -392,7 +410,7 @@ def _json_or_raise(reply: _Reply) -> Any:
         raise AdapterError("http_status", _status_message(reply), status=reply.status)
     try:
         return json.loads(reply.body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise AdapterError(
             "malformed",
             f"HTTP {reply.status} but the body was not JSON ({len(reply.body)} bytes). Check the endpoint's API format.",
@@ -448,10 +466,18 @@ async def _serial_complete(req, exchange):
 
 
 async def complete(
-    wire: Wire, req: CompletionRequest, *, transport=None, timeout_seconds=DEFAULT_TIMEOUT_SECONDS
+    wire: Wire,
+    req: CompletionRequest,
+    *,
+    transport=None,
+    timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+    prepare_body: PreparedBody | None = None,
 ) -> CompletionResult:
     """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits."""
     started = time.monotonic()
+    deadline = req.request_deadline
+    if deadline is not None and (end := deadline.when()) is not None:
+        timeout_seconds = max(0, min(timeout_seconds, end - asyncio.get_running_loop().time()))
     result = None
     outcome = "interrupted"
     status = None
@@ -459,7 +485,12 @@ async def complete(
 
     async def exchange():
         return await _complete_unmetered(
-            wire, req, transport=transport, timeout_seconds=timeout_seconds, on_dispatch=getattr(meter, "dispatch", None)
+            wire,
+            req,
+            transport=transport,
+            timeout_seconds=timeout_seconds,
+            on_dispatch=getattr(meter, "dispatch", None),
+            prepare_body=prepare_body,
         )
 
     try:
@@ -470,6 +501,10 @@ async def complete(
             outcome = result.outcome
             result = replace(result, activity=meter)
             return result
+    except asyncio.CancelledError:
+        if deadline is not None and deadline.expired():
+            outcome = "timeout"
+        raise
     except TimeoutError as exc:
         outcome = "timeout"
         raise AdapterError("timeout", f"no complete reply within {timeout_seconds:g} s") from exc
@@ -493,6 +528,7 @@ async def _complete_unmetered(
     transport: httpx.AsyncBaseTransport | None = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     on_dispatch: Callable[[], None] | None = None,
+    prepare_body: PreparedBody | None = None,
 ) -> CompletionResult:
     """One prompt, one reply, one of five failures. ``transport`` exists so a test can
     stand in for the server, the way ``app.core.sharing.post_exchange`` allows."""
@@ -506,7 +542,11 @@ async def _complete_unmetered(
         timeout_seconds=timeout_seconds,
         connect_ip=req.connect_ip,
         on_dispatch=on_dispatch,
+        prepare_body=prepare_body,
     )
+    if prepare_body is not None and req.request_deadline is not None:
+        # Transport has finished. Status checks, parsing and Activity use the actual wire outcome.
+        req.request_deadline.reschedule(None)
     logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
     return parse_response(wire, _json_or_raise(reply))
 
@@ -528,7 +568,59 @@ async def list_models(
     return parse_models_response(wire, _json_or_raise(reply))
 
 
-async def discover_ollama(base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False):
+def positive_window(value):
+    return value if type(value) is int and value > 0 else None
+
+
+async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False):
+    """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
+    if wire is Wire.anthropic_messages and model in {".", ".."}:
+        return None
+
+    async def metadata(url, api_key):
+        reply = await _request(
+            "GET",
+            url,
+            headers=_headers(wire, api_key, host),
+            transport=transport,
+            timeout_seconds=5,
+            admit_metadata=admit_metadata,
+        )
+        return _json_or_raise(reply)
+
+    if ollama and base.endswith("/v1"):
+        try:
+            # Pinned-model credentials belong to the configured base path. An optional
+            # probe of its sibling must never forward them to a different route.
+            running = await metadata(base.removesuffix("/v1") + "/api/ps", None)
+        except AdapterError:
+            running = None
+        if isinstance(running, dict) and isinstance(running.get("models"), list):
+            # A valid running census is authoritative, including when the model is unloaded.
+            for row in running["models"]:
+                if isinstance(row, dict) and row.get("name") == model:
+                    return positive_window(row.get("context_length"))
+            return None
+
+    anthropic = wire is Wire.anthropic_messages
+    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
+    try:
+        data = await metadata(_joined_base(base, path), key)
+        if isinstance(data, dict):
+            rows = [data] if anthropic else data.get("data")
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("id") == model:
+                        return positive_window(row.get("max_input_tokens" if anthropic else "max_model_len"))
+    except AdapterError as exc:
+        if exc.kind in {"timeout", "unreachable"}:
+            raise
+        return None
+
+
+async def discover_ollama(
+    base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False, admit_metadata=None
+):
     """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin."""
     root = base_url.rstrip("/").removesuffix("/v1")
     headers = _headers(Wire.openai_chat, api_key, host)
@@ -542,6 +634,7 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
             transport=transport,
             timeout_seconds=5,
             connect_ip=connect_ip,
+            admit_metadata=admit_metadata,
         )
         payload = _json_or_raise(reply)
         if not isinstance(payload, dict):
@@ -553,7 +646,7 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
         if not isinstance(entries, list):
             raise AdapterError("malformed", "Ollama did not return its model list.")
         return {
-            entry["name"]: entry.get("digest")
+            entry["name"]: entry
             for entry in entries[:MAX_MODELS_LISTED]
             if isinstance(entry, dict) and isinstance(entry.get("name"), str) and 0 < len(entry["name"]) <= MAX_MODEL_ID_CHARS
         }
@@ -582,10 +675,14 @@ async def discover_ollama(base_url, policy, *, api_key=None, host=None, transpor
             }
             for name in ordered:
                 if name in running and await compatible(name):
-                    return {**response, "model": name, "digest": running[name], "reason": "loaded"}
+                    entry = running[name]
+                    window = positive_window(entry.get("context_length"))
+                    if not preview and window:
+                        response["contextTokens"] = window
+                    return {**response, "model": name, "digest": entry.get("digest"), "reason": "loaded"}
             fallback = policy.get("fallback")
             if fallback and fallback not in running and await compatible(fallback):
-                return {**response, "model": fallback, "digest": installed.get(fallback), "reason": "fallback"}
+                return {**response, "model": fallback, "digest": installed.get(fallback, {}).get("digest"), "reason": "fallback"}
             return response
     except TimeoutError as exc:
         raise AdapterError("timeout", "Ollama discovery exceeded its time limit.") from exc

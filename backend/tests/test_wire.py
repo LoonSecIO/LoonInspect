@@ -291,12 +291,10 @@ def _change_payload(*, subject_kind: str, section: str) -> dict:
 def _subject_of(subject: str) -> tuple[str, str]:
     """A registry row's subject as the `(subject_kind, section)` a real change row carries.
 
-    The fifteenth is the one that is not a section: a smart group's definition is its own
-    ledger subject, whose section is `definition` and whose entity segment names the
-    subject (`computerGroup`) rather than the section — #243's ruling on question 5.
+    Both catalog subjects use the definition section.
     """
     if subject in SUBJECT_WRAPPERS:
-        return SUBJECT_COMPUTER_GROUP, GROUP_DEFINITION_SECTION
+        return subject, GROUP_DEFINITION_SECTION
     return SUBJECT_COMPUTER, subject
 
 
@@ -315,16 +313,16 @@ def test_every_change_subject_carries_the_string_the_registry_generates(subject,
     assert body["sourcetype"].endswith(f":{wrapper}:change")
 
 
-def test_the_stamped_strings_are_the_registrys_fifteen_and_no_others() -> None:
+def test_the_stamped_strings_are_the_registrys_sixteen_and_no_others() -> None:
     """Coverage in both directions, which the per-row test above cannot give on its own:
     no subject is left unstamped, and nothing is stamped that the registry does not
-    generate. Fifteen strings is fifteen hand-written stanzas in a customer's Splunk."""
+    generate. Sixteen strings require sixteen hand-written stanzas in a customer's Splunk."""
     stamped = {
         _build_body(SPLUNK, _change_payload(subject_kind=kind, section=section))["sourcetype"]
         for kind, section in (_subject_of(subject) for subject, _wrapper, _stype in change_rows())
     }
     assert stamped == {stype for _subject, _wrapper, stype in change_rows()}
-    assert len(stamped) == 15
+    assert len(stamped) == 16
 
 
 def test_no_destination_but_splunk_gets_a_sourcetype() -> None:

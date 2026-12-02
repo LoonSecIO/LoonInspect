@@ -20,6 +20,7 @@ dependencies = [
     "pyotp>=2.9",
     "reportlab>=4.4",
     "mcp==2.3.0",
+    "markdown-it-py>=4",
 ]
 
 [dependency-groups]

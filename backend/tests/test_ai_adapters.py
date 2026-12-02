@@ -198,7 +198,10 @@ def test_openai_reply_without_a_message_is_malformed(payload):
     assert excinfo.value.kind == "malformed"
 
 
-def test_anthropic_reply_joins_text_blocks_and_maps_stop_reason():
+@pytest.mark.parametrize(
+    ("reason", "expected"), [("end_turn", "stop"), ("stop_sequence", "stop"), ("future", "future"), (None, None)]
+)
+def test_anthropic_reply_joins_text_blocks_and_maps_stop_reason(reason, expected):
     reply = {
         "model": "claude-fable-5-1",
         "content": [
@@ -206,14 +209,14 @@ def test_anthropic_reply_joins_text_blocks_and_maps_stop_reason():
             {"type": "text", "text": "Why did the"},
             {"type": "text", "text": " chicken cross?"},
         ],
-        "stop_reason": "end_turn",
+        "stop_reason": reason,
         "usage": {"input_tokens": 10, "output_tokens": 12},
     }
     result = parse_response(Wire.anthropic_messages, reply)
     assert result.outcome == OUTCOME_ANSWERED
     assert result.content == "Why did the chicken cross?"
     assert result.reasoning == "hmm"
-    assert result.finish_reason == "stop"
+    assert result.finish_reason == expected
     assert result.completion_tokens == 12
 
 
@@ -226,9 +229,19 @@ def test_anthropic_max_tokens_reads_as_length_so_the_outcome_rule_is_shared():
     assert parse_response(Wire.anthropic_messages, reply).outcome == OUTCOME_BUDGET_EXHAUSTED_THINKING
 
 
-def test_anthropic_reply_without_content_blocks_is_malformed():
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"content": None},
+        {"content": [{"type": "text", "text": None}]},
+        {"content": [{"type": "text", "text": 9}]},
+        {"content": [{"type": "thinking", "thinking": None}]},
+        {"content": [], "stop_reason": {}},
+    ],
+)
+async def test_anthropic_reply_with_invalid_content_is_malformed(payload):
     with pytest.raises(AdapterError) as excinfo:
-        parse_response(Wire.anthropic_messages, {"stop_reason": "end_turn"})
+        await complete(Wire.anthropic_messages, REQ, transport=_server(lambda req: httpx.Response(200, json=payload)))
     assert excinfo.value.kind == "malformed"
 
 
@@ -321,9 +334,10 @@ async def test_a_non_json_rejection_shows_its_status_but_never_its_body_or_heade
     assert "nginx" not in excinfo.value.message
 
 
-async def test_a_200_that_is_not_json_is_malformed():
+@pytest.mark.parametrize("body", ["captive portal", "[" * 2000 + "]" * 2000])
+async def test_undecodable_envelope_is_malformed(body):
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text="captive portal", headers={"content-type": "text/html"})
+        return httpx.Response(200, text=body, headers={"content-type": "text/html"})
 
     with pytest.raises(AdapterError) as excinfo:
         await complete(Wire.openai_chat, REQ, transport=_server(handler))

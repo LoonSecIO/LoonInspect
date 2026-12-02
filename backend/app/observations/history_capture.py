@@ -47,7 +47,7 @@ async def capture(db, *, device, event):
             ObservationSpan.mdm_connection_id == device.mdm_connection_id,
             ObservationSpan.subject_kind == "computer",
             ObservationSpan.subject_id == device.external_id,
-            ObservationSpan.is_current.is_(True),
+            ObservationSpan.is_current,
         )
     )
     if span is None:

@@ -1,10 +1,11 @@
 import { Fragment, useState } from "react";
-import type { PatchPolicyCopy } from "@/features/patchPolicy/copy";
+import { severityLabel, type PatchPolicyCopy } from "@/features/patchPolicy/copy";
 import { KeepDates } from "@/features/patchPolicy/KeepDates";
+import { isDefinitionId } from "@/features/patchPolicy/definitions";
 import { PolicySlider } from "@/features/patchPolicy/PolicySlider";
 import {
   SLIDER_STOPS,
-  TABLED_POLICY,
+  SUPERSEDED_POLICY,
   affectedBounds,
   heldFixes,
   replayedRows,
@@ -98,7 +99,7 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
     [copy.updateEvents, policy.update_events, copy.updateEventsHint],
     [copy.openAtEnd, policy.open_at_window_end, copy.openAtEndHint]
   ];
-  const tabled = replay.definitions[TABLED_POLICY];
+  const superseded = replay.definitions[SUPERSEDED_POLICY];
 
   return (
     <div className="min-w-0 space-y-4">
@@ -122,12 +123,11 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
           <span className="text-xl font-semibold">{copy.neverSeenLabel}</span>
         </p>
         {/* As on the walk view: the never stop's device keeps its first version, so its never seen is split
-            by why, already fixed in that version or outside every range NVD names. `outside` would say the
-            second kind never affects this Mac, the conclusion the split warns against. */}
+            by why, already fixed in that version or outside every range NVD names. */}
         <p className="pt-3 text-sm">
           {stop === "never"
             ? copy.neverStays(policy.initial_version, policy.never_seen, policy.never_seen_outside_affected_range)
-            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, line)}
+            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, copy.stops[stop])}
         </p>
         <p className="pt-1 text-sm">{copy.denominators(replayed, inWindow, excluded)}</p>
         <p className="pt-1 text-sm text-muted-foreground">{copy.neverSeenSaid}</p>
@@ -230,7 +230,7 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
                     <td className={`${ledger} whitespace-nowrap font-mono text-xs`}>{row.cve_id}</td>
                     <td className={ledger}><KeepDates text={outcomeWords(row.outcomes?.[stop], copy)} /></td>
                     <td className={`${ledger} whitespace-nowrap tabular-nums`}>{row.published ?? "—"}</td>
-                    <td className={ledger}>{row.severity ? (copy.severity[row.severity] ?? row.severity) : copy.unscored}</td>
+                    <td className={ledger}>{severityLabel(row.severity, copy)}</td>
                     <td className={`${ledger} tabular-nums`}>
                       {fixes.length === 0 ? (
                         <span className="text-muted-foreground">{copy.noFixOnLine}</span>
@@ -312,7 +312,9 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
               <h3 className={heading}>{label}</h3>
               <dl className="space-y-1">
                 {Object.entries(entries)
-                  .filter(([key]) => key !== TABLED_POLICY)
+                  // Neither the superseded row's definition, shown apart below, nor one of a row keyed by a
+                  // built-in definition's id: the page quotes none of those rows (ruled 2026-11-28).
+                  .filter(([key]) => key !== SUPERSEDED_POLICY && !isDefinitionId(key))
                   .map(([key, text]) => (
                     <Fragment key={key}>
                       <dt className="font-mono text-xs text-muted-foreground">{key}</dt>
@@ -323,12 +325,13 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
               </dl>
             </div>
           ))}
-          {/* Apart from the slider and from every table, and without a number: tabled, 2026-10-02. */}
-          {tabled && (
+          {/* Apart from the slider and from every table, and without a number: superseded by the built-in
+              policy definitions, 2026-11-28, which LoonSec's next files replace it with. */}
+          {superseded && (
             <div className="space-y-1 rounded-lg border border-dashed p-3">
-              <h3 className={heading}>{copy.tabledHeading}</h3>
-              <p className="text-muted-foreground">{copy.tabledSaid}</p>
-              <p><KeepDates text={tabled} /></p>
+              <h3 className={heading}>{copy.supersededHeading}</h3>
+              <p className="text-muted-foreground"><KeepDates text={copy.supersededSaid} /></p>
+              <p><KeepDates text={superseded} /></p>
             </div>
           )}
         </div>

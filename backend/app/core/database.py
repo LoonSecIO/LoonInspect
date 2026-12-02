@@ -151,7 +151,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-async def _begin_snapshot(db: AsyncSession) -> None:
+async def begin_snapshot(db: AsyncSession) -> None:
     # Authentication may have written last-seen bookkeeping. Finish its transaction
     # before requesting a snapshot on the same tenant-bound, pooled session.
     await db.commit()
@@ -160,7 +160,7 @@ async def _begin_snapshot(db: AsyncSession) -> None:
 
 async def get_snapshot_db(db: AsyncSession = Depends(get_db)) -> AsyncGenerator[AsyncSession, None]:
     """Keep cohort totals, installed versions and catalog evidence consistent across a crawl."""
-    await _begin_snapshot(db)
+    await begin_snapshot(db)
     yield db
 
 
@@ -173,7 +173,7 @@ async def get_vuln_read_db(db: AsyncSession = Depends(get_db)) -> AsyncGenerator
     without blocking its writer or borrowing a second connection per request.
     """
     if settings.vuln_tenant_selection:
-        await _begin_snapshot(db)
+        await begin_snapshot(db)
     yield db
 
 

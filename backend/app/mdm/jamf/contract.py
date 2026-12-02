@@ -620,6 +620,9 @@ class Observation:
     management_id: str | None = None
     label: str | None = None  # a display name for the subject, never hashed
     warnings: tuple[str, ...] = field(default=())
+    description: str | None = None  # EA display metadata, outside the hashed section
+    flat_definition_input: bool = False  # collection provenance, outside the hashed section
+    group_memberships_complete: bool | None = None  # response provenance, outside the v0 content digest
 
     @property
     def section_digests(self) -> dict[str, str]:
@@ -627,6 +630,11 @@ class Observation:
 
 
 # --- computers ----------------------------------------------------------------------
+
+
+def has_group_id(item: Any) -> bool:
+    gid = item.get("groupId") if isinstance(item, Mapping) else None
+    return type(gid) is int or (isinstance(gid, str) and bool(canonical_string(gid).strip()))
 
 
 def _scalar_section(spec: SectionSpec, raw: Mapping) -> SectionContent:
@@ -790,6 +798,7 @@ def canonicalize_computer(
     record = hoist.computer
 
     contents: dict[str, SectionContent] = {}
+    memberships_complete = None
     for name in sections:
         spec = SECTIONS[name]
         if name == "extension_attributes":
@@ -798,6 +807,8 @@ def canonicalize_computer(
             contents[name] = _list_section(spec, [hoisted.item for hoisted in hoist.items])
         elif spec.is_list:
             items = record.get(spec.response_key)
+            if name == "group_memberships":
+                memberships_complete = isinstance(items, list) and all(has_group_id(item) for item in items)
             contents[name] = _list_section(spec, items if isinstance(items, list) else [])
         else:
             contents[name] = _scalar_section(spec, record)
@@ -813,6 +824,7 @@ def canonicalize_computer(
 
     return Observation(
         subject_kind=SUBJECT_COMPUTER,
+        group_memberships_complete=memberships_complete,
         subject_id=str(subject_id),
         sections=contents,
         observed_at=parse_jamf_datetime(general.get("reportDate")),
@@ -872,6 +884,15 @@ def canonicalize_smart_group(raw: Mapping) -> Observation:
         criteria.sort(key=lambda c: c.get("priority") if isinstance(c.get("priority"), int) else 0)
 
     body = canonical_document({**raw, "criteria": criteria}, _GROUP_DEFINITION)
+    return _group_observation(raw, body)
+
+
+def canonicalize_static_group(raw: Mapping) -> Observation:
+    body = canonical_document(raw, {"name": True, "siteId": True})
+    return _group_observation(raw, {**body, "smartGroup": False})
+
+
+def _group_observation(raw: Mapping, body: dict) -> Observation:
     content = SectionContent(
         name=GROUP_DEFINITION_SECTION,
         digest=digest(f"section:{GROUP_DEFINITION_SECTION}", canonical_json(body)),
@@ -879,7 +900,7 @@ def canonicalize_smart_group(raw: Mapping) -> Observation:
     )
     return Observation(
         subject_kind=SUBJECT_COMPUTER_GROUP,
-        subject_id=str(group_id),
+        subject_id=str(raw["id"]),
         sections={GROUP_DEFINITION_SECTION: content},
         label=_optional_string(raw.get("name")),
     )
@@ -891,8 +912,8 @@ def canonicalize_smart_group(raw: Mapping) -> Observation:
 # produces it, the section it is displayed under, and whether the definition is live. The
 # name is a label — names of Jamf objects are labels, not content (§2.2) — so a rename is
 # one label change on this subject and never a digest move. `description` is
-# documentation, and a script's text is how a value is computed rather than what it
-# means; both stay out. Popup choices are the value's vocabulary, and are content.
+# documentation. A readable script contributes only the internal edit marker below.
+# Popup choices are the value's vocabulary, and are content.
 _EXTENSION_ATTRIBUTE_DEFINITION: Allow = {
     "dataType": True,
     "enabled": True,
@@ -900,8 +921,14 @@ _EXTENSION_ATTRIBUTE_DEFINITION: Allow = {
     "inputType": {"type": True, "popupChoices": SORTED},
 }
 
+# A script's text also holds secrets, so the one trace of it this section may ever carry is a
+# digest under this key (#976; tracker #960, ruling 9). #977 keeps the body in the sensitive-text
+# store and adds the digest here, so that an edit moves the definition. `app.changes.derive`
+# records a move of that leaf as "script changed" and stores neither digest.
+DEFINITION_SCRIPT_DIGEST = "scriptDigest"
 
-def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
+
+def canonicalize_extension_attribute_definition(raw: Mapping, *, script_body: str | None = None) -> Observation:
     """One /v1/computer-extension-attributes object → an Observation with a single
     `definition` section, the mirror of `canonicalize_smart_group` (#178). The
     definition id is the subject id — the same identity the device-side entries hash on
@@ -911,15 +938,30 @@ def canonicalize_extension_attribute_definition(raw: Mapping) -> Observation:
     if definition_id is None:
         raise ValueError("extension attribute definition has no id")
 
+    input_type = raw.get("inputType")
+    if isinstance(input_type, str):
+        options = {"type": input_type}
+        choices = raw.get("popupMenuChoices")
+        if input_type == "POPUP" and isinstance(choices, list):
+            options["popupChoices"] = [choice for choice in choices if isinstance(choice, str)]
+        raw = {**raw, "inputType": options}
     body = canonical_document(raw, _EXTENSION_ATTRIBUTE_DEFINITION)
+    if script_body is not None:
+        body[DEFINITION_SCRIPT_DIGEST] = digest("ea-script", script_body)
     content = SectionContent(
         name=DEFINITION_SECTION,
         digest=digest(f"section:{DEFINITION_SECTION}", canonical_json(body)),
         body=body,
     )
+    description = None
+    if isinstance(text := raw.get("description"), str):
+        # JSON accepts lone surrogate escapes. PostgreSQL text requires Unicode scalar values.
+        description = re.sub(r"[\ud800-\udfff]", "�", text.replace("\x00", "").strip()[:1024]) or None
     return Observation(
         subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
         subject_id=str(definition_id),
+        description=description,
+        flat_definition_input=isinstance(input_type, str),
         sections={DEFINITION_SECTION: content},
         label=_optional_string(raw.get("name")),
     )
