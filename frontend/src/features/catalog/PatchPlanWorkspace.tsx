@@ -106,7 +106,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
     } catch (e) { if (alive.current) setError(failure(e, "The PDF could not be exported. Refresh the plan and try again.")); }
     finally { running.current = false; if (alive.current) setBusy(""); }
   }
-  return <section ref={panel} className="space-y-4 rounded-lg border bg-card p-4" aria-label="Patch planning">
+  return <section ref={panel} className="scroll-mt-[var(--app-chrome-h,4.25rem)] space-y-4 rounded-lg border bg-card p-4" aria-label="Patch planning">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-lg font-semibold">Patch planning</h2><p className="text-sm text-muted-foreground">Build from installed applications. Keep the scope, sources and review steps together.</p></div>
       {shown && <Button variant="outline" onClick={() => void download()} disabled={!!busy || reviewDirty || shown.researchStatus === "running"}>Export plan as PDF</Button>}
