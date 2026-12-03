@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§36, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§37, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -80,6 +80,8 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
 - **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
+- **§37** ["Ollama runs out of memory during inventory summaries, or its model keeps
+  reloading"](#37-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -119,6 +121,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AC** | §32 | The patch-policy link is refused, or is not a link, two exchanges running, with the clock right |
 | **AD** | §33 | A patch-policy walk refused because LoonSec's data does not hold up: its totals disagree, none match, it fails the walk's check, it leaves a held line undated, or a channel it names misses builds |
 | **AE** | §33 | A patch-policy walk refused as a defect in LoonInspect: its own totals disagree, a timeline or request it built is refused, or the page cannot read or draw it |
+| **AF** | §37 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
 
 ## 0. The four things you can read
 
@@ -5119,3 +5122,70 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
 4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
 5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.
+
+## 37. "Ollama runs out of memory during inventory summaries, or its model keeps reloading"
+
+Ollama's MLX runner keeps every prompt it has answered and has no setting to bound that, so
+LoonInspect unloads a model that has grown past `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (4 unless `.env`
+says otherwise) and lets it load again. [What the limit does and why](inventory-summaries.md#ollama-memory-limit)
+has the measurements. Four log lines carry this path, and all four begin with `Ollama m`.
+LoonInspect.app has no `.env`: it always runs at 4 GiB, and its container log is `logs/backend.log`
+under `~/Library/Application Support/LoonInspect` (§25).
+
+1. **Is it this?** On the Mac that runs Ollama, run `ollama ps` twice, a minute apart, while
+   summaries are being written.
+   - RUNNER reads `mlx` and SIZE climbs → this path; go to step 2.
+   - SIZE does not move → not this path. The model is as large as it will get, and the Mac is
+     short of memory for it: two rows are two models loaded at once, and a single row larger
+     than the Mac can spare needs a smaller model in **Settings › AI**. A RUNNER other than
+     `mlx` takes its memory once at load and LoonInspect never unloads it.
+2. **What the limit did.** `docker compose logs app --since 30m | grep "Ollama m"`
+   (LoonInspect.app: `grep "Ollama m" logs/backend.log`):
+   - `Ollama model … unloaded by LoonInspect: it had grown … GiB past its installed size` → the
+     limit is holding. Each line is one unload, and names how long summaries paused for it.
+     Out of memory all the same means the Mac has less room than the limit plus about 2 GiB,
+     which is what five prompts add before the next check: lower
+     `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` in `.env` beside `docker-compose.yml`, then
+     `docker compose up -d`; in LoonInspect.app, choose a smaller model. If `ollama ps` shows
+     the model still at the SIZE it had grown to, and climbing, straight after such a line,
+     that is reportable state **AF**.
+   - `Ollama model … did not unload: … something else is using this model` → Ollama unloads a
+     model only while no request is running on it, and for 75 seconds one always was. Summaries
+     had stopped sending, so the requests are something else's: a chat window, an editor
+     plugin, a second LoonInspect on the same Ollama, or a long run of Prompt bar and Explain
+     questions. Stop it or point it at another model, or raise the limit if that use is
+     expected. The line is written once, and again only after a check that held; summaries
+     pause up to 75 seconds at every fifth summary until then.
+   - `Ollama memory limit not checked: …` → LoonInspect could not ask. The line carries Ollama's
+     answer and the address it tried. The limit needs `/api/ps`, `/api/tags` and `/api/generate`
+     beside `/v1`; a reverse proxy in front of Ollama often routes only `/v1`. From the machine
+     LoonInspect runs on, `curl -s <address>/api/ps` should list the loaded model. Summaries are
+     still written; they run without the limit until this is fixed. Written once per reason.
+   - `Ollama memory limit check failed unexpectedly` → a defect. Report it with the error type
+     and stack locations the line carries (§8).
+3. **No line, and SIZE climbs.** In order:
+   1. `grep OLLAMA_MEMORY_GROWTH_LIMIT_GIB .env` → `0` turns the limit off. Remove the line or
+      set a number of GiB, then `docker compose up -d`.
+   2. **Settings › AI**, the OpenAI-compatible card → **Service type** must read **Ollama**.
+      **Another compatible service** and **OpenAI** are never checked. **Automatic** is checked
+      only at Ollama's standard address, port 11434 with the path `/v1`.
+   3. `LOG_LEVEL` in `.env` → at `WARNING` or above the unload line is never written (§0). The
+      limit still holds; `ollama ps` shows SIZE drop back each time.
+   4. SIZE in `ollama ps` less the model's SIZE in `ollama list` → under the limit, nothing is
+      due yet. The check runs after every fifth summary the model answers, so a short run can
+      end before the first one.
+4. **The model keeps reloading, or summaries are slower than before.** Each reload follows an
+   `unloaded by LoonInspect` line, so count them. On a Mac with memory to spare, raise
+   `OLLAMA_MEMORY_GROWTH_LIMIT_GIB`: the model then holds that much more and reloads less often.
+   `0` never unloads, which is the behaviour before the limit existed. LoonInspect.app cannot
+   change the limit; a reload there costs a few seconds every dozen or so summaries.
+5. **The share log in Settings › Data Sharing lists `ollama_memory_limit`.** One row per check,
+   to the Ollama address, with no fields: the check sends the model's name and nothing of the
+   fleet.
+
+**AF.** The log says `unloaded by LoonInspect`, and `ollama ps` straight afterwards shows the
+model at the size it had grown to and still climbing. LoonInspect writes that line only after
+Ollama's own list stops showing the model over the limit, so the two disagree. Report the unload
+lines, two `ollama ps` outputs a minute apart, `ollama --version`, the model's tag, and the build
+(§8). Until it is answered, restarting Ollama returns the memory, and a model whose RUNNER is not
+`mlx` does not grow.

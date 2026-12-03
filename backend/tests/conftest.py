@@ -89,6 +89,23 @@ if TYPE_CHECKING:
 # --- the pure lane --------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def ollama_memory_state():
+    """The Ollama memory limit counts background calls per process (`app.core.ollama`), and
+    its fifth call makes a request and writes a share-log row. No test inherits another's
+    count: a check that fired by test order would land in whichever test ran fifth."""
+    from app.ai import adapters
+    from app.core import ollama
+
+    states = (ollama._background_calls, ollama._unheld, adapters._ollama_installed_bytes)
+    for state in states:
+        state.clear()
+    yield
+    for state in states:
+        state.clear()
+    assert ollama._unloading is None, "a test left background work waiting on an Ollama unload"
+
+
 @pytest.fixture
 def encryption_key(monkeypatch: pytest.MonkeyPatch) -> str:
     """A valid Fernet key installed on the live settings object.

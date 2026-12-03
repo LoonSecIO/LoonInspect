@@ -95,6 +95,48 @@ have a two-minute recovery lease. Rate-limit/timeouts/unreachable failures retry
 Cache keys include tenant isolation, selected configuration, prompt version and complete evidence.
 A process crash after inference can repeat the call; exactly-once inference is not promised.
 
+### Ollama memory limit
+
+Ollama runs some models on its MLX runner: `ollama ps` names it in the RUNNER column, and the
+`-mlx` tags use it. That runner keeps every prompt it has answered as reusable history, and bounds
+the history only by the memory the Mac has free. Ollama has no setting for it, and a context length
+is a sizing hint there, not a cap. A summary run sends one distinct prompt per changed Mac, so the
+model grows with every summary. Measured 2026-12-03 on Ollama 0.40.19 with a 27B model: 17 GiB
+loaded, 36 GiB after 47 summary-sized prompts, about 0.4 GiB per prompt. One summary run had sent
+1,072 prompts in an hour when its runner stopped answering.
+
+So the summary worker holds the model to a limit itself. After every fifth summary an Ollama card
+answers, it reads Ollama's list of loaded models. When the model runs on that runner and holds more
+than `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (default `4`) beyond its installed size, both workers stop
+sending, Ollama is asked to unload the model, and the workers resume once Ollama no longer lists it.
+The model loads again on the next summary. `0` turns the limit off. LoonInspect.app passes no such
+setting to its backend, so it always runs at the default.
+
+The pause is the working part. Ollama unloads a model only while no request is running on it, and
+two workers sending back to back never leave it idle: an unload request alone was accepted three
+times in a row while the model grew from 18.7 to 26.3 GiB. With the pause, the same load unloaded
+three times in 48 summaries, about 2 seconds each, peaked at 22.7 GiB and failed no summary. The
+workers wait at most 75 seconds, which covers a summary already in flight at its 60-second limit; a
+model still loaded after that is being used by something else, and the log says so. The model can
+pass the limit by what five prompts add, about 2 GiB in that measurement, so leave that much room
+above the limit.
+
+The limit applies to an OpenAI-compatible card whose **Service type** is **Ollama**, a card set to
+prefer a loaded model, and a card left on **Automatic** at Ollama's standard local address (port
+11434, path `/v1`). A model on Ollama's other runner takes its memory once at load and is never
+unloaded. Only inventory summaries run the check. While a model loads again, the Prompt bar and
+Explain wait for it as they do for any first request.
+
+The check uses Ollama's own routes beside `/v1`: `GET /api/ps`, `GET /api/tags` the first time a
+model is seen, and `POST /api/generate` with `keep_alive: 0` to unload. They carry the model's name
+and nothing of the fleet. Each check is one AI share-log row, feature `ollama_memory_limit`, with no
+fields. A pinned card's API key is not sent to those routes; a card that prefers a loaded model
+already sends its key there to list models.
+
+The container log says every unload, and every check that could not hold the limit, with what to
+check next. [Troubleshooting §37](troubleshooting.md#37-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
+is the step-through.
+
 ## Wire contract
 
 One `device.inventory.summary` event, stamped with registered `loon:inventory:summary`, is sent

@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     device_export_row_cap: int = Field(default=100_000, ge=1)
+    # GiB an Ollama model on its MLX runner may grow past its installed size before the
+    # inventory-summary worker unloads it; 0 never unloads. Ollama has no setting of its
+    # own for this (docs/inventory-summaries.md, "Ollama memory limit").
+    ollama_memory_growth_limit_gib: float = Field(default=4, ge=0, le=1024)
     apple_fm_host_endpoint: str = ""
     apple_fm_host_reach: Literal["custom", "docker_desktop"] = "docker_desktop"
     apple_fm_host_version: str = ""

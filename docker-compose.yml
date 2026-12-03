@@ -174,6 +174,9 @@ services:
       EVENT_OUTBOX_RETENTION_DAYS: ${EVENT_OUTBOX_RETENTION_DAYS:-7}
       DEAD_LETTER_RETENTION_DAYS: ${DEAD_LETTER_RETENTION_DAYS:-30}
       DEVICE_EXPORT_ROW_CAP: ${DEVICE_EXPORT_ROW_CAP:-100000}
+      # GiB an Ollama model on its MLX runner may grow past its installed size before
+      # inventory summaries unload it; 0 never unloads (docs/inventory-summaries.md).
+      OLLAMA_MEMORY_GROWTH_LIMIT_GIB: ${OLLAMA_MEMORY_GROWTH_LIMIT_GIB:-4}
       RUN_RETENTION_DAYS: ${RUN_RETENTION_DAYS:-30}
       CHANGE_LOG_RETENTION_DAYS: ${CHANGE_LOG_RETENTION_DAYS:-0}
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-30}
