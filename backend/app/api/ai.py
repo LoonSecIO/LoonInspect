@@ -66,7 +66,7 @@ from app.core.egress import (
     refuse_blocked_resolution,
     validate_inference_base_url,
 )
-from app.core.ollama import select_model, selected, validate_policy
+from app.core.ollama import is_ollama, select_model, selected, validate_policy
 from app.core.permissions import Permission
 from app.schemas.ai import (
     API_KEY_MAX_LENGTH,
@@ -213,19 +213,11 @@ async def selected_window(db, config, selection, base, destination, host, transp
         return None
     window = selection.get("contextTokens")
     if window is None and selection["reason"] == "pinned":
-        url = httpx.URL(base)
-        # Older native and Docker saves use the default Ollama address with no service type.
-        standard_ollama = (
-            config.service_kind in (None, "auto")
-            and url.host in {"127.0.0.1", "localhost", "::1", hostname_for(HostReach.docker_desktop)}
-            and url.port == 11434
-            and url.path == "/v1"
-        )
         window = await pinned_window(
             WIRE_FOR[provider],
             base,
             model,
-            ollama=provider is Provider.openai_compatible and (config.service_kind == "ollama" or standard_ollama),
+            ollama=is_ollama(config, base),
             key=config.api_key_encrypted,
             host=host,
             transport=transport,
