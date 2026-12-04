@@ -97,7 +97,7 @@ def ollama_memory_state():
     from app.ai import adapters
     from app.core import ollama
 
-    states = (ollama._background_calls, ollama._unheld, adapters._ollama_installed_bytes)
+    states = (ollama._background_calls, ollama._unheld, adapters._ollama_start_bytes)
     for state in states:
         state.clear()
     yield

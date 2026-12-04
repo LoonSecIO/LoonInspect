@@ -133,6 +133,7 @@ async def _unload(base, model, name, limit, wire) -> bool:
         await unload_ollama(base, name, **wire)
         deadline = time.monotonic() + UNLOAD_WAIT_SECONDS
         while True:
+            # Not ``answered``: a model seen part-way through loading is not a size to measure from.
             left = await ollama_growth(base, model, **wire)
             if not left or left[1] <= limit:
                 return True
@@ -173,11 +174,11 @@ async def hold_memory_limit(db, *, base, destination, host, model, api_key=None,
         "admit_metadata": metadata_admission(db, MEMORY_LIMIT_FEATURE, destination),
     }
     try:
-        growth = await ollama_growth(base, model, **wire)
+        growth = await ollama_growth(base, model, answered=True, **wire)
         if not growth or growth[1] <= limit:
             _unheld.pop(base, None)
             return
-        name, grown = growth
+        name, grown, started = growth
         start = time.monotonic()
         unloaded = await _unload(base, model, name, limit, wire)
     except AIRefused:
@@ -198,13 +199,14 @@ async def hold_memory_limit(db, *, base, destination, host, model, api_key=None,
         _say_once(
             base,
             "busy",
-            "Ollama model %s did not unload: it is %.1f GiB past its installed size, over the %g GiB limit "
+            "Ollama model %s did not unload: it is %.1f GiB past its starting size of %.1f GiB, over the %g GiB limit "
             "(OLLAMA_MEMORY_GROWTH_LIMIT_GIB), and stayed loaded for the %d s inventory summaries paused for it. "
             "Ollama unloads a model only while no request is running on it, so something else is using this model. "
             "Inventory summaries continue and pause again at the next check. Run `ollama ps` on the Ollama host, "
             "and look for another app sending requests to %s; raise the limit or set it to 0 if that use is expected.",
             model,
             grown / 2**30,
+            started / 2**30,
             limit_gib,
             UNLOAD_WAIT_SECONDS,
             destination,
@@ -212,11 +214,12 @@ async def hold_memory_limit(db, *, base, destination, host, model, api_key=None,
         return
     _unheld.pop(base, None)
     logger.info(
-        "Ollama model %s unloaded by LoonInspect: it had grown %.1f GiB past its installed size, over the "
-        "%g GiB limit (OLLAMA_MEMORY_GROWTH_LIMIT_GIB). Inventory summaries paused %.0f s for it, and it loads "
+        "Ollama model %s unloaded by LoonInspect: it had grown %.1f GiB past its starting size of %.1f GiB, over "
+        "the %g GiB limit (OLLAMA_MEMORY_GROWTH_LIMIT_GIB). Inventory summaries paused %.0f s for it, and it loads "
         "again on the next request. Raise the limit if the Ollama host has memory to spare, or set it to 0 to never unload.",
         model,
         grown / 2**30,
+        started / 2**30,
         limit_gib,
         time.monotonic() - start,
     )

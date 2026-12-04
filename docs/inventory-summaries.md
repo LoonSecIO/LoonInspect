@@ -107,10 +107,19 @@ loaded, 36 GiB after 47 summary-sized prompts, about 0.4 GiB per prompt. One sum
 
 So the summary worker holds the model to a limit itself. After every fifth summary an Ollama card
 answers, it reads Ollama's list of loaded models. When the model runs on that runner and holds more
-than `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (default `4`) beyond its installed size, both workers stop
+than `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (default `4`) beyond its starting size, both workers stop
 sending, Ollama is asked to unload the model, and the workers resume once Ollama no longer lists it.
 The model loads again on the next summary. `0` turns the limit off. LoonInspect.app passes no such
 setting to its backend, so it always runs at the default.
+
+The starting size is the model's installed size, the SIZE `ollama list` shows, or the least the
+worker has seen the model hold just after a summary when that is lower. Some models load well under
+their installed size: one measured 2026-12-04 on Ollama 0.40.21 is 33.4 GiB installed and holds 22.8
+GiB loaded. Measured from its installed size it reached 38.1 GiB before the limit unloaded it;
+measured from what it held it peaked at 28.2 GiB, with six unloads in 192 summaries. The worker
+keeps the starting size in memory, per Ollama address and model build, and learns it again after the
+backend restarts. Until a first unload it may start from a size the model had already grown to,
+never from more than its installed size.
 
 The pause is the working part. Ollama unloads a model only while no request is running on it, and
 two workers sending back to back never leave it idle: an unload request alone was accepted three

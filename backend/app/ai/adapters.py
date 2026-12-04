@@ -692,8 +692,11 @@ async def discover_ollama(
 # it keeps each prompt it has answered as reusable history and offers no setting to bound it
 # (measured 2026-12-03 on Ollama 0.40.19: 17 GiB idle to 36 GiB after 47 summary-sized prompts).
 OLLAMA_GROWING_RUNNER = "mlx"
-# A digest names one set of weights, so its installed size never changes.
-_ollama_installed_bytes: dict[str, int] = {}
+# The bytes a model's growth is measured from, per endpoint and digest: its installed size,
+# lowered to the least it has held just after answering. A model can load well under its
+# installed size (measured 2026-12-04 on Ollama 0.40.21: 33.4 GiB installed, 22.8 GiB loaded),
+# and measured from the installed size it would grow that much further before the limit saw it.
+_ollama_start_bytes: dict[tuple[str, str], int] = {}
 
 
 async def _ollama_api(base_url, path, body=None, *, api_key=None, host=None, transport=None, admit_metadata=None):
@@ -709,9 +712,12 @@ async def _ollama_api(base_url, path, body=None, *, api_key=None, host=None, tra
     return _json_or_raise(reply)
 
 
-async def ollama_growth(base_url, model, **wire):
-    """How far ``model`` has grown past its installed size on Ollama: its loaded name and the bytes.
+async def ollama_growth(base_url, model, *, answered=False, **wire):
+    """How far ``model`` has grown on Ollama: its loaded name, the bytes grown, and the bytes
+    it grew from (its starting size).
 
+    ``answered`` says the model has just answered a request, so what it holds is a whole
+    model and may lower the starting size; a look taken while it unloads or loads may not.
     ``None`` when there is nothing to hold down: the model is not loaded, its runner takes
     its memory once at load, or Ollama did not report both sizes. ``wire`` is the key, host
     header, transport and admission of every Ollama control-plane call.
@@ -731,16 +737,18 @@ async def ollama_growth(base_url, model, **wire):
     held, digest = loaded.get("size"), loaded.get("digest")
     if type(held) is not int or not isinstance(digest, str):
         return None
-    installed = _ollama_installed_bytes.get(digest)
-    if installed is None:
+    start = _ollama_start_bytes.get((base_url, digest))
+    if start is None:
         entry = await named("/api/tags")
-        installed = entry.get("size") if entry and entry.get("digest") == digest else None
-        if type(installed) is not int or installed <= 0:
+        start = entry.get("size") if entry and entry.get("digest") == digest else None
+        if type(start) is not int or start <= 0:
             return None
-        if len(_ollama_installed_bytes) >= MAX_MODELS_LISTED:
-            _ollama_installed_bytes.clear()
-        _ollama_installed_bytes[digest] = installed
-    return loaded["name"], held - installed
+        if len(_ollama_start_bytes) >= MAX_MODELS_LISTED:
+            _ollama_start_bytes.clear()
+    if answered and 0 < held < start:
+        start = held
+    _ollama_start_bytes[base_url, digest] = start
+    return loaded["name"], held - start, start
 
 
 async def unload_ollama(base_url, name, **wire):

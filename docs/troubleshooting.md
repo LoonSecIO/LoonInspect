@@ -5141,8 +5141,10 @@ under `~/Library/Application Support/LoonInspect` (§25).
      `mlx` takes its memory once at load and LoonInspect never unloads it.
 2. **What the limit did.** `docker compose logs app --since 30m | grep "Ollama m"`
    (LoonInspect.app: `grep "Ollama m" logs/backend.log`):
-   - `Ollama model … unloaded by LoonInspect: it had grown … GiB past its installed size` → the
-     limit is holding. Each line is one unload, and names how long summaries paused for it.
+   - `Ollama model … unloaded by LoonInspect: it had grown … GiB past its starting size of … GiB`
+     → the limit is holding. Each line is one unload, and names how long summaries paused for it.
+     The starting size is the model's SIZE in `ollama list`, or the least LoonInspect has seen it
+     hold just after a summary when that is lower.
      Out of memory all the same means the Mac has less room than the limit plus about 2 GiB,
      which is what five prompts add before the next check: lower
      `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` in `.env` beside `docker-compose.yml`, then
@@ -5171,12 +5173,15 @@ under `~/Library/Application Support/LoonInspect` (§25).
       only at Ollama's standard address, port 11434 with the path `/v1`.
    3. `LOG_LEVEL` in `.env` → at `WARNING` or above the unload line is never written (§0). The
       limit still holds; `ollama ps` shows SIZE drop back each time.
-   4. SIZE in `ollama ps` less the model's SIZE in `ollama list` → under the limit, nothing is
-      due yet. The check runs after every fifth summary the model answers, so a short run can
-      end before the first one.
+   4. SIZE in `ollama ps` less the model's starting size → under the limit, nothing is due
+      yet. The starting size is the model's SIZE in `ollama list`, or the SIZE `ollama ps`
+      shows just after the model loads when that is lower. The check runs after every fifth
+      summary the model answers, so a short run can end before the first one.
 4. **The model keeps reloading, or summaries are slower than before.** Each reload follows an
    `unloaded by LoonInspect` line, so count them. On a Mac with memory to spare, raise
    `OLLAMA_MEMORY_GROWTH_LIMIT_GIB`: the model then holds that much more and reloads less often.
+   A line after every fifth summary means the model loads more than the limit above the
+   starting size the line names: raise the limit past that difference.
    `0` never unloads, which is the behaviour before the limit existed. LoonInspect.app cannot
    change the limit; a reload there costs a few seconds every dozen or so summaries.
 5. **The share log in Settings › Data Sharing lists `ollama_memory_limit`.** One row per check,

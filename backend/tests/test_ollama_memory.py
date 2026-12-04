@@ -34,9 +34,27 @@ def server(calls, *, runner="mlx", held=20 * GIB, installed=16 * GIB, name="qwen
 
 async def test_growth_is_what_ollama_holds_past_the_installed_size_asked_once():
     calls = []
-    for _ in range(2):
-        assert await ollama_growth(BASE, "qwen:27b", transport=server(calls)) == ("qwen:27b", 4 * GIB)
+    for answered in (False, True):
+        grown = await ollama_growth(BASE, "qwen:27b", answered=answered, transport=server(calls))
+        assert grown == ("qwen:27b", 4 * GIB, 16 * GIB)
     assert calls == [("GET", "/api/ps", None), ("GET", "/api/tags", None), ("GET", "/api/ps", None)]
+
+
+async def test_a_model_that_loads_under_its_installed_size_grows_from_the_least_it_held_after_answering():
+    """Measured 2026-12-04: a 33.4 GiB model loads at 22.8 GiB. From its installed size the
+    limit would not see the first 10.6 GiB it grew."""
+
+    async def look(held, *, base=BASE, **how):
+        return await ollama_growth(base, "qwen:27b", transport=server([], held=held, installed=33 * GIB), **how)
+
+    # A look that follows no answer may be a model part-way through loading: it lowers nothing.
+    assert await look(5 * GIB) == ("qwen:27b", -28 * GIB, 33 * GIB)
+    assert await look(23 * GIB, answered=True) == ("qwen:27b", 0, 23 * GIB)
+    assert await look(28 * GIB, answered=True) == ("qwen:27b", 5 * GIB, 23 * GIB)
+    assert await look(28 * GIB) == ("qwen:27b", 5 * GIB, 23 * GIB)
+    assert await look(22 * GIB, answered=True) == ("qwen:27b", 0, 22 * GIB)
+    # Another Ollama holding the same weights has its own starting size.
+    assert await look(28 * GIB, base="http://ollama.test:11435/v1", answered=True) == ("qwen:27b", 0, 28 * GIB)
 
 
 @pytest.mark.parametrize(
@@ -58,7 +76,7 @@ async def test_nothing_to_hold_down_has_no_growth(shape, asked):
 
 
 async def test_a_model_saved_without_a_tag_is_found_as_latest():
-    assert await ollama_growth(BASE, "qwen", transport=server([], name="qwen:latest")) == ("qwen:latest", 4 * GIB)
+    assert await ollama_growth(BASE, "qwen", transport=server([], name="qwen:latest")) == ("qwen:latest", 4 * GIB, 16 * GIB)
 
 
 async def test_a_reply_that_is_not_ollamas_list_is_a_named_failure():
@@ -107,7 +125,8 @@ def test_a_pinned_cards_key_stays_on_its_own_path():
 @pytest.fixture
 def fake(monkeypatch):
     """Stand in for Ollama and the gate. ``sizes`` is what each look at the model finds, in
-    order: GiB grown, ``None`` for not loaded, or an error to raise. An empty list is not loaded."""
+    order: GiB grown past a 16 GiB starting size, ``None`` for not loaded, or an error to raise.
+    An empty list is not loaded."""
     seen = SimpleNamespace(looks=[], unloads=[], sizes=[])
 
     async def growth(base, model, **wire):
@@ -115,7 +134,7 @@ def fake(monkeypatch):
         found = seen.sizes.pop(0) if seen.sizes else None
         if isinstance(found, Exception):
             raise found
-        return None if found is None else (model, int(found * GIB))
+        return None if found is None else (model, int(found * GIB), 16 * GIB)
 
     async def unload(base, name, **wire):
         seen.unloads.append(name)
@@ -157,6 +176,8 @@ async def test_the_check_runs_every_fifth_call_per_model(fake):
             "host": "127.0.0.1:11434",
             "transport": None,
             "admit_metadata": ("ollama_memory_limit", "http://ollama.test:11434"),
+            # The model has just answered, so this look may lower its starting size.
+            "answered": True,
         }
     ]
     for _ in range(5):
@@ -187,7 +208,10 @@ async def test_an_unload_is_said_once_ollama_confirms_it(every_call, caplog, aft
     assert every_call.unloads == ["qwen:27b"] and every_call.sizes == []
     ((level, line),) = said(caplog)
     assert level == logging.INFO and line.startswith("Ollama model qwen:27b unloaded by LoonInspect: it had grown 5.0 GiB past")
-    assert "over the 4 GiB limit (OLLAMA_MEMORY_GROWTH_LIMIT_GIB)" in line and "loads again on the next request" in line
+    assert "past its starting size of 16.0 GiB, over the 4 GiB limit (OLLAMA_MEMORY_GROWTH_LIMIT_GIB)" in line
+    assert "loads again on the next request" in line
+    # Only the look that follows an answer may lower the starting size; the looks while it unloads may not.
+    assert [look.get("answered", False) for look in every_call.looks] == [True] + [False] * len(after)
 
 
 async def test_background_work_waits_while_a_model_unloads(every_call, monkeypatch):
@@ -221,7 +245,9 @@ async def test_a_model_something_else_keeps_busy_is_said_once_and_work_resumes(e
     # Twice over the limit and still loaded is one line; back under it, the next time is said again.
     assert [level for level, _ in said(caplog)] == [logging.WARNING, logging.WARNING] and len(every_call.unloads) == 3
     line = said(caplog)[0][1]
-    assert line.startswith("Ollama model qwen:27b did not unload: it is 6.0 GiB past its installed size, over the 4 GiB limit")
+    assert line.startswith(
+        "Ollama model qwen:27b did not unload: it is 6.0 GiB past its starting size of 16.0 GiB, over the 4 GiB limit"
+    )
     assert "stayed loaded for the 0 s inventory summaries paused" in line and "something else is using this model" in line
     assert "Run `ollama ps` on the Ollama host" in line and "requests to http://ollama.test:11434" in line
 
