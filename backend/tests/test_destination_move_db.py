@@ -17,6 +17,8 @@ pytestmark = [
 ]
 
 ADMIN = ("destination-move-admin@example.com", "destination-move-admin-password", "admin")
+AUDITOR = ("destination-move-auditor@example.com", "destination-move-auditor-password", "auditor")
+ANALYST = ("destination-move-analyst@example.com", "destination-move-analyst-password", "analyst")
 SAVED = "https://198.51.100.10/services/collector"
 ELSEWHERE = "https://198.51.100.20/services/collector"
 SECRET = "destination-move-stored-secret"
@@ -103,3 +105,32 @@ async def test_moving_to_no_authentication_drops_the_stored_secret(admin, destin
     assert moved.status_code == 200, moved.text
     assert moved.json()["hasSecret"] is False
     assert (await _row(destination["id"])).auth_secret_encrypted is None
+
+
+@pytest.mark.parametrize("account", [AUDITOR, ANALYST], ids=["auditor", "analyst"])
+async def test_a_credential_in_the_url_is_shown_to_admins_only(admin, account) -> None:
+    from app.core.audit import audit_path_for
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+
+    marker = uuidlib.uuid4().hex
+    url = f"https://198.51.100.30/ingest/path-{marker}?token=query-{marker}"
+    created = await admin.post(
+        "/api/destinations",
+        json={"name": f"url {marker[:8]}", "type": "generic_webhook", "url": url, "authType": "none", "enabled": False},
+    )
+    assert created.status_code == 201, created.text
+    destination_id = created.json()["id"]
+    reader = await _signed_in(account)
+    try:
+        assert created.json()["url"] == url
+        listed = await reader.get("/api/destinations")
+        assert marker not in listed.text
+        assert next(d for d in listed.json() if d["id"] == destination_id)["url"] == "https://198.51.100.30/…"
+
+        echoed = await admin.patch(f"/api/destinations/{destination_id}", json={"url": "https://198.51.100.30/…"})
+        assert echoed.status_code == 422
+        assert (await _row(destination_id)).url == url
+        assert marker not in audit_path_for(str(OPERATIONAL_TENANT_ID)).read_text()
+    finally:
+        await reader.aclose()
+        await admin.delete(f"/api/destinations/{destination_id}")

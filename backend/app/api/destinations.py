@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import AuditAction, audit
-from app.core.auth import require
+from app.core.auth import Principal, current_principal, require
 from app.core.database import get_db
 from app.core.egress import (
     BlockedDestinationUrl,
@@ -89,12 +90,27 @@ async def _health(db: AsyncSession, destination_ids: list[int]) -> dict[int, dic
     return health
 
 
-def _to_out(destination: Destination, health: dict | None = None) -> DestinationOut:
+# Stands for a path and query that were left out of a URL.
+_WITHHELD = "/…"
+
+
+def _url_for(url: str, principal: Principal) -> str:
+    """A path or query can be the credential (a webhook's ingest ID), so the whole URL goes
+    only to a caller who may use stored credentials. Everyone else gets where it sends."""
+    if Permission.CONNECTION_CREDENTIAL_READ in principal.permissions:
+        return url
+    parts = urlsplit(url)
+    if parts.path in ("", "/") and not parts.query:
+        return url
+    return destination_for_log(url) + _WITHHELD
+
+
+def _to_out(destination: Destination, principal: Principal, health: dict | None = None) -> DestinationOut:
     return DestinationOut(
         id=destination.id,
         name=destination.name,
         type=destination.type,
-        url=destination.url,
+        url=_url_for(destination.url, principal),
         allow_insecure_http=destination.allow_insecure_http,
         auth_type=destination.auth_type,
         auth_header_name=destination.auth_header_name,
@@ -163,11 +179,13 @@ def _secret_must_go(destination: Destination, data: dict) -> bool:
 
 
 @router.get("", response_model=list[DestinationOut], dependencies=[Depends(require(Permission.DESTINATION_READ))])
-async def list_destinations(db: AsyncSession = Depends(get_db)) -> list[DestinationOut]:
+async def list_destinations(
+    principal: Principal = Depends(current_principal), db: AsyncSession = Depends(get_db)
+) -> list[DestinationOut]:
     result = await db.execute(select(Destination).order_by(Destination.id))
     destinations = list(result.scalars().all())
     health = await _health(db, [d.id for d in destinations])
-    return [_to_out(d, health.get(d.id)) for d in destinations]
+    return [_to_out(d, principal, health.get(d.id)) for d in destinations]
 
 
 @router.post(
@@ -176,7 +194,9 @@ async def list_destinations(db: AsyncSession = Depends(get_db)) -> list[Destinat
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require(Permission.DESTINATION_WRITE))],
 )
-async def create_destination(payload: DestinationCreate, db: AsyncSession = Depends(get_db)) -> DestinationOut:
+async def create_destination(
+    payload: DestinationCreate, principal: Principal = Depends(current_principal), db: AsyncSession = Depends(get_db)
+) -> DestinationOut:
     await _refuse_blocked_destination(payload.url)
     destination = Destination(
         name=payload.name,
@@ -200,9 +220,9 @@ async def create_destination(payload: DestinationCreate, db: AsyncSession = Depe
         target_id=destination.id,
         name=destination.name,
         type=destination.type,
-        url=destination.url,
+        url=destination_for_log(destination.url),
     )
-    return _to_out(destination)
+    return _to_out(destination, principal)
 
 
 @router.patch(
@@ -211,7 +231,10 @@ async def create_destination(payload: DestinationCreate, db: AsyncSession = Depe
     dependencies=[Depends(require(Permission.DESTINATION_WRITE))],
 )
 async def update_destination(
-    destination_id: int, payload: DestinationUpdate, db: AsyncSession = Depends(get_db)
+    destination_id: int,
+    payload: DestinationUpdate,
+    principal: Principal = Depends(current_principal),
+    db: AsyncSession = Depends(get_db),
 ) -> DestinationOut:
     destination = await _get_or_404(db, destination_id)
     data = payload.model_dump(exclude_unset=True)
@@ -225,6 +248,11 @@ async def update_destination(
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
+    if (data.get("url") or "").endswith(_WITHHELD):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This URL was shortened when it was shown to you. Send the full URL, or leave url out.",
+        )
     if "url" in data or "allow_insecure_http" in data:
         try:
             url = validate_destination_url(
@@ -270,7 +298,7 @@ async def update_destination(
         url=destination_for_log(destination.url),
         secret_rotated=bool(data.get("auth_secret")),
     )
-    return _to_out(destination)
+    return _to_out(destination, principal)
 
 
 @router.post(

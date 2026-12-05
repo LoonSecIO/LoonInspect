@@ -543,6 +543,9 @@ instead remove its stored key). Nothing was changed by the refused save. The aud
 it as `destination.updated` or `ai.config.saved` with `outcome: refused` and the origin that was
 asked for; if nobody on your side asked for that origin, rotate the credential that made the call.
 
+**A destination URL ends in `/…`.** A URL's path and query can be the credential (a webhook's
+ingest ID), so only an account holding `connection:credential-read` (Admin) sees them. Nothing is
+lost or rewritten: delivery uses the stored URL. Sending the shortened form back is refused.
 
 ## 4. "It will not start" (or it starts, and every connection is unreadable)
 
