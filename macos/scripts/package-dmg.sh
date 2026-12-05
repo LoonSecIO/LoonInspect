@@ -32,6 +32,6 @@ if [ "$identity" != - ]; then
   "${sign[@]}" "$dmg"
   codesign --verify --strict "$dmg"
 else
-  echo "package-dmg: the app is signed ad-hoc, so the image is not signed; it runs here and nowhere else" >&2
+  echo "package-dmg: the app is signed ad-hoc, so the image is not signed; it checks the build and is not an app to run or to give out" >&2
 fi
 du -sh "$dmg"

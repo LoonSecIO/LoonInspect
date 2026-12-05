@@ -3384,6 +3384,57 @@ The Action unlocks its temporary keychain, adds it to the search list for the jo
 the original list during cleanup. A timestamp-service or network error calls for checking
 Apple/network availability; changing Apple-ID notarization credentials does not fix code signing.
 
+The same sentence names Sparkle when the failure is there: *could not sign Sparkle's
+Sparkle.framework/Versions/B/Autoupdate*, *…/Versions/B/Updater.app* or *Sparkle.framework*.
+Sparkle's code arrives signed by the Sparkle project, and the build signs it again as this build
+before it seals the bundle: the installer, its progress app, then the framework. Read the
+`codesign` line above the sentence as above; the keychain and the timestamp service are the
+things to check, and nothing about Sparkle itself. After sealing, *signature does not verify:*
+or *no hardened runtime:* with a path under `Contents/Frameworks/Sparkle.framework`, then
+*N Mach-O file(s) in the bundle do not verify with the hardened runtime*, means one of Sparkle's
+three executables did not take this build's signature. The line names the file, and
+`codesign -dvv` on it says how it is signed. *the sealed bundle does not verify*, under
+`codesign`'s own *nested code is modified or invalid* and *In subcomponent: …*, means the part
+that line names changed after it was signed or was never signed by this build; when it names
+`Sparkle.framework`, something wrote into the framework after the three signatures.
+
+- *swift build left no Sparkle.framework* or *the Sparkle.framework this build found is …, and
+  macos/shell/Package.resolved pins …* → SwiftPM's scratch directory is missing Sparkle or holds
+  another build's. Remove `macos/build/swift` and build again; the first sentence also asks
+  whether `macos/shell/Package.swift` still names the package.
+- *the shell has no run path to Contents/Frameworks* → the app would not open, because the shell
+  could not find the framework. Restore the `linkerSettings` line in `macos/shell/Package.swift`.
+- *Sparkle.framework has no executable at …* or *carries an executable this script does not
+  sign* → the pinned Sparkle release is laid out differently from the one `build-app.sh` signs
+  by path (2.10.1: `Autoupdate`, `Updater.app`, the library). List
+  `macos/build/LoonInspect.app/Contents/Frameworks/Sparkle.framework/Versions/B`, and change the
+  paths and the signing order in `build-app.sh` in the pull request that moves the pin.
+- *a resolved file is required when automatic dependency resolution is disabled* or *an
+  out-of-date resolved file was detected* (SwiftPM's own words, in the **shell** step) →
+  `macos/shell/Package.resolved` is missing from the commit or does not match `Package.swift`.
+  Run `swift package --package-path macos/shell resolve` and commit both files.
+- The **shell** step prints *Downloading binary artifact …/Sparkle-for-Swift-Package-Manager.zip*
+  and never goes on → SwiftPM's own download of Sparkle's release zip did not start. Seen twice
+  on the build Mac in a sandboxed shell (2026-12-01, 2026-12-05), with no connection open, while
+  `curl` reached the same address. Stop the build, fetch the file and let SwiftPM check it:
+
+  ```sh
+  url=https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-for-Swift-Package-Manager.zip
+  cache=/tmp/looninspect-swiftpm-cache
+  mkdir -p "$cache/artifacts"
+  curl -fL "$url" -o "$cache/artifacts/$(printf '%s' "$url" | sed 's/[^A-Za-z0-9]/_/g')"
+  swift build -c release --package-path macos/shell --scratch-path macos/build/swift --cache-path "$cache"
+  ```
+
+  The address is the one the pinned tag's `Package.swift` names. SwiftPM compares the file with
+  the checksum written there and refuses one that differs. With the framework then in
+  `macos/build/swift`, `build-app.sh` downloads nothing.
+- *BUILD_NUMBER is '…', and it must be <run number>.<attempt>* → the build number is formed from
+  the version and those two integers (`macos-app.md`, *The build number*). The workflow passes
+  them; by hand, leave `BUILD_NUMBER` unset. *has a minor or patch above 99* → the form gives
+  each of them two digits; widen it in `macos/scripts/build-number.sh` so that every new number
+  still sorts above every published one, before that version is built.
+
 - *uv 0.9.30 is required* → install the exact native exporter named in `macos/README.md` and
   put it on `PATH`. Docker is no longer needed to export dependencies.
 - *not on main*, *versions differ*, or *tag does not match* → run the workflow from main, and
@@ -3463,8 +3514,13 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
    - `rejected` … `source=Unnotarized Developer ID` → a Developer ID build that Apple has not
      notarized: a build that skipped `macos/scripts/notarize.sh`. Not a release; ask for the
      release's disk image, whose image and app both carry a stapled ticket.
-   - `rejected` … `source=no usable signature` → an ad-hoc build copied from the Mac that built
-     it. It runs only there. Build it on this Mac, or use the release's disk image.
+   - `rejected` … `source=no usable signature` → an ad-hoc build, which checks a build and its
+     signatures and is not an app to run, on the Mac that built it or any other. It quits as it
+     opens, and the crash report reads *Library not loaded:
+     @rpath/Sparkle.framework/Versions/B/Sparkle … mapping process and mapped file (non-platform)
+     have different Team IDs*: under the hardened runtime macOS loads only libraries signed by
+     the app's own team, and an ad-hoc signature has no team. Use the release's disk image. A
+     maintainer builds one to run with a Developer ID (`macos/README.md`, Build and run).
    - `rejected` … `source=obsolete resource envelope`, or `codesign --verify --strict --deep
      /Applications/LoonInspect.app` names a file → the bundle was modified after it was signed
      (a file edited or added inside it). Copy it from the disk image again.
@@ -3578,6 +3634,12 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
    - *The local service stopped* and *Check for Updates Daily changed, and the local server did
      not come back:* → the rest of the sentence is one of step 2's. Quit and open the app: it
      starts with the new choice.
+   - `logs/shell.log` reads *in-app update: off.* → nothing is wrong. This version carries the
+     update framework (Sparkle) and does not start it, the rest of the line says why, and an
+     update is taken by hand as the steps under the notice say. A line that names one key and
+     not the other (*carries SUFeedURL and not SUPublicEDKey*) is a fault in how that app was
+     built: install the release's disk image, and report the line with the version and build
+     from **LoonInspect › About LoonInspect**.
    - *This build asks nothing* → the bundle carries no build stamp, which `macos/scripts/build-app.sh`
      gives every app it builds, so it was put together another way. Install the release's disk image.
    - *Host* reads *UPDATE_CHECK_URL's unreadable address* → the app was started with that

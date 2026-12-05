@@ -8,12 +8,13 @@ it will not open or start, [docs/troubleshooting.md](../docs/troubleshooting.md)
 | Path | What it is |
 | --- | --- |
 | `scripts/fetch-runtime.sh` | Downloads CPython 3.12 (python-build-standalone) and PostgreSQL 17 (zonky, Maven Central), pinned by version and sha256, into `build/downloads`. |
-| `scripts/build-app.sh` | Builds `build/LoonInspect.app` from this checkout and signs every Mach-O file in it with the hardened runtime: frontend, backend, locked wheels, Postgres, the icon, the shell. Then `package-dmg.sh`. |
+| `scripts/build-app.sh` | Builds `build/LoonInspect.app` from this checkout and signs every Mach-O file in it with the hardened runtime: frontend, backend, locked wheels, Postgres, the icon, the shell, and Sparkle 2 in `Contents/Frameworks`. Then `package-dmg.sh`. |
+| `scripts/build-number.sh` | Forms the build number, `CFBundleVersion`, from the app's version and the workflow's run: `10600.72.1`. It increases with every published build, which is what Sparkle orders releases by. |
 | `scripts/package-dmg.sh` | Puts the app on `build/LoonInspect-<version>-arm64.dmg` with an Applications link, and signs the image. |
 | `scripts/notarize.sh` | Has Apple notarize the app and the image, staples both, and proves them with `spctl`. The release step. |
 | `scripts/sign-identity.sh` | The identity the scripts sign with: `$SIGN_IDENTITY`, else the one Developer ID Application identity in the keychain, else ad-hoc. |
 | `scripts/make-icon.swift` | Renders `LoonInspect.icns` from `frontend/public/brand/loon-mark-reversed.svg` at build time; no binary icon is committed. |
-| `shell/` | The Swift shell (SwiftPM, no Xcode project): the window, the menu, and the supervisor that starts and stops Postgres and the backend. `Info.plist` holds the app's version. |
+| `shell/` | The Swift shell (SwiftPM, no Xcode project): the window, the menu, and the supervisor that starts and stops Postgres and the backend. `Info.plist` holds the app's version. `Package.swift` and the committed `Package.resolved` pin its one dependency, [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.1, which is embedded and not started ([#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074)). |
 | `launcher/loon_backend.py` | The backend's entry in the bundle: `app.serve` plus a watchdog that stops it, and Postgres, if the shell dies. |
 | `launcher/loon_mcp.py` | The bundled stdio MCP adapter: attaches a paired client to this app's authenticated local backend. |
 
@@ -59,7 +60,9 @@ automatically. The adapter accepts the bundled server's stateless JSON responses
 ## Build and run
 
 Apple silicon; needs Xcode's `swift`, Node 22 (`node`/`npm`), native **uv 0.9.30**, and the
-network for pinned downloads and signature timestamps. Install the exact uv version with
+network for pinned downloads and signature timestamps. The pinned downloads are the two runtimes
+and Sparkle's release zip, which SwiftPM fetches from the Sparkle project's GitHub release and
+checks against the checksum in the pinned tag's own manifest. Install the exact uv version with
 a dedicated environment: `python3 -m venv /tmp/looninspect-build-tools` and
 `/tmp/looninspect-build-tools/bin/pip install uv==0.9.30`, then add its `bin` to `PATH`.
 The exporter runs offline with `--frozen`; wheel installation verifies the lockfile hashes.
@@ -79,15 +82,23 @@ which is then dimmed. `shell.log` says what the backend was told and from where.
 the terminal's environment only through `--env`.
 
 The build signs with the one "Developer ID Application" identity in the login keychain, or
-ad-hoc when there is none (`SIGN_IDENTITY=-` forces that). An ad-hoc build runs on the Mac that
-built it and nowhere else. Either way every Mach-O file carries the hardened runtime, so a
-development build fails where a release build would.
+ad-hoc when there is none (`SIGN_IDENTITY=-` forces that). Either way every Mach-O file,
+Sparkle's three executables included, carries the hardened runtime, so a development build fails
+where a release build would. **An ad-hoc build checks the build and its signatures and does not
+run**, on the Mac that built it or any other: under the hardened runtime a process loads only
+its own team's libraries, an ad-hoc signature has no team, and the app quits as it opens
+([docs/macos-app.md](../docs/macos-app.md#version-signature-release), *The signature*). The two
+commands above that open the app need a build signed with a Developer ID.
 
 ## Release
 
 1. The version is `CFBundleShortVersionString` in `shell/Info.plist`; the pull request that
-   prepares a release moves it. `CFBundleVersion` is stamped at build time (`BUILD_NUMBER`, or the
-   UTC build minute).
+   prepares a release moves it. `CFBundleVersion`, the build number, is formed at build time by
+   `scripts/build-number.sh`: `<major × 10000 + minor × 100 + patch>.<run number>.<attempt>`,
+   with `BUILD_NUMBER` giving the workflow's `<run number>.<attempt>`. A build by hand, with no
+   `BUILD_NUMBER`, gets `0` and the UTC minute there (`10600.0.202612051831`) and so sorts below
+   every workflow build of its version: a release that is to be updated by a later one comes
+   from the workflow ([how it is formed, and why](../docs/macos-app.md#version-signature-release)).
 2. Build from the release commit, with the Developer ID in the keychain: `macos/scripts/build-app.sh`.
    `Contents/Resources/build-manifest.json` records the commit, whether the tree was clean, and
    what was signed as what.
@@ -200,7 +211,11 @@ check, against a fake `gh`; it needs `jq`, which macOS and the runners ship.
 
 `bash macos/tests/run-shell-tests.sh` checks saved-port recovery, failed log/input pipes,
 watchdog behavior, export replacement and the backend's environment for each state of Check for
-Updates Daily and of the app's own environment, using temporary files and mocked signals.
+Updates Daily and of the app's own environment, using temporary files and mocked signals. It
+also holds what `shell.log` says about in-app update for each state of the bundle's two keys,
+that only `SparkleUpdater.swift` imports Sparkle and that it starts no updater, and
+(`macos/tests/test_build_number.py`) the order of the build number across a patch, a minor, a
+major, the candidates of one version and a run that is run again.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling
@@ -211,7 +226,9 @@ on a Mac with a logged-in graphical session. It compiles the actual delegate and
 fake services, serves a disposable loopback page, uses nonpersistent WebKit storage, and disables
 frame autosaving. It checks cancellation, reload, failed service cleanup, late startup
 callbacks, and that Check for Updates Daily restarts the server once and reloads the page,
-without accessing an existing installation's data. Find checks use synthetic content to exercise
+without accessing an existing installation's data. A fake stands where the Sparkle-backed updater
+stands in the app, so the harness never links Sparkle; each launch checks that the updater was
+told once and that the app menu has no item for it. Find checks use synthetic content to exercise
 next/previous/wrap, case matching, Unicode and inline text, hidden/password exclusion, offscreen
 matches, rapid edits, selection and focus, explicit page/AI handoffs without submission, changing
 content and routes, and minimum-window layout. The actual frontend tests also hold AI target
