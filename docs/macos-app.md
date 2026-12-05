@@ -57,11 +57,12 @@ instance requires the matching database and secrets described under [Backup](#ba
 | Path in the bundle | Holds |
 | --- | --- |
 | `Contents/MacOS/LoonInspect` | The shell: the window, the menu, the supervisor (`macos/shell/`). |
+| `Contents/Frameworks/Sparkle.framework` | [Sparkle](https://github.com/sparkle-project/Sparkle) 2, the update framework [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) builds on, at the release `macos/shell/Package.resolved` pins and without its two XPC services, which are for sandboxed apps. Embedded, signed as the rest of the bundle is, and not started: this version does not update itself ([Updates](#updates)). |
 | `Contents/Resources/backend` | Laid out as the image's `/app`: `app/` with the SPA in `app/static` and `build_info.json` stamped as the Dockerfile stamps it, `migrations/`, `alembic.ini`, `docs/baseline-rules.yml`. |
 | `Contents/Resources/python` | CPython 3.12 from python-build-standalone and the runtime packages `uv.lock` names, installed as macOS arm64 wheels against the lockfile's hashes, bytecode compiled at build time. |
 | `Contents/Resources/postgres` | PostgreSQL 17 from zonky's embedded-postgres-binaries (EnterpriseDB's build): `initdb`, `pg_ctl`, `postgres`, and no `psql` or `pg_dump`. |
 | `Contents/Resources/launcher` | `loon_backend.py`: `app.serve` plus the watchdog. |
-| `Contents/Resources/build-manifest.json` | The app version and build number, the commit and whether the tree was clean, the backend's `RELEASE`, the pinned runtimes, the identity it was signed as. |
+| `Contents/Resources/build-manifest.json` | The app version and build number, the commit and whether the tree was clean, the backend's `RELEASE`, the pinned runtimes, the Sparkle release and the commit it was pinned at, the identity it was signed as. |
 | `Contents/Resources/LoonInspect.icns` | The icon, rendered at build time from `frontend/public/brand/loon-mark-reversed.svg` on a `lake` tile. |
 
 ## How it runs
@@ -174,10 +175,42 @@ running one alone.
 release moves `RELEASE` in `backend/app/core/version.py`. They serve different purposes but the
 release workflow requires them to agree (`1.2.0` in the app, `v1.2.0` in the backend): the app's
 version names the bundle a Mac runs; the backend compares its release with the database's
-`schema_release` (BRANCHING.md §1.1). `build-manifest.json` records both. `CFBundleVersion` is
-the build number, `BUILD_NUMBER` or the UTC build minute, stamped by
-`build-app.sh`; the page's build readout and the update check read `build_info.json`
-(`YYYY.MM.DD+<sha>`), written as the Dockerfile writes it.
+`schema_release` (BRANCHING.md §1.1). `build-manifest.json` records both. The page's build
+readout and the update check read `build_info.json` (`YYYY.MM.DD+<sha>`), written as the
+Dockerfile writes it.
+
+**The build number** is `CFBundleVersion`, formed by `macos/scripts/build-number.sh` and stamped
+by `build-app.sh`:
+
+```
+<major × 10000 + minor × 100 + patch>.<run number>.<attempt>      1.6.0, run 72, first attempt: 10600.72.1
+```
+
+Sparkle orders releases by this number, not by the version a person reads, and its installer
+refuses to put a lower one over a higher one
+([#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074)). So it has to increase with
+every published build, and the form makes it: a later version has a higher first integer, a
+later run of the `macOS release` workflow a higher second, and a run that is run again a higher
+third. The version decides first, so a patch to an older line built after a newer one
+(`10502.900.1` after `10600.72.1`) stays below it. The workflow passes `BUILD_NUMBER` as
+`<run number>.<attempt>`, and the script accepts nothing else there. A build made off the
+workflow has `0` where the run number goes, then the UTC minute (`10600.0.202612051831`): run
+numbers start at 1, so it sorts below every workflow build of its version, and no published
+build can be stranded behind one made by hand. Three things to know:
+
+- The minor and the patch have two digits each. A version past 99 in either is refused with a
+  sentence rather than stamped with a number that sorts wrongly.
+- The run number is the workflow's own count. A workflow file under another name counts from 1
+  again, so rename or replace `macos-release.yml` only between versions, where the first integer
+  carries the order.
+- Through 1.5.1 the number was `<run number>.<attempt>` alone (`71.1`), or off the workflow the
+  UTC minute (`20261127.1255`). No build that old has an updater to compare numbers with, and
+  every number of the new form sorts above the first of those.
+
+About LoonInspect, the Help guide, **Settings › Support** (*App build*), `build_info.json`
+(`app_build`) and `build-manifest.json` (`build`) all carry this one number, which nothing else
+forms. `macos/tests/test_build_number.py` holds the order across a patch, a minor, a major, the
+candidates of one version and a run that is run again.
 
 The app's 1.0.0 and the container's v1.0.0 share a name and not a commit. The container's is the
 tag of 2026-09-20. The app was first packaged from `main` on 2026-11-10, 110 commits later, with
@@ -186,14 +219,42 @@ including the schema's release record ([Updates](#updates) is where that matters
 the app and the container are built from one tagged commit.
 
 **The signature.** Every Mach-O file in the bundle, the shell, `python3.12`, every extension
-module and dylib the wheels carry, every Postgres binary and library, is signed with the one
-"Developer ID Application" identity in the keychain, the hardened runtime
-(`--options runtime`) and a secure timestamp, inside out; the bundle is sealed last, and the
-build fails if any file does not verify with the runtime flag. No entitlement is needed: each
-process loads only libraries signed by the same team. Without a Developer ID in the keychain the
-build signs ad-hoc with the same flags, so a development build fails where a release build would,
-and runs on the Mac that built it and nowhere else. The `.pyc` files are compiled at build time
-with `unchecked-hash`, so nothing writes into the sealed bundle at run time.
+module and dylib the wheels carry, every Postgres binary and library, and Sparkle's three
+executables, is signed with the one "Developer ID Application" identity in the keychain, the
+hardened runtime (`--options runtime`) and a secure timestamp, inside out; the bundle is sealed
+last, and the build fails if any file does not verify with the runtime flag. Sparkle's code
+arrives signed ad-hoc by the Sparkle project and is signed again as this build, in the order
+Sparkle's documentation gives: `Sparkle.framework/Versions/B/Autoupdate` (the installer),
+`Versions/B/Updater.app` (its progress window), then the framework, whose library is
+`Versions/B/Sparkle`. No entitlement is needed, and none is carried over from Sparkle's own
+signatures: each process loads only libraries signed by the same team. The `.pyc` files are
+compiled at build time with `unchecked-hash`, so nothing writes into the sealed bundle at run
+time.
+
+Without a Developer ID in the keychain the build signs ad-hoc with the same flags, so a
+development build fails where a release build would. **An ad-hoc build checks the build and its
+signatures; it is not an app to run.** Under the hardened runtime a process loads only libraries
+signed by its own team, and an ad-hoc signature has no team, so macOS refuses the shell its
+`Sparkle.framework` and the app quits as it opens (`troubleshooting.md` §25 step 1 has the
+sentence). That holds on the Mac that built it too: measured there on 2026-12-05 under macOS
+27.3, where the same refusal met the bundled Python's extension modules and Postgres's own
+libraries, which this build signs as 1.5.1's did. Running a build takes a Developer ID identity;
+the pull request's hosted build is ad-hoc because it only has to prove the build and its
+signatures.
+
+**Sparkle.** The shell's one package dependency is Sparkle 2, from
+`https://github.com/sparkle-project/Sparkle`, at the exact release `macos/shell/Package.swift`
+names (2.10.1), with `macos/shell/Package.resolved` committed beside it. Sparkle's package is a
+binary target: the tag's own manifest names a zip on the project's release and that zip's
+checksum, SwiftPM refuses a file that does not match, and `Package.resolved` pins the tag's
+commit. `build-app.sh` builds with `--only-use-versions-from-resolved-file`, so a missing or
+out-of-date `Package.resolved` stops the build instead of being resolved again. It then copies
+the framework into `Contents/Frameworks` with `ditto`, which keeps the symlinks a framework is
+made of, removes the two XPC services, and stops with a sentence if the shell has no run path to
+`Contents/Frameworks`, if one of Sparkle's three executables is not where it signs them, or if
+the framework's version is not the pinned one. To move the pin, change the version in
+`Package.swift`, run `swift package --package-path macos/shell resolve`, and commit both files.
+In this version the framework is embedded and not started ([Updates](#updates)).
 
 **Notarization** is the release step. It runs in the `macOS release` GitHub Action or locally
 on a Mac with the signing identity. This command prompts for an app-specific password:
@@ -291,6 +352,18 @@ With `UPDATE_CHECK=false`, or a URL naming a stand-in of your own, a test starts
 nowhere ([`macos/README.md`](../macos/README.md#build-and-run)). `shell.log` says at every start
 what the backend was told and from where (*update check: the backend is told …*).
 
+**In-app update is off.** The bundle carries Sparkle and this version does not start it: it
+makes no updater, so no feed is read, nothing is scheduled and the menu has no item for it. Each
+time the app is opened `shell.log` says so and why (a `--headless` run has no window or menu,
+and says nothing about it): *in-app update: off. This
+build carries no update feed address (SUFeedURL) and no update signing key (SUPublicEDKey), so
+the updater was not started and the menu has no item for it. Take an update by hand from the
+release's disk image (Help › Using LoonInspect on This Mac). Sparkle 2.10.1 is in the bundle and
+is not running.* The two names are keys of the bundle's own `Info.plist`, which the signature
+seals, and nothing stamps them yet. A build that carried only one of them would say which, and
+that it is a fault in the build rather than a setting.
+[#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where the updater is turned on.
+
 **Taking an update** is by hand, with the newer disk image from the release page.
 
 1. **Quit LoonInspect**, from the menu or with ⌘Q. Closing the window is not quitting: the
@@ -379,8 +452,10 @@ and [failure recovery](troubleshooting.md#macos-clean-uninstall-and-reinstall).
 - **No update mechanism.** The app says that a newer release exists, and taking it is
   [by hand](#updates). The spike of 2026-12-01 found that Sparkle 2 with an EdDSA-signed feed can
   take it, and what it needs first ([`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md));
-  [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where it is built. Until then
-  nothing here has changed.
+  [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where it is built. Its first
+  piece put Sparkle in the bundle, signed and not started
+  ([Version, signature, release](#version-signature-release)); until the rest lands, taking an
+  update has not changed.
 - **No `pg_dump`.** EnterpriseDB's client binaries (zonky's own upstream) with a Back Up command
   in the app menu would give `operations.md` §2 to the app.
 - **The keychain items trust `/usr/bin/security`**, so any process of the same user reads them

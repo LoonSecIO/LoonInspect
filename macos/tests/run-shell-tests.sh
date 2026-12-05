@@ -5,6 +5,8 @@ macos=$(cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/looninspect-native-tests.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 python3 "$macos/tests/test_shell_reliability.py"
+# The order of the app's build number, which Sparkle orders releases by (#1074).
+python3 "$macos/tests/test_build_number.py"
 swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/shell/Sources/LoonInspect/ExportDestination.swift" \
   "$macos/tests/test_exports.swift" -o "$scratch/exports"

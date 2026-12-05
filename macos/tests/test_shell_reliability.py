@@ -76,6 +76,10 @@ case "backend-env":
         secrets: Supervisor.Secrets(encryptionKey: "key", appPassword: "password", superuserPassword: ""),
         checksDaily: Supervisor.checksForUpdatesDaily(in: defaults), instanceID: "shell-generated-instance")
     print(String(decoding: try JSONSerialization.data(withJSONObject: env, options: .sortedKeys), as: UTF8.self))
+case "in-app-update-off":
+    // Each argument is KEY=value, an entry of a bundle's Info.plist; the last names the embedded Sparkle.
+    let entries = CommandLine.arguments.dropFirst(3).map { $0.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init) }
+    print(InAppUpdate.offLine(Dictionary(uniqueKeysWithValues: entries.map { ($0[0], $0[1]) }), sparkle: CommandLine.arguments[2]))
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
     print(MCPCommand.validToken(CommandLine.arguments[3]))
@@ -106,6 +110,7 @@ class ShellReliabilityTests(unittest.TestCase):
                 str(sources / "Tools.swift"),
                 str(sources / "Supervisor.swift"),
                 str(sources / "MCPCommand.swift"),
+                str(sources / "InAppUpdating.swift"),
                 str(harness),
                 "-o",
                 str(cls.executable),
@@ -244,6 +249,49 @@ class ShellReliabilityTests(unittest.TestCase):
         added = [line.split('"')[1] for line in body.split("\n    }\n")[0].splitlines() if '"] = ' in line]
         watchdog = ["LOON_SHELL_PGDATA", "LOON_SHELL_PID", "LOON_SHELL_POSTGRES_PID"]
         self.assertEqual(added, watchdog, "set it in backendEnvironment, which the environment test reads")
+
+    def test_in_app_update_is_off_and_shell_log_says_why(self):
+        feed = "SUFeedURL=https://example.invalid/appcast.xml"
+        key = "SUPublicEDKey=not-a-real-key"
+        by_hand = "Take an update by hand from the release's disk image (Help › Using LoonInspect on This Mac)."
+        cases = [
+            ([], "This build carries no update feed address (SUFeedURL) and no update signing key (SUPublicEDKey), "
+                 "so the updater was not started and the menu has no item for it."),
+            # Blank is absent: a key stamped with nothing in it names no feed and no key.
+            (["SUFeedURL=", "SUPublicEDKey=  "], "This build carries no update feed address (SUFeedURL) and no update signing key"),
+            ([feed], "This build's Info.plist carries SUFeedURL and not SUPublicEDKey, and the updater needs both, so it was "
+                     "not started. That is a fault in how this app was built, not a setting on this Mac"),
+            ([key], "This build's Info.plist carries SUPublicEDKey and not SUFeedURL, and the updater needs both"),
+            ([feed, key], "and this version of LoonInspect has no way to ask the feed, so the updater was not started."),
+        ]
+        for info, why in cases:
+            with self.subTest(info=info):
+                result = subprocess.run(
+                    [str(self.executable), "in-app-update-off", "2.10.1", *info],
+                    check=False, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                line = result.stdout.strip()
+                self.assertTrue(line.startswith("in-app update: off. This build"), line)
+                self.assertIn(why, line)
+                self.assertIn(by_hand, line)
+                self.assertTrue(line.endswith("Sparkle 2.10.1 is in the bundle and is not running."), line)
+
+    def test_this_version_embeds_sparkle_and_never_starts_it(self):
+        sources = MACOS / "shell/Sources/LoonInspect"
+        importers = sorted(path.name for path in sources.glob("*.swift") if "import Sparkle" in path.read_text())
+        self.assertEqual(importers, ["SparkleUpdater.swift"], "only SparkleUpdater.swift imports Sparkle")
+        updater = (sources / "SparkleUpdater.swift").read_text()
+        code = "\n".join(line for line in updater.splitlines() if not line.strip().startswith("//"))
+        # The updater is off until the menu flow is built (#1087): nothing here may make one.
+        for starts_sparkle in ["SPUUpdater(", "SPUStandardUpdaterController(", "SPUStandardUserDriver(", ".start()"]:
+            self.assertNotIn(starts_sparkle, code)
+        self.assertIn("log.info(InAppUpdate.offLine(", code)
+        # Nothing stamps a feed or a key into the bundle either, in the plist or at build time.
+        for stamped in ["shell/Info.plist", "scripts/build-app.sh"]:
+            text = (MACOS / stamped).read_text()
+            self.assertNotIn("SUFeedURL", text, stamped)
+            self.assertNotIn("SUPublicEDKey", text, stamped)
 
     def test_mcp_profile_and_token_validation_without_keychain_access(self):
         token = "loon_pat_" + "a" * 32 + "_fake_credential"
