@@ -17,10 +17,12 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import TypeVar
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette._utils import get_route_path
 
 from app.core import mfa
 from app.core.audit import AuditAction, audit
@@ -85,6 +87,17 @@ _PUBLIC_PREFIXES = ("/webhooks/",)
 _PROTECTED_NON_API = frozenset({"/docs", "/redoc", "/openapi.json"})
 
 
+_PUBLIC_PAGE = "looninspect_public_page"
+_Endpoint = TypeVar("_Endpoint", bound=Callable)
+
+
+def public_page(endpoint: _Endpoint) -> _Endpoint:
+    """Mark a route that serves the SPA shell and its static files: there has to be a
+    login page to log in from. Never for a route that reads tenant data."""
+    setattr(endpoint, _PUBLIC_PAGE, True)
+    return endpoint
+
+
 def as_utc(value: datetime | None) -> datetime | None:
     """Re-attach UTC to a datetime read back from the database.
 
@@ -100,17 +113,21 @@ def as_utc(value: datetime | None) -> datetime | None:
 
 
 def is_public_path(path: str) -> bool:
-    if path == "/mcp" or path.startswith("/mcp/"):
-        return False
     if path in _PUBLIC_EXACT:
         return True
-    if path.startswith(_PUBLIC_PREFIXES):
+    return path.startswith(_PUBLIC_PREFIXES)
+
+
+def is_public_request(request: Request) -> bool:
+    """Judged on the path the router matched (``root_path`` stripped), so the gate and the
+    router cannot read two different paths. Outside the allowlist only a route marked
+    ``public_page`` is open, and never for an API, MCP or generated-docs path."""
+    path = get_route_path(request.scope)
+    if is_public_path(path):
         return True
-    if path in _PROTECTED_NON_API:
+    if path.startswith(("/api/", "/mcp/")) or path == "/mcp" or path in _PROTECTED_NON_API:
         return False
-    # Anything left that isn't an API call is the SPA shell or a static asset, and has
-    # to load unauthenticated — otherwise there's no login page to log in from.
-    return not path.startswith("/api/")
+    return getattr(request.scope.get("endpoint"), _PUBLIC_PAGE, False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,7 +463,7 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
     are merged into whatever the route returns, which is how the sliding-session
     cookie re-issue (see _authenticate_session) reaches the browser.
     """
-    if is_public_path(request.url.path):
+    if is_public_request(request):
         return
 
     header = request.headers.get("authorization", "")
@@ -471,7 +488,7 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
     if principal.auth_method == "session" and request.method not in _SAFE_METHODS:
         _verify_csrf(request, principal.session)
 
-    if principal.mfa_enrolment_required and request.url.path not in _ENROLMENT_EXACT:
+    if principal.mfa_enrolment_required and get_route_path(request.scope) not in _ENROLMENT_EXACT:
         logger.info("refused until two-step sign-in is set up on My Account", extra={"account_id": principal.account.id})
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MFA_ENROLMENT_REQUIRED)
 

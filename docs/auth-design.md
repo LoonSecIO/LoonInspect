@@ -278,6 +278,8 @@ PUBLIC_PATHS = ("/api/health", "/api/auth/login", "/api/auth/setup", "/webhooks/
 
 A new router is protected the moment it's mounted. Making a route public is then a visible, reviewable diff against the allowlist.
 
+The default holds outside `/api/` too. The only open routes there are the webhook receivers and the one marked `public_page`, the SPA shell and its static files; any other route is denied, and `tests/test_auth.py` lists the routes that may live outside `/api/`. The gate judges the same path the router matched, so serving under a root path changes nothing about what it protects.
+
 "Public" here means *exempt from session auth*, not unauthenticated. `/webhooks/` is on the list because it authenticates with its own per-connection header credential (§4.7), implemented in #14.
 
 ### 4.5 Bootstrap (first run)

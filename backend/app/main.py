@@ -84,7 +84,7 @@ from app.catalog.index import rebuild_index
 from app.catalog.service import refresh_tenant
 from app.changes.retention import purge_changes
 from app.core.audit import configure_audit_logging
-from app.core.auth import authenticate
+from app.core.auth import authenticate, public_page
 from app.core.bootstrap import bootstrap_accounts, bootstrap_tenants, migrate_legacy_siem_webhook
 from app.core.config import settings
 from app.core.context import SYSTEM, reset_actor, set_actor
@@ -1117,6 +1117,7 @@ if static_dir.exists():
     # contract, unchanged outside assets/. GET and HEAD both route here (methods=);
     # FastAPI's own `@app.get` does not register HEAD the way plain Starlette routes do.
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    @public_page
     async def serve_spa(full_path: str, request: Request) -> Response:
         if full_path.startswith(("api/", "webhooks/", "mcp/")):
             raise HTTPException(status_code=404, detail="Not Found")
