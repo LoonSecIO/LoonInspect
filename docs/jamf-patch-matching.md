@@ -538,7 +538,7 @@ it, and where the two part ways.
 - **The catalogue today** is one entry. *Cyber Essentials: Requirements for IT
   Infrastructure* v3.3 (NCSC, April 2026), Security update management, read 2026-10-03 and
   again 2026-11-18 for v1.2.0, 2026-11-23 for v1.3.0, 2026-11-27 for v1.4.0 and
-  2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC with the same result:
+  2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC and for v1.5.2 on 2026-12-05 with the same result:
   14 days from release for updates that fix critical or high-risk vulnerabilities, score 7
   or above on CVSS v3, or whose severity the vendor does not state. Mapped to
   `maxDaysBehind: 14`, not to the severe limit: a rule cannot tell an update of unstated
