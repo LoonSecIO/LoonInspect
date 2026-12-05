@@ -62,9 +62,15 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
     }
     private func launch(_ supervisor: Supervisor) throws -> (AppDelegate, WKWebView, StatusView) {
         let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
-        let delegate = AppDelegate(supervisor: supervisor)
+        let updater = FakeInAppUpdater()
+        let delegate = AppDelegate(supervisor: supervisor, updater: updater)
         delegates.append(delegate)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        try check(updater.starts == 1, "A launch should tell the updater once that the app has launched; it was told \(updater.starts) times")
+        // In-app update is off (#1085): the app menu is 1.5.1's, with no item for an updater.
+        let appMenu = NSApp.mainMenu?.items.first?.submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
+        try check(appMenu == ["About LoonInspect", "-", "Check for Updates Daily", "-", "Open in Browser", "Show Logs in Finder",
+                              "-", "Hide LoonInspect", "Quit LoonInspect"], "The app menu changed: \(appMenu)")
         guard let window = NSApp.windows.first(where: { !previous.contains(ObjectIdentifier($0)) && $0.title == "LoonInspect" }),
               let content = window.contentView,
               let web = views(content).compactMap({ $0 as? WKWebView }).first,

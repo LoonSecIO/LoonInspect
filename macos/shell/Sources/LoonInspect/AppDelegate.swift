@@ -9,6 +9,7 @@ import WebKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let supervisor: Supervisor
+    private let updater: InAppUpdating
     private var window: NSWindow!
     private var webView: WKWebView!
     private var statusView: StatusView!
@@ -28,14 +29,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var reportedFirstPage = false
     private var signalSources: [DispatchSourceSignal] = []
 
-    init(supervisor: Supervisor) {
+    init(supervisor: Supervisor, updater: InAppUpdating) {
         self.supervisor = supervisor
+        self.updater = updater
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         buildWindow()
         show("Starting LoonInspect", "Preparing your local workspace on this Mac.", spinner: true)
+        // Before the services, so what shell.log says about updating does not wait on a server that will not start.
+        updater.start()
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)

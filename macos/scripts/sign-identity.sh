@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prints the code-signing identity the other scripts use: $SIGN_IDENTITY if set, else the one
-# "Developer ID Application" identity in the keychain, else "-" (ad-hoc: runs here, not for
-# distribution). Two Developer ID identities is an error, since a guess would sign as the wrong team.
+# "Developer ID Application" identity in the keychain, else "-" (ad-hoc: checks the build, does not
+# run, not for distribution). Two Developer ID identities is an error, since a guess would sign as
+# the wrong team.
 set -euo pipefail
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   printf '%s\n' "$SIGN_IDENTITY"

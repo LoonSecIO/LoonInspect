@@ -61,3 +61,10 @@ final class Supervisor: @unchecked Sendable {
     func observeUpdateCheckChoice(_ changed: @escaping @Sendable () -> Void) { choiceChanged = changed }
     func restartBackend() throws { locked { restarts += 1; toldBackend = choice } }
 }
+
+/// Stands where SparkleUpdater stands in the app, so the harness never links Sparkle.
+@MainActor
+final class FakeInAppUpdater: InAppUpdating {
+    private(set) var starts = 0
+    func start() { starts += 1 }
+}
