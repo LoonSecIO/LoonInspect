@@ -61,6 +61,9 @@ logger = logging.getLogger(__name__)
 # previous-inventory semantics, keyed on the app field, silent new version, level high.
 NEW_APP = "new_app"
 
+# Eight bind arguments per row, under asyncpg's 32,767 arguments per statement.
+_OPEN_BATCH = 1000
+
 KINDS: tuple[str, ...] = (NEW_APP,)
 
 # `level`, reusing `app.changes.policy.LEVELS` — never a minted `severity` (#229). The
@@ -166,7 +169,8 @@ async def sync_new_app_latches(
     delta = latch_delta(previous_app_hashes, current_by_hash.keys(), device_is_new=device_is_new)
     now = _utcnow()
 
-    if delta.to_open:
+    opening = sorted(delta.to_open)
+    for start in range(0, len(opening), _OPEN_BATCH):
         # Core insert with ON CONFLICT DO NOTHING against `uq_alerts_open`, deliberately
         # not `db.add()`. Webhook runs never take the sweep lock, so two ingests of one
         # device can be in flight at once; an ORM add would silently bypass the partial
@@ -187,7 +191,7 @@ async def sync_new_app_latches(
                         "opened_at": now,
                         "opened_run_id": run_id,
                     }
-                    for app_hash in sorted(delta.to_open)
+                    for app_hash in opening[start : start + _OPEN_BATCH]
                 ]
             )
             .on_conflict_do_nothing(

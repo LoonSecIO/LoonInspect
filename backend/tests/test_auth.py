@@ -20,8 +20,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.routing import iter_route_contexts
 from starlette.requests import Request
 
 from app.api.auth import (
@@ -43,10 +45,12 @@ from app.core.auth import (
     _verify_csrf,
     authenticate,
     is_public_path,
+    public_page,
     scoped_permissions,
     session_expiry,
 )
 from app.core.config import settings
+from app.core.database import get_db
 from app.core.permissions import ROLE_PERMISSIONS, Permission, Role, permissions_for
 from app.core.security import (
     MAX_PASSWORD_LENGTH,
@@ -119,10 +123,57 @@ def test_the_generated_docs_need_a_session(path: str) -> None:
     assert is_public_path(path) is False
 
 
-@pytest.mark.parametrize("path", ["/", "/login", "/settings/destinations", "/assets/index-abc123.js", "/favicon.svg"])
-def test_the_spa_shell_and_its_assets_are_public(path: str) -> None:
-    """There has to be a login page to log in from."""
-    assert is_public_path(path) is True
+@pytest.mark.parametrize("path", ["/", "/login", "/internal/accounts", "/metrics", "/mcp", "/mcp/anything"])
+def test_a_path_outside_the_allowlist_is_not_public_by_its_spelling(path: str) -> None:
+    assert is_public_path(path) is False
+
+
+def _gated_app(**kwargs) -> FastAPI:
+    """The gate as app.main mounts it, over routes of its own."""
+    gated = FastAPI(dependencies=[Depends(authenticate)], **kwargs)
+    gated.dependency_overrides[get_db] = lambda: None
+
+    @gated.get("/internal/report")
+    async def report() -> None:
+        return None
+
+    @gated.get("/api/things")
+    async def things() -> None:
+        return None
+
+    @gated.get("/{full_path:path}")
+    @public_page
+    async def shell(full_path: str) -> None:
+        return None
+
+    return gated
+
+
+@pytest.mark.parametrize("root_path", ["", "/loon"])
+@pytest.mark.parametrize(
+    ("path", "status_code"),
+    [
+        ("/internal/report", 401),  # a route added outside /api/ is denied until it is marked
+        ("/api/things", 401),
+        ("/api/unrouted", 401),  # falls to the shell route, and is still an API path
+        ("/", 200),  # there has to be a login page to log in from
+        ("/settings/destinations", 200),
+        ("/assets/index-abc123.js", 200),
+    ],
+)
+async def test_only_a_marked_page_is_open_outside_the_allowlist(root_path: str, path: str, status_code: int) -> None:
+    transport = httpx.ASGITransport(app=_gated_app(), root_path=root_path)
+    async with httpx.AsyncClient(transport=transport, base_url="https://loon.example") as client:
+        assert (await client.get(root_path + path)).status_code == status_code
+
+
+def test_every_route_outside_the_api_is_one_we_chose_to_leave_there() -> None:
+    """A new route outside /api/ has to be added here, on purpose."""
+    from app.main import app
+
+    outside = {c.path for c in iter_route_contexts(app.routes) if not c.path.startswith("/api/")}
+    webhooks = {path for path in outside if path.startswith("/webhooks/")}
+    assert outside - webhooks - {"/{full_path:path}"} == _PROTECTED_NON_API | {"/mcp", "/mcp/"}
 
 
 # --- CSRF: demanded of cookies on unsafe methods, and of nothing else ---------------------

@@ -12,7 +12,7 @@ import uuid as uuidlib
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -176,3 +176,36 @@ async def test_a_removed_membership_ends_the_switched_session_on_its_next_reques
         account_id = (await db.execute(sa_select(Account.id).where(Account.email == ADMIN[0]))).scalar_one()
         db.add(AccountTenant(account_id=account_id, tenant_id=second_tenant, roles=["admin"]))
         await db.commit()
+
+
+async def test_a_token_minted_while_switched_holds_the_membership_and_never_the_home_roles(admin, db, second_tenant) -> None:
+    from app.core.database import session_for_tenant
+    from app.main import app
+    from app.models.schema import AccountTenant, ApiToken
+
+    membership = update(AccountTenant).where(AccountTenant.tenant_id == second_tenant)
+    await db.execute(membership.values(roles=["analyst"]))
+    await db.commit()
+    try:
+        switched = await admin.post("/api/auth/switch-tenant", json={"tenantId": str(second_tenant)})
+        assert switched.status_code == 200, switched.text
+        admin.headers["X-CSRF-Token"] = admin.cookies.get("loon_csrf", "")
+
+        # An admin at home, an analyst here: the home roles buy no scope in this tenant.
+        refused = await admin.post("/api/auth/tokens", json={"name": "over", "scopes": ["account:write"]})
+        assert refused.status_code == 422, refused.text
+
+        minted = await admin.post("/api/auth/tokens", json={"name": "unscoped", "scopes": []})
+        assert minted.status_code == 201, minted.text
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://switch.example.com") as bearer:
+            bearer.headers["Authorization"] = f"Bearer {minted.json()['token']}"
+            me = (await bearer.get("/api/auth/me")).json()
+        assert me["tenant"]["id"] == str(second_tenant)
+        assert "account:write" not in me["permissions"] and "device:read" in me["permissions"]
+    finally:
+        await db.execute(delete(ApiToken).where(ApiToken.name == "unscoped"))
+        await db.execute(membership.values(roles=["admin"]))
+        await db.commit()
+        async with session_for_tenant(second_tenant) as other:
+            await other.execute(delete(ApiToken))
+            await other.commit()

@@ -531,6 +531,25 @@ async def save_provider_config(
     stored = await saved_config(db, provider)
     has_key = keeps_key(stored is not None and stored.has_key, payload.api_key, payload.clear_key)
     _, base_url, destination, _ = await judged_endpoint(provider, payload.host_reach, payload.base_url, carries_key=has_key)
+    # A stored key is only ever sent to the URL it was saved against, as for an MDM
+    # connection (#132): omitting apiKey keeps it, so a move has to send it again.
+    if has_key and not payload.api_key and base_url != stored.base_url:
+        audit(
+            AuditAction.AI_CONFIG_SAVED,
+            outcome="refused",
+            target_type="ai_provider_config",
+            target_id=provider.value,
+            provider=provider.value,
+            destination=destination,
+            reason="base_url_moved_without_key",
+        )
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Changing this provider's base URL requires re-entering its API key, or removing the "
+                "stored one. A stored key is only ever sent to the URL it was saved against."
+            ),
+        )
 
     validate_policy(provider, base_url, payload.ollama_policy)
     window = payload.verified_window

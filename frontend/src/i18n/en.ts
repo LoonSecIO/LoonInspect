@@ -565,7 +565,7 @@ export const en = {
     urlHintSplunk:
       "The full HEC endpoint including the /services/collector path — port 8088 by default. The secret below is the HEC token, and the index is the one that token writes to.",
     urlHintElastic: "Base URL of the cluster — events are POSTed to {url}/{index}/_bulk via the bulk API.",
-    urlHintRunReveal: "The ingest URL of your RunReveal webhook source, shown under Source Details.",
+    urlHintRunReveal: "The ingest URL of your RunReveal webhook source, shown under Source Details. It is a secret: anyone holding it can send events to your source.",
     elasticIndex: "Index",
     elasticIndexHint:
       "Index or data stream to write to. Leave blank for the default, which Elastic's built-in logs-*-* template accepts without setup.",

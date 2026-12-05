@@ -429,6 +429,10 @@ Recorded because "we looked" is worth more on an inspection day than silence, an
 because each of these was believed to be a defect at some point in this repository's
 history.
 
+- **A large inventory update keeps its alert and finding rows.** The database tests
+  verify that the latch writer records 4,200 new app identities for a previously ingested
+  Mac and the finding writer records 5,000 carrier/finding pairs. Both writers use pages
+  of 1,000 rows within the device transaction.
 - **The application does not report healthy while its database is unreachable.** It did
   once; `/api/health` now opens a real pooled connection with a 3-second bound and
   returns 503 with `{"status":"unavailable","reason":"database"}`. Verified by stopping
