@@ -399,7 +399,7 @@ export function DestinationsPage() {
           key={editorVisit}
           ref={focusEditor}
           onSubmit={handleSubmit}
-          className="scroll-mt-24 space-y-4 rounded-lg border bg-card p-4"
+          className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] space-y-4 rounded-lg border bg-card p-4"
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">

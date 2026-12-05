@@ -145,7 +145,7 @@ function DetailBody({ data, opened, onHistoryRead }: { data: MigrationDetail; op
       {assessment && <p className="border-t pt-2">{data.installedMacs > 0 && <><strong>{words.management[assessment.management]}.</strong>{" "}</>}
         {assessment.recentVersions === null ? words.cadenceUnread : words.cadence(count(assessment.recentVersions), assessment.recentVersions === 1)}</p>}
     </section>
-    {comparable ? <div ref={comparison} tabIndex={-1} className="space-y-4"><FleetTargetComparison key={target ?? comparable.latestVersion} kind={opened.kind}
+    {comparable ? <div ref={comparison} tabIndex={-1} className="scroll-mt-[var(--app-chrome-h,4.25rem)] space-y-4"><FleetTargetComparison key={target ?? comparable.latestVersion} kind={opened.kind}
       id={opened.id} slug={comparable.slug} scope={fleetScopeQuery(opened.list)} version={target ?? comparable.latestVersion} latest={comparable.latestVersion}
       initial={data} latestAssessment={assessment} onReset={() => setTarget(null)} /></div>
       : data.installedMacs > 0 && <BuildEvidence assessment={assessment} reason={data.impactUnavailable && words.impactUnavailable(data.impactUnavailable, candidate?.latestVersion ?? "")} />}
