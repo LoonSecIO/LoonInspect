@@ -72,9 +72,9 @@ export function MobileNav() {
               role="dialog"
               aria-modal="true"
               aria-label={t.common.menu}
-              className="app-nav-surface absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col overflow-y-auto border-r p-4 shadow-lg"
+              className="app-nav-surface absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r shadow-lg"
             >
-              <div className="mb-3 flex items-center justify-between">
+              <div className="flex shrink-0 items-center justify-between px-4 pt-4">
                 <span className="font-semibold">{t.common.menu}</span>
                 <button
                   ref={closeButton}
@@ -86,8 +86,11 @@ export function MobileNav() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <NavTree items={items} onNavigate={close} />
-              <div className="mt-auto pt-4">
+              {/* As in the sidebar: only the links scroll, and the build stays in view. */}
+              <div className="min-h-0 flex-1 scroll-py-3 overflow-y-auto overscroll-contain px-4 py-3">
+                <NavTree items={items} onNavigate={close} />
+              </div>
+              <div className="shrink-0 px-4 pb-4 pt-1">
                 <BuildVersion />
               </div>
             </div>

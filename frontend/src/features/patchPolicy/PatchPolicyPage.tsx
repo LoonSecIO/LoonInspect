@@ -243,7 +243,7 @@ export function PatchPolicyPage() {
       {appsRead !== null && (
         <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           {/* Stays beside the walk on a wide screen, under the navbar, while the tables scroll. */}
-          <div className="space-y-2 lg:sticky lg:top-24 lg:self-start">
+          <div className="space-y-2 lg:sticky lg:top-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] lg:self-start">
             <AppPicker
               apps={pickable}
               selected={walking ? (app?.app ?? null) : (entry?.id ?? null)}
