@@ -536,6 +536,14 @@ numbers that describe the queue are `held.events`, `pending.deliveries` and
 **E.** Everything reports healthy and Splunk shows nothing. Report the destination `id`,
 the run `jobID`, the token's index settings, and the search you ran.
 
+**Saving is refused with *requires re-entering* a secret or key.** A destination's `authSecret`
+and an AI card's API key are only ever sent to the URL they were saved against, so changing that
+URL, path and query included, needs the secret typed again in the same save (an AI card may
+instead remove its stored key). Nothing was changed by the refused save. The audit file records
+it as `destination.updated` or `ai.config.saved` with `outcome: refused` and the origin that was
+asked for; if nobody on your side asked for that origin, rotate the credential that made the call.
+
+
 ## 4. "It will not start" (or it starts, and every connection is unreadable)
 
 If rotation names `sensitive_text.body` or the script endpoint reports “Stored script cannot be

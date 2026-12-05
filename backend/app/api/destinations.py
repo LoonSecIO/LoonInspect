@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import AuditAction, audit
 from app.core.auth import require
 from app.core.database import get_db
-from app.core.egress import BlockedDestinationUrl, refuse_destination_resolution, validate_destination_url
+from app.core.egress import (
+    BlockedDestinationUrl,
+    destination_for_log,
+    refuse_destination_resolution,
+    validate_destination_url,
+)
 from app.core.outbox import dead_letter_expires_at, redrive_failed, send_test_event
 from app.core.permissions import Permission
 from app.core.posture import outbox_failed_window_where
@@ -128,6 +133,35 @@ async def _get_or_404(db: AsyncSession, destination_id: int) -> Destination:
     return destination
 
 
+def _secret_must_go(destination: Destination, data: dict) -> bool:
+    """A stored secret is only ever sent to the URL it was saved against, as for an MDM
+    connection (#132). Moving the URL without the secret is refused while the destination
+    would go on sending it, and drops it when it would not (authType none), so that turning
+    authentication back on cannot send an old secret to the new place."""
+    moved = "url" in data and data["url"] != destination.url
+    if not moved or not destination.auth_secret_encrypted or data.get("auth_secret"):
+        return False
+    if data.get("auth_type", destination.auth_type) == "none":
+        return True
+
+    audit(
+        AuditAction.DESTINATION_UPDATED,
+        outcome="refused",
+        target_type="destination",
+        target_id=destination.id,
+        name=destination.name,
+        url=destination_for_log(data["url"]),
+        reason="url_moved_without_secret",
+    )
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=(
+            "Changing this destination's URL requires re-entering its authSecret. The stored secret is "
+            "only ever sent to the URL it was saved against."
+        ),
+    )
+
+
 @router.get("", response_model=list[DestinationOut], dependencies=[Depends(require(Permission.DESTINATION_READ))])
 async def list_destinations(db: AsyncSession = Depends(get_db)) -> list[DestinationOut]:
     result = await db.execute(select(Destination).order_by(Destination.id))
@@ -202,6 +236,8 @@ async def update_destination(
         await _refuse_blocked_destination(url)
         if "url" in data:
             data["url"] = url
+    if _secret_must_go(destination, data):
+        destination.auth_secret_encrypted = None
     if "allow_insecure_http" in data:
         destination.allow_insecure_http = data["allow_insecure_http"]
 
@@ -230,6 +266,8 @@ async def update_destination(
         target_type="destination",
         target_id=destination.id,
         changed=sorted(k for k in data if k != "auth_secret"),
+        # Where it sends now; the origin only, the path and query can carry a credential.
+        url=destination_for_log(destination.url),
         secret_rotated=bool(data.get("auth_secret")),
     )
     return _to_out(destination)
