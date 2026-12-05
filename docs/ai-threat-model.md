@@ -261,6 +261,18 @@ sending, and no change to saved exclusions. Model influence is limited to an exp
 labelled ordering and classification of code-built candidates; applying an exclusion still
 requires a separate operator action through the existing audited PUT.
 
+## Inventory summary boundary (#594, hardened after review)
+
+This slot puts device-chosen labels (app names and versions, extension attribute names and
+values) in front of a model and sends the model's sentence on to the SIEM, an exception to P5
+that `inventory-summaries.md` describes. The facts leave as a JSON data block apart from the
+instructions (P2), without format or control characters or control tokens (P3), with posture
+lines ahead of app lines so that app churn cannot push them out of the budget. A reply with a
+link, markup, hidden characters, a number the facts lack, or nothing but "no changes" is refused
+(P4). **What this does not do:** a label can still persuade a model to write a misleading plain
+sentence. The event says `advisory: true`, and its code-built `evidence` is the authority.
+Field truncation carries no visible marker yet. `test_inventory_summary.py` holds the corpus.
+
 ## Patching rule draft boundary (2026-10-03)
 
 This slot sends the organization's stated patching policy, typed by an administrator, to the
