@@ -3512,6 +3512,114 @@ that line names changed after it was signed or was never signed by this build; w
   artifact of the run that made the draft, which is kept for 14 days; nothing can replace a
   published file, so publish the next version from a fresh draft.
 
+**Maintainer: the update feed.** Once an update key is committed in `macos/update-feed.conf`
+(`SUPublicEDKey`), a release owes `appcast.xml`, the signed feed an installed app reads to update
+itself (`macos/README.md`, *The update feed's key*). Three jobs of **macOS release** speak about
+it, and each sentence says which by how it names the feed: *the update feed just made for …* is
+the job **Make and sign the update feed**, *the update feed among the built files for …* is the
+draft job, and *the update feed published on …* is the check a publication starts. The first two
+end with nothing uploaded and no draft made, so the way out is to correct the cause and run
+**macOS release** again from main with the same tag. The third is about a published release,
+which takes no more files: the way out is the next version, from a draft the workflow makes.
+
+- The feed job is **skipped**, the draft holds three files and its notice says *No update key is
+  committed … so this release owes no update feed and carries none* → not a failure. That is the
+  state before the key exists, and every release so far. To start signing feeds, follow the
+  steps in `macos/README.md`; the public key is committed last.
+- The feed job **waits** and runs no step → its environment, `macos-update-feed`, asks for a
+  reviewer. Approve it on the run's page. If it cannot be approved, check that the environment
+  allows branch `main`.
+- *No update signing key arrived on standard input* → the job got nothing from the secret
+  `MACOS_UPDATE_FEED_PRIVATE_KEY`. `gh secret list --env macos-update-feed --repo
+  LoonSecIO/LoonInspect` lists the names an environment holds, never the values. The secret is
+  not there, is empty, or was stored on the repository or on another environment; or the
+  environment did not exist, and GitHub made an empty one for the run, which then shows under
+  **Settings › Environments** with no reviewer and no secret. Create the environment as the
+  README describes, store the secret, and run again.
+- *What arrived on standard input is not a Sparkle signing key* → the secret holds something
+  other than the one line `generate_keys -x` writes: two lines, quotes around it, or another
+  file. Nothing of it was shown or kept. Export the key again and store that line.
+- *The update feed just made for … is not signed by the update key committed* → the secret and
+  the committed public key are not two halves of one key; storing the public half as the secret
+  does this too. On the Mac that holds the key, `generate_keys --account LoonInspect -p` prints
+  the public half. If it is the `SUPublicEDKey=` line, store the private half in the secret
+  again; if it is not, correct the line in a pull request.
+- *The app in … carries an update key … that is not the public half of the key this feed is
+  signed with* → the build took one key from `macos/update-feed.conf` and the secret holds
+  another. An installed copy of that build would refuse every update. Settle which is right as
+  in the bullet above, before any release of that build is published.
+- *The update feed among the built files for … is not signed by the update key committed* or
+  *carries no signature* → the feed job checks the same signature before it hands the feed on,
+  so the file changed between the two jobs or is not that job's. Run again.
+- *An update key is committed … and there is no appcast.xml among the built files* → the draft
+  job was handed no feed. Open the feed job in the same run: if it failed, its own error is the
+  cause. If only the draft job was run again more than 14 days after the run, the feed's
+  artifact has expired: run the whole workflow again.
+- *does not describe this release* → the feed is signed and is another release's. The sentence
+  says which part: the version it offers, the archive it names, the page it links, or its
+  channel (a candidate's item is in the channel `candidate`; a release's is in none). The feed
+  is made for the tag given to the run, so check the tag and run again.
+- *the signature it gives for LoonInspect-…-arm64.zip is missing*, *does not verify against that
+  file* or *is for a file of … bytes* → an installed app checks the zip it downloads against
+  this signature and would discard the download. In the feed job, read what `generate_appcast`
+  and `sign_update` said above the error; in the draft job, the zip or the feed changed between
+  the jobs. Run again.
+- *offers build …, and the feed of …, the release before it, offers build …, which is not
+  lower* → Sparkle never installs a lower build number over a higher one, so Macs on the earlier
+  release would not be offered this one. A build made by **macOS release** is always higher than
+  the ones before it; a build made by hand has `0` where the run number goes and is not. Build
+  the release with the workflow. Candidates of one version also go out in order: `-rc.2` is
+  built after `-rc.1`.
+- *Could not download appcast.xml from …, the release before …* (*went unanswered*) → GitHub did
+  not serve the earlier release's feed, which is not the same as the build number being higher.
+  GitHub's own error is on the line above. Run the job again.
+- A notice that says *the feed of …, the release before it, could not be read for a build number
+  … so the two were not compared* → not a failure. The earlier release carries an `appcast.xml`
+  this check cannot read as one release's feed. Compare the two `sparkle:version` values by eye
+  before publishing.
+- *was published without appcast.xml* → the tagged commit commits an update key and the release
+  carries no feed: it was created directly, or from a draft the workflow did not make. Nothing
+  can add the file. For a release that is not a prerelease the sentence goes on to say what
+  installed apps then see: the feed's address leads to the latest such release, so it answers
+  Not Found, and **Check for Updates** fails, until a later release carries a feed. A prerelease
+  does not move that address. The disk image still installs by hand.
+- *The update feed published on … is not signed by the update key committed*, *carries no
+  signature*, *does not describe this release*, or a signature for the zip that does not hold →
+  the release does not carry the feed the workflow made: a file was replaced on the draft, or
+  the release was made by hand. Installed apps refuse that feed and stay on the version they
+  have. Publish the next version from a draft the workflow makes, and publish that draft as it
+  is.
+- *The update key committed in macos/update-feed.conf (SUPublicEDKey) is not an Ed25519 public
+  key* → the line is not what `generate_keys -p` prints: cut short, quoted, or something else.
+  Correct it in a pull request. After a publication the same sentence adds that the tagged
+  commit cannot change, so that release's check cannot pass and the next version carries the
+  correction.
+- *The feed address committed in macos/update-feed.conf (SUFeedURL) is …* → the line no longer
+  names this repository's `releases/latest/download/appcast.xml`, where a release serves its
+  feed. Restore it; serving the feed from somewhere else is a change to `release-assets.sh` in
+  the same pull request, not to this line alone.
+- *update-feed-conf: there is no …* → `macos/update-feed.conf` is missing from the commit, so
+  nothing says whether a release owes a feed. Restore it from main.
+- *SwiftPM could not bring Sparkle's tools* or *There is no generate_appcast in …* → the feed job
+  takes `generate_appcast` and `sign_update` from the Sparkle release `Package.resolved` pins,
+  and from nowhere else. The first is the download: see the bullet above on the download that
+  never starts. The second is a Sparkle release that keeps its tools elsewhere: change the path
+  in `make-appcast.sh` in the pull request that moves the pin.
+- *Sparkle's generate_appcast wrote no feed* → its own lines are above the error. *Skipped* or
+  *No usable archives* means it could not read the app in the zip or the app's code signature
+  does not verify: unpack the run's zip with `ditto -x -k` and run `codesign --verify --strict
+  --deep` on the app.
+- *Sparkle's sign_update did not sign …* or *does not accept the signature just made* → the tool
+  failed after the key was accepted. Run again; if it says so again, report its lines (§8).
+- *There is no LoonInspect-…-arm64.zip in …*, *has no SHA256SUMS that lists …* or *do not match
+  their SHA256SUMS* (the feed job) → the notarize job's files did not reach the feed job whole,
+  and nothing was signed: a feed signs the zip it is given. Run the workflow again.
+- *standard input here is a terminal* → `make-appcast.sh` was run by hand without a key piped
+  to it. It reads the key only from a pipe, so that it is never typed where it shows.
+- *did not reach an answer* → the check itself failed, which is not the same as the feed
+  holding or not holding; Python's lines are above the error. Run again, and report them if it
+  repeats (§8).
+
 1. **macOS refuses to open it** — *"LoonInspect" can't be opened because Apple cannot check it for
    malicious software*, or *is damaged and can't be opened*. Ask Gatekeeper what it thinks, in
    Terminal:
