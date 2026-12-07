@@ -593,6 +593,34 @@ definition IDs” means unambiguous definitions can refresh but the list cannot 
      (`keep_alive_timeout_seconds` is `KEEP_ALIVE_TIMEOUT_SECONDS`) and the one after says
      what it accepts and why. Correct it where it is set — for the shipped stack, the
      `.env` beside `docker-compose.yml` — then `docker compose up -d`.
+   - *TLS was requested but could not be configured: TLS_MODE=provided but these files are
+     missing* → the sentence lists the certificate, the key, or both. Nothing is mounted at
+     that path inside the container: compare the `volumes:` entry in `docker-compose.yml`
+     with `TLS_CERT_PATH` and `TLS_KEY_PATH`, then `docker compose up -d`.
+   - *TLS was requested but could not be configured: TLS_MODE=provided but the certificate …
+     and key … could not be loaded* → both files are there, and the TLS library refused the
+     pair before the port opened. Its reason is in parentheses after *could not be loaded*:
+     - `[SSL] PEM lib` → one of the two is not a PEM file: a `.der`, `.pfx` or `.p12`
+       export, an empty file, or the certificate and the key mounted the wrong way round.
+     - `key values mismatch` → the key belongs to a different certificate.
+     - `[Errno 22] Invalid argument` → the key is protected by a passphrase, and there is no
+       setting to supply one. Mount a copy without it: `openssl pkey -in server.key -out
+       server-nopass.key` asks for the passphrase and writes that copy.
+     - `[Errno 13] Permission denied` → the container's user cannot read one of the files.
+
+     `openssl x509 -in <certificate> -noout -subject -enddate` prints the certificate if it
+     reads. Correct the mounted files, then `docker compose up -d`. An earlier build
+     stopped on the same files with a Python traceback instead of this sentence.
+   - it started, and the log carries *the provided TLS certificate … loads and will be
+     served, but its validity dates could not be read* → HTTPS is working. What is off is
+     the warning this instance gives as a provided certificate nears its expiry: its
+     certificate reader refused a file the TLS library serves. Read the dates yourself
+     (`openssl x509 -in <certificate> -noout -enddate`) and put the renewal in a calendar.
+     The known cause is a non-ASCII character in an email address or domain component of
+     the certificate's subject or issuer (`openssl x509 -in <certificate> -noout -subject
+     -issuer` shows both); a certificate reissued without it gets the warning back. An
+     earlier build read such a certificate without comment, so this line can first appear
+     after an update, with the certificate unchanged.
    - upgrading through `e621c4a8b903` and startup takes longer → this migration builds
      the installed-app tenant/device index before removing the older tenant-only index.
      It blocks writes during the transactional build, even with the vulnerability
