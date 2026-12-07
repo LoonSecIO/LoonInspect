@@ -466,7 +466,10 @@ regenerated in place and the previous one stops being served, so a self-signed p
 generated once is no longer served indefinitely past its own expiry. A `TLS_MODE=provided`
 certificate is never touched — the app logs a warning as it nears that same point and an
 error once it has actually expired, but only ever regenerates a certificate it minted
-itself.
+itself. A provided pair the TLS library cannot load stops the start with one line that
+names both files and what to check; a certificate it can load, but whose dates the app
+cannot read, is served with a warning that the expiry check is off for it
+([docs/troubleshooting.md](docs/troubleshooting.md) §4).
 
 ---
 
