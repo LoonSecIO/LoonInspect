@@ -464,3 +464,21 @@ async def test_activity_retained_history_readable_while_disabled_and_permissions
     finally:
         await auditor.aclose()
         await viewer.aclose()
+
+
+async def test_a_stored_key_does_not_follow_a_moved_base_url(accounts, db, clean, client):
+    await _flag_on(db)
+    path = "/api/system/ai/configs/anthropic"
+    assert (await client.put(path, json={**ANTHROPIC, "apiKey": KEY})).status_code == 200
+    moved = {**ANTHROPIC, "baseUrl": "https://203.0.113.10"}
+
+    refused = await client.put(path, json=moved)
+    assert refused.status_code == 422
+    assert "re-entering its API key" in refused.json()["detail"]
+    listed = (await client.get("/api/system/ai/configs")).json()["configs"]
+    assert [config["baseUrl"] for config in listed] == [ANTHROPIC["baseUrl"]]
+
+    # The same URL keeps the key unsent; a new URL takes the key typed again.
+    assert (await client.put(path, json=ANTHROPIC)).status_code == 200
+    assert (await client.put(path, json={**moved, "apiKey": OTHER_KEY})).status_code == 200
+    assert _decrypted(await _stored_key("anthropic")) == OTHER_KEY

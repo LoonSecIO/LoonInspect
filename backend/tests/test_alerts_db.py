@@ -380,6 +380,37 @@ async def test_a_read_outside_the_aperture_opens_and_closes_nothing(db, connecti
     assert len(rows) == 1 and rows[0].closed_at is None, "a section that was not read cannot close a latch"
 
 
+async def test_a_large_second_app_read_opens_one_latch_per_new_identity(db, connection, jamf: FakeJamf) -> None:
+    from app.alerts.service import sync_new_app_latches
+    from app.core.hashing import compute_app_hash
+    from app.mdm.collections import run_enabled_collections
+    from app.models.schema import Device, InstalledApp
+    from tests.test_sweep_costs_db import statements
+
+    await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
+    subject = select(Device.id).where(Device.mdm_connection_id == connection.id, Device.external_id == jamf.real["id"])
+    device_id = await db.scalar(subject)
+    prior = list(await db.scalars(select(InstalledApp).where(InstalledApp.device_id == device_id)))
+    assert prior and not await _alerts(db, connection.id)
+
+    additions = []
+    for number in range(4200):
+        name, bundle = f"Inventory app {number}", f"example.inventory.{number}"
+        additions.append(InstalledApp(name=name, bundle_id=bundle, app_hash=compute_app_hash(name, bundle)))
+    with statements(check_bind_budget=True):
+        await sync_new_app_latches(
+            db,
+            device_id=device_id,
+            previous_app_hashes={row.app_hash for row in prior},
+            current_rows=[*prior, *additions],
+            device_is_new=False,
+            run_id=None,
+        )
+    await db.commit()
+    opened = await _alerts(db, connection.id)
+    assert [alert.app_hash for alert in opened] == sorted(row.app_hash for row in additions)
+
+
 async def test_an_open_latch_cannot_be_opened_twice(db, connection, jamf: FakeJamf) -> None:
     """The concurrency guard, exercised directly rather than by racing two sessions.
 
