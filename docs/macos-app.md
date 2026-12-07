@@ -361,7 +361,10 @@ the updater was not started and the menu has no item for it. Take an update by h
 release's disk image (Help › Using LoonInspect on This Mac). Sparkle 2.10.1 is in the bundle and
 is not running.* The two names are keys of the bundle's own `Info.plist`, which the signature
 seals, and nothing stamps them yet. A build that carried only one of them would say which, and
-that it is a fault in the build rather than a setting.
+that it is a fault in the build rather than a setting. Their values are committed in
+`macos/update-feed.conf`, where the release scripts read them: the feed's address, and the public
+key, which is empty until the key exists. Once a key is there a release carries a signed feed
+([`macos/README.md`](../macos/README.md#the-update-feeds-key)).
 [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where the updater is turned on.
 
 **Taking an update** is by hand, with the newer disk image from the release page.
