@@ -57,11 +57,11 @@ jobs:
       - run: python3 macos/tests/test_release_assets.py
       - run: python3 macos/tests/test_make_appcast.py
       - run: bash macos/tests/run-shell-tests.sh
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: github.event_name == 'pull_request'
         with:
           node-version: '22'
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: github.event_name == 'pull_request'
         with:
           version: '0.9.30'
@@ -142,12 +142,12 @@ jobs:
           update_key=$(macos/scripts/update-feed-conf.sh SUPublicEDKey)
           if [ -n "$update_key" ]; then echo 'update_feed=owed'; else echo 'update_feed=none'; fi >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.9.30'
           enable-cache: false
