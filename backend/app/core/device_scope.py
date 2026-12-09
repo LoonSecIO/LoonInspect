@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, false, func, or_, select
+from sqlalchemy import and_, false, func, or_, select, true
 
 from app.core.attribute_scope import attribute_predicate
 from app.core.group_membership import current_memberships
@@ -87,10 +87,26 @@ def rule_predicate(rule, now):
     return column == rule.value if rule.operator == "is" else and_(column.is_not(None), column != "", column != rule.value)
 
 
+# The conditions that compile to a subquery of their own: an extension attribute, a group membership,
+# a registry attribute. Under a top-level AND, Postgres pulls each such subquery up into the outer
+# query as a join and searches the orders of all of them together; the memory that search takes
+# grows far faster than the count, and twenty of them in one scope once planned in about 470 MB.
+_SUBQUERY_FIELDS = frozenset({"ea", "group", "attribute"})
+
+
+def _planned_alone(rule, now):
+    """`… IS true` keeps the condition's subquery out of that search: Postgres pulls up only a
+    subquery that stands directly in an AND, so each is planned on its own, as it already is under
+    `any`. The meaning is unchanged where it is used, inside AND and OR with no NOT above it:
+    a condition that is NULL selects no Mac either way."""
+    predicate = rule_predicate(rule, now)
+    return predicate.is_(true()) if rule.field in _SUBQUERY_FIELDS else predicate
+
+
 def group_predicate(group, now):
     combine = and_ if group.match == "all" else or_
     return combine(
-        *(group_predicate(node, now) if isinstance(node, ScopeGroup) else rule_predicate(node, now) for node in group.rules)
+        *(group_predicate(node, now) if isinstance(node, ScopeGroup) else _planned_alone(node, now) for node in group.rules)
     )
 
 
