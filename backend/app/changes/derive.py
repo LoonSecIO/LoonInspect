@@ -1,9 +1,21 @@
 """Turn a span boundary into change-log rows and events, under the tenant's policy.
 
-Called right after the ledger reports `changed` for a subject. Loads the previous
-span's section contents (by digest — they are content-addressed and still there),
-diffs them against the new observation, applies the policy, writes `device_changes`
-rows, and enqueues one `device.change` outbox event per row in the same transaction.
+Called right after the ledger reports `changed` for a subject. Loads, for each section
+that moved, the contents of the last earlier read of that section (by digest — they are
+content-addressed and still there), diffs them against the new observation, applies the
+policy, writes `device_changes` rows, and enqueues one `device.change` outbox event per
+row in the same transaction.
+
+**The last read of each section, not the last span.** A narrower read — a Webhook
+collection set to applications only, an hourly sweep of two sections — opens a span that
+holds only the sections it read. The next full sweep's previous span therefore has no
+security, local accounts or OS to compare with, and diffing against it alone took every
+one of them as a first read: SIP turned off between two full sweeps wrote no row and no
+event. So each section is diffed against the most recent earlier span that read it
+(`_last_reads`), found in one walk back along the span chain per device, and only for a
+boundary whose previous span lacks a section. A difference of EA quarantine between two
+reads is the same narrowing at one EA's grain: what one read's quarantine hid counts as
+unread for that comparison (`_hidden_by_quarantine`), not as removed and then added.
 
 Two derived judgements live here because they need more than one section:
 
@@ -30,8 +42,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, literal_column, select
+from sqlalchemy.dialects.postgresql import ARRAY, array
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.changes.diff import Entry, EntryChange, FieldChange, diff_entries, diff_scalar
 from app.changes.person_token import person_token
@@ -65,6 +79,7 @@ from app.models.schema import (
     ChangePolicy,
     DeviceChange,
     MdmConnection,
+    ObservationAperture,
     ObservationEntry,
     ObservationSection,
     ObservationSpan,
@@ -276,6 +291,110 @@ async def _load_section(db: AsyncSession, digest: str | None) -> tuple[dict | No
     return None, [Entry(digest=e.digest, body=e.body, label=e.label) for e in entries]
 
 
+# How many spans back `_last_reads` looks for a section's last read before calling it a first
+# read. A narrower reader opens a span only when what it read moved, or when it follows a wider
+# read (the aperture is in the head): a daily full sweep beside recon webhooks puts one to a
+# handful of narrow spans between two full reads, so 64 is weeks of them. The bound is what
+# keeps a section no read ever held — one a collection has just been widened to — from walking
+# every span the Mac has: it stops here, at a cost of 64 key lookups, once per Mac.
+LAST_READ_DEPTH = 64
+
+
+async def _last_reads(db: AsyncSession, previous: ObservationSpan, names: list[str]) -> dict[str, ObservationSpan]:
+    """The span each section is diffed against: the most recent earlier span that read it.
+
+    The previous span for every section it holds, which is every section on a connection
+    whose collections all read the same ones — and then this costs nothing, `previous`
+    being the span the ledger just closed and the session already holds. A section it does
+    not hold (a narrower read opened it) is looked for further back, in ONE statement per
+    device whatever the number of sections: a walk along `previous_id`, newest first, one
+    primary-key step at a time, that stops at the first span by which every missing section
+    has been found, at the chain's start, or at `LAST_READ_DEPTH`. A sweep after an
+    applications-only webhook reads one span, the sweep before the webhook. A section the
+    walk does not find is absent from the answer, and its read is a baseline, exactly as a
+    device's first span is.
+    """
+    held = previous.section_digests or {}
+    bases = {name: previous for name in names if name in held}
+    missing = [name for name in names if name not in held]
+    if not missing or previous.previous_id is None:
+        return bases
+    spans, older = ObservationSpan.__table__, ObservationSpan.__table__.alias("older")
+    wanted = cast(array(missing), ARRAY(Text))
+    # Each step carries the whole span, so the answer is read off the walk itself: joined back
+    # to the table by id, the planner chose a hash join over a scan of every span the tenant
+    # has (measured), where each step here is a primary-key lookup whatever it estimates.
+    # `seen` is every section the walk has passed: the next step is taken only while some
+    # missing section is still unseen.
+    walk = (
+        select(*spans.c, spans.c.section_digests.label("seen"), literal_column("1").label("depth"))
+        .where(spans.c.id == previous.previous_id)
+        .cte("last_reads", recursive=True)
+    )
+    walk = walk.union_all(
+        select(*older.c, walk.c.seen.op("||")(older.c.section_digests), walk.c.depth + 1).where(
+            older.c.id == walk.c.previous_id, walk.c.depth < LAST_READ_DEPTH, ~walk.c.seen.has_all(wanted)
+        )
+    )
+    read = aliased(ObservationSpan, walk, adapt_on_names=True)
+    for span in await db.scalars(select(read).order_by(walk.c.depth)):
+        for name in missing:
+            if name not in bases and name in (span.section_digests or {}):
+                bases[name] = span
+    return bases
+
+
+# Aperture digest -> the extension attributes that read's quarantine left out. An aperture is
+# content-addressed (its digest is the hash of the document it names), so an entry can never be
+# stale and is the same answer for every tenant that holds the digest. Held because a quarantine
+# that differs between the Webhook collection and the sweep differs on every Mac of every read:
+# the two or three apertures a fleet's reads use are read once, not once per device.
+_QUARANTINED: dict[str, frozenset[str]] = {}
+_QUARANTINED_MAX = 256
+
+
+async def _hidden_by_quarantine(
+    db: AsyncSession, result: RecordResult, base: ObservationSpan | None, aperture_digest: str | None
+) -> frozenset[str]:
+    """The EA definition ids one of the two reads quarantined and the other did not.
+
+    The quarantine reaches the ledger in two places: `canonicalize_computer` drops those EAs
+    from the `extension_attributes` section, and `build_aperture` records the list in the
+    aperture every span is stamped with. A section diffed across two apertures that disagree
+    would read an EA one of them hid as removed, or as added — a Webhook collection that
+    quarantines Battery Cycle Count beside a sweep that does not wrote both on every Mac,
+    every round, though nothing on any Mac moved. What one read's quarantine hid is a
+    narrower read of that EA, the way a section outside an aperture is, so it is left out of
+    that comparison on both sides. Empty, without a query, when the apertures agree.
+
+    `aperture_digest` is this read's, which `ingest_computer` has in hand. Without it the
+    span the ledger just opened is read back for it: the session holds that span only
+    weakly, and once `record_observation` returns nothing else does, so it costs a SELECT.
+    """
+    if base is None:
+        return frozenset()
+    if aperture_digest is None:
+        current = await db.get(ObservationSpan, result.span_id)
+        aperture_digest = current.aperture_digest if current is not None else None
+    if aperture_digest is None or aperture_digest == base.aperture_digest:
+        return frozenset()
+    digests = (aperture_digest, base.aperture_digest)
+    unknown = sorted(set(digests) - _QUARANTINED.keys())
+    if unknown:
+        listed = ObservationAperture.document["quarantinedExtensionAttributes"]
+        rows = (await db.execute(select(ObservationAperture.digest, listed).where(ObservationAperture.digest.in_(unknown)))).all()
+        if len(_QUARANTINED) + len(rows) > _QUARANTINED_MAX:
+            _QUARANTINED.clear()
+        for digest, ids in rows:
+            _QUARANTINED[digest] = frozenset(str(item) for item in ids or ())
+    now, then = (_QUARANTINED.get(digest, frozenset()) for digest in digests)
+    return now ^ then
+
+
+def _unhidden(entries: list[Entry], hidden: frozenset[str]) -> list[Entry]:
+    return [entry for entry in entries if str(entry.body.get("definitionId")) not in hidden] if hidden else entries
+
+
 def _entries_of(content: SectionContent) -> list[Entry]:
     return [Entry(digest=e.digest, body=e.body, label=e.label) for e in content.entries]
 
@@ -353,46 +472,58 @@ async def derive_and_record(
     trigger: str,
     collected_at: datetime | None = None,
     definition_script_only: bool = False,
+    aperture_digest: str | None = None,
 ) -> list[DeviceChange]:
-    """Diff the previous span against this observation and record what the policy keeps.
-    Returns the rows written (not yet committed — the caller owns the transaction)."""
+    """Diff each moved section against its last earlier read and record what the policy keeps.
+    Returns the rows written (not yet committed — the caller owns the transaction).
+
+    `aperture_digest` is the aperture this observation was recorded under, passed by a
+    caller that has it so the quarantine check (`_hidden_by_quarantine`) costs nothing."""
     if result.outcome != "changed" or result.previous_span_id is None or not result.changed_sections:
         return []
 
     previous = await db.get(ObservationSpan, result.previous_span_id)
     if previous is None:
         return []
+    compared = [name for name in result.changed_sections if name in observation.sections]
+    # The span each section is diffed against, and the one every row of that section names as
+    # `previous_span_id`: what the change is walked back to, and the window it happened in.
+    bases = await _last_reads(db, previous, compared)
+    hidden = await _hidden_by_quarantine(db, result, bases.get("extension_attributes"), aperture_digest)
     policy = await load_policy(db)
     collected_at = collected_at or datetime.now(UTC)
     observed_at = observation.observed_at or collected_at
 
     field_changes: list[FieldChange] = []
     entry_changes: list[EntryChange] = []
-    for name in result.changed_sections:
-        content = observation.sections.get(name)
-        if content is None:
+    for name in compared:
+        content = observation.sections[name]
+        base = bases.get(name)
+        if base is None:
+            # No earlier span read this section (or none within LAST_READ_DEPTH) — an absent
+            # digest is absence of observation, not an empty section (read-and-empty still
+            # digests). Diffing against nothing would mint the whole section as "added" on
+            # the first sweep after a narrower scope (#93); a section's first read is a
+            # baseline, exactly as a device's first span is.
             continue
-        previous_digest = (previous.section_digests or {}).get(name)
-        if previous_digest is None:
-            # The previous span's aperture never read this section — an absent digest
-            # is absence of observation, not an empty section (read-and-empty still
-            # digests). Diffing against nothing would mint the whole section as
-            # "added" on the first sweep after a narrower scope (#93); a section's
-            # first read is a baseline, exactly as a device's first span is.
-            continue
-        old_body, old_entries = await _load_section(db, previous_digest)
+        base_digest = base.section_digests[name]
+        if base_digest == content.digest:
+            continue  # the ledger counted it as moved against a span that did not read it
+        old_body, old_entries = await _load_section(db, base_digest)
         if content.is_list:
             spec = SECTIONS.get(name)
             kind = spec.entry_kind if spec and spec.entry_kind else name
             rule = ENTRY_RULES_BY_KIND.get(kind)
             identity = rule.identity if rule else ("name",)
             new_entries = _entries_of(content)
+            if name == "extension_attributes":
+                old_entries, new_entries = _unhidden(old_entries, hidden), _unhidden(new_entries, hidden)
             if name == "group_memberships":
                 old_entries, old_conflicts = _membership_entries(old_entries)
                 new_entries, new_conflicts = _membership_entries(new_entries)
                 conflicts = old_conflicts | new_conflicts
                 for change in diff_entries(name, kind, identity, old_entries, new_entries):
-                    if change.change == "added" and not previous.group_memberships_complete:
+                    if change.change == "added" and not base.group_memberships_complete:
                         continue
                     if change.change == "removed" and not observation.group_memberships_complete:
                         continue
@@ -427,6 +558,12 @@ async def derive_and_record(
     # the copies to disagree, the same argument as the wire block above.
     dimensions = device_dimensions(observation, tenant_id=bound_tenant_id(db))
 
+    def _last_read_of(section: str) -> uuid.UUID | None:
+        """The section's last read: the boundary's previous span unless a narrower read sits
+        between, and then the read the old value came from."""
+        base = bases[section]
+        return result.previous_span_id if base is previous else base.id
+
     def _row(**kwargs) -> DeviceChange:
         return DeviceChange(
             mdm_connection_id=connection.id,
@@ -436,7 +573,7 @@ async def derive_and_record(
             serial_number=observation.serial_number,
             udid=observation.udid,
             span_id=result.span_id,
-            previous_span_id=result.previous_span_id,
+            previous_span_id=_last_read_of(kwargs["section"]),
             observed_at=observed_at,
             collected_at=collected_at,
             trigger=trigger,
@@ -506,7 +643,7 @@ async def derive_and_record(
                 if not kept:
                     continue
             elif change.kind == "group_membership":
-                details.update(await _membership_cause(db, connection, change, previous))
+                details.update(await _membership_cause(db, connection, change, bases[change.section]))
         rows.append(
             _row(
                 section=change.section,
@@ -569,7 +706,8 @@ async def derive_and_record(
 async def _membership_cause(db: AsyncSession, connection: MdmConnection, change: EntryChange, previous: ObservationSpan) -> dict:
     """Did the group's criteria move since this device was last observed? If the group's
     current definition span opened after the device's previous span was last observed,
-    the criteria changed in between; otherwise the device drifted. Asked only once the third cause
+    the criteria changed in between; otherwise the device drifted. `previous` is the last
+    span that read the memberships (`_last_reads`). Asked only once the third cause
     is ruled out: a deleted group's span is never closed, so the caller checks for an open
     departure first (#182) — this would read that as drift."""
     if (change.new or change.old or {}).get("smartGroup") is False:

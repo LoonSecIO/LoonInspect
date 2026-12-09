@@ -1047,10 +1047,17 @@ async def ingest_computer(
         current_loaded=True,
     )
     if result.outcome == "changed":
-        # The change log is derived from the two spans and written in the same
-        # transaction as the device's state tables below.
+        # The change log is derived from each section's last read and this one, and written
+        # in the same transaction as the device's state tables below. The aperture rides
+        # along so a quarantine that differs from the last read's is a narrower read.
         await derive_and_record(
-            db, connection=connection, observation=observation, result=result, trigger=trigger, collected_at=collected_at
+            db,
+            connection=connection,
+            observation=observation,
+            result=result,
+            trigger=trigger,
+            collected_at=collected_at,
+            aperture_digest=aperture_digest,
         )
     # The same sections the ledger just recorded as the aperture: the current-state
     # tables must not consume more of the record than the run declared it read (#93) —
