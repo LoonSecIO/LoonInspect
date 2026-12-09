@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select, text
 
+from app.changes.derive import LAST_READ_DEPTH
 from app.core.scheduling import KIND_RECENT
 from app.mdm.jamf.contract import V0_SECTIONS
 from app.models.schema import Run
@@ -123,25 +124,38 @@ async def coverage(db, crawl, page):
         }
         for r in runs
     ]
+    # Each section is compared with its last read, the rule the change log diffs by
+    # (`app.changes.derive._last_reads`): the previous span's digest, or, where a narrower read
+    # in between holds none, the most recent earlier span's that does, at most LAST_READ_DEPTH
+    # spans back. The walk sits inside the COALESCE, so it runs only for a section the previous
+    # span lacks. A section no read in that reach holds stays `incomparableScope`, as the change
+    # log takes it for a first read.
     changes = (
         await db.execute(
             text("""
         SELECT s.id, s.subject_id, d.id AS device, d.hostname, s.first_collected_at AS discovered, s.report_at,
                s.previous_id, c.id AS change_id, c.field, c.entry_label, c.change, diff.key AS section,
-               p.section_digests->>diff.key AS prior, diff.value AS current,
+               lr.prior, diff.value AS current,
                o.body->>'build' AS build, old.body->>'build' AS old_build
         FROM observation_spans s LEFT JOIN observation_spans p ON p.id=s.previous_id
         LEFT JOIN devices d ON d.external_id=s.subject_id AND d.mdm_connection_id=s.mdm_connection_id AND d.platform='macos'
         CROSS JOIN LATERAL jsonb_each_text(CASE WHEN p.id IS NULL THEN '{"baseline":""}'::jsonb ELSE s.section_digests END) diff
+        CROSS JOIN LATERAL (SELECT COALESCE(p.section_digests->>diff.key, (
+            WITH RECURSIVE w(previous_id, digest, depth) AS (
+                SELECT r.previous_id, r.section_digests->>diff.key, 1 FROM observation_spans r WHERE r.id=p.previous_id
+                UNION ALL
+                SELECT r.previous_id, r.section_digests->>diff.key, w.depth+1
+                FROM observation_spans r JOIN w ON r.id=w.previous_id WHERE w.digest IS NULL AND w.depth<:depth)
+            SELECT digest FROM w WHERE digest IS NOT NULL)) AS prior) lr
         LEFT JOIN device_changes c ON c.span_id=s.id AND c.section=diff.key
         LEFT JOIN observation_sections o ON o.tenant_id=s.tenant_id AND o.digest=diff.value AND diff.key='operating_system'
-        LEFT JOIN observation_sections old ON old.tenant_id=s.tenant_id AND old.digest=p.section_digests->>diff.key
+        LEFT JOIN observation_sections old ON old.tenant_id=s.tenant_id AND old.digest=lr.prior
                 AND diff.key='operating_system'
         WHERE s.first_run_id=:job AND s.subject_kind='computer'
-          AND (p.id IS NULL OR p.section_digests->>diff.key IS DISTINCT FROM diff.value)
+          AND (p.id IS NULL OR lr.prior IS DISTINCT FROM diff.value)
         ORDER BY s.first_collected_at,s.id,diff.key,c.id
     """),
-            {"job": crawl.id},
+            {"job": crawl.id, "depth": LAST_READ_DEPTH},
         )
     ).mappings()
     counts, macs, rows = Counter(), set(), []

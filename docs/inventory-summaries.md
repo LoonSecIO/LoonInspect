@@ -41,8 +41,12 @@ remains the evidence fallback. Only completed/cached meaningful-change briefings
 ## Evidence and prompt
 
 Code owns all counts and comparisons. The model receives at most 2400 UTF-8 bytes of compact fact
-lines plus 800 bytes of preference, not raw inventory, device identity or CVE lists. Omitted lines
-are counted. It returns at most 180 tokens of advisory prose. Bounded/plain-text/numeric checks
+lines plus 800 bytes of preference, not raw inventory, device identity or CVE lists. They
+travel as one JSON object, apart from the instructions, with format and control characters and
+model control tokens removed. Security, disk encryption and OS lines come before app and
+extension attribute lines, so the budget drops the latter first. Omitted lines
+are counted. It returns at most 180 tokens of advisory prose. Bounded/plain-text/numeric checks,
+and refusals of links, hidden characters and bare "nothing changed" replies,
 reject unsupported output; they do **not** prove semantic accuracy. A shortened version such as
 `128` when only `128.0.1` occurs in the facts is conservatively refused as `unsupported_number`.
 The detailed deterministic evidence remains authoritative for SOAR decisions.
@@ -143,7 +147,7 @@ fields. A pinned card's API key is not sent to those routes; a card that prefers
 already sends its key there to list models.
 
 The container log says every unload, and every check that could not hold the limit, with what to
-check next. [Troubleshooting §37](troubleshooting.md#37-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
+check next. [Troubleshooting §50](troubleshooting.md#50-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
 is the step-through.
 
 ## Wire contract
@@ -168,7 +172,7 @@ for independent review; once shipped it follows the frozen additive-only contrac
 | `summaryProvider` | `apple_fm` or `openai_compatible`. |
 | `requestedModel` | Optional string naming the model LoonInspect asked to generate the briefing. Cached summaries carry the original request's model when recorded. |
 | `reportedModel` | Optional string naming the model the provider reported in its response. Cached summaries carry the original response's model when recorded. |
-| `promptVersion` | String identifying the prompt contract (`inventory-1`). |
+| `promptVersion` | String identifying the prompt contract (`inventory-2`). |
 | `shortSummary` | Validated advisory string, always present on emitted briefings. |
 | `advisory` | Boolean, always true. |
 | `corpusAsOf` | Array of available corpus timestamp strings; empty if unavailable. |
@@ -240,6 +244,7 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | `http_status` | The provider refused the request. Test its model, key and endpoint in Settings > AI. |
 | `malformed` | The provider returned an unsupported response shape. Check OpenAI-compatible API support. |
 | `too_large` | The provider response exceeded the size limit. Check the model's response behavior. |
+| `listener_unverified` | LoonInspect.app only: nothing was sent, because no program in the macOS user account running LoonInspect was found listening at the provider's loopback address, and another user account on this Mac may hold that port. Start fm serve or the model server in this user account (troubleshooting §48). |
 | `unsupported_number` | The reply introduced a numeric token absent from the facts, including a shortened version. Check model choice or customer emphasis; full evidence remains authoritative. |
 | `unsupported_no_change` | The reply claimed no changes despite changed evidence. Check model choice and customer emphasis. |
 | `invalid_summary` | The reply was empty, too long, multiline or contained markup. Check model choice and output behavior. |

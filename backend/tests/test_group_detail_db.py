@@ -91,8 +91,13 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         assert [row.subject_id for row in census.departed] == ["9"]
         for hour, ids in [(145, [7]), (169, None), (217, [7, 9]), (265, None), (289, [7])]:
             await membership(hour, ids)
-        edits = select(DeviceChange.id).filter_by(mdm_connection_id=cid, entry_kind="group_membership")
-        assert await db.scalar(edits.where(DeviceChange.entry_identity["groupId"].astext == "9")) is None
+        edits = select(DeviceChange.change, DeviceChange.observed_at).filter_by(
+            mdm_connection_id=cid, entry_kind="group_membership"
+        )
+        # Group 9's removals (hours 145 and 289) echo its departure and are collapsed. Its return at hour 217 is
+        # compared with the last read of the memberships, hour 145, across the general-only read at 169: an edit.
+        nines = (await db.execute(edits.where(DeviceChange.entry_identity["groupId"].astext == "9"))).all()
+        assert [tuple(row) for row in nines] == [("added", start + timedelta(hours=217))]
         await db.commit()
 
     params = {"deviceScope": json.dumps({"rules": [{"field": "managed", "value": "true"}]})}
@@ -156,7 +161,8 @@ async def test_observed_groups_and_utc_membership(tenants):  # noqa: F811
         states = ["unknown"] * 2 + ["in"] * 4 + ["not_in", "unknown", "unknown", "in", "in", "unknown", "not_in", "not_in"]
         for width in (2, 4, 6, 8, 14):
             timeline = await get(f"/api/attributes/group:{cid}:9/history", params | {"days": width})
-            assert timeline["reason"] == "no_changes_recorded"
+            # Day nine holds the recorded return; a window that starts after it has none.
+            assert timeline["reason"] == (None if width >= 5 else "no_changes_recorded")
             for row, state in zip(timeline["days"], states[-width:], strict=True):
                 counts = dict(zip(timeline["values"], row["counts"], strict=True))
                 assert {key: n for key, n in counts.items() if n} == dict(Counter(["unknown", state]))

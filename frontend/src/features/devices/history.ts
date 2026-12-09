@@ -30,7 +30,10 @@ export interface HistoryValue {
 export interface HistoryDetail extends HistoryPoint {
   spanId: string;
   values: (HistoryChoice & HistoryValue & { before: HistoryValue | null })[];
+  /** At most 1,000 of the choices Customize offers; `choicesTotal` counts all of them, and
+   *  `searchHistoryChoices` searches all of them. Absent on a backend that sent every choice. */
   choices: HistoryChoice[];
+  choicesTotal?: number;
   baseline: boolean;
   /** Ledger sections this observation moved, against the span before it (#644). Absent on
    *  a backend that predates it. */
@@ -71,6 +74,12 @@ export const loadHistory = (device: number, page: number) =>
 export const loadHistoryPoint = (device: number, point: string) =>
   apiRequest<HistoryDetail>(
     `/devices/${device}/history/point?${new URLSearchParams({ point })}`,
+  );
+/** The same state's choices whose label, identity or value contains `q`, ignoring case: how Customize
+ *  reaches the choices past the ones a state's read lists. */
+export const searchHistoryChoices = (device: number, point: string, q: string) =>
+  apiRequest<HistoryDetail>(
+    `/devices/${device}/history/point?${new URLSearchParams({ point, q })}`,
   );
 export const loadPreviousValue = (device: number, point: string, slot: string) =>
   apiRequest<PreviousRead>(`/devices/${device}/history/previous?${new URLSearchParams({ point, slot })}`);

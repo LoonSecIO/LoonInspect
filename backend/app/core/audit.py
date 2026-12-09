@@ -43,6 +43,9 @@ class AuditAction(StrEnum):
     LOGOUT = "auth.logout"
     MFA_ENROLLED = "auth.mfa.enrolled"
     MFA_CHALLENGE_FAILED = "auth.mfa.challenge.failed"
+    # Too many refused codes for one account, from every address together: its second step is
+    # locked for an hour. In the account's tenant trail, unlike the failures before it.
+    MFA_LOCKED = "auth.mfa.locked"
     MFA_RECOVERY_CODE_USED = "auth.mfa.recovery-code.used"
     MFA_RECOVERY_CODES_REGENERATED = "auth.mfa.recovery-codes.regenerated"
     # The actor is the administrator; the target, the account whose second factor went (#653).

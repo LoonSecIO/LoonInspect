@@ -8,12 +8,17 @@ it will not open or start, [docs/troubleshooting.md](../docs/troubleshooting.md)
 | Path | What it is |
 | --- | --- |
 | `scripts/fetch-runtime.sh` | Downloads CPython 3.12 (python-build-standalone) and PostgreSQL 17 (zonky, Maven Central), pinned by version and sha256, into `build/downloads`. |
-| `scripts/build-app.sh` | Builds `build/LoonInspect.app` from this checkout and signs every Mach-O file in it with the hardened runtime: frontend, backend, locked wheels, Postgres, the icon, the shell. Then `package-dmg.sh`. |
+| `scripts/build-app.sh` | Builds `build/LoonInspect.app` from this checkout and signs every Mach-O file in it with the hardened runtime: frontend, backend, locked wheels, Postgres, the icon, the shell, and Sparkle 2 in `Contents/Frameworks`. Then `package-dmg.sh`. |
+| `scripts/build-number.sh` | Forms the build number, `CFBundleVersion`, from the app's version and the workflow's run: `10600.72.1`. It increases with every published build, which is what Sparkle orders releases by. |
 | `scripts/package-dmg.sh` | Puts the app on `build/LoonInspect-<version>-arm64.dmg` with an Applications link, and signs the image. |
 | `scripts/notarize.sh` | Has Apple notarize the app and the image, staples both, and proves them with `spctl`. The release step. |
+| `scripts/release-assets.sh` | Puts the files on a draft release and, after publication, checks the release carries them. Once an update key is committed, the signed update feed is one of them. |
+| `scripts/make-appcast.sh` | Makes `appcast.xml`, the signed update feed, for one tag from the stapled zip, with the `generate_appcast` and `sign_update` of the pinned Sparkle release. The signing key arrives on standard input and is written nowhere. |
+| `scripts/update_feed.py` | Checks a feed with the public key alone: its signature, the archive's, that it describes its release, and that its build number is higher than the release before. The draft and the publication check both use it; it never signs. |
+| `update-feed.conf` | Where an installed app asks for updates (`SUFeedURL`) and the public key an update must be signed with (`SUPublicEDKey`, empty until the key exists). The release scripts read it through `scripts/update-feed-conf.sh`. |
 | `scripts/sign-identity.sh` | The identity the scripts sign with: `$SIGN_IDENTITY`, else the one Developer ID Application identity in the keychain, else ad-hoc. |
 | `scripts/make-icon.swift` | Renders `LoonInspect.icns` from `frontend/public/brand/loon-mark-reversed.svg` at build time; no binary icon is committed. |
-| `shell/` | The Swift shell (SwiftPM, no Xcode project): the window, the menu, and the supervisor that starts and stops Postgres and the backend. `Info.plist` holds the app's version. |
+| `shell/` | The Swift shell (SwiftPM, no Xcode project): the window, the menu, and the supervisor that starts and stops Postgres and the backend. `Info.plist` holds the app's version. `Package.swift` and the committed `Package.resolved` pin its one dependency, [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.1, which is embedded and not started ([#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074)). |
 | `launcher/loon_backend.py` | The backend's entry in the bundle: `app.serve` plus a watchdog that stops it, and Postgres, if the shell dies. |
 | `launcher/loon_mcp.py` | The bundled stdio MCP adapter: attaches a paired client to this app's authenticated local backend. |
 
@@ -50,16 +55,21 @@ credential for that profile; revoke the previous connection in LoonInspect Setti
 The adapter requires the app to be running. Closing its window keeps MCP available; quitting
 or sleeping the Mac interrupts requests. It discovers the current loopback port through the
 private `run/mcp.json` descriptor and checks the server's instance identity before sending
-the credential. It does not launch a second database or turn on network access. Reconnect
-the MCP client after quitting and reopening LoonInspect. A timed-out sync has an unknown
-outcome: inspect its run status before deliberately retrying. Requests are never retried
+the credential. The app writes that descriptor only once its server has answered with the
+identity it was started with, a new one for every start of the server. It does not launch a
+second database or turn on network access. Reconnect the MCP client after quitting and
+reopening LoonInspect, and after changing **Check for Updates Daily**, which restarts the
+server. A timed-out sync has an unknown outcome: inspect its run status before deliberately
+retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
 
 ## Build and run
 
 Apple silicon; needs Xcode's `swift`, Node 22 (`node`/`npm`), native **uv 0.9.30**, and the
-network for pinned downloads and signature timestamps. Install the exact uv version with
+network for pinned downloads and signature timestamps. The pinned downloads are the two runtimes
+and Sparkle's release zip, which SwiftPM fetches from the Sparkle project's GitHub release and
+checks against the checksum in the pinned tag's own manifest. Install the exact uv version with
 a dedicated environment: `python3 -m venv /tmp/looninspect-build-tools` and
 `/tmp/looninspect-build-tools/bin/pip install uv==0.9.30`, then add its `bin` to `PATH`.
 The exporter runs offline with `--frozen`; wheel installation verifies the lockfile hashes.
@@ -79,15 +89,23 @@ which is then dimmed. `shell.log` says what the backend was told and from where.
 the terminal's environment only through `--env`.
 
 The build signs with the one "Developer ID Application" identity in the login keychain, or
-ad-hoc when there is none (`SIGN_IDENTITY=-` forces that). An ad-hoc build runs on the Mac that
-built it and nowhere else. Either way every Mach-O file carries the hardened runtime, so a
-development build fails where a release build would.
+ad-hoc when there is none (`SIGN_IDENTITY=-` forces that). Either way every Mach-O file,
+Sparkle's three executables included, carries the hardened runtime, so a development build fails
+where a release build would. **An ad-hoc build checks the build and its signatures and does not
+run**, on the Mac that built it or any other: under the hardened runtime a process loads only
+its own team's libraries, an ad-hoc signature has no team, and the app quits as it opens
+([docs/macos-app.md](../docs/macos-app.md#version-signature-release), *The signature*). The two
+commands above that open the app need a build signed with a Developer ID.
 
 ## Release
 
 1. The version is `CFBundleShortVersionString` in `shell/Info.plist`; the pull request that
-   prepares a release moves it. `CFBundleVersion` is stamped at build time (`BUILD_NUMBER`, or the
-   UTC build minute).
+   prepares a release moves it. `CFBundleVersion`, the build number, is formed at build time by
+   `scripts/build-number.sh`: `<major × 10000 + minor × 100 + patch>.<run number>.<attempt>`,
+   with `BUILD_NUMBER` giving the workflow's `<run number>.<attempt>`. A build by hand, with no
+   `BUILD_NUMBER`, gets `0` and the UTC minute there (`10600.0.202612051831`) and so sorts below
+   every workflow build of its version: a release that is to be updated by a later one comes
+   from the workflow ([how it is formed, and why](../docs/macos-app.md#version-signature-release)).
 2. Build from the release commit, with the Developer ID in the keychain: `macos/scripts/build-app.sh`.
    `Contents/Resources/build-manifest.json` records the commit, whether the tree was clean, and
    what was signed as what.
@@ -113,6 +131,11 @@ development build fails where a release build would.
 
 The workflow below does all four steps and makes the draft; these are the steps by hand.
 
+Once an update key is committed ([The update feed's key](#the-update-feeds-key)) a release owes a
+fourth file, `appcast.xml`, and that one comes from the workflow. A build by hand sorts below
+every workflow build of its version, so a feed made from one is refused as soon as any earlier
+release carries a feed.
+
 **Before publishing, the draft run says what is still owed.** A release's notes are
 `docs/releases/<tag>.md` below its first rule ([the convention](../docs/releases/README.md)),
 and a line only a person can fill at the tag carries the marker `*(filled in at the tag)*`. On
@@ -132,9 +155,11 @@ runner with Xcode 26.3, Node 22 and uv 0.9.30. It is run by hand, from **main**:
 - **Without a tag** it builds, signs and notarizes main's head and keeps the DMG, ZIP and
   `SHA256SUMS` as downloadable workflow artifacts. No release is touched.
 - **With a tag** (`v1.2.0`, or a candidate such as `v1.2.0-rc.1`) it does the same, then makes
-  a **draft release** for that tag at the commit it built, holding the three files. A
-  release's draft takes its notes from `docs/releases/<tag>.md`, from the file's first rule
-  down; a candidate's gets one line. Nothing is published.
+  a **draft release** for that tag at the commit it built, holding the three files and, once an
+  update key is committed, the signed update feed as a fourth
+  ([The update feed's key](#the-update-feeds-key)). A release's draft takes its notes from
+  `docs/releases/<tag>.md`, from the file's first rule down; a candidate's gets one line.
+  Nothing is published.
 
 ```sh
 gh workflow run "macOS release" --ref main -f tag=v1.2.0
@@ -145,8 +170,8 @@ commit and starts [Release](../.github/workflows/release.yml), which tags and co
 container images. The order is the point: this repository's releases are immutable, so a
 published release takes no more files, and one published first can never carry the app
 (`v1.1.0-rc.1` was published first, and carries none). When a release is published, this
-workflow checks that it holds the three files and that they match their sums. It cannot add
-them.
+workflow checks that it holds the three files and that they match their sums, and, once an
+update key is committed, that its update feed holds. It cannot add them.
 
 The tag must match both the app version and backend `RELEASE` (excluding a prerelease
 suffix). A tag that already names another commit, a published release, and a draft made from
@@ -195,12 +220,124 @@ escape hatch, never set by the workflow. Run the isolated script tests with
 `python3 macos/tests/test_notarize.py`; they require macOS `plutil` but no credentials/network.
 `python3 macos/tests/test_release_assets.py` does the same for the draft and the publication
 check, against a fake `gh`; it needs `jq`, which macOS and the runners ship.
+`python3 macos/tests/test_make_appcast.py` does it for the update feed, with a key made and
+thrown away inside each test: the feed checker alone, `make-appcast.sh` against stand-ins for
+Sparkle's tools, and, on a Mac where a build has fetched them, against Sparkle's own
+`generate_appcast` and `sign_update`, with CryptoKit as a third verifier. Without those tools the
+last part is skipped and says so; `LOONINSPECT_REQUIRE_SPARKLE=1` makes that a failure, and
+`LOONINSPECT_BUILT_APP=macos/build/LoonInspect.app` also makes a feed from that build's zip. The
+pull request check sets both after its ad-hoc build.
+
+### The update feed's key
+
+An installed app takes an update only from a feed signed by one EdDSA (Ed25519) key
+([#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074)). The public half is committed, on
+the `SUPublicEDKey=` line of [`update-feed.conf`](update-feed.conf). The private half is in two
+places and no others: the secret `MACOS_UPDATE_FEED_PRIVATE_KEY` of the GitHub environment
+**macos-update-feed**, and the maintainer's own keychain with its offline copy. It is never in a
+commit, a log, a workflow artifact or a chat, and no agent session handles it.
+
+**Until a public key is committed**, which is the state now, nothing is different. A run with a
+tag skips the job *Make and sign the update feed*, the draft holds three files, its notice says
+*No update key is committed … so this release owes no update feed and carries none*, and the
+publication check asks for no feed. The environment and the secret do not need to exist.
+
+**Once a public key is committed**, a run with a tag makes the feed in that job, between the
+notarize job and the draft job:
+
+- The job runs on `macos-15` in the environment `macos-update-feed`, holds that one secret and a
+  token that only reads. The notarize job never sees this secret, and this job never sees the
+  Developer ID or the notary credentials.
+- It takes the notarize job's files, checks them against `SHA256SUMS`, and runs
+  `scripts/make-appcast.sh`. The feed is made by Sparkle's own `generate_appcast` and signed by
+  its `sign_update`, both from the Sparkle release `shell/Package.resolved` pins, which SwiftPM
+  checks against the checksum in Sparkle's tag. Nothing else is downloaded.
+- The key reaches the script on standard input and Sparkle's tools on theirs. It is in no
+  argument, environment, file or keychain on the runner.
+- The archive is the stapled zip, never the disk image. Its address is this release's
+  (`…/releases/download/<tag>/LoonInspect-<version>-arm64.zip`), the item links the release's
+  page, and a candidate's item is in the Sparkle channel `candidate`, which a build that was not
+  told to read it passes over.
+- The script signs the zip and the feed itself, whatever the build carries: `generate_appcast`
+  signs the archive only for a build that carries `SUPublicEDKey`, and the feed only for one that
+  carries `SURequireSignedFeed`. It then checks both signatures twice, with Sparkle's
+  `sign_update --verify` and with the committed public key alone, before it hands the feed on.
+
+The draft then holds four files, and a draft without a feed that holds is refused with nothing
+uploaded. A release published without one fails the publication check. *Holds* means the same in
+both places and needs only the committed public key (`scripts/update_feed.py`): the feed is
+signed by that key, it offers this release's version from this release's zip, its signature for
+the zip verifies, and its build number is higher than the feed of the release before it, in
+version order, or no earlier release carries a feed. Each refusal says what to do next;
+troubleshooting §25 has them, under **Maintainer: the update feed**.
+
+The feed's address is `https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml`,
+the `SUFeedURL=` line of the same file: GitHub answers it with the `appcast.xml` of the latest
+release that is not a prerelease. A release publishes its update by carrying that file, and a
+candidate's feed is on the candidate only. Nothing stamps either line into a build yet; that, and
+the menu item, are [#1087](https://github.com/LoonSecIO/LoonInspect/issues/1087).
+
+**Setting it up, once.** These are the maintainer's steps, on the maintainer's own Mac, in this
+order. The public key is committed last: from that merge every run with a tag needs the
+environment and the secret to be there.
+
+1. Make the key, with the pinned Sparkle release's own tool:
+
+   ```sh
+   swift package --package-path macos/shell --scratch-path macos/build/swift --only-use-versions-from-resolved-file resolve
+   macos/build/swift/artifacts/sparkle/Sparkle/bin/generate_keys --account LoonInspect
+   ```
+
+   It makes the key, keeps the private half in the login keychain (the item *Private key for
+   signing Sparkle updates*, account `LoonInspect`) and prints the public half. Run again, it
+   finds the same key and makes no new one.
+2. Create the environment: **Settings › Environments › New environment**, named
+   `macos-update-feed`. Add the maintainer as a **required reviewer**, so each signing waits for
+   an approval, and restrict its deployment branches and tags to branch `main` and tags `v*`, as
+   `macos-release` is.
+3. Export the private half and store it as that environment's one secret. `gh` reads the value
+   from standard input, so it is in no command line:
+
+   ```sh
+   umask 077
+   key=$(mktemp -d)/update-feed-key
+   macos/build/swift/artifacts/sparkle/Sparkle/bin/generate_keys --account LoonInspect -x "$key"
+   gh secret set MACOS_UPDATE_FEED_PRIVATE_KEY --env macos-update-feed --repo LoonSecIO/LoonInspect < "$key"
+   ```
+
+   The file holds one line, the base64 of 32 bytes.
+4. Put that one line in the offline copy, then remove the file: `rm "$key"`. GitHub never shows
+   a secret again, and only this key can sign a feed an installed app accepts: if every copy is
+   lost, the way back is a release installed by hand from its disk image, carrying a new key
+   ([the spike's finding](../docs/spikes/macos-in-app-update.md)).
+5. Commit the public half, in a pull request that changes that one line of
+   `macos/update-feed.conf`:
+
+   ```sh
+   macos/build/swift/artifacts/sparkle/Sparkle/bin/generate_keys --account LoonInspect -p
+   ```
+
+   prints it; it goes after `SUPublicEDKey=`. From the merge, a release owes a feed.
+6. Prove it with a candidate: `gh workflow run "macOS release" --ref main -f tag=v<version>-rc.N`,
+   approve the feed job when it waits, and read the draft's notice, which names four files and
+   says what the feed offers. Publish the candidate; the publication check then says the same.
+
+To try `make-appcast.sh` by hand without the real key, give it a throwaway one and settings of
+its own: `UPDATE_FEED_CONFIG` names a file in place of `update-feed.conf`, and
+`macos/tests/test_make_appcast.py` shows the whole of it.
 
 ## Native regression checks
 
 `bash macos/tests/run-shell-tests.sh` checks saved-port recovery, failed log/input pipes,
 watchdog behavior, export replacement and the backend's environment for each state of Check for
-Updates Daily and of the app's own environment, using temporary files and mocked signals.
+Updates Daily and of the app's own environment, using temporary files and mocked signals. It
+checks the wait for the server's health against a listener of its own on a free loopback port: a
+200 without this start's identity is refused at once with the sentence that names the port, this
+start's identity from a server that has exited is refused, and from a running one accepted. It
+also holds what `shell.log` says about in-app update for each state of the bundle's two keys,
+that only `SparkleUpdater.swift` imports Sparkle and that it starts no updater, and
+(`macos/tests/test_build_number.py`) the order of the build number across a patch, a minor, a
+major, the candidates of one version and a run that is run again.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling
@@ -210,8 +347,11 @@ For window recovery, native navigation/appearance and Find in Page, run `python3
 on a Mac with a logged-in graphical session. It compiles the actual delegate and views against
 fake services, serves a disposable loopback page, uses nonpersistent WebKit storage, and disables
 frame autosaving. It checks cancellation, reload, failed service cleanup, late startup
-callbacks, and that Check for Updates Daily restarts the server once and reloads the page,
-without accessing an existing installation's data. Find checks use synthetic content to exercise
+callbacks, that Check for Updates Daily restarts the server once and reloads the page, and that
+the window has emptied its page by the time the server is stopped or restarted, without accessing
+an existing installation's data. A fake stands where the Sparkle-backed updater
+stands in the app, so the harness never links Sparkle; each launch checks that the updater was
+told once and that the app menu has no item for it. Find checks use synthetic content to exercise
 next/previous/wrap, case matching, Unicode and inline text, hidden/password exclusion, offscreen
 matches, rapid edits, selection and focus, explicit page/AI handoffs without submission, changing
 content and routes, and minimum-window layout. The actual frontend tests also hold AI target

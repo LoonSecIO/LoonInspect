@@ -161,9 +161,9 @@ async def seeded(accounts):
         await db.flush()
         db.add_all(
             [
-                _change(cid, subject_id="301", subject_label=MAC_MINI, serial_number="KY4QVD7430", entry_identity=wireshark,
+                _change(cid, subject_id="301", subject_label=MAC_MINI, serial_number="TESTMAC001", entry_identity=wireshark,
                         observed_at=base, collected_at=base, device_meta=AIR),
-                _change(cid, subject_id="302", subject_label=MAC_MINI, serial_number="VKM73DMG47", entry_identity=wireshark,
+                _change(cid, subject_id="302", subject_label=MAC_MINI, serial_number="TESTMAC002", entry_identity=wireshark,
                         change="updated", observed_at=base + timedelta(hours=1), collected_at=base + timedelta(hours=1),
                         previous_span_id=before_302.id, device_meta=MINI),
                 _change(cid, subject_id="303", subject_label="design-mbp", serial_number="PRMSER303",
@@ -429,11 +429,11 @@ async def test_a_question_comes_back_as_the_pages_filters_with_a_summary(
     summary = body["summary"]
     mine = _mine(summary, seeded)
     assert mine["301"] == {
-        "connectionId": seeded["connection_id"], "subjectId": "301", "label": MAC_MINI, "serial": "KY4QVD7430",
+        "connectionId": seeded["connection_id"], "subjectId": "301", "label": MAC_MINI, "serial": "TESTMAC001",
         "added": 1, "removed": 0, "updated": 0, "changed": 0,
         "lastObservedAt": _wire(seeded["base"]),
     }  # fmt: skip
-    assert mine["302"]["serial"] == "VKM73DMG47"
+    assert mine["302"]["serial"] == "TESTMAC002"
     assert (mine["302"]["added"], mine["302"]["updated"]) == (0, 1)
     assert "303" not in mine
     # Newest first: the update an hour after the install leads.
@@ -461,7 +461,7 @@ async def test_a_question_comes_back_as_the_pages_filters_with_a_summary(
     # No device row reached the model: the minis' second serial and their name are in
     # the database and not in the instructions, so either on the wire would be a leak.
     wire = json.dumps(sent, ensure_ascii=False)
-    assert "VKM73DMG47" not in wire and MAC_MINI not in wire
+    assert "TESTMAC002" not in wire and MAC_MINI not in wire
 
     # One disclosure row, naming the destination, the model asked for (#739) and the one
     # field that left, committed before the endpoint saw the first byte.
@@ -500,7 +500,7 @@ async def test_the_summary_counts_exactly_what_the_filters_match(client, db, cle
     assert body["filters"]["q"] == "Kyle's Mac mini"
     summary = body["summary"]
     assert (summary["total"], summary["devicesTotal"], summary["otherSubjects"], summary["truncated"]) == (2, 2, 0, False)
-    assert [d["serial"] for d in summary["devices"]] == ["VKM73DMG47", "KY4QVD7430"]
+    assert [d["serial"] for d in summary["devices"]] == ["TESTMAC002", "TESTMAC001"]
 
 
 async def test_the_change_the_model_names_narrows_the_summary(client, db, clean, seeded, endpoint):
@@ -514,14 +514,14 @@ async def test_the_change_the_model_names_narrows_the_summary(client, db, clean,
     assert body["filters"] == _filters(q="Kyle's Mac mini", artifact="Wireshark", section="applications", change="added")
     summary = body["summary"]
     assert (summary["total"], summary["devicesTotal"], summary["otherSubjects"], summary["truncated"]) == (1, 1, 0, False)
-    assert [(d["serial"], d["added"], d["updated"]) for d in summary["devices"]] == [("KY4QVD7430", 1, 0)]
+    assert [(d["serial"], d["added"], d["updated"]) for d in summary["devices"]] == [("TESTMAC001", 1, 0)]
 
     page = await client.get(
         "/api/changes",
         params={"q": "Kyle's Mac mini", "artifact": "Wireshark", "section": "applications", "change": "added"},
     )
     assert page.status_code == 200, page.text
-    assert [(r["serialNumber"], r["change"]) for r in page.json()["items"]] == [("KY4QVD7430", "added")]
+    assert [(r["serialNumber"], r["change"]) for r in page.json()["items"]] == [("TESTMAC001", "added")]
 
 
 async def test_the_summary_says_when_and_the_window_the_newest_change_happened_in(client, db, clean, seeded, endpoint):
@@ -600,10 +600,10 @@ async def test_a_search_that_names_no_device_is_read_as_the_macs_model(client, d
     assert body["widening"] == []
     assert any("as Model" in repair and "names no device" in repair for repair in body["repairs"])
     # The Air's install, and not the mini's update of the same app.
-    assert [d["serial"] for d in body["summary"]["devices"]] == ["KY4QVD7430"]
+    assert [d["serial"] for d in body["summary"]["devices"]] == ["TESTMAC001"]
     # And the page, asked for those filters, agrees.
     page = await client.get("/api/changes", params={"artifact": "Wireshark", "model": "MacBook Air", "change": "added"})
-    assert [r["serialNumber"] for r in page.json()["items"]] == ["KY4QVD7430"]
+    assert [r["serialNumber"] for r in page.json()["items"]] == ["TESTMAC001"]
 
 
 async def test_a_device_name_always_wins_over_a_dimension(client, db, clean, seeded, endpoint):
@@ -625,14 +625,14 @@ async def test_a_word_for_management_state_and_a_department_name_are_read_too(cl
     body = (await _ask(client, "what changed on unmanaged macs")).json()
     assert (body["filters"]["q"], body["filters"]["managed"]) == (None, "false")
     assert any("does not manage" in repair for repair in body["repairs"])
-    assert [d["serial"] for d in body["summary"]["devices"]] == ["VKM73DMG47"]
+    assert [d["serial"] for d in body["summary"]["devices"]] == ["TESTMAC002"]
 
     # A department by the name Jamf's own catalog holds, moved to the id the row carries.
     endpoint.body = _reply(json.dumps({**WIRESHARK, "search": "Finance"}))
     body = (await _ask(client, "wireshark changes in Finance")).json()
     assert (body["filters"]["q"], body["filters"]["department"]) == (None, "5")
     assert any("Department Finance" in repair and "department 5" in repair for repair in body["repairs"])
-    assert [d["serial"] for d in body["summary"]["devices"]] == ["KY4QVD7430"]
+    assert [d["serial"] for d in body["summary"]["devices"]] == ["TESTMAC001"]
 
 
 async def test_a_department_read_as_a_profile_is_moved_and_its_guessed_section_cleared(client, db, clean, seeded, endpoint):
@@ -651,7 +651,7 @@ async def test_a_department_read_as_a_profile_is_moved_and_its_guessed_section_c
     assert any("as Department Finance" in r and "no app, profile, group or account" in r for r in body["repairs"])
     assert any(r.startswith("Cleared Section Configuration profiles") for r in body["repairs"])
     # The Air is department 5; the mini is not.
-    assert [d["serial"] for d in body["summary"]["devices"]] == ["KY4QVD7430"]
+    assert [d["serial"] for d in body["summary"]["devices"]] == ["TESTMAC001"]
 
 
 async def test_a_section_the_question_named_stays_beside_the_department(client, db, clean, seeded, endpoint):
@@ -694,7 +694,7 @@ async def test_an_os_version_in_search_is_read_as_one(client, db, clean, seeded,
     body = (await _ask(client, "wireshark on macs running 27.0")).json()
     assert (body["filters"]["q"], body["filters"]["osVersion"]) == (None, "27.0")
     assert any("as OS version" in repair for repair in body["repairs"])
-    assert [d["serial"] for d in body["summary"]["devices"]] == ["VKM73DMG47"]
+    assert [d["serial"] for d in body["summary"]["devices"]] == ["TESTMAC002"]
 
 
 async def test_a_search_the_fleet_has_nothing_for_is_left_alone(client, db, clean, seeded, endpoint):
@@ -888,9 +888,9 @@ async def test_a_repair_that_narrows_is_still_applied(client, db, clean, seeded,
     await _switches(db, flag=True, consent=True)
     await _saved(db)
     endpoint.body = _reply(json.dumps({**WIRESHARK, "filter": None, "section": "any"}))
-    body = (await _ask(client, "what happened on VKM73DMG47")).json()
+    body = (await _ask(client, "what happened on TESTMAC002")).json()
     assert body["outcome"] == "applied"
-    assert body["filters"] == _filters(q="VKM73DMG47")
+    assert body["filters"] == _filters(q="TESTMAC002")
     assert body["repairs"] == ["Filled Device search with the one serial-number-shaped word in the question."]
     assert body["widening"] == []
     assert "302" in _mine(body["summary"], seeded)

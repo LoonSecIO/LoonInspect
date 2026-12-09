@@ -9,6 +9,7 @@ import WebKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let supervisor: Supervisor
+    private let updater: InAppUpdating
     private var window: NSWindow!
     private var webView: WKWebView!
     private var statusView: StatusView!
@@ -24,18 +25,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var servicesStopped = false
     private var restarting = false
     private var afterStop: [() -> Void] = []
+    private var blanking: WKNavigation?
+    private var afterBlank: [() -> Void] = []
     private var downloads: [ObjectIdentifier: ExportDestination] = [:]
     private var reportedFirstPage = false
     private var signalSources: [DispatchSourceSignal] = []
 
-    init(supervisor: Supervisor) {
+    init(supervisor: Supervisor, updater: InAppUpdating) {
         self.supervisor = supervisor
+        self.updater = updater
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         buildWindow()
         show("Starting LoonInspect", "Preparing your local workspace on this Mac.", spinner: true)
+        // Before the services, so what shell.log says about updating does not wait on a server that will not start.
+        updater.start()
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
@@ -106,25 +112,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         show("Restarting LoonInspect", "Check for Updates Daily is \(supervisor.checksForUpdatesDaily ? "on" : "off"). "
             + "The local server restarts with it, then this page reloads.", spinner: true)
         let supervisor = self.supervisor
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try supervisor.restartBackend()
-                Task { @MainActor in
-                    self.restarting = false
-                    guard let port = self.port else { return }
-                    self.handClaimTokenToWindow(port: port)
-                    self.reload()
-                    self.applyUpdateCheckChoice()  // changed again meanwhile
-                }
-            } catch {
-                guard !supervisor.isStopping else { return }
-                supervisor.log.error("\(error)")
-                Task { @MainActor in
-                    self.restarting = false
-                    self.failService("Check for Updates Daily changed, and the local server did not come back: \(error)")
+        blankWindow {
+            // A quit or a failure while the page was replaced stops the server instead.
+            guard !self.quitting, !self.serviceFailed else { self.restarting = false; return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try supervisor.restartBackend()
+                    Task { @MainActor in
+                        self.restarting = false
+                        guard let port = self.port else { return }
+                        self.handClaimTokenToWindow(port: port)
+                        self.reload()
+                        self.applyUpdateCheckChoice()  // changed again meanwhile
+                    }
+                } catch {
+                    guard !supervisor.isStopping else { return }
+                    supervisor.log.error("\(error)")
+                    Task { @MainActor in
+                        self.restarting = false
+                        self.failService("Check for Updates Daily changed, and the local server did not come back: \(error)")
+                    }
                 }
             }
         }
+    }
+
+    /// Replaces the window's page with an empty one, then calls `then`; before the backend stops, for a
+    /// restart, a failure or Quit. A page keeps running behind the status view, and its own timers ask
+    /// the server for data with its sign-in; once the backend lets go of its port, any program on this
+    /// Mac can bind it, so the page goes first. A window that never loaded a page has nothing to replace.
+    /// After a restart, reload() loads the workspace again, as before. WebKit replaces a page with
+    /// about:blank at once; if it has not within 2 s, `then` runs anyway and shell.log says so.
+    private func blankWindow(then: @escaping () -> Void) {
+        afterBlank.append(then)
+        guard blanking == nil else { return }
+        webView.stopLoading()
+        guard let url = webView.url, url.absoluteString != "about:blank",
+              let navigation = webView.load(URLRequest(url: URL(string: "about:blank")!)) else { return finishBlanking() }
+        blanking = navigation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.blanking === navigation else { return }
+            self.supervisor.log.error("the window's page was not replaced with an empty one within 2 s; stopping or "
+                + "restarting the server anyway, so the page may have reached its port while it was free")
+            self.finishBlanking()
+        }
+    }
+
+    private func finishBlanking() {
+        blanking = nil
+        let continuations = afterBlank
+        afterBlank.removeAll()
+        continuations.forEach { $0() }
     }
 
     /// The setup claim token, to this window's page and nowhere else. A container-era control, held
@@ -158,13 +196,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let title = port == nil ? "LoonInspect could not start" : "The local service stopped"
         serviceFailed = true
         port = nil
-        webView.stopLoading()
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect.", spinner: false)
-        stopServices {}
+        stopServices {}  // replaces the page first; after a crash the port is free already
     }
 
     /// Startup failure and Quit can arrive together; run cleanup once and answer both callers.
+    /// The window's page is replaced before the backend stops (blankWindow).
     private func stopServices(_ completion: @escaping () -> Void) {
         afterStop.append(completion)
         if servicesStopped {
@@ -174,11 +212,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard !stoppingServices else { return }
         stoppingServices = true
         let supervisor = self.supervisor
-        DispatchQueue.global(qos: .userInitiated).async {
-            supervisor.stop()
-            Task { @MainActor in
-                self.servicesStopped = true
-                self.finishStopping()
+        blankWindow {
+            DispatchQueue.global(qos: .userInitiated).async {
+                supervisor.stop()
+                Task { @MainActor in
+                    self.servicesStopped = true
+                    self.finishStopping()
+                }
             }
         }
     }
@@ -365,6 +405,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if action.navigationType == .backForward, let url = action.request.url, !isOurs(url) {
             return decisionHandler(.cancel)
         }
+        // While the server restarts or stops, the window loads nothing from its port (blankWindow).
+        if let url = action.request.url, isOurs(url), restarting || quitting { return decisionHandler(.cancel) }
         if action.shouldPerformDownload { return decisionHandler(.download) }
         if let url = action.request.url, isOurs(url), action.targetFrame?.isMainFrame == true { lastLocalURL = url }
         guard let url = action.request.url, !isOurs(url), !["about", "blob", "data"].contains(url.scheme ?? "") else {
@@ -480,15 +522,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // A page being replaced is gone with its process.
+        if blanking != nil { return finishBlanking() }
         supervisor.log.error("the web view's content process ended; reloading")
         reload()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if let blanking, navigation === blanking { return finishBlanking() }
         reportNavigationFailure(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if let blanking, navigation === blanking { return finishBlanking() }
         reportNavigationFailure(error)
     }
 
@@ -503,6 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let blanking, navigation === blanking { return finishBlanking() }
         guard !quitting, !serviceFailed, !restarting, let url = webView.url, isOurs(url) else { return }
         webView.isHidden = false
         statusView.isHidden = true

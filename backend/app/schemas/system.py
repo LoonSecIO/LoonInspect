@@ -31,7 +31,9 @@ class UpdateStatusOut(BaseModel):
     # The commit the latest release's tag points at (#407: a release, no longer main's HEAD).
     latest_sha: str | None
     checked_at: datetime | None
-    # The latest published release: its tag and its page — "what changed" (#407).
+    # The latest published release: its tag and its page — "what changed" (#407). The page is built by the
+    # instance from the tag (`update_check.release_page`), never taken from the answer; null for a tag that
+    # is not vMAJOR.MINOR.PATCH, and the pages then link the list of releases.
     latest_tag: str | None = None
     release_url: str | None = None
     # Why `update_available` is None: `disabled` (UPDATE_CHECK=false), `dev_build` (no

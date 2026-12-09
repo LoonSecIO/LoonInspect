@@ -27,14 +27,15 @@ from app.changes.person_token import is_person_token
 from app.changes.policy import FIELD_RULES
 from app.mdm.jamf.contract import SUBJECT_COMPUTER, Observation, SectionContent
 
-# One full aperture, with the values the demo pod actually holds for Kyle's minis.
+# One full aperture, in the shape Jamf reports a Mac mini's. The person, the device name, the
+# serial and the enrolment date are made up.
 _BODIES: dict[str, dict] = {
     "hardware": {
         "make": "Apple",
         "model": "Mac mini (2024) M4",
         "modelIdentifier": "Mac16,10",
         "appleSilicon": True,
-        "serialNumber": "KY4QVD7430",
+        "serialNumber": "TESTMAC001",
     },
     "operating_system": {
         "name": "macOS",
@@ -43,19 +44,19 @@ _BODIES: dict[str, dict] = {
         "fileVault2Status": "NOT_ENCRYPTED",
     },
     "user_and_location": {
-        "username": "kyle",
-        "realname": "Kyle Pazandak",
-        "email": "kyle@example.com",
-        "position": "Founder",
+        "username": "dana",
+        "realname": "Dana Okonkwo",
+        "email": "dana@example.com",
+        "position": "Analyst",
         "buildingId": "2",
         "departmentId": "5",
     },
     "general": {
-        "name": "Kyle’s Mac mini",
+        "name": "Dana’s Mac mini",
         "supervised": True,
         "remoteManagement": {"managed": True},
         "site": {"id": "-1", "name": "None"},
-        "lastEnrolledDate": "2026-08-23T23:47:59Z",
+        "lastEnrolledDate": "2026-08-03T09:15:00Z",
     },
 }
 
@@ -73,8 +74,8 @@ def _observation(subject_kind: str = SUBJECT_COMPUTER, **bodies: dict | None) ->
             name: SectionContent(name=name, digest=f"v1:{name}", body=body) for name, body in sections.items() if body is not None
         },
         observed_at=datetime(2026, 9, 14, 16, 57, 26, tzinfo=UTC),
-        serial_number="KY4QVD7430",
-        label="Kyle’s Mac mini",
+        serial_number="TESTMAC001",
+        label="Dana’s Mac mini",
     )
 
 
@@ -93,11 +94,11 @@ def test_a_full_aperture_stamps_every_key(encryption_key: str) -> None:
         "departmentId": "5",
         "managed": True,
         "supervised": True,
-        "enrolledAt": "2026-08-23T23:47:59Z",
-        "username": "kyle",
-        "realName": "Kyle Pazandak",
-        "email": "kyle@example.com",
-        "position": "Founder",
+        "enrolledAt": "2026-08-03T09:15:00Z",
+        "username": "dana",
+        "realName": "Dana Okonkwo",
+        "email": "dana@example.com",
+        "position": "Analyst",
     }
 
 
@@ -175,12 +176,12 @@ def test_the_person_leaves_as_a_token_stable_in_a_tenant_and_different_across_th
     person = _BODIES["user_and_location"]
     mine = _token(TENANT, **person)
     assert is_person_token(mine)
-    assert _token(TENANT, **{**person, "realname": "K.P.", "email": "Kyle@Example.com"}) == mine
+    assert _token(TENANT, **{**person, "realname": "D.O.", "email": "Dana@Example.com"}) == mine
     others = {
         _token(OTHER_TENANT, **person),
         _token(TENANT, username="ops"),
-        _token(TENANT, email="kyle@example.com"),
-        _token(TENANT, realname="Kyle Pazandak"),
+        _token(TENANT, email="dana@example.com"),
+        _token(TENANT, realname="Dana Okonkwo"),
     }
     assert all(is_person_token(t) for t in others) and len(others | {mine}) == 5
     assert _token(None, **person) is None
@@ -193,12 +194,12 @@ def test_the_username_is_the_key_and_the_rest_are_attributes_of_it(encryption_ke
     from it or an admin types — so an org with no directory integration has usernames and no
     emails, and each answer is tagged with the field that gave it so two people cannot collide
     across them."""
-    everything = _token(TENANT, username="kyle", realname="Kyle Pazandak", email="kyle@example.com")
-    by_email = _token(TENANT, username="", realname="Kyle Pazandak", email="Kyle@Example.com")
-    by_name = _token(TENANT, username="", realname="Kyle Pazandak", email="")
-    assert everything == _token(TENANT, username="kyle")
-    assert by_email == _token(TENANT, email="kyle@example.com")
-    assert by_name == _token(TENANT, realname="Kyle Pazandak")
+    everything = _token(TENANT, username="dana", realname="Dana Okonkwo", email="dana@example.com")
+    by_email = _token(TENANT, username="", realname="Dana Okonkwo", email="Dana@Example.com")
+    by_name = _token(TENANT, username="", realname="Dana Okonkwo", email="")
+    assert everything == _token(TENANT, username="dana")
+    assert by_email == _token(TENANT, email="dana@example.com")
+    assert by_name == _token(TENANT, realname="Dana Okonkwo")
     # One person under three rules is three tokens: which field answered is part of the identity.
     assert len({everything, by_email, by_name}) == 3
 
@@ -209,10 +210,10 @@ def test_one_person_is_one_token_across_a_mac_with_an_email_and_a_mac_without(en
     read that as two people and split the feed in two, with nothing on screen saying so. The
     username is on both, so it is one person and one token — and still not the same token in the
     next tenant."""
-    filled_in = _token(TENANT, username="kyle", realname="Kyle Pazandak", email="kyle@example.com")
-    typed = _token(TENANT, username="kyle")
+    filled_in = _token(TENANT, username="dana", realname="Dana Okonkwo", email="dana@example.com")
+    typed = _token(TENANT, username="dana")
     assert is_person_token(filled_in) and filled_in == typed
-    assert _token(OTHER_TENANT, username="kyle") != filled_in
+    assert _token(OTHER_TENANT, username="dana") != filled_in
 
 
 def test_nothing_crosses_from_the_stamp_into_the_wire(encryption_key: str) -> None:

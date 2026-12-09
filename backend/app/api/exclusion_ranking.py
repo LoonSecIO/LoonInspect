@@ -1,4 +1,9 @@
-"""Optional local AI ranking on Data Sharing; selecting and saving exclusions stays operator-owned (#409)."""
+"""Optional local AI ranking on Data Sharing; selecting and saving exclusions stays operator-owned (#409).
+
+Local is the address (``app.core.local_inference``): loopback or a private network, never a hosted
+provider. In the Mac app a loopback port is also proved to be this macOS account's before the
+candidates leave, and a refusal answers 409 with the adapters' sentence.
+"""
 
 import time
 from typing import Annotated, Literal
@@ -9,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.adapters import OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
+from app.ai.adapters import LISTENER_UNVERIFIED, OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
 from app.ai.exclusion_ranking import CLASSES, DISCLOSED_FIELDS, FEATURE, SYSTEM, Classification, build_prompt, interpret
 from app.ai.providers import HostReach, Provider
 from app.api.ai import judged_endpoint
@@ -161,6 +166,10 @@ async def rank(payload: RankingIn, db: AsyncSession = Depends(get_db)) -> Rankin
             error_kind=exc.kind,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
+        if exc.kind == "busy":
+            raise HTTPException(status_code=429, detail=exc.message) from exc
+        if exc.kind == LISTENER_UNVERIFIED:
+            raise HTTPException(status_code=409, detail=exc.message) from exc
         raise HTTPException(
             status_code=502,
             detail=(

@@ -39,7 +39,7 @@ export function PatchPolicyFeedBlock() {
   const when = (value: string | null) => (value ? new Date(value).toLocaleString() : "—");
 
   return (
-    <div id={PATCH_POLICY_FEED_ANCHOR} className="scroll-mt-24 space-y-3 rounded-lg border bg-card p-4">
+    <div id={PATCH_POLICY_FEED_ANCHOR} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] space-y-3 rounded-lg border bg-card p-4">
       <h2 className="text-lg font-semibold">{words.heading}</h2>
       <p className="max-w-3xl text-sm text-muted-foreground">{words.help}</p>
       {loaded === null && <p className="text-sm text-muted-foreground">{words.loading}</p>}

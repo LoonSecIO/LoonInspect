@@ -49,7 +49,9 @@ export const de: Translations = {
       evidence_changed: "Die Belege haben sich geändert. Dies sind die aktuellen Fakten. Fordern Sie eine neue Zusammenfassung an.",
       local_read_timeout: "Zugriff und Belege konnten nicht rechtzeitig geprüft werden. Prüfen Sie Datenbanklast und Geräteauswahl und versuchen Sie es erneut.",
       unreachable: "Der Anbieter konnte nicht rechtzeitig antworten. Prüfen Sie die Verbindung.", unusable_reply: "Die Modellantwort war unbrauchbar. Versuchen Sie es erneut.",
-      budget_exhausted: "Die Belege überschreiten die Eingabegrenze des Modells."
+      budget_exhausted: "Die Belege überschreiten die Eingabegrenze des Modells.",
+      busy: "Eine andere KI-Anfrage dieses Kontos läuft noch, und jedes Konto stellt jeweils nur eine. Warten Sie, bis sie fertig ist (vielleicht in einem anderen Tab), und fragen Sie dann erneut.",
+      listener_unverified: "Nichts wurde gesendet: LoonInspect konnte nicht bestätigen, dass die lokale Adresse des Anbieters von einem Programm dieses macOS-Benutzerkontos bedient wird, und ein anderes Benutzerkonto auf diesem Mac könnte den Port belegen. Starten Sie fm serve oder Ihren Modellserver in diesem Benutzerkonto und versuchen Sie es erneut."
     },
     error: { access: "Der aktuelle Zugriff konnte nicht bestätigt werden. Prüfen Sie die Sitzung und versuchen Sie es erneut.", 499: "Die Verbindung wurde unterbrochen. Stellen Sie die Anfrage erneut.",
       0: "Antwort nicht lesbar. Prüfen Sie die Serververbindung.", 401: "Melden Sie sich erneut an, um die Belege zu lesen.",
@@ -147,7 +149,7 @@ export const de: Translations = {
         "Täglich pseudonyme Inventarschlüssel und Installationszahlen, dazu Ihre Einwilligung, Anfragen nach App-Namen im Klartext zu beantworten. Diese Anfragen sind pausiert: Dieser Build beantwortet keine, und eine gespeicherte Auswahl allein nimmt sie nie wieder auf. Schützen Sie interne Anwendungen durch Ausschlüsse.",
       tierKeys: "Nur Schlüssel teilen",
       tierKeysHelp:
-        "Täglich anonyme Inventarschlüssel mit Installationszahlen. Anfragen nach App-Namen werden nie beantwortet — es wird ausschließlich Verbreitungssignal beigetragen.",
+        "Täglich pseudonyme Inventarschlüssel mit Installationszahlen. Anfragen nach App-Namen werden nie beantwortet — es wird ausschließlich Verbreitungssignal beigetragen.",
       tierOff: "Aus",
       tierOffHelp:
         "Stoppt Community-Inventarübertragungen. Bezahlter Zugang wird, sofern aktiviert, oben separat verwaltet.",
@@ -159,7 +161,7 @@ export const de: Translations = {
       disclosureReveals:
         "Der Austausch sendet keine App-Namen. Anfragen nach Namen im Klartext sind pausiert, weil die vorgeschlagene Schwelle von fünf Beitragenden weder ein nachgewiesener Datenschutz noch ein Beleg unabhängiger Kunden ist, und dieser Build beantwortet auf keiner Stufe eine davon.",
       disclosurePseudonym:
-        "Übermittlungen sind pseudonym, nicht anonym: Snapshots dieses Tenants sind über die Übermittlungs-ID miteinander verknüpfbar (so ersetzen erneute Übermittlungen ältere, statt doppelt gezählt zu werden). Die ID ist zufällig, an nichts gebunden und unten zurücksetzbar.",
+        "Übermittlungen sind pseudonym, nicht anonym: Snapshots dieses Tenants sind über die Übermittlungs-ID miteinander verknüpfbar (so ersetzen erneute Übermittlungen ältere, statt doppelt gezählt zu werden). Die ID ist zufällig, an nichts gebunden und unten zurücksetzbar. Die Schlüssel sind ungesalzene Hashes, daher lässt sich ein App-Name, den jemand erraten kann (etwa der einer nach Ihrem Unternehmen benannten App), wieder zuordnen, und die Zahlen sind exakt, daher ergeben die OS-Zeilen zusammen die Größe Ihrer Flotte.",
       previewHeading: "Genau das, was gesendet würde",
       previewHelp:
         "Zeigt die wörtliche nächste Übertragung aus den Live-Daten dieser Instanz — über denselben Codepfad wie der tägliche Austausch.",
@@ -334,7 +336,9 @@ export const de: Translations = {
     creating: "Wird erstellt…",
     invalidClaimToken: "Dieser Freischaltcode ist ungültig.",
     sharingChoice:
-      "Anonyme App-, OS- und Hardware-Verbreitung zu den Community-Patch- und Schwachstellen-Feeds beitragen. Nur aggregierte Zahlen und Content-Hashes — nie Geräte-, Benutzer- oder firmenidentifizierende Daten. Jederzeit einsehbar unter Einstellungen \u2192 Datenfreigabe.",
+      "Pseudonyme App-, OS- und Hardware-Verbreitung zu den Community-Patch- und Schwachstellen-Feeds beitragen: Content-Hashes mit Installationszahlen, über Geräte summiert, nie Gerätekennungen oder Benutzernamen. Jederzeit einsehbar unter Einstellungen \u2192 Datenfreigabe.",
+    sharingChoiceDetail:
+      "Pseudonym, nicht anonym: Die Hashes sind ungesalzen, daher lässt sich ein App-Name, den jemand erraten kann (etwa der einer nach Ihrem Unternehmen benannten App), wieder zuordnen, und die Zahlen sind exakt, daher ergeben die OS-Zeilen zusammen die Größe Ihrer Flotte.",
     setupAlreadyDone: "Diese Instanz wurde bereits eingerichtet. Bitte melden Sie sich an.",
     passwordTooShort: "Das Passwort muss mindestens 12 Zeichen lang sein.",
     validationFailed:
@@ -691,7 +695,7 @@ export const de: Translations = {
     urlHintSplunk:
       "Der vollständige HEC-Endpunkt einschließlich des Pfads /services/collector – standardmäßig Port 8088. Das Geheimnis unten ist das HEC-Token, und der Index ist derjenige, in den dieses Token schreibt.",
     urlHintElastic: "Basis-URL des Clusters – Ereignisse werden über die Bulk-API per POST an {url}/{index}/_bulk gesendet.",
-    urlHintRunReveal: "Die Ingest-URL der RunReveal-Webhook-Quelle, zu finden unter „Source Details“.",
+    urlHintRunReveal: "Die Ingest-URL der RunReveal-Webhook-Quelle, zu finden unter „Source Details“. Sie ist geheim: Wer sie kennt, kann Ereignisse an Ihre Quelle senden.",
     elasticIndex: "Index",
     elasticIndexHint:
       "Index oder Data Stream, in den geschrieben wird. Leer lassen für den Standard, den Elastics eingebautes logs-*-*-Template ohne weitere Einrichtung akzeptiert.",
@@ -788,6 +792,7 @@ export const de: Translations = {
     breakGlass: "Notfallzugang",
     breakGlassHint: "Behält die lokale Anmeldung auch dann, wenn einmal ein Identitätsanbieter verpflichtend wird (heute ist keiner konfiguriert). Jede Anmeldung dieses Kontos wird mit hoher Priorität protokolliert.",
     cannotDisableSelf: "Sie können Ihr eigenes Konto nicht deaktivieren.",
+    cannotResetSelf: "Ändern Sie Ihr eigenes Passwort unter „Mein Konto“; dort wird das aktuelle abgefragt.",
     disableHint:
       "Beim Deaktivieren werden Sitzungen und API-Token sofort widerrufen. Konten werden nie gelöscht, damit frühere Audit-Einträge zuordenbar bleiben.",
     loading: "Konten werden geladen…",
@@ -2757,7 +2762,7 @@ export const de: Translations = {
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
     detectionHeading: "Wo LoonInspect läuft",
     nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
-    nativeAppleHelp: "Starten Sie fm serve auf diesem Mac und verwenden Sie das Modell system.",
+    nativeAppleHelp: "Starten Sie fm serve in diesem macOS-Benutzerkonto und verwenden Sie das Modell system. An ein fm serve, das ein anderes Konto gestartet hat, sendet LoonInspect nichts.",
     listedModels: "Modelle von diesem Endpunkt",
     chooseListedModel: "Ein aufgeführtes Modell auswählen",
     modelsLoadFailed: "Die Modellliste konnte nicht gelesen werden. Prüfen Sie die Basis-URL, geben Sie bei Bedarf den API-Schlüssel ein und versuchen Sie es erneut.",

@@ -181,12 +181,14 @@ def test_no_observation_in_the_window_is_said_rather_than_left_blank() -> None:
     assert "No observation in this window." in _page(report)
 
 
-def test_days_with_no_observation_behind_them_name_all_three_facts_and_a_check_that_separates_them() -> None:
-    """The head before a Mac's first observation, the tail after its last and a day nobody swept are three facts
-    under one label, and the page holds only the label. Naming the third alone — "the collector not running" — is
-    the defect docs/diagnosability.md §2 rule 1 forbids and sends every reader to a run history with no missing run
-    in it, because the ninety-day default window reaches before the first observation on any young instance and one
-    quiet Mac contributes a tail. The figure says what it is counted in, too: it is a multiple of the window."""
+def test_days_with_no_observation_behind_them_name_each_fact_and_a_check_that_separates_them() -> None:
+    """The head before a Mac's first observation and the tail after its last — a Mac gone quiet, or no sweep since —
+    are several facts under one label, and the page holds only the label. Naming the collector alone — "the
+    collector not running" — is the defect docs/diagnosability.md §2 rule 1 forbids and sends every reader to a run
+    history with no missing run in it, because the ninety-day default window reaches before the first observation on
+    any young instance and one quiet Mac contributes a tail. Days between two reads are not among them — they carry
+    the state forward, with the gap in Every interval — and the sentence says so rather than promising them as no
+    observation. The figure says what it is counted in, too: it is a multiple of the window."""
     report = _report()
     report["totals"]["fleet"]["notObservedParts"] = {"noObservation": {"seconds": 864000, "days": 10}}
     said = notices(report, heartbeat=NOW, now=NOW)
@@ -194,14 +196,34 @@ def test_days_with_no_observation_behind_them_name_all_three_facts_and_a_check_t
     page = _page(report)
     assert "10 days, counted once per Mac per rule" in page
     # Apostrophe-free fragments: the box is escaped on the way in, so `Mac's` reads `Mac&#x27;s` in the document.
-    for state in ("the stretch before a Mac", "enrolled mid-window", "a Mac gone quiet", "dates on which no sweep ran"):
-        assert state in page, "a sentence that names one of three states hides the other two"
+    for state in ("the one before a Mac", "enrolled mid-window", "a Mac gone quiet", "no sweep since", "after it closed"):
+        assert state in page, "a sentence that names one state hides the others"
+    assert "they read as the state last seen, met or unmet" in page and "the gap when it is over 2 days" in page
+    assert "an earlier build recorded may be bridged" in page
+    assert "dates on which no sweep ran" not in page, "a stretch between two reads is carried forward, never unobserved"
     assert "the collector not running" not in page
     assert "Every interval below" in page and "<h2>Every interval</h2>" in page
     # And the sum's "of which" cell names the same part in the same words, not in the wire's. The wire key stays in
     # the bundle, where a tool reads it; the cell is for the person filing the page.
     assert "<td>no observation: 10 days</td>" in page and "<td>noObservation:" not in page
     assert '"noObservation":' in page, "the object inside the page keeps the contract's key"
+
+
+def test_every_interval_prints_its_reads_and_its_longest_gap() -> None:
+    """A 65-day `met` and the 61 days of it nobody saw belong on one line: the bundle carried `observations` and
+    `longestGap` while the table printed neither, so the paper copy read as sixty-five witnessed days. A row with no
+    gap prints a dash, and the paragraph above the table says where measuring stops."""
+    report = _report()
+    report["rows"][0] |= {"observations": 5, "longestGap": {"seconds": 5270400, "days": 61}}
+    quiet = {k: v for k, v in report["rows"][0].items() if k != "longestGap"} | {"ruleID": "LI-0004", "observations": 40}
+    report["rows"].append(quiet)
+    page = _page(report)
+    assert "<th>For</th><th>Observations</th><th>Longest gap</th><th>Collected (UTC)</th>" in page
+    assert '<td class="n">40 days</td><td class="n">5</td><td class="n">61 days</td>' in page
+    assert '<td class="n">40 days</td><td class="n">40</td><td class="n">—</td>' in page
+    assert "a dash, or a gap under 2 days, means no gap wider than 2 days" in page
+    assert "an earlier build recorded, which may bridge a longer one" in page
+    assert "counts only its first read and cites only that read" in page
 
 
 def test_an_as_of_past_the_last_collection_names_the_tail() -> None:

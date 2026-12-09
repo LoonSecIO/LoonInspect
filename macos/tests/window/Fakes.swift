@@ -45,7 +45,11 @@ final class Supervisor: @unchecked Sendable {
         locked { returned = true }
         return testPort
     }
-    func stop() { locked { stops += 1; stopping = true } }
+    /// Run as the real supervisor would begin stopping or restarting the backend, on its own thread:
+    /// the harness reads there what the window showed when the port was about to be let go.
+    var onStop: (@Sendable () -> Void)?
+    var onRestart: (@Sendable () -> Void)?
+    func stop() { onStop?(); locked { stops += 1; stopping = true } }
     func claimToken() -> String? { nil }
 
     // Check for Updates Daily, held in memory: no preferences are read or written.
@@ -59,5 +63,12 @@ final class Supervisor: @unchecked Sendable {
     var updateCheckChanged: Bool { locked { choice != toldBackend } }
     var restartCount: Int { locked { restarts } }
     func observeUpdateCheckChoice(_ changed: @escaping @Sendable () -> Void) { choiceChanged = changed }
-    func restartBackend() throws { locked { restarts += 1; toldBackend = choice } }
+    func restartBackend() throws { onRestart?(); locked { restarts += 1; toldBackend = choice } }
+}
+
+/// Stands where SparkleUpdater stands in the app, so the harness never links Sparkle.
+@MainActor
+final class FakeInAppUpdater: InAppUpdating {
+    private(set) var starts = 0
+    func start() { starts += 1 }
 }

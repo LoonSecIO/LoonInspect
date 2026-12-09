@@ -181,7 +181,7 @@ async def test_exact_identifier_wins_without_trying_a_second_accounts_credential
         assert signed.status_code == 401 and "loon_session" not in client.cookies
     else:
         assert signed.status_code == 202 and "loon_session" not in client.cookies
-        assert mfa.challenge_account_id(signed.json()["challenge"]) == exact_id
+        assert mfa.read_challenge(signed.json()["challenge"])[0] == exact_id
 
 
 @pytest.mark.parametrize(

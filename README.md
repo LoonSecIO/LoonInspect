@@ -337,7 +337,7 @@ walks through both halves, the timeouts, rotating the secret, and how to see it 
 
 ### 7. Back it up before you need to
 
-**[docs/troubleshooting.md](docs/troubleshooting.md)** is where to start when something is not working: thirty-two ordered paths — a green test and an empty sweep, a run with zero devices, events not reaching Splunk, a stack that will not start, applications reading *not assessed*, a Jamf Patch table that is empty or has stopped refreshing, Jamf Pro webhooks that never arrive, an update notice that never appears or names a release you do not have, a Changes Prompt bar that is missing or answers *AI search unavailable*, one connection whose every sweep fails because what is stored against it is not a credential, a Settings › AI that is missing or says AI features are off, Settings › AI with no Apple Foundation Models card, a deleted smart group the Changes page says nothing about, a Mac you deleted in Jamf that is still listed or one that vanished from the list, an evidence report that is empty or reads *not reported* throughout, a Posture section missing from the sidebar or a Vulnerabilities page listing nothing, a sign-in that asks for a six-digit code or refuses the one you typed, a Request coverage or Report an incorrect match that is refused or a case that never shows a status, a Patch policy page that is missing from the sidebar, will not let you pick an app or says its file was refused, an Out of policy column that is missing, a title that is not judged or a rule draft that fills nothing, a LoonInspect.app that will not open or says it could not start, a change log that keeps growing with its clock set or a Changes page that lost history, a promoted application that is not being sent or a Promote that is refused, a Fleet catalog tab that is missing, empty or says its last check did not get an answer, LoonSec's patch-policy data that has not arrived, is old or was refused, a patch-policy walk that is refused or that Jamf or Fleet cannot date, a device CSV export that is refused, empty, or shorter than the list, an attribute or group page with unexpected counts, Explain showing facts without a model answer, or an Ollama model that runs out of memory during inventory summaries or keeps reloading — each ending in a fix or a named state to report. **[docs/operations.md](docs/operations.md)** is the operator runbook: what to back up
+**[docs/troubleshooting.md](docs/troubleshooting.md)** is where to start when something is not working: forty-five ordered paths — a green test and an empty sweep, a run with zero devices, events not reaching Splunk, a stack that will not start, applications reading *not assessed*, a Jamf Patch table that is empty or has stopped refreshing, Jamf Pro webhooks that never arrive, an update notice that never appears or names a release you do not have, a Changes Prompt bar that is missing or answers *AI search unavailable*, one connection whose every sweep fails because what is stored against it is not a credential, a Settings › AI that is missing or says AI features are off, Settings › AI with no Apple Foundation Models card, a deleted smart group the Changes page says nothing about, a Mac you deleted in Jamf that is still listed or one that vanished from the list, an evidence report that is empty or reads *not reported* throughout, a Posture section missing from the sidebar or a Vulnerabilities page listing nothing, a sign-in that asks for a six-digit code or refuses the one you typed, a Request coverage or Report an incorrect match that is refused or a case that never shows a status, a Patch policy page that is missing from the sidebar, will not let you pick an app or says its file was refused, an Out of policy column that is missing, a title that is not judged or a rule draft that fills nothing, a LoonInspect.app that will not open or says it could not start, a change log that keeps growing with its clock set or a Changes page that lost history, a promoted application that is not being sent or a Promote that is refused, a Fleet catalog tab that is missing, empty or says its last check did not get an answer, LoonSec's patch-policy data that has not arrived, is old or was refused, a patch-policy walk that is refused or that Jamf or Fleet cannot date, a device CSV export that is refused, empty, or shorter than the list, an attribute or group page with unexpected counts, Explain showing facts without a model answer, an account change refused because it came from an API token, a devices list that refuses its `ea` filter, a connection whose collections say Skipped, a request refused with 413 for its size, an *OS version matches regex* that is refused, a list filter refused as too long, a Save that asks to re-enter a secret when the URL did not change, a second sign-in step that refuses every code from any network, a device history Customize that does not list a value, a password change, token or sign-in that a reset ended, a LoonInspect.app that says another program answered on its port, an AI request in LoonInspect.app that says nothing was sent to its loopback address, a name or version that ends in an ellipsis or a Mac whose sweep says it was not recorded, or an Ollama model that runs out of memory during inventory summaries or keeps reloading — each ending in a fix or a named state to report. **[docs/operations.md](docs/operations.md)** is the operator runbook: what to back up
 (the database *and* `ENCRYPTION_KEY` — a dump without the key restores an instance whose
 every MDM connection is permanently unreadable), the `pg_dump` and `psql` commands to do
 it, what a restore does to in-flight outbox rows and the run mutex, how upgrades and
@@ -415,14 +415,32 @@ defect. It exists so the hop between your load balancer and this container is en
 and you can say so plainly. Browsers, and anything else that validates chains, need
 `TLS_MODE=provided` with a real certificate.
 
-**Behind a reverse proxy**, set `FORWARDED_ALLOW_IPS` to the proxy's address. Otherwise
-the audit log records the proxy's IP for every event instead of the real client's, and
-`X-Forwarded-For` is left untrusted by default because anything that can reach the port
-could otherwise forge it. Set `KEEP_ALIVE_TIMEOUT_SECONDS` above the proxy's idle timeout
+**Behind a reverse proxy**, set `FORWARDED_ALLOW_IPS` to the proxy's address, or to its
+subnet when the address changes (a compose network's subnet, from `docker network inspect`;
+a load balancer's subnets). Otherwise the audit log records the proxy's IP for every event
+instead of the real client's, and every caller shares one sign-in lockout. `X-Forwarded-For`
+is left untrusted by default because anything that can reach the port could otherwise forge
+it. Do not set `*`: the app then believes the leftmost entry, which a proxy that appends to the
+header passes on as the caller wrote it, so a caller picks the address the lockout counts and
+the audit log records. The app starts with `*` and warns that `FORWARDED_ALLOW_IPS trusts every
+address`. LoonInspect.app has nothing in front of it and believes no forwarded header.
+Set `KEEP_ALIVE_TIMEOUT_SECONDS` above the proxy's idle timeout
 too — an AWS ALB's defaults to 60 seconds, and the hosted pods' load balancer runs 130, so
 they set 135. Leave it at or below and the proxy answers an occasional blank `502` from a
 healthy app, having reused a connection the app already closed
 ([docs/troubleshooting.md](docs/troubleshooting.md#a-proxy-in-front-answers-for-itself) §0).
+
+**Request bodies are capped at 2 MiB.** A larger one is refused with a `413` before the app
+reads it: on its declared length, or, sent without one, as soon as it passes 2 MiB.
+Authentication runs after a body has been read, so this cap is what bounds the memory a caller
+with no session can make the process spend. Nothing LoonInspect is sent comes near it (its
+pages and Jamf Pro's webhooks send kilobytes, and MCP clients are held to 256 KiB), so it is
+not a setting. Cap bodies at the proxy in front as well, at 2 MiB or less (nginx's
+`client_max_body_size`, 1 MiB unless set): the app's cap bounds what one request costs it, and
+the proxy's stops the bytes before they reach the app at all. Which of the two answered a `413`
+is the first step of
+[docs/troubleshooting.md](docs/troubleshooting.md#40-a-request-is-refused-with-413-the-request-body-is-larger-than-the-2-mib-this-server-accepts)
+§40.
 
 **One thing to watch:** session cookies are marked `Secure` by default, and browsers
 discard `Secure` cookies over plain HTTP on any hostname other than `localhost`. If you
@@ -466,7 +484,10 @@ regenerated in place and the previous one stops being served, so a self-signed p
 generated once is no longer served indefinitely past its own expiry. A `TLS_MODE=provided`
 certificate is never touched — the app logs a warning as it nears that same point and an
 error once it has actually expired, but only ever regenerates a certificate it minted
-itself.
+itself. A provided pair the TLS library cannot load stops the start with one line that
+names both files and what to check; a certificate it can load, but whose dates the app
+cannot read, is served with a warning that the expiry check is off for it
+([docs/troubleshooting.md](docs/troubleshooting.md) §4).
 
 ---
 
@@ -574,7 +595,9 @@ this build's release, compared as numbers (`v1.10.0` is above `v1.9.0`). A relea
 unit: `main` is staging, so a merge to `main` never raises the notice. When one is available,
 signed-in operators see a banner naming it, with what changed and how to update; the sign-in
 page deliberately shows nothing, so an outdated instance never advertises that fact to
-strangers.
+strangers. Its link is that tag's page under `https://github.com/LoonSecIO/LoonInspect/releases/`,
+which the instance builds from the tag: the answer's `url`, like a GitHub-shaped provider's
+`html_url`, is not read, so whoever answers the check never chooses where the link goes.
 
 **Counted, with no identifier.** Running instances are counted by default (#819), and `last` is
 how. Every instance answered on one day is given the same number, so `last` says when this
@@ -651,7 +674,7 @@ under, are in [docs/fleet-catalog.md](docs/fleet-catalog.md).
 ## 🤝 Community data sharing
 
 The community patching and vulnerability feeds LoonInspect is building are made from
-anonymous community inventory, and participating instances are what will keep them
+pseudonymous community inventory, and participating instances are what will keep them
 accurate. One half of that now runs in both directions: the daily exchange's response
 names the published vulnerability corpus, which a sharing instance downloads, verifies
 and joins locally — on staging today, and for a customer with the production cutover (see

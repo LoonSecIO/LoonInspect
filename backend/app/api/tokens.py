@@ -16,7 +16,7 @@ from app.core.permissions import Permission
 from app.core.security import hash_token
 from app.core.tokens import generate_token
 from app.mcp.policy import validate_grant
-from app.models.schema import ApiToken, ApiTokenTenant
+from app.models.schema import Account, ApiToken, ApiTokenTenant
 from app.schemas.tokens import ApiTokenCreated, ApiTokenCreateRequest, ApiTokenOut
 
 router = APIRouter(
@@ -42,12 +42,18 @@ async def _at_token_home(db: AsyncSession, principal: Principal):
 
 
 def _own_tokens(principal: Principal):
+    # Only tokens of the account's current credential generation: one minted while the
+    # account's password was being changed or reset, or the account disabled, is refused on
+    # first use, and until then must not be listed as if it worked
+    # (app.core.auth.next_credential_generation).
     return (
         select(ApiToken)
         .join(ApiTokenTenant, ApiTokenTenant.token_hash == ApiToken.token_hash)
+        .join(Account, Account.id == ApiToken.account_id)
         .where(
             ApiToken.account_id == principal.account.id,
             ApiToken.revoked_at.is_(None),
+            ApiToken.credential_generation == Account.credential_generation,
             ApiTokenTenant.tenant_id == principal.tenant_id,
         )
     )
@@ -132,6 +138,10 @@ async def create_token(
         scopes=sorted(set(requested)),
         created_at=now,
         expires_at=now + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None,
+        # The minting session's generation, not the account's as it stands at the INSERT: a
+        # disable or a password change or reset that commits while this request runs never
+        # sees this row, and has moved the account past it, so it is refused on first use.
+        credential_generation=principal.session.credential_generation,
     )
     acting, home = principal.tenant_id, principal.home_tenant_id
     async with _at_token_home(db, principal):

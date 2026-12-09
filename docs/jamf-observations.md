@@ -89,8 +89,14 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
    `devices.building_id` store; the names are cached separately in `jamf_org_units`
    (§11) and resolved for display and filtering. A rename therefore costs one row
    update and no device diffs.
+   A label is stored in a 255-character column, so a longer name is cut to 254 characters
+   and ends in `…` (`contract.fit`); the cut is the label's alone, and wherever the name is
+   also content (a computer's `general.name`, a group's definition) it is hashed whole.
 3. **Absence is absence.** `null`, `""`, `[]`, `{}` and a missing key are one thing and
-   are dropped. Strings are NFC-normalized and stripped. Timestamps that survive the
+   are dropped. Strings are NFC-normalized and stripped, and lose U+0000 and any unpaired
+   UTF-16 surrogate — the two no column holds. Every string that carried either one
+   failed to store (or, for a surrogate, to hash at all), so dropping them moved no digest
+   that exists, which is why it is not a contract-version event. Timestamps that survive the
    allowlist are reduced to UTC whole seconds (`YYYY-MM-DDTHH:MM:SSZ`); date-only
    strings pass through. Lists that carry no order — EA values, FileVault users, the
    entries of a section — are sorted. Identical entries collapse to one. `false` and `0`
@@ -104,8 +110,9 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
 the same value as `devices.external_id` on the same connection, which is how the UI
 joins to the ledger. For smart groups, the group id.
 
-The head also carries `udid`, `serial_number`, and `management_id`. None of them is the
-subject key in v0; all of them are recorded so that **lineage** — the same Mac
+The head also carries `udid`, `serial_number`, and `management_id`, each in a 64-character
+column: a longer value is cut to fit and ends in `…`, so a cut one never matches a lineage
+key, which is the safe way to miss. None of them is the subject key in v0; all of them are recorded so that **lineage** — the same Mac
 re-enrolled under a new Jamf id, seen by two collectors, or repaired — can be derived
 later without a reshape. What would be irrecoverable is not recording them; the chaining
 rule is soft as long as the raw keys are kept.
@@ -154,29 +161,70 @@ Two clocks, never conflated:
 
 | Column | Meaning | Source |
 | --- | --- | --- |
-| `observed_at` | the device's own inventory time | Jamf `general.reportDate`; our clock for subjects without one (groups) |
+| `observed_at` | the device's own inventory time | Jamf `general.reportDate`; for a computer read without it, the report time already on record; our clock for subjects without one (groups) |
 | `collected_at` | when we read it | our clock |
 
-A span is a run of consecutive observations with the same head digest and group membership coverage.
-The ledger checks device time first and records one of five outcomes.
+A span is a run of consecutive observations with the same head digest and group membership coverage,
+no two of them more than two days apart in device time (`ledger.SPAN_GAP_LIMIT`). The ledger checks
+device time first and records one of five outcomes.
 
 | Outcome | Condition | Effect |
 | --- | --- | --- |
 | `new` | no current span for the subject | span opened, all content written |
 | `changed` | head digest or membership coverage differs | old span closed, new one opened with `previous_id`; only sections whose digest changed have content written |
-| `unchanged` | same head and coverage, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance |
-| `repeat` | same head and coverage, same `observed_at` | nothing written — Jamf served the same submission twice (a sweep after a webhook) |
-| `stale` | `observed_at` older than the current span's | ignored entirely |
+| `unchanged` | same head and coverage, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance — or, for a computer more than two days after the span's last device time, the span is closed and a new one opens on the same head with `previous_id`; no content, no change log |
+| `repeat` | same head and coverage, same `observed_at` — or a computer read with no device time | nothing written — Jamf served the same submission twice (a sweep after a webhook), or the read cannot say the Mac reported again |
+| `stale` | device time older than the current span's | ignored entirely |
 
 `stale` is the monotonic write guard from `docs/ingest-scheduling.md` §4.4: a sweep
 that read a device at 01:10 cannot overwrite the webhook that wrote it at 01:30 when the
 sweep reaches that row at 01:40. It gates the current-state tables too — `ingest_computer`
 consults the ledger first and skips `process_sync` on stale input.
 
+**A read without device time.** An inventory page carries only the sections its sweep
+asked for (§5), and `reportDate` lives in `general`, so a collection whose sections leave
+General out — an hourly applications-only sweep beside the daily full one, a supported
+choice in the section picker — reads no device time at all. Such a read is filed under the
+latest device time the Mac's current span already holds, carried forward: Jamf's copy is at
+least that new, so the read is never `stale`, it never advances `last_observed_at`, and on
+an unchanged head it is a `repeat`. It can still open a span — a new scope, or a section
+that changed — and that span starts at the carried time with `report_at` null, the honest
+answer to "when did the Mac report this". The run log of such a sweep says so in one line
+after *aperture captured*, so a run of `repeat` outcomes is not mistaken for a quiet fleet.
+With no device time on record yet, the instant we first read the Mac is the only clock
+there is; that span's two clocks are one instant with no report time behind them
+(`ledger.clock_is_ours`), and a span on our clock refuses no report however old. Earlier
+builds filed every such read under the instant it was collected, which moved
+`last_observed_at` to *now* on each narrow run:
+the next full sweep counted every Mac that had not reported since as `stale`, the device
+row kept its old OS, security and user data while the runs succeeded, and the evidence
+report printed a Mac that had stopped reporting as observed through the latest narrow run.
+Spans written that way carry the same mark, so the first full sweep after the upgrade takes
+the report, and the interval query (`app.baseline.intervals`) holds every island to the
+subject's last device time, so those spans no longer extend one. The guard never compares
+device time with our clock. The change log is a separate clock: a change found by a read
+without device time is stamped with its collection time, as `observedAt` on the wire says
+(`docs/change-log.md`).
+
+**A silence is a hole between spans.** A span keeps its first and last observation and a
+count, nothing between, so an identical report after fifty days would otherwise stretch one
+span across the fifty and the evidence report would print them as witnessed. Past two days
+an unchanged computer read opens a new span instead — the same head and digests, `previous_id`
+pointing back, every caller still told `unchanged` — and the interval query measures the
+silence as the gap between the two (`app.baseline.intervals`, `longestGap` in
+[`compliance-evidence.md`](compliance-evidence.md)). Two days because Jamf inventory normally
+reports daily and a daily report drifts; a one-day limit would split a healthy Mac most days.
+A gap under the limit stays inside a span and is not measured. Spans an earlier build wrote
+may still bridge a longer silence; nothing rewrites them. Groups and definitions are not
+split: they have no device time; nor is a span on our clock. The interval query holds those
+spans to their first read when a window closes inside one, since only that read is provably
+before it (`app.baseline.intervals`).
+
 Storage is therefore proportional to **change rate, not sweep count**: an unchanged
-device costs one `UPDATE` per sweep (or nothing, on `repeat`), and "sustained for k
-observations" — the debouncer that should gate anything destructive — is
-`observation_count`, a column.
+device costs one `UPDATE` per sweep (or nothing, on `repeat`), plus one span row each time
+it reports again after a silence over two days — so a fleet that inventories weekly pays a
+span per report. "Sustained for k observations" — the debouncer that should gate anything
+destructive — is `observation_count`, a column, counted within one span.
 
 ---
 
@@ -333,7 +381,10 @@ so a quarantined definition id is absent from the ledger, the current-state rows
 wire alike — `canonicalize_computer(…, quarantined_extension_attributes=ids)` and
 `normalize_computer` take the same argument — and the list is part of the aperture so the
 omission is explicit. The knob is per collection (#27), since a quarantine is a property
-of how a connection is read.
+of how a connection is read. Because the aperture names it, the change log can tell a
+quarantine from a removal: an EA a read left out is compared, once a later read admits it,
+with the last read that admitted it — never as one read removing it and the next adding it
+back ([`change-log.md`](change-log.md) §3).
 
 ---
 
@@ -404,15 +455,18 @@ did. The shape is `docs/splunk-wire-vocabulary.md` §2.
 
 **A Mac is its own category** (#183, from the same ruling), with stricter evidence and a stricter
 consequence than a group's. The census closes a **device sweep**, and only a *clean* one: it
-succeeded, it carried no RSQL `selector` — a scoped sweep says nothing about the Macs it never asked
-for — and no device failed, because a device Jamf *did* return but whose ingest failed has a stale
-`last_seen_at`, so a dirty night judges nobody. It names every computer the sweep returned across
-every page, **including the reads skipped as stale**: the monotonic guard is about what a record
-says, not whether the Mac is there, so a stale-skipped read stamps `last_seen_at` and counts as
-presence (rider 3). A census logs *device census: N observed, D departed, R returned (M by serial,
-under a new Jamf id), T in their seven-day tail, L left the fleet; matched by …*; a sweep that was
-not one says which of the three disqualified it; one the breaker refused says *device census
-refused: …*, never a healthy sentence at a louder level.
+succeeded, and it carried no RSQL `selector` — a scoped sweep says nothing about the Macs it never
+asked for. It names every computer the sweep returned across every page, **including the reads
+skipped as stale**: the monotonic guard is about what a record says, not whether the Mac is there,
+so a stale-skipped read stamps `last_seen_at` and counts as presence (rider 3) — **and the Macs
+whose ingest failed**, whose ids the sweep collects before ingesting them, so a Mac cannot depart
+through its own failure and the census still judges everyone else. (It used to refuse the whole
+census when any device failed; one Mac that failed every sweep then stopped every departure on its
+connection.) A census logs *device census: N observed, D departed, R returned (M by serial, under a
+new Jamf id), T in their seven-day tail, L left the fleet; matched by …*, plus *N Macs Jamf returned
+but this sweep failed to record counted as present* when any did; a scoped sweep says *device
+census not taken…*; one the breaker refused says *device census refused: …*, never a healthy
+sentence at a louder level.
 
 The consequence is the **seven-day tail**: an open row *is* the tail, and seven days after
 `departed_at` — the first clean census that did not name the Mac — it has **left the fleet**, out of

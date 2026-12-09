@@ -5323,7 +5323,9 @@
                 "enum": [
                   "unreachable",
                   "unusable_reply",
-                  "budget_exhausted"
+                  "budget_exhausted",
+                  "busy",
+                  "listener_unverified"
                 ],
                 "type": "string"
               },
@@ -16353,7 +16355,7 @@
     },
     "/api/auth/login/mfa": {
       "post": {
-        "description": "The second sign-in step (#653): the challenge from the password step plus a code or a\nrecovery code. Failures share the password lockout.",
+        "description": "The second sign-in step (#653): the challenge from the password step plus a code or a\nrecovery code. Failures share the password lockout, and count against the account and the\nchallenge besides (the budgets at the top of this module).",
         "operationId": "login_mfa_api_auth_login_mfa_post",
         "requestBody": {
           "content": {
@@ -17233,6 +17235,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17249,6 +17252,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17265,6 +17269,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17315,6 +17320,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17331,6 +17337,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17347,6 +17354,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17363,6 +17371,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17379,6 +17388,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17429,6 +17439,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17463,6 +17474,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17479,6 +17491,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17495,6 +17508,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17511,6 +17525,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17527,6 +17542,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17543,6 +17559,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17559,6 +17576,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17575,6 +17593,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17591,6 +17610,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18038,6 +18058,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18054,6 +18075,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18064,12 +18086,14 @@
             }
           },
           {
+            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408.",
             "in": "query",
             "name": "osVersionOperator",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/VersionOperator",
-              "default": "eq"
+              "default": "eq",
+              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408."
             }
           },
           {
@@ -18079,6 +18103,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18095,6 +18120,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18111,6 +18137,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18423,6 +18450,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18439,6 +18467,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18449,12 +18478,14 @@
             }
           },
           {
+            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408.",
             "in": "query",
             "name": "osVersionOperator",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/VersionOperator",
-              "default": "eq"
+              "default": "eq",
+              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408."
             }
           },
           {
@@ -18464,6 +18495,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18480,6 +18512,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18496,6 +18529,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18891,6 +18925,7 @@
     },
     "/api/devices/{device_id}/history/point": {
       "get": {
+        "description": "A recorded state: the saved values with the state before them, and the choices Customize\noffers. `choices` lists at most 1,000 of them, sampled; with `q`, only those whose label,\nidentity or value contains it, ignoring case. `choicesTotal` counts every choice that matches.",
         "operationId": "detail_api_devices__device_id__history_point_get",
         "parameters": [
           {
@@ -18910,6 +18945,23 @@
               "maxLength": 40,
               "title": "Point",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],
@@ -20271,6 +20323,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {

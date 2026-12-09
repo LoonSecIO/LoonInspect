@@ -5,7 +5,8 @@ Everything here is read out of the delivery code (`backend/app/core/outbox.py`,
 claim is about Splunk's own defaults rather than about LoonInspect, it says so.
 
 One delivery is one HTTPS POST: `Content-Type: application/json`,
-`Authorization: Splunk <token>`, a 10-second timeout, and each event wrapped as
+`Authorization: Splunk <token>`, ten seconds for the whole request and its answer (plus one
+per megabyte sent), and each event wrapped as
 `{"event": {…}}` with `time`, `host` and `source` beside it — plus `sourcetype`, for the
 families that carry one (§6). A `device.inventory` snapshot is the one delivery that is
 many events: it is split at delivery into one HEC event per section item and posted as
@@ -521,4 +522,10 @@ Two timing facts worth knowing before you go looking for a bug:
   of held events on a large fleet arrives over minutes rather than at once — 40,000
   events to one destination is about twenty minutes. A failed delivery re-queues behind
   whatever is due before its next attempt, so arrival order is not occurrence order.
-  `_time` is each event's own and does not depend on when it arrives.
+  `_time` is each event's own and does not depend on when it arrives. That rate assumes
+  answers in milliseconds: one destination gets at most a minute of a tick, and its turn
+  ends early at a delivery that takes the whole request deadline; what it did not reach
+  waits for the next tick, unattempted, while the other destinations are served. A HEC
+  answering in 100 ms drains about 600 deliveries a tick, not 1,000, and the container log
+  says so: *delivery pass moved on from a slow destination*
+  ([troubleshooting.md](troubleshooting.md) §3, step 4).

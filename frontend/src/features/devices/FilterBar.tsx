@@ -19,6 +19,10 @@ const VULN_CHIPS = ["findings", "kev"] as const;
 const inputClasses =
   "rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+/** The list's bound on each text filter (`FILTER_TEXT_MAX`, `app/api/devices.py`). Typing stops
+ *  there, rather than sending a value the list refuses with a line that names no box. */
+const FILTER_TEXT_MAX = 255;
+
 function triState(value: boolean | undefined): string {
   if (value === undefined) return "any";
   return value ? "true" : "false";
@@ -43,6 +47,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           className={`${inputClasses} min-w-[200px] flex-1`}
           placeholder={t.devices.searchPlaceholder}
           data-page-search=""
+          maxLength={FILTER_TEXT_MAX}
           value={filters.q ?? ""}
           onChange={(e) => update({ q: e.target.value || undefined })}
         />
@@ -67,6 +72,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           <input
             className={inputClasses}
             placeholder={filters.osVersionOperator === "regex" ? t.devices.osVersionRegexPlaceholder : t.devices.osVersionPlaceholder}
+            maxLength={FILTER_TEXT_MAX}
             value={filters.osVersion ?? ""}
             onChange={(e) => update({ osVersion: e.target.value || undefined })}
           />
@@ -74,18 +80,21 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
         <input
           className={inputClasses}
           placeholder={t.devices.sitePlaceholder}
+          maxLength={FILTER_TEXT_MAX}
           value={filters.site ?? ""}
           onChange={(e) => update({ site: e.target.value || undefined })}
         />
         <input
           className={inputClasses}
           placeholder={t.devices.buildingPlaceholder}
+          maxLength={FILTER_TEXT_MAX}
           value={filters.building ?? ""}
           onChange={(e) => update({ building: e.target.value || undefined })}
         />
         <input
           className={inputClasses}
           placeholder={t.devices.departmentPlaceholder}
+          maxLength={FILTER_TEXT_MAX}
           value={filters.department ?? ""}
           onChange={(e) => update({ department: e.target.value || undefined })}
         />
