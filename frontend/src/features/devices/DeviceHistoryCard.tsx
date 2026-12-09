@@ -10,6 +10,8 @@ import {
   loadHistoryPoint,
   recordedSectionLabels,
   saveHistorySlots,
+  searchHistoryChoices,
+  type HistoryChoice,
   type HistoryDetail,
   type HistoryPage,
 } from "./history";
@@ -49,6 +51,14 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [retry, setRetry] = useState(0);
+  // A state's read lists at most 1,000 choices; a search past them is the backend's, keyed by state and text.
+  const [found, setFound] = useState<{
+    key: string;
+    choices?: HistoryChoice[];
+    total?: number;
+    error?: boolean;
+  } | null>(null);
+  const [picked, setPicked] = useState<Record<string, HistoryChoice>>({}); // Chosen from a search, for its label.
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +96,26 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
   }, [deviceId, selected, requestKey]);
   const result = loaded?.key === requestKey ? loaded : null;
   const detail = result?.value;
+  const partial = !!detail && (detail.choicesTotal ?? 0) > detail.choices.length;
+  const searchKey = `${detail?.id}:${search}`;
+  useEffect(() => {
+    if (!editing || !partial || !detail || !search) return;
+    let cancelled = false;
+    const typing = setTimeout(() => {
+      searchHistoryChoices(deviceId, detail.id, search)
+        .then((value) => {
+          if (!cancelled) setFound({ key: searchKey, choices: value.choices, total: value.choicesTotal ?? value.choices.length });
+        })
+        .catch(() => {
+          if (!cancelled) setFound({ key: searchKey, error: true });
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(typing);
+    };
+  }, [deviceId, detail, editing, partial, search, searchKey]);
+  const searched = partial && search !== "" && found?.key === searchKey ? found : null;
   const latest = page === 1 && selected === list?.value?.items[0]?.id;
   const date = (value: string) => new Date(value).toLocaleString(locale);
   const valueText = (v: { state: string; value: unknown; key?: string }) =>
@@ -117,16 +147,34 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     }
   };
   const changes = detail?.values.filter((v) => changedValue(v, v.before)) ?? [];
-  const available =
-    detail?.choices.filter(
-      (c) =>
-        c.enabled &&
-        !draft.includes(c.key) &&
-        `${label(c)} ${Object.values(c.identity ?? {}).join(" ")} ${c.sample ? valueText({ ...c.sample, key: c.key }) : ""}`
-          .toLowerCase()
-          .includes(search.toLowerCase()),
+  const listed =
+    detail?.choices.filter((c) =>
+      `${label(c)} ${Object.values(c.identity ?? {}).join(" ")} ${c.sample ? valueText({ ...c.sample, key: c.key }) : ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
     ) ?? [];
-  const selectValue = (key: string) => {
+  // The listed choices this card matched, then the backend's matches among every choice, each once.
+  const shown = new Set(listed.map((c) => c.key));
+  const available = [...listed, ...(searched?.choices ?? []).filter((c) => !shown.has(c.key))].filter(
+    (c) => c.enabled && !draft.includes(c.key),
+  );
+  // What a partial list says: how much it lists, that a search is running, failed, or itself stopped short.
+  const partialNote = !partial || !detail
+    ? null
+    : !search
+      ? copy.partial(detail.choices.length, detail.choicesTotal ?? 0)
+      : !searched
+        ? copy.searching
+        : searched.error
+          ? copy.searchFailed
+          : (searched.total ?? 0) > (searched.choices?.length ?? 0)
+            ? copy.searchPartial(searched.choices?.length ?? 0, searched.total ?? 0)
+            : null;
+  const choiceFor = (key: string) =>
+    detail?.choices.find((c) => c.key === key) ?? picked[key] ?? detail?.values.find((c) => c.key === key);
+  const selectValue = (choice: HistoryChoice) => {
+    const key = choice.key;
+    setPicked((p) => ({ ...p, [key]: choice }));
     setDraft((d) =>
       replaceKey
         ? d.map((existing) => (existing === replaceKey ? key : existing))
@@ -306,9 +354,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                     </p>
                     <ul className="space-y-2">
                       {draft.map((key) => {
-                        const choice =
-                          detail.choices.find((c) => c.key === key) ??
-                          detail.values.find((c) => c.key === key);
+                        const choice = choiceFor(key);
                         return (
                           <li
                             key={key}
@@ -354,9 +400,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                       >
                         <option value="">{copy.add}</option>
                         {draft.map((key) => {
-                          const choice =
-                            detail.choices.find((c) => c.key === key) ??
-                            detail.values.find((c) => c.key === key);
+                          const choice = choiceFor(key);
                           return (
                             <option key={key} value={key}>
                               {copy.replace} {choice ? label(choice) : key}
@@ -387,7 +431,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                                   saving || (draft.length >= 20 && !replaceKey)
                                 }
                                 className="w-full px-3 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
-                                onClick={() => selectValue(c.key)}
+                                onClick={() => selectValue(c)}
                               >
                                 {label(c)}
                                 {c.identity?.definitionId !== undefined && (
@@ -454,7 +498,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                                         (draft.length >= 20 && !replaceKey)
                                       }
                                       aria-label={`${replaceKey ? copy.replace : copy.add} ${c.name ?? c.label}`}
-                                      onClick={() => selectValue(c.key)}
+                                      onClick={() => selectValue(c)}
                                     >
                                       {replaceKey ? copy.replace : copy.add}
                                     </button>
@@ -465,7 +509,15 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                         </table>
                       </div>
                     )}
-                    {available.length === 0 && (
+                    {partialNote && (
+                      <p
+                        role={searched?.error ? "alert" : "status"}
+                        className={`text-sm ${searched?.error ? "text-destructive" : "text-muted-foreground"}`}
+                      >
+                        {partialNote}
+                      </p>
+                    )}
+                    {available.length === 0 && (!partial || !search || searched) && (
                       <p
                         role="status"
                         className="text-sm text-muted-foreground"

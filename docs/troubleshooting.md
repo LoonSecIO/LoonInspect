@@ -82,6 +82,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
+- **§XX** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#xx-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5364,3 +5365,29 @@ Devices page does not send it; a script or an AI client does.
    check that the script built the term it meant to.
 3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
    one term at a time to see which selects nobody.
+
+## XX. "Device history's Customize does not list a value: *Listing 1,000 of N values*"
+
+**Customize** on a Mac's **Device history** lists the values a selected state recorded, with each one's
+value then. One state's read lists at most 1,000 of them, so opening the device page stays quick for a
+Mac with thousands of applications (four values each: version, short version, bundle version and the
+App Store flag). Every inventory field is always listed; applications, extension attributes, groups and
+the other sections share the rest, a short section whole.
+
+1. ***Listing 1,000 of N values. Search to find the rest.***: the state records more values than one read
+   lists. Type part of the name, bundle ID, path or value into the search box. After a pause the search
+   covers every value the state recorded, and matches past the list join it.
+2. ***Showing 1,000 of N matching values. Refine the search to narrow them.***: the search itself matched
+   more than one read lists. Type more of the name or the bundle ID.
+3. ***The values past those listed could not be searched.***: the search request failed; the listed values
+   still filter. Change the search to send it again. If it keeps failing, reload the page; if the card then
+   says *Device history could not be loaded*, sign in again and check `docker compose logs app` for the
+   request to `/api/devices/<id>/history/point`.
+4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
+   the sweep did not read, an application the Mac did not report, or a field turned off in
+   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   system apps (/System) individually* is on.
+
+A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
+`choices` (at most 1,000) and `choicesTotal` (how many there are); add `q=` to search them. The MCP tool
+`get_device_history_point` takes the same `q`.
