@@ -230,14 +230,40 @@ async def test_a_tenant_switch_during_a_reset_leaves_no_live_session(people, hol
             await unscoped.commit()
 
 
-async def test_a_password_change_in_flight_does_not_replace_an_administrators_reset(people, hold):
-    """The change checked the current password before the reset committed. It is refused, with a
-    sentence saying so, and the administrator's password is the one that signs in."""
+@pytest.fixture
+def hold_after_the_password_check(monkeypatch):
+    """Stop a password change at its first database statement after it checked the current
+    password and hashed the new one, before it writes anything. Both of those are synchronous,
+    so the hold is the next statement the request sends, whatever that statement is."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.api import auth as auth_module
 
+    gate = SimpleNamespace(reached=asyncio.Event(), release=asyncio.Event(), checked=False)
+    real_hash, real_execute = auth_module.hash_password, AsyncSession.execute
+
+    def hashed(password):
+        gate.checked = True
+        return real_hash(password)
+
+    async def execute(self, *args, **kwargs):
+        if gate.checked:
+            gate.checked = False
+            gate.reached.set()
+            await gate.release.wait()
+        return await real_execute(self, *args, **kwargs)
+
+    monkeypatch.setattr(auth_module, "hash_password", hashed)
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    return gate
+
+
+async def test_a_password_change_in_flight_does_not_replace_an_administrators_reset(people, hold_after_the_password_check):
+    """The change checked the current password before the reset committed. It is refused, with a
+    sentence saying so, and the administrator's password is the one that signs in."""
     async with _client() as own:
         assert (await _sign_in(own, people.owner)).status_code == 200
-        gate = hold(auth_module, "next_credential_generation")
+        gate = hold_after_the_password_check
         changing = asyncio.create_task(
             own.post("/api/auth/change-password", json={"currentPassword": OLD, "newPassword": THEIRS})
         )
