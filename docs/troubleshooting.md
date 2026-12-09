@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§37, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§38, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -81,6 +81,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
+- **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5346,3 +5347,20 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
    current one.***: an administrator asked for the administrative reset of their own account. Change it
    under **My Account › Change password**. Forgotten, and signed out: another administrator resets it on
    **Settings › Accounts**.
+
+## 38. "The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"
+
+`GET /api/devices` and `GET /api/devices/export.csv` take `ea=<attribute id or name>` or
+`ea=<attribute id or name>:<value>`, repeated, and list the Macs for which every term holds. The
+Devices page does not send it; a script or an AI client does.
+
+1. ***At most 20 extension-attribute filters (ea) per request; this one has N. Drop some, or use a
+   device scope (deviceScope).***: the request carried more than twenty `ea` terms. Each is checked
+   against the Mac's attributes, and the count is capped so one request's work stays in proportion. Ask
+   for fewer, or express the selection as a `deviceScope`, whose `any` groups also say *one of these*,
+   which repeated `ea` terms cannot.
+2. ***An extension-attribute filter (ea) is longer than 1024 characters. Shorten the value.***: one term
+   was longer than that. A value of that length is not one Jamf reports for an extension attribute;
+   check that the script built the term it meant to.
+3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
+   one term at a time to see which selects nobody.
