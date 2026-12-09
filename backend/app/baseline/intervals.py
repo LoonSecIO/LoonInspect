@@ -22,7 +22,9 @@ which for a Mac that came back under a new one is the retired id, still gone (#4
 **Nothing is observed past the subject's last device time.** Earlier builds filed each read of a sweep that did not
 read `general` under the instant it was collected, so a Mac that had stopped reporting to Jamf kept a span advancing
 to today, and its island ran to the last sweep rather than to its last report. The ledger no longer writes that
-(`ledger.observed_clock`), but those spans are history and history has no purge path. So every instant an island
+(`ledger.observed_clock`), but those spans are history and history has no purge path. One span it does still put
+on our clock after a Mac has device time: a read without `general` that finds a section changed since the report on
+record, filed at the instant it was read and never extended. So every instant an island
 is built from is held to the latest one the subject's spans carry in device time (`ledger.clock_is_ours` is the
 mark, read here in SQL): past it is the not-observed tail. A subject with no device time anywhere — a Mac only ever
 read without `general`, a group — has only our clock, and keeps it.
@@ -50,9 +52,10 @@ depends on whether the limit bounds the span:
   it, or a first read filed under a carried report time — is split by the ledger rather than let two of its reads
   sit further apart than the limit (`ledger.after_silence`), so its last read at or before `as_of` is no earlier than
   `as_of - SPAN_GAP_LIMIT`. It is held there, or to its first read if that is later.
-- Any other span bridges silences of any length: one on our clock (a Mac only ever read without `general`, or a
-  read an earlier build filed under the instant it was collected), and every span of a kind without device time (a
-  group, a definition). Only its first read is provably at or before `as_of`, and it is held there.
+- Any other span bridges silences of any length: one on our clock (a Mac only ever read without `general`, a
+  change read without `general` since the Mac's last report, or a read an earlier build filed under the instant it
+  was collected), and every span of a kind without device time (a group, a definition). Only its first read is
+  provably at or before `as_of`, and it is held there.
 
 Spans an earlier build wrote may bridge a longer silence and cannot be told apart from this build's; for those the
 first rule is a bound the report states rather than one it can prove, and still no later than earlier builds printed.
