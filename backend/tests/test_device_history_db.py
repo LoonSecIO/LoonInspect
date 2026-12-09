@@ -384,9 +384,8 @@ async def _loop_watch():
 
 async def test_a_mac_with_thousands_of_applications_opens_with_the_loop_free_and_a_bounded_list(admin, db, connection, jamf):
     """Opening the device page reads the newest history point. For a Mac with 2,000 applications
-    (8,000 choices) the read leaves the event loop free, lists at most CHOICES choices and counts
+    (8,000 choices) the read leaves the event loop free, lists at most 1,000 choices and counts
     the rest; a search reaches an application past the bound, and that value can be saved."""
-    from app.api.device_history import CHOICES
     from app.models.schema import DeviceHistoryPreference as Pref
 
     one = jamf.real["applications"][0]
@@ -402,7 +401,7 @@ async def test_a_mac_with_thousands_of_applications_opens_with_the_loop_free_and
     assert opened.status_code == 200, opened.text
     detail = opened.json()
     assert stall["longest"] < 0.5, f"one read of a 2,000-application Mac held the event loop {stall['longest']:.2f}s"
-    assert len(detail["choices"]) == CHOICES < detail["choicesTotal"]
+    assert len(detail["choices"]) == 1000 < detail["choicesTotal"]  # The bound the page and the docs state.
     assert {"applications", "extension_attributes"} <= {c["section"] for c in detail["choices"] if c.get("kind")}
     assert all("sample" in c for c in detail["choices"])
     listed = {c["name"] for c in detail["choices"] if c.get("kind") == "application"}
