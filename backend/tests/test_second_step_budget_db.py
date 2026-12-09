@@ -91,7 +91,9 @@ def distinct_challenges(monkeypatch):
     monkeypatch.setattr(
         mfa,
         "challenge_token",
-        lambda account_id, now=None: original(account_id, now=datetime.fromtimestamp(start - next(earlier), UTC)),
+        lambda account_id, generation, now=None: original(
+            account_id, generation, now=datetime.fromtimestamp(start - next(earlier), UTC)
+        ),
     )
 
 
