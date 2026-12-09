@@ -1,7 +1,8 @@
 """The interval query: the observation ledger read as one section's history (#465, #219 R5).
 
-`observation_spans` is a temporal table and not an interval table for a rule. Four corrections — three the #219
-spike verified, one the departures table imposes — each of which prints a wrong report if it is missed.
+`observation_spans` is a temporal table and not an interval table for a rule. Five corrections — three the #219
+spike verified, one the departures table imposes, one the clocks do — each of which prints a wrong report if it is
+missed.
 
 **A span's timestamps bound when we SAW a state, not how long it held.** Their difference is zero on every span
 whose `observation_count` is 1 — every span in the demo data — and wrong in the direction that flatters us. An
@@ -17,6 +18,14 @@ by subject, in device time (R5 5.4).
 **A departure is a label on the tail, never a span.** Absence opens and closes no span (#135 rider 4): the days
 are the same days and only the word is better, and the id it is labelled under is the id the row is gone under,
 which for a Mac that came back under a new one is the retired id, still gone (#475, `departure_windows`).
+
+**Nothing is observed past the subject's last device time.** Earlier builds filed each read of a sweep that did not
+read `general` under the instant it was collected, so a Mac that had stopped reporting to Jamf kept a span advancing
+to today, and its island ran to the last sweep rather than to its last report. The ledger no longer writes that
+(`ledger.observed_clock`), but those spans are history and history has no purge path. So every instant an island
+is built from is held to the latest one the subject's spans carry in device time (`ledger.clock_is_ours` is the
+mark, read here in SQL): past it is the not-observed tail. A subject with no device time anywhere — a Mac only ever
+read without `general`, a group — has only our clock, and keeps it.
 
 Three prohibitions the result's shape enforces rather than discourages — never project to today, never drop a
 quiet device, never ask `runs` what time it is — are each kept by one function below and documented there.
@@ -55,11 +64,18 @@ _Window = tuple[datetime, datetime | None]
 # *from*. The index this walk wants is `ix_observation_spans_subject`; the GIN `jsonb_path_ops` index on
 # `section_digests` answers the inverse question ("every subject carrying digest X") and is not this query's.
 # Tenancy is RLS, as everywhere else in the ledger.
+#
+# `reported` is the subject's latest device time: `last_observed_at` over the spans whose clock is not ours, the
+# negation of `ledger.clock_is_ours` (no report time behind it and the observed clock equal to the collected one).
+# Every instant an island is built from is held to it with `least`, which skips a NULL — so a subject with no device
+# time at all keeps its own clock — and clamping by one constant keeps the islands in the order they were found.
 _ISLANDS = text("""
 WITH ordered AS (
     SELECT id, subject_id, first_observed_at, last_observed_at, first_collected_at, last_collected_at,
            observation_count, section_digests ->> :section AS digest, lag(last_observed_at) OVER w AS prior_last,
-           (section_digests ->> :section) IS NOT DISTINCT FROM lag(section_digests ->> :section) OVER w AS same
+           (section_digests ->> :section) IS NOT DISTINCT FROM lag(section_digests ->> :section) OVER w AS same,
+           max(last_observed_at) FILTER (WHERE report_at IS NOT NULL OR last_observed_at <> last_collected_at)
+               OVER (PARTITION BY subject_id) AS reported
       FROM observation_spans
      WHERE mdm_connection_id = :connection_id AND subject_kind = :subject_kind AND first_observed_at <= :as_of
     WINDOW w AS (PARTITION BY subject_id ORDER BY first_observed_at, first_collected_at, id)
@@ -67,11 +83,12 @@ WITH ordered AS (
     -- Only a span continuing its island measures a gap inside it; the first span of one would
     -- otherwise measure the distance back to the island before it.
     SELECT *, sum(CASE WHEN same THEN 0 ELSE 1 END) OVER w AS island,
-              CASE WHEN same THEN first_observed_at - prior_last END AS inner_gap
+              CASE WHEN same THEN least(first_observed_at, reported) - least(prior_last, reported) END AS inner_gap
       FROM ordered WINDOW w AS (PARTITION BY subject_id ORDER BY first_observed_at, first_collected_at, id
                                 ROWS UNBOUNDED PRECEDING)
 )
-SELECT subject_id, min(digest) AS digest, min(first_observed_at) AS starts_at, max(last_observed_at) AS last_observed_at,
+SELECT subject_id, min(digest) AS digest, least(min(first_observed_at), min(reported)) AS starts_at,
+       least(max(last_observed_at), min(reported)) AS last_observed_at,
        min(first_collected_at) AS first_collected_at, max(last_collected_at) AS last_collected_at,
        sum(observation_count) AS observations, max(inner_gap) AS inner_gap
   FROM marked GROUP BY subject_id, island ORDER BY subject_id, min(first_observed_at)

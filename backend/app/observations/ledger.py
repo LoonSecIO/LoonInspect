@@ -10,10 +10,14 @@ this module writes that into the four ledger tables with span semantics:
   unchanged  same head, newer device time → the current span's count and
              last_observed_at advance; nothing else is written
   repeat     same head, same device time → we read a record Jamf already served us
-             (a sweep after a webhook); no write at all
+             (a sweep after a webhook); no write at all. A computer read with no device
+             time — a sweep that did not ask for `general` — is a repeat on the same head
+             too: it cannot say the Mac reported again (`observed_clock`)
   stale      older device time than the current span → ignored. This is the monotonic
              guard from docs/ingest-scheduling.md §4.4: a sweep that read a device
-             before a webhook wrote it cannot roll the record back afterwards.
+             before a webhook wrote it cannot roll the record back afterwards. A
+             computer's device time is compared with device time only, never with our
+             clock (`is_stale`).
 
 Nothing here commits. The caller owns the transaction — in the sync path the ledger
 write and the `devices`/`installed_apps` update for the same device commit together.
@@ -61,6 +65,12 @@ _ENTRY_BATCH = 1000
 # page at a time — `current_spans` refuses them. A mobile-device kind (#238) belongs here
 # the day it exists; a catalog kind, Jamf's or a second MDM's, does not.
 _STREAMED_KINDS = frozenset({SUBJECT_COMPUTER})
+
+# Subject kinds whose source keeps the device's own clock — Jamf's `general.reportDate` for a
+# computer — so that a read arriving without it is a read that did not ask, not a subject
+# that has none (`observed_clock`). A group or a definition has no device time at all, and
+# both of its clocks are ours. A mobile-device kind (#238) belongs here the day it exists.
+_DEVICE_TIME_KINDS = frozenset({SUBJECT_COMPUTER})
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,10 +186,62 @@ async def current_spans(db: AsyncSession, *, connection_id: int, subject_kind: s
     return CensusSpans({span.subject_id: span for span in result.scalars().all()})
 
 
-def is_stale(current: ObservationSpan | None, observed_at: datetime) -> bool:
+def clock_is_ours(span: ObservationSpan) -> bool:
+    """Whether a span's `last_observed_at` is our collection clock rather than device time.
+
+    Always true of a group or a definition, which have no device time. True of a computer
+    span only when the ledger held no device time for the Mac when it wrote it: a sweep
+    that did not read `general` met the Mac first (`observed_clock`), or an earlier build
+    wrote it, when every such read was filed under the instant it was collected. The ledger puts
+    our clock into both columns from one value and nowhere else, so the mark is the pair
+    agreeing with no report time behind them. Device time is whole seconds (Jamf's
+    reportDate with the fraction dropped) and is never the instant we read it. The interval
+    query reads the same mark in SQL (`app.baseline.intervals`); change both together."""
+    return span.report_at is None and span.last_observed_at == span.last_collected_at
+
+
+def is_stale(current: ObservationSpan | None, observed_at: datetime | None) -> bool:
     """Strictly older than what the current span has already seen. Equal is allowed —
-    the same reportDate through a different aperture is a legitimate new head."""
-    return current is not None and observed_at < current.last_observed_at
+    the same reportDate through a different aperture is a legitimate new head.
+
+    For a computer, device time against device time, never against our clock. A read
+    without device time (`None`: a sweep page from a collection that did not ask for
+    `general`) has nothing to compare and is never stale. A computer span whose clock is
+    ours refuses nothing: its `last_observed_at` says when we read Jamf, not when the Mac
+    reported, and a Mac's next report is almost always older than our last read of it.
+    Comparing the two is what turned every full sweep after an applications-only one into
+    `stale`, leaving the device row on old OS, security and user data while every run
+    reported success. A group or a definition has only our clock, and is compared on it."""
+    if current is None or observed_at is None:
+        return False
+    if current.subject_kind in _DEVICE_TIME_KINDS and clock_is_ours(current):
+        return False
+    return observed_at < current.last_observed_at
+
+
+def observed_clock(observation: Observation, current: ObservationSpan | None, collected_at: datetime) -> datetime:
+    """The instant a read is filed under as `observed_at` — device time wherever the ledger
+    has any to file it under, and our clock only where there is none.
+
+    - The read carries device time (Jamf's reportDate) → that.
+    - The subject has none by nature (a group, a definition) → our clock, as always.
+    - A computer read without it — a sweep page from a collection that did not ask for
+      `general`, which is where Jamf keeps reportDate — files under the latest device time
+      the Mac's current span holds, carried forward. Jamf's copy is at least that new, so
+      the read is never stale, and it never makes the Mac's next real report look stale.
+      It never advances that time either: an undated read cannot say the Mac reported
+      again, so on an unchanged head it is a `repeat`. Filing it under the instant we read
+      it, as earlier builds did, moved `last_observed_at` to *now* on every narrow run: the
+      next full sweep refused every Mac that had not reported since, and the evidence report
+      printed a Mac that had stopped reporting to Jamf as observed through today.
+    - A computer with no device time on record yet → our clock, the instant we first saw
+      it: the only clock there is, marked as ours (`clock_is_ours`) so it refuses nothing.
+    """
+    if observation.observed_at is not None:
+        return observation.observed_at
+    if current is not None and observation.subject_kind in _DEVICE_TIME_KINDS and not clock_is_ours(current):
+        return current.last_observed_at
+    return collected_at
 
 
 async def _write_sections(db: AsyncSession, sections: Iterable[SectionContent]) -> None:
@@ -245,7 +307,9 @@ async def record_observation(
 
     `observed_at` is the device's own time when the source has one (Jamf's reportDate)
     and our clock otherwise — groups have no device time. The monotonic guard compares
-    device time, which is why the two are never conflated.
+    device time, which is why the two are never conflated: a computer read that arrives
+    without device time is filed under the device time already on record, never under
+    the instant we read it (`observed_clock`).
 
     Pass `current` (with `current_loaded=True`) when the caller already fetched the
     span to decide whether to proceed at all; otherwise it is fetched here.
@@ -254,7 +318,6 @@ async def record_observation(
     from app.core.runs import fence_write, get_run
 
     fence_write(db)
-    observed_at = observation.observed_at or collected_at
     head_digest = compute_head_digest(
         observation.subject_kind, observation.subject_id, aperture_digest, observation.section_digests
     )
@@ -267,16 +330,20 @@ async def record_observation(
             subject_id=observation.subject_id,
         )
 
+    observed_at = observed_clock(observation, current, collected_at)
+    # A computer read without device time: the guard has nothing to compare it on, and it
+    # cannot say the Mac reported again.
+    undated = observation.observed_at is None and observation.subject_kind in _DEVICE_TIME_KINDS
     same_coverage = current is not None and current.group_memberships_complete == observation.group_memberships_complete
     if current is not None:
-        if is_stale(current, observed_at):
+        if is_stale(current, None if undated else observed_at):
             return RecordResult(outcome="stale", head_digest=head_digest, span_id=current.id)
 
         # v0 hashes contents alone. A fresh empty census can match a legacy or incomplete head byte for byte.
         if current.head_digest == head_digest and same_coverage:
             if observation.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION:
                 current.description = observation.description
-            if observed_at == current.last_observed_at:
+            if undated or observed_at == current.last_observed_at:
                 return RecordResult(outcome="repeat", head_digest=head_digest, span_id=current.id)
             current.last_observed_at = observed_at
             current.last_collected_at = collected_at

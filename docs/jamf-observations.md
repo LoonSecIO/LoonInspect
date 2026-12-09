@@ -154,7 +154,7 @@ Two clocks, never conflated:
 
 | Column | Meaning | Source |
 | --- | --- | --- |
-| `observed_at` | the device's own inventory time | Jamf `general.reportDate`; our clock for subjects without one (groups) |
+| `observed_at` | the device's own inventory time | Jamf `general.reportDate`; for a computer read without it, the report time already on record; our clock for subjects without one (groups) |
 | `collected_at` | when we read it | our clock |
 
 A span is a run of consecutive observations with the same head digest and group membership coverage.
@@ -165,13 +165,38 @@ The ledger checks device time first and records one of five outcomes.
 | `new` | no current span for the subject | span opened, all content written |
 | `changed` | head digest or membership coverage differs | old span closed, new one opened with `previous_id`; only sections whose digest changed have content written |
 | `unchanged` | same head and coverage, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance |
-| `repeat` | same head and coverage, same `observed_at` | nothing written — Jamf served the same submission twice (a sweep after a webhook) |
-| `stale` | `observed_at` older than the current span's | ignored entirely |
+| `repeat` | same head and coverage, same `observed_at` — or a computer read with no device time | nothing written — Jamf served the same submission twice (a sweep after a webhook), or the read cannot say the Mac reported again |
+| `stale` | device time older than the current span's | ignored entirely |
 
 `stale` is the monotonic write guard from `docs/ingest-scheduling.md` §4.4: a sweep
 that read a device at 01:10 cannot overwrite the webhook that wrote it at 01:30 when the
 sweep reaches that row at 01:40. It gates the current-state tables too — `ingest_computer`
 consults the ledger first and skips `process_sync` on stale input.
+
+**A read without device time.** An inventory page carries only the sections its sweep
+asked for (§5), and `reportDate` lives in `general`, so a collection whose sections leave
+General out — an hourly applications-only sweep beside the daily full one, a supported
+choice in the section picker — reads no device time at all. Such a read is filed under the
+latest device time the Mac's current span already holds, carried forward: Jamf's copy is at
+least that new, so the read is never `stale`, it never advances `last_observed_at`, and on
+an unchanged head it is a `repeat`. It can still open a span — a new scope, or a section
+that changed — and that span starts at the carried time with `report_at` null, the honest
+answer to "when did the Mac report this". The run log of such a sweep says so in one line
+after *aperture captured*, so a run of `repeat` outcomes is not mistaken for a quiet fleet.
+With no device time on record yet, the instant we first read the Mac is the only clock
+there is; that span's two clocks are one instant with no report time behind them
+(`ledger.clock_is_ours`), and a span on our clock refuses no report however old. Earlier
+builds filed every such read under the instant it was collected, which moved
+`last_observed_at` to *now* on each narrow run:
+the next full sweep counted every Mac that had not reported since as `stale`, the device
+row kept its old OS, security and user data while the runs succeeded, and the evidence
+report printed a Mac that had stopped reporting as observed through the latest narrow run.
+Spans written that way carry the same mark, so the first full sweep after the upgrade takes
+the report, and the interval query (`app.baseline.intervals`) holds every island to the
+subject's last device time, so those spans no longer extend one. The guard never compares
+device time with our clock. The change log is a separate clock: a change found by a read
+without device time is stamped with its collection time, as `observedAt` on the wire says
+(`docs/change-log.md`).
 
 Storage is therefore proportional to **change rate, not sweep count**: an unchanged
 device costs one `UPDATE` per sweep (or nothing, on `repeat`), and "sustained for k

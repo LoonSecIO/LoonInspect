@@ -2490,6 +2490,12 @@ a link to that page on the connection's row. Both doors need the **Auditor** rol
    - The stretch runs from that Mac's **last** observation to the report's `asOf`, and other Macs kept
      reporting through those dates → that Mac has gone quiet. The sweeps ran; this one did not answer.
      §16 is a Mac that left the fleet; §1 is one the collection's **Selector** never asked about.
+     A collection whose sections leave out **general** (an hourly applications-only sweep, say) still
+     reads such a Mac every run, but it reads Jamf's stored copy and not the Mac's report time, so it does
+     not count as observing the Mac; its run log says *This sweep does not read the general (GENERAL)
+     section…*. The start of the stretch should match **Inventory reported by Jamf** on the Mac's device
+     page (**Last Inventory Update** in Jamf Pro): if it does, the Mac stopped reporting to Jamf, and that
+     is the thing to chase.
    - The same dates are missing for **every** Mac → no device sweep ran on them. Open the connection's
      run panel for those dates: a scheduled sweep that did not fire is §1 or §12, and one that ran and
      failed has a run row that says why.

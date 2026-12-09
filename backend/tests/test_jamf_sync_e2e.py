@@ -29,6 +29,9 @@ What it pins, in order:
    onto the device row, the two catalogs that give them names, and `/api/devices`
    filtered by a name a person typed — the chain that returned nothing at all while the
    normalizer was reading keys the inventory API does not have.
+7. A sweep that does not read GENERAL carries no report time: it neither makes the
+   next full sweep refuse a Mac's newer report nor keeps a Mac that stopped reporting
+   observed past its last report.
 
 Gated on RUN_DB_TESTS like the other database-backed suites.
 """
@@ -592,6 +595,67 @@ async def test_a_full_scope_read_of_genuinely_empty_values_still_writes(db, jamf
     await db.refresh(real_device)
     assert real_device.supervised is False
     assert await _count(db, ea_count) == 0
+
+
+async def test_a_sweep_that_does_not_read_general_neither_freezes_the_mac_nor_keeps_a_quiet_one_observed(
+    db, jamf: FakeJamf, connection
+) -> None:
+    """A tenant fills only the sections a page asked for, and Jamf keeps a Mac's report time in General, so a
+    sweep that does not read it carries no device time. An hourly applications-and-security sweep beside the daily
+    full one used to file each read under the instant it ran: the next full sweep counted both Macs stale and the
+    device row kept the old OS, and a Mac that had stopped reporting stayed observed through the latest hourly run.
+    The narrow read now keeps the report time on record — so the full sweep takes the Mac that reported again, and
+    the one that did not is observed up to its last report and not after, whatever sweeps read it since."""
+    from app.baseline.intervals import NOT_OBSERVED, OBSERVED, section_intervals
+    from app.core.config import settings
+    from app.mdm.collections import KIND_DEVICE_SWEEP, apply_schedule, ensure_default_collections, run_one_collection
+    from app.mdm.jamf.contract import parse_jamf_datetime
+    from app.models.schema import Collection, Device, Run, RunLogLine
+
+    jamf.pages_carry_only_requested_sections = True
+    full = next(row for row in await ensure_default_collections(db, connection) if row.kind == KIND_DEVICE_SWEEP)
+    hourly = Collection(
+        mdm_connection_id=connection.id,
+        name="hourly applications and security",
+        kind=KIND_DEVICE_SWEEP,
+        enabled=True,
+        sections=["applications", "security"],
+        selector=None,
+        quarantined_extension_attributes=[],
+        frequency="hourly",
+        at_minute=5,
+        timezone=settings.sync_timezone,
+    )
+    apply_schedule(hourly)
+    db.add(hourly)
+    await db.commit()
+
+    assert (await run_one_collection(db, full, trigger=TRIGGER_SWEEP)).ok
+    narrow = await run_one_collection(db, hourly, trigger=TRIGGER_SWEEP)
+    assert narrow.ok and narrow.observations.get("changed") == 2, narrow.observations  # a new scope: one span each
+    again = await run_one_collection(db, hourly, trigger=TRIGGER_SWEEP)
+    assert again.ok and again.observations.get("repeat") == 2, again.observations  # nothing it can date as new
+    lines = select(RunLogLine.message).join(Run, RunLogLine.run_id == Run.id).where(Run.collection_id == hourly.id)
+    assert any("does not read the general (GENERAL) section" in line for line in (await db.execute(lines)).scalars())
+
+    # The real Mac reports again — months before the hourly runs just made — with a macOS update.
+    jamf.real["general"]["reportDate"] = "2026-08-30T09:00:00.000Z"
+    jamf.real["operatingSystem"]["version"] = "27.1"
+    second = await run_one_collection(db, full, trigger=TRIGGER_SWEEP)
+    assert second.ok and "stale" not in second.observations, second.observations
+    device = (
+        await db.execute(select(Device).where(Device.mdm_connection_id == connection.id, Device.external_id == jamf.real["id"]))
+    ).scalar_one()
+    await db.refresh(device)
+    assert device.os_version == "27.1"
+    assert (await run_one_collection(db, hourly, trigger=TRIGGER_SWEEP)).ok
+
+    # The synthetic Mac never reported again; four sweeps read it after its last report.
+    last_report = parse_jamf_datetime(jamf.synthetic["general"]["reportDate"])
+    security = await section_intervals(db, connection_id=connection.id, section="security", window_from=last_report)
+    quiet = next(subject for subject in security.subjects if subject.subject_id == jamf.synthetic["id"])
+    assert max(i.ends_at for i in quiet.intervals if i.state == OBSERVED) == last_report
+    assert (quiet.intervals[-1].state, quiet.intervals[-1].starts_at) == (NOT_OBSERVED, last_report)
 
 
 async def test_webhook_without_a_computer_is_ignored(db, jamf: FakeJamf, connection) -> None:

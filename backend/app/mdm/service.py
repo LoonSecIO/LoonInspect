@@ -766,6 +766,18 @@ async def _stream_jamf_fleet(
                 sections=list(sections),
                 selector=selector,
             )
+            if "general" not in sections:
+                # A page carries only the sections it asked for, and Jamf keeps a Mac's report
+                # time in General — so say why this run's unchanged Macs read `repeat`
+                # (`ledger.observed_clock`).
+                await run_log(
+                    db,
+                    run,
+                    "info",
+                    "This sweep does not read the general (GENERAL) section, where Jamf keeps each Mac's last "
+                    "inventory report time. A Mac whose sections read the same counts as a repeat, and its last "
+                    "report time on record stands until a sweep that reads general.",
+                )
             # Not only between devices (#757). The reads before the first device (the org-unit
             # catalogs, a census of one read per smart group, the definition census, the first
             # inventory page) can keep a large or throttled tenant past the stale window, and the
@@ -1001,7 +1013,9 @@ async def ingest_computer(
         subject_id=observation.subject_id,
     )
     collected_at = datetime.now(UTC)
-    if is_stale(current, observation.observed_at or collected_at):
+    # Device time only: a page from a sweep that did not read `general` carries no
+    # reportDate, and judging it by when we read it made the next full sweep stale.
+    if is_stale(current, observation.observed_at):
         logger.info(
             "stale observation ignored",
             extra={
