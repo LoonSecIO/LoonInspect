@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§43, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§44, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -87,6 +87,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§41** ["The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"](#41-the-devices-list-refuses-os-version-matches-regex-the-os-version-regular-expression-is-invalid-or-exceeded-the-database-time-limit)
 - **§42** ["A list filter is refused as too long: *String should have at most 255 characters*"](#42-a-list-filter-is-refused-as-too-long-string-should-have-at-most-255-characters)
 - **§43** ["A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"](#43-a-save-is-refused-with-requires-re-entering-a-secret-or-key-and-i-did-not-change-the-url)
+- **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -2999,14 +3000,18 @@ the step says so.
    every 30 seconds; one code either side is accepted for a drifting clock, and a code
    that already signed you in is refused, because a code works once. Wait for the next.
 2. ***The sign-in challenge has expired or is not valid.*** The second step has five
-   minutes from the password step. Start again from the password.
+   minutes from the password step. Start again from the password. ***This sign-in has had 5
+   wrong codes, the most one challenge takes. Start again from the password step.*** is the
+   same answer for a challenge that took five wrong codes, from any mix of addresses.
 3. **No phone.** A recovery code, shown once when the factor was confirmed, signs you in
    in place of the code; each works once, hyphens and case do not matter, and
    My Account says how many remain; its *New recovery codes*, for a fresh code from the phone,
    replaces all ten. With neither phone nor codes, another
    administrator removes the factor (step 7; a password reset does not), or reportable **X**.
 4. ***Too many failed attempts.*** Wrong codes count against the same lockout as wrong
-   passwords, for the same address and client. Wait it out; nothing to reset.
+   passwords, for the same address and client. Wait it out; nothing to reset. They also count
+   against the account from every address together: refused from another network too, or a
+   `second step locked for an hour` line in the container log, is that lock, and §44 is its path.
 5. ***Your administrator requires two-step sign-in for this account.*** Every page opens My
    Account and says so there: the policy (Settings › Accounts) asks this account for a
    factor, and until a code confirms one only My Account's set-up, `/api/auth/me` and
@@ -5549,3 +5554,45 @@ what the other wrote. Nothing your Save carried was written.
 4. **Nobody on your side chose it:** revoke the token, or disable the account, named in step 2. Then
    put the URL back and type the secret or key again in the same Save. Whatever is held for that URL
    is what the other Save typed; the secret or key you had stored was not sent there.
+
+## 44. "Sign-in refuses every code with *Too many failed attempts*, from any network"
+
+The second step counts refused codes against the account as well as the address (§20 step 4):
+the tenth within an hour of the one before, from any mix of addresses and sign-in challenges,
+locks that account's second step for an hour, the right code and recovery codes included. The
+password step still answers; the code after it is refused again. The sign-in page reads *Too many
+failed attempts. Wait a few minutes and try again.* The server's own sentence, which a script
+sees, is ***Too many failed attempts for this account. Its second step is locked for an hour,
+from every address; if you did not enter those codes, ask an administrator to reset your
+password.***
+
+1. **Confirm it is this lock.** `docker compose logs app --since 2h | grep "second step locked"`
+   (LoonInspect.app: `logs/backend.log`). The line names the account (`email`), how many answers
+   were refused (`refused`), from how many addresses (`addresses`), and when the lock ends
+   (`locked_until`). The account's tenant audit file has `auth.mfa.locked` with the same; each
+   refused code before it is an `auth.mfa.challenge.failed` in the `system` audit file, with the
+   address it came from. No such line: it is the address lockout of §20 step 4. Wait it out.
+2. **Did the account's owner send them?** Ask. A phone whose clock drifted refuses every code
+   (§20 step 9's clocks): set it right and wait for `locked_until`. Nothing ends the lock sooner,
+   and a restart does not, since it is kept in the database.
+3. **If not, someone else holds the account's password.** Another administrator resets it on
+   **Settings › Accounts** (*Reset password*), which also ends its sessions and revokes its API
+   tokens. Without the new password nobody can start another sign-in, and a challenge already
+   handed out lapses within five minutes. The lock still runs to `locked_until`; then the owner
+   signs in with the new password and the code. With no other administrator, the break-glass
+   account resets it, or the owner changes it under **My Account › Change password** once the
+   lock has ended. Read this account's `auth.login.succeeded` records for a sign-in nobody
+   recognises.
+4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
+   The app sees one address for everyone, so the address lockout is shared too, and one person's
+   wrong codes can refuse everyone at that address. A container behind a proxy needs
+   `FORWARDED_ALLOW_IPS` set to the proxy's address or subnet (README, *Is everything
+   encrypted?*). LoonInspect.app believes no forwarded header, by design: everything that reaches
+   it is on this Mac.
+5. **The container log said `FORWARDED_ALLOW_IPS trusts every address` at start.** The setting is
+   `*` or a `/0` network, so whoever reaches the port, or a proxy that appends to
+   `X-Forwarded-For` (an AWS load balancer by default, nginx's `$proxy_add_x_forwarded_for`),
+   chooses the address the lockout counts and the audit log records: the addresses in step 1 may
+   be made up. Set it to the proxy's address or subnet (a compose network's subnet is in
+   `docker network inspect <network>`), then `docker compose up -d`. The account lock holds either
+   way; the address lockout and the audit trail's addresses need the setting right.

@@ -298,6 +298,15 @@ Plus `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` env vars for automated dep
 
 DB-backed failed-attempt counter with exponential backoff, keyed on `(email, ip)`. DB rather than in-process because it survives restarts, and because each lockout is an audit event anyway. Failures return an identical response and timing regardless of whether the account exists.
 
+**The second step counts per account as well (2026-12-09).** The `(email, ip)` counter is the whole control for the password step, and the second step shares it, but on its own it bounded only what one address does. A caller holding the password, with many addresses (or one whose `X-Forwarded-For` is believed, below), was never counted at all, and a fresh challenge costs only another password step: with three codes in a million right at any moment, the second factor fell to a few hundred thousand guesses spread over enough addresses. So `/api/auth/login/mfa` keeps two more counts, in the same `login_attempts` table on the account's identifier, under `ip` markers that contain a comma and so can never be a client address:
+
+- **Per account, from every address together:** the tenth refused answer within an hour of the one before locks the account's second step for an hour, for everyone, the right code included. The lock writes `auth.mfa.locked` to the account's **tenant** trail (the refused codes before it are in the system trail, where unauthenticated failures go) and a WARNING, `second step locked for an hour: …`, that names the next check: if the owner did not send them, the password is known, and another administrator resets it. Answers are counted in one statement *before* the code is checked, so answers sent together cannot all be checked against one stale count. The password step is not locked: whoever holds the password can still mint a challenge, and the lock holds that challenge's answers too.
+- **Per challenge:** five answers, then *Start again from the password step*. A challenge is its account and expiry, signed (`core/mfa.py`), so two minted in one second are one challenge. Its row is a digest of the token and is dropped five minutes after its last answer.
+
+A sign-in through the second step clears all three counts. The password step alone clears none for an enrolled account: the code is the half still unproven, so a password step between wrong codes must not wipe the address's count. Not built: a per-account count on the **password** step. Anyone who knows an address could then lock its owner out without the password, so it waits for a ruling; the same per-address counter is all that password guessing meets today.
+
+**Whose address is counted.** The per-address counter, every session row and every audit record use the client address uvicorn reports, which `FORWARDED_ALLOW_IPS` decides (Phase 6 notes, §8). LoonInspect.app (`INSTANCE_KIND=mac-app`) believes no forwarded header at all: nothing sits in front of it, so any local process could otherwise name its own address. A container behind a proxy sets the proxy's address or subnet; `*` (or a `/0` network) is accepted with a startup warning, because uvicorn then takes the leftmost entry, which a proxy that appends to the header passes on as the caller wrote it.
+
 ### 4.6a Password policy
 
 NIST SP 800-63B alignment, which is mostly about *removing* rules:
@@ -662,7 +671,10 @@ inherent to self-signed and exactly why `provided` exists.
 - Audit events recorded the reverse proxy's address as the client IP. `proxy_headers`
   is now on with `FORWARDED_ALLOW_IPS` deciding whose `X-Forwarded-For` is believed,
   defaulting to localhost only so the header can't be forged by anything that reaches
-  the port.
+  the port. Two later amendments (2026-12-09, §4.6): the Mac app, where every caller *is*
+  localhost and none is a proxy, turns forwarded headers off; and `*` starts with a
+  warning naming the fix, the proxy's address or subnet, which the compose file now
+  advises in place of the wildcard it used to offer.
 
 **Bonus:** replacing `fastapi run` with `app/serve.py` (which calls
 `configure_logging()` before `uvicorn.run(..., log_config=None)`) eliminated the
