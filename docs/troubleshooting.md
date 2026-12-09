@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§40, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§42, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -84,6 +84,8 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
 - **§39** ["A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"](#39-a-connections-collections-say-skipped-and-nothing-new-arrives-from-its-jamf-pro)
 - **§40** ["A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"](#40-a-request-is-refused-with-413-the-request-body-is-larger-than-the-2-mib-this-server-accepts)
+- **§41** ["The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"](#41-the-devices-list-refuses-os-version-matches-regex-the-os-version-regular-expression-is-invalid-or-exceeded-the-database-time-limit)
+- **§42** ["A list filter is refused as too long: *String should have at most 255 characters*"](#42-a-list-filter-is-refused-as-too-long-string-should-have-at-most-255-characters)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5450,3 +5452,47 @@ The pages and Jamf Pro's webhooks send kilobytes, and the MCP endpoint holds its
 3. **A LoonInspect page shows the sentence**, or a Jamf Pro webhook for one of those two events
    draws it: that is a defect in LoonInspect, not a setting to change. Report the `path` from
    the log line and what the page was doing (§8).
+
+## 41. "The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"
+
+`GET /api/devices` and `GET /api/devices/export.csv` with `osVersionOperator=regex` (the
+Devices page's **OS version matches regex**) match the pattern in the database, under the same
+time limit the device filter's EA regex conditions use. The Devices page shows either sentence
+in place of the table.
+
+1. ***The OS version regular expression is invalid. Check brackets and escapes, or choose 'OS
+   version is' for one exact version.***: the database could not read the pattern. It reads
+   PostgreSQL's regular-expression syntax, which takes the patterns a version needs (`^15\.`,
+   `^14\.[5-7]`, `^(14|15)\.`) as most tools do. Two differences show up in practice: a named
+   group (`(?P<name>…)`) is refused, and `\b` is not a word boundary there (`\y` is). Check for
+   an unclosed bracket or parenthesis, then try again. An unreadable pattern is refused, never
+   answered as an empty list, so an empty list means the pattern was read and no Mac's reported
+   OS version matches it.
+2. ***The regex device filter exceeded the database time limit. Simplify the expression or select
+   a narrower Jamf connection and retry.***: one statement of the request ran past five seconds,
+   or the database's own stricter limit. Nested repetition (`(.?){40}`) and back-references
+   (`\1`) are the usual cause, and a version pattern needs neither. Filtering by connection,
+   site or department as well leaves fewer Macs to test.
+3. The match is case-sensitive, and a Mac that reported no OS version never matches. To see what
+   the Macs report, list them with no OS version filter and read the OS version column.
+
+## 42. "A list filter is refused as too long: *String should have at most 255 characters*"
+
+`GET /api/devices`, `GET /api/devices/export.csv`, `GET /api/changes` and
+`GET /api/jamf-patch/titles` answer 422 with a `detail` list whose entry reads `"type":
+"string_too_long"`, `"loc": ["query", "<filter>"]`, `"ctx": {"max_length": 255}`. The boxes on
+the Devices and Changes pages stop typing at 255 characters, so this is a script, an AI client
+or a link edited by hand. Opened as a link, the Devices page says *Failed to load devices.* and
+the Changes page says *String should have at most 255 characters*.
+
+1. The second element of `loc` names the filter. Every free-text filter of these lists is bounded
+   at 255 characters, the bound the MCP tools' text arguments carry: on the devices list `q`,
+   `osVersion`, `site`, `building` and `department`; on the change feed every text filter
+   (`q`, `artifact`, `version`, `model`, `osVersion`, `user`, `site`, `department` and the rest);
+   on the Jamf Patch titles `q`. A value that long is not a name, serial, version or identifier
+   Jamf reports, so check that the script built the value it meant to.
+2. The searches test the value against every row, and the work grows with its length; the bound
+   keeps one request's cost in proportion to the question, so one caller cannot hold the
+   database's connections from everyone else.
+3. The longer bounds are unchanged: `changedTo` on the change feed takes 512 characters,
+   `deviceScope` 12,000, and each `ea` term 1,024 (§38).

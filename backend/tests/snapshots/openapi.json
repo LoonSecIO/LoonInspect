@@ -17233,6 +17233,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17249,6 +17250,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17265,6 +17267,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17315,6 +17318,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17331,6 +17335,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17347,6 +17352,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17363,6 +17369,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17379,6 +17386,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17429,6 +17437,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17463,6 +17472,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17479,6 +17489,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17495,6 +17506,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17511,6 +17523,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17527,6 +17540,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17543,6 +17557,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17559,6 +17574,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17575,6 +17591,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -17591,6 +17608,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18038,6 +18056,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18054,6 +18073,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18064,12 +18084,14 @@
             }
           },
           {
+            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408.",
             "in": "query",
             "name": "osVersionOperator",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/VersionOperator",
-              "default": "eq"
+              "default": "eq",
+              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408."
             }
           },
           {
@@ -18079,6 +18101,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18095,6 +18118,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18111,6 +18135,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18423,6 +18448,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18439,6 +18465,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18449,12 +18476,14 @@
             }
           },
           {
+            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408.",
             "in": "query",
             "name": "osVersionOperator",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/VersionOperator",
-              "default": "eq"
+              "default": "eq",
+              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408."
             }
           },
           {
@@ -18464,6 +18493,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18480,6 +18510,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -18496,6 +18527,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {
@@ -20271,6 +20303,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 255,
                   "type": "string"
                 },
                 {

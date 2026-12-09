@@ -1,4 +1,4 @@
-"""Validate EA regex with the query engine and bound its work on inventory routes."""
+"""Validate EA and OS version regex with the query engine and bound its work on inventory routes."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -16,6 +16,12 @@ REGEX_TIMEOUT = (
     "The regex device filter exceeded the database time limit. "
     "Simplify the expression or select a narrower Jamf connection and retry."
 )
+OS_VERSION_REGEX_INVALID = (
+    "The OS version regular expression is invalid. Check brackets and escapes, or choose 'OS version is' for one exact version."
+)
+# The longest one statement may run, in milliseconds, once a caller's regular expression is part
+# of the request's queries. A stricter limit already in force is kept.
+REGEX_STATEMENT_MS = 5000
 
 
 @asynccontextmanager
@@ -28,9 +34,18 @@ async def guard_scope_queries(db):
             raise HTTPException(
                 422, "The EA regular expression is invalid. Check brackets and escapes, or use 'like' for a literal substring."
             ) from exc
-        if db.info.get("scope_regex") and state == "57014":
+        if db.info.get("version_regex") and state == "2201B":
+            raise HTTPException(422, OS_VERSION_REGEX_INVALID) from exc
+        if (db.info.get("scope_regex") or db.info.get("version_regex")) and state == "57014":
             raise HTTPException(408, REGEX_TIMEOUT) from exc
         raise
+
+
+async def _bound_statement_time(db) -> None:
+    # LOCAL settings disappear at commit/rollback and cannot leak through the pool.
+    existing = int(await db.scalar(text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")))
+    limit = min(existing or REGEX_STATEMENT_MS, REGEX_STATEMENT_MS)
+    await db.execute(text("SELECT set_config('statement_timeout', :limit, true)"), {"limit": str(limit)})
 
 
 async def scoped_read(db, operation):
@@ -64,15 +79,33 @@ async def prepare_scope(db, scope):
         return registry
     db.info["scope_regex"] = True
     async with guard_scope_queries(db):
-        # LOCAL settings disappear at commit/rollback and cannot leak through the pool.
-        existing = int(await db.scalar(text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")))
-        await db.execute(
-            text("SELECT set_config('statement_timeout', :limit, true)"), {"limit": str(min(existing or 5000, 5000))}
-        )
+        await _bound_statement_time(db)
         for pattern in sorted(patterns):
             await db.scalar(select(literal("").regexp_match(pattern, flags="i")))
 
     return registry
+
+
+async def prepare_version_regex(db, pattern: str) -> None:
+    """The device list's *OS version matches regex*, checked and bounded before any inventory read.
+
+    The pattern is the caller's, so the list matches it in Postgres, in its own WHERE clause, and
+    never with Python's `re` on the event loop: `re` has no step limit and cannot be interrupted,
+    so one pattern such as `(.?){200}x` held the whole process (every other request, the
+    scheduler, delivery to the SIEM) until it was restarted. Postgres's engine checks for
+    cancellation while it matches, so the statement time limit the device scope's regex rules
+    use bounds it too, and the guard above turns that limit into a 408 with a sentence. An
+    invalid pattern is refused here with its own sentence, where it used to be answered with an
+    empty list that read as *no Mac runs that version*; it is translated in place rather than by
+    the guard, which would name an EA when the same request also carries a scope regex."""
+    db.info["version_regex"] = True
+    await _bound_statement_time(db)
+    try:
+        await db.scalar(select(literal("").regexp_match(pattern)))
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "2201B":
+            raise HTTPException(422, OS_VERSION_REGEX_INVALID) from exc
+        raise
 
 
 async def get_scope_db(db: AsyncSession = Depends(get_db)):

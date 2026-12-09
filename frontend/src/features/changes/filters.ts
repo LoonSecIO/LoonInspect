@@ -7,6 +7,10 @@ const asLevel = (value: string | null): ChangeLevel | undefined =>
   value === "high" || value === "normal" || value === "low" ? value : undefined;
 const TEXT_KEYS = ["q", "artifact", "section", "field", "changedTo", "since", "until", "subjectId", "subjectKind", ...HIDDEN_KEYS] as const;
 
+/** The feed's bound on each text filter (`FILTER_TEXT_MAX`, `app/api/changes.py`). The boxes stop
+ *  typing there, rather than send a value the feed refuses with a line that names no box. */
+export const FILTER_TEXT_MAX = 255;
+
 export function filtersFromParams(params: URLSearchParams): ChangeFilters {
   return {
     ...Object.fromEntries(TEXT_KEYS.map(key => [key, params.get(key) ?? undefined])),

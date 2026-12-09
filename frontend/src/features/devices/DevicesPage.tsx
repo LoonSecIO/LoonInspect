@@ -165,8 +165,9 @@ interface DeviceTableProps {
 }
 
 // Refusals that arrive with a sentence written for the person reading the page: a device
-// scope the API cannot read (422, #961), a regex in one that ran out of time (408), and a
-// `vuln` filter nothing can answer (409, #535).
+// scope the API cannot read (422, #961), a regex in one or in *OS version matches regex*
+// that is invalid (422) or ran out of time (408), and a `vuln` filter nothing can answer
+// (409, #535).
 const REFUSALS = new Set([408, 409, 422]);
 
 /** The API's own sentence for a refusal, and only that. A validation 422 (`?page=0`) arrives

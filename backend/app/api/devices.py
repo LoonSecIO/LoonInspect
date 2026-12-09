@@ -23,7 +23,12 @@ from app.core.config import settings
 from app.core.database import get_db, get_vuln_read_db
 from app.core.device_csv import encode_rows
 from app.core.device_scope import parse_scope, scoped_devices
-from app.core.device_scope_queries import get_scope_snapshot_db, get_scope_vuln_read_db, prepare_scope
+from app.core.device_scope_queries import (
+    get_scope_snapshot_db,
+    get_scope_vuln_read_db,
+    prepare_scope,
+    prepare_version_regex,
+)
 from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.core.permissions import Permission
 from app.core.runs import successful_device_sweep
@@ -223,15 +228,20 @@ def _parse_version(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", value))
 
 
+# The comparisons evaluated in Python over the SQL-filtered set (see the note at the end of
+# `device_selection`). `eq` and `regex` are never among them: both are WHERE clauses.
+_ORDERED_VERSION_OPERATORS = frozenset({VersionOperator.lt, VersionOperator.lte, VersionOperator.gt, VersionOperator.gte})
+
+# The bound on every free-text filter of the list and its export, the one the MCP tools' text
+# arguments carry (`app.mcp.tools.ShortText`). `q` is an ILIKE over two columns per row and a
+# regex is compiled from `osVersion`, so the work a request asks for grows with these strings;
+# 255 is longer than any hostname, serial, version or org-unit name Jamf reports.
+FILTER_TEXT_MAX = 255
+
+
 def _version_matches(device_version: str | None, operator: VersionOperator, value: str) -> bool:
     if device_version is None:
         return False
-
-    if operator == VersionOperator.regex:
-        try:
-            return re.search(value, device_version) is not None
-        except re.error:
-            return False
 
     device_tuple = _parse_version(device_version)
     target_tuple = _parse_version(value)
@@ -261,12 +271,19 @@ class DeviceSelection(NamedTuple):
 
 async def device_selection(
     db: AsyncSession = Depends(get_db),
-    q: str | None = Query(default=None),
-    os_version: str | None = Query(default=None, alias="osVersion"),
-    os_version_operator: VersionOperator = Query(default=VersionOperator.eq, alias="osVersionOperator"),
-    site: str | None = Query(default=None),
-    building: str | None = Query(default=None),
-    department: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    os_version: str | None = Query(default=None, alias="osVersion", max_length=FILTER_TEXT_MAX),
+    os_version_operator: VersionOperator = Query(
+        default=VersionOperator.eq,
+        alias="osVersionOperator",
+        description=(
+            "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; "
+            "an invalid one is refused (422) and one that runs past the database's time limit answers 408."
+        ),
+    ),
+    site: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    building: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    department: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     managed: bool | None = Query(default=None),
     supervised: bool | None = Query(default=None),
     platform: str | None = Query(default=None, max_length=16),
@@ -320,6 +337,11 @@ async def device_selection(
         stmt = stmt.where((Device.hostname.ilike(like)) | (Device.serial_number.ilike(like)))
     if os_version and os_version_operator == VersionOperator.eq:
         stmt = stmt.where(Device.os_version == os_version)
+    elif os_version and os_version_operator == VersionOperator.regex:
+        # Matched by Postgres under a statement time limit, never by Python's `re` on the event
+        # loop (`prepare_version_regex` says why). Case-sensitive, as `re.search` was.
+        await prepare_version_regex(db, os_version)
+        stmt = stmt.where(Device.os_version.regexp_match(os_version))
     if site:
         stmt = stmt.where(Device.site == site)
     if building:
@@ -389,15 +411,17 @@ async def device_selection(
         stmt = stmt.where(Device.id.in_(carrying))
 
     # os_version is a free-text string, and comparing it as one misorders multi-digit
-    # segments (e.g. "14.9" > "14.10"), so lt/lte/gt/gte/regex are evaluated in Python
+    # segments (e.g. "14.9" > "14.10"), so lt/lte/gt/gte are evaluated in Python
     # over the SQL-filtered set instead of pushed into the WHERE clause. Postgres could
     # express this natively — string_to_array(os_version, '.')::int[] compares
     # correctly and is indexable — but only for values that are strictly numeric dotted
     # segments, and MDM-reported versions are not reliably that ("14.5 (23F79)",
     # "10.15.7 Beta"). A cast that raises on one device's version string would take out
     # the whole page. Revisit if this list ever gets large enough for the in-Python
-    # pass to matter. The eq case (the default) stays a normal indexed SQL filter.
-    version = os_version if os_version_operator != VersionOperator.eq else None
+    # pass to matter. The eq case (the default) stays a normal indexed SQL filter, and
+    # regex is a WHERE clause above: its cost is the caller's to choose, so it is not
+    # spent on the event loop.
+    version = os_version if os_version_operator in _ORDERED_VERSION_OPERATORS else None
     return DeviceSelection(
         stmt.order_by(Device.hostname, Device.id), corpus, epoch, version, os_version_operator, page, page_size, attribute_keys
     )
