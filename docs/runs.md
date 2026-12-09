@@ -734,7 +734,12 @@ impression is made.
 not poison the session for the next device — per-device commits are the checkpoints
 that make this cheap), recorded in the run log with its identity and error
 (`device failed; sweep continues`, with `jamfId`, `serialNumber`, and the error class),
-and the sweep continues. Two exceptions deliberately pass through: `RunReclaimed`
+and the sweep continues. When the database refused one of that Mac's values — longer than
+its column, or holding a character no column takes — the error is instead a sentence naming
+the Mac, the value as closely as the database said, and where in Jamf Pro to look
+(troubleshooting §XX); the values a Mac or a Jamf admin choose are shortened to fit where
+they enter, so what is left there is an ID or a column not yet bounded. A failed device
+does not stop the sweep's device census: it counts as present (troubleshooting §16). Two exceptions deliberately pass through: `RunReclaimed`
 (the #94 fence — a reclaimed run must unwind, not absorb the signal into a failure
 count) and cancellation.
 

@@ -89,8 +89,14 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
    `devices.building_id` store; the names are cached separately in `jamf_org_units`
    (§11) and resolved for display and filtering. A rename therefore costs one row
    update and no device diffs.
+   A label is stored in a 255-character column, so a longer name is cut to 254 characters
+   and ends in `…` (`contract.fit`); the cut is the label's alone, and wherever the name is
+   also content (a computer's `general.name`, a group's definition) it is hashed whole.
 3. **Absence is absence.** `null`, `""`, `[]`, `{}` and a missing key are one thing and
-   are dropped. Strings are NFC-normalized and stripped. Timestamps that survive the
+   are dropped. Strings are NFC-normalized and stripped, and lose U+0000 and any unpaired
+   UTF-16 surrogate — the two no column holds. Every string that carried either one
+   failed to store (or, for a surrogate, to hash at all), so dropping them moved no digest
+   that exists, which is why it is not a contract-version event. Timestamps that survive the
    allowlist are reduced to UTC whole seconds (`YYYY-MM-DDTHH:MM:SSZ`); date-only
    strings pass through. Lists that carry no order — EA values, FileVault users, the
    entries of a section — are sorted. Identical entries collapse to one. `false` and `0`
@@ -104,8 +110,9 @@ Worked vectors, computed from the recipe alone and asserted against the implemen
 the same value as `devices.external_id` on the same connection, which is how the UI
 joins to the ledger. For smart groups, the group id.
 
-The head also carries `udid`, `serial_number`, and `management_id`. None of them is the
-subject key in v0; all of them are recorded so that **lineage** — the same Mac
+The head also carries `udid`, `serial_number`, and `management_id`, each in a 64-character
+column: a longer value is cut to fit and ends in `…`, so a cut one never matches a lineage
+key, which is the safe way to miss. None of them is the subject key in v0; all of them are recorded so that **lineage** — the same Mac
 re-enrolled under a new Jamf id, seen by two collectors, or repaired — can be derived
 later without a reshape. What would be irrecoverable is not recording them; the chaining
 rule is soft as long as the raw keys are kept.
@@ -429,15 +436,18 @@ did. The shape is `docs/splunk-wire-vocabulary.md` §2.
 
 **A Mac is its own category** (#183, from the same ruling), with stricter evidence and a stricter
 consequence than a group's. The census closes a **device sweep**, and only a *clean* one: it
-succeeded, it carried no RSQL `selector` — a scoped sweep says nothing about the Macs it never asked
-for — and no device failed, because a device Jamf *did* return but whose ingest failed has a stale
-`last_seen_at`, so a dirty night judges nobody. It names every computer the sweep returned across
-every page, **including the reads skipped as stale**: the monotonic guard is about what a record
-says, not whether the Mac is there, so a stale-skipped read stamps `last_seen_at` and counts as
-presence (rider 3). A census logs *device census: N observed, D departed, R returned (M by serial,
-under a new Jamf id), T in their seven-day tail, L left the fleet; matched by …*; a sweep that was
-not one says which of the three disqualified it; one the breaker refused says *device census
-refused: …*, never a healthy sentence at a louder level.
+succeeded, and it carried no RSQL `selector` — a scoped sweep says nothing about the Macs it never
+asked for. It names every computer the sweep returned across every page, **including the reads
+skipped as stale**: the monotonic guard is about what a record says, not whether the Mac is there,
+so a stale-skipped read stamps `last_seen_at` and counts as presence (rider 3) — **and the Macs
+whose ingest failed**, whose ids the sweep collects before ingesting them, so a Mac cannot depart
+through its own failure and the census still judges everyone else. (It used to refuse the whole
+census when any device failed; one Mac that failed every sweep then stopped every departure on its
+connection.) A census logs *device census: N observed, D departed, R returned (M by serial, under a
+new Jamf id), T in their seven-day tail, L left the fleet; matched by …*, plus *N Macs Jamf returned
+but this sweep failed to record counted as present* when any did; a scoped sweep says *device
+census not taken…*; one the breaker refused says *device census refused: …*, never a healthy
+sentence at a louder level.
 
 The consequence is the **seven-day tail**: an open row *is* the tail, and seven days after
 `departed_at` — the first clean census that did not name the Mac — it has **left the fleet**, out of

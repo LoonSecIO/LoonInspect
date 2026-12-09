@@ -90,6 +90,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
 - **§45** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#45-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
 - **§46** ["A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"](#46-a-password-change-says-your-password-was-not-changed-or-a-token-or-sign-in-made-during-a-reset-stops-working)
+- **§XX** ["A name or version ends in an ellipsis, or a Mac's sweep says *was not recorded*"](#xx-a-name-or-version-ends-in-an-ellipsis-or-a-macs-sweep-says-was-not-recorded)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -2369,10 +2370,11 @@ If a group detail request says “Group unavailable”, check its connection and
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
 LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a
-**clean census** may judge — a device sweep that succeeded, carried no RSQL selector and lost no
-device to a failure — and a Mac it does not name enters a **seven-day tail**: still listed, still
-counted, its row chipped *Leaving the fleet* and its page saying *Not returned by Jamf since ⟨date⟩;
-leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**, out of
+**clean census** may judge — a device sweep that succeeded and carried no RSQL selector — and a Mac
+it does not name enters a **seven-day tail**. A Mac Jamf returned that the sweep then failed to
+record still counts as present, so it never departs through its own failure, and the census judges
+everyone else. A Mac in the tail is still listed, still counted, its row chipped *Leaving the
+fleet* and its page saying *Not returned by Jamf since ⟨date⟩; leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**, out of
 the device count on the Overview — and nothing is deleted: its row, observations and whole change
 history stay, and **Show departed** in the filter bar (`includeDeparted=true`) reads it back chipped
 *Left the fleet*. A sweep that names it again puts it straight back — by Jamf computer id, or by
@@ -2386,10 +2388,13 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
    - *device census not taken; this sweep was not a clean one*, `reason=selector` → that
      collection carries an RSQL selector and proves nothing about Macs outside it. **Settings ›
      Connections › Collections**: the sweep with an empty **Selector** takes the census. Run it.
-   - the same line with `reason=device_failures` → devices failed on this sweep (see
-     `devicesFailed`, and a *device failed; sweep continues* line each). A device Jamf returned
-     but whose ingest failed has a stale presence mark, so the night judges nobody. Fix what
-     those lines name — path 1 or 2 — and the next clean sweep catches up.
+   - *device census: …; N Macs Jamf returned but this sweep failed to record counted as present,
+     not departed* → the census ran and judged every other Mac. Those N were returned by Jamf,
+     so they are present, and each keeps the inventory recorded before (`devicesFailed`, and a
+     *device failed; sweep continues* line each). Fix what those lines name — §XX when it says
+     *was not recorded*, otherwise path 1 or 2 — and the Mac records on the next sweep. Builds
+     before this one wrote *device census not taken…* with `reason=device_failures` instead and
+     departed nobody until a sweep failed no Mac at all.
    - *device census refused: only N of M Macs came back, fewer than half the fleet*, or
      *device census refused: the sweep returned no Macs at all* → departing a fleet on a short
      read is refused by design. Usually a lost privilege or a short page: path 1.
@@ -5682,3 +5687,35 @@ step below is one of them; outside the minute of a change to the account, none o
    audit file's `auth.login.succeeded` entries around the change for the address it came from.
 4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
    a password step taken before it (§20 step 2). Start again with the current password.
+
+## XX. "A name or version ends in an ellipsis, or a Mac's sweep says *was not recorded*"
+
+Every value LoonInspect keeps about a Mac's current state sits in a column of fixed width: 64
+characters for an application's version, a serial number, a UDID or a management ID; 255 for an
+application's name or bundle ID, a computer name, a site, or the name of a configuration profile,
+group or extension attribute; 32 for the macOS build and the processor architecture. A value Jamf
+reports that is longer than its column is **shortened to fit and ends in `…`**, an application
+version Jamf reports as null is stored empty, and a NUL or a broken Unicode character (an unpaired
+surrogate) is dropped — and the Mac records. The observation ledger keeps the whole value, so
+**Devices › Changes**, the Mac's history and a `device.inventory` event's application entries carry
+it whole; the Devices and Applications pages, and `addedApps` on `device.inventory.changed`, carry
+the shortened one.
+
+1. **A value ends in `…`.** Jamf reported it that long. Open the computer in Jamf Pro and read it
+   there: an application's version under Inventory › Applications is what that app's own bundle on
+   the Mac says. There is nothing to fix in LoonInspect; if the value is not one you expect, the Mac
+   is where to look. A
+   shortened version cannot match a version the vulnerability library or a Jamf patch title knows.
+2. **A device sweep's run log says *device failed; sweep continues*, and its `error` reads *Jamf
+   computer ID N (serial S) was not recorded: … it reports is longer than the 64 characters
+   LoonInspect stores* (or *… holds a character LoonInspect cannot store*).** The value is one that
+   cannot be shortened — an ID (the computer's, a department's or building's, an extension
+   attribute's) is never cut, because a cut ID names a different object — or one in a place this
+   build does not bound. The sentence names the value as closely as the database said and where on
+   the computer's record in Jamf Pro it lives. Nothing from that read of the Mac was saved, so it
+   keeps the inventory recorded before until the value changes; every other Mac records, and the
+   census still runs and counts that Mac as present (§16). Check the value the sentence names in
+   Jamf Pro. If it looks ordinary, report the run's ID and the error code the sentence ends with.
+3. **The same sentence after Update this device, or on a webhook run.** It is the same value, read
+   for one Mac: the device page shows it where the update failed, and a webhook run carries it as
+   its error. Step 2.
