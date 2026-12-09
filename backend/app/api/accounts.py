@@ -14,6 +14,7 @@ from app.core.auth import (
     Principal,
     current_principal,
     require,
+    require_session,
     revoke_all_sessions,
     revoke_all_tokens,
 )
@@ -39,6 +40,17 @@ _VALID_STATUSES = {"active", "disabled"}
 # created them — a future IdP group sync reconciles its own and must not have them
 # deleted out from under it by a human edit here.
 _MANUAL = "manual"
+
+# Every write here answers a signed-in browser session only. An account created with a password the
+# caller chose, a role granted, a password reset or a factor removed outlives the credential that did
+# it, so an API token doing any of them would turn its own revocation into no containment at all: the
+# rule token minting and password changes already follow (docs/auth-design.md §4.3).
+SESSION_ONLY = (
+    "Account changes require a signed-in browser session. An API token cannot create, change or "
+    "reset accounts or remove a second factor; sign in to LoonInspect in a browser and use "
+    "Settings › Accounts."
+)
+_ACCOUNT_WRITE = [Depends(require(Permission.ACCOUNT_WRITE)), Depends(require_session(SESSION_ONLY))]
 
 
 def _to_out(account: Account) -> AccountSummaryOut:
@@ -116,7 +128,7 @@ async def list_accounts(db: AsyncSession = Depends(get_db)) -> list[AccountSumma
     "",
     response_model=AccountSummaryOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require(Permission.ACCOUNT_WRITE))],
+    dependencies=_ACCOUNT_WRITE,
 )
 async def create(
     payload: AccountCreateRequest,
@@ -173,7 +185,7 @@ async def get_account(account_id: str, db: AsyncSession = Depends(get_db)) -> Ac
 @router.patch(
     "/{account_id}",
     response_model=AccountSummaryOut,
-    dependencies=[Depends(require(Permission.ACCOUNT_WRITE))],
+    dependencies=_ACCOUNT_WRITE,
 )
 async def update_account(
     account_id: str,
@@ -245,16 +257,24 @@ async def update_account(
 @router.post(
     "/{account_id}/reset-password",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require(Permission.ACCOUNT_WRITE))],
+    dependencies=_ACCOUNT_WRITE,
 )
 async def reset_password(
     account_id: str,
     payload: PasswordResetRequest,
+    principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Administrative password reset — the only account recovery path, since there is
     no mail transport to send a reset link through."""
     account = await _get_or_404(db, account_id)
+    # Your own password changes on My Account, which asks for the current one. Here it would not:
+    # a session that was taken over could set a password its owner does not know.
+    if account.id == principal.account.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You cannot reset your own password here. Use Change password on My Account, which asks for the current one.",
+        )
 
     result = await db.execute(select(AuthIdentity).where(AuthIdentity.account_id == account.id, AuthIdentity.provider == "local"))
     identity = result.scalar_one_or_none()
@@ -279,7 +299,7 @@ async def reset_password(
     logger.warning("password reset by administrator", extra={"account_id": account.id})
 
 
-@router.delete("/{account_id}/mfa", status_code=204, dependencies=[Depends(require(Permission.ACCOUNT_WRITE))])
+@router.delete("/{account_id}/mfa", status_code=204, dependencies=_ACCOUNT_WRITE)
 async def remove_second_factor(
     account_id: str,
     principal: Principal = Depends(current_principal),
