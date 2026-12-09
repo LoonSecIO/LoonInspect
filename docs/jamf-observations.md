@@ -381,7 +381,10 @@ so a quarantined definition id is absent from the ledger, the current-state rows
 wire alike — `canonicalize_computer(…, quarantined_extension_attributes=ids)` and
 `normalize_computer` take the same argument — and the list is part of the aperture so the
 omission is explicit. The knob is per collection (#27), since a quarantine is a property
-of how a connection is read.
+of how a connection is read. Because the aperture names it, the change log can tell a
+quarantine from a removal: an EA a read left out is compared, once a later read admits it,
+with the last read that admitted it — never as one read removing it and the next adding it
+back ([`change-log.md`](change-log.md) §3).
 
 ---
 
