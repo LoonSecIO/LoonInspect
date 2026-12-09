@@ -5324,7 +5324,8 @@
                   "unreachable",
                   "unusable_reply",
                   "budget_exhausted",
-                  "busy"
+                  "busy",
+                  "listener_unverified"
                 ],
                 "type": "string"
               },

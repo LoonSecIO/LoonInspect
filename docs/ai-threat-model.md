@@ -38,7 +38,10 @@ away, and an EA that echoes a file the user owns is a one-line script.
   prompt. Sits behind SYSTEM_WRITE and CSRF.
 - **The model endpoint.** Ollama on the host, a shim, OpenAI, Anthropic, a corporate
   gateway — or whatever is at the URL the operator typed. It sees everything sent and it
-  chooses everything returned. Treated as hostile on the way back.
+  chooses everything returned. Treated as hostile on the way back. A loopback URL does not
+  make it the operator's: on a Mac every user account shares 127.0.0.1, so `127.0.0.1:1976`
+  is whichever account's program holds the port. The native Mac app checks that the listener
+  belongs to its own macOS user account before each call (§9, 2026-12-09).
 - **The reader of the UI.** The operator or an auditor; what a model wrote is rendered in
   front of them.
 - **The SIEM.** Never a reader of model output, by doctrine. That has to stay true by
@@ -247,6 +250,17 @@ Kyle, 2026-11-28, on script text (#976). Keep only the current encrypted body.
 Change reports say the script changed and omit its digest. Inference requires verified
 on-device execution. Current adapters cannot establish that fact and withhold the body.
 
+Kyle, 2026-12-09, on loopback endpoints in the Mac app: "Prove the listener." A loopback
+address is the Mac's, shared by every user account on it, so it proves neither that a
+request stays with the operator's own model nor who reads the key sent with it. Before any AI
+call to a loopback address (the Apple card on 1976, Ollama on 11434, any keyed local server),
+the native Mac app confirms through lsof that a process of its own macOS user account is
+listening there, dials only the address confirmed, and otherwise refuses as
+`listener_unverified` before a fact, a question or a key is sent. The check is in the adapters'
+one door, so the unattended inventory-summary worker is held to it with every interactive
+slot. Containers are unchanged: their loopback is their own. This does not make a confirmed
+listener on-device execution; script text stays withheld as above.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -255,7 +269,9 @@ and a total byte cap; static instructions and JSON data stay separate (P2/P3).
 `test_exclusion_ranking.py` exercises hostile labels, malformed and invented outputs,
 DNS failures and mixed public/private answers, and IP pinning with preserved TLS identity.
 The endpoint gate and committed field disclosure precede the call; the adapter remains
-the only bounded HTTP door. The Data Sharing renderer is included in S4's text-only scan.
+the only bounded HTTP door. "Local" is an address (loopback, RFC 1918, unique-local), not an
+owner: in the Mac app the door also confirms that a loopback listener is this account's (§9,
+2026-12-09). The Data Sharing renderer is included in S4's text-only scan.
 Database tests verify permissions, both switches, local-only endpoints, disclosure before
 sending, and no change to saved exclusions. Model influence is limited to an explicitly
 labelled ordering and classification of code-built candidates; applying an exclusion still

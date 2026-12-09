@@ -50,6 +50,13 @@ the community-sharing choice. Review it there and under **Settings › Data Shar
 collecting production inventory. Connection secrets are encrypted in the database with a key
 in login Keychain; the database itself is not encrypted by LoonInspect.
 
+An AI card for this Mac — Apple's `fm serve` on 127.0.0.1:1976, Ollama on 127.0.0.1:11434 — names
+a loopback port, and every user account on the Mac shares loopback: the port is whichever
+account's program holds it. Before each AI request to a loopback address, the app checks that a
+program of its own macOS user account is listening there, and sends nothing otherwise
+([troubleshooting §48](troubleshooting.md#48-an-ai-request-in-looninspectapp-says-nothing-was-sent-to-127001)).
+Start `fm serve` or the model server in the same user account as LoonInspect.
+
 Copying the DMG to another Mac installs the software, not the existing instance's accounts,
 connections or inventory. Those stay in Application Support and Keychain. Moving an existing
 instance requires the matching database and secrets described under [Backup](#backup).

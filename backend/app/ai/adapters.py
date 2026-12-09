@@ -30,13 +30,22 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   line, not in the reply. Errors describe the response, never the request.
 - **Failures expose status and next checks, never upstream text.** An error body or
   transport exception can echo the saved key or prompt, even when it is valid JSON.
+- **In the Mac app, a loopback port is not proof of this account.** Every user account on a
+  Mac shares 127.0.0.1, so whoever bound 1976 or 11434 after the operator's own server quit
+  would receive the facts, the question and the saved key. Before anything is built or sent,
+  the door asks lsof whether a program of this macOS account is listening at the loopback
+  address the call would reach, dials only an address it proved, and otherwise refuses as
+  ``listener_unverified`` (``_proven_listener``). A container's loopback is its own, so a
+  container is not asked.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
+import socket
 import time
 import weakref
 from collections import Counter
@@ -49,6 +58,7 @@ from urllib.parse import quote
 
 import httpx
 
+from app.ai import host_detect
 from app.ai.providers import Wire
 from app.core.context import get_actor
 from app.core.outbound_errors import http_failure, transport_failure
@@ -73,6 +83,19 @@ ACCOUNT_BUSY = (
     "so that one person's questions cannot keep the model from everyone else's. Wait for that "
     "answer (it may be in another tab, or a script using one of this account's API tokens), then ask again."
 )
+LISTENER_UNVERIFIED = "listener_unverified"
+LISTENER_NOT_THIS_ACCOUNT = (
+    "Nothing was sent to {where}: no program in the macOS user account running LoonInspect is listening "
+    "there, and another user account on this Mac may hold that port. Start fm serve or your model server "
+    "in this user account, then retry."
+)
+LISTENER_UNCHECKED = (
+    "Nothing was sent to {where}: LoonInspect could not check which macOS user account is listening there, "
+    "and another user account on this Mac may hold that port. Retry; if this repeats, check that "
+    "lsof -nP -iTCP:{port} -sTCP:LISTEN answers in Terminal."
+)
+# A name the Mac app must resolve to learn whether it means loopback; a dead resolver costs this.
+_RESOLVE_SECONDS = 2.0
 MAX_MODELS_LISTED = 500
 MAX_MODEL_ID_CHARS = 200
 
@@ -131,9 +154,12 @@ class AdapterError(Exception):
     """The call did not produce a usable answer, and which way it failed.
 
     ``kind`` is one of ``unreachable`` | ``timeout`` | ``http_status`` | ``malformed`` |
-    ``too_large`` | ``busy``; ``status`` is set for ``http_status``. ``busy`` sent nothing
-    and waited for nothing: the calling account already had a call in progress
-    (``MAX_CALLS_PER_ACCOUNT``). The message is safe to show verbatim.
+    ``too_large`` | ``busy`` | ``listener_unverified``; ``status`` is set for
+    ``http_status``. ``busy`` sent nothing and waited for nothing: the calling account
+    already had a call in progress (``MAX_CALLS_PER_ACCOUNT``). ``listener_unverified``
+    sent nothing either: in the Mac app, no program of this macOS account was found
+    listening at the loopback address (``_proven_listener``). The message is safe to show
+    verbatim.
     """
 
     def __init__(self, kind: str, message: str, *, status: int | None = None) -> None:
@@ -394,6 +420,62 @@ async def _account_turn(*, background: bool = False):
 PreparedBody = Callable[[], Awaitable[dict[str, Any]]]
 
 
+async def _loopback_addresses(host: str, port: int) -> list[str]:
+    """The loopback addresses a connection to ``host`` may reach, in the resolver's order:
+    the literal itself, or what a name such as ``localhost`` resolves to. An unresolvable
+    name has none here, and its dial fails the same way, as ``unreachable``."""
+    try:
+        candidates = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            async with asyncio.timeout(_RESOLVE_SECONDS):
+                infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError, TimeoutError):
+            return []
+        candidates = []
+        for info in infos:
+            with suppress(ValueError):
+                candidates.append(ipaddress.ip_address(info[4][0]))
+    plain = (getattr(address, "ipv4_mapped", None) or address for address in candidates)
+    return list(dict.fromkeys(str(address) for address in plain if address.is_loopback))
+
+
+async def _proven_listener(url: str, connect_ip: str | None) -> str | None:
+    """The address to dial: in the Mac app, for a loopback destination, one a program of this
+    macOS account is listening at, or ``AdapterError('listener_unverified')`` before anything
+    is sent. Every other destination, and every call in a container, keeps ``connect_ip``.
+
+    The proved address is pinned (``connect_ip``), so a name with more than one loopback
+    answer (``localhost`` is ``::1`` and ``127.0.0.1``) cannot connect to the one another
+    account holds, and no proxy from the environment stands between. What remains is the
+    moment between lsof's answer and the connection, at most ``LISTENER_CACHE_SECONDS`` plus
+    building the request: a server of this account that quits inside it can be replaced."""
+    if not host_detect.is_native_mac_app():
+        return connect_ip
+    target = httpx.URL(url)
+    port = target.port or (443 if target.scheme == "https" else 80)
+    addresses = await _loopback_addresses(connect_ip or target.host, port)
+    if not addresses:
+        return connect_ip
+    unchecked = False
+    for address in addresses:
+        owned = await host_detect.listening_in_this_account(address, port)
+        if owned:
+            return address
+        unchecked = unchecked or owned is None
+    # Named as the card names it (``localhost``), so the operator recognises their Base URL.
+    shown = target.host
+    where = f"[{shown}]:{port}" if ":" in shown else f"{shown}:{port}"
+    words = LISTENER_UNCHECKED if unchecked else LISTENER_NOT_THIS_ACCOUNT
+    logger.warning(
+        "ai wire: nothing sent to %s: no program of this macOS user account was proved listening there "
+        "(lsof %s); start fm serve or the model server in this account, another account may hold the port",
+        where,
+        "did not answer" if unchecked else "found none",
+    )
+    raise AdapterError(LISTENER_UNVERIFIED, words.format(where=where, port=port))
+
+
 async def _request(
     method: str,
     url: str,
@@ -409,43 +491,43 @@ async def _request(
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
     limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
-    extensions = {}
-    if connect_ip is not None:
-        original = httpx.URL(url)
-        headers = {"Host": original.netloc.decode(), **headers}
-        extensions["sni_hostname"] = original.host
-        url = str(original.copy_with(host=connect_ip))
     try:
         async with asyncio.timeout(timeout_seconds):
-            async with (
-                _account_turn(),
-                _wire_slots(),
-                httpx.AsyncClient(
+            async with _account_turn(), _wire_slots():
+                # Asked holding the slot, so the answer is as fresh as it can be when the request
+                # leaves; before the body is built, so a refusal has built and sent nothing.
+                connect_ip = await _proven_listener(url, connect_ip)
+                extensions = {}
+                if connect_ip is not None:
+                    original = httpx.URL(url)
+                    headers = {"Host": original.netloc.decode(), **headers}
+                    extensions["sni_hostname"] = original.host
+                    url = str(original.copy_with(host=connect_ip))
+                async with httpx.AsyncClient(
                     timeout=limits, transport=transport, follow_redirects=False, trust_env=connect_ip is None
-                ) as client,
-            ):
-                if prepare_body is not None:
-                    json_body = await prepare_body()
-                if on_dispatch:
-                    on_dispatch()
-                if admit_metadata is not None:
-                    await admit_metadata()
-                async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
-                    chunks: list[bytes] = []
-                    size = 0
-                    async for chunk in response.aiter_bytes():
-                        size += len(chunk)
-                        if size > MAX_RESPONSE_BYTES:
-                            raise AdapterError(
-                                "too_large",
-                                f"the reply exceeded {MAX_RESPONSE_BYTES // 1024} KiB and was cut off",
-                            )
-                        chunks.append(chunk)
-                    return _Reply(
-                        status=response.status_code,
-                        content_type=response.headers.get("content-type", ""),
-                        body=b"".join(chunks),
-                    )
+                ) as client:
+                    if prepare_body is not None:
+                        json_body = await prepare_body()
+                    if on_dispatch:
+                        on_dispatch()
+                    if admit_metadata is not None:
+                        await admit_metadata()
+                    async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
+                        chunks: list[bytes] = []
+                        size = 0
+                        async for chunk in response.aiter_bytes():
+                            size += len(chunk)
+                            if size > MAX_RESPONSE_BYTES:
+                                raise AdapterError(
+                                    "too_large",
+                                    f"the reply exceeded {MAX_RESPONSE_BYTES // 1024} KiB and was cut off",
+                                )
+                            chunks.append(chunk)
+                        return _Reply(
+                            status=response.status_code,
+                            content_type=response.headers.get("content-type", ""),
+                            body=b"".join(chunks),
+                        )
     except TimeoutError as exc:
         raise AdapterError("timeout", f"no complete reply within {timeout_seconds:g} s") from exc
     except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
@@ -663,7 +745,7 @@ async def pinned_window(wire, base, model, *, key, host, transport, admit_metada
             # probe of its sibling must never forward them to a different route.
             running = await metadata(base.removesuffix("/v1") + "/api/ps", None)
         except AdapterError as exc:
-            if exc.kind == "busy":
+            if exc.kind in {"busy", LISTENER_UNVERIFIED}:
                 raise
             running = None
         if isinstance(running, dict) and isinstance(running.get("models"), list):
@@ -684,8 +766,9 @@ async def pinned_window(wire, base, model, *, key, host, transport, admit_metada
                     if isinstance(row, dict) and row.get("id") == model:
                         return positive_window(row.get("max_input_tokens" if anthropic else "max_model_len"))
     except AdapterError as exc:
-        # Busy is the caller's own other call, not a fact about this endpoint's window.
-        if exc.kind in {"timeout", "unreachable", "busy"}:
+        # Busy is the caller's own other call, and an unproved listener was never asked: neither
+        # is a fact about this endpoint's window.
+        if exc.kind in {"timeout", "unreachable", "busy", LISTENER_UNVERIFIED}:
             raise
         return None
 

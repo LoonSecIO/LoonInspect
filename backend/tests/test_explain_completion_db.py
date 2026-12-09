@@ -39,15 +39,15 @@ async def invoke(db):
     async def evidence():
         return rendered
 
-    async def call(handler, seconds=5, prepare=evidence, serial=False):
+    async def call(handler, seconds=5, prepare=evidence, serial=False, base=None):
         async with asyncio.timeout(seconds) as deadline:
             return await complete_explain(
                 db,
                 prepare,
                 provider=Provider.apple_fm if serial else provider,
                 wire=Wire.openai_chat,
-                base=config.base_url,
-                destination=config.base_url,
+                base=base or config.base_url,
+                destination=base or config.base_url,
                 host=None,
                 model=config.model,
                 key=None,
@@ -373,3 +373,31 @@ async def test_retention_lock_precedes_reader_decision(db, invoke, accounts):  #
         assert error.value.status_code == 401 and not endpoint.requests and not await _ai_rows(db)
     await invoke(endpoint)
     assert await db.scalar(select(ShareLog.id).where(ShareLog.id == locked.id)) is None
+
+
+async def test_in_the_mac_app_no_fact_is_rendered_or_disclosed_for_a_port_this_account_does_not_hold(db, invoke, monkeypatch):
+    """Where no program of this macOS account listens at the card's loopback address, Explain says
+    so as its reason before the facts are rendered or the disclosure row is written."""
+    import socket
+
+    from app.ai import host_detect
+
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "_listeners", {})
+    rendered = []
+
+    async def prepare():
+        rendered.append(True)
+        raise AssertionError("the facts were rendered for a port this account does not hold")
+
+    nobody = socket.socket()
+    nobody.bind(("127.0.0.1", 0))
+    endpoint = Recorder()
+    try:
+        result = await invoke(endpoint, prepare=prepare, base=f"http://127.0.0.1:{nobody.getsockname()[1]}/v1")
+    finally:
+        nobody.close()
+    assert result == "listener_unverified"
+    assert endpoint.requests == [] and rendered == [] and await _ai_rows(db) == []
+    attempt = await db.scalar(select(AIUsageAttempt).where(AIUsageAttempt.feature == "explain"))
+    assert (attempt.outcome, attempt.dispatched_at) == ("listener_unverified", None)

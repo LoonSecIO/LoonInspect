@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.adapters import AdapterError
+from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError
 from app.ai.changes_prompt import CALL_TIMEOUT_SECONDS
 from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
 from app.ai.providers import Provider
@@ -214,8 +214,9 @@ async def complete_click(db, answer, deadline, refresh):
     except (StoredValueUnreadable, AdapterError, HTTPException) as exc:
         if isinstance(exc.__cause__, AIRefused):
             raise exc.__cause__ from exc
-        if any(isinstance(error, AdapterError) and error.kind == "busy" for error in (exc, exc.__cause__)):
-            return "busy"
+        for error in (exc, exc.__cause__):
+            if isinstance(error, AdapterError) and error.kind in {"busy", LISTENER_UNVERIFIED}:
+                return error.kind
         return "unreachable"
     if window is None:
         return "context_window_unknown"

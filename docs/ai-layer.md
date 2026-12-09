@@ -211,6 +211,7 @@ rendered as text. A serial in Search that the question never named is dropped (r
     sentence wherever it is dialled, before the share-log row: Kyle ruled it is never quietly
     sent as `system`. An inventory summary records `apple_model_refused`. Not covered: the
     OpenAI-compatible card pointed at `fm serve` by hand; #739 records the model in the row.
+    The origin names no account either: ruling 16.
 
 15. **The serials are made up** (2026-12-09). The second example in the instructions, the
     live lane's questions, the tests and this record now name `TESTMAC001` and `TESTMAC002`.
@@ -219,6 +220,26 @@ rendered as text. A serial in Search that the question never named is dropped (r
     new bytes, so the scores in this section are the previous text's until the live lane runs
     again. `tests/test_made_up_serials.py` fails on any other serial-shaped literal under
     `backend/app/`, since everything there ships and the instructions go to every provider.
+
+16. **A loopback address is not this account** (2026-12-09, Kyle: "Prove the listener."). The
+    share log's origin `http://127.0.0.1:1976` read as *sent to the Mac*, and with it as sent to
+    the operator's own `fm serve`. It is neither on a Mac with a second user account: every
+    account shares 127.0.0.1, so once the operator's `fm serve` (or Ollama on 11434, or any keyed
+    local server) has quit, a program another account starts on that port receives the facts,
+    the question and the saved key, and its reply is stored and forwarded like any other. The
+    native Mac app now asks, at the one door every AI call dials through (`adapters._request`,
+    so the inventory-summary worker, the Prompt bar, Explain, exclusion ranking, model listing
+    and discovery alike), whether a program of this macOS user account is listening at the
+    loopback address the call would reach (`lsof -u <uid>`, answers cached two seconds per
+    port), dials only an address it proved, and otherwise refuses as `listener_unverified`
+    before the body is built or a byte is sent: *Nothing was sent to 127.0.0.1:1976: no program
+    in the macOS user account running LoonInspect is listening there, and another user account
+    on this Mac may hold that port …* (troubleshooting §48). A container is not asked; its
+    loopback is its own. What it does not do: a server of this account that quits within the
+    two seconds, or while a request is being built, can still be replaced before the
+    connection; the Mac's other addresses (its LAN address, a `.local` name) are not loopback
+    and are not asked about; and a listener held by another account has not been shown
+    refused, because this Mac has one account. The share-log row still names the origin only.
 
 **What it does.** The bar appears when the `ai_features` flag is on, AI-inference consent is on,
 and at least one provider is saved. `GET /api/changes/prompt` says which is missing, and Settings ›
@@ -376,6 +397,9 @@ What ships, where it lives, and what was proven against it.
   times out queued behind their backlog. Scheduled work and background completions are not
   counted. A request's database session ends its transaction before it waits for a slot, so a
   queued call holds no pooled connection.
+  In the Mac app the door also proves, holding its slot, that a program of this macOS user
+  account listens at a loopback destination, and refuses as `listener_unverified` otherwise
+  (ruling 16).
 - **Apple's own server (#324, same day).** macOS 27 ships `/usr/bin/fm`, and `fm serve` is an
   OpenAI-compatible server on `127.0.0.1:1976` by default: `GET /health`, `GET /v1/models`
   (ids `system`, the on-device model, and `pcc`, Private Cloud Compute), `POST
@@ -386,7 +410,8 @@ What ships, where it lives, and what was proven against it.
   ignores it), and it refuses `reasoning_effort` on `system` (400, "only supported by the
   'pcc' model"), so the Apple card sends none. Quota applies to PCC only; PCC is unavailable
   when `fm serve` was started outside the Terminal app. `fm license` shows and accepts Apple's
-  terms once.
+  terms once. The port is the Mac's, not the account's: whichever user account starts `fm serve`
+  first holds 1976 for every account (ruling 16).
 - **Compose**: `extra_hosts: ["host.docker.internal:host-gateway"]` on `app`.
 - **Tests**: `test_ai_adapters.py` (request shapes, parsing, the four failures, the URL rule,
   the provider table), `test_ai_host_detect.py` (table-driven), `test_ai_test_box_db.py`
@@ -727,7 +752,10 @@ consent, and a saved local endpoint are available. The operator selects the endp
 Apple FM and OpenAI-compatible servers are supported. Hosted providers are refused even
 with a saved key. Every resolved address must be loopback, RFC 1918, or IPv6 unique-local;
 resolution fails closed. The adapter connects to the checked IP, retaining the original
-HTTP Host and TLS server name, without environment proxies or redirects.
+HTTP Host and TLS server name, without environment proxies or redirects. Local is an address,
+not an owner: on a Mac a loopback port is every user account's, so in the Mac app the adapter
+also proves a program of this macOS account listens there before the candidates leave, and
+ranking answers 409 with that sentence when none does (ruling 16).
 
 Code builds the same candidate list as #483. The prompt includes at most 12 groups and
 three apps per group: prefixes, app names, bundle IDs, and code-derived app/device counts.

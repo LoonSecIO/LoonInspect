@@ -176,3 +176,31 @@ async def test_bad_model_answers_leave_saved_exclusions_unchanged(client, db, en
     assert "no exclusions were changed" in response.json()["detail"]
     await db.refresh(settings)
     assert list(settings.exclude_globs or []) == original
+
+
+async def test_in_the_mac_app_candidates_are_not_sent_to_a_port_this_account_does_not_hold(
+    client, db, enabled, fleet, monkeypatch
+):
+    """A local endpoint is a loopback or private address, not proof of this macOS account: where
+    no program of the account listens at the card's loopback port, ranking says so and sends nothing."""
+    import socket
+
+    from app.ai import host_detect
+
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "_listeners", {})
+    nobody = socket.socket()
+    nobody.bind(("127.0.0.1", 0))
+    port = nobody.getsockname()[1]
+    requests = []
+    monkeypatch.setattr(api, "transport_override", httpx.MockTransport(lambda request: requests.append(request)))
+    try:
+        card = {"baseUrl": f"http://127.0.0.1:{port}/v1", "model": "local"}
+        assert (await client.put("/api/system/ai/configs/openai_compatible", json=card)).status_code == 200
+        globs = list((await get_or_create_settings(db)).exclude_globs or [])
+        result = await client.post(URL, json={"provider": "openai_compatible", "globs": globs})
+    finally:
+        nobody.close()
+    assert result.status_code == 409, result.text
+    assert result.json()["detail"].startswith(f"Nothing was sent to 127.0.0.1:{port}:")
+    assert requests == []

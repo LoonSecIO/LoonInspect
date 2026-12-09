@@ -2,7 +2,7 @@
 
 from fastapi import HTTPException
 
-from app.ai.adapters import AdapterError, discover_ollama
+from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError, discover_ollama
 from app.ai.providers import Provider
 from app.core.ai import AIRefused, metadata_admission, require_ai
 
@@ -53,6 +53,10 @@ async def select_model(
             # This account's other call, not a discovery failure: falling back would only
             # meet the same refusal, and "Discovery failed" would send someone to Ollama.
             raise HTTPException(429, exc.message) from exc
+        if exc.kind == LISTENER_UNVERIFIED:
+            # Nothing was asked: the Mac app found no program of this account at the port. A
+            # fallback model is the same port, and the sentence already names what to start.
+            raise HTTPException(409, exc.message) from exc
         fallback = policy.get("fallback")
         return {
             "model": fallback,
