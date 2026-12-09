@@ -14,8 +14,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -83,6 +86,31 @@ case "in-app-update-off":
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
     print(MCPCommand.validToken(CommandLine.arguments[3]))
+case "instance-ids":
+    for _ in 0..<3 { print(Supervisor.newInstanceID()) }
+case "health-wait":
+    // Arguments: port, the start's identity, live|exited, seconds, a backend.log path. A child of this
+    // harness stands where the backend stands: /bin/sleep while it runs, /usr/bin/true once it has exited.
+    let live = CommandLine.arguments[4] == "live"
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: live ? "/bin/sleep" : "/usr/bin/true")
+    child.arguments = live ? ["30"] : []
+    try child.run()
+    if !live { child.waitUntilExit() }
+    do {
+        try Supervisor.waitForOwnHealth(
+            port: Int(CommandLine.arguments[2])!,
+            backend: Supervisor.BackendStart(process: child, instanceID: CommandLine.arguments[3]),
+            seconds: Double(CommandLine.arguments[5])!, logURL: URL(fileURLWithPath: CommandLine.arguments[6]))
+        print("accepted")
+    } catch let refused as Supervisor.HealthRefusal {
+        print("refused \(refused.answer)")
+        print(refused.failure)
+    } catch {
+        print("failed")
+        print(error)
+    }
+    if child.isRunning { child.terminate(); child.waitUntilExit() }
 default:
     fatalError("Unknown harness operation")
 }
@@ -307,6 +335,145 @@ class ShellReliabilityTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), expected)
+
+    def wait_for_health(self, answers, instance, child, seconds=60):
+        """Runs the shell's health wait against a listener of this test's on an ephemeral loopback
+        port, which gives `answers` in order and then repeats the last; returns the harness's lines,
+        how long the wait took, and how many requests the listener saw."""
+        with HealthListener(answers) as listener:
+            began = time.monotonic()
+            result = subprocess.run(
+                [str(self.executable), "health-wait", str(listener.port), instance, child, str(seconds),
+                 str(self.root / "no-backend.log")],
+                check=False, capture_output=True, text=True, timeout=seconds + 30,
+            )
+            elapsed = time.monotonic() - began
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines(), elapsed, listener.requests, listener.port
+
+    def test_health_from_another_program_is_refused_at_once(self):
+        # The port is free until the backend binds it; whatever answers there without this start's
+        # identity is not handed the window or mcp.json, and the wait does not run on to its deadline.
+        for body, said in [
+            ({"status": "ok"}, "with no instanceId"),
+            ({"status": "ok", "instanceId": EARLIER_INSTANCE}, "with another instanceId"),
+            ({"status": "ok", "instanceId": 17}, "with another instanceId"),
+            ("<html>a page</html>", "with a body that is not the backend's JSON"),
+        ]:
+            with self.subTest(body=body):
+                lines, elapsed, requests, port = self.wait_for_health([(200, body)], THIS_INSTANCE, "live")
+                self.assertEqual(lines[0], f"refused {said}")
+                sentence = "\n".join(lines[1:])
+                self.assertIn(f"Another program on this Mac answered on 127.0.0.1:{port}", sentence)
+                self.assertIn("your workspace was not opened", sentence)
+                self.assertIn(f"lsof -nP -iTCP:{port} -sTCP:LISTEN", sentence)
+                self.assertNotIn(THIS_INSTANCE, sentence)
+                self.assertEqual(requests, 1)
+                self.assertLess(elapsed, 15)
+
+    def test_this_starts_identity_from_an_exited_backend_is_refused(self):
+        lines, _, _, _ = self.wait_for_health([(200, {"status": "ok", "instanceId": THIS_INSTANCE})], THIS_INSTANCE, "exited")
+        self.assertEqual(lines[0], "failed")
+        self.assertTrue(lines[1].startswith("The backend exited while starting (status 0). Its log is "), lines)
+
+    def test_this_starts_identity_from_its_running_backend_is_accepted(self):
+        lines, _, requests, _ = self.wait_for_health(
+            [(200, {"status": "ok", "instanceId": THIS_INSTANCE})], THIS_INSTANCE, "live")
+        self.assertEqual(lines, ["accepted"])
+        self.assertEqual(requests, 1)
+
+    def test_answers_that_are_not_200_keep_the_wait_going(self):
+        # A 503 is the backend saying its database is unavailable; no identity is read from it.
+        unavailable = {"status": "unavailable", "reason": "database"}
+        lines, _, requests, _ = self.wait_for_health(
+            [(503, unavailable), (503, unavailable), (200, {"status": "ok", "instanceId": THIS_INSTANCE})],
+            THIS_INSTANCE, "live")
+        self.assertEqual(lines, ["accepted"])
+        self.assertEqual(requests, 3)
+
+    def test_each_backend_start_gets_its_own_identity(self):
+        result = subprocess.run(
+            [str(self.executable), "instance-ids"], check=False, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ids = result.stdout.split()
+        self.assertEqual(len(set(ids)), 3, ids)
+        # The shape mcp.json carries and the MCP helper accepts.
+        self.assertIn(MCP_DESCRIPTOR_ID, (MACOS / "launcher/loon_mcp.py").read_text())
+        for value in ids:
+            self.assertRegex(value, rf"^{MCP_DESCRIPTOR_ID}$")
+        # Minted inside startBackend, which the first start and every restart go through; the window
+        # and mcp.json follow only the wait for that start's own answer.
+        source = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text()
+        self.assertIn("let instanceID = Self.newInstanceID()", source.split("func startBackend(")[1].split("\n    }\n")[0])
+        self.assertEqual(source.count("newInstanceID()"), 2, "minted only in startBackend")
+        for caller in ["func start() throws -> Int {", "func restartBackend() throws {"]:
+            body = source.split(caller)[1].split("\n    }\n")[0]
+            self.assertRegex(
+                body,
+                r"let backend = try startBackend\(port: port, secrets: secrets\)\n\s+"
+                r"try waitUntilHealthy\(port: port, backend: backend\)\n\s+"
+                r"try publishMCPRuntime\(port: port, instanceID: backend\.instanceID\)",
+                caller,
+            )
+
+
+class WindowOrderTests(unittest.TestCase):
+    def test_the_window_lets_go_of_its_page_before_the_server_stops(self):
+        # macos/tests/window/run.py shows it in WebKit on a Mac with a window session; this holds the
+        # order where there is none. A page left loaded keeps asking the port, which is free once the
+        # backend stops, with its sign-in.
+        source = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text()
+        for caller, call in [
+            ("private func applyUpdateCheckChoice() {", "supervisor.restartBackend()"),
+            ("private func stopServices(", "supervisor.stop()"),
+        ]:
+            with self.subTest(caller=caller):
+                body = source.split(caller)[1].split("\n    }\n")[0]
+                self.assertIn("blankWindow {", body)
+                self.assertLess(body.index("blankWindow {"), body.index(call))
+
+
+THIS_INSTANCE = "6F0D2A4E-8B1C-4D3E-9A7F-2C5B8E1D4A60"
+EARLIER_INSTANCE = "0B9E3C7A-5D2F-4E1A-8C6B-7F4A1D2E3B95"
+# loon_mcp.read_runtime's check of a descriptor's instance_id.
+MCP_DESCRIPTOR_ID = r"[a-fA-F0-9-]{36}"
+
+
+class HealthListener:
+    """A loopback HTTP listener on an ephemeral port that answers every request with the next of
+    `answers` (status, JSON object or text), repeating the last. Stands where another program or
+    the backend would answer on the shell's port; nothing else is listening or reached."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.requests = 0
+        listener = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, body = listener.answers[min(listener.requests, len(listener.answers) - 1)]
+                listener.requests += 1
+                data = (json.dumps(body) if isinstance(body, dict) else body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json" if isinstance(body, dict) else "text/html")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 # What the backend is told with the choice on, for the harness's port, paths and secrets.

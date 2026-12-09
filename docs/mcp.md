@@ -87,8 +87,10 @@ file and checks the backend's instance identity before sending a credential. A f
 localhost URL can become stale when the app chooses a different free port.
 
 Closing the window leaves MCP available. Quitting stops it; sleep interrupts requests.
-After quitting and reopening LoonInspect, reconnect the MCP client. The bundled helper
-serves this Mac's local app only; it does not proxy a separate Docker or hosted instance.
+After quitting and reopening LoonInspect, reconnect the MCP client; also after changing
+**Check for Updates Daily**, which restarts the app's server under a new instance identity.
+The bundled helper serves this Mac's local app only; it does not proxy a separate Docker or
+hosted instance.
 
 ## 3. Connect a server or Docker deployment
 

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§46, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§47, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -90,6 +90,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
 - **§45** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#45-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
 - **§46** ["A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"](#46-a-password-change-says-your-password-was-not-changed-or-a-token-or-sign-in-made-during-a-reset-stops-working)
+- **§47** ["LoonInspect.app says another program answered on its port"](#47-looninspectapp-says-another-program-answered-on-its-port)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -3799,6 +3800,10 @@ which takes no more files: the way out is the next version, from a draft the wor
      migration, and later launches run the new ones; 180 s is many times what either takes
      (`macos-app.md` › Measurements). `backend.log` says what it was doing. Report it, with the
      last 50 lines of `backend.log` and all of `shell.log`.
+   - *Another program on this Mac answered on 127.0.0.1:N, the port LoonInspect started its server
+     on* → something other than the server this start launched answered its health check, and the
+     app stopped before loading the workspace. The step-through *LoonInspect.app says another program
+     answered on its port*, later in this file, names the program with `lsof` and says what to do.
    - *The database socket would be …, N bytes, and macOS allows 103 for a Unix socket path; the
      fallback /tmp/io.loonsec.looninspect.<uid> exists and is not a directory owned by this user*
      → a long home directory path sends the socket under `/tmp`, and something else holds that
@@ -3813,7 +3818,8 @@ which takes no more files: the way out is the next version, from a draft the wor
    up and the window is what failed, which is WebKit's and worth a report with `shell.log` (its
    *window shows* line says what the page reported). The port is in `run/port` under the support
    directory, and `curl http://127.0.0.1:$(cat ~/Library/Application\ Support/LoonInspect/run/port)/api/health`
-   answers `{"status":"ok"}` when the server is fine.
+   answers `{"status":"ok","instanceId":"…"}` when the server is fine; the identity is the one the
+   app gave this start of its server, and a new one comes with every start.
 4. **Setup asks for a claim token.** The page was opened in a browser rather than in the app's
    window. Setup is meant to happen in the window, which holds this session's token; in a
    browser the token is the *claim token* line of `logs/backend.log`, as it is for the container.
@@ -5682,3 +5688,38 @@ step below is one of them; outside the minute of a change to the account, none o
    audit file's `auth.login.succeeded` entries around the change for the address it came from.
 4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
    a password step taken before it (§20 step 2). Start again with the current password.
+
+## 47. "LoonInspect.app says another program answered on its port"
+
+The window reads **LoonInspect could not start** (or **The local service stopped**, after **Check for
+Updates Daily** changed), and the sentence under it begins *Another program on this Mac answered on
+127.0.0.1:N, the port LoonInspect started its server on*. The app starts its server on a loopback port it
+checked was free a moment before, and the server opens that port only after its database updates, a second
+or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
+opens the workspace only when `/api/health` answers with the random identity this start gave its own
+server, while that server is still running. An answer without it stops the start before the window loads
+the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP clients where to
+connect. The check itself sent that program one `GET /api/health`, with no cookie and no credential.
+
+1. **Name the program.** In Terminal, with the port from the sentence:
+   `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Its COMMAND, PID and USER columns say what is listening and which
+   account runs it. `logs/shell.log` has the matching line, *health: 127.0.0.1:N/api/health answered 200
+   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*), and
+   says whether the server LoonInspect started was still running then.
+2. **A program you know**: a development server, a tool that remembers its own port, or LoonInspect opened
+   by another account on this Mac at the same moment (COMMAND `Python`, USER that account). Quit it or move
+   it to another port, or leave it, and reopen LoonInspect: while the port is taken the app picks a free
+   one at launch. The window's address then changes, and a password manager's saved sign-in for the old
+   address may not fill ([`macos-app.md`](macos-app.md), *What it leaves out*).
+3. **Nothing is listed**: the program answered and let go of the port. Quit LoonInspect, move
+   `~/Library/Application Support/LoonInspect/preferred-port` aside so the next launch picks a new port,
+   and open the app. A start whose own server answers opens as always; every start and every restart is
+   checked the same way.
+4. **A program you do not recognize, or one another account on this Mac runs** that has no reason to be
+   listening there: report it to whoever looks after this Mac, with the `lsof` line and `shell.log`. It was
+   waiting on the port this app was about to load its workspace from. When the window read **The local
+   service stopped**, it had emptied the page it had open before the server stopped, so the page's own
+   requests did not reach that program either. The exception is a `shell.log` line just before, *the
+   window's page was not replaced with an empty one within 2 s*: then they may have, and changing the
+   password of the account that was signed in ends its sessions (§46). MCP clients meanwhile answer
+   *LoonInspect is not ready* (§29 step 5), because no `run/mcp.json` was written for them to follow.
