@@ -415,10 +415,16 @@ defect. It exists so the hop between your load balancer and this container is en
 and you can say so plainly. Browsers, and anything else that validates chains, need
 `TLS_MODE=provided` with a real certificate.
 
-**Behind a reverse proxy**, set `FORWARDED_ALLOW_IPS` to the proxy's address. Otherwise
-the audit log records the proxy's IP for every event instead of the real client's, and
-`X-Forwarded-For` is left untrusted by default because anything that can reach the port
-could otherwise forge it. Set `KEEP_ALIVE_TIMEOUT_SECONDS` above the proxy's idle timeout
+**Behind a reverse proxy**, set `FORWARDED_ALLOW_IPS` to the proxy's address, or to its
+subnet when the address changes (a compose network's subnet, from `docker network inspect`;
+a load balancer's subnets). Otherwise the audit log records the proxy's IP for every event
+instead of the real client's, and every caller shares one sign-in lockout. `X-Forwarded-For`
+is left untrusted by default because anything that can reach the port could otherwise forge
+it. Do not set `*`: the app then believes the leftmost entry, which a proxy that appends to the
+header passes on as the caller wrote it, so a caller picks the address the lockout counts and
+the audit log records. The app starts with `*` and warns that `FORWARDED_ALLOW_IPS trusts every
+address`. LoonInspect.app has nothing in front of it and believes no forwarded header.
+Set `KEEP_ALIVE_TIMEOUT_SECONDS` above the proxy's idle timeout
 too — an AWS ALB's defaults to 60 seconds, and the hosted pods' load balancer runs 130, so
 they set 135. Leave it at or below and the proxy answers an occasional blank `502` from a
 healthy app, having reused a connection the app already closed
