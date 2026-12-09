@@ -1401,8 +1401,9 @@ class UserSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # The account's credential generation this session was minted under: read before the
     # password was checked, or taken from the session a switch replaced. Live only while it
-    # is still the account's (`Account.credential_generation`).
-    credential_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # is still the account's (`Account.credential_generation`). A row written without one
+    # takes 0, which every account a containment has moved refuses: it fails closed.
+    credential_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), default=0)
 
 
 class SessionTenant(Base):
@@ -1491,7 +1492,7 @@ class ApiToken(Base):
     # The generation of the session that minted it (`UserSession.credential_generation`). A
     # password change carries the account's live tokens to the next one; disable and an
     # administrator's reset do not, so a token minted while either ran stops with the rest.
-    credential_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    credential_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), default=0)
 
 
 class Destination(Base):
