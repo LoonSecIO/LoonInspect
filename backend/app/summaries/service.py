@@ -12,7 +12,7 @@ from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
-from app.ai.adapters import AdapterError, CompletionRequest, complete
+from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError, CompletionRequest, complete
 from app.ai.providers import HostReach, Provider, apple_model_refused
 from app.api.ai import judged_endpoint
 from app.changes.derive import load_policy
@@ -474,11 +474,19 @@ async def work_one(tenant_id, *, transport=None):
             await accepted(result, "unusable")
             await finish(db, job, "failed", reason=str(exc))
         except HTTPException as exc:
-            logger.warning(
-                "inventory summary endpoint refused; " + REASONS["endpoint_refused"],
-                extra={"summary_id": str(job_id), "http_status": exc.status_code},
+            # Model discovery answers an unproved listener on this Mac as an HTTP refusal for the
+            # routes; here it keeps its own reason, which names what to start.
+            cause = exc.__cause__
+            reason = (
+                LISTENER_UNVERIFIED
+                if isinstance(cause, AdapterError) and cause.kind == LISTENER_UNVERIFIED
+                else "endpoint_refused"
             )
-            await finish(db, job, "failed", reason="endpoint_refused")
+            logger.warning(
+                "inventory summary endpoint refused; " + REASONS[reason],
+                extra={"summary_id": str(job_id), "http_status": exc.status_code, "reason": reason},
+            )
+            await finish(db, job, "failed", reason=reason)
         except AIRefused as exc:
             await finish(db, job, "dropped", reason="disabled" if isinstance(exc, AIFeaturesDisabled) else "consent_missing")
         except AdapterError as exc:

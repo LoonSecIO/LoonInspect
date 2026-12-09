@@ -156,7 +156,25 @@ keep arriving, and each reads every section instead of the collection's.
 it leaves out of the hash, exactly as a device sweep's do. A narrower collection makes each
 webhook cheaper against Jamf Pro — and makes each webhook's snapshot partial by design:
 [splunk-setup.md](splunk-setup.md) §7 says what a section outside the aperture looks like
-on the wire. The sweep keeps its own sections and is unaffected.
+on the wire.
+
+The sweep keeps its own sections, and the change log does not narrow with the webhook. Each
+section is compared with the last read that read it: a webhook that reads only applications
+logs application changes, and the next sweep compares security, local accounts, the OS and
+the rest with the sweep before it. SIP turned off, a new local admin or a macOS update between
+two sweeps is logged by the second sweep whether or not an applications-only webhook came
+between them, and the change's window starts at the sweep its old value came from
+([change-log.md](change-log.md) §3).
+
+A different quarantine on the Webhook collection and the sweep is a narrower read too: an
+extension attribute one of them leaves out is not logged as removed when the webhook skips
+it, nor as added when the sweep reads it again. The sweep compares it with the last read that
+admitted it, so a value that moved between two sweeps is logged once, as updated, whatever
+the webhooks between them left out.
+
+One limit remains: **a section's last read, or an extension attribute's, is looked for at
+most 64 spans back.** A Mac whose narrow reads moved that often between two full sweeps has
+the older sections taken as a first read at the next one: a baseline, with no change rows.
 
 ## 9. How fast: Sign-in reuse
 

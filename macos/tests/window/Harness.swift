@@ -10,6 +10,18 @@ extension NSWindow {
     @objc func isolatedTestAutosave(_ name: String) -> Bool { false }
 }
 
+/// The window's address when the fake supervisor began to stop or restart the backend.
+final class AddressAtServerStop: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: String?
+    var value: String? { lock.lock(); defer { lock.unlock() }; return recorded }
+    /// Called on the supervisor's thread; the window is read on the main thread, which is free meanwhile.
+    func record(_ web: WKWebView) {
+        let address = DispatchQueue.main.sync { MainActor.assumeIsolated { web.url?.absoluteString ?? "none" } }
+        lock.lock(); recorded = address; lock.unlock()
+    }
+}
+
 enum HarnessFailure: Error, CustomStringConvertible {
     case failed(String)
     var description: String { switch self { case .failed(let message): return message } }
@@ -126,8 +138,13 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try await eventually("committed failure reload recovers") { !web.isLoading && !web.isHidden && status.isHidden }
         print("PASS: committed-navigation failure uses the same recovery")
 
+        let atStop = AddressAtServerStop()
+        supervisor.onStop = { [web] in atStop.record(web) }
         supervisor.onUnexpectedExit?("Fixture service stopped.")
         try await eventually("failed service is stopped") { supervisor.stopCount == 1 && !status.isHidden }
+        // The page's own timers would otherwise keep asking a port any program can bind once the backend is gone.
+        try check(atStop.value == "about:blank" && web.url?.absoluteString == "about:blank",
+                  "The window still held the local page when the service was stopped: \(atStop.value ?? "never stopped")")
         try NavigationHarness.assertDisabled(delegate: delegate, web: web, reason: "service failure")
         try check(heading(status) == "The local service stopped", "Runtime failure used a startup heading")
         try check(!delegate.validateMenuItem(menuItem("reload")), "Reload enabled after service stopped")
@@ -136,7 +153,7 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         supervisor.onProgress?("Late progress", "Must not replace the failure")
         try await Task.sleep(for: .milliseconds(150))
         try check(supervisor.stopCount == 1 && heading(status) == "The local service stopped", "Duplicate event repeated cleanup or overwrote failure")
-        print("PASS: service exit disables actions, stops once, and ignores duplicate/late progress")
+        print("PASS: service exit empties the page before the stop, disables actions, stops once, and ignores duplicate/late progress")
     }
 
     private func exerciseLateStartup() async throws {
@@ -176,16 +193,22 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
               let action = item.action else { throw HarnessFailure.failed("Check for Updates Daily is not in the app menu") }
         try check(delegate.validateMenuItem(item) && item.state == .on, "Check for Updates Daily should start enabled and on")
         let before = try await requestMarker(web)
+        let page = web.url
+        let atRestart = AddressAtServerStop()
+        supervisor.onRestart = { [web] in atRestart.record(web) }
         NSApp.sendAction(action, to: delegate, from: item)
         try await eventually("the change restarts the server, then reloads the page") {
             supervisor.restartCount == 1 && !web.isLoading && !web.isHidden && status.isHidden
         }
+        try check(atRestart.value == "about:blank",
+                  "The window still held the local page when the server restarted: \(atRestart.value ?? "never restarted")")
+        try check(web.url == page, "The restart did not reload the page it replaced: \(web.url?.absoluteString ?? "none")")
         let after = try await requestMarker(web)
         try check(after != before && !supervisor.checksForUpdatesDaily && delegate.validateMenuItem(item) && item.state == .off,
                   "The choice should be stored off, the item read off, and the page be loaded again")
         supervisor.updateCheckSetByEnvironment = true
         try check(!delegate.validateMenuItem(item), "An UPDATE_CHECK in the app's environment should dim the item")
-        print("PASS: Check for Updates Daily stores the choice, restarts the server once, and reloads the page")
+        print("PASS: Check for Updates Daily empties the page, restarts the server once, and reloads the page")
     }
 }
 

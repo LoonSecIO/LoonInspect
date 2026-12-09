@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, text
 
 from app.core.runs import TRIGGER_SWEEP
 from tests.jamf_fake import HOST, FakeJamf
@@ -932,6 +932,141 @@ async def test_the_rate_floor_does_not_erase_a_failure(db, connection, jamf: Fak
     # status alarming with nothing on the collection saying what went wrong.
     assert row.last_run_summary["error"] == "jamf refused the token"
     assert not any(path.startswith("GET /api/v4/computers-inventory") for path in jamf.requests)
+
+
+# --- An inactive connection is not contacted -------------------------------------------
+
+
+async def _due_defaults(db, connection, *, failed_kind: str | None = None) -> dict[str, int]:
+    """The connection's default collections, every runnable one due a minute ago. The one
+    named by `failed_kind` carries a failure from its last run. Returns kind → id."""
+    from app.core.scheduling import RUNNABLE_KINDS
+    from app.mdm.collections import ensure_default_collections, list_collections
+
+    await ensure_default_collections(db, connection)
+    rows = {row.kind: row for row in await list_collections(db, connection.id) if row.kind in RUNNABLE_KINDS}
+    for kind, row in rows.items():
+        row.next_due_at = _now() - timedelta(minutes=1)
+        if kind == failed_kind:
+            row.last_run_at = _now() - timedelta(days=1)
+            row.last_run_status = "failed"
+            row.last_run_summary = {"error": "jamf refused the token"}
+    await db.commit()
+    return {kind: row.id for kind, row in rows.items()}
+
+
+async def _runs_on(db, connection_id: int) -> int:
+    from app.models.schema import Run
+
+    return await db.scalar(select(func.count(Run.id)).where(Run.mdm_connection_id == connection_id))
+
+
+async def test_the_tick_does_not_contact_an_inactive_connection_and_says_why(db, connection, jamf: FakeJamf) -> None:
+    """Clearing a connection's Active switch pauses its schedule.
+
+    The manual routes, the webhook and the sign-in tick already refused an inactive
+    connection; the minute tick did not, and signed in with the stored secret to sweep it
+    every day and read its groups every hour. Its due collections are now claimed — so
+    the Overview does not read them as a scheduler that stopped — and each says on its
+    row why it did not run, except one whose last run failed: a skip does not erase that.
+    """
+    from app.mdm.collections import tick_tenant
+    from app.models.schema import Collection
+
+    ids = await _due_defaults(db, connection, failed_kind="catalog")
+    connection.is_active = False
+    await db.commit()
+
+    now = _now()
+    results = await tick_tenant(db, now)
+
+    assert jamf.requests == [], f"an inactive connection was asked {sorted(set(jamf.requests))}"
+    assert not any(r.collection_id in ids.values() for r in results)
+    assert await _runs_on(db, connection.id) == 0
+
+    sweep = await db.get(Collection, ids["device_sweep"], populate_existing=True)
+    assert sweep.last_run_status == "skipped"
+    reason = sweep.last_run_summary["reason"]
+    assert "inactive" in reason and "Settings › Connections" in reason and f"/api/mdm/connections/{connection.id}" in reason
+    assert sweep.next_due_at > now, "left due, it reads as a stopped scheduler and is skipped again every minute"
+
+    catalog = await db.get(Collection, ids["catalog"], populate_existing=True)
+    assert catalog.last_run_status == "failed" and catalog.last_run_summary["error"] == "jamf refused the token"
+    assert catalog.next_due_at > now
+
+
+async def test_a_connection_made_inactive_after_the_claim_is_not_contacted(
+    db, connection, jamf: FakeJamf, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run looks again before it acquires anything.
+
+    A tick runs its claims one after another, so a connection can be made inactive after
+    its collection was claimed and before the run reaches it — behind another connection's
+    hour-long sweep. The session does not expire on commit, so the connection the run
+    holds can still read active; the change here is written beside the session, as
+    another process's request would be. Nothing is asked of Jamf, the claim is handed
+    back, and the next tick records why.
+    """
+    import app.mdm.collections as collections
+    from app.models.schema import Collection, MdmConnection
+
+    ids = await _due_defaults(db, connection)
+    held = await db.get(MdmConnection, connection.id)
+    assert held.is_active
+    real_claim = collections.claim_due
+
+    async def claim_then_deactivate(session, now=None):
+        claimed = await real_claim(session, now)
+        await session.execute(text("UPDATE mdm_connections SET is_active = false WHERE id = :id"), {"id": connection.id})
+        await session.commit()
+        return claimed
+
+    monkeypatch.setattr(collections, "claim_due", claim_then_deactivate)
+    now = _now()
+    results = await collections.tick_tenant(db, now)
+
+    assert held.is_active, "the instance the run holds is stale; only the column read sees the change"
+    assert jamf.requests == [], f"a connection made inactive after the claim was asked {sorted(set(jamf.requests))}"
+    assert await _runs_on(db, connection.id) == 0
+    mine = [r for r in results if r.collection_id in ids.values()]
+    assert mine and all(r.skipped for r in mine)
+    sweep = await db.get(Collection, ids["device_sweep"], populate_existing=True)
+    assert sweep.next_due_at <= now and sweep.last_run_status is None, "the claim is handed back, not spent"
+
+    monkeypatch.setattr(collections, "claim_due", real_claim)
+    await collections.tick_tenant(db, _now())
+    assert jamf.requests == []
+    sweep = await db.get(Collection, ids["device_sweep"], populate_existing=True)
+    assert sweep.last_run_status == "skipped" and "inactive" in sweep.last_run_summary["reason"]
+    assert sweep.next_due_at > now
+
+
+async def test_a_run_now_accepted_before_the_connection_was_made_inactive_closes_with_why(db, connection, jamf: FakeJamf) -> None:
+    """Run now took its run while the connection was active, then the connection was made
+    inactive before the background task started. The task does not contact Jamf, and the
+    run the person is watching closes failed with the reason rather than succeeding with
+    nothing in it."""
+    from app.api.collections import _run_collection_task
+    from app.core.context import system_actor_for
+    from app.core.runs import LOCK_DEVICE_SWEEP, STATUS_FAILED, TRIGGER_MANUAL, acquire
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+    from app.models.schema import Run
+
+    ids = await _due_defaults(db, connection)
+    acquisition = await acquire(
+        db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP, collection_id=ids["device_sweep"]
+    )
+    assert acquisition.started
+    job_id = acquisition.run.id
+    connection.is_active = False
+    await db.commit()
+
+    await _run_collection_task(ids["device_sweep"], system_actor_for(OPERATIONAL_TENANT_ID), OPERATIONAL_TENANT_ID, job_id)
+
+    assert jamf.requests == []
+    run = await db.get(Run, job_id, populate_existing=True)
+    assert run.status == STATUS_FAILED, f"the run was left {run.status}"
+    assert "inactive" in run.error and "Settings › Connections" in run.error
 
 
 # --- GET /api/mdm/collections: the tenant-wide list (#106) -----------------------------

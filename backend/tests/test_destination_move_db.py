@@ -4,8 +4,10 @@ path and query are shown only to a role that may use stored credentials. Gated o
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid as uuidlib
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -134,3 +136,99 @@ async def test_a_credential_in_the_url_is_shown_to_admins_only(admin, account) -
     finally:
         await reader.aclose()
         await admin.delete(f"/api/destinations/{destination_id}")
+
+
+# --- Two edits sent together ------------------------------------------------------------------
+
+DESTINATION_MOVE_REFUSED = (
+    "Changing this destination's URL requires re-entering its authSecret. The stored secret is "
+    "only ever sent to the URL it was saved against."
+)
+
+
+@pytest.fixture
+def held_lookup(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The one await between `update_destination` reading the row and writing it: the check
+    of the URL being saved. An edit whose check names `held.url` waits there for `held.go`,
+    then is checked as ever (the URLs here are address literals, so nothing is resolved)."""
+    from app.api import destinations
+
+    check = destinations.refuse_destination_resolution
+    held = SimpleNamespace(url=None, waiting=asyncio.Event(), go=asyncio.Event())
+
+    async def held_check(url: str) -> None:
+        if url == held.url:
+            held.waiting.set()
+            await held.go.wait()
+        await check(url)
+
+    monkeypatch.setattr(destinations, "refuse_destination_resolution", held_check)
+    return held
+
+
+async def _first_held_then_second(held: SimpleNamespace, first, second):
+    """Send `first`, let it reach its held check, send `second`, give it the time it would
+    need to finish on its own, then let both finish."""
+    first_task = asyncio.create_task(first)
+    await asyncio.wait_for(held.waiting.wait(), 5)
+    second_task = asyncio.create_task(second)
+    await asyncio.wait({second_task}, timeout=0.5)
+    held.go.set()
+    return await asyncio.gather(first_task, second_task)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def unauthenticated(admin):
+    """A destination at SAVED that holds no secret yet."""
+    created = await admin.post(
+        "/api/destinations",
+        json={
+            "name": f"race {uuidlib.uuid4().hex[:8]}",
+            "type": "generic_webhook",
+            "url": SAVED,
+            "authType": "none",
+            "enabled": False,
+        },
+    )
+    assert created.status_code == 201, created.text
+    yield created.json()
+    await admin.delete(f"/api/destinations/{created.json()['id']}")
+
+
+def _secured(destination: dict) -> dict:
+    """What the edit form sends to give a destination authentication: every field, URL unchanged."""
+    return {"name": destination["name"], "url": SAVED, "authType": "bearer", "authSecret": SECRET, "enabled": False}
+
+
+async def test_a_secret_added_while_a_move_is_in_flight_stays_with_its_url(admin, unauthenticated, held_lookup) -> None:
+    """SECURITY: a move of a destination with no secret passes, and judged on an unlocked
+    read it could wait on its URL check while another edit gave the destination a secret,
+    then write only its URL: the new secret went to the moved URL. Locked from the read to
+    the commit, the edit adding the secret waits for the move and lands on the moved row."""
+    path = f"/api/destinations/{unauthenticated['id']}"
+    held_lookup.url = ELSEWHERE
+    moved, secured = await _first_held_then_second(
+        held_lookup, admin.patch(path, json={"url": ELSEWHERE}), admin.patch(path, json=_secured(unauthenticated))
+    )
+    assert (moved.status_code, secured.status_code) == (200, 200), (moved.text, secured.text)
+    row = await _row(unauthenticated["id"])
+    assert (row.url, row.auth_type, row.auth_secret_encrypted) == (SAVED, "bearer", SECRET)
+
+
+async def test_a_move_sent_while_a_secret_is_being_added_is_judged_on_the_secured_row(
+    admin, unauthenticated, held_lookup
+) -> None:
+    """SECURITY: the other order. The edit adding the secret is in flight when the move
+    arrives; on an unlocked read the move committed first and the secret then landed on the
+    moved row. Locked, the move is judged on the row the edit left, and there it moves a
+    secret it does not carry: refused in the words every such move gets."""
+    path = f"/api/destinations/{unauthenticated['id']}"
+    held_lookup.url = SAVED
+    secured, moved = await _first_held_then_second(
+        held_lookup, admin.patch(path, json=_secured(unauthenticated)), admin.patch(path, json={"url": ELSEWHERE})
+    )
+    assert secured.status_code == 200, secured.text
+    assert moved.status_code == 422, moved.text
+    assert moved.json()["detail"] == DESTINATION_MOVE_REFUSED
+    row = await _row(unauthenticated["id"])
+    assert (row.url, row.auth_type, row.auth_secret_encrypted) == (SAVED, "bearer", SECRET)

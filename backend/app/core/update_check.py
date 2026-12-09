@@ -10,7 +10,7 @@ same the first time anything landed after its tag.
 **LoonSec's update service is asked by default** (#819; the block under `provider()`): `latest.tag`
 against `RELEASE`, by number. A GitHub-shaped `UPDATE_CHECK_URL` is asked as v1.1.0 asks, by commit:
 
-1. `GET /releases/latest` — the tag and the release page. GitHub's answer skips drafts and
+1. `GET /releases/latest` — the tag. GitHub's answer skips drafts and
    prereleases, and a `404` means no release has been published yet.
 2. `GET /compare/<tag>...<build sha>` — whether this build contains that tag: `ahead` or
    `identical` is current, `behind` or `diverged` is an update, and a `404` means GitHub
@@ -23,6 +23,14 @@ commit was made (`Dockerfile`), so an old tag built today would read as current.
 **Every unknown names its reason** (`docs/diagnosability.md` rule 1). Unknown still hides
 the banner — #43's rule: a check that could not answer must never look like "current" or
 like "behind" — and Settings > Support's Updates block is where the reason is read.
+
+**The release link is built here, from the tag, and never taken from an answer.** The banner links
+it beside the steps to update, and for LoonInspect.app that page is where the disk image to drag
+onto Applications is taken from. A link the provider named would let whoever answers the check
+choose where that download comes from: another host, or the project's own older, genuinely
+notarized image under a newer tag. So the link is the project's release page for the tag the
+notice names, and a tag that is not `vMAJOR.MINOR.PATCH` gets no link (the pages then link the
+list of releases). LoonSec's `latest.url` and GitHub's `html_url` are not read.
 
 **`refused` is a shared limit, on either provider.** LoonSec's update service answers `429`
 while its throttle, which every instance shares, is full. Unauthenticated api.github.com allows
@@ -108,12 +116,12 @@ class UpdateStatus:
 
 @dataclass(frozen=True)
 class _Answer:
-    """What one check found out, cached whole — the verdict and every name it carries."""
+    """What one check found out, cached whole — the verdict and every name it carries. Not a link: that is the
+    tag's, built when the status is read (`release_page`)."""
 
     update_available: bool | None
     latest_sha: str | None = None
     latest_tag: str | None = None
-    release_url: str | None = None
     reason: UpdateReason | None = None
 
 
@@ -263,7 +271,9 @@ async def _ask_service(address: str, body: dict) -> tuple[dict | None, UpdateRea
     if type(day) is int and 0 <= day < 2**31:  # the ceiling is the column's; the service's days are far below it
         latest = answer["latest"] if isinstance(answer.get("latest"), dict) else {}
         tag = latest["tag"] if isinstance(latest.get("tag"), str) else None
-        return {"last_day": day} | vars(_judged(tag, _https_or_none(latest.get("url")))) | {"reason": None}, None
+        # `latest.url` is not read. The tag's page is stored in its column instead, for an older build stepped back
+        # onto this database, which serves the column as it finds it.
+        return {"last_day": day, "release_url": release_page(tag)} | vars(_judged(tag)) | {"reason": None}, None
     if response.status_code == 429:
         logger.info("update check refused (429) by LoonSec's update service, its limit shared by all; asks again in an hour")
         return None, REASON_REFUSED
@@ -271,19 +281,30 @@ async def _ask_service(address: str, body: dict) -> tuple[dict | None, UpdateRea
     return None, REASON_UNREACHABLE
 
 
-def _judged(tag: str | None, release_url: str | None) -> _Answer:
+def _release(tag: str | None) -> tuple[int, ...] | None:
+    """A tag as the numbers of a vMAJOR.MINOR.PATCH release, or None: over 64 characters, which no release is, is
+    None before it is read as numbers (a longer run of digits than Python converts would raise)."""
+    return release_key(tag) if len(tag or "") <= 64 else None
+
+
+def _judged(tag: str | None) -> _Answer:
     """LoonSec's answer as the running build reads it: a higher vMAJOR.MINOR.PATCH than RELEASE, by number. No tag is
     `no_release`; one of another form or over 64 characters, which the service never sends, is no notice: `unreachable`."""
-    latest, names = release_key(tag) if len(tag or "") <= 64 else None, {"latest_tag": tag, "release_url": release_url}
-    if latest is None:
-        return _Answer(update_available=None, reason=REASON_UNREACHABLE if tag else REASON_NO_RELEASE, **names)
-    return _Answer(update_available=latest > release_key(RELEASE), **names)
+    if (latest := _release(tag)) is None:
+        return _Answer(update_available=None, reason=REASON_UNREACHABLE if tag else REASON_NO_RELEASE, latest_tag=tag)
+    return _Answer(update_available=latest > release_key(RELEASE), latest_tag=tag)
 
 
-def _https_or_none(value: object) -> str | None:
-    """The release page, only as an https link. It is rendered as an `href`, and the
-    provider is whatever `UPDATE_CHECK_URL` names, so anything else is dropped."""
-    return value if isinstance(value, str) and value.startswith("https://") else None
+# The project's releases, under which each release's page is `tag/<tag>` (`frontend/src/features/support/links.ts`
+# links the list itself, the fallback when there is no page to name).
+_RELEASES = "https://github.com/LoonSecIO/LoonInspect/releases/"
+
+
+def release_page(tag: str | None) -> str | None:
+    """The link the notice gives for `tag`: the project's page for that release, where its notes and LoonInspect.app's
+    disk image are. Built from the tag and nothing else (the module docstring says why no answer's link is taken), and
+    only for a vMAJOR.MINOR.PATCH tag, which is all URL-safe; any other tag gets None, and the pages link the list."""
+    return f"{_RELEASES}tag/{tag}" if _release(tag) is not None else None
 
 
 def _rate_limited(response: httpx.Response) -> bool:
@@ -336,7 +357,7 @@ async def _ask(current_sha: str) -> _Answer:
                 # A 200 that is not a release: a captive portal, a proxy's page.
                 logger.debug("update check: the latest-release answer carried no tag_name")
                 return _Answer(update_available=None, reason=REASON_UNREACHABLE)
-            names = {"latest_tag": tag, "release_url": _https_or_none(body.get("html_url"))}
+            names = {"latest_tag": tag}  # and not `html_url`: the link is the tag's (`release_page`)
 
             compare = await client.get(f"{base}/compare/{quote(tag, safe='')}...{current_sha}")
             refused = _unanswered(compare, not_found=REASON_UNKNOWN_COMMIT, **names)
@@ -402,7 +423,7 @@ async def read_update_status(db: AsyncSession) -> UpdateStatus:
         return _status_from(version, None, _Answer(update_available=None, reason=REASON_NOT_CHECKED))
     if shape == "github" or state.reason in _RETRIED:  # GitHub's is about one commit; an unanswered one names why
         return _status_from(version, state.checked_at, state)  # the row's columns carry an answer's names
-    return _status_from(version, state.checked_at, _judged(state.latest_tag, state.release_url))  # against RELEASE
+    return _status_from(version, state.checked_at, _judged(state.latest_tag))  # against RELEASE
 
 
 def _host(address: str) -> str | None:
@@ -425,7 +446,9 @@ def _status_from(version: str, checked_at: datetime | None, answer: _Answer | Up
         latest_sha=answer.latest_sha,
         checked_at=checked_at,
         latest_tag=answer.latest_tag,
-        release_url=answer.release_url,
+        # From the tag, here, for every path: the row's `release_url` is never served, so a link an older build
+        # stored from an answer goes nowhere once this build reads it.
+        release_url=release_page(answer.latest_tag),
         reason=answer.reason,
     )
 

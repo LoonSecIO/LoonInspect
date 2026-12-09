@@ -12,6 +12,7 @@ PyCharm (and, on a Mac that runs it, Firefox) an answer at all.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -370,3 +371,38 @@ class TestExtensionAttributes:
 class TestSummary:
     def test_no_matches_means_no_summary(self) -> None:
         assert summarize([]) is None
+
+    def test_a_title_with_no_date_and_no_count_is_never_the_sentence(self, device_matches) -> None:
+        """#68's sentence is a date or a count, so only a title that has one can be its subject.
+        An `unknown` line with neither, listed first beside a behind line whose count is 0, used
+        to win the tie and ship `sentenceTitleID` with no sentence, which `JamfPatchAnswer`
+        refuses on a multi-title app — failing the whole Mac."""
+        by_id = {m.title.id: m for m in device_matches["Camtasia 2022.app"]}
+        nothing = dataclasses.replace(
+            by_id["608"],
+            installed_version=None,
+            version_known=False,
+            on_latest=False,
+            state=STATE_UNKNOWN,
+            first_newer_released_at=None,
+            releases_missed=None,
+        )
+        counted = dataclasses.replace(
+            by_id["514"], on_latest=False, state=STATE_BEHIND, first_newer_released_at=None, releases_missed=0
+        )
+        summary = summarize([nothing, counted])
+        assert summary.patch_available is True
+        assert summary.sentence_title_id == "514" and summary.releases_missed == 0
+        assert summary.patch_available_since is None
+
+    def test_an_app_with_no_version_on_two_titles_carries_no_sentence(self, catalog: Catalog) -> None:
+        """A version Jamf reported null or not at all reaches the matcher as no version: every
+        line says `unknown` with no date and no count, so there is no sentence and no subject for
+        one — while both titles and the reference still are."""
+        matches = match_app(Facts(app_name="Camtasia 2022.app", bundle_id="com.techsmith.camtasia2022", versions=()), catalog)
+        assert sorted(m.title.id for m in matches) == ["514", "608"]
+        assert all(m.state == STATE_UNKNOWN and m.releases_missed is None for m in matches)
+        summary = summarize(matches)
+        assert summary.state == STATE_UNKNOWN and summary.reference_title_id in {"514", "608"}
+        assert summary.sentence_title_id is None
+        assert summary.releases_missed is None and summary.patch_available_since is None

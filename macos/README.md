@@ -55,9 +55,12 @@ credential for that profile; revoke the previous connection in LoonInspect Setti
 The adapter requires the app to be running. Closing its window keeps MCP available; quitting
 or sleeping the Mac interrupts requests. It discovers the current loopback port through the
 private `run/mcp.json` descriptor and checks the server's instance identity before sending
-the credential. It does not launch a second database or turn on network access. Reconnect
-the MCP client after quitting and reopening LoonInspect. A timed-out sync has an unknown
-outcome: inspect its run status before deliberately retrying. Requests are never retried
+the credential. The app writes that descriptor only once its server has answered with the
+identity it was started with, a new one for every start of the server. It does not launch a
+second database or turn on network access. Reconnect the MCP client after quitting and
+reopening LoonInspect, and after changing **Check for Updates Daily**, which restarts the
+server. A timed-out sync has an unknown outcome: inspect its run status before deliberately
+retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
 
@@ -328,6 +331,9 @@ its own: `UPDATE_FEED_CONFIG` names a file in place of `update-feed.conf`, and
 `bash macos/tests/run-shell-tests.sh` checks saved-port recovery, failed log/input pipes,
 watchdog behavior, export replacement and the backend's environment for each state of Check for
 Updates Daily and of the app's own environment, using temporary files and mocked signals. It
+checks the wait for the server's health against a listener of its own on a free loopback port: a
+200 without this start's identity is refused at once with the sentence that names the port, this
+start's identity from a server that has exited is refused, and from a running one accepted. It
 also holds what `shell.log` says about in-app update for each state of the bundle's two keys,
 that only `SparkleUpdater.swift` imports Sparkle and that it starts no updater, and
 (`macos/tests/test_build_number.py`) the order of the build number across a patch, a minor, a
@@ -341,8 +347,9 @@ For window recovery, native navigation/appearance and Find in Page, run `python3
 on a Mac with a logged-in graphical session. It compiles the actual delegate and views against
 fake services, serves a disposable loopback page, uses nonpersistent WebKit storage, and disables
 frame autosaving. It checks cancellation, reload, failed service cleanup, late startup
-callbacks, and that Check for Updates Daily restarts the server once and reloads the page,
-without accessing an existing installation's data. A fake stands where the Sparkle-backed updater
+callbacks, that Check for Updates Daily restarts the server once and reloads the page, and that
+the window has emptied its page by the time the server is stopped or restarted, without accessing
+an existing installation's data. A fake stands where the Sparkle-backed updater
 stands in the app, so the harness never links Sparkle; each launch checks that the updater was
 told once and that the app menu has no item for it. Find checks use synthetic content to exercise
 next/previous/wrap, case matching, Unicode and inline text, hidden/password exclusion, offscreen

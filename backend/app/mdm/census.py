@@ -124,6 +124,15 @@ def _latch_close_clause(latches_closed: int) -> str:
     )
 
 
+def _failed_present_clause(devices_failed: int) -> str:
+    """What the census did with the Macs this sweep failed to record (troubleshooting path 16)."""
+    macs = "Mac" if devices_failed == 1 else "Macs"
+    return (
+        f"{devices_failed} {macs} Jamf returned but this sweep failed to record counted as present, "
+        "not departed; each one's device failed line says what to fix"
+    )
+
+
 def _finding_close_clause(count: int) -> str:
     return (
         f"{count} open finding(s) closed on Macs that left the fleet; this does not mean fixed — "
@@ -144,13 +153,18 @@ async def _reconcile_device_census(
     """Reconcile device departures, terminal events, alerts and findings for a sweep.
 
     A deleted Mac leaves in seven days (#183) — and only ONE clean census may say so. Clean is
-    all three, each ruling out a way of departing a Mac that is still there: the sweep reached this
-    line, so it succeeded; it carried no RSQL `selector`, because a scoped sweep says nothing about
-    the Macs it never asked for; and no device failed, because a device Jamf *did* return but whose
-    ingest failed has a stale `last_seen_at`. A dirty night judges nobody, and the next clean one
-    catches up. A sweep that is not a census says so on the run rather than going quiet: the
-    operator waiting for a deleted Mac to go has to read which of the three is holding it. Commits,
-    so a departure lands with its census.
+    both, each ruling out a way of departing a Mac that is still there: the sweep reached this
+    line, so it succeeded; and it carried no RSQL `selector`, because a scoped sweep says nothing
+    about the Macs it never asked for. A sweep that is not a census says so on the run rather than
+    going quiet: the operator waiting for a deleted Mac to go has to read what is holding it.
+    Commits, so a departure lands with its census.
+
+    A Mac whose ingest failed does not spoil the census. It is in `observed_ids` all the same —
+    the sweep collects its id before ingest — so it counts as present and cannot depart through
+    its own failure, and everyone else is judged. This used to refuse the whole census instead,
+    and a value one Mac reported on every sweep then stopped every departure on its connection for
+    as long as the value stayed; there was no next clean night to catch up on. The census line says
+    how many Macs it counted present that way (`devices_failed`), beside the lines naming each.
 
     `observed_lineage` is None when this sweep's sections carry no `hardware` (#475): no serial to
     census with, so a Mac back under a new id is not recognised, and the line says which match it got
@@ -163,9 +177,9 @@ async def _reconcile_device_census(
     """
     at = datetime.now(UTC)
     fence_write(db)
-    if selector is not None or devices_failed:
+    if selector is not None:
         # Above the gate deliberately (#179 4.5): the terminal is GUARANTEED and a tail runs out on
-        # the wall clock, so a sweep too dirty to judge anybody still closes one. No census to contradict.
+        # the wall clock, so a scoped sweep, which judges nobody, still closes one. No census to contradict.
         # The latch close rides with it (#512): one departure, one act, one guarantee.
         removed = await emit_mac_removals(db, connection=connection, at=at)
         latches_closed = await close_departed_device_latches(
@@ -184,7 +198,7 @@ async def _reconcile_device_census(
                 run,
                 "info",
                 line,
-                reason="selector" if selector is not None else "device_failures",
+                reason="selector",
                 devicesFailed=devices_failed,
                 macsRemoved=removed,
                 latchesClosed=latches_closed,
@@ -236,6 +250,10 @@ async def _reconcile_device_census(
             f"{in_tail} in their seven-day tail, {left} left the fleet; "
             f"{_MATCHED_BY_ID_AND_SERIAL if observed_lineage is not None else _MATCHED_BY_ID_ONLY}"
         )
+    if devices_failed:
+        # On the refusal too: a Mac counted present is part of `observed`, so it is in the number the
+        # breaker compared, and the operator reading either sentence should know it was not recorded.
+        line += f". {_failed_present_clause(devices_failed)}"
     # On both census lines, refusal included, and on the not-a-census line above: the same words
     # wherever a latch closed, because the operator reads one of the three (`_latch_close_clause`).
     if latches_closed:
@@ -252,6 +270,7 @@ async def _reconcile_device_census(
         leftTheFleet=left,
         latchesClosed=latches_closed,
         findingsClosed=findings_closed,
+        devicesFailed=devices_failed,
         # What went on the wire, so "my SIEM saw nothing" is answerable from the run (troubleshooting §16.4).
         eventsEnqueued=emitted,
         macsRemoved=removed,

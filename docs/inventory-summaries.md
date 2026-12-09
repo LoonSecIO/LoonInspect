@@ -193,6 +193,7 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | `http_status` | The provider refused the request. Test its model, key and endpoint in Settings > AI. |
 | `malformed` | The provider returned an unsupported response shape. Check OpenAI-compatible API support. |
 | `too_large` | The provider response exceeded the size limit. Check the model's response behavior. |
+| `listener_unverified` | LoonInspect.app only: nothing was sent, because no program in the macOS user account running LoonInspect was found listening at the provider's loopback address, and another user account on this Mac may hold that port. Start fm serve or the model server in this user account (troubleshooting §48). |
 | `unsupported_number` | The reply introduced a numeric token absent from the facts, including a shortened version. Check model choice or customer emphasis; full evidence remains authoritative. |
 | `unsupported_no_change` | The reply claimed no changes despite changed evidence. Check model choice and customer emphasis. |
 | `invalid_summary` | The reply was empty, too long, multiline or contained markup. Check model choice and output behavior. |

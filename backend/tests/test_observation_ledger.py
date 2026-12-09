@@ -88,19 +88,40 @@ def _subject() -> str:
     return f"t-{uuidlib.uuid4().hex[:10]}"
 
 
-async def _record(db, connection_id, aperture_digest, raw, trigger="sweep"):
-    from app.mdm.jamf.contract import canonicalize_computer
+async def _record(db, connection_id, aperture_digest, raw, trigger="sweep", sections=None):
+    from app.mdm.jamf.contract import V0_SECTIONS, canonicalize_computer
     from app.observations.ledger import record_observation
 
     result = await record_observation(
         db,
         connection_id=connection_id,
-        observation=canonicalize_computer(raw),
+        observation=canonicalize_computer(raw, sections or V0_SECTIONS),
         aperture_digest=aperture_digest,
         trigger=trigger,
     )
     await db.commit()
     return result
+
+
+# A sweep that does not ask for `general`, and the page it gets back: Jamf fills only the
+# sections a page asked for, so the record carries no reportDate at all.
+NARROW = ("applications",)
+
+
+async def _narrow_aperture(db, connection_id) -> str:
+    from app.mdm.jamf.contract import build_aperture
+    from app.observations.ledger import ensure_aperture
+
+    aperture = build_aperture(host="ledger.jamfcloud.com", jamf_version="11.16.0", sections=NARROW, inventory_collection={})
+    digest = await ensure_aperture(db, connection_id=connection_id, aperture=aperture)
+    await db.commit()
+    return digest
+
+
+def _undated(subject: str) -> dict:
+    record = _raw(subject_id=subject)
+    record["general"] = None
+    return record
 
 
 async def _span(db, span_id):
@@ -231,6 +252,84 @@ async def test_an_older_report_is_stale_and_ignored(db, connection_id, aperture_
     assert result.outcome == "stale" and result.span_id == first.span_id
     span = await _span(db, first.span_id)
     assert span.is_current and span.observation_count == 1 and span.last_observed_at == T0
+
+
+async def test_a_read_without_device_time_keeps_the_last_report_time_and_refuses_no_newer_report(
+    db, connection_id, aperture_digest
+) -> None:
+    """A sweep that does not ask for `general` reads no reportDate. Its read is filed under the report time the
+    ledger already holds for the Mac, never under the instant it was read, so it never advances that time and an
+    unchanged head is a repeat. The Mac's next report is then taken however long before the narrow read it was
+    made — the narrow read was collected months after T0 — and the guard still refuses a report older than the
+    one on record."""
+    subject = _subject()
+    narrow = await _narrow_aperture(db, connection_id)
+    await _record(db, connection_id, aperture_digest, _raw(subject_id=subject))
+
+    first = await _record(db, connection_id, narrow, _undated(subject), sections=NARROW)
+    assert first.outcome == "changed" and first.changed_sections == ()  # a new scope, nothing else
+    span = await _span(db, first.span_id)
+    assert span.first_observed_at == span.last_observed_at == T0 and span.report_at is None
+    assert span.last_collected_at > T0 + timedelta(days=30)
+
+    again = await _record(db, connection_id, narrow, _undated(subject), sections=NARROW)
+    assert again.outcome == "repeat" and again.span_id == first.span_id
+    span = await _span(db, first.span_id)
+    assert span.last_observed_at == T0 and span.observation_count == 1
+
+    older = await _record(db, connection_id, aperture_digest, _raw(subject_id=subject, report_at=T0 - timedelta(hours=1)))
+    assert older.outcome == "stale" and older.span_id == first.span_id
+
+    newer = await _record(db, connection_id, aperture_digest, _raw(subject_id=subject, report_at=T0 + timedelta(hours=1)))
+    assert newer.outcome == "changed" and newer.previous_span_id == first.span_id
+    assert (await _span(db, newer.span_id)).last_observed_at == T0 + timedelta(hours=1)
+
+
+async def test_a_mac_first_read_without_device_time_is_on_our_clock_and_refuses_no_report(
+    db, connection_id, aperture_digest
+) -> None:
+    """With no report time on record yet, the instant the Mac was first read is the only clock there is, and the
+    span says so: one instant in both clocks and no report time behind them. A span on our clock refuses no
+    report, however old — when we read Jamf's copy of a Mac is not when the Mac reported — and a repeat of the
+    narrow read does not move that clock on."""
+    subject = _subject()
+    narrow = await _narrow_aperture(db, connection_id)
+    first = await _record(db, connection_id, narrow, _undated(subject), sections=NARROW)
+    assert first.outcome == "new"
+    span = await _span(db, first.span_id)
+    filed = span.last_observed_at
+    assert span.report_at is None and span.first_observed_at == span.first_collected_at and filed == span.last_collected_at
+
+    again = await _record(db, connection_id, narrow, _undated(subject), sections=NARROW)
+    assert again.outcome == "repeat" and (await _span(db, first.span_id)).last_observed_at == filed
+
+    report = await _record(db, connection_id, aperture_digest, _raw(subject_id=subject))
+    assert report.outcome == "changed", "a report from months before the first read is not stale against our clock"
+    taken = await _span(db, report.span_id)
+    assert taken.last_observed_at == T0 and taken.report_at == T0 and taken.last_collected_at != T0
+
+
+async def test_a_narrow_span_left_on_our_clock_by_an_older_build_refuses_no_report(db, connection_id, aperture_digest) -> None:
+    """A tenant upgraded with an applications-only sweep already running holds spans whose observed clock is the
+    instant each narrow read was collected. Those spans carry the mark `clock_is_ours` reads, so the first full
+    sweep after the upgrade takes the Mac's report instead of counting it stale."""
+    from sqlalchemy import update
+
+    from app.models.schema import ObservationSpan
+
+    subject = _subject()
+    narrow = await _narrow_aperture(db, connection_id)
+    await _record(db, connection_id, aperture_digest, _raw(subject_id=subject))
+    left = await _record(db, connection_id, narrow, _undated(subject), sections=NARROW)
+    await db.execute(
+        update(ObservationSpan)
+        .where(ObservationSpan.id == left.span_id)
+        .values(first_observed_at=ObservationSpan.first_collected_at, last_observed_at=ObservationSpan.last_collected_at)
+    )
+    await db.commit()
+
+    report = await _record(db, connection_id, aperture_digest, _raw(subject_id=subject, report_at=T0 + timedelta(hours=1)))
+    assert report.outcome == "changed" and report.previous_span_id == left.span_id
 
 
 async def test_an_aperture_change_opens_a_new_span_with_no_section_changes(db, connection_id, aperture_digest) -> None:

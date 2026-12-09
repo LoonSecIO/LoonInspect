@@ -9,9 +9,11 @@ of the ORM's view of them. Gated on RUN_DB_TESTS like the other database suites.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -482,3 +484,106 @@ async def test_a_stored_key_does_not_follow_a_moved_base_url(accounts, db, clean
     assert (await client.put(path, json=ANTHROPIC)).status_code == 200
     assert (await client.put(path, json={**moved, "apiKey": OTHER_KEY})).status_code == 200
     assert _decrypted(await _stored_key("anthropic")) == OTHER_KEY
+
+
+# --- two Saves at once ----------------------------------------------------------------------------
+
+KEY_MOVE_REFUSED = (
+    "Changing this provider's base URL requires re-entering its API key, or removing the "
+    "stored one. A stored key is only ever sent to the URL it was saved against."
+)
+# Loopback literals: allowed for an inference endpoint with or without a key, and nothing on
+# the save path resolves or dials them.
+FIRST_URL = "http://127.0.0.1:52111/v1"
+OTHER_URL = "http://127.0.0.1:52112/v1"
+RACE_PATH = "/api/system/ai/configs/openai_compatible"
+
+
+@pytest.fixture
+def held_save(monkeypatch) -> SimpleNamespace:
+    """The one await between a Save reading the card and writing it: the URL check,
+    `judged_endpoint`. A Save of `held.url` waits there for `held.go`, then is judged as ever."""
+    from app.api import ai
+
+    judge = ai.judged_endpoint
+    held = SimpleNamespace(url=None, waiting=asyncio.Event(), go=asyncio.Event())
+
+    async def judged(provider, host_reach, base_url, *, carries_key):
+        if base_url == held.url:
+            held.waiting.set()
+            await held.go.wait()
+        return await judge(provider, host_reach, base_url, carries_key=carries_key)
+
+    monkeypatch.setattr(ai, "judged_endpoint", judged)
+    return held
+
+
+async def _while_held(held: SimpleNamespace, waiting_save, other_save) -> tuple[httpx.Response, httpx.Response]:
+    """`waiting_save` reads the card and waits at its URL check while `other_save` runs to
+    completion; then it goes on to its write."""
+    waiting = asyncio.create_task(waiting_save)
+    await asyncio.wait_for(held.waiting.wait(), 5)
+    other = await other_save
+    held.go.set()
+    return await waiting, other
+
+
+@pytest.mark.parametrize("card", ["absent", "keyless"])
+async def test_a_save_that_read_no_key_cannot_move_a_key_stored_meanwhile(client, db, clean, held_save, audit_records, card):
+    """SECURITY: a Save that sends no key keeps whatever key the row holds when it is
+    written. The route's rule saw no key on its read, so it let the Save change the URL;
+    an admin's key saved for another URL while it waited then went to the Save's URL. The
+    write itself refuses that now, in the words the route uses for any such move, and the
+    card stays where the admin put it."""
+    await _flag_on(db)
+    if card == "keyless":
+        assert (await client.put(RACE_PATH, json={"baseUrl": FIRST_URL, "model": "m"})).status_code == 200
+    held_save.url = OTHER_URL
+    keyless, keyed = await _while_held(
+        held_save,
+        client.put(RACE_PATH, json={"baseUrl": OTHER_URL, "model": "m"}),
+        client.put(RACE_PATH, json={"baseUrl": FIRST_URL, "model": "m", "apiKey": KEY}),
+    )
+    assert keyed.status_code == 200 and keyed.json()["hasKey"] is True, keyed.text
+    assert keyless.status_code == 422, keyless.text
+    assert keyless.json()["detail"] == KEY_MOVE_REFUSED
+
+    listed = (await client.get("/api/system/ai/configs")).json()["configs"]
+    assert [(c["baseUrl"], c["hasKey"]) for c in listed] == [(FIRST_URL, True)]
+    assert _decrypted(await _stored_key("openai_compatible")) == KEY
+    refused = [r["metadata"] for r in audit_records if r["action"] == "ai.config.saved" and r["outcome"] == "refused"]
+    assert [r["reason"] for r in refused] == ["base_url_moved_without_key"]
+
+
+async def test_a_save_that_kept_the_url_cannot_pull_back_a_key_moved_meanwhile(client, db, clean, held_save):
+    """SECURITY: the other half. A Save that read the key at its own URL changes only the
+    model; meanwhile an admin moves the card to a new URL with a new key. Written as read,
+    the Save would put the URL back and leave the new key with it, sending that key to the
+    URL the admin moved away from."""
+    await _flag_on(db)
+    assert (await client.put(RACE_PATH, json={"baseUrl": FIRST_URL, "model": "m", "apiKey": KEY})).status_code == 200
+    held_save.url = FIRST_URL
+    kept, moved = await _while_held(
+        held_save,
+        client.put(RACE_PATH, json={"baseUrl": FIRST_URL, "model": "another-model"}),
+        client.put(RACE_PATH, json={"baseUrl": OTHER_URL, "model": "m", "apiKey": OTHER_KEY}),
+    )
+    assert moved.status_code == 200, moved.text
+    assert kept.status_code == 422, kept.text
+    assert kept.json()["detail"] == KEY_MOVE_REFUSED
+
+    listed = (await client.get("/api/system/ai/configs")).json()["configs"]
+    assert [(c["baseUrl"], c["model"], c["hasKey"]) for c in listed] == [(OTHER_URL, "m", True)]
+    assert _decrypted(await _stored_key("openai_compatible")) == OTHER_KEY
+
+
+async def test_a_save_without_a_key_still_writes_where_nothing_moves(client, db, clean):
+    """The write's condition refuses a move and nothing else: a keyless card moves freely,
+    a keyed one keeps its key at its own URL, and an absent card is created keyless."""
+    await _flag_on(db)
+    assert (await client.put(RACE_PATH, json={"baseUrl": FIRST_URL, "model": "m"})).status_code == 200
+    assert (await client.put(RACE_PATH, json={"baseUrl": OTHER_URL, "model": "m"})).status_code == 200
+    assert (await client.put(RACE_PATH, json={"baseUrl": OTHER_URL, "model": "m", "apiKey": KEY})).status_code == 200
+    kept = await client.put(RACE_PATH, json={"baseUrl": OTHER_URL, "model": "another-model"})
+    assert kept.status_code == 200 and kept.json()["hasKey"] is True, kept.text
+    assert _decrypted(await _stored_key("openai_compatible")) == KEY

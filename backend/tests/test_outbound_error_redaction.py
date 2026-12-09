@@ -115,7 +115,7 @@ def test_elastic_item_failure_keeps_only_a_validated_status(status):
     response = httpx.Response(
         200, json={"errors": True, "items": [{"create": {"status": status, "error": {"type": SECRET, "reason": FLEET}}}]}
     )
-    error = _elastic_bulk_error(response)
+    error = _elastic_bulk_error(response.content)
     assert error is not None
     assert_private(error)
     assert "status 400" in error if isinstance(status, int) else "status unknown" in error

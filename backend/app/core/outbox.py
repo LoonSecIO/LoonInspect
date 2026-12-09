@@ -13,12 +13,14 @@ that call all four stages app.main.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Collection, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
@@ -32,7 +34,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.egress import BlockedDestinationUrl, refuse_destination_resolution, refuse_insecure_destination_scheme
 from app.core.hec_fanout import fan_out
-from app.core.outbound_errors import http_failure, transport_failure
+from app.core.outbound_errors import deadline_failure, http_failure, transport_failure
 from app.core.scheduling import Schedule, next_due
 from app.core.wire import ENVELOPE, hec_event
 from app.core.wire_vocabulary import (
@@ -135,6 +137,47 @@ _BASE_BACKOFF_SECONDS = 30
 _MAX_BACKOFF_SECONDS = 3600
 _MAX_ATTEMPTS = 10
 _MAX_BACKOFF_EXPONENT = 10  # guards against an unbounded 2**n
+
+# How long one delivery request may take, end to end. httpx's `timeout=` bounds each step —
+# the connect, each read, each write — and not the request: an endpoint that sends its
+# headers and then a byte every nine seconds never trips a ten-second read timeout, and the
+# delivery pass, one sequential loop through every destination of every tenant, waited on it
+# for as long as the endpoint liked, recording nothing against it meanwhile. So every request
+# also runs under a wall-clock deadline covering the whole exchange: `_EXCHANGE_SECONDS`, plus
+# a second for every `_SEND_ALLOWANCE_BYTES_PER_SECOND` bytes it sends. The allowance is
+# there because the request-size settings may be raised on purpose (docs/splunk-setup.md §6)
+# and a bigger body takes longer to send and to be taken in: 10.9 s at the 900,000-byte
+# default, against the flat ten seconds a raised setting would otherwise start failing on.
+# Per request rather than per delivery, because a delivery may be several requests; how
+# many is set by the payload and the size setting, never by the endpoint.
+_EXCHANGE_SECONDS = 10
+_SEND_ALLOWANCE_BYTES_PER_SECOND = 1_000_000
+
+# How much of an answer is read. Only Elastic's bulk check reads the body at all, so every
+# other type reads at most `_ANSWER_READ_LIMIT_BYTES` — enough to drain an ordinary answer and
+# keep the connection for the next delivery — and closes the connection on anything longer;
+# the status already said whether the request landed. Raw bytes under
+# `Accept-Encoding: identity`, never decompressed: httpx asks for gzip by default and inflates
+# whatever comes back, about a thousand to one for zeros, so 64 kB on the wire was 64 MB held
+# in the only process. An endpoint that compresses anyway is read compressed. Elastic's answer
+# lists every document of the request, so it reads up to twice the request it answers, never
+# less than `_ELASTIC_ANSWER_FLOOR_BYTES`: what one attempt holds stays a multiple of what this
+# process chose to send, not of what the endpoint chose to answer.
+_ANSWER_READ_LIMIT_BYTES = 64 * 1024
+_ELASTIC_ANSWER_FLOOR_BYTES = 1024 * 1024
+
+# One destination's share of a delivery pass. Time the pass spends on one destination is time
+# every other destination waits — the pass is one loop, and the tick walks tenants one after
+# another — so a destination's turn in a pass ends at the first delivery to it that takes
+# `_EXCHANGE_SECONDS` or longer (one that slow is most likely as slow on the next), or once it
+# has had `_DESTINATION_PASS_SECONDS` of the pass, which is what stops an endpoint that
+# answers every request just inside the deadline. Its other due deliveries are left exactly as
+# they were for the next pass: not attempted and not counted, the state a row past
+# `_TICK_LIMIT` is in, so waiting spends none of their ten attempts. Sixty seconds is a full
+# pass of 1,000 deliveries at 60 ms each, so only a destination slower than that drains more
+# slowly than it did before the share existed. Delivering to destinations concurrently would
+# isolate them further; it is a rewrite of this loop's one session and per-delivery commit.
+_DESTINATION_PASS_SECONDS = 60
 
 # What an Elastic destination writes to when no index is configured. Data-stream
 # naming (logs-<dataset>-<namespace>) on purpose: it matches Elastic's built-in
@@ -467,13 +510,15 @@ def _elastic_bulk_requests(event: EventOutbox) -> list[bytes]:
     return elastic_bulk_bodies(record_events(payload), max_bytes=settings.record_fanout_max_request_bytes, timestamp=timestamp)
 
 
-def _elastic_bulk_error(response: httpx.Response) -> str | None:
+def _elastic_bulk_error(answer: bytes) -> str | None:
     """The bulk API's trap: HTTP 200 with per-item failures buried in the body.
     `errors: true` must surface as a delivery failure — swallow it and an Elastic
     destination with a bad mapping or index permission fails silently forever.
-    Returns the error to record, or None when every item was accepted."""
+    Returns the error to record, or None when every item was accepted. `answer` is the
+    body as `_post` read it: raw, so one compressed against `Accept-Encoding: identity`
+    reads as not JSON, which names the proxy that usually does that."""
     try:
-        body = response.json()
+        body = json.loads(answer)
     except ValueError:
         return "bulk response was not JSON. Check the configured Elastic endpoint and proxy; response body withheld."
     if not isinstance(body, dict):
@@ -491,6 +536,76 @@ def _elastic_bulk_error(response: httpx.Response) -> str | None:
         detail = http_failure(status) if status is not None else "Check Elastic mappings and permissions; response body withheld."
         return f"bulk item rejected (status {status if status is not None else 'unknown'}): {detail}"
     return "bulk response reported errors=true"
+
+
+class _Answer(NamedTuple):
+    """One delivery request as far as a delivery needs it: `failure` is the operator's
+    sentence when the request did not land (None when it did), and `body` the start of the
+    answer, raw, with `complete` saying whether that start is all of it."""
+
+    failure: str | None
+    body: bytes = b""
+    complete: bool = True
+
+
+async def _post(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    content: bytes | None = None,
+    json_body: object = None,
+    read_limit: int = _ANSWER_READ_LIMIT_BYTES,
+) -> _Answer:
+    """One POST under the outbox's bounds: a wall-clock deadline over the whole exchange
+    (`_EXCHANGE_SECONDS`) and at most `read_limit` raw bytes of the answer held
+    (`_ANSWER_READ_LIMIT_BYTES`).
+
+    Built first and sent second so the deadline can count the body httpx actually sends —
+    `json=` is encoded by httpx, exactly as `client.post` encoded it, so the bytes on the wire
+    are the ones they always were. A non-2xx is a failure before any of the body is read. A
+    2xx answer is read only up to the limit, and stopping there is not a failure: nothing but
+    Elastic's check uses the body. An answer that outruns the deadline is, even after a 2xx
+    status — as it was when a stalled body tripped httpx's read timeout — and the delivery is
+    retried, at least once as ever.
+    """
+    request = client.build_request(
+        "POST",
+        url,
+        content=content,
+        json=json_body,
+        headers={**headers, "Accept-Encoding": "identity"},
+        timeout=_EXCHANGE_SECONDS,
+    )
+    deadline = _EXCHANGE_SECONDS + len(request.content) / _SEND_ALLOWANCE_BYTES_PER_SECOND
+    try:
+        async with asyncio.timeout(deadline):
+            response = await client.send(request, stream=True)
+            try:
+                response.raise_for_status()
+                body = bytearray()
+                if response.is_stream_consumed:
+                    # Already in memory before it got here: a transport that answers from
+                    # memory, as the test suite's `httpx.MockTransport` does, and whose body
+                    # `aiter_raw` refuses to stream twice. Nothing is left to bound.
+                    body += response.content[: read_limit + 1]
+                else:
+                    async with aclosing(response.aiter_raw()) as chunks:
+                        async for chunk in chunks:
+                            body += chunk
+                            if len(body) > read_limit:
+                                break
+                if len(body) > read_limit:
+                    return _Answer(None, bytes(body[:read_limit]), complete=False)
+                return _Answer(None, bytes(body))
+            finally:
+                await response.aclose()
+    except TimeoutError:
+        return _Answer(deadline_failure(deadline))
+    except httpx.HTTPStatusError as exc:
+        return _Answer(http_failure(exc.response.status_code))
+    except httpx.HTTPError as exc:
+        return _Answer(transport_failure(exc))
 
 
 async def _attempt_elastic_delivery(
@@ -511,20 +626,21 @@ async def _attempt_elastic_delivery(
     # The bulk endpoint requires NDJSON and rejects application/json outright.
     headers["Content-Type"] = "application/x-ndjson"
     for body in _elastic_bulk_requests(event):
-        try:
-            response = await client.post(
-                _elastic_bulk_url(destination),
-                content=body,
-                headers=headers,
-                timeout=10,
+        limit = max(_ELASTIC_ANSWER_FLOOR_BYTES, 2 * len(body))
+        answer = await _post(client, _elastic_bulk_url(destination), headers=headers, content=body, read_limit=limit)
+        if answer.failure is not None:
+            return False, answer.failure
+        if not answer.complete:
+            # Not a verdict on the documents: they may all have been indexed. But `errors`
+            # cannot be trusted from part of an answer, and a delivery that cannot be checked
+            # is retried rather than counted, as any other doubt about it is.
+            return False, (
+                f"bulk response was longer than {limit:,} bytes, more than an answer to this request should be, so "
+                "whether every document was accepted could not be checked. Check the configured Elastic endpoint "
+                "and any proxy in front of it; response body withheld."
             )
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            return False, http_failure(exc.response.status_code)
-        except httpx.HTTPError as exc:
-            return False, transport_failure(exc)
 
-        error = _elastic_bulk_error(response)
+        error = _elastic_bulk_error(answer.body)
         if error is not None:
             return False, error[:500]
     return True, None
@@ -725,13 +841,9 @@ async def _attempt_hec_delivery(
     headers = _build_headers(destination)
     bodies = hec_request_bodies(event.payload, max_bytes=settings.splunk_hec_max_request_bytes)
     for body in bodies:
-        try:
-            response = await client.post(destination.url, content=body, headers=headers, timeout=10)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            return False, http_failure(exc.response.status_code)
-        except httpx.HTTPError as exc:
-            return False, transport_failure(exc)
+        answer = await _post(client, destination.url, headers=headers, content=body)
+        if answer.failure is not None:
+            return False, answer.failure
     return True, None
 
 
@@ -755,13 +867,9 @@ async def _attempt_record_delivery(
     headers = _build_headers(destination)
     bodies = record_request_bodies(event.payload, max_bytes=settings.record_fanout_max_request_bytes)
     for body in bodies:
-        try:
-            response = await client.post(destination.url, content=body, headers=headers, timeout=10)
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            return False, http_failure(exc.response.status_code)
-        except httpx.HTTPError as exc:
-            return False, transport_failure(exc)
+        answer = await _post(client, destination.url, headers=headers, content=body)
+        if answer.failure is not None:
+            return False, answer.failure
     return True, None
 
 
@@ -783,19 +891,10 @@ async def _attempt_delivery(client: httpx.AsyncClient, destination: Destination,
         # over this delivery path (prefilled ingest URL, bearer auth locked in), and a
         # second branch here would be the place the two silently drifted apart.
         return await _attempt_record_delivery(client, destination, event)
-    try:
-        response = await client.post(
-            destination.url,
-            json=_build_body(destination, event.payload),
-            headers=_build_headers(destination),
-            timeout=10,
-        )
-        response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        return False, http_failure(exc.response.status_code)
-    except httpx.HTTPError as exc:
-        return False, transport_failure(exc)
-    return True, None
+    answer = await _post(
+        client, destination.url, headers=_build_headers(destination), json_body=_build_body(destination, event.payload)
+    )
+    return answer.failure is None, answer.failure
 
 
 async def deliver_pending(db: AsyncSession) -> None:
@@ -864,6 +963,12 @@ async def deliver_pending(db: AsyncSession) -> None:
         if reason is not None:
             blocked[destination.id] = reason
 
+    # Each dialled destination's turn in this pass (`_DESTINATION_PASS_SECONDS`): the seconds
+    # it has had, and, once its turn is over, how many of its due deliveries were left for the
+    # next pass. A blocked destination is never dialled and costs the pass nothing.
+    spent: dict[int, float] = {}
+    passed_over: dict[int, int] = {}
+
     async with httpx.AsyncClient() as client:
         for delivery in due:
             destination = destinations.get(delivery.destination_id)
@@ -883,6 +988,12 @@ async def deliver_pending(db: AsyncSession) -> None:
                 # failing something the operator never actually wanted attempted.
                 continue
 
+            if destination.id in passed_over:
+                # Its turn in this pass is over. Left exactly as it was, the state a row
+                # past the ceiling is in: not attempted, not counted, due to the next pass.
+                passed_over[destination.id] += 1
+                continue
+
             if destination.id in blocked:
                 # Counted as a failed attempt, with the reason on the row the
                 # Destinations page reads, and never dialled: it backs off and
@@ -890,7 +1001,12 @@ async def deliver_pending(db: AsyncSession) -> None:
                 # setting the reason names — after either, Redrive returns these.
                 ok, error = False, blocked[destination.id]
             else:
+                started = time.monotonic()
                 ok, error = await _attempt_delivery(client, destination, event)
+                took = time.monotonic() - started
+                spent[destination.id] = spent.get(destination.id, 0.0) + took
+                if took >= _EXCHANGE_SECONDS or spent[destination.id] >= _DESTINATION_PASS_SECONDS:
+                    passed_over[destination.id] = 0
             delivery.attempt_count += 1
             delivery.last_attempted_at = now
 
@@ -941,6 +1057,28 @@ async def deliver_pending(db: AsyncSession) -> None:
             # tick: a crash after 999 accepted POSTs re-sent all 999. Now it is one. The
             # session does not expire on commit, so the rows in hand stay usable.
             await db.commit()
+
+    for destination_id, left in passed_over.items():
+        if not left:
+            continue  # nothing of its was waiting, so its turn ending held nothing back
+        destination = destinations[destination_id]
+        # Once per destination per pass, and only when something was left: the one line that
+        # says why a destination's queue moves a few deliveries a pass. A destination that
+        # succeeds slowly writes no error anywhere else.
+        logger.warning(
+            "delivery pass moved on from a slow destination: one delivery to it took the whole request deadline, "
+            "or it had its share of the pass; its other due deliveries were left unattempted for the next pass so "
+            "the other destinations were not held behind it. Check this destination's last error on the "
+            "Destinations page and how long its endpoint takes to answer",
+            extra={
+                "destination_id": destination.id,
+                "destination_name": destination.name,
+                "seconds": round(spent[destination_id], 1),
+                "deliveries_left": left,
+                "request_deadline_seconds": _EXCHANGE_SECONDS,
+                "share_seconds": _DESTINATION_PASS_SECONDS,
+            },
+        )
 
     await db.commit()
 

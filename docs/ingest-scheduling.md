@@ -16,7 +16,11 @@ Target: V0
 > next_due_at <= now RETURNING` (§5 — correct across processes without the run row), runs
 > them sequentially, and advances `next_due_at` in the row's own zone. Rate floors (§4.2)
 > are enforced on save and at claim time; a manual run affects the rate floor without resetting the interval anchor. A device
-> sweep whose connection is mid-sync is left unclaimed and retried next minute.
+> sweep whose connection is mid-sync is left unclaimed and retried next minute. A collection
+> whose connection is inactive is claimed and marked skipped with the reason, never run, and
+> the run looks again before it acquires anything, so a connection made inactive after the
+> claim is not contacted either (corrected 2026-12: the tick had stopped reading the switch
+> when it replaced the nightly cron).
 >
 > **Then #31 (2026-08-23), which took every correction §4 and §11 propose.** The mutex is
 > a `runs` row with the partial unique index on `(tenant_id, mdm_connection_id,

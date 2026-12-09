@@ -62,6 +62,55 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def inactive_reason(connection_id: int) -> str:
+    """Why a collection did not run because its connection is inactive, in the words the
+    operator has: the Connections settings page, which lists the connection as Inactive, and
+    the one switch that changes it (the API's `isActive`; the page has no toggle). Written on
+    the collection's row when the tick skips it, and onto a run that was requested and
+    then could not start."""
+    return (
+        "Not run: this collection's connection is inactive, so its schedule is paused and Jamf Pro is not "
+        "contacted. Settings › Connections lists it as Inactive; to resume, set it active again "
+        f'(PATCH /api/mdm/connections/{connection_id} with {{"isActive": true}}).'
+    )
+
+
+async def _connection_is_active(db: AsyncSession, connection_id: int) -> bool:
+    """The connection's Active switch as the database holds it now.
+
+    A column read rather than `connection.is_active`: the session does not expire on
+    commit (`app.core.database`), so a connection instance loaded by an earlier run in the
+    same tick — a sweep that took an hour — still reads the value it had then, and a
+    deactivation made in the meantime would not be seen."""
+    active = await db.scalar(select(MdmConnection.is_active).where(MdmConnection.id == connection_id))
+    return bool(active)
+
+
+async def _record_skip(db: AsyncSession, collection_id: int, reason: str) -> bool:
+    """Write a skip and its reason onto the collection's row, unless the row records a
+    failure. True when it wrote. Does not commit.
+
+    Conditional, and in SQL, for the reasons the rate floor's skip in `tick_tenant` gives:
+    a skip is this tick declining to produce a result, not a result that supersedes a
+    failure, and the instance in hand can be reading a status a reclaim has since
+    overwritten."""
+    written = (
+        await db.execute(
+            update(Collection)
+            .where(
+                Collection.id == collection_id,
+                Collection.last_run_status.is_distinct_from("failed"),
+            )
+            .values(
+                last_run_status="skipped",
+                last_run_summary={"trigger": TRIGGER_SWEEP, "reason": reason},
+            )
+            .returning(Collection.id)
+        )
+    ).scalar_one_or_none()
+    return written is not None
+
+
 def schedule_of(collection: Collection) -> Schedule:
     return Schedule(
         frequency=collection.frequency,
@@ -192,6 +241,27 @@ async def run_one_collection(
     lock_class = LOCK_CLASS_FOR_KIND.get(collection.kind)
     if lock_class is None:
         return ConnectionSyncResult(connection_id=connection.id, skipped=True, collection_id=collection.id)
+
+    # An inactive connection is not contacted: no run acquired, no sign-in, no request.
+    # `claim_due` already leaves such a connection's collections out; this is the second
+    # look, for a connection made inactive after the claim (or after Run now / Sync now
+    # answered 202) and before this frame reached it — a tick runs its claims one after
+    # another, so that gap can be a long sweep wide.
+    if not await _connection_is_active(db, connection.id):
+        logger.info(
+            "collection not run: its connection is inactive; Settings › Connections lists it as Inactive",
+            extra={"collection_id": collection.id, "connection_id": connection.id, "trigger": trigger},
+        )
+        if run is None:
+            # Nothing acquired. The tick hands the claim back, as it does for any skip,
+            # and the next claim records the reason on the row — or runs it, if the
+            # connection was made active again in between.
+            return ConnectionSyncResult(connection_id=connection.id, skipped=True, collection_id=collection.id)
+        # A run handed in was acquired for someone who asked while the connection was
+        # active, and is the jobID they are watching: it closes failed, with the reason.
+        return ConnectionSyncResult(
+            connection_id=connection.id, ok=False, error=inactive_reason(connection.id), collection_id=collection.id
+        )
 
     owned = run is None
     if run is None:
@@ -381,22 +451,26 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
     on. A device sweep whose connection is mid-sync is left unclaimed and retried next
     minute rather than skipped for a day; a collection inside its rate floor (a manual
     run just happened) is claimed and marked skipped, which is the floor doing its job.
+
+    A collection whose connection is inactive is claimed, marked skipped with the reason,
+    and not handed back: clearing a connection's Active switch pauses its schedule, the
+    way the manual routes, the webhook and the sign-in tick already refuse it. Claimed
+    rather than left due, because an unclaimed past-due row is what the Overview reads
+    as a scheduler that stopped (#106), and it would also be skipped again every minute.
     """
     now = now or _utcnow()
     candidates = (
-        (
-            await db.execute(
-                select(Collection).where(
-                    Collection.enabled.is_(True),
-                    Collection.kind.in_(RUNNABLE_KINDS),
-                    Collection.next_due_at.isnot(None),
-                    Collection.next_due_at <= now,
-                )
+        await db.execute(
+            select(Collection, MdmConnection.is_active)
+            .join(MdmConnection, MdmConnection.id == Collection.mdm_connection_id)
+            .where(
+                Collection.enabled.is_(True),
+                Collection.kind.in_(RUNNABLE_KINDS),
+                Collection.next_due_at.isnot(None),
+                Collection.next_due_at <= now,
             )
         )
-        .scalars()
-        .all()
-    )
+    ).all()
     if not candidates:
         return []
 
@@ -408,8 +482,11 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
     busy = await active_connection_ids(db, LOCK_DEVICE_SWEEP)
 
     claimed: list[tuple[Collection, datetime, datetime | None]] = []
-    for collection in sorted(candidates, key=lambda row: (row.kind == KIND_RECENT, row.id)):
-        if collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT) and collection.mdm_connection_id in busy:
+    for collection, connection_active in sorted(candidates, key=lambda row: (row[0].kind == KIND_RECENT, row[0].id)):
+        # Busy matters only to a claim that will run; an inactive connection's is recorded
+        # as skipped whatever is in flight.
+        busy_here = collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT) and collection.mdm_connection_id in busy
+        if connection_active and busy_here:
             continue
         # Captured before the UPDATE overwrites it. This is the occurrence being served —
         # the run's window, and so the `_time` every event of this sweep is stamped with.
@@ -424,8 +501,23 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
                 .returning(Collection.id)
             )
         ).scalar_one_or_none()
-        if won is not None and due_at is not None:
-            claimed.append((collection, due_at, following))
+        if won is None or due_at is None:
+            continue
+        if not connection_active:
+            written = await _record_skip(db, collection.id, inactive_reason(collection.mdm_connection_id))
+            logger.info(
+                "collection skipped: its connection is inactive; Settings › Connections lists it as Inactive, "
+                "and scheduled runs resume when it is set active again",
+                extra={
+                    "collection_id": collection.id,
+                    "connection_id": collection.mdm_connection_id,
+                    "kind": collection.kind,
+                    # False when the row was left recording a failure, as for the rate floor.
+                    "status_written": written,
+                },
+            )
+            continue
+        claimed.append((collection, due_at, following))
     await db.commit()
     return claimed
 
@@ -457,21 +549,9 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
             # _mark_collections_reclaimed`), so an instance loaded by `claim_due` at the
             # top of this loop can be reading a status two writes out of date by the
             # time the loop reaches it. `IS DISTINCT FROM` and not `!=` so a collection
-            # that has never run (null) still records the skip.
-            skipped = (
-                await db.execute(
-                    update(Collection)
-                    .where(
-                        Collection.id == collection.id,
-                        Collection.last_run_status.is_distinct_from("failed"),
-                    )
-                    .values(
-                        last_run_status="skipped",
-                        last_run_summary={"trigger": TRIGGER_SWEEP, "reason": "within rate floor"},
-                    )
-                    .returning(Collection.id)
-                )
-            ).scalar_one_or_none()
+            # that has never run (null) still records the skip. (`_record_skip`, which the
+            # claim's skip for an inactive connection shares.)
+            written = await _record_skip(db, collection.id, "within rate floor")
             await db.commit()
             logger.info(
                 "collection skipped: within rate floor",
@@ -482,7 +562,7 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
                     # False when the row was left recording a failure. The skip still
                     # happened — the tick declined to run — it simply did not become the
                     # collection's last word.
-                    "status_written": skipped is not None,
+                    "status_written": written,
                 },
             )
             continue
@@ -492,6 +572,8 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
             results.append(result)
             if result.skipped:
                 # A poll can acquire the shared device lock after the full crawl claimed its slot.
+                # And a connection made inactive after the claim hands its slot back the same
+                # way, so the next claim records why on the row (or runs it, if reactivated).
                 await db.execute(
                     update(Collection)
                     .where(Collection.id == collection_id, Collection.next_due_at == following, Collection.last_claimed_at == now)

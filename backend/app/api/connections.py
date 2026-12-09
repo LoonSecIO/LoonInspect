@@ -217,8 +217,13 @@ async def _refuse_blocked_destination(base_url: str) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-async def _get_or_404(connection_id: int, db: AsyncSession) -> MdmConnection:
-    connection = await db.get(MdmConnection, connection_id)
+async def _get_or_404(connection_id: int, db: AsyncSession, *, for_update: bool = False) -> MdmConnection:
+    """The row, or a 404. `for_update` locks it until the request's transaction ends, for an
+    edit whose judgement depends on what the row holds (see `update_connection`)."""
+    if for_update:
+        connection = await db.get(MdmConnection, connection_id, with_for_update=True, populate_existing=True)
+    else:
+        connection = await db.get(MdmConnection, connection_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="Connection not found")
     return connection
@@ -532,8 +537,20 @@ async def update_connection(
     secret credential fields, because a stored credential is only ever sent to the URL it
     was saved against.
     """
-    connection = await _get_or_404(connection_id, db)
+    # Locked until the commit, so the move is judged, the credentials merged and the
+    # fingerprint stamped on the row this edit writes. Read unlocked, two edits sent
+    # together each passed on a row the other was changing: one moved the URL with a typed
+    # secret, the other kept the stored URL and, after the move committed, wrote back the
+    # credentials it had read, the stored secret among them. The original secret ended up
+    # pinned to the new URL under the typed one's fingerprint. Locked, the second edit
+    # waits for the first and is judged on what it left; one that has become a move is
+    # refused in the same words. FOR UPDATE, not NO KEY UPDATE: an edit may rename the
+    # connection and the name is a key (uq_mdm_connection_tenant_name), so a weaker lock
+    # upgraded at the write could deadlock with a sweep holding the row's KEY SHARE. The
+    # lock spans one await, the destination check, which app.core.egress bounds at two
+    # seconds.
     data = payload.model_dump(exclude_unset=True, mode="json")
+    connection = await _get_or_404(connection_id, db, for_update=True)
 
     if "credentials" in data:
         _refuse_cleared_credentials(data["credentials"])

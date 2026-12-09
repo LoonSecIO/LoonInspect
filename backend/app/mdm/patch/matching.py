@@ -417,7 +417,8 @@ class AppPatchSummary:
     behind title whose first missed update is the earliest supplies both, so "behind since
     2024-01-03 · 14 releases missed" is true of one line (Wireshark 4.2.0 reads its 4.2 line, not
     the rolling title). When no behind title dates its patches, the largest count stands alone.
-    Both are None unless a patch is available (#68).
+    Both are None unless a patch is available (#68), and None with no sentence title when no
+    behind title has either — an app Jamf reported no version for, `unknown` on every line.
 
     `ea_assumed` folds `basis` across the matches: TRUE when ANY matched title needed an
     extension attribute the device does not carry. The 2026-08-22 ruling resolved an absent
@@ -464,13 +465,16 @@ def summarize(matches: Sequence[TitleMatch]) -> AppPatchSummary | None:
     behind = [match for match in matches if match.state in (STATE_BEHIND, STATE_UNKNOWN)]
     patch_available = not on_latest and bool(behind)
     dated = [match for match in behind if match.first_newer_released_at is not None]
+    # The sentence is a date or a count, so only a title that has one can be its subject. An app
+    # Jamf reported no version for is `unknown` on every title with neither (`classify`), and
+    # naming one of those as the sentence title shipped `sentenceTitleID` with no sentence, which
+    # `JamfPatchAnswer` refuses — on a multi-title app that failed the whole Mac's ingest.
+    counted = [match for match in behind if match.releases_missed is not None]
     sentence: TitleMatch | None = None
-    if patch_available:
-        sentence = (
-            min(dated, key=lambda match: match.first_newer_released_at or datetime.max.replace(tzinfo=UTC))
-            if dated
-            else max(behind, key=lambda match: match.releases_missed or 0)
-        )
+    if patch_available and dated:
+        sentence = min(dated, key=lambda match: match.first_newer_released_at or datetime.max.replace(tzinfo=UTC))
+    elif patch_available and counted:
+        sentence = max(counted, key=lambda match: match.releases_missed or 0)
     return AppPatchSummary(
         title_ids=[match.title.id for match in matches],
         state=STATE_LATEST if on_latest else reference.state,

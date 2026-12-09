@@ -87,6 +87,10 @@ class Account(Base):
 
     created_at / updated_at / last_login_at
 
+    # Moved on by disable, an admin reset and a password change; every session and
+    # token carries the one it was minted under (Phase 5 notes, 2026-12-09).
+    credential_generation: Mapped[int] = mapped_column(Integer, default=0)
+
 
 class AuthIdentity(Base):
     """One way an account can authenticate. Password today; 'oidc' rows join the
@@ -127,6 +131,7 @@ class Session(Base):
     idp_session_id: Mapped[str | None]   # reserved: OIDC backchannel logout
     ip / user_agent
     created_at / last_seen_at / expires_at / revoked_at
+    credential_generation   # the account's when minted; live only while still the account's
 
 
 class ApiToken(Base):
@@ -140,6 +145,7 @@ class ApiToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # sha256
     scopes: Mapped[list] = mapped_column(JSON, default=list)  # [] = inherit account's permissions
     expires_at / last_used_at / revoked_at
+    credential_generation   # the minting session's; same rule as a session's
 
 
 # Audit events are NOT a table — they're an append-only JSONL file on the data
@@ -268,6 +274,8 @@ Two rules added during implementation, neither in the original sketch:
 
 **Minting a token requires an interactive session — a token cannot create another token.** Without this, a leaked token issues a replacement, and revoking the original stops containing the compromise. It's a three-line check that turns token revocation back into an actual containment action.
 
+**Account management requires an interactive session too (2026-12-09).** The same containment argument covers anything a token could leave behind that outlives it: an account created with a password the caller chose, a role granted, a password reset, a second factor removed, the two-step policy turned off. A token narrowed to `account:write` could otherwise create an Admin — every permission, not the one it was given — and that Admin survives the token's revocation. So every write under `/api/accounts` and `PUT /api/settings/mfa-policy` answer a signed-in browser session only (`require_session` in `core/auth.py`, 403 naming the rule); reads stay open to tokens. Scripted provisioning was the alternative weighed — a role ceiling refusing a grant above the token's own scopes — and set aside: it keeps the reset and factor-removal lockouts, and the provisioning this design plans is SCIM (§3.5), which arrives on its own endpoint with a service-account token and creates IdP-managed accounts with no password to choose.
+
 ### 4.4 Default-deny enforcement
 
 This is the load-bearing piece. Rather than adding `Depends(require_auth)` to each route — where the failure mode is a forgotten decorator on a route added six months from now — authentication is a **global dependency** on the app, with a small explicit allowlist:
@@ -282,6 +290,8 @@ The default holds outside `/api/` too. The only open routes there are the webhoo
 
 "Public" here means *exempt from session auth*, not unauthenticated. `/webhooks/` is on the list because it authenticates with its own per-connection header credential (§4.7), implemented in #14.
 
+**A body is read before the gate runs.** FastAPI reads and parses a route's body before it solves the route's dependencies, `authenticate` among them, so default-deny decides who may *use* a route, not whose body the process reads: a body that is not JSON is refused `422` before the caller is asked who they are, and a JSON one is parsed in full before the `401`. What bounds that is the request-body ceiling, `RequestBodyLimitMiddleware` in `app.core.middleware`, innermost and directly ahead of routing: a body over 2 MiB is answered `413` on its declared length without being read, and one sent without a length is cut off as soon as it passes 2 MiB. It is a constant, not a setting, because nothing the app is sent comes near it; a proxy in front should cap bodies too (README, *Behind a reverse proxy*).
+
 ### 4.5 Bootstrap (first run)
 
 The container starts with zero accounts, which is the moment of maximum exposure: whoever reaches it first becomes admin.
@@ -293,6 +303,15 @@ Plus `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` env vars for automated dep
 ### 4.6 Brute-force protection
 
 DB-backed failed-attempt counter with exponential backoff, keyed on `(email, ip)`. DB rather than in-process because it survives restarts, and because each lockout is an audit event anyway. Failures return an identical response and timing regardless of whether the account exists.
+
+**The second step counts per account as well (2026-12-09).** The `(email, ip)` counter is the whole control for the password step, and the second step shares it, but on its own it bounded only what one address does. A caller holding the password, with many addresses (or one whose `X-Forwarded-For` is believed, below), was never counted at all, and a fresh challenge costs only another password step: with three codes in a million right at any moment, the second factor fell to a few hundred thousand guesses spread over enough addresses. So `/api/auth/login/mfa` keeps two more counts, in the same `login_attempts` table on the account's identifier, under `ip` markers that contain a comma and so can never be a client address:
+
+- **Per account, from every address together:** the tenth refused answer within an hour of the one before locks the account's second step for an hour, for everyone, the right code included. The lock writes `auth.mfa.locked` to the account's **tenant** trail (the refused codes before it are in the system trail, where unauthenticated failures go) and a WARNING, `second step locked for an hour: …`, that names the next check: if the owner did not send them, the password is known, and another administrator resets it. Answers are counted in one statement *before* the code is checked, so answers sent together cannot all be checked against one stale count. The password step is not locked: whoever holds the password can still mint a challenge, and the lock holds that challenge's answers too.
+- **Per challenge:** five answers, then *Start again from the password step*. A challenge is its account and expiry, signed (`core/mfa.py`), so two minted in one second are one challenge. Its row is a digest of the token and is dropped five minutes after its last answer.
+
+A sign-in through the second step clears all three counts. The password step alone clears none for an enrolled account: the code is the half still unproven, so a password step between wrong codes must not wipe the address's count. Not built: a per-account count on the **password** step. Anyone who knows an address could then lock its owner out without the password, so it waits for a ruling; the same per-address counter is all that password guessing meets today.
+
+**Whose address is counted.** The per-address counter, every session row and every audit record use the client address uvicorn reports, which `FORWARDED_ALLOW_IPS` decides (Phase 6 notes, §8). LoonInspect.app (`INSTANCE_KIND=mac-app`) believes no forwarded header at all: nothing sits in front of it, so any local process could otherwise name its own address. A container behind a proxy sets the proxy's address or subnet; `*` (or a `/0` network) is accepted with a startup warning, because uvicorn then takes the leftmost entry, which a proxy that appends to the header passes on as the caller wrote it.
 
 ### 4.6a Password policy
 
@@ -382,7 +401,9 @@ revokes the session that made the request, mints a new one whose row lives at ho
 whose index row (`session_tenants.tenant_id`, plus the new `home_tenant_id`) names the
 target, and sets the new cookies. The credential is what names the acting tenant (§4.8),
 so a switch is a new credential, never a mutation of the current one; the old cookie is
-`401` from that moment. Authentication reads the index for both halves, rebinds to home
+`401` from that moment. The new session carries the old one's credential generation, so a
+disable or reset that commits while the switch runs ends it too (Phase 5 notes).
+Authentication reads the index for both halves, rebinds to home
 to read the session and the account, takes the roles from the membership — re-read on
 every request, so a membership removed after the switch ends the session on its next
 request, failing closed rather than falling back to the home roles — and rebinds to the
@@ -443,7 +464,7 @@ So an Auditor can verify rotation hygiene without ever being handed a secret, wh
 
 The split bounds who may *see* a secret; on its own it does not bound where one may be *sent*, and #132 found that gap twice. A stored secret travels wherever the connection's `base_url` points, so both halves of the fix are invariants on that pairing rather than new permissions: `POST /connections/test` refuses the stored secret against any URL but the stored one (#200), and `PATCH /connections/{id}` refuses to move `base_url` unless the request re-supplies every stored secret field (#132). Guarding the row rather than each endpoint is deliberate — the nightly sweep reads `base_url` under no principal at all, so no permission check on a route could have covered it.
 
-The same rule covers the other two stored secrets a caller can retarget. `PATCH /destinations/{id}` refuses to move `url` unless the request re-supplies `authSecret` (a destination moved to `authType: none` drops the stored one instead), and `PUT /system/ai/configs/{provider}` refuses to move `baseUrl` while keeping a stored key. The comparison is the whole URL, not its origin, because a shared host can route one path to one customer and the next to another. Both refusals are audited with the origin that was asked for.
+The same rule covers the other two stored secrets a caller can retarget. `PATCH /destinations/{id}` refuses to move `url` unless the request re-supplies `authSecret` (a destination moved to `authType: none` drops the stored one instead), and `PUT /system/ai/configs/{provider}` refuses to move `baseUrl` while keeping a stored key. The comparison is the whole URL, not its origin, because a shared host can route one path to one customer and the next to another. Both refusals are audited with the origin that was asked for. Each of the three is judged on the row as it is written, not as the request first read it: `PATCH /connections/{id}` and `PATCH /destinations/{id}` lock the row from the read to the commit, so two edits sent together are judged one after the other, and the AI save's single upsert carries the rule in its own `WHERE`, because a card that does not exist yet has no row to lock. Judged on an unlocked read, two requests that each passed alone could together leave a stored secret at a URL it was never entered for: one keeping the URL and writing back what it read, the other moving it with a typed secret.
 
 Those two pin the secret to a URL; #131 bounds which URLs may be stored in the first place, because "wherever `base_url` points" was previously any address the container could reach — cloud instance metadata included. `app/core/egress.py` holds the rule and the reasoning: https only (plain http is an explicit `ALLOW_INSECURE_MDM_BASE_URL` opt-in, since the client-credentials POST carries the secret in its body), no credentials or query in the URL, and loopback, link-local, unspecified, multicast and reserved addresses refused by literal and, best-effort, by what a hostname resolves to. Private ranges stay allowed on purpose — on-premises Jamf Pro lives there, and a rule that refuses `https://jamf.corp.internal` breaks a legitimate install to prevent an attack that install's own admin has no need to mount. `POST /connections/test` additionally bounds what comes *back*: a JSON error body up to 500 characters, and for anything else the status and content type only, so the endpoint stays diagnosable without being a read of whatever the caller pointed it at.
 
@@ -606,6 +627,28 @@ Verified that a disabled operator's live session and bearer token both stop work
 immediately, and that re-enabling does not resurrect them — they were revoked, not
 merely refused.
 
+**Containment ends what is in flight too (2026-12-09).** The revocation is one
+`UPDATE … WHERE revoked_at IS NULL` per table, and under READ COMMITTED that sees only
+rows committed before it ran. A sign-in that had already accepted the old password, or a
+token mint or tenant switch that had already authenticated, wrote its row after the
+UPDATE and kept working, through a reset and through a disable and re-enable. So the
+account carries a `credential_generation`, and every session and token the generation it was
+minted under: a sign-in reads it with the account, before the password hash; the
+second-step challenge carries it, signed; a token or a switched session takes the minting
+session's. Disable, an admin reset and a password change move it as their first write,
+and authentication refuses — and revokes — a credential whose generation is not the
+account's, reading the two in one statement. The generation was chosen over serialising
+each minting path on a row lock because the refusal then lives in the two places every
+request already passes (`account_for_session`, the bearer check), not in every path that
+mints, including ones not written yet.
+
+The same first write orders the two password flows against each other. A self change moves
+the generation only from the one its session authenticated at; an admin reset or a disable
+that committed while the change was checking the old password has already moved it, so the
+change is refused (`409`, *Your password was not changed…*) instead of writing over the
+reset. A change that gets there first holds the account row, and the reset waits and writes
+its password last.
+
 **Guards**, in priority order. Self-demotion is checked *before* the last-admin rule,
 because an admin removing their own admin role in a two-admin system passes the
 last-admin check and still locks themselves out of the page they'd need to undo it:
@@ -622,14 +665,21 @@ last-admin check and still locks themselves out of the page they'd need to undo 
 | Your own session | kept | revoked |
 | Other sessions | revoked | revoked |
 | API tokens | **survive** | revoked |
+| Sessions and tokens still being minted as it commits | ended | ended |
 
 Tokens surviving a self-change is the debatable one, and it's intentional: a routine
 password rotation shouldn't silently break the macOS client and every CI job. An
 administrative reset is a compromise-recovery action, so it severs everything. The UI
-states which is which rather than leaving it as a surprise.
+states which is which rather than leaving it as a surprise. A self change carries the
+caller's session and the live tokens to the new credential generation in the transaction
+that moves it; anything still being minted when it commits stays on the old one and ends.
 
 Password changes require a session — a bearer token cannot change its owner's password,
 or a leaked token could lock the actual owner out of their own account.
+The administrative reset refuses the caller's own account (409): it asks for no current
+password, so a session that was taken over could otherwise set one its owner does not know.
+Your own password changes under My Account. Both resets, and every other account write,
+need a session (§4.3).
 
 ### Phase 6 notes — TLS
 
@@ -654,7 +704,10 @@ inherent to self-signed and exactly why `provided` exists.
 - Audit events recorded the reverse proxy's address as the client IP. `proxy_headers`
   is now on with `FORWARDED_ALLOW_IPS` deciding whose `X-Forwarded-For` is believed,
   defaulting to localhost only so the header can't be forged by anything that reaches
-  the port.
+  the port. Two later amendments (2026-12-09, §4.6): the Mac app, where every caller *is*
+  localhost and none is a proxy, turns forwarded headers off; and `*` starts with a
+  warning naming the fix, the proxy's address or subnet, which the compose file now
+  advises in place of the wildcard it used to offer.
 
 **Bonus:** replacing `fastapi run` with `app/serve.py` (which calls
 `configure_logging()` before `uvicorn.run(..., log_config=None)`) eliminated the

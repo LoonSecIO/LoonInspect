@@ -59,8 +59,10 @@ async def health(response: Response) -> dict[str, str]:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "unavailable", "reason": "database"}
     result = {"status": "ok"}
-    # The bundled Mac helper checks this random per-launch identity before sending
-    # a credential to a remembered port. It identifies a process, never a tenant.
+    # The Mac shell mints this random identity for every start of the backend and
+    # opens its window only once it comes back; the bundled MCP helper checks it
+    # before sending a credential to a remembered port. It is public to anyone on
+    # the port, so it proves only which start answered. A process, never a tenant.
     if instance_id := os.environ.get("LOONINSPECT_INSTANCE_ID"):
         result["instanceId"] = instance_id
     return result

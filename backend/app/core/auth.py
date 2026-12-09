@@ -185,13 +185,21 @@ async def create_session(
     ip: str | None = None,
     user_agent: str | None = None,
     acting_tenant_id: uuid.UUID | None = None,
+    credential_generation: int | None = None,
 ) -> tuple[UserSession, str]:
     """Returns the persisted session and the raw cookie value, which is the only time
     the raw token exists — only its hash is stored.
 
     `acting_tenant_id` (#36) mints a session that acts for another tenant while its row
     lives in the bound one — the switch; the index records both halves. The caller has
-    checked the membership."""
+    checked the membership.
+
+    `credential_generation` is the account's generation as it stood when the credential
+    this session is minted from was checked: read before the password was verified, carried
+    in the second-step challenge, or the switched session's own. A containment that commits
+    while this session is being written has moved the account past it, and the session is
+    then refused on first use (`account_for_session`). None takes the account's as loaded,
+    for an account created in this transaction."""
     now = datetime.now(UTC)
     raw_token = generate_token()
 
@@ -206,6 +214,7 @@ async def create_session(
         created_at=now,
         last_seen_at=now,
         expires_at=session_expiry(now),
+        credential_generation=account.credential_generation if credential_generation is None else credential_generation,
     )
     db.add(session)
     await db.flush()
@@ -346,12 +355,54 @@ async def revoke_all_sessions(db: AsyncSession, account_id: str) -> None:
     A deactivated operator holding a live cookie is the exact scenario deactivation
     exists to prevent, so this has to be synchronous with the status change rather
     than left to expiry.
+
+    On its own it ends only the sessions committed before it ran: under READ COMMITTED an
+    UPDATE cannot touch a row inserted after it. A containment pairs it with
+    `next_credential_generation`, which ends the ones still being written.
     """
     await db.execute(
         update(UserSession)
         .where(UserSession.account_id == account_id, UserSession.revoked_at.is_(None))
         .values(revoked_at=datetime.now(UTC))
     )
+
+
+async def next_credential_generation(db: AsyncSession, account_id: str, *, expected: int | None = None) -> int | None:
+    """Move the account to its next credential generation and return it.
+
+    Every session and token carries the generation it was minted under, and authentication
+    refuses one that is not the account's. So this ends, in one statement, every credential
+    the account holds *and* every one still being minted from a sign-in, a mint or a switch
+    that authenticated before it: those carry the generation they read, which this has just
+    left behind. `revoke_all_sessions` and `revoke_all_tokens` alone end only rows already
+    committed.
+
+    Call it before anything else the containment writes. It takes the account row's lock
+    until commit, so two containments of one account — a password change racing an
+    administrator's reset — run one after the other, and the one that commits second writes
+    the password that stays.
+
+    `expected` makes it conditional: None comes back when the account has already moved past
+    the generation the caller authenticated at, because another containment committed while
+    this request ran.
+    """
+    statement = update(Account).where(Account.id == account_id)
+    if expected is not None:
+        statement = statement.where(Account.credential_generation == expected)
+    result = await db.execute(
+        statement.values(credential_generation=Account.credential_generation + 1)
+        .returning(Account.credential_generation)
+        .execution_options(synchronize_session=False)
+    )
+    return result.scalar_one_or_none()
+
+
+async def end_all_credentials(db: AsyncSession, account_id: str) -> None:
+    """Disable and an administrator's password reset: every session and API token the
+    account holds stops working, including any being minted right now."""
+    await next_credential_generation(db, account_id)
+    await revoke_all_sessions(db, account_id)
+    await revoke_all_tokens(db, account_id)
 
 
 def set_session_cookies(response: Response, raw_token: str, csrf_token: str) -> None:
@@ -433,9 +484,33 @@ async def account_for_session(db: AsyncSession, session: UserSession) -> Account
     move into resolve_session itself — logout resolves deliberately without caring
     whether the account is still active, and must keep clearing a disabled user's
     cookie.
+
+    A session minted under an earlier credential generation may not either: a sign-in or
+    a switch that authenticated before a disable, a password change or an administrator's
+    reset, and wrote its row after it. The account and the session's generation are read in
+    one statement, so a password change that carries the caller's own session forward
+    commits wholly before or wholly after this read, never between its two halves.
     """
-    account = await db.get(Account, session.account_id)
-    if account is None or account.status != "active":
+    row = (
+        await db.execute(
+            select(Account, UserSession.credential_generation)
+            .join(UserSession, UserSession.account_id == Account.id)
+            .where(UserSession.id == session.id)
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    if row is None:
+        return None
+    account, generation = row
+    if account.status != "active":
+        return None
+    if generation != account.credential_generation:
+        logger.warning(
+            "session refused: it was signed in while the account's password was being changed or reset, or the "
+            "account disabled, and that ended it; if its owner did not sign in at that moment, read the audit "
+            "trail's sign-ins around the change",
+            extra={"account_id": account.id, "session_id": session.id},
+        )
         return None
     return account
 
@@ -511,6 +586,7 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
                 # token did this" leaves the reader with more work than it saved.
                 label=f"{principal.account.email} via token {principal.token.name!r}",
                 tenant_id=tenant_id,
+                account_id=principal.account.id,
             )
         )
     else:
@@ -520,6 +596,7 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
                 id=principal.account.id,
                 label=principal.account.email,
                 tenant_id=tenant_id,
+                account_id=principal.account.id,
             )
         )
 
@@ -611,8 +688,33 @@ async def _authenticate_bearer(db: AsyncSession, raw: str) -> Principal | None:
     if expires_at is not None and expires_at <= now:
         return None
 
-    account = await db.get(Account, token.account_id)
+    # One statement for the account and the token's generation, as for a session
+    # (`account_for_session`): a password change carries live tokens to the next generation
+    # in the transaction that moves the account, and a read between the two halves would
+    # end a token the change meant to keep.
+    row = (
+        await db.execute(
+            select(Account, ApiToken.credential_generation)
+            .join(ApiToken, ApiToken.account_id == Account.id)
+            .where(ApiToken.id == token.id)
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    account, generation = row if row is not None else (None, None)
     if account is None or account.status != "active":
+        token.revoked_at = now
+        await db.commit()
+        return None
+    if generation != account.credential_generation:
+        # Minted by a session that authenticated before the account was disabled or its
+        # password changed or reset, and written after: the containment never saw the row.
+        # Revoked, not just refused, so it leaves the token list and the posture count.
+        logger.warning(
+            "API token refused and revoked: it was created while the account's password was being changed or "
+            "reset, or the account disabled; read the audit trail's token.created events around that change "
+            "for who created it",
+            extra={"account_id": account.id, "token_id": token.id},
+        )
         token.revoked_at = now
         await db.commit()
         return None
@@ -688,6 +790,40 @@ def require(*permissions: Permission) -> Callable[[Request], Principal]:
             )
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
 
+        return principal
+
+    return dependency
+
+
+def require_session(detail: str) -> Callable[[Request], Principal]:
+    """Build a dependency refusing an API token: the route answers a signed-in browser session only.
+
+    For an act that would leave a credential behind the token that did it: an account it created
+    with a password it chose, a role it granted, a password it reset, a second factor it removed.
+    Revoking a leaked token has to stay a containment action (docs/auth-design.md §4.3), the rule
+    token minting and password changes already follow. `detail` is the sentence the caller reads.
+    """
+
+    def dependency(request: Request) -> Principal:
+        principal = current_principal(request)
+        if principal.auth_method != "session":
+            logger.warning(
+                "session-only route refused an API token",
+                extra={
+                    "account_id": principal.account.id,
+                    "email": principal.account.email,
+                    "http": {"method": request.method, "path": request.url.path},
+                },
+            )
+            audit(
+                AuditAction.AUTHZ_DENIED,
+                outcome="failure",
+                target_type="endpoint",
+                target_id=request.url.path,
+                method=request.method,
+                reason="session_only",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
         return principal
 
     return dependency

@@ -4,7 +4,7 @@ import { InventoryLink } from "../devices/InventoryLink";
 import { useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { HistoricalFilters } from "@/features/changes/HistoricalFilters";
-import { asChange, filtersFromParams, paramsFromFilters } from "@/features/changes/filters";
+import { FILTER_TEXT_MAX, asChange, filtersFromParams, paramsFromFilters } from "@/features/changes/filters";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
 import { getChangePolicy, listChanges } from "@/features/changes/api";
@@ -276,7 +276,7 @@ export function ChangesPage() {
       >
         <label className="space-y-1 text-sm">
           <span className="block text-muted-foreground">{tc.search}</span>
-          <input data-page-search="" className={inputClasses} value={draftQuery} onChange={(e) => setDraftQuery(e.target.value)} placeholder={tc.searchPlaceholder} />
+          <input data-page-search="" className={inputClasses} maxLength={FILTER_TEXT_MAX} value={draftQuery} onChange={(e) => setDraftQuery(e.target.value)} placeholder={tc.searchPlaceholder} />
         </label>
         {/* Deliberately its own box rather than a mode switch on the one above: the two
             compose, and the pair "this fleet" + "this app" is the whole investigation.
@@ -287,6 +287,7 @@ export function ChangesPage() {
           <span className="relative block">
             <input
               className={`${inputClasses} pr-8`}
+              maxLength={FILTER_TEXT_MAX}
               value={draftArtifact}
               onChange={(e) => setDraftArtifact(e.target.value)}
               placeholder={tc.artifactPlaceholder}

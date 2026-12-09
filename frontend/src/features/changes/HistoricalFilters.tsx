@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { localTime, timeBound } from "@/features/changes/filters";
+import { FILTER_TEXT_MAX, localTime, timeBound } from "@/features/changes/filters";
 import { isPersonToken } from "@/features/changes/personToken";
 import { browserZone } from "@/features/changes/prompt";
 import type { ChangeFilters, ChangePolicy, UserFilter } from "@/features/changes/types";
@@ -110,7 +110,7 @@ export function HistoricalFilters({ filters, policy, policyError, userFilter, on
           <input className={inputClasses} type="number" min="1" step="1" value={draft.connectionId} onChange={event => edit("connectionId", event.target.value)} />
         </label>
         {DEVICE_TEXT_KEYS.map(key => <label key={key} className="space-y-1 text-sm"><span className="block">{words[key]}</span>
-          <input className={inputClasses} value={key === "user" ? userValue : draft[key]}
+          <input className={inputClasses} maxLength={FILTER_TEXT_MAX} value={key === "user" ? userValue : draft[key]}
             onChange={event => edit(key, event.target.value)} />
         </label>)}
         <label className="space-y-1 text-sm"><span className="block">{words.fileVault}</span>

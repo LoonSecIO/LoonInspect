@@ -50,6 +50,13 @@ the community-sharing choice. Review it there and under **Settings › Data Shar
 collecting production inventory. Connection secrets are encrypted in the database with a key
 in login Keychain; the database itself is not encrypted by LoonInspect.
 
+An AI card for this Mac — Apple's `fm serve` on 127.0.0.1:1976, Ollama on 127.0.0.1:11434 — names
+a loopback port, and every user account on the Mac shares loopback: the port is whichever
+account's program holds it. Before each AI request to a loopback address, the app checks that a
+program of its own macOS user account is listening there, and sends nothing otherwise
+([troubleshooting §48](troubleshooting.md#48-an-ai-request-in-looninspectapp-says-nothing-was-sent-to-127001)).
+Start `fm serve` or the model server in the same user account as LoonInspect.
+
 Copying the DMG to another Mac installs the software, not the existing instance's accounts,
 connections or inventory. Those stay in Application Support and Keychain. Moving an existing
 instance requires the matching database and secrets described under [Backup](#backup).
@@ -127,9 +134,15 @@ naming a live process whose command line is this data directory), starts
 `postgres -D pgdata -c listen_addresses= -c unix_socket_directories=<socket dir> -c port=5432`
 (5432 names the socket file only; this Mac's other Postgres on `*:5432` never collided with it),
 waits for `postmaster.pid` to read `ready`, picks the port, starts the backend with the
-environment below, polls `/api/health` until it answers 200 behind a waiting page (or an error
-page that names the log if it never does), and loads `http://127.0.0.1:<port>/`. Links that
-leave the instance open in the default browser. Downloads ask where to save the file and report
+environment below, polls `/api/health` behind a waiting page until it answers 200 with the
+`instanceId` this start gave the backend while that backend still runs (or an error page that
+names the log if it never does), and only then writes `run/mcp.json` and loads
+`http://127.0.0.1:<port>/`. The port is free from the moment the shell checks it until the backend
+binds it after its migrations, and any account's program could answer there first; a 200 without
+this start's identity stops the start at once with a sentence that names the port
+([`troubleshooting.md`](troubleshooting.md), *LoonInspect.app says another program answered on its
+port*), so the window does not load from that program, and neither the setup claim token nor
+`run/mcp.json` points at it. Links that leave the instance open in the default browser. Downloads ask where to save the file and report
 completion or failure; cancelling the save dialog cancels that download.
 
 | Setting | Container | App | Why |
@@ -142,6 +155,7 @@ completion or failure; cancelling the save dialog cancels that download.
 | `SECURE_COOKIES` | `true` | `false` | Plain HTTP on 127.0.0.1 only, so no cookie crosses a network; WebKit's handling of Secure cookies over `http://127.0.0.1` is not one to lean on. |
 | `UPDATE_CHECK` | `true` | **Check for Updates Daily**: `true` until it is turned off | The app's user has no `.env`; the menu item is the switch ([Updates](#updates)). |
 | `INSTANCE_KIND` | `container` | `mac-app` | The update check's `kind`, which says the request comes from the app. |
+| `LOONINSPECT_INSTANCE_ID` | unset | a fresh random value for every start of the backend, the first and each restart | `/api/health` echoes it; the shell and the MCP helper trust a port only when its answer carries the current one. In the environment and not an argument: on macOS 27.3 another account's `ps -E` shows a process's arguments and not its environment. |
 | Everything else | compose's defaults, which equal `config.py`'s | `config.py`'s defaults | pydantic-settings reads a `.env` from the working directory, which here is the support directory. |
 
 ### The first administrator
@@ -161,8 +175,12 @@ a claim, or the shell creating the first account itself. That is a backend chang
 in 1.1.0 ([What it leaves out](#what-it-leaves-out)).
 
 **Quit.** From the menu, with ⌘Q, through AppleScript, at logout, or on SIGTERM, SIGINT or
-SIGHUP: the backend first (SIGTERM, uvicorn's graceful shutdown, SIGKILL after 15 s), then
-`pg_ctl stop -m fast`, and only then does the app exit. If the shell itself is killed, the
+SIGHUP: the window's page is replaced with an empty one, then the backend stops (SIGTERM,
+uvicorn's graceful shutdown, SIGKILL after 15 s), then `pg_ctl stop -m fast`, and only then does
+the app exit. The page goes first on a restart and after a failure too: it keeps running behind the
+status view, its own timers ask the server for data with its sign-in, and once the backend lets go
+of the port any program on this Mac can bind it. After a crash the backend has let go of it already,
+and the window empties its page as soon as the shell hears. If the shell itself is killed, the
 backend's watchdog notices within a second and takes both steps from inside the backend,
 signalling only the postmaster this shell started and only while `postmaster.pid` still names it.
 A second copy of the app refuses to start, says that one is already running, and leaves the
@@ -342,8 +360,10 @@ nothing wakes it to check, and a check owed meanwhile is asked once the app runs
 sets `UPDATE_CHECK`. The choice is kept in the app's preferences (`CheckForUpdatesDaily` in
 `io.loonsec.looninspect`), outside the bundle, so an update keeps it. Off, the backend asks
 nothing. A change while the app runs restarts the backend at once on the same port: the window
-reads *Restarting LoonInspect*, then reloads its page, and a collection run in progress stops as
-at Quit. `defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
+reads *Restarting LoonInspect*, empties its page before the backend stops, then reloads that page,
+and a collection run in progress stops as at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected
+MCP client answers *LoonInspect restarted. Reconnect this MCP client* until it is reconnected.
+`defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
 switch, applied the same way by a running window and at start by `--headless`. An
 `UPDATE_CHECK_URL` in the app's own environment is passed as it is and names only where the
 check asks: the menu item still decides whether it asks. An `UPDATE_CHECK` there is passed too
@@ -367,7 +387,9 @@ key, which is empty until the key exists. Once a key is there a release carries 
 ([`macos/README.md`](../macos/README.md#the-update-feeds-key)).
 [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where the updater is turned on.
 
-**Taking an update** is by hand, with the newer disk image from the release page.
+**Taking an update** is by hand, with the newer disk image from the release page. The banner's
+link is that page for the release it names, on `github.com/LoonSecIO/LoonInspect/releases`, built
+by the app from the release's tag; the update answer never chooses it.
 
 1. **Quit LoonInspect**, from the menu or with ⌘Q. Closing the window is not quitting: the
    backend and Postgres keep running, and the app must not be replaced under them.
