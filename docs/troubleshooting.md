@@ -1875,9 +1875,9 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    change log. Ask what changed instead: which Macs installed, removed or updated something, or
    what changed on one Mac. If a real question about changes gets this answer, the model
    misjudged it. It does now and then: 5 of 81 real questions in a held-out test, each asking a
-   device's current state or a share of the fleet ("how much memory does VKM73DMG47 have",
+   device's current state or a share of the fleet ("how much memory does TESTMAC002 have",
    "what percent of our Macs installed Zoom"). Ask about the
-   change instead ("hardware changes on VKM73DMG47", "Zoom installs"), name the device or the
+   change instead ("hardware changes on TESTMAC002", "Zoom installs"), name the device or the
    thing, or set the filters by hand. The audit log records the answer as
    `ai.changes-prompt.sent` with `outcome` `invalid` and `reason` `not_about_changes`; the
    question itself is never recorded. On a build before this state existed, such text often ran
