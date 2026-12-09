@@ -50,6 +50,7 @@ ends with a reading order through the rest.
 | [`data-access-grain.md`](data-access-grain.md) | ruled, 2026-08-30 (#111) | Why row-level scoping is v-never and tenancy is the answer. Prose only. |
 | [`spikes/attribute-breakdown-at-40k.md`](spikes/attribute-breakdown-at-40k.md) | finding, 2026-11-28 (#966) | Whether the ledger answers attribute and group counts inside a second at 40,000 Macs: yes for values, no for a group rule once the ledger has history. |
 | [`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md) | finding, 2026-12-01 (#1074) | Whether Sparkle 2 can update the SwiftPM-built Mac app in place with the feed's EdDSA signature as the only authority: yes, with three settings and a pinned feed address; what a release must add, what is Kyle's to decide, and the six pieces. |
+| [`spikes/apple-private-cloud-compute.md`](spikes/apple-private-cloud-compute.md) | finding, 2026-12-02 (#1028) | Whether any supported install can offer Apple Private Cloud Compute as a destination for Explain: no documented path, so deferred. The supported door is an entitled App Store app, and `fm serve` exposes availability and nothing else. |
 | [`spikes/sidebar-within-window.md`](spikes/sidebar-within-window.md) | finding, 2026-12-02 (#1075) | Whether the desktop sidebar and its version footer can stay within the window while only the links scroll: yes in Chromium and in the Mac app's window, with a measured pinned stack, a sticky window-height sidebar and two scroller properties. The narrow drawer is unchanged. |
 
 ## Runbook
