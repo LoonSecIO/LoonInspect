@@ -5718,7 +5718,8 @@ connect. The check itself sent that program one `GET /api/health`, with no cooki
 4. **A program you do not recognize, or one another account on this Mac runs** that has no reason to be
    listening there: report it to whoever looks after this Mac, with the `lsof` line and `shell.log`. It was
    waiting on the port this app was about to load its workspace from. When the window read **The local
-   service stopped**, the page it already had open kept running while the server restarted, and its own
-   requests, which carry its sign-in, can have reached that program: change the password of the account
-   that was signed in, which ends its sessions (§46). MCP clients meanwhile answer *LoonInspect is not
-   ready* (§29 step 5), because no `run/mcp.json` was written for them to follow.
+   service stopped**, it had emptied the page it had open before the server stopped, so the page's own
+   requests did not reach that program either. The exception is a `shell.log` line just before, *the
+   window's page was not replaced with an empty one within 2 s*: then they may have, and changing the
+   password of the account that was signed in ends its sessions (§46). MCP clients meanwhile answer
+   *LoonInspect is not ready* (§29 step 5), because no `run/mcp.json` was written for them to follow.

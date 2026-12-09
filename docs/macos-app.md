@@ -168,8 +168,12 @@ a claim, or the shell creating the first account itself. That is a backend chang
 in 1.1.0 ([What it leaves out](#what-it-leaves-out)).
 
 **Quit.** From the menu, with ⌘Q, through AppleScript, at logout, or on SIGTERM, SIGINT or
-SIGHUP: the backend first (SIGTERM, uvicorn's graceful shutdown, SIGKILL after 15 s), then
-`pg_ctl stop -m fast`, and only then does the app exit. If the shell itself is killed, the
+SIGHUP: the window's page is replaced with an empty one, then the backend stops (SIGTERM,
+uvicorn's graceful shutdown, SIGKILL after 15 s), then `pg_ctl stop -m fast`, and only then does
+the app exit. The page goes first on a restart and after a failure too: it keeps running behind the
+status view, its own timers ask the server for data with its sign-in, and once the backend lets go
+of the port any program on this Mac can bind it. After a crash the backend has let go of it already,
+and the window empties its page as soon as the shell hears. If the shell itself is killed, the
 backend's watchdog notices within a second and takes both steps from inside the backend,
 signalling only the postmaster this shell started and only while `postmaster.pid` still names it.
 A second copy of the app refuses to start, says that one is already running, and leaves the
@@ -349,8 +353,8 @@ nothing wakes it to check, and a check owed meanwhile is asked once the app runs
 sets `UPDATE_CHECK`. The choice is kept in the app's preferences (`CheckForUpdatesDaily` in
 `io.loonsec.looninspect`), outside the bundle, so an update keeps it. Off, the backend asks
 nothing. A change while the app runs restarts the backend at once on the same port: the window
-reads *Restarting LoonInspect*, then reloads its page, and a collection run in progress stops as
-at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected
+reads *Restarting LoonInspect*, empties its page before the backend stops, then reloads that page,
+and a collection run in progress stops as at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected
 MCP client answers *LoonInspect restarted. Reconnect this MCP client* until it is reconnected.
 `defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
 switch, applied the same way by a running window and at start by `--headless`. An

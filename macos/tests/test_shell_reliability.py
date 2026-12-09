@@ -418,6 +418,22 @@ class ShellReliabilityTests(unittest.TestCase):
             )
 
 
+class WindowOrderTests(unittest.TestCase):
+    def test_the_window_lets_go_of_its_page_before_the_server_stops(self):
+        # macos/tests/window/run.py shows it in WebKit on a Mac with a window session; this holds the
+        # order where there is none. A page left loaded keeps asking the port, which is free once the
+        # backend stops, with its sign-in.
+        source = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text()
+        for caller, call in [
+            ("private func applyUpdateCheckChoice() {", "supervisor.restartBackend()"),
+            ("private func stopServices(", "supervisor.stop()"),
+        ]:
+            with self.subTest(caller=caller):
+                body = source.split(caller)[1].split("\n    }\n")[0]
+                self.assertIn("blankWindow {", body)
+                self.assertLess(body.index("blankWindow {"), body.index(call))
+
+
 THIS_INSTANCE = "6F0D2A4E-8B1C-4D3E-9A7F-2C5B8E1D4A60"
 EARLIER_INSTANCE = "0B9E3C7A-5D2F-4E1A-8C6B-7F4A1D2E3B95"
 # loon_mcp.read_runtime's check of a descriptor's instance_id.

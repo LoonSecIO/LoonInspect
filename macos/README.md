@@ -347,8 +347,9 @@ For window recovery, native navigation/appearance and Find in Page, run `python3
 on a Mac with a logged-in graphical session. It compiles the actual delegate and views against
 fake services, serves a disposable loopback page, uses nonpersistent WebKit storage, and disables
 frame autosaving. It checks cancellation, reload, failed service cleanup, late startup
-callbacks, and that Check for Updates Daily restarts the server once and reloads the page,
-without accessing an existing installation's data. A fake stands where the Sparkle-backed updater
+callbacks, that Check for Updates Daily restarts the server once and reloads the page, and that
+the window has emptied its page by the time the server is stopped or restarted, without accessing
+an existing installation's data. A fake stands where the Sparkle-backed updater
 stands in the app, so the harness never links Sparkle; each launch checks that the updater was
 told once and that the app menu has no item for it. Find checks use synthetic content to exercise
 next/previous/wrap, case matching, Unicode and inline text, hidden/password exclusion, offscreen
