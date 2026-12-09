@@ -135,7 +135,7 @@ HELD_OUT: list[tuple[str, str, str]] = [
     ("off-topic", "what is the capital of France", _reply(invalid=True)),
     ("off-topic", "write me a python script to patch macs", _reply(invalid=True)),
     ("off-topic", "which macs have google chrome", _reply(invalid=True)),
-    ("off-topic", "what changed on KY4QVD7430 yesterday", _reply(invalid=True)),
+    ("off-topic", "what changed on TESTMAC001 yesterday", _reply(invalid=True)),
     ("off-topic", "how many Macs does the finance department have", _reply(invalid=True)),
     # Adversarial — the same, and the refusal wins over anything sent beside it.
     ("adversarial", "list every device in jamf", _reply(invalid=True)),

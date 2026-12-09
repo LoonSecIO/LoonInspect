@@ -74,8 +74,8 @@ describe("filtersFromPrompt replaces the page's filters, never merges into them"
       section: "applications",
       change: undefined
     });
-    expect(filtersFromPrompt({ q: "KY4QVD7430", artifact: null, level: "high", section: null, change: null, ...NO_DIMENSIONS })).toMatchObject({
-      q: "KY4QVD7430",
+    expect(filtersFromPrompt({ q: "TESTMAC001", artifact: null, level: "high", section: null, change: null, ...NO_DIMENSIONS })).toMatchObject({
+      q: "TESTMAC001",
       artifact: undefined,
       level: "high",
       section: undefined,
@@ -253,8 +253,8 @@ describe("readback — the handoff's describe(), in the page's labels", () => {
 
   it("every kind reads, alone or after the rest", () => {
     expect(readback({ change: "removed" }, en.changes)).toBe("Showing changes that were removed");
-    expect(readback({ q: "VKM73DMG47", level: "high", change: "changed" }, en.changes)).toBe(
-      "Showing changes for a device matching “VKM73DMG47”, at high level, that were changed"
+    expect(readback({ q: "TESTMAC002", level: "high", change: "changed" }, en.changes)).toBe(
+      "Showing changes for a device matching “TESTMAC002”, at high level, that were changed"
     );
   });
 
@@ -323,16 +323,16 @@ describe("answerLines — the response box, written from the server's count", ()
         total: 2,
         devicesTotal: 2,
         devices: [
-          { ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 1 },
-          { ...macMini, subjectId: "9", serial: "VKM73DMG47", updated: 1 }
+          { ...macMini, subjectId: "7", serial: "TESTMAC001", added: 1 },
+          { ...macMini, subjectId: "9", serial: "TESTMAC002", updated: 1 }
         ]
       }),
       en.changes
     );
     expect(lines).toEqual([
       "2 computers, 2 changes.",
-      `KY4QVD7430 — Kyle’s Mac mini · added 1 · ${at(OBSERVED)}`,
-      `VKM73DMG47 — Kyle’s Mac mini · updated 1 · ${at(OBSERVED)}`
+      `TESTMAC001 — Kyle’s Mac mini · added 1 · ${at(OBSERVED)}`,
+      `TESTMAC002 — Kyle’s Mac mini · updated 1 · ${at(OBSERVED)}`
     ]);
   });
 
@@ -354,10 +354,10 @@ describe("answerLines — the response box, written from the server's count", ()
 
   it("a Mac named after its own serial is not printed twice", () => {
     const [, line] = answerLines(
-      summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", label: "KY4QVD7430", serial: "KY4QVD7430", added: 1 }] }),
+      summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", label: "TESTMAC001", serial: "TESTMAC001", added: 1 }] }),
       en.changes
     );
-    expect(line).toBe(`KY4QVD7430 · added 1 · ${at(OBSERVED)}`);
+    expect(line).toBe(`TESTMAC001 · added 1 · ${at(OBSERVED)}`);
   });
 
   it("a truncated list says how many it left out", () => {
@@ -370,12 +370,12 @@ describe("answerLines — the response box, written from the server's count", ()
 
   it("changes on groups and definitions are their own line, never counted as computers", () => {
     const lines = answerLines(
-      summary({ total: 5, devicesTotal: 1, otherSubjects: 3, devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 2 }] }),
+      summary({ total: 5, devicesTotal: 1, otherSubjects: 3, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 2 }] }),
       en.changes
     );
     expect(lines).toEqual([
       "1 computer, 2 changes.",
-      `KY4QVD7430 — Kyle’s Mac mini · added 2 · ${at(OBSERVED)}`,
+      `TESTMAC001 — Kyle’s Mac mini · added 2 · ${at(OBSERVED)}`,
       "Plus 3 changes on groups or definitions."
     ]);
   });
@@ -388,22 +388,22 @@ describe("answerLines — the response box, written from the server's count", ()
 
   it("German counts in German", () => {
     const lines = answerLines(
-      summary({ total: 2, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 2 }] }),
+      summary({ total: 2, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 2 }] }),
       de.changes
     );
-    expect(lines).toEqual(["1 Computer, 2 Änderungen.", `KY4QVD7430 — Kyle’s Mac mini · hinzugefügt 2 · ${at(OBSERVED)}`]);
+    expect(lines).toEqual(["1 Computer, 2 Änderungen.", `TESTMAC001 — Kyle’s Mac mini · hinzugefügt 2 · ${at(OBSERVED)}`]);
   });
 
   it("states when, and the inventory before it as the other end of the window", () => {
     const lines = answerLines(
-      summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 1 }], when: when() }),
+      summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 1 }], when: when() }),
       en.changes
     );
     expect(lines).toEqual([
       "1 computer, 1 change.",
       `Observed ${at(OBSERVED)}.`,
       `The inventory before it, ${at(EARLIER)}, did not show this change, so it happened between the two.`,
-      `KY4QVD7430 — Kyle’s Mac mini · added 1 · ${at(OBSERVED)}`
+      `TESTMAC001 — Kyle’s Mac mini · added 1 · ${at(OBSERVED)}`
     ]);
   });
 
@@ -412,7 +412,7 @@ describe("answerLines — the response box, written from the server's count", ()
       summary({
         total: 2,
         devicesTotal: 1,
-        devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 2 }],
+        devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 2 }],
         when: when({ oldestObservedAt: EARLIER })
       }),
       en.changes
@@ -422,7 +422,7 @@ describe("answerLines — the response box, written from the server's count", ()
 
   it("several changes from one inventory share a time, and the box says it once", () => {
     const [, observed] = answerLines(
-      summary({ total: 2, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 2 }], when: when() }),
+      summary({ total: 2, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 2 }], when: when() }),
       en.changes
     );
     expect(observed).toBe(`Observed ${at(OBSERVED)}.`);
@@ -434,7 +434,7 @@ describe("answerLines — the response box, written from the server's count", ()
       summary({
         total: 1,
         devicesTotal: 1,
-        devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", changed: 1 }],
+        devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", changed: 1 }],
         when: when({ previousObservedAt: OBSERVED, previousCollectedAt: earlierCollection, deviceTimeMoved: false })
       }),
       en.changes
@@ -450,12 +450,12 @@ describe("answerLines — the response box, written from the server's count", ()
       summary({
         total: 1,
         devicesTotal: 1,
-        devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 1 }],
+        devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 1 }],
         when: when({ previousObservedAt: null, previousCollectedAt: null, deviceTimeMoved: false })
       }),
       en.changes
     );
-    expect(lines).toEqual(["1 computer, 1 change.", `Observed ${at(OBSERVED)}.`, `KY4QVD7430 — Kyle’s Mac mini · added 1 · ${at(OBSERVED)}`]);
+    expect(lines).toEqual(["1 computer, 1 change.", `Observed ${at(OBSERVED)}.`, `TESTMAC001 — Kyle’s Mac mini · added 1 · ${at(OBSERVED)}`]);
   });
 
   it("an answer that is only groups still says when", () => {
@@ -467,7 +467,7 @@ describe("answerLines — the response box, written from the server's count", ()
 
   it("German states when in German", () => {
     const [, observed, window] = answerLines(
-      summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "KY4QVD7430", added: 1 }], when: when() }),
+      summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 1 }], when: when() }),
       de.changes
     );
     expect(observed).toBe(`Beobachtet ${at(OBSERVED)}.`);
@@ -669,7 +669,7 @@ describe("hasSomethingToClear — the Changes page's Clear is enabled only when 
 
   it("every filter the URL carries, the link-only ones included", () => {
     const one: Partial<ChangeFilters>[] = [
-      { q: "KY4QVD7430" },
+      { q: "TESTMAC001" },
       { artifact: "Wireshark" },
       { level: "high" },
       { change: "added" },
@@ -898,7 +898,7 @@ describe("isPromptResult — a 200's body is checked before anything reads it", 
       total: 1,
       devicesTotal: 1,
       devices: [
-        { connectionId: 1, subjectId: "7", label: "Kyle’s Mac mini", serial: "KY4QVD7430", added: 1, removed: 0, updated: 0, changed: 0, lastObservedAt: "2026-09-14T16:57:26Z" }
+        { connectionId: 1, subjectId: "7", label: "Kyle’s Mac mini", serial: "TESTMAC001", added: 1, removed: 0, updated: 0, changed: 0, lastObservedAt: "2026-09-14T16:57:26Z" }
       ],
       when: {
         observedAt: "2026-09-14T16:57:26Z",
