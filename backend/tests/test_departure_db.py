@@ -289,15 +289,20 @@ async def test_a_deleted_mac_departs_on_a_clean_census_and_a_return_closes_the_r
     assert returned.matched_by == "jamfProID" and returned.prior_jamf_pro_id is None
 
 
-async def test_a_scoped_sweep_and_one_device_failure_depart_nobody(db, jamf: FakeJamf, connection, monkeypatch) -> None:
-    """Rider 1: only a clean census judges. A scoped sweep never asked about the Macs its
-    selector excluded, and a failed ingest leaves a stale `last_seen_at` through no fault
-    of Jamf's."""
+async def test_a_scoped_sweep_departs_nobody_and_a_failed_device_counts_as_present(
+    db, jamf: FakeJamf, connection, monkeypatch
+) -> None:
+    """Rider 1: only a clean census judges, and a scoped sweep is not one — it never asked about
+    the Macs its selector excluded. A failed ingest does not make a sweep unclean: Jamf returned
+    that Mac, so it counts as present and cannot depart through its own failure, and the census
+    judges everyone else. Refusing the whole census instead let one Mac that failed every sweep
+    stop every departure on its connection."""
     from app.mdm import service
 
     jamf.seed(1)
+    (clone,) = jamf._extra
     assert (await service.sweep_jamf_connection(db, connection, trigger="sweep")).ok
-    jamf._extra = []  # deleted in Jamf, and about to be unprovable twice over
+    jamf._extra = []  # deleted in Jamf
 
     scoped = await service.sweep_jamf_connection(
         db, connection, trigger="sweep", selector="general.remoteManagement.managed==true"
@@ -315,7 +320,8 @@ async def test_a_scoped_sweep_and_one_device_failure_depart_nobody(db, jamf: Fak
     monkeypatch.setattr(service, "ingest_computer", one_bad_device)
     dirty = await service.sweep_jamf_connection(db, connection, trigger="sweep")
     assert dirty.ok and dirty.devices_failed == 1, dirty
-    assert await _departures(db, connection.id, COMPUTER) == [], "one failed device, and nobody departs"
+    departed = [row.subject_id for row in await _departures(db, connection.id, COMPUTER)]
+    assert departed == [clone["id"]], "the deleted Mac departs; the one whose ingest failed does not"
 
 
 async def test_a_stale_read_stamps_presence_and_keeps_the_mac_in_the_census(db, jamf: FakeJamf, connection) -> None:
@@ -824,9 +830,10 @@ async def _scope_the_sweeps(db, connection_id: int, selector: str | None) -> Non
 async def test_a_scoped_sweep_closes_the_latch_with_the_terminal_it_sends(db, jamf: FakeJamf, connection, monkeypatch) -> None:
     """#512, ruled 2026-09-17 (R10 option 1): one act, one guarantee. The terminal fires above the
     census gate on the wall clock, and the latch close rides with it — so a connection whose sweeps
-    are all scoped, or all short a failed device, cannot ship `state: removed` to the SIEM while
-    `GET /api/alerts?open=true` goes on listing the Mac. Both dirty reasons run; the day-seven sweep
-    is the scoped one, and its own run-log line carries `latchesClosed` and says so in words."""
+    are all scoped cannot ship `state: removed` to the SIEM while `GET /api/alerts?open=true` goes
+    on listing the Mac. A sweep short a failed device runs mid-tail too, and is a census that closes
+    nothing early; the day-seven sweep is the scoped one, and its own run-log line carries
+    `latchesClosed` and says so in words."""
     from app.alerts.service import CLOSED_DEVICE_DEPARTED, NEW_APP
     from app.mdm import service
     from app.mdm.collections import run_enabled_collections
@@ -856,8 +863,8 @@ async def test_a_scoped_sweep_closes_the_latch_with_the_terminal_it_sends(db, ja
     assert (await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)).ok
     assert (await latch()).closed_at is None, "mid-tail the Mac is still in the fleet, and so is its alert"
 
-    # The other way a sweep is not a census, on the same tail: a device Jamf returned that we
-    # failed to ingest. Nothing to close yet, and the branch still runs.
+    # A device Jamf returned that we failed to ingest, on the same tail. That sweep is a census
+    # (the failed Mac counts as present), and mid-tail it has nothing to close either.
     await _scope_the_sweeps(db, connection.id, None)
     ingest = service.ingest_computer
 
@@ -870,7 +877,7 @@ async def test_a_scoped_sweep_closes_the_latch_with_the_terminal_it_sends(db, ja
     dirty = await run_enabled_collections(db, connection, trigger=TRIGGER_SWEEP)
     assert dirty.ok and dirty.devices_failed == 1, dirty
     monkeypatch.setattr(service, "ingest_computer", ingest)  # not undo(): the fake Jamf is patched in too
-    assert {line.fields["reason"] for line in await _not_a_census_lines(db, connection.id)} == {"selector", "device_failures"}
+    assert {line.fields["reason"] for line in await _not_a_census_lines(db, connection.id)} == {"selector"}
     assert all(line.fields["latchesClosed"] == 0 for line in await _not_a_census_lines(db, connection.id))
     assert (await latch()).closed_at is None, "a failed ingest is not day seven either"
 

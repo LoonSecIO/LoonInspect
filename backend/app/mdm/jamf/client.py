@@ -33,9 +33,11 @@ from app.mdm.jamf.contract import (
     SECTIONS,
     V0_SECTIONS,
     HoistedExtensionAttribute,
+    fit,
     hoist_extension_attributes,
     jamf_section_param,
     parse_jamf_datetime,
+    storable,
 )
 from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, json_object
 from app.mdm.jamf.sign_in import HeldSignIn, TokenState, clock
@@ -1005,6 +1007,28 @@ class JamfClient:
             return []
 
 
+# The width of every current-state column `normalize_computer` fills with a string Jamf reports
+# (`app.models.schema`: `devices`, `installed_apps`, `device_extension_attributes`). A value longer
+# than its column is cut to fit and marked (`contract.fit`) instead of being refused at the flush,
+# which rolled the whole Mac back on every sweep and kept everything installed afterwards off the
+# record. Ids are deliberately absent: an id cut to fit names some other object, so one that does
+# not fit still fails its Mac, and the run log says which value it was. Pinned to the schema in
+# tests/test_fleet_strings.py.
+COLUMN_WIDTHS: dict[str, int] = {
+    "serial_number": 64,
+    "hostname": 255,
+    "os_version": 64,
+    "os_build": 32,
+    "model_identifier": 64,
+    "cpu_arch": 32,
+    "site": 255,
+    "app_name": 255,
+    "app_bundle_id": 255,
+    "app_version": 64,
+    "extension_attribute_name": 255,
+}
+
+
 def normalize_computer(
     computer: dict,
     sections: Sequence[str] = V0_SECTIONS,
@@ -1033,6 +1057,12 @@ def normalize_computer(
     product and the wire while the ledger recorded it changing. Each item keeps the
     section it was found under as `source`; the quarantine is applied in the same place,
     so a quarantined definition is absent from every path rather than only the ledger.
+
+    Every string bound for a column is fitted to it here, where it enters (`COLUMN_WIDTHS`), and
+    every string at all loses what no column holds (`contract.storable`). A value that fits and
+    holds neither is passed through exactly as Jamf sent it, so nothing that recorded before moves.
+    An application whose version Jamf reports as null records with an empty one, as one with no
+    `version` key always has.
     """
     requested = set(sections)
     hoist = hoist_extension_attributes(computer, sections=requested, quarantined=quarantined_extension_attributes)
@@ -1062,20 +1092,24 @@ def normalize_computer(
         # and the OS version is under OPERATING_SYSTEM, not HARDWARE. The webhook
         # fallbacks stay because a HEC payload is shaped differently from an
         # inventory record.
-        serial_number=(hardware.get("serialNumber") or general.get("serialNumber") or computer.get("serialNumber", "")),
-        hostname=general.get("name") or computer.get("name", ""),
+        serial_number=_fitted(
+            hardware.get("serialNumber") or general.get("serialNumber") or computer.get("serialNumber"),
+            COLUMN_WIDTHS["serial_number"],
+            absent="",
+        ),
+        hostname=_fitted(general.get("name") or computer.get("name"), COLUMN_WIDTHS["hostname"], absent=""),
         managed=remote_management.get("managed"),
         supervised=general.get("supervised"),
-        os_version=operating_system.get("version") or hardware.get("osVersion"),
+        os_version=_fitted(operating_system.get("version") or hardware.get("osVersion"), COLUMN_WIDTHS["os_version"]),
         # The three the v1 content keys hash and nothing else read (#481). No new section
         # and no new request: `build` is already in the OPERATING_SYSTEM allow-list and
         # the other two in HARDWARE's (app.mdm.jamf.contract), so these come out of the
         # dicts above. No `or` fallbacks — unlike the serial and the OS version, there is
         # no second spelling of any of them to fall back to, and a guess would be hashed.
-        os_build=operating_system.get("build"),
-        model_identifier=hardware.get("modelIdentifier"),
-        cpu_arch=hardware.get("processorArchitecture"),
-        site=site.get("name"),
+        os_build=_fitted(operating_system.get("build"), COLUMN_WIDTHS["os_build"]),
+        model_identifier=_fitted(hardware.get("modelIdentifier"), COLUMN_WIDTHS["model_identifier"]),
+        cpu_arch=_fitted(hardware.get("processorArchitecture"), COLUMN_WIDTHS["cpu_arch"]),
+        site=_fitted(site.get("name"), COLUMN_WIDTHS["site"]),
         # Ids, not names. Jamf's inventory API carries `departmentId` and `buildingId`
         # and nothing else — verified against the 11.31 record in
         # tests/fixtures/jamf/computer_inventory_detail_real.json, whose userAndLocation
@@ -1095,9 +1129,9 @@ def normalize_computer(
         if applications is None
         else [
             NormalizedApp(
-                name=app.get("name", ""),
-                bundle_id=app.get("bundleId") or app.get("name", ""),
-                version=app.get("version", ""),
+                name=_fitted(app.get("name"), COLUMN_WIDTHS["app_name"], absent=""),
+                bundle_id=_fitted(app.get("bundleId") or app.get("name"), COLUMN_WIDTHS["app_bundle_id"], absent=""),
+                version=_fitted(app.get("version"), COLUMN_WIDTHS["app_version"], absent=""),
                 # Jamf's inventory APPLICATIONS section exposes a single `version`
                 # field, with no separate CFBundleVersion. Left null rather than
                 # duplicated, so the version hash isn't given false precision —
@@ -1129,7 +1163,7 @@ def _extension_attribute(hoisted: HoistedExtensionAttribute) -> NormalizedExtens
     item = hoisted.item
     return NormalizedExtensionAttribute(
         definition_id=str(item["definitionId"]),
-        name=_text(item.get("name")),
+        name=_text(item.get("name"), COLUMN_WIDTHS["extension_attribute_name"]),
         description=_text(item.get("description")),
         enabled=_flag(item.get("enabled")),
         multi_value=_flag(item.get("multiValue")),
@@ -1149,8 +1183,18 @@ def _definition_id(item: Mapping[str, object]) -> str | None:
     return str(value)
 
 
-def _text(value: object) -> str | None:
-    return None if value is None else str(value)
+def _fitted(value: Any, width: int, *, absent: str | None = None) -> Any:
+    """A string Jamf reports, fitted to its column (`contract.fit`), and absence as `absent`. Anything
+    that is not a string passes through for the model to accept or refuse, as it always has."""
+    if value is None:
+        return absent
+    return fit(value, width) if isinstance(value, str) else value
+
+
+def _text(value: object, width: int | None = None) -> str | None:
+    if value is None:
+        return None
+    return storable(str(value)) if width is None else fit(str(value), width)
 
 
 def _flag(value: object) -> bool | None:
@@ -1160,7 +1204,7 @@ def _flag(value: object) -> bool | None:
 def _strings(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
-    return [str(item) for item in value if item is not None]
+    return [storable(str(item)) for item in value if item is not None]
 
 
 # Sources of extension attributes the aperture did not admit, already reported. Once per

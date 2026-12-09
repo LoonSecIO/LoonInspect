@@ -51,7 +51,8 @@ from typing import TYPE_CHECKING
 from app.core.content_keys import app_full_key, app_title_key
 from app.core.vuln import VulnCorpus, vuln_block
 from app.core.wire_vocabulary import SECTION_WRAPPERS
-from app.mdm.jamf.contract import SECTIONS, Entry, Observation, canonical_string
+from app.mdm.jamf.client import COLUMN_WIDTHS
+from app.mdm.jamf.contract import SECTIONS, Entry, Observation, canonical_string, fit
 
 # Two spellings from the dependency-free evaluator — not from `app.mdm.patch.matching`, which
 # this module stays clear of so it stays a pure function of plain data (see `title_names`).
@@ -85,10 +86,14 @@ def app_identity(name: str | None, bundle_id: str | None, version: str | None) -
     sides are keyed on the canonicalised triple instead, with the row's own fallback
     reproduced: a missing `bundleId` is the app's name (`client.normalize_computer`), and
     the canonical entry drops an empty `bundleId` the same way.
+
+    Each part is then fitted to its column the way the row's was (`contract.fit`): a version
+    longer than `installed_apps` holds is shortened on the row and whole in the entry, and
+    without the same cut here the two would stop being one app. A part that fits is untouched.
     """
-    canonical_name = canonical_string(name or "")
-    canonical_bundle = canonical_string(bundle_id or "") or canonical_name
-    return canonical_name, canonical_bundle, canonical_string(version or "")
+    canonical_name = fit(canonical_string(name or ""), COLUMN_WIDTHS["app_name"])
+    canonical_bundle = fit(canonical_string(bundle_id or ""), COLUMN_WIDTHS["app_bundle_id"]) or canonical_name
+    return canonical_name, canonical_bundle, fit(canonical_string(version or ""), COLUMN_WIDTHS["app_version"])
 
 
 def patch_answer(

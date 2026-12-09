@@ -13,6 +13,7 @@ from app.core.vuln_selection import CorpusSelectionRefused
 from app.mdm.census import _log_collapsed_departures
 from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import get_mdm_client
+from app.mdm.jamf.errors import refused_value_error
 from app.mdm.service import capture_aperture, ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
 from app.observations.ledger import ensure_aperture
@@ -88,6 +89,10 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 error = DeviceRefreshError(503, str(exc))
             elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
                 error = DeviceRefreshError(502, "This computer was not found in Jamf. The saved inventory has been kept.")
+            elif refused := refused_value_error(exc, jamf_id=external_id):
+                # A value of this Mac's the database would not store: the connection is fine, and a
+                # retry reads the same value. Say which value and where in Jamf Pro it is.
+                error = DeviceRefreshError(502, refused)
             else:
                 error = DeviceRefreshError(502, "Could not update this device from Jamf. Check the connection and try again.")
             await db.rollback()
