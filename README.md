@@ -424,6 +424,18 @@ they set 135. Leave it at or below and the proxy answers an occasional blank `50
 healthy app, having reused a connection the app already closed
 ([docs/troubleshooting.md](docs/troubleshooting.md#a-proxy-in-front-answers-for-itself) §0).
 
+**Request bodies are capped at 2 MiB.** A larger one is refused with a `413` before the app
+reads it: on its declared length, or, sent without one, as soon as it passes 2 MiB.
+Authentication runs after a body has been read, so this cap is what bounds the memory a caller
+with no session can make the process spend. Nothing LoonInspect is sent comes near it (its
+pages and Jamf Pro's webhooks send kilobytes, and MCP clients are held to 256 KiB), so it is
+not a setting. Cap bodies at the proxy in front as well, at 2 MiB or less (nginx's
+`client_max_body_size`, 1 MiB unless set): the app's cap bounds what one request costs it, and
+the proxy's stops the bytes before they reach the app at all. Which of the two answered a `413`
+is the first step of
+[docs/troubleshooting.md](docs/troubleshooting.md#xx-a-request-is-refused-with-413-the-request-body-is-larger-than-the-2-mib-this-server-accepts)
+§XX.
+
 **One thing to watch:** session cookies are marked `Secure` by default, and browsers
 discard `Secure` cookies over plain HTTP on any hostname other than `localhost`. If you
 serve plain HTTP on a real hostname, sign-in will fail silently — the login succeeds,

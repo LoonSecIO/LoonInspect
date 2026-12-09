@@ -82,6 +82,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
+- **§XX** ["A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"](#xx-a-request-is-refused-with-413-the-request-body-is-larger-than-the-2-mib-this-server-accepts)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5364,3 +5365,34 @@ Devices page does not send it; a script or an AI client does.
    check that the script built the term it meant to.
 3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
    one term at a time to see which selects nobody.
+
+## XX. "A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"
+
+LoonInspect reads at most 2 MiB of a request body. A larger one is refused before it is read:
+on the length it declares, or, sent without one, as soon as it passes 2 MiB. The answer is a
+`413` whose `detail` is that sentence, sent with `Connection: close`. The cap is not a setting.
+The pages and Jamf Pro's webhooks send kilobytes, and the MCP endpoint holds its clients to
+256 KiB on its own ([mcp.md](mcp.md)), so a refusal means something else sent the body.
+
+1. **Did the app answer, or the proxy in front?** The app's `413` is JSON carrying that
+   sentence, and it leaves two lines in `docker compose logs app`: `request body refused:
+   larger than the 2 MiB this server accepts…` with the `path` and `client_ip`, then the
+   `request` line with the same request id and `status_code` 413. A `413` with neither line
+   never reached the app: an HTML page (nginx's reads *413 Request Entity Too Large*) is the
+   proxy's own body cap, `client_max_body_size` in nginx (§0, *A proxy in front answers for
+   itself*). A `413` from `/mcp` whose body is the plain text *Request body too large* is the
+   MCP endpoint's 256 KiB cap: the client sent a call larger than any of its tools takes.
+2. **What sent it?** `docker compose logs app | grep "request body refused"` names the `path`
+   and the `client_ip`.
+   - `/webhooks/jamf/<id>`, from Jamf Pro: LoonInspect acts on `ComputerAdded` and
+     `ComputerInventoryCompleted`, whose bodies are small, so a body that large belongs to a
+     webhook set to some other event. Check the event on that webhook in Jamf Pro against
+     [jamf-webhooks.md](jamf-webhooks.md).
+   - Any other path, from a script or integration you run: send less in one request.
+   - An address you do not recognise: something that can reach the port is sending oversized
+     bodies. Each one costs the app at most 2 MiB before it is refused. Cap bodies at the proxy
+     in front (README, *Behind a reverse proxy*), or keep the port off networks that should not
+     reach it.
+3. **A LoonInspect page shows the sentence**, or a Jamf Pro webhook for one of those two events
+   draws it: that is a defect in LoonInspect, not a setting to change. Report the `path` from
+   the log line and what the page was doing (§8).
