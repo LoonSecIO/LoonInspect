@@ -59,27 +59,42 @@ async def fleet(tenant_ready):
         await db.execute(
             insert(Device),
             [
-                dict(
-                    mdm_connection_id=connection.id,
-                    mdm_provider="jamf",
-                    external_id=str(i),
-                    platform="macos",
-                    serial_number=f"EAF{i:09d}",
-                    hostname=f"{PREFIX}-{i:04d}",
-                    last_check_in=now,
-                    last_inventory_at=now,
-                    managed=True,
-                )
+                {
+                    "mdm_connection_id": connection.id,
+                    "mdm_provider": "jamf",
+                    "external_id": str(i),
+                    "platform": "macos",
+                    "serial_number": f"EAF{i:09d}",
+                    "hostname": f"{PREFIX}-{i:04d}",
+                    "last_check_in": now,
+                    "last_inventory_at": now,
+                    "managed": True,
+                }
                 for i in range(MACS + 1)
             ],
         )
-        ids = dict((await db.execute(select(Device.external_id, Device.id).where(Device.mdm_connection_id == connection.id))).all())
+        ids = dict(
+            (await db.execute(select(Device.external_id, Device.id).where(Device.mdm_connection_id == connection.id))).all()
+        )
         rows = [
-            dict(device_id=ids[str(mac)], definition_id=str(n), name=f"Attribute {n}", values=[_value(mac, n)], source="general")
+            {
+                "device_id": ids[str(mac)],
+                "definition_id": str(n),
+                "name": f"Attribute {n}",
+                "values": [_value(mac, n)],
+                "source": "general",
+            }
             for mac in range(MACS)
             for n in range(1, ATTRIBUTES + 1)
         ]
-        rows.append(dict(device_id=ids[str(MACS)], definition_id="multi", name="Colours", values=["red", "blue"], source="general"))
+        multi = {
+            "device_id": ids[str(MACS)],
+            "definition_id": "multi",
+            "name": "Colours",
+            "values": ["red", "blue"],
+            "source": "general",
+        }
+        rows.append(multi)
         await db.execute(insert(DeviceExtensionAttribute), rows)
         await db.commit()
         await db.execute(text("ANALYZE devices"))
