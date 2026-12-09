@@ -59,8 +59,8 @@ the credential. The app writes that descriptor only once its server has answered
 identity it was started with, a new one for every start of the server. It does not launch a
 second database or turn on network access. Reconnect the MCP client after quitting and
 reopening LoonInspect, and after changing **Check for Updates Daily**, which restarts the
-server. A timed-out sync has an unknown
-outcome: inspect its run status before deliberately retrying. Requests are never retried
+server. A timed-out sync has an unknown outcome: inspect its run status before deliberately
+retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
 

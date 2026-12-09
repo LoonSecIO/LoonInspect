@@ -134,8 +134,8 @@ names the log if it never does), and only then writes `run/mcp.json` and loads
 binds it after its migrations, and any account's program could answer there first; a 200 without
 this start's identity stops the start at once with a sentence that names the port
 ([`troubleshooting.md`](troubleshooting.md), *LoonInspect.app says another program answered on its
-port*), so that program never gets the window's cookies, the setup claim token or MCP clients. Links that
-leave the instance open in the default browser. Downloads ask where to save the file and report
+port*), so the window does not load from that program, and neither the setup claim token nor
+`run/mcp.json` points at it. Links that leave the instance open in the default browser. Downloads ask where to save the file and report
 completion or failure; cancelling the save dialog cancels that download.
 
 | Setting | Container | App | Why |
@@ -350,8 +350,9 @@ sets `UPDATE_CHECK`. The choice is kept in the app's preferences (`CheckForUpdat
 `io.loonsec.looninspect`), outside the bundle, so an update keeps it. Off, the backend asks
 nothing. A change while the app runs restarts the backend at once on the same port: the window
 reads *Restarting LoonInspect*, then reloads its page, and a collection run in progress stops as
-at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected MCP
-client answers *LoonInspect restarted. Reconnect this MCP client* until it is reconnected. `defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
+at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected
+MCP client answers *LoonInspect restarted. Reconnect this MCP client* until it is reconnected.
+`defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
 switch, applied the same way by a running window and at start by `--headless`. An
 `UPDATE_CHECK_URL` in the app's own environment is passed as it is and names only where the
 check asks: the menu item still decides whether it asks. An `UPDATE_CHECK` there is passed too

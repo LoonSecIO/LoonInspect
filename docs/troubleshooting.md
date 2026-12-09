@@ -5699,7 +5699,7 @@ or two later. Until then any program on this Mac, run by any account, can open t
 opens the workspace only when `/api/health` answers with the random identity this start gave its own
 server, while that server is still running. An answer without it stops the start before the window loads
 the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP clients where to
-connect. That program was sent one `GET /api/health`, which carries no cookie and no credential.
+connect. The check itself sent that program one `GET /api/health`, with no cookie and no credential.
 
 1. **Name the program.** In Terminal, with the port from the sentence:
    `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Its COMMAND, PID and USER columns say what is listening and which
@@ -5717,5 +5717,8 @@ connect. That program was sent one `GET /api/health`, which carries no cookie an
    checked the same way.
 4. **A program you do not recognize, or one another account on this Mac runs** that has no reason to be
    listening there: report it to whoever looks after this Mac, with the `lsof` line and `shell.log`. It was
-   waiting on the port this app was about to load its workspace from. MCP clients meanwhile answer
-   *LoonInspect is not ready* (§29 step 5), because no `run/mcp.json` was written for them to follow.
+   waiting on the port this app was about to load its workspace from. When the window read **The local
+   service stopped**, the page it already had open kept running while the server restarted, and its own
+   requests, which carry its sign-in, can have reached that program: change the password of the account
+   that was signed in, which ends its sessions (§46). MCP clients meanwhile answer *LoonInspect is not
+   ready* (§29 step 5), because no `run/mcp.json` was written for them to follow.
