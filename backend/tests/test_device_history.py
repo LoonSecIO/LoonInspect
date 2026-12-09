@@ -1,6 +1,6 @@
 """Truthful history values and policy eligibility independent of the database (#605)."""
 
-from app.api.device_history import choices_for, group_documents, value_for
+from app.api.device_history import bounded, choices_for, found, group_documents, value_for
 from app.changes.policy import EffectivePolicy, Overrides
 from app.observations.history_capture import assessment_totals
 
@@ -94,3 +94,96 @@ def test_group_flags_only_combine_identical_booleans_for_the_same_jamf_id():
     ]
     for conflicting in (True, 0, {"value": False}):
         assert group_documents([*rows, {"groupId": "7", "smartGroup": conflicting}])[0] == {"groupId": "7", "_label": "Pilot"}
+
+
+class _Counted(dict):
+    """An inventory entry that counts how often anything asks it for a field."""
+
+    reads = 0
+
+    def get(self, key, default=None):
+        _Counted.reads += 1
+        return super().get(key, default)
+
+
+def _apps(count, entry=dict):
+    return [
+        entry(name=f"App {n}.app", bundleId=f"org.example.app{n}", path=f"/Applications/App {n}.app", version=str(n))
+        for n in range(count)
+    ]
+
+
+def _app_version(choice):
+    return choice.get("kind") == "application" and choice["field"] == "version"
+
+
+def test_sampling_every_choice_of_a_large_mac_reads_each_application_a_bounded_number_of_times():
+    # A point read samples every choice it lists or searches: four per application. Sampled through
+    # one index, a Mac with N applications costs its three identity fields per application, once,
+    # where a scan of the section per choice read every application for every choice (3N x N).
+    count = 1000
+    docs = {"applications": _apps(count, _Counted)}
+    choices = choices_for(docs, EffectivePolicy(), 1)
+    _Counted.reads, index = 0, {}
+    samples = {key: value_for(choice, docs, [], None, 1, index=index) for key, choice in choices.items()}
+    assert _Counted.reads <= 3 * count
+    versions = {c["identity"]["name"]: samples[key]["value"] for key, c in choices.items() if _app_version(c)}
+    assert versions == {f"App {n}.app": str(n) for n in range(count)}
+
+
+def test_an_indexed_sample_answers_exactly_as_a_scan_does():
+    docs = {
+        "applications": [
+            {"name": "B", "version": "1"},
+            {"name": "B", "version": "2"},  # Two copies of one identity: both values, in recorded order.
+            {"name": ["listed"], "bundleId": "org.odd", "version": "3"},  # An identity value a dict cannot key.
+            {"name": 1, "version": "4"},
+        ],
+        "extension_attributes": [{"definitionId": "42", "values": ["first", "second"]}],
+        "group_memberships": [{"groupId": "7", "smartGroup": True}],
+    }
+    policy = EffectivePolicy(Overrides(minimum_level="low"))  # Every field on: each kind is sampled.
+    choices = list(choices_for(docs, policy, 7).values())
+    group = next(c for c in choices if c.get("kind") == "group_membership")
+    version = next(c for c in choices if _app_version(c) and c["identity"]["name"] == "B")
+    saved = [
+        {**group, "identity": {"groupId": 8}},  # A saved slot for a group this state lacks, its ID a number.
+        {**version, "identity": {"name": "B", "path": None, "bundleId": None}},  # Keys as a saved layout orders them.
+    ]
+    index = {}
+    for choice in [*choices, *saved]:
+        scanned = value_for(choice, docs, [], None, 7, group_memberships_complete=True)
+        assert value_for(choice, docs, [], None, 7, group_memberships_complete=True, index=index) == scanned
+    assert value_for(saved[1], docs, [], None, 7, index=index)["value"] == ["1", "2"]
+    listed = next(c for c in choices if _app_version(c) and c["identity"]["name"] == ["listed"])
+    assert value_for(listed, docs, [], None, 7, index=index)["value"] == "3"
+
+
+def test_a_bounded_list_keeps_every_field_and_shares_the_rest_across_sections():
+    docs = {
+        "applications": _apps(2000),
+        "extension_attributes": [{"definitionId": str(n), "values": ["v"]} for n in range(30)],
+        "group_memberships": [{"groupId": str(n)} for n in range(400)],
+    }
+    choices = list(choices_for(docs, EffectivePolicy(), 1).values())
+    fields = [c["key"] for c in choices if not c.get("kind")]
+    kept = bounded(choices, 600)
+    keys = [c["key"] for c in kept]
+    assert len(kept) == 600 and keys == [c["key"] for c in choices if c["key"] in set(keys)]  # In their own order.
+    assert [c["key"] for c in kept if not c.get("kind")] == fields
+    per_section = {s: sum(c.get("section") == s and bool(c.get("kind")) for c in kept) for s in docs}
+    # The small section whole; the two large ones share what is left evenly.
+    assert per_section["extension_attributes"] == 30
+    assert abs(per_section["applications"] - per_section["group_memberships"]) <= 1
+    assert bounded(choices, len(choices)) == choices
+
+
+def test_search_reads_the_label_identity_and_value_customize_shows():
+    docs = {"applications": [{"name": "Browser.app", "bundleId": "org.browser", "path": "/Applications/Browser.app"}]}
+    policy = EffectivePolicy()
+    version = next(c for c in choices_for(docs, policy, 1).values() if _app_version(c))
+    observed = {"applications": [{**docs["applications"][0], "version": "12.4"}]}
+    sampled = {**version, "sample": value_for(version, observed, [], None, 1)}
+    assert all(found(sampled, needle) for needle in ("browser.app · version", "org.browser", "/applications/", "12.4"))
+    missing = {**version, "sample": value_for(version, docs, [], None, 1)}
+    assert missing["sample"]["state"] == "not_observed" and not found(missing, "null") and not found(missing, "12.4")

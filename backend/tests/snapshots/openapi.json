@@ -18923,6 +18923,7 @@
     },
     "/api/devices/{device_id}/history/point": {
       "get": {
+        "description": "A recorded state: the saved values with the state before them, and the choices Customize\noffers. `choices` lists at most 1,000 of them, sampled; with `q`, only those whose label,\nidentity or value contains it, ignoring case. `choicesTotal` counts every choice that matches.",
         "operationId": "detail_api_devices__device_id__history_point_get",
         "parameters": [
           {
@@ -18942,6 +18943,23 @@
               "maxLength": 40,
               "title": "Point",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§44, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§45, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -88,6 +88,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§42** ["A list filter is refused as too long: *String should have at most 255 characters*"](#42-a-list-filter-is-refused-as-too-long-string-should-have-at-most-255-characters)
 - **§43** ["A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"](#43-a-save-is-refused-with-requires-re-entering-a-secret-or-key-and-i-did-not-change-the-url)
 - **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
+- **§45** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#45-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5596,3 +5597,29 @@ password.***
    be made up. Set it to the proxy's address or subnet (a compose network's subnet is in
    `docker network inspect <network>`), then `docker compose up -d`. The account lock holds either
    way; the address lockout and the audit trail's addresses need the setting right.
+
+## 45. "Device history's Customize does not list a value: *Listing 1,000 of N values*"
+
+**Customize** on a Mac's **Device history** lists the values a selected state recorded, with each one's
+value then. One state's read lists at most 1,000 of them, so opening the device page stays quick for a
+Mac with thousands of applications (four values each: version, short version, bundle version and the
+App Store flag). Every inventory field is always listed; applications, extension attributes, groups and
+the other sections share the rest, a short section whole.
+
+1. ***Listing 1,000 of N values. Search to find the rest.***: the state records more values than one read
+   lists. Type part of the name, bundle ID, path or value into the search box. After a pause the search
+   covers every value the state recorded, and matches past the list join it.
+2. ***Showing 1,000 of N matching values. Refine the search to narrow them.***: the search itself matched
+   more than one read lists. Type more of the name or the bundle ID.
+3. ***The values past those listed could not be searched.***: the search request failed; the listed values
+   still filter. Change the search to send it again. If it keeps failing, reload the page; if the card then
+   says *Device history could not be loaded*, sign in again and check `docker compose logs app` for the
+   request to `/api/devices/<id>/history/point`.
+4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
+   the sweep did not read, an application the Mac did not report, or a field turned off in
+   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   system apps (/System) individually* is on.
+
+A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
+`choices` (at most 1,000) and `choicesTotal` (how many there are); add `q=` to search them. The MCP tool
+`get_device_history_point` takes the same `q`.

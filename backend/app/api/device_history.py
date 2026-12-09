@@ -1,7 +1,9 @@
 """Bounded device history and up to twenty user/tenant slots; this read never invokes inference (#605)."""
 
+import asyncio
 import json
 import uuid
+from contextlib import suppress
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,6 +35,10 @@ DEFAULTS = [
     "security.firewallEnabled",
 ]
 SCAN = 200  # The most earlier states one previous-value lookup reads, however long the history grows (#617).
+# The most choices one point read ships. A Mac with thousands of applications has four choices per
+# application, and every one went out with its sample: megabytes for each opening of the device page.
+# `choicesTotal` counts them all, and `q` searches all of them, so none is out of reach.
+CHOICES = 1000
 
 
 class Selection(BaseModel):
@@ -106,8 +112,11 @@ async def documents(db, span, only=None, entries=None):
     sections = (await db.scalars(select(ObservationSection).where(ObservationSection.digest.in_(digests)))).all()
     entries = {} if entries is None else entries
     entry_ids = {d for section in sections for d in (section.entry_digests or [])} - entries.keys()
+    # Rows, not ORM objects: a Mac with thousands of applications loads as many entries, and
+    # building an object for each held the event loop twice as long.
+    columns = ObservationEntry.digest, ObservationEntry.body, ObservationEntry.label
     entries |= (
-        {e.digest: e for e in (await db.scalars(select(ObservationEntry).where(ObservationEntry.digest.in_(entry_ids)))).all()}
+        {e.digest: e for e in (await db.execute(select(*columns).where(ObservationEntry.digest.in_(entry_ids)))).all()}
         if entry_ids
         else {}
     )
@@ -195,7 +204,31 @@ def choices_for(docs, policy, connection_id):
     return {key: {**c, "enabled": eligible(c, policy)} for key, c in choices.items()}
 
 
-def value_for(choice, docs, aperture, assessment, connection_id, *, group_memberships_complete=None):
+def entries_with(docs, section, identity, index=None):
+    """The section's entries carrying `identity`, in recorded order, looked up in `index`: the
+    section's entries grouped once by those identity fields. A point read samples every choice, and
+    a scan of the section per choice was 3N x N comparisons for N applications, run on the event loop
+    every request shares. One `index` serves one document set. Without one, or for an identity value
+    a dict cannot key (a list or an object), the section is scanned: the cheaper way to sample once."""
+    keys = tuple(sorted(identity))
+    probe = tuple(identity[k] for k in keys)
+    try:
+        hash(probe)
+    except TypeError:
+        index = None
+    if index is None:
+        return [body for body in docs[section] if all(body.get(k) == v for k, v in identity.items())]
+    if (section, keys) not in index:
+        grouped = index[section, keys] = {}
+        for body in docs[section]:
+            with suppress(TypeError):  # A JSON list or object equals only its own kind, never a hashable probe.
+                grouped.setdefault(tuple(body.get(k) for k in keys), []).append(body)
+    return index[section, keys].get(probe, [])
+
+
+def value_for(choice, docs, aperture, assessment, connection_id, *, group_memberships_complete=None, index=None):
+    """One choice's value in `docs`. To sample many choices from the same `docs`, pass each the same
+    `index` dict, so finding an entry is a lookup rather than a scan of its section."""
     if not choice["enabled"]:
         return {"state": "disabled", "value": None}
     section, key = choice["section"], choice["key"]
@@ -218,7 +251,7 @@ def value_for(choice, docs, aperture, assessment, connection_id, *, group_member
             if not has_group_id(identity):  # A saved slot from a malformed legacy entry.
                 return {"state": "not_observed", "value": None}
             identity = {"groupId": str(identity["groupId"])}
-        matches = [body for body in docs[section] if all(body.get(k) == v for k, v in identity.items())]
+        matches = entries_with(docs, section, identity, index)
         if not matches:
             return {"state": "not_observed" if group and not group_memberships_complete else "empty", "value": None}
         values = [path_value(body, choice["field"]) for body in matches]
@@ -231,6 +264,42 @@ def value_for(choice, docs, aperture, assessment, connection_id, *, group_member
             build = docs[section].get("build")
             value = f"{value} ({build})" if build else value
     return {"state": "not_observed" if value is None else "empty" if value == [] or value == "" else "present", "value": value}
+
+
+def bounded(choices, limit=CHOICES):
+    """At most `limit` choices, in their own order: every scalar field, then the first entries of each
+    section, a smaller section whole and the larger ones sharing what is left. A Mac with thousands of
+    applications still lists its extension attributes and groups before anyone searches."""
+    sizes: dict[str, int] = {}
+    for choice in choices:
+        if choice.get("kind"):
+            sizes[choice["section"]] = sizes.get(choice["section"], 0) + 1
+    room, share = limit - (len(choices) - sum(sizes.values())), {}
+    for served, (section, size) in enumerate(sorted(sizes.items(), key=lambda item: item[1])):
+        share[section] = min(size, max(room, 0) // (len(sizes) - served))
+        room -= share[section]
+    kept = []
+    for choice in choices:
+        if choice.get("kind"):
+            if not share[choice["section"]]:
+                continue
+            share[choice["section"]] -= 1
+        kept.append(choice)
+    return kept
+
+
+def found(choice, needle):
+    """Whether `needle` (lower case) is in what Customize shows of a sampled choice: its label, its
+    entry's identity, and its value as the list prints it."""
+    value = choice["sample"]["value"]
+    if value is None:
+        value = ""
+    elif isinstance(value, list):
+        value = ", ".join(map(str, value))
+    elif not isinstance(value, str):
+        value = json.dumps(value, default=str)
+    identity = (choice.get("identity") or {}).values()
+    return needle in " ".join([choice["label"], *map(str, identity), value]).lower()
 
 
 @router.get("/{device_id}/history")
@@ -296,10 +365,11 @@ async def context(db, device, key, principal):
         )
     )
     current_docs = docs if current and current.id == span.id else await documents(db, current)
-    options = {
-        **choices_for(docs, policy, device.mdm_connection_id),
-        **choices_for(current_docs, policy, device.mdm_connection_id),
-    }
+    # A choice per entry and field: about half a second for a Mac at the ingest ceiling of 32,767
+    # applications. Built off the event loop, so every other request keeps being served meanwhile.
+    options = await asyncio.to_thread(choices_for, docs, policy, device.mdm_connection_id)
+    if current_docs is not docs:  # The latest point is the current span: its choices are already here.
+        options |= await asyncio.to_thread(choices_for, current_docs, policy, device.mdm_connection_id)
     pref = await db.get(Preference, (principal.tenant_id, principal.account.id))
     slots = pref.slots if pref else [options[key] for key in DEFAULTS]
     return row, span, point, docs, slot_layout(options, slots, policy)
@@ -307,8 +377,15 @@ async def context(db, device, key, principal):
 
 @router.get("/{device_id}/history/point")
 async def detail(
-    device_id: int, point: str = Query(max_length=40), db=Depends(get_db), principal: Principal = Depends(current_principal)
+    device_id: int,
+    point: str = Query(max_length=40),
+    q: str | None = Query(default=None, max_length=255),
+    db=Depends(get_db),
+    principal: Principal = Depends(current_principal),
 ):
+    """A recorded state: the saved values with the state before them, and the choices Customize
+    offers. `choices` lists at most 1,000 of them, sampled; with `q`, only those whose label,
+    identity or value contains it, ignoring case. `choicesTotal` counts every choice that matches."""
     device = await device_for(db, device_id)
     row, span, recorded, docs, layout = await context(db, device, point, principal)
     query = points_query(device)
@@ -329,16 +406,13 @@ async def detail(
         previous_assessment = previous.assessment if previous else None
         previous_aperture = await aperture_sections(db, previous_span.aperture_digest)
     aperture = await aperture_sections(db, span.aperture_digest)
+    index, previous_index = {}, {}  # One per document set: every sample is a lookup.
+    # Read on the event loop: `offered` samples in a worker thread, which must not touch the session.
+    assessment = recorded.assessment if recorded else None
+    connection_id, complete = device.mdm_connection_id, span.group_memberships_complete
 
     def selected_value(choice):
-        return value_for(
-            choice,
-            docs,
-            aperture,
-            recorded.assessment if recorded else None,
-            device.mdm_connection_id,
-            group_memberships_complete=span.group_memberships_complete,
-        )
+        return value_for(choice, docs, aperture, assessment, connection_id, group_memberships_complete=complete, index=index)
 
     values = []
     for choice in layout.slots:
@@ -353,6 +427,7 @@ async def detail(
                     previous_assessment,
                     device.mdm_connection_id,
                     group_memberships_complete=previous_span.group_memberships_complete,
+                    index=previous_index,
                 )
                 if prior_key
                 else None,
@@ -366,6 +441,18 @@ async def detail(
         before_span = await db.get(Span, span.previous_id)
         previous_digests = (before_span.section_digests or {}) if before_span else {}
         recorded_sections = [name for name, value in (span.section_digests or {}).items() if previous_digests.get(name) != value]
+
+    def offered():
+        """The choices Customize lists, sampled, and how many match. A search samples every choice
+        to read its value, so it runs off the event loop with the choices themselves."""
+        choices = list(layout.choices.values())
+        if not q:
+            return [{**choice, "sample": selected_value(choice)} for choice in bounded(choices)], len(choices)
+        needle = q.lower()
+        matches = [choice for choice in ({**c, "sample": selected_value(c)} for c in choices) if found(choice, needle)]
+        return bounded(matches), len(matches)
+
+    shipped, total = await asyncio.to_thread(offered)
     settings = await db.scalar(select(InventorySummarySettings))
     status = recorded.summary_status if recorded else "unavailable"
     if status in ("unavailable", "pending", "processing") and (
@@ -379,7 +466,8 @@ async def detail(
         "observedAt": row["observed_at"],
         "collectedAt": row["collected_at"],
         "values": values,
-        "choices": [{**choice, "sample": selected_value(choice)} for choice in layout.choices.values()],
+        "choices": shipped,
+        "choicesTotal": total,
         "baseline": prior_key is None,
         "recordedSections": recorded_sections,
         "assessment": recorded.assessment if recorded else None,
