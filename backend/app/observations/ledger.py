@@ -8,7 +8,12 @@ this module writes that into the four ledger tables with span semantics:
              opened with `previous_id` pointing back; only the sections whose digest
              changed have content written (the rest already exist by construction)
   unchanged  same head, newer device time → the current span's count and
-             last_observed_at advance; nothing else is written
+             last_observed_at advance; nothing else is written. Unless the device time is
+             more than SPAN_GAP_LIMIT after the span's last one: then the span is closed
+             and a new one opens on the same head and digests, `previous_id` pointing
+             back, so the silence between them is a hole the evidence report can measure
+             rather than a stretch one span papers over. Still `unchanged` to every
+             caller — no section content, no change log, no event
   repeat     same head, same device time → we read a record Jamf already served us
              (a sweep after a webhook); no write at all. A computer read with no device
              time — a sweep that did not ask for `general` — is a repeat on the same head
@@ -29,7 +34,7 @@ import logging
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import delete, select, update
@@ -71,6 +76,24 @@ _STREAMED_KINDS = frozenset({SUBJECT_COMPUTER})
 # that has none (`observed_clock`). A group or a definition has no device time at all, and
 # both of its clocks are ours. A mobile-device kind (#238) belongs here the day it exists.
 _DEVICE_TIME_KINDS = frozenset({SUBJECT_COMPUTER})
+
+# The widest silence one span may bridge, in device time. A span keeps its first and last
+# read and a count, nothing between, so an identical read after fifty days of silence would
+# otherwise extend the span across all fifty and the evidence report would print them as
+# witnessed (`app.baseline.intervals` measures holes between spans, never inside one). Past
+# this, an unchanged read opens a new span instead, and the hole is on the record.
+#
+# Two days because Jamf inventory normally reports daily, and a daily report does not land
+# on the same minute each day: it waits for a check-in, and for the Mac to be awake. A
+# one-day limit would split a healthy Mac on most days and cost a span row per report for no
+# information. Two days absorbs that drift while a weekend with the lid shut, a fortnight
+# away, or a Mac whose agent is blocked shows as a gap. A fleet that inventories weekly
+# opens a span per report, each week between them a printed gap, which is what its evidence
+# is. Only computers: a group or a definition has no device time, and its census runs on a
+# schedule that is ours. Changing this moves where the evidence report draws gaps, and its
+# words in docs/compliance-evidence.md, docs/troubleshooting.md §17 and `app.baseline.page`
+# name the figure.
+SPAN_GAP_LIMIT = timedelta(days=2)
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +267,18 @@ def observed_clock(observation: Observation, current: ObservationSpan | None, co
     return collected_at
 
 
+def after_silence(current: ObservationSpan, observed_at: datetime) -> bool:
+    """Whether an unchanged read comes more than `SPAN_GAP_LIMIT` after the span's last one,
+    so it opens a span of its own rather than stretching this one over the silence.
+
+    Device time against device time, like `is_stale`, and only there: a read filed under a
+    carried time is a `repeat` before it gets here, and a span whose clock is ours has no
+    device time to measure from — the gap would be between two different clocks."""
+    if current.subject_kind not in _DEVICE_TIME_KINDS or clock_is_ours(current):
+        return False
+    return observed_at - current.last_observed_at > SPAN_GAP_LIMIT
+
+
 async def _write_sections(db: AsyncSession, sections: Iterable[SectionContent]) -> None:
     now = _utcnow()
     section_rows = []
@@ -345,24 +380,33 @@ async def record_observation(
                 current.description = observation.description
             if undated or observed_at == current.last_observed_at:
                 return RecordResult(outcome="repeat", head_digest=head_digest, span_id=current.id)
-            current.last_observed_at = observed_at
-            current.last_collected_at = collected_at
-            current.observation_count = current.observation_count + 1
-            current.last_trigger = trigger
-            if observation.label and observation.label != current.label:
-                current.label = observation.label
-            return RecordResult(outcome="unchanged", head_digest=head_digest, span_id=current.id)
-
-        previous_digests = current.section_digests or {}
-        changed = tuple(name for name, content in observation.sections.items() if previous_digests.get(name) != content.digest)
-        await _write_sections(db, (observation.sections[name] for name in changed))
+            if not after_silence(current, observed_at):
+                current.last_observed_at = observed_at
+                current.last_collected_at = collected_at
+                current.observation_count = current.observation_count + 1
+                current.last_trigger = trigger
+                if observation.label and observation.label != current.label:
+                    current.label = observation.label
+                return RecordResult(outcome="unchanged", head_digest=head_digest, span_id=current.id)
+            # Back after a silence, saying the same thing: a new span on the same head, so the
+            # silence is a hole between two spans rather than days inside one. Nothing changed,
+            # so no content is written and the outcome stays `unchanged` — the change log
+            # derives only from `changed`, and the device's events are sent either way.
+            changed: tuple[str, ...] = ()
+            outcome: Outcome = "unchanged"
+        else:
+            previous_digests = current.section_digests or {}
+            changed = tuple(
+                name for name, content in observation.sections.items() if previous_digests.get(name) != content.digest
+            )
+            await _write_sections(db, (observation.sections[name] for name in changed))
+            outcome = "changed"
 
         # Close the old span before the new insert so the partial unique index sees
         # one current row at a time. Explicit rather than left to flush ordering.
         await db.execute(update(ObservationSpan).where(ObservationSpan.id == current.id).values(is_current=False))
         current.is_current = False
         previous_id: uuid.UUID | None = current.id
-        outcome: Outcome = "changed"
     else:
         changed = tuple(observation.sections)
         await _write_sections(db, observation.sections.values())
@@ -425,5 +469,7 @@ async def record_observation(
         head_digest=head_digest,
         span_id=span.id,
         changed_sections=changed,
-        previous_span_id=previous_id,
+        # Only a change has something to diff against; a span opened after a silence points
+        # back through `previous_id` on the row, and hands the change log nothing.
+        previous_span_id=previous_id if outcome == "changed" else None,
     )

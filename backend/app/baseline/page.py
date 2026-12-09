@@ -19,6 +19,7 @@ from typing import Any
 from app.baseline.report import REFUSAL
 from app.core.config import settings
 from app.mdm.jamf.contract import CONTRACT_VERSION
+from app.observations.ledger import SPAN_GAP_LIMIT
 
 BUNDLE_ID = "evidence-bundle"
 TITLE = "Evidence report"
@@ -31,19 +32,29 @@ NO_OBSERVATION = (
     "is named below and the sum is empty. Check when the last device sweep ran — Settings › Connections, the run "
     "panel under the connection — and ask again for a window that reaches it."
 )
-#: Three different facts wear this one label, so the sentence names all three rather than the alarming one alone
+#: How the page says `ledger.SPAN_GAP_LIMIT`, the widest silence one span may bridge: every sentence that names the
+#: figure reads it from here, so changing the limit cannot leave a page promising the old one.
+LIMIT_SAID = f"{SPAN_GAP_LIMIT / timedelta(days=1):g} days"
+#: Several facts wear this one label, so the sentence names each rather than the alarming one alone
 #: (docs/diagnosability.md §2 rule 1). `noObservation` is a day we hold no document for, and `intervals._cover`
-#: produces it for the head before a Mac's first observation, for the tail after its last, and for dates nobody
-#: swept. The page cannot tell them apart from the object, and either a window reaching before the ledger opened or
-#: one quiet Mac is enough to print it — so naming only the collector sent every reader to a run history with no
-#: missing run in it. The next check has to be the one that separates the three.
+#: produces it for the head before a Mac's first observation and for the tail after its last — a Mac gone quiet, no
+#: sweep since, or, on a window read after it closed, the last days the ledger cannot place a read in. Days between
+#: two reads are not among them: they carry the state forward, with the silence in `longestGap`, and a sentence
+#: promising them as no observation told an auditor to look for absences the page had printed as met. The page
+#: cannot tell the rest apart from the object, and either a window reaching before the ledger opened or one quiet Mac
+#: is enough to print it — so naming only the collector sent every reader to a run history with no missing run in
+#: it. The next check has to be the one that separates them.
 NOT_OBSERVED_PART = (
-    "Some of this window has no observation behind it: {days}, counted once per Mac per rule. Three different facts "
-    "read the same way and this page cannot tell them apart — the stretch before a Mac's first observation (one "
-    "enrolled mid-window, or a window opening before this connection's ledger does), the stretch after its last one "
-    "(a Mac gone quiet), and dates on which no sweep ran. The Macs and the dates are in Every interval below. The "
-    "run history under Settings › Connections separates them: a device sweep that finished while one Mac stayed "
-    "silent is that Mac; no sweep at all on those dates is this connection's schedule."
+    "Some of this window has no observation behind it: {days}, counted once per Mac per rule. Two stretches read the "
+    "same way and this page cannot tell them apart — the one before a Mac's first observation (one enrolled "
+    "mid-window, or a window opening before this connection's ledger does) and the one after its last (a Mac gone "
+    "quiet, or no sweep since; and on a window asked for after it closed, up to its last " + LIMIT_SAID + " even for a "
+    "Mac that kept reporting, since the ledger cannot say which of its later reads came before the close). Days between "
+    "two of a Mac's reads are not counted here: they read as the state last seen, met or unmet, and Every interval "
+    "shows the gap when it is over " + LIMIT_SAID + ", though a stretch an earlier build recorded may be bridged with "
+    "no gap shown. The Macs and the dates are in Every interval below. The run history under Settings › Connections "
+    "separates them: a device sweep that finished while one Mac stayed silent is that Mac; no sweep at all on those "
+    "dates is this connection's schedule."
 )
 STALE_TAIL = (
     "This report is dated later than the last collection it could read. The newest collection is {collected} and the "
@@ -307,19 +318,39 @@ def _devices_html(report: dict[str, Any]) -> str:
     return f"<h2>The Macs in this window</h2>{_table(('Mac', 'Jamf id', 'UDID', 'Serial', 'Management id'), body)}"
 
 
+#: What the two columns beside the interval mean, above the table rather than in a footnote: a stretch printed as met
+#: with nothing saying how much of it was seen is the defect `longestGap` exists to close, and a figure under the
+#: limit reads as "no gap" unless the page says the limit is where measuring stops.
+EVERY_INTERVAL = (
+    "One row per Mac, rule and stretch of device time. Observations is how many reads stand behind an observed "
+    "stretch. Longest gap is the widest part of it with no read behind it, where the state last seen was carried "
+    "forward rather than seen again; on a stretch with no observation it is the whole stretch. Reads less than "
+    + LIMIT_SAID
+    + " apart that say the same thing are kept together and the time between them is not measured, so a dash, or a "
+    "gap under " + LIMIT_SAID + ", means no gap wider than " + LIMIT_SAID + " — except across a stretch an earlier "
+    "build recorded, which may bridge a longer one. On a window asked for after it closed, a run of identical reads "
+    "that went on past the close counts only its first read and cites only that read's collection, since which of the "
+    "rest came before the close is not known."
+)
+
+
 def _row_html(row: dict[str, Any], names: dict[str, str]) -> list[str]:
     """One (Mac, rule, interval). The field read and the digest it hashes to are the artefact's whole value over a
-    spreadsheet, so they share the last cell rather than being cut for width."""
+    spreadsheet, so they share the last cell rather than being cut for width. The read count and the longest gap
+    print beside the interval they qualify: a 65-day `met` and the 61 days of it nobody saw belong on one line."""
     read = _t(row.get("witnessed", {}).get("statement", "—"))
     digest = row.get("sectionDigest")
     seen = f'<div class="mono hash">{_t(digest)}</div>' if digest else ""
     collected = _range(row["collectedFrom"], row.get("collectedTo")) if row.get("collectedFrom") else "—"
+    gap = row.get("longestGap")
     return [
         _cell(names.get(row["deviceID"], row["deviceID"])),
         _cell(row["ruleID"], "mono nb"),
         _cell(row["state"]),
         f"<td>{_range(row['from'], row['to'])}</td>",
         _cell(row["duration"], "n"),
+        _cell(row.get("observations", "—"), "n"),
+        _cell(_span_said(gap) if gap else "—", "n"),
         f"<td>{collected}</td>",
         f"<td><div>{read}</div>{seen}</td>",
     ]
@@ -330,12 +361,23 @@ def render_evidence_page(report: dict[str, Any]) -> str:
     are the object's own key now, so what this page prints and what an archived bundle carries cannot differ."""
     names = {device["deviceID"]: device.get("name") or device["deviceID"] for device in report["devices"]}
     said = "".join(f'<div class="note"><b>Read this first</b>{_t(sentence)}</div>' for sentence in report["readThisFirst"])
-    headers = ("Mac", "Rule", "State", "Interval, device time (UTC)", "For", "Collected (UTC)", "What was read")
+    headers = (
+        "Mac",
+        "Rule",
+        "State",
+        "Interval, device time (UTC)",
+        "For",
+        "Observations",
+        "Longest gap",
+        "Collected (UTC)",
+        "What was read",
+    )
     window = report["header"]["method"]["window"]
     title = f"{TITLE} — {report['header']['method']['connection']['name']}, {str(window['start'])[:10]}"
     body = (
         f"{_header_html(report)}{said}{_totals_html(report)}{_devices_html(report)}"
-        f"<h2>Every interval</h2>{_table(headers, [_row_html(row, names) for row in report['rows']])}"
+        f"<h2>Every interval</h2><p>{_t(EVERY_INTERVAL)}</p>"
+        f"{_table(headers, [_row_html(row, names) for row in report['rows']])}"
         "<h2>The bundle</h2><p>The machine-readable object this page was rendered from travels inside it: "
         f'<code class="mono">document.getElementById("{BUNDLE_ID}").textContent</code>, parsed as JSON. It carries '
         "each rule's predicate and every field this page shows. Its contract is docs/compliance-evidence.md.</p>"

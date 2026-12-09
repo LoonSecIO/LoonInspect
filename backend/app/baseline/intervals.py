@@ -27,6 +27,21 @@ is built from is held to the latest one the subject's spans carry in device time
 mark, read here in SQL): past it is the not-observed tail. A subject with no device time anywhere — a Mac only ever
 read without `general`, a group — has only our clock, and keeps it.
 
+**A silence is a hole between spans, never days inside one.** A span keeps its first and last read and a count,
+nothing between, so the only gaps this query can measure are the ones between spans. The ledger opens a new span
+when an unchanged read comes more than `ledger.SPAN_GAP_LIMIT` (two days) after the last one, so a Mac silent for
+fifty days that comes back saying the same thing is two spans with one digest: one island, carried forward across
+the silence as the design is, and the silence is the island's `inner_gap`, printed as `longestGap`. A gap shorter
+than the limit stays inside a span and is not measured, and a span an earlier build wrote may bridge a longer one.
+
+**A window closed before a span's last read gets only what is provably its own.** A span is admitted when its first
+read is at or before `as_of`, and one still open past `as_of` cannot say how many of its reads came before that
+instant, nor which was the last. So it says less rather than more, and never cites a read made after `as_of`: it
+counts once, its collection clocks are both its first read's, and its state is held to `as_of - SPAN_GAP_LIMIT` at
+the latest (its first read, if that is later). Its last read at or before `as_of` can be no earlier than that, since
+the ledger keeps no two reads of one span further apart than the limit. The rest, to `as_of`, is the not-observed
+tail. So a window read again after its `as_of` prints no more than it did on the day, and often a little less.
+
 Three prohibitions the result's shape enforces rather than discourages — never project to today, never drop a
 quiet device, never ask `runs` what time it is — are each kept by one function below and documented there.
 
@@ -49,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.models.schema import ObservationSpan
 from app.observations.departure import departure_windows
+from app.observations.ledger import SPAN_GAP_LIMIT
 
 IntervalState = Literal["observed", "not_observed", "departed"]
 OBSERVED: IntervalState = "observed"
@@ -69,15 +85,24 @@ _Window = tuple[datetime, datetime | None]
 # negation of `ledger.clock_is_ours` (no report time behind it and the observed clock equal to the collected one).
 # Every instant an island is built from is held to it with `least`, which skips a NULL — so a subject with no device
 # time at all keeps its own clock — and clamping by one constant keeps the islands in the order they were found.
+#
+# `admitted` is each span as far as `as_of` can see it: a span whose last read is past `as_of` is cut to its first
+# read for the count and both collection clocks, and to `:held_to` (`as_of - SPAN_GAP_LIMIT`, or its first read if
+# later) for the state — the module docstring's rule. The clock mark is read off the stored columns, before the cut.
 _ISLANDS = text("""
-WITH ordered AS (
-    SELECT id, subject_id, first_observed_at, last_observed_at, first_collected_at, last_collected_at,
-           observation_count, section_digests ->> :section AS digest, lag(last_observed_at) OVER w AS prior_last,
-           (section_digests ->> :section) IS NOT DISTINCT FROM lag(section_digests ->> :section) OVER w AS same,
-           max(last_observed_at) FILTER (WHERE report_at IS NOT NULL OR last_observed_at <> last_collected_at)
-               OVER (PARTITION BY subject_id) AS reported
+WITH admitted AS (
+    SELECT id, subject_id, first_observed_at, first_collected_at, section_digests ->> :section AS digest,
+           report_at IS NOT NULL OR last_observed_at <> last_collected_at AS dated,
+           CASE WHEN last_observed_at <= :as_of THEN last_observed_at
+                ELSE greatest(first_observed_at, CAST(:held_to AS timestamptz)) END AS last_observed_at,
+           CASE WHEN last_observed_at <= :as_of THEN last_collected_at ELSE first_collected_at END AS last_collected_at,
+           CASE WHEN last_observed_at <= :as_of THEN observation_count ELSE 1 END AS observation_count
       FROM observation_spans
      WHERE mdm_connection_id = :connection_id AND subject_kind = :subject_kind AND first_observed_at <= :as_of
+), ordered AS (
+    SELECT *, lag(last_observed_at) OVER w AS prior_last, digest IS NOT DISTINCT FROM lag(digest) OVER w AS same,
+           max(last_observed_at) FILTER (WHERE dated) OVER (PARTITION BY subject_id) AS reported
+      FROM admitted
     WINDOW w AS (PARTITION BY subject_id ORDER BY first_observed_at, first_collected_at, id)
 ), marked AS (
     -- Only a span continuing its island measures a gap inside it; the first span of one would
@@ -103,7 +128,10 @@ class Interval:
     "both, always" — `None` on an unobserved stretch, never borrowed, and naming the observations themselves, so
     an interval clipped to the window's opening still cites the read it came from. `longest_gap` is the longest
     run inside it over which the state was *assumed* rather than witnessed: the widest hole between the island's
-    spans, or the carry-forward to the next observation."""
+    spans, or the carry-forward to the next observation. Reads of one span sit no more than
+    `ledger.SPAN_GAP_LIMIT` apart and the holes between them are not measured, so a `longest_gap` under the limit,
+    or none, says no hole was wider than the limit — for spans this build wrote; an earlier build's may hide one.
+    `observation_count` and `last_collected_at` never reach past `as_of` (the module docstring's rule)."""
 
     state: IntervalState
     digest: str | None
@@ -230,6 +258,7 @@ async def section_intervals(
     identity the artefact prints (met + unmet + not observed = the window) only holds if nothing is lost here."""
     at = as_of or await ledger_heartbeat(db, connection_id=connection_id) or window_from
     bound = {"connection_id": connection_id, "subject_kind": subject_kind, "section": section, "as_of": at}
+    bound["held_to"] = at - SPAN_GAP_LIMIT
     rows = (await db.execute(_ISLANDS, bound)).all()
     gone = await departure_windows(db, connection_id=connection_id, subject_kind=subject_kind)
     subjects = tuple(

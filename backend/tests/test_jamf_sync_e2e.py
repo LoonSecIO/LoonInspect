@@ -32,6 +32,9 @@ What it pins, in order:
 7. A sweep that does not read GENERAL carries no report time: it neither makes the
    next full sweep refuse a Mac's newer report nor keeps a Mac that stopped reporting
    observed past its last report.
+8. A Mac back after a silence with the same record opens a span on the same head, so
+   the evidence report measures the silence, and the sweep writes and sends no more than
+   a quiet one: no change-log row, no change event, no departure.
 
 Gated on RUN_DB_TESTS like the other database-backed suites.
 """
@@ -42,7 +45,9 @@ import json
 import logging
 import os
 import uuid as uuidlib
+from collections import Counter
 from contextlib import contextmanager
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -656,6 +661,65 @@ async def test_a_sweep_that_does_not_read_general_neither_freezes_the_mac_nor_ke
     quiet = next(subject for subject in security.subjects if subject.subject_id == jamf.synthetic["id"])
     assert max(i.ends_at for i in quiet.intervals if i.state == OBSERVED) == last_report
     assert (quiet.intervals[-1].state, quiet.intervals[-1].starts_at) == (NOT_OBSERVED, last_report)
+
+
+async def test_a_mac_back_after_a_silence_with_the_same_record_opens_a_span_and_nothing_else(
+    db, jamf: FakeJamf, connection
+) -> None:
+    """Both Macs report a day after the first sweep, then nothing for fifty days, then the same record again. The
+    sweep after the silence opens one span per Mac on the same head, so the silence is a hole the evidence report
+    measures, and it writes and sends exactly what an ordinary quiet sweep does: `unchanged` for each Mac, a
+    snapshot each, no change-log row, no change event, no departure."""
+    from app.baseline.intervals import OBSERVED, section_intervals
+    from app.mdm.collections import KIND_DEVICE_SWEEP, ensure_default_collections, run_one_collection
+    from app.mdm.jamf.contract import parse_jamf_datetime
+    from app.models.schema import DeviceChange, EventOutbox, ObservationSpan, SubjectDeparture
+
+    full = next(row for row in await ensure_default_collections(db, connection) if row.kind == KIND_DEVICE_SWEEP)
+    assert (await run_one_collection(db, full, trigger=TRIGGER_SWEEP)).ok
+    first_report = parse_jamf_datetime(jamf.real["general"]["reportDate"])
+
+    def reports_again(after: timedelta) -> None:
+        for record in (jamf.real, jamf.synthetic):
+            reported = parse_jamf_datetime(record["general"]["reportDate"]) + after
+            record["general"]["reportDate"] = reported.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    events = select(EventOutbox.event_type, func.count()).group_by(EventOutbox.event_type)
+
+    async def sweep() -> tuple[dict, Counter]:
+        before = Counter(dict((await db.execute(events)).all()))
+        result = await run_one_collection(db, full, trigger=TRIGGER_SWEEP)
+        assert result.ok, result
+        return result.observations, Counter(dict((await db.execute(events)).all())) - before
+
+    reports_again(timedelta(days=1))
+    daily, daily_events = await sweep()
+    reports_again(timedelta(days=50))
+    back, back_events = await sweep()
+
+    assert daily.get("unchanged") == back.get("unchanged") == 2, (daily, back)
+    assert back_events == daily_events and back_events["device.inventory"] == 2, (daily_events, back_events)
+    spans = (
+        (
+            await db.execute(
+                select(ObservationSpan)
+                .where(ObservationSpan.mdm_connection_id == connection.id, ObservationSpan.subject_id == jamf.real["id"])
+                .order_by(ObservationSpan.first_observed_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [(s.observation_count, s.is_current) for s in spans] == [(2, False), (1, True)]
+    assert spans[1].previous_id == spans[0].id and spans[1].head_digest == spans[0].head_digest
+    for table in (DeviceChange, SubjectDeparture):
+        count = select(func.count()).select_from(table).where(table.mdm_connection_id == connection.id)
+        assert (await db.execute(count)).scalar_one() == 0, table.__tablename__
+
+    security = await section_intervals(db, connection_id=connection.id, section="security", window_from=first_report)
+    real = next(subject for subject in security.subjects if subject.subject_id == jamf.real["id"])
+    (held,) = [i for i in real.intervals if i.state == OBSERVED]
+    assert (held.observation_count, held.longest_gap) == (3, timedelta(days=50))
 
 
 async def test_webhook_without_a_computer_is_ignored(db, jamf: FakeJamf, connection) -> None:
