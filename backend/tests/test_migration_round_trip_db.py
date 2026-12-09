@@ -25,7 +25,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import CheckConstraint, MetaData, insert, make_url, select, text
+from sqlalchemy import CheckConstraint, MetaData, Table, insert, make_url, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -235,6 +235,15 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
     from app.models.schema import Account, AuthIdentity, Tenant, UserSession
     from tests.soft_passkey import SoftPasskey
 
+    def without_generation(model) -> Table:
+        """`model`'s table less `credential_generation`, which main added (1556c8342bee) after the archived
+        lineage this test also starts from. Today's model would write it there and be refused; the column's
+        server default fills it where it exists."""
+        columns = (column._copy() for column in model.__table__.columns if column.name != "credential_generation")
+        return Table(model.__tablename__, MetaData(), *columns)
+
+    accounts, sessions = without_generation(Account), without_generation(UserSession)
+
     async def identity(db, account, provider, subject, **fields):
         return await db.scalar(
             insert(AuthIdentity)
@@ -257,7 +266,7 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
 
     async def session(db, account, factor, method):
         return await db.scalar(
-            insert(UserSession)
+            insert(sessions)
             .values(
                 account_id=account,
                 identity_id=factor,
@@ -265,7 +274,7 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
                 token_hash=uuid.uuid4().hex,
                 csrf_token=uuid.uuid4().hex,
             )
-            .returning(UserSession.id)
+            .returning(sessions.c.id)
         )
 
     async with _database() as (url, engine):
@@ -274,7 +283,8 @@ async def test_passkey_downgrade_and_forward_repair_retire_only_affected_factors
         async with engine.begin() as db:
             await db.execute(insert(Tenant).values(id=OPERATIONAL_TENANT_ID, name="Demo", slug="demo"))
             await db.execute(BIND)
-            account = await db.scalar(insert(Account).values(email="demo@example.com", display_name="Demo").returning(Account.id))
+            demo = insert(accounts).values(email="demo@example.com", display_name="Demo")
+            account = await db.scalar(demo.returning(accounts.c.id))
             password = await identity(db, account, "local", "demo@example.com", secret_hash=hash_password(uuid.uuid4().hex))
             totp = await identity(
                 db, account, "totp", account, secret_encrypted=mfa.mint_secret(), confirmed_at=datetime.now(UTC)

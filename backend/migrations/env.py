@@ -87,9 +87,13 @@ def use_recorded_passkey_lineage(connection: Connection) -> None:
         "f958d63e1b21": ("f958d63e1b20", "e9581b8d902a" if linear else ("c1044a7e1b20", "e9581b8d902a")),
     }
     directory = migration.script
-    main_head = directory.get_revision("c955b7a2d4e2").down_revision
+    scripts = list(directory.walk_revisions())
+    main_head = next((script.down_revision for script in scripts if script.revision == "c955b7a2d4e2"), None)
+    if main_head is None:
+        # Run from the archived scripts themselves (the round-trip tests do): their graph is already the old one.
+        return
     nodes = []
-    for script in directory.walk_revisions():
+    for script in scripts:
         revision, parent = historical.get(script.revision, (script.revision, script.down_revision))
         node = Script(script.module, revision, script.path)
         node.down_revision = parent

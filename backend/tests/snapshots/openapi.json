@@ -16548,7 +16548,7 @@
     },
     "/api/auth/login/passkey": {
       "post": {
-        "description": "A passkey's answer: verified, and the session minted in the same step (#955, default 1: user verification on\nevery passkey, so no code follows it). Neither counted toward nor held by the password lockout.",
+        "description": "A passkey's answer: verified, and the session minted in the same step (#955, default 1: user verification on\nevery passkey, so no code follows it). Neither counted toward, held by nor clearing the password lockout or the\nsecond step's budgets: a signature over a fresh challenge is not a guess, and clearing a count someone is\nrunning up against this account's codes would hand them a fresh one whenever its owner signs in.",
         "operationId": "sign_in_api_auth_login_passkey_post",
         "requestBody": {
           "content": {
