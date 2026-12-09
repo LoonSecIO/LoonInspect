@@ -47,7 +47,7 @@ _MANUAL = "manual"
 # rule token minting and password changes already follow (docs/auth-design.md §4.3).
 SESSION_ONLY = (
     "Account changes require a signed-in browser session. An API token cannot create, change or "
-    "reset accounts or remove a second factor; sign in to LoonInspect in a browser and use "
+    "reset accounts or remove a second factor or passkeys; sign in to LoonInspect in a browser and use "
     "Settings › Accounts."
 )
 _ACCOUNT_WRITE = [Depends(require(Permission.ACCOUNT_WRITE)), Depends(require_session(SESSION_ONLY))]
@@ -328,7 +328,7 @@ async def remove_second_factor(
     logger.warning("second factor removed by an administrator", extra={"account_id": account.id, "by": principal.account.id})
 
 
-@router.delete("/{account_id}/passkeys", status_code=204, dependencies=[Depends(require(Permission.ACCOUNT_WRITE))])
+@router.delete("/{account_id}/passkeys", status_code=204, dependencies=_ACCOUNT_WRITE)
 async def remove_passkeys(
     account_id: str,
     principal: Principal = Depends(current_principal),

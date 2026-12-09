@@ -853,9 +853,10 @@ async def switch_tenant(
         ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
         acting_tenant_id=target,
-        # The replaced session's own: a disable or a password reset that commits while this
-        # switch runs revokes the old row and has moved the account past the new one.
-        credential_generation=principal.session.credential_generation,
+        # The replaced session's own, reread under the account lock (lock_active_session, which
+        # refuses one the account has moved past): a disable or a password reset waits on that
+        # lock, then revokes the new row and moves the account past it.
+        credential_generation=source.credential_generation,
     )
     await db.commit()
     set_session_cookies(response, raw_token, session.csrf_token)

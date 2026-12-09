@@ -671,3 +671,183 @@ async def test_an_unanswered_challenge_is_swept_when_the_next_of_its_purpose_is_
         assert await db.get(PasskeyChallenge, "b" * 64) is not None
         await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.challenge_hash == "b" * 64))
         await db.commit()
+
+
+# --- the credential generation, the session-only writes and the second step's budgets (main's #1102) ------
+
+
+async def _contain(admin: httpx.AsyncClient, owner: httpx.AsyncClient, account_id: str, how: str) -> httpx.Response:
+    """One containment, by an administrator's browser or by the owner's own password session. The password is set
+    to the one it was, so the next test signs in as before: what ends credentials is the act, not the new value."""
+    if how == "disable":
+        return await admin.patch(f"/api/accounts/{account_id}", json={"status": "disabled"})
+    if how == "reset":
+        return await admin.post(f"/api/accounts/{account_id}/reset-password", json={"newPassword": PASSWORD})
+    return await owner.post("/api/auth/change-password", json={"currentPassword": PASSWORD, "newPassword": PASSWORD})
+
+
+async def _generations(account_id: str) -> tuple[int, dict[str, int]]:
+    """The account's credential generation, and each live passkey session's."""
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        account = await db.scalar(select(Account.credential_generation).where(Account.id == account_id))
+        rows = await db.execute(
+            select(UserSession.id, UserSession.credential_generation).where(
+                UserSession.account_id == account_id,
+                UserSession.auth_method == passkeys.METHOD,
+                UserSession.revoked_at.is_(None),
+            )
+        )
+        return account, dict(rows.all())
+
+
+async def test_a_passkey_sign_in_mints_its_session_under_the_accounts_generation_and_is_refused_past_it(people):
+    key, _ = await _enrolled(VIEWER)
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        await db.execute(update(Account).where(Account.id == people[VIEWER]).values(credential_generation=7))
+        await db.commit()
+    async with _client() as client:
+        assert (await _passkey_sign_in(client, key)).status_code == 200
+        account, sessions = await _generations(people[VIEWER])
+        assert account == 7 and list(sessions.values()) == [7]
+        assert (await client.get("/api/auth/me")).status_code == 200
+        # Moved on without touching the row, as a containment committing while this session was written would leave it.
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            await db.execute(update(Account).where(Account.id == people[VIEWER]).values(credential_generation=8))
+            await db.commit()
+        assert (await client.get("/api/auth/me")).status_code == 401
+        assert (await client.post(f"{MINE}/options", json={"currentPassword": PASSWORD})).status_code == 401
+
+
+@pytest.mark.parametrize("how", ["disable", "reset", "change"])
+async def test_a_disable_a_reset_and_a_password_change_end_a_passkey_session(people, how):
+    key, _ = await _enrolled(VIEWER)
+    async with _client() as by_passkey, _client() as admin, _client() as owner:
+        assert (await _passkey_sign_in(by_passkey, key)).status_code == 200
+        assert (await _sign_in(admin, ADMIN)).status_code == 200
+        assert (await _sign_in(owner, VIEWER)).status_code == 200
+        before, _ = await _generations(people[VIEWER])
+        contained = await _contain(admin, owner, people[VIEWER], how)
+        assert contained.status_code in (200, 204), contained.text
+        assert (await by_passkey.get("/api/auth/me")).status_code == 401
+        after, live = await _generations(people[VIEWER])
+        assert after == before + 1 and live == {}
+        if how == "disable":
+            # Re-enabled, the account does not bring back what the disable ended.
+            assert (await admin.patch(f"/api/accounts/{people[VIEWER]}", json={"status": "active"})).status_code == 200
+            assert (await by_passkey.get("/api/auth/me")).status_code == 401
+        # The passkey itself is not a credential any of them ends: it signs in afresh, under the new generation.
+        async with _client() as again:
+            assert (await _passkey_sign_in(again, key)).status_code == 200
+            assert list((await _generations(people[VIEWER]))[1].values()) == [after]
+
+
+async def test_a_password_change_from_a_passkey_session_carries_that_session_forward(people):
+    key, _ = await _enrolled(VIEWER)
+    async with _client() as by_passkey, _client() as by_password:
+        assert (await _passkey_sign_in(by_passkey, key)).status_code == 200
+        assert (await _sign_in(by_password, VIEWER)).status_code == 200
+        changed = await by_passkey.post("/api/auth/change-password", json={"currentPassword": PASSWORD, "newPassword": PASSWORD})
+        assert changed.status_code == 204, changed.text
+        assert (await by_passkey.get("/api/auth/me")).status_code == 200
+        assert (await by_password.get("/api/auth/me")).status_code == 401
+
+
+@pytest.mark.parametrize("how", ["disable", "reset", "change"])
+async def test_a_containment_that_waits_on_a_passkey_sign_in_ends_the_session_it_mints(people, monkeypatch, how):
+    """In flight: the signature is checked and the account row locked before the containment starts, and the
+    session is written after it began. The containment waits on that lock, then ends what the sign-in wrote."""
+    from sqlalchemy import text
+
+    from app.api import passkeys as passkeys_api
+
+    key, _ = await _enrolled(VIEWER)
+    create_session = passkeys_api.create_session
+    async with _client() as by_passkey, _client() as admin, _client() as owner:
+        assert (await _sign_in(admin, ADMIN)).status_code == 200
+        assert (await _sign_in(owner, VIEWER)).status_code == 200
+        pending: list[asyncio.Task] = []
+
+        async def create(db, account, **kwargs):
+            pending.append(asyncio.create_task(_contain(admin, owner, people[VIEWER], how)))
+            for _ in range(500):
+                async with session_for_tenant(OPERATIONAL_TENANT_ID) as observer:
+                    waiting = await observer.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_stat_activity"
+                            " WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                        )
+                    )
+                if waiting:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                pytest.fail(f"the {how} never waited on the account row the passkey sign-in holds")
+            return await create_session(db, account, **kwargs)
+
+        monkeypatch.setattr(passkeys_api, "create_session", create)
+        assert (await _passkey_sign_in(by_passkey, key)).status_code == 200
+        contained = await pending[0]
+        assert contained.status_code in (200, 204), contained.text
+        assert (await by_passkey.get("/api/auth/me")).status_code == 401
+        assert (await _generations(people[VIEWER]))[1] == {}
+
+
+async def test_no_token_removes_another_accounts_passkeys_and_each_passkey_write_refusal_is_audited(people, audited):
+    from app.api.accounts import SESSION_ONLY as ACCOUNTS_SESSION_ONLY
+
+    _, passkey_id = await _enrolled(VIEWER)
+    async with _client() as admin:
+        await _sign_in(admin, ADMIN)
+        token = (await admin.post("/api/auth/tokens", json={"name": "passkey-admin-probe"})).json()["token"]
+    async with _client() as bearer:
+        bearer.headers["Authorization"] = f"Bearer {token}"
+        removed = await bearer.delete(f"/api/accounts/{people[VIEWER]}/passkeys")
+        assert (removed.status_code, removed.json()["detail"]) == (403, ACCOUNTS_SESSION_ONLY)
+        own = await bearer.post(f"{MINE}/options", json={"currentPassword": PASSWORD})
+        assert (own.status_code, own.json()["detail"]) == (403, SESSION_ONLY)
+    async with _client() as owner:
+        await _sign_in(owner, VIEWER)
+        assert [row["id"] for row in (await owner.get(MINE)).json()] == [passkey_id]
+    denied = [(r["target_id"], r["metadata"]) for r in audited if r["action"] == "authz.denied"]
+    assert denied == [
+        (f"/api/accounts/{people[VIEWER]}/passkeys", {"method": "DELETE", "reason": "session_only"}),
+        (f"{MINE}/options", {"method": "POST", "reason": "session_only"}),
+    ]
+
+
+async def test_a_passkey_sign_in_is_not_held_by_a_locked_second_step_and_leaves_its_counts(people):
+    """The second step's budgets (docs/auth-design.md §4.6) slow guesses at a code. A passkey's answer is not one:
+    it signs in while they hold, it proves the factor a factor change asks for, and it clears none of their rows,
+    which would hand whoever is running them up a fresh budget each time the owner signs in."""
+    from app.api.auth import _EVERY_ADDRESS, _SECOND_STEP_ACCOUNT_BUDGET
+
+    key, _ = await _enrolled(VIEWER)
+    async with _client() as client:
+        await _sign_in(client, VIEWER)
+        totp = pyotp.TOTP((await client.post("/api/auth/mfa/enrol")).json()["secret"])
+        assert (await client.post("/api/auth/mfa/confirm", json={"code": totp.now()})).status_code == 200
+    await _set_policy("everyone")
+    now = datetime.now(UTC)
+    locked_until = now + timedelta(hours=1)
+    # The account's second step locked from every address, and the address the codes came from locked on its own.
+    held = {_EVERY_ADDRESS: _SECOND_STEP_ACCOUNT_BUDGET, "198.51.100.7": 5}
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        for ip, count in held.items():
+            db.add(LoginAttempt(identifier=VIEWER, ip=ip, failure_count=count, last_failure_at=now, locked_until=locked_until))
+        await db.commit()
+
+    async with _client(client=("192.0.2.10", 50000)) as elsewhere:
+        challenge = (await elsewhere.post("/api/auth/login", json={"email": VIEWER, "password": PASSWORD})).json()["challenge"]
+        code = await elsewhere.post("/api/auth/login/mfa", json={"challenge": challenge, "code": totp.now()})
+        assert code.status_code == 429 and "locked for an hour" in code.json()["detail"], code.text
+    async with _client(client=("127.0.0.1", 50000)) as client:
+        assert (await _passkey_sign_in(client, key)).status_code == 200
+        assert (await client.get("/api/devices?pageSize=1")).status_code == 200
+        # The recent factor a change of factors asks for under the policy: this sign-in's.
+        assert (await client.post(f"{MINE}/options", json={"currentPassword": PASSWORD})).status_code == 200
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        rows = (await db.execute(select(LoginAttempt).where(LoginAttempt.identifier == VIEWER))).scalars().all()
+        left = {row.ip: (row.failure_count, row.locked_until is not None) for row in rows}
+    # The refused code above counted on the account's row; nothing a passkey did took a count away.
+    assert left[_EVERY_ADDRESS][0] >= _SECOND_STEP_ACCOUNT_BUDGET and left[_EVERY_ADDRESS][1]
+    assert left["198.51.100.7"] == (5, True) and "127.0.0.1" not in left

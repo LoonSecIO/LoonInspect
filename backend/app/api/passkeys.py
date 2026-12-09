@@ -2,11 +2,13 @@
 
 A passkey sign-in is two calls from the sign-in page, both public, both in app.core.auth's
 `_PUBLIC_EXACT`: a challenge that takes nothing and names nobody, the same for every caller, and the
-answer, which mints the session in the same step. The rest needs a signed-in browser session, never a
-bearer token, so a leaked token cannot add a way in: the list, adding one (which asks for the current
-password first, and counts a wrong one toward the sign-in lockout) and removing one. An administrator's
-removal of another account's passkeys is app.api.accounts, beside its second factor's. The checks and
-the sentences are app.core.passkeys.
+answer, which mints the session in the same step, under the account's credential generation. Adding one
+(which asks for the current password first, and counts a wrong one toward the sign-in lockout) and removing
+one are account writes: a signed-in browser session only (`require_session`), never a bearer token, so a
+leaked token cannot add a way in or take the owner's away, and revoking it stays a containment
+(docs/auth-design.md §4.3). The list is a read, which a token may make. An administrator's removal of
+another account's passkeys is app.api.accounts, beside its second factor's and under the same rule. The
+checks and the sentences are app.core.passkeys.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from app.core.auth import (
     create_session,
     current_principal,
     memberships_for,
+    require_session,
     set_session_cookies,
 )
 from app.core.context import Actor
@@ -43,6 +46,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 
 SESSION_ONLY = "Adding or removing a passkey requires a signed-in browser session"
+_SESSION_WRITE = [Depends(require_session(SESSION_ONLY))]
 
 
 def _refusal(refused: PasskeyRefused) -> HTTPException:
@@ -57,11 +61,6 @@ def _out(identity: AuthIdentity) -> PasskeyOut:
         created_at=identity.created_at,
         last_used_at=identity.last_used_at,
     )
-
-
-def _session_only(principal: Principal) -> None:
-    if principal.auth_method != "session" or principal.session is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SESSION_ONLY)
 
 
 def _address(request: Request) -> passkeys.Address:
@@ -94,7 +93,9 @@ async def sign_in(
     db: AsyncSession = Depends(get_db),
 ) -> AccountOut:
     """A passkey's answer: verified, and the session minted in the same step (#955, default 1: user verification on
-    every passkey, so no code follows it). Neither counted toward nor held by the password lockout."""
+    every passkey, so no code follows it). Neither counted toward, held by nor clearing the password lockout or the
+    second step's budgets: a signature over a fresh challenge is not a guess, and clearing a count someone is
+    running up against this account's codes would hand them a fresh one whenever its owner signs in."""
     ip = _client_ip(request)
     try:
         account, identity = await passkeys.finish_sign_in(db, request, payload.credential)
@@ -120,6 +121,10 @@ async def sign_in(
         factor_verified_at=now,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
+        # The account's generation as finish_sign_in read it, under the account row's lock it holds until this
+        # commits: a disable, a reset or a password change either committed before the signature was checked
+        # (and this is a sign-in after it) or waits for this session and then ends it.
+        credential_generation=account.credential_generation,
     )
     account.last_login_at = now
     await db.commit()
@@ -152,7 +157,7 @@ async def list_passkeys(principal: Principal = Depends(current_principal)) -> li
     return [_out(identity) for identity in passkeys.passkeys_of(principal.account)]
 
 
-@router.post("/passkeys/options", response_model=PasskeyOptionsOut)
+@router.post("/passkeys/options", response_model=PasskeyOptionsOut, dependencies=_SESSION_WRITE)
 async def registration_options(
     payload: PasskeyOptionsRequest,
     request: Request,
@@ -162,7 +167,6 @@ async def registration_options(
     """A challenge for adding a passkey, for the current password (#955, default 4). The address is checked first, so
     a page that can hold no passkey spends no password; a wrong one counts toward the sign-in lockout, as a wrong
     code does on New recovery codes."""
-    _session_only(principal)
     account = principal.account
     address = _address(request)
     ip, now = _client_ip(request), datetime.now(UTC)
@@ -183,7 +187,7 @@ async def registration_options(
     return PasskeyOptionsOut(public_key=options)
 
 
-@router.post("/passkeys", response_model=PasskeyOut, status_code=status.HTTP_201_CREATED)
+@router.post("/passkeys", response_model=PasskeyOut, status_code=status.HTTP_201_CREATED, dependencies=_SESSION_WRITE)
 async def add_passkey(
     payload: PasskeyAddRequest,
     request: Request,
@@ -191,7 +195,6 @@ async def add_passkey(
     db: AsyncSession = Depends(get_db),
 ) -> PasskeyOut:
     """The browser's answer to a registration challenge, and the name: the passkey is added to the caller's account."""
-    _session_only(principal)
     account, session = principal.account, principal.session
     # Read before anything can roll back, which expires every object the session holds.
     account_id, email = account.id, account.email
@@ -225,7 +228,7 @@ async def add_passkey(
     return _out(identity)
 
 
-@router.delete("/passkeys/{passkey_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/passkeys/{passkey_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_SESSION_WRITE)
 async def remove_passkey(
     passkey_id: str,
     principal: Principal = Depends(current_principal),
@@ -233,7 +236,6 @@ async def remove_passkey(
 ) -> None:
     """Removes one of the caller's own passkeys, and ends every session it signed in, this one included if it did:
     a passkey removed for a lost device takes that device's sessions with it. The password still signs in."""
-    _session_only(principal)
     account = principal.account
     await authorize_factor_change(db, principal)
     identity = next((row for row in passkeys.passkeys_of(account) if row.id == passkey_id), None)

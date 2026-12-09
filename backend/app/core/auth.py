@@ -260,7 +260,12 @@ RECENT_FACTOR_REQUIRED = (
 
 
 async def lock_active_session(db: AsyncSession, principal: Principal) -> tuple[Account, UserSession]:
-    """Lock and reread the home account, then its source session, through the caller's credential write."""
+    """Lock and reread the home account, then its source session, through the caller's credential write.
+
+    Refused as `account_for_session` refuses it: a session minted under a generation the account has
+    since left (a disable, an administrator's reset or a password change committed after this request
+    authenticated) is not one to change factors or switch tenants from. Under the account lock no
+    containment can commit until this request does, so the generation read here is the one it writes."""
     if principal.session is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
     await act_as_tenant(db, principal.home_tenant_id)
@@ -274,6 +279,7 @@ async def lock_active_session(db: AsyncSession, principal: Principal) -> tuple[A
         or session.account_id != account.id
         or session.revoked_at is not None
         or (session.expires_at is not None and as_utc(session.expires_at) <= now)
+        or session.credential_generation != account.credential_generation
     ):
         raise HTTPException(status_code=401, detail="Not authenticated")
     return account, session
