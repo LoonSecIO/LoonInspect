@@ -87,6 +87,10 @@ class Account(Base):
 
     created_at / updated_at / last_login_at
 
+    # Moved on by disable, an admin reset and a password change; every session and
+    # token carries the one it was minted under (Phase 5 notes, 2026-12-09).
+    credential_generation: Mapped[int] = mapped_column(Integer, default=0)
+
 
 class AuthIdentity(Base):
     """One way an account can authenticate. Password today; 'oidc' rows join the
@@ -127,6 +131,7 @@ class Session(Base):
     idp_session_id: Mapped[str | None]   # reserved: OIDC backchannel logout
     ip / user_agent
     created_at / last_seen_at / expires_at / revoked_at
+    credential_generation   # the account's when minted; live only while still the account's
 
 
 class ApiToken(Base):
@@ -140,6 +145,7 @@ class ApiToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # sha256
     scopes: Mapped[list] = mapped_column(JSON, default=list)  # [] = inherit account's permissions
     expires_at / last_used_at / revoked_at
+    credential_generation   # the minting session's; same rule as a session's
 
 
 # Audit events are NOT a table — they're an append-only JSONL file on the data
@@ -395,7 +401,9 @@ revokes the session that made the request, mints a new one whose row lives at ho
 whose index row (`session_tenants.tenant_id`, plus the new `home_tenant_id`) names the
 target, and sets the new cookies. The credential is what names the acting tenant (§4.8),
 so a switch is a new credential, never a mutation of the current one; the old cookie is
-`401` from that moment. Authentication reads the index for both halves, rebinds to home
+`401` from that moment. The new session carries the old one's credential generation, so a
+disable or reset that commits while the switch runs ends it too (Phase 5 notes).
+Authentication reads the index for both halves, rebinds to home
 to read the session and the account, takes the roles from the membership — re-read on
 every request, so a membership removed after the switch ends the session on its next
 request, failing closed rather than falling back to the home roles — and rebinds to the
@@ -619,6 +627,28 @@ Verified that a disabled operator's live session and bearer token both stop work
 immediately, and that re-enabling does not resurrect them — they were revoked, not
 merely refused.
 
+**Containment ends what is in flight too (2026-12-09).** The revocation is one
+`UPDATE … WHERE revoked_at IS NULL` per table, and under READ COMMITTED that sees only
+rows committed before it ran. A sign-in that had already accepted the old password, or a
+token mint or tenant switch that had already authenticated, wrote its row after the
+UPDATE and kept working, through a reset and through a disable and re-enable. So the
+account carries a `credential_generation`, and every session and token the generation it was
+minted under: a sign-in reads it with the account, before the password hash; the
+second-step challenge carries it, signed; a token or a switched session takes the minting
+session's. Disable, an admin reset and a password change move it as their first write,
+and authentication refuses — and revokes — a credential whose generation is not the
+account's, reading the two in one statement. The generation was chosen over serialising
+each minting path on a row lock because the refusal then lives in the two places every
+request already passes (`account_for_session`, the bearer check), not in every path that
+mints, including ones not written yet.
+
+The same first write orders the two password flows against each other. A self change moves
+the generation only from the one its session authenticated at; an admin reset or a disable
+that committed while the change was checking the old password has already moved it, so the
+change is refused (`409`, *Your password was not changed…*) instead of writing over the
+reset. A change that gets there first holds the account row, and the reset waits and writes
+its password last.
+
 **Guards**, in priority order. Self-demotion is checked *before* the last-admin rule,
 because an admin removing their own admin role in a two-admin system passes the
 last-admin check and still locks themselves out of the page they'd need to undo it:
@@ -635,11 +665,14 @@ last-admin check and still locks themselves out of the page they'd need to undo 
 | Your own session | kept | revoked |
 | Other sessions | revoked | revoked |
 | API tokens | **survive** | revoked |
+| Sessions and tokens still being minted as it commits | ended | ended |
 
 Tokens surviving a self-change is the debatable one, and it's intentional: a routine
 password rotation shouldn't silently break the macOS client and every CI job. An
 administrative reset is a compromise-recovery action, so it severs everything. The UI
-states which is which rather than leaving it as a surprise.
+states which is which rather than leaving it as a surprise. A self change carries the
+caller's session and the live tokens to the new credential generation in the transaction
+that moves it; anything still being minted when it commits stays on the old one and ends.
 
 Password changes require a session — a bearer token cannot change its owner's password,
 or a leaked token could lock the actual owner out of their own account.

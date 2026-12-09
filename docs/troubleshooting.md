@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§45, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§46, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -89,6 +89,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§43** ["A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"](#43-a-save-is-refused-with-requires-re-entering-a-secret-or-key-and-i-did-not-change-the-url)
 - **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
 - **§45** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#45-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
+- **§46** ["A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"](#46-a-password-change-says-your-password-was-not-changed-or-a-token-or-sign-in-made-during-a-reset-stops-working)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -3016,9 +3017,13 @@ the step says so.
    every 30 seconds; one code either side is accepted for a drifting clock, and a code
    that already signed you in is refused, because a code works once. Wait for the next.
 2. ***The sign-in challenge has expired or is not valid.*** The second step has five
-   minutes from the password step. Start again from the password. ***This sign-in has had 5
-   wrong codes, the most one challenge takes. Start again from the password step.*** is the
-   same answer for a challenge that took five wrong codes, from any mix of addresses.
+   minutes from the password step. Start again from the password. Inside the five minutes it
+   also means the account's password was changed or reset, or the account disabled, after the
+   password step: that ends what the old password started. Start again with the current one
+   (`sign-in challenge refused: the account's password was changed or reset` in the container log).
+   ***This sign-in has had 5 wrong codes, the most one challenge takes. Start again from the
+   password step.*** is the same answer for a challenge that took five wrong codes, from any mix
+   of addresses.
 3. **No phone.** A recovery code, shown once when the factor was confirmed, signs you in
    in place of the code; each works once, hyphens and case do not matter, and
    My Account says how many remain; its *New recovery codes*, for a fresh code from the phone,
@@ -5638,3 +5643,36 @@ the other sections share the rest, a short section whole.
 A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
 `choices` (at most 1,000) and `choicesTotal` (how many there are); add `q=` to search them. The MCP tool
 `get_device_history_point` takes the same `q`.
+
+## 46. "A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"
+
+Disabling an account, an administrator's password reset (both on **Settings › Accounts**) and a
+password change on **My Account** end every credential the account holds, including the ones being made
+at that moment: a sign-in still checking the old password, an API token being created, a switch to
+another organization, a two-step sign-in between its steps. Those finish, and are then refused. Each
+step below is one of them; outside the minute of a change to the account, none of them happens.
+
+1. ***Your password was not changed: it was changed or reset elsewhere, or the account was disabled,
+   while this change was being made…***: My Account's change ran at the same moment as another change to
+   the account (an administrator's reset or disable, or a change from another browser), and the other one
+   stands: this one wrote nothing. If the page signs you out, sign in with the password the other change
+   set, which for a reset means asking the administrator who made it. Not expecting a change: the audit
+   file's `account.password.reset`, `account.disabled` or `account.password.changed` entry from that
+   minute names who, beside this attempt's own `account.password.changed` failure with
+   `reason: contained_in_flight`; the container log has `password change refused: … while this change
+   was in flight`.
+2. **An API token created around a reset or disable answers 401**, and it is not on the API Tokens page:
+   the session that created it had signed in before the account was contained, and the containment ends
+   it with the rest. Re-enabling a disabled account does not bring it back. Create a new one once signed
+   in again. The container log has `API token refused and revoked: it was created while …` with the
+   token's id the first time it is used. If the account's owner did not create it, someone holding one of
+   the account's sessions was creating tokens while it was contained; the reset or disable still ended
+   them, and the audit file's `token.created` and `auth.login.succeeded` entries before it show which
+   session and from where.
+3. **Signed out on the first page after signing in**, in the minute the password was changed or reset:
+   the sign-in checked the password the change replaced, so the session it made is ended. Sign in again
+   with the current password. The container log has `session refused: it was signed in while the
+   account's password was being changed or reset`; when its owner did not sign in at that moment, read the
+   audit file's `auth.login.succeeded` entries around the change for the address it came from.
+4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
+   a password step taken before it (§20 step 2). Start again with the current password.

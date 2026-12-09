@@ -33,6 +33,7 @@ from app.core.auth import (
     current_principal,
     membership_roles,
     memberships_for,
+    next_credential_generation,
     resolve_session,
     revoke_session,
     set_session_cookies,
@@ -44,7 +45,7 @@ from app.core.permissions import Permission, permissions_for
 from app.core.security import hash_password, tokens_equal, verify_password
 from app.core.sharing import record_setup_choice
 from app.core.version import get_app_version
-from app.models.schema import Account, AuthIdentity, LoginAttempt, Tenant, UserSession
+from app.models.schema import Account, ApiToken, AuthIdentity, LoginAttempt, Tenant, UserSession
 from app.schemas.accounts import PasswordChangeRequest
 from app.schemas.auth import (
     AccountOut,
@@ -411,6 +412,12 @@ async def login(
 ) -> AccountOut:
     email = payload.email.strip().lower()
     account = await _account_for_login(db, email)
+    # The generation the session is minted under, taken now, from the account row, which is
+    # read before its identities and so before the password hash: a password change or
+    # reset that commits after this line, while the password is being checked, has moved
+    # the account past it, and this sign-in's session is refused on first use. (Read the
+    # other way round, the session could carry the new generation and the old password.)
+    generation = account.credential_generation if account is not None else 0
     # Logged and audited as the lockout row's key, whether or not an account matched.
     email = _canonical_identifier(email)
     ip = _client_ip(request)
@@ -459,7 +466,7 @@ async def login(
         # address's failures stand until the second step signs in: the code is the half still
         # unproven, so a password step between wrong codes must not wipe their count.
         logger.info("login needs a second factor", extra={"account_id": account.id, "client_ip": ip})
-        challenge = MfaChallengeOut(challenge=mfa.challenge_token(account.id), methods=["totp", "recovery"])
+        challenge = MfaChallengeOut(challenge=mfa.challenge_token(account.id, generation), methods=["totp", "recovery"])
         return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=challenge.model_dump(by_alias=True))
 
     await _clear_failures(db, email, ip)
@@ -474,6 +481,7 @@ async def login(
         identity_id=identity.id,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
+        credential_generation=generation,
     )
     account.last_login_at = now
     identity.last_used_at = now
@@ -530,10 +538,22 @@ async def login_mfa(
             " if you did not enter those codes, ask an administrator to reset your password."
         ),
     )
-    account_id = mfa.challenge_account_id(payload.challenge, now=now)
+    challenge = mfa.read_challenge(payload.challenge, now=now)
+    account_id, generation = challenge if challenge is not None else (None, None)
     account = await db.get(Account, account_id) if account_id else None
     identity = mfa.confirmed(account) if account is not None and account.status == "active" else None
     if account is None or identity is None:
+        raise expired
+    if generation != account.credential_generation:
+        # The password step passed before the account's password was changed or reset, or
+        # the account disabled: that ended what the old password started, this challenge
+        # included. The session below carries the challenge's generation as well, for a
+        # containment that commits between this check and its row.
+        logger.info(
+            "sign-in challenge refused: the account's password was changed or reset, or the account disabled, "
+            "after its password step; the next sign-in starts from the password",
+            extra={"account_id": account.id, "client_ip": ip},
+        )
         raise expired
 
     attempt = await _get_attempt(db, account.email, ip)
@@ -614,7 +634,13 @@ async def login_mfa(
         )
     )
     session, raw_token = await create_session(
-        db, account, identity_id=identity.id, auth_method=method, ip=ip, user_agent=request.headers.get("user-agent")
+        db,
+        account,
+        identity_id=identity.id,
+        auth_method=method,
+        ip=ip,
+        user_agent=request.headers.get("user-agent"),
+        credential_generation=generation,
     )
     account.last_login_at = now
     identity.last_used_at = now
@@ -699,14 +725,45 @@ async def change_password(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
 
+    new_hash = hash_password(payload.new_password)
+    # First write, and conditional: the account moves to its next credential generation only
+    # from the one this session authenticated at. An administrator's reset, a disable or
+    # another change that committed since then has already moved it, and this change — which
+    # checked a password that is no longer the account's — is refused rather than written
+    # over the reset. One that commits after this line waits on the account row and writes
+    # its own password last.
+    generation = await next_credential_generation(db, principal.account.id, expected=principal.session.credential_generation)
+    if generation is None:
+        # Nothing was written: the conditional UPDATE matched no row.
+        logger.warning(
+            "password change refused: the account's password was reset or changed, or the account disabled, while "
+            "this change was in flight; nothing was written, and the audit trail's password and account events "
+            "around it say which",
+            extra={"account_id": principal.account.id},
+        )
+        audit(
+            AuditAction.PASSWORD_CHANGED,
+            outcome="failure",
+            target_type="account",
+            target_id=principal.account.id,
+            reason="contained_in_flight",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Your password was not changed: it was changed or reset elsewhere, or the account was disabled, "
+                "while this change was being made. If you are signed out, sign in again with the current password; "
+                "if you did not expect a change, ask an administrator who made it."
+            ),
+        )
+
     now = datetime.now(UTC)
-    identity.secret_hash = hash_password(payload.new_password)
+    identity.secret_hash = new_hash
     identity.password_changed_at = now
 
     # Every other session dies; this one survives so the user isn't logged out by their
-    # own password change. API tokens are deliberately left alone — a routine rotation
-    # shouldn't silently break the macOS client and every CI job. Revoking those is a
-    # separate, explicit action on the API Tokens page.
+    # own password change, carried to the new generation with the account. Sessions still
+    # being signed in with the old password carry the old one and end on first use.
     await db.execute(
         update(UserSession)
         .where(
@@ -715,6 +772,20 @@ async def change_password(
             UserSession.revoked_at.is_(None),
         )
         .values(revoked_at=now)
+    )
+    await db.execute(update(UserSession).where(UserSession.id == principal.session.id).values(credential_generation=generation))
+    # API tokens are deliberately left alone — a routine rotation shouldn't silently break
+    # the macOS client and every CI job. Revoking those is a separate, explicit action on
+    # the API Tokens page. So the live ones move to the new generation too; a token still
+    # being minted by a session this change ends does not, and is refused on first use.
+    await db.execute(
+        update(ApiToken)
+        .where(
+            ApiToken.account_id == principal.account.id,
+            ApiToken.revoked_at.is_(None),
+            ApiToken.credential_generation == generation - 1,
+        )
+        .values(credential_generation=generation)
     )
     await db.commit()
 
@@ -777,6 +848,9 @@ async def switch_tenant(
         ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
         acting_tenant_id=target,
+        # The replaced session's own: a disable or a password reset that commits while this
+        # switch runs revokes the old row and has moved the account past the new one.
+        credential_generation=principal.session.credential_generation,
     )
     await db.commit()
     set_session_cookies(response, raw_token, session.csrf_token)
