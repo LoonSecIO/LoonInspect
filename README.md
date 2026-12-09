@@ -674,7 +674,7 @@ under, are in [docs/fleet-catalog.md](docs/fleet-catalog.md).
 ## 🤝 Community data sharing
 
 The community patching and vulnerability feeds LoonInspect is building are made from
-anonymous community inventory, and participating instances are what will keep them
+pseudonymous community inventory, and participating instances are what will keep them
 accurate. One half of that now runs in both directions: the daily exchange's response
 names the published vulnerability corpus, which a sharing instance downloads, verifies
 and joins locally — on staging today, and for a customer with the production cutover (see
