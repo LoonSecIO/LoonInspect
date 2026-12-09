@@ -420,6 +420,16 @@ directly.*
    - connection refused, timeout, name not resolved → the URL, the port, a firewall, or a
      TLS certificate the container does not trust. `https://` with a private CA needs the
      CA in the container ([`splunk-setup.md`](splunk-setup.md) §5). Fix, test again.
+   - ***The endpoint timed out: sending this request and reading its answer took longer
+     than N seconds*** → the request and its answer did not finish in time: the endpoint
+     said nothing, or kept its answer trickling in. Every delivery request gets ten seconds
+     end to end, plus one for each megabyte it sends, however steadily the endpoint keeps a
+     reply coming, so that one endpoint cannot hold every other destination's deliveries
+     behind it. An answer that began with `200` and never finished counts as a failed
+     attempt and is retried, like any timeout, so the test can show `statusCode: 200`
+     beside these words: the status arrived and the rest did not. Usually a proxy or load
+     balancer in front of the receiver holding its answer open, or a receiver too busy to
+     answer: check its response time and that proxy, then test again.
    - **plain `http://`, with no status code** → Edit the destination and choose HTTPS,
      or **Allow HTTP (lab only)** under Transport security for a trusted lab SIEM. The
      orange URL field's info button explains that credentials and events are unencrypted.
@@ -446,11 +456,18 @@ directly.*
    Upstream response bodies are withheld from delivery errors because they can echo
    credentials or inventory. Use the HTTP status and the stated next check. For an
    Elastic item rejection, check index mappings and write permissions in the receiver's
-   service logs; an HTTP 200 can still contain a rejected item. A connection failure says
-   which, without copying credential-bearing URLs: *Connection refused…* (nothing
-   listening at that address and port), *The endpoint's host name did not resolve…* (the
-   name or DNS), *TLS certificate verification failed…* ([`splunk-setup.md`](splunk-setup.md)
-   §5), or *Connection failed…* for anything else.
+   service logs; an HTTP 200 can still contain a rejected item. Elastic's answer is the
+   only one a delivery reads past its status, raw and asking for no compression:
+   *bulk response was not JSON…* is also what an answer compressed anyway reads as, and
+   *bulk response was longer than N bytes…* means the answer outgrew twice the request it
+   answered (at least 1 MiB), so whether every document was accepted could not be checked
+   and the delivery is retried. A cluster's own answer runs well under that, so something
+   else is answering at the URL: check that it is the cluster, and any proxy in front of
+   it. Every other type reads at most 64 KiB of an answer and goes by its status. A
+   connection failure says which, without copying credential-bearing URLs: *Connection
+   refused…* (nothing listening at that address and port), *The endpoint's host name did
+   not resolve…* (the name or DNS), *TLS certificate verification failed…*
+   ([`splunk-setup.md`](splunk-setup.md) §5), or *Connection failed…* for anything else.
 4. **Delivery health.** The destination row: `pendingCount`, `failedCount`, `failed24h`,
    `deadLetterOldestExpiresAt`, `lastError`.
    - `failedCount` above zero → those deliveries gave up after ten attempts; `lastError`
@@ -507,6 +524,18 @@ directly.*
      `pendingCount` climbing and `pending.oldestAgeSeconds` rising with it. Then the process
      holding the lock is wedged rather than working. Restart the stack: the lock goes with
      its connection, and the next tick takes it.
+   - **One destination's queue creeps while the others drain.**
+     `docker compose logs app --since 10m | grep "delivery pass moved on from a slow destination"`.
+     The line names the destination (`destination_name`), the seconds it had of the pass
+     (`seconds`) and how many of its due deliveries were left (`deliveries_left`). A
+     destination's turn in a pass ends at the first delivery to it that takes the whole
+     ten-second request deadline, or once it has had a minute of the pass; the rest of its
+     deliveries wait for the next pass unattempted, spending none of their ten attempts,
+     and every other destination is still reached in this one. With `lastError` *The
+     endpoint timed out…* it is step 3's bullet of the same words. With no `lastError` it is
+     succeeding, slowly — more than about 60 ms a delivery — and a backlog to it drains a
+     minute's worth of deliveries a pass: check the receiver's response time and the
+     network between it and this container.
    - **How long has it been held?** The nightly tape is the only history of the held set:
      `GET /api/posture?keys=outbox.pending,outbox.failed_24h,outbox.oldest_pending_age_s&days=7`
      is one row per key per night it was captured. `outbox.oldest_pending_age_s` **missing
