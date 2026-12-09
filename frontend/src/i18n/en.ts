@@ -47,7 +47,8 @@ export const en = {
       evidence_changed: "The evidence changed. These are the current facts. Ask again for a new summary.",
       local_read_timeout: "Access and evidence could not be verified in time. Check database load and device scope, then retry.",
       unreachable: "The provider could not answer in time. Check its connection and try again.", unusable_reply: "The model reply could not be used. Try again.",
-      budget_exhausted: "The evidence did not fit the model input budget."
+      budget_exhausted: "The evidence did not fit the model input budget.",
+      busy: "Another AI request from this account is still running, and each account gets one at a time. Wait for it to finish (it may be in another tab), then ask again."
     },
     error: { access: "Current access could not be verified. Check the session and retry.", 499: "The request disconnected. Ask again.",
       0: "Could not read the answer. Check the server connection and retry.", 401: "Sign in again to read this evidence.",

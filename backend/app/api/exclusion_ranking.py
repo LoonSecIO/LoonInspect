@@ -161,6 +161,8 @@ async def rank(payload: RankingIn, db: AsyncSession = Depends(get_db)) -> Rankin
             error_kind=exc.kind,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
+        if exc.kind == "busy":
+            raise HTTPException(status_code=429, detail=exc.message) from exc
         raise HTTPException(
             status_code=502,
             detail=(

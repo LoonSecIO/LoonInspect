@@ -368,6 +368,14 @@ What ships, where it lives, and what was proven against it.
   a wall-clock bound on the whole exchange (`asyncio.timeout`; httpx's read timeout is per
   chunk), a 1 MiB reply cap read while streaming, redirects never followed, and at most two
   calls in flight per process. These close findings F1–F5 of `docs/ai-threat-model.md`.
+  Since viewers reach the door too (the Prompt bar, Explain), each signed-in account also has
+  one call in flight or waiting at a time, its browser sessions and API tokens counted
+  together (`MAX_CALLS_PER_ACCOUNT`): the next is refused at once as `busy`, with a sentence
+  that says to wait for the first (troubleshooting §11 step 2), before anything is metered or
+  sent. One person can then hold at most one of the two slots, and nobody else's question
+  times out queued behind their backlog. Scheduled work and background completions are not
+  counted. A request's database session ends its transaction before it waits for a slot, so a
+  queued call holds no pooled connection.
 - **Apple's own server (#324, same day).** macOS 27 ships `/usr/bin/fm`, and `fm serve` is an
   OpenAI-compatible server on `127.0.0.1:1976` by default: `GET /health`, `GET /v1/models`
   (ids `system`, the on-device model, and `pcc`, Private Cloud Compute), `POST

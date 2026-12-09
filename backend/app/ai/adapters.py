@@ -14,8 +14,11 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   httpx's read timeout is per chunk and a one-byte-per-minute drip would otherwise hold
   a worker for as long as it liked), a size cap read while streaming (a reply to "tell
   me a joke" is bytes, and a gigabyte is an attack), redirects never followed (a 302 to
-  ``169.254.169.254`` would turn the URL rule into a bypass), and at most two calls in
-  flight per process (never a fan-out, by mechanism).
+  ``169.254.169.254`` would turn the URL rule into a bypass), at most two calls in
+  flight per process (never a fan-out, by mechanism), and at most one call in flight or
+  waiting per signed-in account (``MAX_CALLS_PER_ACCOUNT``): a second is refused at once
+  as ``busy``, so one person's questions can never hold both slots and queue everyone
+  else's behind them until their deadlines pass.
 - **Thinking is a separate field, and it can eat the whole budget.** Ollama returns
   ``message.reasoning`` beside ``content`` (other servers say ``reasoning_content``);
   a small thinking model given 1024 tokens spent every one of them thinking and
@@ -36,8 +39,10 @@ import json
 import logging
 import time
 import weakref
+from collections import Counter
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote
@@ -45,6 +50,7 @@ from urllib.parse import quote
 import httpx
 
 from app.ai.providers import Wire
+from app.core.context import get_actor
 from app.core.outbound_errors import http_failure, transport_failure
 
 logger = logging.getLogger(__name__)
@@ -57,6 +63,16 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 _READ_TIMEOUT_SECONDS = 60.0
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_CONCURRENT_CALLS = 2
+# Per signed-in account (a browser session or any of the account's API tokens), per
+# process. Below the slot count on purpose: one account can never hold every slot, so
+# another person's question waits for at most one other person's call, never a backlog.
+MAX_CALLS_PER_ACCOUNT = 1
+# Whoever asked may be a viewer, so the sentence names what to wait for, not a setting.
+ACCOUNT_BUSY = (
+    "Another AI request from this account is still running, and each account gets one at a time "
+    "so that one person's questions cannot keep the model from everyone else's. Wait for that "
+    "answer (it may be in another tab, or a script using one of this account's API tokens), then ask again."
+)
 MAX_MODELS_LISTED = 500
 MAX_MODEL_ID_CHARS = 200
 
@@ -115,8 +131,9 @@ class AdapterError(Exception):
     """The call did not produce a usable answer, and which way it failed.
 
     ``kind`` is one of ``unreachable`` | ``timeout`` | ``http_status`` | ``malformed`` |
-    ``too_large``; ``status`` is set for ``http_status``. The message is safe to show
-    verbatim.
+    ``too_large`` | ``busy``; ``status`` is set for ``http_status``. ``busy`` sent nothing
+    and waited for nothing: the calling account already had a call in progress
+    (``MAX_CALLS_PER_ACCOUNT``). The message is safe to show verbatim.
     """
 
     def __init__(self, kind: str, message: str, *, status: int | None = None) -> None:
@@ -338,6 +355,42 @@ def _wire_slots() -> asyncio.Semaphore:
     return slots
 
 
+# Calls in progress per account, per event loop for the same reason as the slots.
+_turns: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Counter[str]] = weakref.WeakKeyDictionary()
+# Set while this task's call is counted, so the exchange a completion makes inside its own
+# turn is not refused as the account's second call.
+_turn_taken: ContextVar[bool] = ContextVar("model_turn_taken", default=False)
+
+
+@asynccontextmanager
+async def _account_turn(*, background: bool = False):
+    """The calling account's turn at the model, or ``AdapterError('busy')`` before any wait.
+
+    The account is the authenticated caller (``app.core.context``): a browser session and the
+    account's API tokens share one count. Work with no account (the scheduler, the inventory
+    summary worker) and background completions (``CompletionRequest.background``, which the
+    Apple lane already lets interactive calls overtake) are not counted; the two slots still
+    bound them."""
+    if _turn_taken.get():
+        yield
+        return
+    account = None if background else get_actor().account_id
+    turns = _turns.setdefault(asyncio.get_running_loop(), Counter())
+    if account is not None:
+        if turns[account] >= MAX_CALLS_PER_ACCOUNT:
+            raise AdapterError("busy", ACCOUNT_BUSY)
+        turns[account] += 1
+    taken = _turn_taken.set(True)
+    try:
+        yield
+    finally:
+        _turn_taken.reset(taken)
+        if account is not None:
+            turns[account] -= 1
+            if turns[account] <= 0:
+                del turns[account]
+
+
 PreparedBody = Callable[[], Awaitable[dict[str, Any]]]
 
 
@@ -365,6 +418,7 @@ async def _request(
     try:
         async with asyncio.timeout(timeout_seconds):
             async with (
+                _account_turn(),
                 _wire_slots(),
                 httpx.AsyncClient(
                     timeout=limits, transport=transport, follow_redirects=False, trust_env=connect_ip is None
@@ -473,7 +527,22 @@ async def complete(
     timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
     prepare_body: PreparedBody | None = None,
 ) -> CompletionResult:
-    """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits."""
+    """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits.
+
+    The calling account's turn is taken first, before anything is metered: a ``busy`` refusal
+    waited for nothing and sent nothing, so AI Activity has no attempt for it."""
+    async with _account_turn(background=req.background):
+        return await _metered(wire, req, transport=transport, timeout_seconds=timeout_seconds, prepare_body=prepare_body)
+
+
+async def _metered(
+    wire: Wire,
+    req: CompletionRequest,
+    *,
+    transport,
+    timeout_seconds: float,
+    prepare_body: PreparedBody | None,
+) -> CompletionResult:
     started = time.monotonic()
     deadline = req.request_deadline
     if deadline is not None and (end := deadline.when()) is not None:
@@ -593,7 +662,9 @@ async def pinned_window(wire, base, model, *, key, host, transport, admit_metada
             # Pinned-model credentials belong to the configured base path. An optional
             # probe of its sibling must never forward them to a different route.
             running = await metadata(base.removesuffix("/v1") + "/api/ps", None)
-        except AdapterError:
+        except AdapterError as exc:
+            if exc.kind == "busy":
+                raise
             running = None
         if isinstance(running, dict) and isinstance(running.get("models"), list):
             # A valid running census is authoritative, including when the model is unloaded.
@@ -613,7 +684,8 @@ async def pinned_window(wire, base, model, *, key, host, transport, admit_metada
                     if isinstance(row, dict) and row.get("id") == model:
                         return positive_window(row.get("max_input_tokens" if anthropic else "max_model_len"))
     except AdapterError as exc:
-        if exc.kind in {"timeout", "unreachable"}:
+        # Busy is the caller's own other call, not a fact about this endpoint's window.
+        if exc.kind in {"timeout", "unreachable", "busy"}:
             raise
         return None
 

@@ -49,6 +49,10 @@ async def select_model(
     except AIRefused as exc:
         raise HTTPException(409, str(exc)) from exc
     except AdapterError as exc:
+        if exc.kind == "busy":
+            # This account's other call, not a discovery failure: falling back would only
+            # meet the same refusal, and "Discovery failed" would send someone to Ollama.
+            raise HTTPException(429, exc.message) from exc
         fallback = policy.get("fallback")
         return {
             "model": fallback,

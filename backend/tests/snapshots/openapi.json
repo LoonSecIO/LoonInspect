@@ -5323,7 +5323,8 @@
                 "enum": [
                   "unreachable",
                   "unusable_reply",
-                  "budget_exhausted"
+                  "budget_exhausted",
+                  "busy"
                 ],
                 "type": "string"
               },

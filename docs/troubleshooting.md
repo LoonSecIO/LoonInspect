@@ -1812,7 +1812,7 @@ writes one row to the disclosure log naming the destination, the model asked for
 field that left, `query_text`.
 
 When Explain returns reader facts with `unreachable`, test the selected provider in Settings › AI. For `unusable_reply`,
-check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13.
+check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13. For `busy`, this account already had an AI request running; wait for it, then ask again (step 2, *Another AI request from this account is still running*).
 
 1. **The bar is missing.** Read the *Changes Prompt bar* line on Settings › AI:
    - *hidden — the AI features flag is off* → Settings › Feature Flags, turn **AI features** on,
@@ -1863,6 +1863,21 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      Intelligence makes this one wait: ask again. If it never answers, the Base URL reaches
      something that is not `fm serve` (`gateway.docker.internal`, for one, answers this way);
      **Send** on Settings › AI with the same card shows the same sentence.
+   - *Another AI request from this account is still running …* → nothing was sent and nothing
+     waited: this account already had a question with the model. LoonInspect sends at most two AI
+     requests at a time for the whole instance, and one at a time for each account, so that one
+     person's questions cannot take both and leave everyone else's waiting until they time out.
+     Wait for that answer, then ask again. It may be in another tab, an **Explain this** panel, a
+     group proposal, or a script using one of the account's API tokens: they all count as the
+     account. The audit log records the refused question as `ai.changes-prompt.sent` with
+     `error_kind` `busy`; its row in the disclosure log stays, because that row is written before
+     the question asks for its turn, as it is for a timeout. The Vulnerabilities lever, the
+     migration briefing, the rule draft (§23), a group proposal, exclusion ranking on Data Sharing
+     and **Send** on Settings › AI answer the same sentence, and Explain this answers it as its
+     reason (§36). If nothing else seems to be running, a question sent from a tab since closed
+     keeps the turn until it is answered or reaches its time limit: 30 seconds for a question,
+     2 minutes for a group proposal or anything sent from Settings › AI. Wait that long and ask
+     again.
    - *The API key saved on the … card cannot be read* → this server's `ENCRYPTION_KEY` is not the
      one the key was saved under, usually after a restore. The container log carries the same
      line. An admin re-enters the key on that card and saves it, or restores the original key
@@ -5385,7 +5400,7 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.
 2. **What is this?** opens the collected facts when AI is off. For a model answer, an administrator can check the AI feature flag, AI inference consent in **Settings › Data Sharing**, and the provider and **Explain this** switch under **Settings › AI**. See §13 for the settings and §11 for provider connectivity.
-3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
+3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. *Another AI request from this account is still running* means the account already had a question with the model, in another tab, the Prompt bar or a script using one of its API tokens: each account gets one at a time, so wait for that answer and ask again (§11 step 2). If access or inventory could not be verified, check the session and database before retrying.
 4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
 5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.
 

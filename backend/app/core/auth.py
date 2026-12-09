@@ -511,6 +511,7 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
                 # token did this" leaves the reader with more work than it saved.
                 label=f"{principal.account.email} via token {principal.token.name!r}",
                 tenant_id=tenant_id,
+                account_id=principal.account.id,
             )
         )
     else:
@@ -520,6 +521,7 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
                 id=principal.account.id,
                 label=principal.account.email,
                 tenant_id=tenant_id,
+                account_id=principal.account.id,
             )
         )
 
