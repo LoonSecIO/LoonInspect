@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -13,6 +14,8 @@ from app.ai.providers import Provider, Wire
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled
 from app.core.ai_configs import saved_config
 from app.core.auth import SESSION_COOKIE, authenticate, create_session, revoke_session
+from app.core.context import SYSTEM as SYSTEM_ACTOR
+from app.core.context import set_actor
 from app.core.database import session_for_tenant
 from app.core.explain_completion import complete_explain
 from app.core.feature_flags import AI_FEATURES_FLAG
@@ -225,7 +228,10 @@ async def test_dispatch_after_capacity(db, invoke, serial, action, monkeypatch, 
     req = adapters.CompletionRequest(base_url="https://fixture.invalid", model="fixture", prompt="hold", serial=serial)
     async with asyncio.TaskGroup() as group:
         for _ in range(needed):
-            group.create_task(adapters.complete(Wire.openai_chat, req, transport=httpx.MockTransport(blocker)))
+            # The capacity is held by other work: the viewer signed in above has one call at a time.
+            elsewhere = contextvars.copy_context()
+            elsewhere.run(set_actor, SYSTEM_ACTOR)
+            group.create_task(adapters.complete(Wire.openai_chat, req, transport=httpx.MockTransport(blocker)), context=elsewhere)
         try:
             await asyncio.wait_for(occupied.wait(), 2)
             capacity = adapters._serial_slots[asyncio.get_running_loop()] if serial else adapters._wire_slots()

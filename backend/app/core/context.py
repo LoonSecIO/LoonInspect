@@ -25,12 +25,17 @@ class Actor:
     call site. It is not what scopes database access — app.core.tenancy holds that, and
     app.core.database is the only reader — but the two are set together at
     authentication and must agree.
+
+    `account_id` is the signed-in account behind an `account` or `api_token` actor (a
+    token's `id` is the token's), so a limit per person — one model call at a time
+    (app.ai.adapters.MAX_CALLS_PER_ACCOUNT) — counts a session and its tokens together.
     """
 
     type: str  # account | api_token | system | anonymous
     id: str | None = None
     label: str = "-"
     tenant_id: uuid.UUID | None = None
+    account_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

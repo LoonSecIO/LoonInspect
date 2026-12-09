@@ -199,6 +199,10 @@ async def complete_click(db, answer, deadline, refresh):
     provider = answer.provider
     try:
         config = await chosen_config(db, provider)
+        # End the card read's transaction before any wait for model capacity. A click queued
+        # for a slot must hold no pooled connection, or a burst of clicks holds the whole pool
+        # and the slot holder, every organization's requests and the health check wait for one.
+        await db.commit()
         key = config.api_key_encrypted
         wire, base, destination, host = await judged_endpoint(provider, config.host_reach, config.base_url, carries_key=bool(key))
         endpoint = {"base": base, "destination": destination, "host": host, "key": key, "transport": transport_override}
@@ -210,6 +214,8 @@ async def complete_click(db, answer, deadline, refresh):
     except (StoredValueUnreadable, AdapterError, HTTPException) as exc:
         if isinstance(exc.__cause__, AIRefused):
             raise exc.__cause__ from exc
+        if any(isinstance(error, AdapterError) and error.kind == "busy" for error in (exc, exc.__cause__)):
+            return "busy"
         return "unreachable"
     if window is None:
         return "context_window_unknown"

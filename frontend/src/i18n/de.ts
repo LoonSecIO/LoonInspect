@@ -49,7 +49,8 @@ export const de: Translations = {
       evidence_changed: "Die Belege haben sich geändert. Dies sind die aktuellen Fakten. Fordern Sie eine neue Zusammenfassung an.",
       local_read_timeout: "Zugriff und Belege konnten nicht rechtzeitig geprüft werden. Prüfen Sie Datenbanklast und Geräteauswahl und versuchen Sie es erneut.",
       unreachable: "Der Anbieter konnte nicht rechtzeitig antworten. Prüfen Sie die Verbindung.", unusable_reply: "Die Modellantwort war unbrauchbar. Versuchen Sie es erneut.",
-      budget_exhausted: "Die Belege überschreiten die Eingabegrenze des Modells."
+      budget_exhausted: "Die Belege überschreiten die Eingabegrenze des Modells.",
+      busy: "Eine andere KI-Anfrage dieses Kontos läuft noch, und jedes Konto stellt jeweils nur eine. Warten Sie, bis sie fertig ist (vielleicht in einem anderen Tab), und fragen Sie dann erneut."
     },
     error: { access: "Der aktuelle Zugriff konnte nicht bestätigt werden. Prüfen Sie die Sitzung und versuchen Sie es erneut.", 499: "Die Verbindung wurde unterbrochen. Stellen Sie die Anfrage erneut.",
       0: "Antwort nicht lesbar. Prüfen Sie die Serververbindung.", 401: "Melden Sie sich erneut an, um die Belege zu lesen.",

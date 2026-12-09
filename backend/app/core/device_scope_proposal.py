@@ -192,6 +192,8 @@ async def propose_scope(db, payload, options):
         result = await complete(wire, request, timeout_seconds=120, transport=transport_override)
     except AdapterError as exc:
         audit("device-scope.proposal", outcome="error", provider=provider.value, error_kind=exc.kind)
+        if exc.kind == "busy":
+            raise HTTPException(429, exc.message) from exc
         raise HTTPException(
             502, f"The AI service could not propose a group. {exc.message} Check Settings > AI and retry."
         ) from exc
