@@ -5,9 +5,14 @@ customers' containers — the key scheme, the consent model, the wire contract, 
 share log. Everything cloud-side is deliberately out of scope except where the contract
 constrains it: the server can be rebuilt at leisure; a shipped container cannot.
 
-The feature in one paragraph: participating instances contribute anonymous application,
-OS, and hardware prevalence — keyed by salted-nothing content hashes, summed per tenant,
-never attributable — and the patching and vulnerability feeds are built from that corpus.
+The feature in one paragraph: participating instances contribute pseudonymous application,
+OS, and hardware prevalence — keyed by unsalted content hashes, summed per tenant, filed
+under a random submission UUID rather than a name — and the patching and vulnerability
+feeds are built from that corpus. Pseudonymous is not anonymous: an app name someone can
+guess, such as one named after the organization, can be matched back to its key, and the
+counts are exact, so the OS rows add up to the fleet's size
+([what is shared](#what-is-shared-and-what-never-is)). The setup wizard's checkbox and
+Settings → Data Sharing say the same.
 Sharing and the feeds are two halves of the same exchange: the daily upload *is* the
 feed query, one conversation per tenant per day.
 
@@ -28,10 +33,11 @@ feed query, one conversation per tenant per day.
 
 ## Why sharing is coupled to the feeds
 
-If contribution were anonymous *and* the feeds were server-gated to contributors, the
+If contribution carried no account *and* the feeds were server-gated to contributors, the
 server would have to know who contributed — the two properties are mutually exclusive.
-We keep anonymity and enforce reciprocity client-side instead: sharing off means the
-container stops asking for verdicts. A motivated fork can bypass that; the audience that
+We keep contribution free of any account (pseudonymous, not anonymous: see the
+[anonymity model](#anonymity-model)) and enforce reciprocity client-side instead: sharing
+off means the container stops asking for verdicts. A motivated fork can bypass that; the audience that
 would bother overlaps almost entirely with the audience that would contribute anyway,
 and the honest framing — the feed is literally derived from the shared corpus — is what
 makes a pre-checked default defensible in front of security people.
@@ -139,8 +145,10 @@ submission UUID; the container build version; the contract version. The platform
 one addition that is not a hash — it is a fixed vocabulary word (`macos` today), it says
 nothing a fleet is not already telling the collector by the OS keys it sends, and the
 corpus cannot be partitioned without it. Counts are raw (not bucketed) because the
-cloud's whole job is summation across customers, and buckets don't sum — the cost, that a
-tenant's top-app count approximates its fleet size, is disclosed rather than obfuscated.
+cloud's whole job is summation across customers, and buckets don't sum. The cost is that
+the tenant's fleet size leaves exactly, not approximately: the OS rows count every device
+with a known OS version, so they add up to it. Settings → Data Sharing and the setup
+wizard's checkbox say so; it is disclosed there rather than obfuscated.
 
 Shared by name, and only for the titles an administrator promoted: that title's name, bundle
 ID and version strings, beside the keys and counts above
