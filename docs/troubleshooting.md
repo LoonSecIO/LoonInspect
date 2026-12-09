@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§42, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§43, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -86,6 +86,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§40** ["A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"](#40-a-request-is-refused-with-413-the-request-body-is-larger-than-the-2-mib-this-server-accepts)
 - **§41** ["The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"](#41-the-devices-list-refuses-os-version-matches-regex-the-os-version-regular-expression-is-invalid-or-exceeded-the-database-time-limit)
 - **§42** ["A list filter is refused as too long: *String should have at most 255 characters*"](#42-a-list-filter-is-refused-as-too-long-string-should-have-at-most-255-characters)
+- **§43** ["A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"](#43-a-save-is-refused-with-requires-re-entering-a-secret-or-key-and-i-did-not-change-the-url)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5496,3 +5497,26 @@ the Changes page says *String should have at most 255 characters*.
    database's connections from everyone else.
 3. The longer bounds are unchanged: `changedTo` on the change feed takes 512 characters,
    `deviceScope` 12,000, and each `ea` term 1,024 (§38).
+
+## 43. "A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"
+
+The rule is the one [§3](#3-events-are-not-arriving-in-splunk-or-any-destination) describes for
+destinations and AI cards, and connections keep it too: a connection's client secret, a
+destination's `authSecret` and an AI card's API key are only ever sent to the URL they were saved
+against. Here the URL that moved is the one your Save would have
+put back. A Save is judged on the connection, destination or AI card as it stands when the Save is
+written, not as it stood when your page loaded, so a Save that another one overtook is judged on
+what the other wrote. Nothing your Save carried was written.
+
+1. **Reload the page.** The URL now shown is the one saved, and the secret or key held is the one
+   saved with it. Someone saved in between: another administrator, a second tab of yours, or an
+   API token.
+2. **Find that Save in the audit file.** Your refused Save is a `connection.updated`,
+   `destination.updated` or `ai.config.saved` entry with `outcome: refused`. The entry for the same
+   connection, destination or card just before it is the Save that went first, and its actor says
+   who made it; an API token is named with its owner and the token's name.
+3. **The URL now shown is one your team chose:** make your edit again on the reloaded page. There is
+   nothing to re-enter unless you also change the URL.
+4. **Nobody on your side chose it:** revoke the token, or disable the account, named in step 2. Then
+   put the URL back and type the secret or key again in the same Save. Whatever is held for that URL
+   is what the other Save typed; the secret or key you had stored was not sent there.
