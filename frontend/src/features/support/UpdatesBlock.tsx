@@ -71,7 +71,7 @@ export function UpdatesBlock() {
   const tag = view?.tag ?? null;
 
   return (
-    <div id={UPDATES_ANCHOR} className="scroll-mt-20 space-y-3 rounded-lg border bg-card p-4">
+    <div id={UPDATES_ANCHOR} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+0.5rem)] space-y-3 rounded-lg border bg-card p-4">
       <h2 className="text-lg font-semibold">{tu.heading}</h2>
       {status && <p className="max-w-3xl text-sm text-muted-foreground">{app ? ta.help : tu.help}</p>}
 
@@ -155,7 +155,7 @@ export function UpdatesBlock() {
               <li key={step}>{step}</li>
             ))}
           </ol>
-          {/* The release's page, where the disk image is; the list of releases when the answer named none. */}
+          {/* The release's page, where the disk image is, built by the instance from the tag; the list of releases when the tag is not a release's. */}
           <p className="max-w-3xl text-sm">
             <ExternalLink href={status.releaseUrl ?? SUPPORT_LINKS.releases}>{status.releaseUrl ? ta.releasePage : tu.releasesPage}</ExternalLink>
           </p>

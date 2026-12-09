@@ -13,9 +13,10 @@ from app.core.audit import AuditAction, audit
 from app.core.auth import (
     Principal,
     current_principal,
+    end_all_credentials,
     require,
+    require_session,
     revoke_all_sessions,
-    revoke_all_tokens,
 )
 from app.core.bootstrap import create_account
 from app.core.database import get_db
@@ -39,6 +40,17 @@ _VALID_STATUSES = {"active", "disabled"}
 # created them — a future IdP group sync reconciles its own and must not have them
 # deleted out from under it by a human edit here.
 _MANUAL = "manual"
+
+# Every write here answers a signed-in browser session only. An account created with a password the
+# caller chose, a role granted, a password reset or a factor removed outlives the credential that did
+# it, so an API token doing any of them would turn its own revocation into no containment at all: the
+# rule token minting and password changes already follow (docs/auth-design.md §4.3).
+SESSION_ONLY = (
+    "Account changes require a signed-in browser session. An API token cannot create, change or "
+    "reset accounts or remove a second factor; sign in to LoonInspect in a browser and use "
+    "Settings › Accounts."
+)
+_ACCOUNT_WRITE = [Depends(require(Permission.ACCOUNT_WRITE)), Depends(require_session(SESSION_ONLY))]
 
 
 def _to_out(account: Account) -> AccountSummaryOut:
@@ -117,7 +129,7 @@ async def list_accounts(db: AsyncSession = Depends(get_db)) -> list[AccountSumma
     "",
     response_model=AccountSummaryOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require(Permission.ACCOUNT_WRITE))],
+    dependencies=_ACCOUNT_WRITE,
 )
 async def create(
     payload: AccountCreateRequest,
@@ -174,7 +186,7 @@ async def get_account(account_id: str, db: AsyncSession = Depends(get_db)) -> Ac
 @router.patch(
     "/{account_id}",
     response_model=AccountSummaryOut,
-    dependencies=[Depends(require(Permission.ACCOUNT_WRITE))],
+    dependencies=_ACCOUNT_WRITE,
 )
 async def update_account(
     account_id: str,
@@ -223,9 +235,10 @@ async def update_account(
             account.status = "disabled"
             # Synchronous and complete. A disabled operator still holding a valid
             # session cookie or API token is precisely what disabling exists to stop;
-            # letting those expire on their own is not an answer anyone accepts.
-            await revoke_all_sessions(db, account.id)
-            await revoke_all_tokens(db, account.id)
+            # letting those expire on their own is not an answer anyone accepts. That
+            # includes one being minted right now: it carries the generation this moves
+            # past, so re-enabling the account does not bring it back either.
+            await end_all_credentials(db, account.id)
             events.append((AuditAction.ACCOUNT_DISABLED, {"email": account.email}))
         else:
             account.status = "active"
@@ -246,29 +259,39 @@ async def update_account(
 @router.post(
     "/{account_id}/reset-password",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require(Permission.ACCOUNT_WRITE))],
+    dependencies=_ACCOUNT_WRITE,
 )
 async def reset_password(
     account_id: str,
     payload: PasswordResetRequest,
+    principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Administrative password reset — the only account recovery path, since there is
     no mail transport to send a reset link through."""
     account = await _get_or_404(db, account_id, lock=True)
+    # Your own password changes on My Account, which asks for the current one. Here it would not:
+    # a session that was taken over could set a password its owner does not know.
+    if account.id == principal.account.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You cannot reset your own password here. Use Change password on My Account, which asks for the current one.",
+        )
 
     result = await db.execute(select(AuthIdentity).where(AuthIdentity.account_id == account.id, AuthIdentity.provider == "local"))
     identity = result.scalar_one_or_none()
     if identity is None:
         raise HTTPException(status_code=422, detail="That account has no password identity to reset")
 
-    identity.secret_hash = hash_password(payload.new_password)
-    identity.password_changed_at = datetime.now(UTC)
-
+    new_hash = hash_password(payload.new_password)
     # Everything that authenticated with the old password dies with it. An attacker
-    # who prompted the reset by locking someone out shouldn't keep their foothold.
-    await revoke_all_sessions(db, account.id)
-    await revoke_all_tokens(db, account.id)
+    # who prompted the reset by locking someone out shouldn't keep their foothold —
+    # including a sign-in, token mint or tenant switch in flight as this commits, and a
+    # password change in flight, which is refused rather than written over this one. The
+    # generation moves first, so the account row's lock orders this against that change.
+    await end_all_credentials(db, account.id)
+    identity.secret_hash = new_hash
+    identity.password_changed_at = datetime.now(UTC)
     await db.commit()
 
     audit(
@@ -280,7 +303,7 @@ async def reset_password(
     logger.warning("password reset by administrator", extra={"account_id": account.id})
 
 
-@router.delete("/{account_id}/mfa", status_code=204, dependencies=[Depends(require(Permission.ACCOUNT_WRITE))])
+@router.delete("/{account_id}/mfa", status_code=204, dependencies=_ACCOUNT_WRITE)
 async def remove_second_factor(
     account_id: str,
     principal: Principal = Depends(current_principal),

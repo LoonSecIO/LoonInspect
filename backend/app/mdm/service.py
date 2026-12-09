@@ -85,7 +85,7 @@ from app.mdm.jamf.contract import (
     canonicalize_static_group,
     with_extension_attribute_carriers,
 )
-from app.mdm.jamf.errors import fetch_error
+from app.mdm.jamf.errors import fetch_error, refused_value_error
 from app.mdm.org_units import BUILDING, DEPARTMENT, record_org_units
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.snapshot import build_inventory_snapshot
@@ -131,7 +131,8 @@ __all__ = ["TRIGGER_MANUAL", "TRIGGER_SWEEP", "TRIGGER_WEBHOOK"]
 _PROGRESS_EVERY = 500
 
 # How much of a failing device's error lands in the run log. Enough to name the
-# exception and its message; never a payload dump.
+# exception and its message; never a payload dump. A refused value's sentence
+# (`refused_value_error`) is fixed words around two fitted ids and is not cut.
 _FAILURE_ERROR_CHARS = 300
 
 
@@ -766,6 +767,18 @@ async def _stream_jamf_fleet(
                 sections=list(sections),
                 selector=selector,
             )
+            if "general" not in sections:
+                # A page carries only the sections it asked for, and Jamf keeps a Mac's report
+                # time in General — so say why this run's unchanged Macs read `repeat`
+                # (`ledger.observed_clock`).
+                await run_log(
+                    db,
+                    run,
+                    "info",
+                    "This sweep does not read the general (GENERAL) section, where Jamf keeps each Mac's last "
+                    "inventory report time. A Mac whose sections read the same counts as a repeat, and its last "
+                    "report time on record stands until a sweep that reads general.",
+                )
             # Not only between devices (#757). The reads before the first device (the org-unit
             # catalogs, a census of one read per smart group, the definition census, the first
             # inventory page) can keep a large or throttled tenant past the stale window, and the
@@ -868,7 +881,13 @@ async def _stream_jamf_fleet(
                 # two the loop keeps using, or the next attribute read raises instead
                 # of lazily refreshing (asyncio).
                 await db.refresh(connection)
-                failure = f"{type(exc).__name__}: {error_text(exc)}"[:_FAILURE_ERROR_CHARS]
+                # A value the database would not store names the value and the Mac, and where in
+                # Jamf Pro to look (`refused_value_error`); "check database health" was the wrong
+                # next check for it. Anything else keeps its class and safe message.
+                failure = (
+                    refused_value_error(exc, jamf_id=jamf_id, serial=serial)
+                    or (f"{type(exc).__name__}: {error_text(exc)}"[:_FAILURE_ERROR_CHARS])
+                )
                 logger.warning(
                     "device failed; sweep continues",
                     extra={
@@ -1001,7 +1020,9 @@ async def ingest_computer(
         subject_id=observation.subject_id,
     )
     collected_at = datetime.now(UTC)
-    if is_stale(current, observation.observed_at or collected_at):
+    # Device time only: a page from a sweep that did not read `general` carries no
+    # reportDate, and judging it by when we read it made the next full sweep stale.
+    if is_stale(current, observation.observed_at):
         logger.info(
             "stale observation ignored",
             extra={
@@ -1033,10 +1054,17 @@ async def ingest_computer(
         current_loaded=True,
     )
     if result.outcome == "changed":
-        # The change log is derived from the two spans and written in the same
-        # transaction as the device's state tables below.
+        # The change log is derived from each section's last read and this one, and written
+        # in the same transaction as the device's state tables below. The aperture rides
+        # along so a quarantine that differs from the last read's is a narrower read.
         await derive_and_record(
-            db, connection=connection, observation=observation, result=result, trigger=trigger, collected_at=collected_at
+            db,
+            connection=connection,
+            observation=observation,
+            result=result,
+            trigger=trigger,
+            collected_at=collected_at,
+            aperture_digest=aperture_digest,
         )
     # The same sections the ledger just recorded as the aperture: the current-state
     # tables must not consume more of the record than the run declared it read (#93) —
@@ -1208,7 +1236,13 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
             # IngestBusy is an internal, fixed retry instruction translated from a
             # lock/constraint failure. Keep that instruction without rendering its
             # private database cause; generic failures still use safe diagnostics.
-            error = None if committed else str(exc) if isinstance(exc, IngestBusy) else fetch_error(exc)
+            error = (
+                None
+                if committed
+                else str(exc)
+                if isinstance(exc, IngestBusy)
+                else refused_value_error(exc, jamf_id=event.jamf_id) or fetch_error(exc)
+            )
             await close(ok=committed, error=error, alarm=not isinstance(exc, IngestBusy))
             if committed:
                 logger.warning("Inventory was saved; closing bookkeeping failed. Check this run's log.", exc_info=True)

@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import AuditAction, audit
-from app.core.auth import Principal, current_principal, require
+from app.core.auth import Principal, current_principal, require, require_session
 from app.core.database import get_db
 from app.core.permissions import Permission
 from app.mdm.patch.policy import Rule, Rules
@@ -305,7 +305,19 @@ async def get_mfa_policy(principal: Principal = Depends(current_principal), db: 
     return MfaPolicy(mfa_required=tenant.mfa_required)
 
 
-@router.put("/mfa-policy", response_model=MfaPolicy, dependencies=[Depends(require(Permission.ACCOUNT_WRITE))])
+# Turning the policy off is how a leaked administrator token would strip the second factor from
+# everyone at once, so it answers a signed-in browser session only, as the account writes do.
+_MFA_POLICY_SESSION_ONLY = (
+    "The two-step sign-in policy can be changed only from a signed-in browser session, not with an "
+    "API token. Sign in to LoonInspect in a browser and use Settings › Accounts."
+)
+
+
+@router.put(
+    "/mfa-policy",
+    response_model=MfaPolicy,
+    dependencies=[Depends(require(Permission.ACCOUNT_WRITE)), Depends(require_session(_MFA_POLICY_SESSION_ONLY))],
+)
 async def put_mfa_policy(
     payload: MfaPolicy,
     principal: Principal = Depends(current_principal),

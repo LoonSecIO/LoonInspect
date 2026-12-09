@@ -73,7 +73,7 @@ it("keeps model prose inert, orders the evidence and links exact scoped identiti
     omittedSources: ["definitions"], omittedFacts: 2 }));
   fireEvent.click(ask);
   expect((await screen.findByText("<a href='/bad'>summary</a>")).children.length).toBe(0);
-  expect(screen.getAllByRole("heading").map(h => h.textContent)).toEqual(["Group membership on device 3 group:7:A:B", "Verified facts", "Model summary · Apple Foundation Models via Docker Desktop / system", "A guess · Apple Foundation Models via Docker Desktop / system", en.explain.omissions]);
+  expect(screen.getAllByRole("heading").map(h => h.textContent)).toEqual(["Group membership on device 3 group:7:A:B", "Verified facts", "Model summary · Apple Foundation Models / system", "A guess · Apple Foundation Models / system", en.explain.omissions]);
   expect(screen.getByText(en.explain.sources.definitions)).toBeTruthy();
   const warning = screen.getByRole("note");
   expect(warning.textContent).toBe(en.explain.qualityWarning);
@@ -114,7 +114,7 @@ it("localizes disclosure and model provenance in German while keeping fleet and 
   const facts = Object.keys(de.explain.withheld).map((value, i) => ({ kind: i ? "script_status" : "privacy", label: "Disclosure", value, reference: null }));
   const [ask] = show(async () => ({ ...base, facts: [...facts, ...base.facts], summary: "Application changed.", inference: "Possibly related." }));
   fireEvent.click(ask);
-  expect(await screen.findByText("Modellzusammenfassung · Apple Foundation Models über Docker Desktop / system")).toBeTruthy();
+  expect(await screen.findByText("Modellzusammenfassung · Apple Foundation Models / system")).toBeTruthy();
   expect(screen.getByRole("note").textContent).toBe(de.explain.qualityWarning);
   for (const value of Object.values(de.explain.withheld)) expect(screen.getAllByText(value)).toHaveLength(2);
   for (const literal of ["Current observation", "Application changed.", "Possibly related."]) expect(screen.getByText(literal)).toBeTruthy();

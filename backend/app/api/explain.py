@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.adapters import AdapterError
+from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError
 from app.ai.changes_prompt import CALL_TIMEOUT_SECONDS
 from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
 from app.ai.providers import Provider
@@ -199,6 +199,10 @@ async def complete_click(db, answer, deadline, refresh):
     provider = answer.provider
     try:
         config = await chosen_config(db, provider)
+        # End the card read's transaction before any wait for model capacity. A click queued
+        # for a slot must hold no pooled connection, or a burst of clicks holds the whole pool
+        # and the slot holder, every organization's requests and the health check wait for one.
+        await db.commit()
         key = config.api_key_encrypted
         wire, base, destination, host = await judged_endpoint(provider, config.host_reach, config.base_url, carries_key=bool(key))
         endpoint = {"base": base, "destination": destination, "host": host, "key": key, "transport": transport_override}
@@ -210,6 +214,9 @@ async def complete_click(db, answer, deadline, refresh):
     except (StoredValueUnreadable, AdapterError, HTTPException) as exc:
         if isinstance(exc.__cause__, AIRefused):
             raise exc.__cause__ from exc
+        for error in (exc, exc.__cause__):
+            if isinstance(error, AdapterError) and error.kind in {"busy", LISTENER_UNVERIFIED}:
+                return error.kind
         return "unreachable"
     if window is None:
         return "context_window_unknown"

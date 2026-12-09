@@ -100,6 +100,7 @@ class DeviceHistory(DeviceID):
 
 class DeviceHistoryPoint(DeviceDetail):
     point: Annotated[StrictStr, Field(min_length=1, max_length=40)]
+    q: ShortText | None = None  # Narrows the available fields; the read lists at most 1,000 of them.
 
 
 class ApplicationDetail(Paged):
@@ -411,7 +412,8 @@ _SPECS = [
     _route(
         "get_device_history_point",
         "Read recorded evidence at a point returned by get_device_history. Preserves missing-observation states; "
-        "available historical fields are paged separately from the saved fields and summary.",
+        "available historical fields are paged separately from the saved fields and summary. They are read at most "
+        "1,000 at a time: choicesTotal counts all of them, and q keeps those whose label, identity or value contains it.",
         DeviceHistoryPoint,
         (Permission.DEVICE_READ, Permission.APP_READ, Permission.VULN_READ),
         _INVENTORY

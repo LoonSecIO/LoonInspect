@@ -62,7 +62,14 @@ async def test_legacy_group_projection_upgrade(monkeypatch, tmp_path, cleared):
                     cid = connection.id
                 await db.commit()
 
+        # To head, not to the revision that fixed the projections: the reviewer below signs in
+        # through today's app, which reads every column the models carry.
         await _alembic(url, "upgrade", "head")
+        async with database.session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            # Made after the upgrade: the account is for signing in, not part of the legacy data,
+            # and today's model would write columns the old schema lacks.
+            await create_account(db, email=ADMIN[0], display_name="Reviewer", password=ADMIN[1])
+            await db.commit()
         for tenant in (ROOT_TENANT_ID, OPERATIONAL_TENANT_ID):
             async with database.session_for_tenant(tenant) as db:
                 expected = ["07", "7", "pilot", str(10**16), str(10**19)]
@@ -73,10 +80,6 @@ async def test_legacy_group_projection_upgrade(monkeypatch, tmp_path, cleared):
                     await db.scalar(select(ObservationSpan.group_memberships_complete).filter_by(subject_kind="computer")) is None
                 )
 
-        # Authenticate through the current app only after its identity and session schema is installed.
-        async with database.session_for_tenant(OPERATIONAL_TENANT_ID) as db:
-            await create_account(db, email=ADMIN[0], display_name="Reviewer", password=ADMIN[1])
-            await db.commit()
         async with aclosing(await _signed_in(ADMIN)) as client:
             for gid, state in (("7.5", "unknown"), ("07", "in"), (str(10**20), "unknown"), (str(10**16), "in")):
                 reply = await client.post(

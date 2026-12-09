@@ -4,6 +4,7 @@ import datetime
 import ipaddress
 import logging
 import os
+import ssl
 from pathlib import Path
 
 from cryptography import x509
@@ -60,6 +61,44 @@ def _replace_atomically(path: Path, data: bytes, *, mode: int) -> None:
         raise
 
 
+class ProvidedCertificateError(OSError):
+    """`TLS_MODE=provided`, and the mounted certificate and key cannot be served.
+
+    An `OSError`, like the missing-file refusal beside it, so the entrypoint's one
+    handler turns either into a single line and exit 1 rather than a traceback.
+    """
+
+
+def _refuse_unless_provided_pair_loads(cert_path: Path, key_path: Path) -> None:
+    """Boot-time check for `TLS_MODE=provided`, called by `ensure_certificate`: load the
+    mounted pair exactly as the server is about to, before it tries.
+
+    uvicorn builds its listener with `SSLContext.load_cert_chain(certfile, keyfile)`. A
+    pair that call refuses used to surface as a traceback: this module's own reader's
+    `ValueError` for a file that is not a certificate, uvicorn's `[SSL] PEM lib` for the
+    rest. Neither names a file or a next check. Making the same call here first turns
+    both into the sentence below, and changes nothing for a pair that loads. It is
+    also the only test of the pair that decides anything: what this
+    module's certificate reader makes of the file is advice (see
+    `_warn_if_provided_cert_aging`), never a reason to refuse a certificate the TLS
+    library can serve.
+    """
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(certfile=cert_path, keyfile=key_path)
+    except OSError as exc:
+        # `ssl.SSLError` is an OSError; a passphrase-protected key with no terminal to
+        # prompt on arrives as a bare one ("[Errno 22] Invalid argument"), which is why
+        # the passphrase is named in the sentence rather than left to the reason.
+        raise ProvidedCertificateError(
+            f"TLS_MODE=provided but the certificate {cert_path} and key {key_path} could "
+            f"not be loaded ({exc}). Check that both are PEM files the container's user "
+            "can read, that the key is the one the certificate was issued for, and that "
+            f"the key has no passphrase; `openssl x509 -in {cert_path} -noout -subject "
+            "-enddate` prints the certificate if it reads. Mount a pair that loads, or "
+            "switch to TLS_MODE=self-signed."
+        ) from exc
+
+
 def _renewal_due(cert_path: Path) -> bool:
     """True once `cert_path` is inside its own renewal window (ruling 5 on #133)."""
     cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
@@ -73,8 +112,29 @@ def _warn_if_provided_cert_aging(cert_path: Path) -> None:
     certificate the operator mounted — we cannot mint someone else's certificate. Warn
     once it is past its own renewal point, and log louder once it has actually expired,
     since a browser or API client validating the chain will now refuse it outright.
+
+    Reading the dates is advice, so failing to read them is a warning too. This reader
+    is stricter than the TLS library that serves the file: since cryptography 51 it
+    refuses a certificate whose subject or issuer holds a non-ASCII character in an
+    IA5String (an email address, a domain component), which OpenSSL loads and serves.
+    Refusing to start over that would stop an instance that served the same file the
+    day before, over a check whose whole job is to warn.
     """
-    cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    except ValueError as exc:
+        logger.warning(
+            "the provided TLS certificate %s loads and will be served, but its validity "
+            "dates could not be read, so this process cannot warn when it nears expiry. "
+            "Check them with `openssl x509 -in %s -noout -enddate` and track its renewal "
+            "yourself. One known cause is a non-ASCII character in an email address or "
+            "domain component of its subject or issuer; a certificate reissued without "
+            "it gets the warning back.",
+            cert_path,
+            cert_path,
+            extra={"cert_path": str(cert_path), "reason": str(exc)},
+        )
+        return
     now = datetime.datetime.now(datetime.UTC)
     not_after = cert.not_valid_after_utc
 
@@ -160,6 +220,8 @@ def ensure_certificate() -> tuple[Path, Path]:
                 f"TLS_MODE=provided but these files are missing: {', '.join(missing)}. "
                 "Mount them into the container or switch to TLS_MODE=self-signed."
             )
+        # Refuse only a pair that cannot be served. Everything after this is advice.
+        _refuse_unless_provided_pair_loads(cert_path, key_path)
         # Warn only — never regenerate, overwrite, or delete a certificate the
         # operator mounted. We cannot mint someone else's certificate.
         _warn_if_provided_cert_aging(cert_path)

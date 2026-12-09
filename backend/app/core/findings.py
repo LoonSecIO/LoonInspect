@@ -33,6 +33,9 @@ RESOLVED_REASONS = (RESOLVED_BUILD_CHANGED, RESOLVED_APP_REMOVED, RESOLVED_DEVIC
 
 BASIS_OBSERVED, BASIS_BACKFILL = "observed", "backfill"  # measured, or reconstructed
 
+# Seven bind arguments per row and three per update, under asyncpg's 32,767 per statement.
+_UPSERT_BATCH = 1000
+
 _KEY = ("device_id", "carrier_key", "finding_id")  # the grain: the upsert's conflict target
 
 # What to look at next, per reason, logged with the close (docs/troubleshooting.md §5.9).
@@ -152,11 +155,9 @@ async def reconcile_device_findings(
             reason = RESOLVED_CORPUS_WITHDRAWN
         closing.setdefault(reason, []).append(row.id)
 
-    if upserts:
-        # One statement for opens, reopens and refreshes, ON CONFLICT rather than `db.add` for the
-        # alert latch's reason: two passes over one device can race a key, webhook ingests never
-        # taking the sweep lock. `first_observed_at` is not in the set, so a clock survives a reopen.
-        statement = pg_insert(DeviceFinding.__table__).values(upserts)
+    for start in range(0, len(upserts), _UPSERT_BATCH):
+        # Webhook and sweep passes can race a key. ON CONFLICT preserves its first clock on reopen.
+        statement = pg_insert(DeviceFinding.__table__).values(upserts[start : start + _UPSERT_BATCH])
         moved = {"build_key_full": statement.excluded.build_key_full, "capped": statement.excluded.capped}
         reopen = {"resolved_at": None, "resolved_reason": None, "last_observed_at": None}
         await db.execute(statement.on_conflict_do_update(index_elements=list(_KEY), set_={**moved, **reopen}))

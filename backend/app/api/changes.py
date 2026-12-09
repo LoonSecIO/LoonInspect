@@ -86,6 +86,14 @@ CHANGE_KINDS: tuple[str, ...] = ("added", "removed", "updated", "changed")
 # vocabulary (app.core.runs) — refused like `change` rather than answered with an empty feed.
 TRIGGERS: tuple[str, ...] = (TRIGGER_SWEEP, TRIGGER_MANUAL, TRIGGER_WEBHOOK)
 
+# The bound on every free-text filter of the feed, the one `field` and the MCP tools' text
+# arguments already carry (`app.mcp.tools.ShortText`). The searches are ILIKEs with no index
+# (the note under `artifact` below), and Postgres folds the pattern's case again for every row
+# it tests, so one request's cost is rows x needle length: a needle of 16,384 characters held a
+# pooled connection for tens of seconds over 30,000 rows, and a handful at once held all of
+# them. 255 is longer than any name, serial, version or identifier a row carries.
+FILTER_TEXT_MAX = 255
+
 # The stamped dimensions this feed filters on, and how each one matches (#447). The stamp holds
 # more than this — `modelIdentifier`, `appleSilicon`, `osBuild`, `supervised`, `enrolledAt`,
 # `buildingId`, `position` (app.changes.derive.DEVICE_META_KEYS) — because what is worth
@@ -300,29 +308,29 @@ async def list_changes(
     attribute_key: str | None = Query(None, alias="attributeKey", min_length=1, max_length=len("group:2147483647:") + 255),
     device_scope: str | None = Query(None, alias="deviceScope", min_length=1, max_length=12000),
     connection_id: int | None = Query(default=None, alias="connectionId"),
-    subject_id: str | None = Query(default=None, alias="subjectId"),
-    subject_kind: str | None = Query(default=None, alias="subjectKind"),
-    section: str | None = None,
-    field: str | None = Query(default=None, max_length=255),
+    subject_id: str | None = Query(default=None, alias="subjectId", max_length=FILTER_TEXT_MAX),
+    subject_kind: str | None = Query(default=None, alias="subjectKind", max_length=FILTER_TEXT_MAX),
+    section: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    field: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     changed_to: str | None = Query(default=None, alias="changedTo", max_length=512),
-    level: str | None = None,
-    min_level: str | None = Query(default=None, alias="minLevel"),
-    change: str | None = None,
-    q: str | None = None,
-    artifact: str | None = None,
+    level: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    min_level: str | None = Query(default=None, alias="minLevel", max_length=FILTER_TEXT_MAX),
+    change: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    q: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    artifact: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     since: datetime | None = None,
     until: datetime | None = None,
-    trigger: str | None = None,
+    trigger: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     change_id: int | None = Query(default=None, alias="changeId", ge=1, le=9223372036854775807),
-    span_id: str | None = Query(default=None, alias="spanId"),
-    version: str | None = None,
-    model: str | None = None,
-    os_version: str | None = Query(default=None, alias="osVersion"),
-    file_vault: str | None = Query(default=None, alias="fileVault"),
-    site: str | None = None,
-    department: str | None = None,
-    managed: str | None = None,
-    user: str | None = None,
+    span_id: str | None = Query(default=None, alias="spanId", max_length=FILTER_TEXT_MAX),
+    version: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    model: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    os_version: str | None = Query(default=None, alias="osVersion", max_length=FILTER_TEXT_MAX),
+    file_vault: str | None = Query(default=None, alias="fileVault", max_length=FILTER_TEXT_MAX),
+    site: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    department: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    managed: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
+    user: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200, alias="pageSize"),
     db: AsyncSession = Depends(get_scope_db),

@@ -72,8 +72,47 @@ Allow = Mapping[str, Any]
 # --- canonical values ---------------------------------------------------------------
 
 
+# What no column can hold: U+0000 (Postgres text refuses the byte, JSONB the `\u0000` escape) and
+# any UTF-16 surrogate code point. JSON may carry a lone `\udXXX` escape, Python decodes it to a
+# code point no UTF-8 encoder accepts, and `digest` below used to raise on it. Every string that
+# carried either one failed its Mac's ingest, so dropping them moves no digest that was ever stored.
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
+
+# The mark a value cut to fit its column ends in. One character, so the cut keeps width - 1 of the
+# value's own and the result still fits: `String(n)` counts characters, not bytes. An ellipsis
+# because a reader sees it as "there was more" without being told, and unlike three dots it is not
+# how a version or a name is ordinarily spelled. A value that already fits is never marked.
+SHORTENED = "…"
+
+# The widths of the columns an Observation's unhashed strings land in (`app.models.schema`): a
+# label on `observation_spans` and `observation_entries` (a computer, group, profile or extension
+# attribute name), and the three identifiers a span carries beside its digests. Pinned to the
+# schema in tests/test_fleet_strings.py.
+LABEL_WIDTH = 255
+IDENTIFIER_WIDTH = 64
+
+
+def storable(value: str) -> str:
+    """`value` without the characters no column holds (`_UNSTORABLE`); otherwise untouched."""
+    return _UNSTORABLE.sub("", value)
+
+
+def fit(value: str, width: int) -> str:
+    """`value`, storable, cut to `width` characters and ending in `SHORTENED` when it was longer.
+
+    For the strings a Mac or a Jamf admin chooses that land in a fixed-width column: a value one
+    character over the width used to be refused at the flush, which rolled the whole Mac back on
+    every sweep — its apps, findings and last-seen frozen for as long as the value stayed. Cut and
+    marked, the Mac records and the row says it was shortened. Only ever applied to what is stored
+    beside a digest, never to hashed content: the ledger keeps the whole value, so a value that
+    shrinks back under the width is a real change, not a phantom one.
+    """
+    text = storable(value)
+    return text if len(text) <= width else text[: width - 1] + SHORTENED
+
+
 def canonical_string(value: str) -> str:
-    return unicodedata.normalize("NFC", value).strip().replace(_SEPARATOR, "")
+    return unicodedata.normalize("NFC", storable(value)).strip().replace(_SEPARATOR, "")
 
 
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$")
@@ -656,7 +695,7 @@ def _entries(spec: SectionSpec, items: Iterable[Any]) -> tuple[Entry, ...]:
         label = None
         if spec.entry_label:
             raw_label = item.get(spec.entry_label)
-            label = canonical_string(raw_label) or None if isinstance(raw_label, str) else None
+            label = fit(canonical_string(raw_label), LABEL_WIDTH) or None if isinstance(raw_label, str) else None
         by_digest[entry_digest] = Entry(kind=spec.entry_kind or "", digest=entry_digest, body=body, label=label)
     return tuple(by_digest[key] for key in sorted(by_digest))
 
@@ -828,17 +867,20 @@ def canonicalize_computer(
         subject_id=str(subject_id),
         sections=contents,
         observed_at=parse_jamf_datetime(general.get("reportDate")),
-        udid=_optional_string(record.get("udid")),
-        serial_number=_optional_string(hardware.get("serialNumber")),
-        management_id=_optional_string(general.get("managementId")),
-        label=_optional_string(general.get("name")),
+        udid=_optional_string(record.get("udid"), IDENTIFIER_WIDTH),
+        serial_number=_optional_string(hardware.get("serialNumber"), IDENTIFIER_WIDTH),
+        management_id=_optional_string(general.get("managementId"), IDENTIFIER_WIDTH),
+        label=_optional_string(general.get("name"), LABEL_WIDTH),
     )
 
 
-def _optional_string(value: Any) -> str | None:
+def _optional_string(value: Any, width: int) -> str | None:
+    """Canonical, fitted to the column it is stored in (`fit`), and absence as None. What this
+    returns is never hashed: where the same value is content (a computer's name, serial and
+    management ID, a group's name), its section hashes it whole."""
     if value is None:
         return None
-    text = canonical_string(str(value))
+    text = fit(canonical_string(str(value)), width)
     return text or None
 
 
@@ -902,7 +944,7 @@ def _group_observation(raw: Mapping, body: dict) -> Observation:
         subject_kind=SUBJECT_COMPUTER_GROUP,
         subject_id=str(raw["id"]),
         sections={GROUP_DEFINITION_SECTION: content},
-        label=_optional_string(raw.get("name")),
+        label=_optional_string(raw.get("name"), LABEL_WIDTH),
     )
 
 
@@ -963,7 +1005,7 @@ def canonicalize_extension_attribute_definition(raw: Mapping, *, script_body: st
         description=description,
         flat_definition_input=isinstance(input_type, str),
         sections={DEFINITION_SECTION: content},
-        label=_optional_string(raw.get("name")),
+        label=_optional_string(raw.get("name"), LABEL_WIDTH),
     )
 
 

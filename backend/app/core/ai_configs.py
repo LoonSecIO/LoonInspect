@@ -10,7 +10,9 @@ row (``get_config``, ``first_config``). So a wrong ENCRYPTION_KEY breaks only th
 that needs the key, and re-entering the key on the card is still a way out.
 
 Nothing here judges a URL or asks the AI gate; the routes do both, in the order
-``app.api.ai`` sets out. This module only reads and writes the rows.
+``app.api.ai`` sets out. This module only reads and writes the rows — with one rule the
+write keeps itself, because only the write sees the row as it is: a stored key stays with
+the URL it was saved against (``KeySavedForAnotherUrl``).
 """
 
 from __future__ import annotations
@@ -97,6 +99,11 @@ async def first_config(db: AsyncSession) -> AIProviderConfig | None:
     return (await db.execute(select(AIProviderConfig).order_by(_ORDERED).limit(1))).scalar_one_or_none()
 
 
+class KeySavedForAnotherUrl(Exception):
+    """A save that keeps the stored key found, at the write, a key saved against another URL
+    than the one it writes. Nothing was written; the route refuses it as the move it is."""
+
+
 def keeps_key(stored: bool, api_key: str | None, clear_key: bool) -> bool:
     """Whether the row holds a key after a save. A new key replaces whatever was stored;
     with none sent, ``clear_key`` removes the stored one and its absence keeps it. The
@@ -123,7 +130,15 @@ async def save_config(
 ) -> SavedConfig:
     """Create or replace the provider's row, in one statement. The key follows
     ``keeps_key``: written when sent, NULLed when cleared, and otherwise not in the
-    statement at all — so the stored one is neither read nor rewritten."""
+    statement at all — so the stored one is neither read nor rewritten.
+
+    A save that keeps the stored key replaces the row only if it holds no key, or holds one
+    saved against the URL this save writes; otherwise nothing is written and this raises
+    ``KeySavedForAnotherUrl``. The route judges the same rule on its own read, but that read
+    can be stale by the write: a save that read an absent or keyless card, then waited on
+    the URL check while an admin saved a key for another URL, would move that key to its own
+    URL. In the statement the condition is judged on the row as the write finds it, locked,
+    and an absent row is inserted keyless, which moves nothing."""
     values: dict[str, object] = {
         "provider": provider.value,
         "host_reach": host_reach,
@@ -173,11 +188,20 @@ async def save_config(
         (or_(*changed), statement.excluded.service_id),
         else_=func.coalesce(AIProviderConfig.service_id, statement.excluded.service_id),
     )
+    # A key kept by omission stays with the URL it was saved against (see the docstring).
+    key_stays_with_its_url = or_(
+        AIProviderConfig.api_key_encrypted.is_(None), AIProviderConfig.base_url == statement.excluded.base_url
+    )
     statement = statement.on_conflict_do_update(
         constraint="uq_ai_provider_configs_tenant_provider",
         set_=updates,
+        where=key_stays_with_its_url if "api_key_encrypted" not in values else None,
     ).returning(*_SAVED_COLUMNS)
-    row = (await db.execute(statement)).one()
+    row = (await db.execute(statement)).one_or_none()
+    if row is None:
+        # ON CONFLICT DO UPDATE locks the row it declines to update: let it go now.
+        await db.rollback()
+        raise KeySavedForAnotherUrl(provider.value)
     await db.commit()
     return SavedConfig(*row)
 

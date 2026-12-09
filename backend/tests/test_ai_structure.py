@@ -308,6 +308,7 @@ def _rendering_files() -> list[Path]:
             files.extend(folder.glob(pattern))
     files.append(_FEATURES / "system" / "DataSharingPage.tsx")
     files.append(_FEATURES / "fleetCatalog" / "FleetBriefing.tsx")  # The migration briefing (#911): codes the page words.
+    files.append(_FEATURES / "devices" / "DeviceHistoryCard.tsx")  # The inventory summary sentence (#594).
     return sorted(set(files))
 
 

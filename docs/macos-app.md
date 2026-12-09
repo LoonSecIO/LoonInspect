@@ -50,6 +50,13 @@ the community-sharing choice. Review it there and under **Settings › Data Shar
 collecting production inventory. Connection secrets are encrypted in the database with a key
 in login Keychain; the database itself is not encrypted by LoonInspect.
 
+An AI card for this Mac — Apple's `fm serve` on 127.0.0.1:1976, Ollama on 127.0.0.1:11434 — names
+a loopback port, and every user account on the Mac shares loopback: the port is whichever
+account's program holds it. Before each AI request to a loopback address, the app checks that a
+program of its own macOS user account is listening there, and sends nothing otherwise
+([troubleshooting §48](troubleshooting.md#48-an-ai-request-in-looninspectapp-says-nothing-was-sent-to-127001)).
+Start `fm serve` or the model server in the same user account as LoonInspect.
+
 Copying the DMG to another Mac installs the software, not the existing instance's accounts,
 connections or inventory. Those stay in Application Support and Keychain. Moving an existing
 instance requires the matching database and secrets described under [Backup](#backup).
@@ -57,11 +64,12 @@ instance requires the matching database and secrets described under [Backup](#ba
 | Path in the bundle | Holds |
 | --- | --- |
 | `Contents/MacOS/LoonInspect` | The shell: the window, the menu, the supervisor (`macos/shell/`). |
+| `Contents/Frameworks/Sparkle.framework` | [Sparkle](https://github.com/sparkle-project/Sparkle) 2, the update framework [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) builds on, at the release `macos/shell/Package.resolved` pins and without its two XPC services, which are for sandboxed apps. Embedded, signed as the rest of the bundle is, and not started: this version does not update itself ([Updates](#updates)). |
 | `Contents/Resources/backend` | Laid out as the image's `/app`: `app/` with the SPA in `app/static` and `build_info.json` stamped as the Dockerfile stamps it, `migrations/`, `alembic.ini`, `docs/baseline-rules.yml`. |
 | `Contents/Resources/python` | CPython 3.12 from python-build-standalone and the runtime packages `uv.lock` names, installed as macOS arm64 wheels against the lockfile's hashes, bytecode compiled at build time. |
 | `Contents/Resources/postgres` | PostgreSQL 17 from zonky's embedded-postgres-binaries (EnterpriseDB's build): `initdb`, `pg_ctl`, `postgres`, and no `psql` or `pg_dump`. |
 | `Contents/Resources/launcher` | `loon_backend.py`: `app.serve` plus the watchdog. |
-| `Contents/Resources/build-manifest.json` | The app version and build number, the commit and whether the tree was clean, the backend's `RELEASE`, the pinned runtimes, the identity it was signed as. |
+| `Contents/Resources/build-manifest.json` | The app version and build number, the commit and whether the tree was clean, the backend's `RELEASE`, the pinned runtimes, the Sparkle release and the commit it was pinned at, the identity it was signed as. |
 | `Contents/Resources/LoonInspect.icns` | The icon, rendered at build time from `frontend/public/brand/loon-mark-reversed.svg` on a `lake` tile. |
 
 ## How it runs
@@ -126,9 +134,15 @@ naming a live process whose command line is this data directory), starts
 `postgres -D pgdata -c listen_addresses= -c unix_socket_directories=<socket dir> -c port=5432`
 (5432 names the socket file only; this Mac's other Postgres on `*:5432` never collided with it),
 waits for `postmaster.pid` to read `ready`, picks the port, starts the backend with the
-environment below, polls `/api/health` until it answers 200 behind a waiting page (or an error
-page that names the log if it never does), and loads `http://127.0.0.1:<port>/`. Links that
-leave the instance open in the default browser. Downloads ask where to save the file and report
+environment below, polls `/api/health` behind a waiting page until it answers 200 with the
+`instanceId` this start gave the backend while that backend still runs (or an error page that
+names the log if it never does), and only then writes `run/mcp.json` and loads
+`http://127.0.0.1:<port>/`. The port is free from the moment the shell checks it until the backend
+binds it after its migrations, and any account's program could answer there first; a 200 without
+this start's identity stops the start at once with a sentence that names the port
+([`troubleshooting.md`](troubleshooting.md), *LoonInspect.app says another program answered on its
+port*), so the window does not load from that program, and neither the setup claim token nor
+`run/mcp.json` points at it. Links that leave the instance open in the default browser. Downloads ask where to save the file and report
 completion or failure; cancelling the save dialog cancels that download.
 
 | Setting | Container | App | Why |
@@ -141,6 +155,7 @@ completion or failure; cancelling the save dialog cancels that download.
 | `SECURE_COOKIES` | `true` | `false` | Plain HTTP on 127.0.0.1 only, so no cookie crosses a network; WebKit's handling of Secure cookies over `http://127.0.0.1` is not one to lean on. |
 | `UPDATE_CHECK` | `true` | **Check for Updates Daily**: `true` until it is turned off | The app's user has no `.env`; the menu item is the switch ([Updates](#updates)). |
 | `INSTANCE_KIND` | `container` | `mac-app` | The update check's `kind`, which says the request comes from the app. |
+| `LOONINSPECT_INSTANCE_ID` | unset | a fresh random value for every start of the backend, the first and each restart | `/api/health` echoes it; the shell and the MCP helper trust a port only when its answer carries the current one. In the environment and not an argument: on macOS 27.3 another account's `ps -E` shows a process's arguments and not its environment. |
 | Everything else | compose's defaults, which equal `config.py`'s | `config.py`'s defaults | pydantic-settings reads a `.env` from the working directory, which here is the support directory. |
 
 ### The first administrator
@@ -160,8 +175,12 @@ a claim, or the shell creating the first account itself. That is a backend chang
 in 1.1.0 ([What it leaves out](#what-it-leaves-out)).
 
 **Quit.** From the menu, with ⌘Q, through AppleScript, at logout, or on SIGTERM, SIGINT or
-SIGHUP: the backend first (SIGTERM, uvicorn's graceful shutdown, SIGKILL after 15 s), then
-`pg_ctl stop -m fast`, and only then does the app exit. If the shell itself is killed, the
+SIGHUP: the window's page is replaced with an empty one, then the backend stops (SIGTERM,
+uvicorn's graceful shutdown, SIGKILL after 15 s), then `pg_ctl stop -m fast`, and only then does
+the app exit. The page goes first on a restart and after a failure too: it keeps running behind the
+status view, its own timers ask the server for data with its sign-in, and once the backend lets go
+of the port any program on this Mac can bind it. After a crash the backend has let go of it already,
+and the window empties its page as soon as the shell hears. If the shell itself is killed, the
 backend's watchdog notices within a second and takes both steps from inside the backend,
 signalling only the postmaster this shell started and only while `postmaster.pid` still names it.
 A second copy of the app refuses to start, says that one is already running, and leaves the
@@ -174,10 +193,42 @@ running one alone.
 release moves `RELEASE` in `backend/app/core/version.py`. They serve different purposes but the
 release workflow requires them to agree (`1.2.0` in the app, `v1.2.0` in the backend): the app's
 version names the bundle a Mac runs; the backend compares its release with the database's
-`schema_release` (BRANCHING.md §1.1). `build-manifest.json` records both. `CFBundleVersion` is
-the build number, `BUILD_NUMBER` or the UTC build minute, stamped by
-`build-app.sh`; the page's build readout and the update check read `build_info.json`
-(`YYYY.MM.DD+<sha>`), written as the Dockerfile writes it.
+`schema_release` (BRANCHING.md §1.1). `build-manifest.json` records both. The page's build
+readout and the update check read `build_info.json` (`YYYY.MM.DD+<sha>`), written as the
+Dockerfile writes it.
+
+**The build number** is `CFBundleVersion`, formed by `macos/scripts/build-number.sh` and stamped
+by `build-app.sh`:
+
+```
+<major × 10000 + minor × 100 + patch>.<run number>.<attempt>      1.6.0, run 72, first attempt: 10600.72.1
+```
+
+Sparkle orders releases by this number, not by the version a person reads, and its installer
+refuses to put a lower one over a higher one
+([#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074)). So it has to increase with
+every published build, and the form makes it: a later version has a higher first integer, a
+later run of the `macOS release` workflow a higher second, and a run that is run again a higher
+third. The version decides first, so a patch to an older line built after a newer one
+(`10502.900.1` after `10600.72.1`) stays below it. The workflow passes `BUILD_NUMBER` as
+`<run number>.<attempt>`, and the script accepts nothing else there. A build made off the
+workflow has `0` where the run number goes, then the UTC minute (`10600.0.202612051831`): run
+numbers start at 1, so it sorts below every workflow build of its version, and no published
+build can be stranded behind one made by hand. Three things to know:
+
+- The minor and the patch have two digits each. A version past 99 in either is refused with a
+  sentence rather than stamped with a number that sorts wrongly.
+- The run number is the workflow's own count. A workflow file under another name counts from 1
+  again, so rename or replace `macos-release.yml` only between versions, where the first integer
+  carries the order.
+- Through 1.5.1 the number was `<run number>.<attempt>` alone (`71.1`), or off the workflow the
+  UTC minute (`20261127.1255`). No build that old has an updater to compare numbers with, and
+  every number of the new form sorts above the first of those.
+
+About LoonInspect, the Help guide, **Settings › Support** (*App build*), `build_info.json`
+(`app_build`) and `build-manifest.json` (`build`) all carry this one number, which nothing else
+forms. `macos/tests/test_build_number.py` holds the order across a patch, a minor, a major, the
+candidates of one version and a run that is run again.
 
 The app's 1.0.0 and the container's v1.0.0 share a name and not a commit. The container's is the
 tag of 2026-09-20. The app was first packaged from `main` on 2026-11-10, 110 commits later, with
@@ -186,14 +237,42 @@ including the schema's release record ([Updates](#updates) is where that matters
 the app and the container are built from one tagged commit.
 
 **The signature.** Every Mach-O file in the bundle, the shell, `python3.12`, every extension
-module and dylib the wheels carry, every Postgres binary and library, is signed with the one
-"Developer ID Application" identity in the keychain, the hardened runtime
-(`--options runtime`) and a secure timestamp, inside out; the bundle is sealed last, and the
-build fails if any file does not verify with the runtime flag. No entitlement is needed: each
-process loads only libraries signed by the same team. Without a Developer ID in the keychain the
-build signs ad-hoc with the same flags, so a development build fails where a release build would,
-and runs on the Mac that built it and nowhere else. The `.pyc` files are compiled at build time
-with `unchecked-hash`, so nothing writes into the sealed bundle at run time.
+module and dylib the wheels carry, every Postgres binary and library, and Sparkle's three
+executables, is signed with the one "Developer ID Application" identity in the keychain, the
+hardened runtime (`--options runtime`) and a secure timestamp, inside out; the bundle is sealed
+last, and the build fails if any file does not verify with the runtime flag. Sparkle's code
+arrives signed ad-hoc by the Sparkle project and is signed again as this build, in the order
+Sparkle's documentation gives: `Sparkle.framework/Versions/B/Autoupdate` (the installer),
+`Versions/B/Updater.app` (its progress window), then the framework, whose library is
+`Versions/B/Sparkle`. No entitlement is needed, and none is carried over from Sparkle's own
+signatures: each process loads only libraries signed by the same team. The `.pyc` files are
+compiled at build time with `unchecked-hash`, so nothing writes into the sealed bundle at run
+time.
+
+Without a Developer ID in the keychain the build signs ad-hoc with the same flags, so a
+development build fails where a release build would. **An ad-hoc build checks the build and its
+signatures; it is not an app to run.** Under the hardened runtime a process loads only libraries
+signed by its own team, and an ad-hoc signature has no team, so macOS refuses the shell its
+`Sparkle.framework` and the app quits as it opens (`troubleshooting.md` §25 step 1 has the
+sentence). That holds on the Mac that built it too: measured there on 2026-12-05 under macOS
+27.3, where the same refusal met the bundled Python's extension modules and Postgres's own
+libraries, which this build signs as 1.5.1's did. Running a build takes a Developer ID identity;
+the pull request's hosted build is ad-hoc because it only has to prove the build and its
+signatures.
+
+**Sparkle.** The shell's one package dependency is Sparkle 2, from
+`https://github.com/sparkle-project/Sparkle`, at the exact release `macos/shell/Package.swift`
+names (2.10.1), with `macos/shell/Package.resolved` committed beside it. Sparkle's package is a
+binary target: the tag's own manifest names a zip on the project's release and that zip's
+checksum, SwiftPM refuses a file that does not match, and `Package.resolved` pins the tag's
+commit. `build-app.sh` builds with `--only-use-versions-from-resolved-file`, so a missing or
+out-of-date `Package.resolved` stops the build instead of being resolved again. It then copies
+the framework into `Contents/Frameworks` with `ditto`, which keeps the symlinks a framework is
+made of, removes the two XPC services, and stops with a sentence if the shell has no run path to
+`Contents/Frameworks`, if one of Sparkle's three executables is not where it signs them, or if
+the framework's version is not the pinned one. To move the pin, change the version in
+`Package.swift`, run `swift package --package-path macos/shell resolve`, and commit both files.
+In this version the framework is embedded and not started ([Updates](#updates)).
 
 **Notarization** is the release step. It runs in the `macOS release` GitHub Action or locally
 on a Mac with the signing identity. This command prompts for an app-specific password:
@@ -281,8 +360,10 @@ nothing wakes it to check, and a check owed meanwhile is asked once the app runs
 sets `UPDATE_CHECK`. The choice is kept in the app's preferences (`CheckForUpdatesDaily` in
 `io.loonsec.looninspect`), outside the bundle, so an update keeps it. Off, the backend asks
 nothing. A change while the app runs restarts the backend at once on the same port: the window
-reads *Restarting LoonInspect*, then reloads its page, and a collection run in progress stops as
-at Quit. `defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
+reads *Restarting LoonInspect*, empties its page before the backend stops, then reloads that page,
+and a collection run in progress stops as at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected
+MCP client answers *LoonInspect restarted. Reconnect this MCP client* until it is reconnected.
+`defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
 switch, applied the same way by a running window and at start by `--headless`. An
 `UPDATE_CHECK_URL` in the app's own environment is passed as it is and names only where the
 check asks: the menu item still decides whether it asks. An `UPDATE_CHECK` there is passed too
@@ -291,7 +372,24 @@ With `UPDATE_CHECK=false`, or a URL naming a stand-in of your own, a test starts
 nowhere ([`macos/README.md`](../macos/README.md#build-and-run)). `shell.log` says at every start
 what the backend was told and from where (*update check: the backend is told …*).
 
-**Taking an update** is by hand, with the newer disk image from the release page.
+**In-app update is off.** The bundle carries Sparkle and this version does not start it: it
+makes no updater, so no feed is read, nothing is scheduled and the menu has no item for it. Each
+time the app is opened `shell.log` says so and why (a `--headless` run has no window or menu,
+and says nothing about it): *in-app update: off. This
+build carries no update feed address (SUFeedURL) and no update signing key (SUPublicEDKey), so
+the updater was not started and the menu has no item for it. Take an update by hand from the
+release's disk image (Help › Using LoonInspect on This Mac). Sparkle 2.10.1 is in the bundle and
+is not running.* The two names are keys of the bundle's own `Info.plist`, which the signature
+seals, and nothing stamps them yet. A build that carried only one of them would say which, and
+that it is a fault in the build rather than a setting. Their values are committed in
+`macos/update-feed.conf`, where the release scripts read them: the feed's address, and the public
+key, which is empty until the key exists. Once a key is there a release carries a signed feed
+([`macos/README.md`](../macos/README.md#the-update-feeds-key)).
+[#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where the updater is turned on.
+
+**Taking an update** is by hand, with the newer disk image from the release page. The banner's
+link is that page for the release it names, on `github.com/LoonSecIO/LoonInspect/releases`, built
+by the app from the release's tag; the update answer never chooses it.
 
 1. **Quit LoonInspect**, from the menu or with ⌘Q. Closing the window is not quitting: the
    backend and Postgres keep running, and the app must not be replaced under them.
@@ -372,12 +470,17 @@ and [failure recovery](troubleshooting.md#macos-clean-uninstall-and-reinstall).
 - **Signing in with a password manager.** If you have verified that your browser's manager fills
   the login at this instance's current address, use **Open in Browser** (⌘B) for routine sign-in.
   Otherwise, type your password in the app. The shortcut opens `http://127.0.0.1:<port>/` in your
-  default browser. If the port changes, check that the saved entry still matches. Password fill
+  default browser. In a Safari 27.2 test, the saved login worked on the original port and
+  failed to sign in after the port changed. If this happens, enter the password manually. Password fill
   and save in the signed app remain open questions.
   [Measurement details](#saved-passwords-and-passkeys-in-the-window).
 - **No update mechanism.** The app says that a newer release exists, and taking it is
-  [by hand](#updates). Sparkle 2 (an EdDSA-signed appcast and a URL to host it) or a Homebrew
-  cask would take it. Undecided.
+  [by hand](#updates). The spike of 2026-12-01 found that Sparkle 2 with an EdDSA-signed feed can
+  take it, and what it needs first ([`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md));
+  [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where it is built. Its first
+  piece put Sparkle in the bundle, signed and not started
+  ([Version, signature, release](#version-signature-release)); until the rest lands, taking an
+  update has not changed.
 - **No `pg_dump`.** EnterpriseDB's client binaries (zonky's own upstream) with a Back Up command
   in the app menu would give `operations.md` §2 to the app.
 - **The keychain items trust `/usr/bin/security`**, so any process of the same user reads them
@@ -421,7 +524,7 @@ On 2026-11-27, a MacBook Pro (Mac16,6) running macOS 27.3 reported that it was c
 passkeys. LoonInspect 1.4.0 build 65.1 (`v1.4.0-rc.1`, commit `5823a7a7`) was Developer ID
 signed with the hardened runtime and no entitlements. Its window was already signed in.
 Accessibility inspection showed **Edit › AutoFill** in its menu bar. That was the only observation
-made in the signed app. [Measurement record in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7230251805).
+made in the signed app that day. [Measurement record in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7230251805).
 
 The field tests used an ad-hoc signed stand-in with the hardened runtime, no entitlements, one
 `WKWebView` and the shell's Edit menu. It loaded the running release candidate's
@@ -443,14 +546,19 @@ On the stand-in's sign-in page and on headless fixture pages at both `127.0.0.1`
 returned `false` in all three cases. These were capability queries. Registration and sign-in
 with a passkey were untested.
 
+On 2026-11-30, the same Developer ID build showed no strong-password suggestion during first
+administrator setup in a disposable macOS 27.2.1 guest (26B131). Setup completed. In Safari
+27.2 (22625.2.8.11.9), Apple Passwords offered to save the login at `http://127.0.0.1:49152`.
+After sign-out, selecting the saved entry signed the user back in without retyping. The same
+installation reopened at `http://127.0.0.1:54381`. Sign-in with the existing saved entry
+failed there. [Signed app and Safari observations in #956](https://github.com/LoonSecIO/LoonInspect/issues/956#issuecomment-7278649747).
+
 **Still to verify for #956**
 
 - In the Developer ID app, observe the signed-out fields with a known saved login, the offer to
   save after real setup, and the four WebAuthn results in that window.
 - In the native fields, check whether choosing **Passwords…** fills a login and whether a newly
   entered password is offered for saving without an associated domain.
-- In Safari through **Open in Browser**, check Apple Passwords fill and save at the instance's
-  loopback address and whether the entry matches after a port change.
 
 [#956](https://github.com/LoonSecIO/LoonInspect/issues/956) remains open for those measurements,
 the choice of how the app should handle sign-in, and any resulting implementation issue.

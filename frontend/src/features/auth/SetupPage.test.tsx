@@ -1,7 +1,8 @@
 /** First-run setup's claim token. A browser, the container's included, is asked for the token the logs print, exactly
  *  as before; the macOS app's window, whose shell defines this session's token before the page runs, is asked
  *  for nothing it already holds (docs/macos-app.md). Node lane: server rendering, the token a stubbed global.
- *  Then the update check's sentence beside the sharing choice (#819), in English and German. */
+ *  Then the update check's sentence beside the sharing choice (#819), and the sharing choice's own words, in English
+ *  and German. */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -70,9 +71,39 @@ describe("first-run setup says what the update check sends (#819)", () => {
       locale.code = code;
       const html = page();
       const said = `<p class="px-1 text-xs text-muted-foreground">${escaped(t.updateCheckNotice.setup)}</p>`;
-      expect(html).toContain(`${escaped(t.auth.sharingChoice)}</span></label>${said}`);
+      expect(html).toContain(`${escaped(t.auth.sharingChoiceDetail)}</span></span></label>${said}`);
       expect(html.match(/type="checkbox"/g)).toHaveLength(1);
     }
     expect(de.updateCheckNotice.setup).not.toBe(en.updateCheckNotice.setup);
+  });
+});
+
+// Negated, the word is the Settings page's own ("pseudonymous, not anonymous"), so it is taken out before looking.
+const unsaid = (text: string) => text.replace(/\bnot anonymous\b|\bnicht anonym\b/gi, "");
+// Where the cost of "pseudonymous" starts in the line under the label, by locale.
+const COST = { en: "an app name someone can guess", de: "ein App-Name, den jemand erraten kann" } as const;
+
+describe("first-run setup's sharing choice says what Settings › Data Sharing says", () => {
+  it("calls the exchange pseudonymous, never anonymous or free of identifying data, inside the pre-ticked box's label", () => {
+    for (const [code, t] of [["en", en], ["de", de]] as const) {
+      const asked = `${t.auth.sharingChoice} ${t.auth.sharingChoiceDetail}`;
+      expect(asked).toMatch(/pseudonym/i);
+      expect(unsaid(asked)).not.toMatch(/anonym/i);
+      expect(asked).not.toMatch(/identifying|identifizierend/i);
+      locale.code = code;
+      const html = page();
+      // Both sentences sit in the one label, so the line under it is read as part of what the box consents to.
+      expect(html).toContain(`${escaped(t.auth.sharingChoice)}<span class="mt-1 block">${escaped(t.auth.sharingChoiceDetail)}</span></span></label>`);
+      expect(html).toMatch(/<input type="checkbox" class="mt-0\.5" checked=""/);
+    }
+  });
+
+  it("names the same cost the Settings page names: guessable app names match back, and exact counts give the fleet's size", () => {
+    for (const [code, t] of [["en", en], ["de", de]] as const) {
+      const detail = t.auth.sharingChoiceDetail;
+      expect(detail.indexOf(COST[code])).toBeGreaterThan(0);
+      expect(t.system.sharing.disclosurePseudonym).toContain(detail.slice(detail.indexOf(COST[code])));
+    }
+    expect(de.auth.sharingChoiceDetail).not.toBe(en.auth.sharingChoiceDetail);
   });
 });

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§37, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§51, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -80,8 +80,23 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
 - **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
-- **§37** ["My passkey is not offered, or it is
-  refused"](#37-my-passkey-is-not-offered-or-it-is-refused)
+- **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
+- **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
+- **§39** ["A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"](#39-a-connections-collections-say-skipped-and-nothing-new-arrives-from-its-jamf-pro)
+- **§40** ["A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"](#40-a-request-is-refused-with-413-the-request-body-is-larger-than-the-2-mib-this-server-accepts)
+- **§41** ["The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"](#41-the-devices-list-refuses-os-version-matches-regex-the-os-version-regular-expression-is-invalid-or-exceeded-the-database-time-limit)
+- **§42** ["A list filter is refused as too long: *String should have at most 255 characters*"](#42-a-list-filter-is-refused-as-too-long-string-should-have-at-most-255-characters)
+- **§43** ["A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"](#43-a-save-is-refused-with-requires-re-entering-a-secret-or-key-and-i-did-not-change-the-url)
+- **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
+- **§45** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#45-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
+- **§46** ["A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"](#46-a-password-change-says-your-password-was-not-changed-or-a-token-or-sign-in-made-during-a-reset-stops-working)
+- **§47** ["LoonInspect.app says another program answered on its port"](#47-looninspectapp-says-another-program-answered-on-its-port)
+- **§48** ["An AI request in LoonInspect.app says *Nothing was sent to 127.0.0.1:…*"](#48-an-ai-request-in-looninspectapp-says-nothing-was-sent-to-127001)
+- **§49** ["A name or version ends in an ellipsis, or a Mac's sweep says *was not recorded*"](#49-a-name-or-version-ends-in-an-ellipsis-or-a-macs-sweep-says-was-not-recorded)
+- **§50** ["Ollama runs out of memory during inventory summaries, or its model keeps
+  reloading"](#50-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
+- **§51** ["My passkey is not offered, or it is
+  refused"](#51-my-passkey-is-not-offered-or-it-is-refused)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -107,7 +122,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **O** | §11 | The Prompt bar reads *shown* and stays missing after a reload |
 | **P** | §12 | A connection's row says nothing while every one of its runs fails |
 | **Q** | §13 | **AI features** reads **On** and Settings › AI still refuses |
-| **R** | §14 | *Where this container runs* names a runtime the machine is not |
+| **R** | §14 | *Where LoonInspect runs* names a runtime the machine is not |
 | **S** | §15 | A collapse line for an object that still exists in Jamf |
 | **T** | §16 | A finished device sweep whose log has no *device census* line |
 | **U** | §17 | The baseline rule catalogue will not load, or a sum does not close |
@@ -121,7 +136,8 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AC** | §32 | The patch-policy link is refused, or is not a link, two exchanges running, with the clock right |
 | **AD** | §33 | A patch-policy walk refused because LoonSec's data does not hold up: its totals disagree, none match, it fails the walk's check, it leaves a held line undated, or a channel it names misses builds |
 | **AE** | §33 | A patch-policy walk refused as a defect in LoonInspect: its own totals disagree, a timeline or request it built is refused, or the page cannot read or draw it |
-| **AF** | §37 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
+| **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
+| **AG** | §51 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
 
 ## 0. The four things you can read
 
@@ -186,7 +202,7 @@ words nobody sees.
 | *The last check, … did not get an answer.* above the Fleet catalog table | §27 step 3 |
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
-| *No passkey can be added or used at …* under My Account › Passkeys | §37 step 1 |
+| *No passkey can be added or used at …* under My Account › Passkeys | §51 step 1 |
 
 ### The front page is not the same for every role
 
@@ -417,6 +433,16 @@ directly.*
    - connection refused, timeout, name not resolved → the URL, the port, a firewall, or a
      TLS certificate the container does not trust. `https://` with a private CA needs the
      CA in the container ([`splunk-setup.md`](splunk-setup.md) §5). Fix, test again.
+   - ***The endpoint timed out: sending this request and reading its answer took longer
+     than N seconds*** → the request and its answer did not finish in time: the endpoint
+     said nothing, or kept its answer trickling in. Every delivery request gets ten seconds
+     end to end, plus one for each megabyte it sends, however steadily the endpoint keeps a
+     reply coming, so that one endpoint cannot hold every other destination's deliveries
+     behind it. An answer that began with `200` and never finished counts as a failed
+     attempt and is retried, like any timeout, so the test can show `statusCode: 200`
+     beside these words: the status arrived and the rest did not. Usually a proxy or load
+     balancer in front of the receiver holding its answer open, or a receiver too busy to
+     answer: check its response time and that proxy, then test again.
    - **plain `http://`, with no status code** → Edit the destination and choose HTTPS,
      or **Allow HTTP (lab only)** under Transport security for a trusted lab SIEM. The
      orange URL field's info button explains that credentials and events are unencrypted.
@@ -443,11 +469,18 @@ directly.*
    Upstream response bodies are withheld from delivery errors because they can echo
    credentials or inventory. Use the HTTP status and the stated next check. For an
    Elastic item rejection, check index mappings and write permissions in the receiver's
-   service logs; an HTTP 200 can still contain a rejected item. A connection failure says
-   which, without copying credential-bearing URLs: *Connection refused…* (nothing
-   listening at that address and port), *The endpoint's host name did not resolve…* (the
-   name or DNS), *TLS certificate verification failed…* ([`splunk-setup.md`](splunk-setup.md)
-   §5), or *Connection failed…* for anything else.
+   service logs; an HTTP 200 can still contain a rejected item. Elastic's answer is the
+   only one a delivery reads past its status, raw and asking for no compression:
+   *bulk response was not JSON…* is also what an answer compressed anyway reads as, and
+   *bulk response was longer than N bytes…* means the answer outgrew twice the request it
+   answered (at least 1 MiB), so whether every document was accepted could not be checked
+   and the delivery is retried. A cluster's own answer runs well under that, so something
+   else is answering at the URL: check that it is the cluster, and any proxy in front of
+   it. Every other type reads at most 64 KiB of an answer and goes by its status. A
+   connection failure says which, without copying credential-bearing URLs: *Connection
+   refused…* (nothing listening at that address and port), *The endpoint's host name did
+   not resolve…* (the name or DNS), *TLS certificate verification failed…*
+   ([`splunk-setup.md`](splunk-setup.md) §5), or *Connection failed…* for anything else.
 4. **Delivery health.** The destination row: `pendingCount`, `failedCount`, `failed24h`,
    `deadLetterOldestExpiresAt`, `lastError`.
    - `failedCount` above zero → those deliveries gave up after ten attempts; `lastError`
@@ -504,6 +537,18 @@ directly.*
      `pendingCount` climbing and `pending.oldestAgeSeconds` rising with it. Then the process
      holding the lock is wedged rather than working. Restart the stack: the lock goes with
      its connection, and the next tick takes it.
+   - **One destination's queue creeps while the others drain.**
+     `docker compose logs app --since 10m | grep "delivery pass moved on from a slow destination"`.
+     The line names the destination (`destination_name`), the seconds it had of the pass
+     (`seconds`) and how many of its due deliveries were left (`deliveries_left`). A
+     destination's turn in a pass ends at the first delivery to it that takes the whole
+     ten-second request deadline, or once it has had a minute of the pass; the rest of its
+     deliveries wait for the next pass unattempted, spending none of their ten attempts,
+     and every other destination is still reached in this one. With `lastError` *The
+     endpoint timed out…* it is step 3's bullet of the same words. With no `lastError` it is
+     succeeding, slowly — more than about 60 ms a delivery — and a backlog to it drains a
+     minute's worth of deliveries a pass: check the receiver's response time and the
+     network between it and this container.
    - **How long has it been held?** The nightly tape is the only history of the held set:
      `GET /api/posture?keys=outbox.pending,outbox.failed_24h,outbox.oldest_pending_age_s&days=7`
      is one row per key per night it was captured. `outbox.oldest_pending_age_s` **missing
@@ -539,6 +584,17 @@ numbers that describe the queue are `held.events`, `pending.deliveries` and
 `pending.oldestAgeSeconds`, and the pair is what says nothing is being attempted at all.
 **E.** Everything reports healthy and Splunk shows nothing. Report the destination `id`,
 the run `jobID`, the token's index settings, and the search you ran.
+
+**Saving is refused with *requires re-entering* a secret or key.** A destination's `authSecret`
+and an AI card's API key are only ever sent to the URL they were saved against, so changing that
+URL, path and query included, needs the secret typed again in the same save (an AI card may
+instead remove its stored key). Nothing was changed by the refused save. The audit file records
+it as `destination.updated` or `ai.config.saved` with `outcome: refused` and the origin that was
+asked for; if nobody on your side asked for that origin, rotate the credential that made the call.
+
+**A destination URL ends in `/…`.** A URL's path and query can be the credential (a webhook's
+ingest ID), so only an account holding `connection:credential-read` (Admin) sees them. Nothing is
+lost or rewritten: delivery uses the stored URL. Sending the shortened form back is refused.
 
 ## 4. "It will not start" (or it starts, and every connection is unreadable)
 
@@ -586,6 +642,34 @@ definition IDs” means unambiguous definitions can refresh but the list cannot 
      (`keep_alive_timeout_seconds` is `KEEP_ALIVE_TIMEOUT_SECONDS`) and the one after says
      what it accepts and why. Correct it where it is set — for the shipped stack, the
      `.env` beside `docker-compose.yml` — then `docker compose up -d`.
+   - *TLS was requested but could not be configured: TLS_MODE=provided but these files are
+     missing* → the sentence lists the certificate, the key, or both. Nothing is mounted at
+     that path inside the container: compare the `volumes:` entry in `docker-compose.yml`
+     with `TLS_CERT_PATH` and `TLS_KEY_PATH`, then `docker compose up -d`.
+   - *TLS was requested but could not be configured: TLS_MODE=provided but the certificate …
+     and key … could not be loaded* → both files are there, and the TLS library refused the
+     pair before the port opened. Its reason is in parentheses after *could not be loaded*:
+     - `[SSL] PEM lib` → one of the two is not a PEM file: a `.der`, `.pfx` or `.p12`
+       export, an empty file, or the certificate and the key mounted the wrong way round.
+     - `key values mismatch` → the key belongs to a different certificate.
+     - `[Errno 22] Invalid argument` → the key is protected by a passphrase, and there is no
+       setting to supply one. Mount a copy without it: `openssl pkey -in server.key -out
+       server-nopass.key` asks for the passphrase and writes that copy.
+     - `[Errno 13] Permission denied` → the container's user cannot read one of the files.
+
+     `openssl x509 -in <certificate> -noout -subject -enddate` prints the certificate if it
+     reads. Correct the mounted files, then `docker compose up -d`. An earlier build
+     stopped on the same files with a Python traceback instead of this sentence.
+   - it started, and the log carries *the provided TLS certificate … loads and will be
+     served, but its validity dates could not be read* → HTTPS is working. What is off is
+     the warning this instance gives as a provided certificate nears its expiry: its
+     certificate reader refused a file the TLS library serves. Read the dates yourself
+     (`openssl x509 -in <certificate> -noout -enddate`) and put the renewal in a calendar.
+     The known cause is a non-ASCII character in an email address or domain component of
+     the certificate's subject or issuer (`openssl x509 -in <certificate> -noout -subject
+     -issuer` shows both); a certificate reissued without it gets the warning back. An
+     earlier build read such a certificate without comment, so this line can first appear
+     after an update, with the certificate unchanged.
    - upgrading through `e621c4a8b903` and startup takes longer → this migration builds
      the installed-app tenant/device index before removing the older tenant-only index.
      It blocks writes during the transactional build, even with the vulnerability
@@ -704,7 +788,11 @@ exact build was checked), **outside the corpus** (amber — this build was not c
 **not assessed** (grey — nothing is answering for your organization). The banner carries
 the date the library was generated; grey has no date, because there is nothing to date.
 
-**Grey has two causes, and the page cannot tell you which.** Either this container holds
+Community vulnerability updates require no license key. Where the paid preview is enabled,
+an administrator can check **Settings › Intelligence Access** for activation and the selected
+corpus with sharing off. See [paid intelligence preview](#paid-intelligence-preview-622).
+
+**On a default installation, grey has two causes.** Either this container holds
 no vulnerability library at all, or it holds one and your organization's data sharing is
 **off** — the library is one artifact for the whole container and consent is per
 organization, so a container can hold a library that does not answer for you
@@ -1526,6 +1614,9 @@ It asks LoonSec's update service, `api.next.loonsec.io`, unless `UPDATE_CHECK_UR
 (the container log's `update check on` line at startup names the host), and compares releases by number.
 LoonInspect.app has no `.env` and no container: its banner and block print the app's own steps and
 sentences, and §25 step 9 names its switch, its log and where their step-through differs.
+The banner's link, and the tag under *Latest release*, open that release's page under
+`https://github.com/LoonSecIO/LoonInspect/releases/`, which the instance builds from the tag
+whichever provider answered; a link the answer names is never used.
 
 Under the block's sentence, *What the check sends* is read from the instance too: *Host*, the host
 asked and its shape (LoonSec's update service's, one `POST` carrying a body; or a GitHub-shaped
@@ -1696,6 +1787,18 @@ slot says why.
      (`docker compose ps`, or LoonInspect.app open) and that this browser reaches its address, then try again.
    - Dismissed, and back → the database went back to before the dismissal: a dump restored, or a
      downgrade below v1.2.0 and the update again. Dismiss it again.
+7. **The release link opens GitHub's *Page not found*, or the list of releases instead of one.**
+   The link is the tag the notice names, on LoonSecIO/LoonInspect's Releases, and nothing else.
+   - The list of releases → the tag under *Latest release* is not of the form `vMAJOR.MINOR.PATCH`,
+     so no page is built for it. Only a GitHub-shaped `UPDATE_CHECK_URL` names such a tag: find it
+     on that repository's own Releases page.
+   - *Page not found*, with a GitHub-shaped `UPDATE_CHECK_URL` naming another repository (a fork, a
+     mirror) → its releases are its own. Open that repository's Releases page for the tag.
+   - *Page not found* from LoonSec's update service (`UPDATE_CHECK_URL` empty, or ending `/v1/update`)
+     → the service named a release the project has not published. Take no disk image or image tag
+     from anywhere else for it. Report it privately (Settings › Support › *Report a vulnerability
+     privately*) with the Updates block's four lines and the `update check answered` line from
+     `docker compose logs app --since 24h` (LoonInspect.app: `logs/backend.log`).
 
 **N.** The Updates block says a release is available while `git merge-base --is-ancestor`
 says this build contains it, or, from LoonSec's update service, for a build of that release's
@@ -1720,7 +1823,7 @@ writes one row to the disclosure log naming the destination, the model asked for
 field that left, `query_text`.
 
 When Explain returns reader facts with `unreachable`, test the selected provider in Settings › AI. For `unusable_reply`,
-check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13.
+check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13. For `busy`, this account already had an AI request running; wait for it, then ask again (step 2, *Another AI request from this account is still running*). For `listener_unverified` (LoonInspect.app only), nothing was sent because no program of this macOS user account was found listening at the card's loopback address: §48.
 
 1. **The bar is missing.** Read the *Changes Prompt bar* line on Settings › AI:
    - *hidden — the AI features flag is off* → Settings › Feature Flags, turn **AI features** on,
@@ -1749,8 +1852,13 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      page opened. Step 1.
    - *No AI provider is saved …* or *… is not saved in Settings › AI* → the card was removed after
      the page opened. Save it again and reload.
+   - *Nothing was sent to 127.0.0.1:…: no program in the macOS user account running LoonInspect
+     is listening there …* → LoonInspect.app only. The app sends to a loopback port only when a
+     program of its own user account holds it, because every account on the Mac shares loopback.
+     Start `fm serve` or the model server in this user account: §48.
    - *Connection refused*, *Connection failed* or *The endpoint's host name did not resolve* → the app could not
-     open a connection to the saved Base URL; *refused* is nothing listening at its port. For
+     open a connection to the saved Base URL; *refused* is nothing listening at its port
+     (LoonInspect.app says *Nothing was sent …* instead, the bullet above). For
      Apple's model on the same Mac, on the Mac: `curl -s http://127.0.0.1:1976/health` prints
      `fm serve is running` when it is; if not, run `fm serve` in Terminal. From the container:
      `docker compose exec -T app python -c "import urllib.request as u; print(u.urlopen('http://host.docker.internal:1976/health', timeout=5).read())"`.
@@ -1771,6 +1879,21 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      Intelligence makes this one wait: ask again. If it never answers, the Base URL reaches
      something that is not `fm serve` (`gateway.docker.internal`, for one, answers this way);
      **Send** on Settings › AI with the same card shows the same sentence.
+   - *Another AI request from this account is still running …* → nothing was sent and nothing
+     waited: this account already had a question with the model. LoonInspect sends at most two AI
+     requests at a time for the whole instance, and one at a time for each account, so that one
+     person's questions cannot take both and leave everyone else's waiting until they time out.
+     Wait for that answer, then ask again. It may be in another tab, an **Explain this** panel, a
+     group proposal, or a script using one of the account's API tokens: they all count as the
+     account. The audit log records the refused question as `ai.changes-prompt.sent` with
+     `error_kind` `busy`; its row in the disclosure log stays, because that row is written before
+     the question asks for its turn, as it is for a timeout. The Vulnerabilities lever, the
+     migration briefing, the rule draft (§23), a group proposal, exclusion ranking on Data Sharing
+     and **Send** on Settings › AI answer the same sentence, and Explain this answers it as its
+     reason (§36). If nothing else seems to be running, a question sent from a tab since closed
+     keeps the turn until it is answered or reaches its time limit: 30 seconds for a question,
+     2 minutes for a group proposal or anything sent from Settings › AI. Wait that long and ask
+     again.
    - *The API key saved on the … card cannot be read* → this server's `ENCRYPTION_KEY` is not the
      one the key was saved under, usually after a restore. The container log carries the same
      line. An admin re-enters the key on that card and saves it, or restores the original key
@@ -1834,9 +1957,9 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    change log. Ask what changed instead: which Macs installed, removed or updated something, or
    what changed on one Mac. If a real question about changes gets this answer, the model
    misjudged it. It does now and then: 5 of 81 real questions in a held-out test, each asking a
-   device's current state or a share of the fleet ("how much memory does VKM73DMG47 have",
+   device's current state or a share of the fleet ("how much memory does TESTMAC002 have",
    "what percent of our Macs installed Zoom"). Ask about the
-   change instead ("hardware changes on VKM73DMG47", "Zoom installs"), name the device or the
+   change instead ("hardware changes on TESTMAC002", "Zoom installs"), name the device or the
    thing, or set the filters by hand. The audit log records the answer as
    `ai.changes-prompt.sent` with `outcome` `invalid` and `reason` `not_about_changes`; the
    question itself is never recorded. On a build before this state existed, such text often ran
@@ -2047,7 +2170,10 @@ Read it against the two neighbours it is easy to confuse:
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
    keep is fixed by clearing **Active** on it, or by deleting it. An inactive connection is
-   not swept and not ticked.
+   not swept and not ticked: its collections read *Skipped* from their next due time, and
+   nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
+   this document). A collection that last failed keeps reading *Failed*
+   until it runs again; deleting the connection is what clears that.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -2104,7 +2230,8 @@ session that flipped it; other open sessions see it at their next reload or sign
    *AI features are off; ai_host_detection may not run* for the host detection. Two code
    names, one switch — this one — and the page behind both reads is Settings › AI.
 
-**Verifying a model’s context limit.** Pinned providers can report an input limit and loaded Ollama models can report their active window.
+**Verifying a model’s context limit.** On Settings › AI, the Explain card shows the saved endpoint and its model selection policy. Follow **Configure this connection under Endpoint** to open the provider settings. A pinned model keeps its name even when another model is loaded.
+For a pinned Ollama model, Explain reads the exact model's active `context_length` from the server's `GET /api/ps`. Existing connections using the standard local Ollama address on port 11434 are recognized automatically. For a custom Ollama URL ending in `/v1`, select **Ollama** as the service type and save the connection. The running-model check sends no credentials. If a proxy blocks that route, Explain can still read the configured model listing. If the running list is available but the model is absent, load that model or enter its verified active limit. Other providers can report the input limit in their model metadata.
 If a non-Apple server omits it, verify the token limit and save it on Settings › AI for that base URL, host reach and model.
 For Apple’s local `system` model, run `sw_vers -productVersion` on the inference Mac. In the deployment’s `.env`, set
 `APPLE_FM_HOST_VERSION` and `APPLE_FM_HOST_ENDPOINT` to that release and exact base URL. Set `APPLE_FM_HOST_REACH=custom`
@@ -2152,20 +2279,28 @@ For `consent_off`, review AI inference consent under Settings › Data Sharing.
 For `setting_off`, enable Explain on the Explain this card in Settings › AI. For
 `no_provider`, save a connection in Settings › AI and select it in Explain settings.
 
-If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. The card shows the saved endpoint and model. An empty field list means no model fields are registered for the selected sources.
+If the card cannot load Explain settings, reload Settings › AI. During an upgrade, check that the server has finished updating and reload again. The card opens once the server supplies the field list for every source. If saving fails, check that the selected connection is still saved, then retry. Expand **Fields eligible to be sent** to inspect the fields for the selected sources. Each Explain request filters those fields again for its subject and privacy rules. For a custom EA, the reader can see its reported value under Verified facts. The model can receive its input type and script status. The current providers withhold its script body. An empty field list means no model fields are registered for the selected sources.
 
 ## 14. "Settings › AI has no Apple Foundation Models card"
 
-That card is offered where its default can work: LoonInspect under **Docker Desktop on
-an Apple Silicon Mac**, with **`host.docker.internal` resolving from inside the container**.
-Apple's `fm serve` runs on the Mac, never in the container, and that name is how the
-container reaches it. Anywhere else the card is withheld on purpose — it is not a feature
-this build lost, and the panel **Where this container runs** says so in a sentence under its
-evidence. One exception keeps it on the page anywhere: a server that holds settings saved for
-that card shows it, saying on the card itself that that is why, so **Remove** stays reachable
-(step 3). The **OpenAI-compatible** and **Anthropic** cards are offered everywhere.
+In the **Apple silicon Mac app**, open **Settings › AI › Endpoint** and select **Apple
+Foundation Models**. Start `fm serve` on the Mac, use `http://127.0.0.1:1976/v1` with
+model `system`, then click **Save** under Endpoint. Return to **Inventory summaries**,
+select Apple, enable summaries, and click **Save inventory settings**. The inventory
+form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
+in the inventory selector while hiding its Endpoint card.
 
-1. **Read *Where this container runs*, and the *Evidence* line under it** — the kernel, the
+**OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
+Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
+If the list is empty, check that the server has installed models and that its base URL
+ends in `/v1` for Ollama. In the native Mac app the local Ollama default is
+`http://127.0.0.1:11434/v1`. If the server requires authentication, enter its key in
+the card for this request. Click **Save** to keep the selected model.
+
+**In a container**, the Apple card is offered under Docker Desktop on Apple silicon
+when the host alias resolves, or when an Apple connection is already saved.
+
+1. **Read *Where LoonInspect runs*, and the *Evidence* line under it** — the kernel, the
    CPU implementer, and the alias. They decide whether the card is offered on the reading
    alone; a card this server holds settings for is on the page whatever they say (step 3):
    - *host.docker.internal resolves*, and the verdict names macOS → the card is offered.
@@ -2188,7 +2323,7 @@ that card shows it, saying on the card itself that that is why, so **Remove** st
    `localhost`, which inside a container is the container — press **Send** once to prove it
    answers, then **Save**. Anthropic's card needs no local endpoint at all.
 3. **The Prompt bar names the card while the evidence says it cannot work.** *Changes Prompt
-   bar: shown (uses Apple Foundation Models via Docker Desktop)* under an evidence line saying
+   bar: shown (uses Apple Foundation Models)* under an evidence line saying
    the alias does not resolve means this server holds settings saved for that card — from a
    Mac, or from a database restored here — and the bar will dial it and fail. That is why the
    card is on this page at all, and the card says so. Select it, press **Remove**: the card
@@ -2203,7 +2338,7 @@ that card shows it, saying on the card itself that that is why, so **Remove** st
    implementer is Apple's `0x61`. Neither of those on an Apple Silicon Mac under Docker
    Desktop is reportable state **R**.
 
-**R.** *Where this container runs* reads a runtime or host OS the machine is not, under
+**R.** *Where LoonInspect runs* reads a runtime or host OS the machine is not, under
 Docker Desktop on an Apple Silicon Mac; or the alias reads *does not resolve* while `docker
 compose exec -T app getent hosts host.docker.internal` answers with an address. Report the
 *Evidence* line, the body of `GET /api/system/ai/host`, `docker compose exec -T app cat
@@ -2249,10 +2384,11 @@ If a group detail request says “Group unavailable”, check its connection and
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
 LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a
-**clean census** may judge — a device sweep that succeeded, carried no RSQL selector and lost no
-device to a failure — and a Mac it does not name enters a **seven-day tail**: still listed, still
-counted, its row chipped *Leaving the fleet* and its page saying *Not returned by Jamf since ⟨date⟩;
-leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**, out of
+**clean census** may judge — a device sweep that succeeded and carried no RSQL selector — and a Mac
+it does not name enters a **seven-day tail**. A Mac Jamf returned that the sweep then failed to
+record still counts as present, so it never departs through its own failure, and the census judges
+everyone else. A Mac in the tail is still listed, still counted, its row chipped *Leaving the
+fleet* and its page saying *Not returned by Jamf since ⟨date⟩; leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**, out of
 the device count on the Overview — and nothing is deleted: its row, observations and whole change
 history stay, and **Show departed** in the filter bar (`includeDeparted=true`) reads it back chipped
 *Left the fleet*. A sweep that names it again puts it straight back — by Jamf computer id, or by
@@ -2266,10 +2402,13 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
    - *device census not taken; this sweep was not a clean one*, `reason=selector` → that
      collection carries an RSQL selector and proves nothing about Macs outside it. **Settings ›
      Connections › Collections**: the sweep with an empty **Selector** takes the census. Run it.
-   - the same line with `reason=device_failures` → devices failed on this sweep (see
-     `devicesFailed`, and a *device failed; sweep continues* line each). A device Jamf returned
-     but whose ingest failed has a stale presence mark, so the night judges nobody. Fix what
-     those lines name — path 1 or 2 — and the next clean sweep catches up.
+   - *device census: …; N Macs Jamf returned but this sweep failed to record counted as present,
+     not departed* → the census ran and judged every other Mac. Those N were returned by Jamf,
+     so they are present, and each keeps the inventory recorded before (`devicesFailed`, and a
+     *device failed; sweep continues* line each). Fix what those lines name — §49 when it says
+     *was not recorded*, otherwise path 1 or 2 — and the Mac records on the next sweep. Builds
+     before this one wrote *device census not taken…* with `reason=device_failures` instead and
+     departed nobody until a sweep failed no Mac at all.
    - *device census refused: only N of M Macs came back, fewer than half the fleet*, or
      *device census refused: the sweep returned no Macs at all* → departing a fleet on a short
      read is refused by design. Usually a lost privilege or a short page: path 1.
@@ -2360,19 +2499,39 @@ a link to that page on the connection's row. Both doors need the **Auditor** rol
    named because none had been seen yet. Open the connection's run panel for the newest device sweep and
    read its finish time; ask again for a window that reaches it.
 3. **It says *Some of this window has no observation behind it*.** Days the report holds no document
-   for, counted as *no observation* rather than folded into met or unmet. **Three different facts read
-   that way and the page cannot tell them apart**, so the box names all three and this step separates
-   them. Find the Mac and the dates in the **Every interval** table first — the stretch is a row of its
-   own, with its own start and end — then:
+   for, counted as *no observation* rather than folded into met or unmet. **Several facts read that way
+   and the page cannot tell them apart**, so the box names each and this step separates them. Find the
+   Mac and the dates in the **Every interval** table first — the stretch is a row of its own, with its
+   own start and end — then:
    - The stretch runs from the window's **opening** to that Mac's first observation → the window opens
      before the Mac was enrolled, or before this connection's ledger does. Expected on any window older
      than the connection, which the default ninety days often is. Nothing to fix.
    - The stretch runs from that Mac's **last** observation to the report's `asOf`, and other Macs kept
      reporting through those dates → that Mac has gone quiet. The sweeps ran; this one did not answer.
      §16 is a Mac that left the fleet; §1 is one the collection's **Selector** never asked about.
-   - The same dates are missing for **every** Mac → no device sweep ran on them. Open the connection's
-     run panel for those dates: a scheduled sweep that did not fire is §1 or §12, and one that ran and
-     failed has a run row that says why.
+     A collection whose sections leave out **general** (an hourly applications-only sweep, say) still
+     reads such a Mac every run, but it reads Jamf's stored copy and not the Mac's report time, so it does
+     not count as observing the Mac; its run log says *This sweep does not read the general (GENERAL)
+     section…*. The start of the stretch should match **Inventory reported by Jamf** on the Mac's device
+     page (**Last Inventory Update** in Jamf Pro): if it does, the Mac stopped reporting to Jamf, and that
+     is the thing to chase.
+   - The same closing dates are missing for **every** Mac → no device sweep has run since. Open the
+     connection's run panel for those dates: a scheduled sweep that did not fire is §1 or §12, and one
+     that ran and failed has a run row that says why.
+   - The window was asked for after it closed (its **Dated** is in the past), and the stretch is the last
+     two days or less before it, for a Mac that kept reporting (longer across a stretch an earlier build
+     recorded, which reaches back to that stretch's first read) → expected. The ledger keeps a run of
+     identical reads as its first and last read, so it cannot say which of the later ones came before
+     **Dated**; the report says less rather than more, counts and cites only that run's first read, and
+     leaves those days unanswered. Nothing to fix: the same window asked for on its own last day read them.
+
+   Days *between* two of a Mac's reads are never in this figure, however many. They read as the state
+   last seen — met or unmet — carried forward, and **Every interval** prints the silence under **Longest
+   gap** when it is over two days: a Mac with its firewall on that is away for fifty days and comes back
+   with the same record reads met across those fifty days, with a fifty-day gap on the same row. Reads less than two days apart that
+   say the same thing are kept together and the time between them is not measured, so a dash or a gap
+   under two days means none wider. A stretch an earlier build recorded may still be bridged with no gap
+   shown; from this build on, the next silence over two days is on the record.
 4. **It says *This report is dated later than the last collection it could read*.** The tail between the
    last collection and `asOf` is counted as not observed rather than as the last known state carried
    forward — a Mac silent for three weeks is not a Mac that passed for three weeks. If a sweep should
@@ -2421,7 +2580,7 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 corpus is answering for your organization, and hidden until then — the data decides, not a
 switch. The **address is open either way**: `/posture/vulnerabilities` needs only the
 inventory permission every role holds, and with nothing answering it shows the corpus
-banner and its *Why this container says nothing* block, which is the same explanation the
+banner and its *How to get vulnerability assessments* block, which is the same explanation the
 Catalog tab carries. So a link somebody sent you works even while the entry is hidden.
 
 1. **The entry is not there.** That is § 5 steps 1 and 2, unchanged and in that order: is
@@ -2897,14 +3056,22 @@ the step says so.
    every 30 seconds; one code either side is accepted for a drifting clock, and a code
    that already signed you in is refused, because a code works once. Wait for the next.
 2. ***The sign-in challenge has expired or is not valid.*** The second step has five
-   minutes from the password step. Start again from the password.
+   minutes from the password step. Start again from the password. Inside the five minutes it
+   also means the account's password was changed or reset, or the account disabled, after the
+   password step: that ends what the old password started. Start again with the current one
+   (`sign-in challenge refused: the account's password was changed or reset` in the container log).
+   ***This sign-in has had 5 wrong codes, the most one challenge takes. Start again from the
+   password step.*** is the same answer for a challenge that took five wrong codes, from any mix
+   of addresses.
 3. **No phone.** A recovery code, shown once when the factor was confirmed, signs you in
    in place of the code; each works once, hyphens and case do not matter, and
    My Account says how many remain; its *New recovery codes*, for a fresh code from the phone,
    replaces all ten. With neither phone nor codes, another
    administrator removes the factor (step 7; a password reset does not), or reportable **X**.
 4. ***Too many failed attempts.*** Wrong codes count against the same lockout as wrong
-   passwords, for the same address and client. Wait it out; nothing to reset.
+   passwords, for the same address and client. Wait it out; nothing to reset. They also count
+   against the account from every address together: refused from another network too, or a
+   `second step locked for an hour` line in the container log, is that lock, and §44 is its path.
 5. ***Your administrator requires two-step sign-in for this account.*** Every page opens My
    Account and says so there: the policy (Settings › Accounts) asks this account for a
    factor, and until a code confirms one only My Account's set-up, `/api/auth/me` and
@@ -3108,10 +3275,15 @@ the replays, and step 11 about how the page chooses between the two.
    instance. If the flag is not listed, a missing entry means the account lacks app:read:
    `GET /api/auth/me` lists the account's permissions. The address opens either way for an
    account that holds it, so a link somebody sent still works.
-2. **Only a few apps can be picked; every other app reads *No reference replay yet*.** Not a fault.
-   An app is selectable once a replay file for it ships with the build. *No reference replay yet*
-   means nobody has replayed that app. It never means the app has no vulnerabilities, and the page
-   prints no count for it. Firefox and Thunderbird are replayed on their release channel only: an
+2. **The title is in Jamf’s catalog but has no analysis.** Search the app picker. *Available to
+   analyze* lists titles with a bundled replay in example mode, or with a dated track in the
+   installed LoonSec feed. Choose any bundled example to compare patch delays. Feed-backed titles
+   use LoonSec’s product and version evidence with an available date source, which can be this
+   instance’s Jamf catalog. Adding coverage that way does not require another bundled replay.
+   *Catalog titles without coverage* means exposure is unknown. A search with no matching title
+   has its own message. Follow the feed-status link to Settings › Support to check why examples
+   are showing. A covered title awaiting dates can be opened to inspect its date sources.
+   Firefox and Thunderbird are replayed on their release channel only: an
    ESR title shares its app's bundle ID, so the list shows it under that app's row, and the page
    says *… ESR is not replayed yet*. If no app can be picked and the page says *No reference
    replay ships with this build*, the build carries no replay file at all: that is reportable state
@@ -3371,6 +3543,57 @@ The Action unlocks its temporary keychain, adds it to the search list for the jo
 the original list during cleanup. A timestamp-service or network error calls for checking
 Apple/network availability; changing Apple-ID notarization credentials does not fix code signing.
 
+The same sentence names Sparkle when the failure is there: *could not sign Sparkle's
+Sparkle.framework/Versions/B/Autoupdate*, *…/Versions/B/Updater.app* or *Sparkle.framework*.
+Sparkle's code arrives signed by the Sparkle project, and the build signs it again as this build
+before it seals the bundle: the installer, its progress app, then the framework. Read the
+`codesign` line above the sentence as above; the keychain and the timestamp service are the
+things to check, and nothing about Sparkle itself. After sealing, *signature does not verify:*
+or *no hardened runtime:* with a path under `Contents/Frameworks/Sparkle.framework`, then
+*N Mach-O file(s) in the bundle do not verify with the hardened runtime*, means one of Sparkle's
+three executables did not take this build's signature. The line names the file, and
+`codesign -dvv` on it says how it is signed. *the sealed bundle does not verify*, under
+`codesign`'s own *nested code is modified or invalid* and *In subcomponent: …*, means the part
+that line names changed after it was signed or was never signed by this build; when it names
+`Sparkle.framework`, something wrote into the framework after the three signatures.
+
+- *swift build left no Sparkle.framework* or *the Sparkle.framework this build found is …, and
+  macos/shell/Package.resolved pins …* → SwiftPM's scratch directory is missing Sparkle or holds
+  another build's. Remove `macos/build/swift` and build again; the first sentence also asks
+  whether `macos/shell/Package.swift` still names the package.
+- *the shell has no run path to Contents/Frameworks* → the app would not open, because the shell
+  could not find the framework. Restore the `linkerSettings` line in `macos/shell/Package.swift`.
+- *Sparkle.framework has no executable at …* or *carries an executable this script does not
+  sign* → the pinned Sparkle release is laid out differently from the one `build-app.sh` signs
+  by path (2.10.1: `Autoupdate`, `Updater.app`, the library). List
+  `macos/build/LoonInspect.app/Contents/Frameworks/Sparkle.framework/Versions/B`, and change the
+  paths and the signing order in `build-app.sh` in the pull request that moves the pin.
+- *a resolved file is required when automatic dependency resolution is disabled* or *an
+  out-of-date resolved file was detected* (SwiftPM's own words, in the **shell** step) →
+  `macos/shell/Package.resolved` is missing from the commit or does not match `Package.swift`.
+  Run `swift package --package-path macos/shell resolve` and commit both files.
+- The **shell** step prints *Downloading binary artifact …/Sparkle-for-Swift-Package-Manager.zip*
+  and never goes on → SwiftPM's own download of Sparkle's release zip did not start. Seen twice
+  on the build Mac in a sandboxed shell (2026-12-01, 2026-12-05), with no connection open, while
+  `curl` reached the same address. Stop the build, fetch the file and let SwiftPM check it:
+
+  ```sh
+  url=https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-for-Swift-Package-Manager.zip
+  cache=/tmp/looninspect-swiftpm-cache
+  mkdir -p "$cache/artifacts"
+  curl -fL "$url" -o "$cache/artifacts/$(printf '%s' "$url" | sed 's/[^A-Za-z0-9]/_/g')"
+  swift build -c release --package-path macos/shell --scratch-path macos/build/swift --cache-path "$cache"
+  ```
+
+  The address is the one the pinned tag's `Package.swift` names. SwiftPM compares the file with
+  the checksum written there and refuses one that differs. With the framework then in
+  `macos/build/swift`, `build-app.sh` downloads nothing.
+- *BUILD_NUMBER is '…', and it must be <run number>.<attempt>* → the build number is formed from
+  the version and those two integers (`macos-app.md`, *The build number*). The workflow passes
+  them; by hand, leave `BUILD_NUMBER` unset. *has a minor or patch above 99* → the form gives
+  each of them two digits; widen it in `macos/scripts/build-number.sh` so that every new number
+  still sorts above every published one, before that version is built.
+
 - *uv 0.9.30 is required* → install the exact native exporter named in `macos/README.md` and
   put it on `PATH`. Docker is no longer needed to export dependencies.
 - *not on main*, *versions differ*, or *tag does not match* → run the workflow from main, and
@@ -3437,6 +3660,114 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
   artifact of the run that made the draft, which is kept for 14 days; nothing can replace a
   published file, so publish the next version from a fresh draft.
 
+**Maintainer: the update feed.** Once an update key is committed in `macos/update-feed.conf`
+(`SUPublicEDKey`), a release owes `appcast.xml`, the signed feed an installed app reads to update
+itself (`macos/README.md`, *The update feed's key*). Three jobs of **macOS release** speak about
+it, and each sentence says which by how it names the feed: *the update feed just made for …* is
+the job **Make and sign the update feed**, *the update feed among the built files for …* is the
+draft job, and *the update feed published on …* is the check a publication starts. The first two
+end with nothing uploaded and no draft made, so the way out is to correct the cause and run
+**macOS release** again from main with the same tag. The third is about a published release,
+which takes no more files: the way out is the next version, from a draft the workflow makes.
+
+- The feed job is **skipped**, the draft holds three files and its notice says *No update key is
+  committed … so this release owes no update feed and carries none* → not a failure. That is the
+  state before the key exists, and every release so far. To start signing feeds, follow the
+  steps in `macos/README.md`; the public key is committed last.
+- The feed job **waits** and runs no step → its environment, `macos-update-feed`, asks for a
+  reviewer. Approve it on the run's page. If it cannot be approved, check that the environment
+  allows branch `main`.
+- *No update signing key arrived on standard input* → the job got nothing from the secret
+  `MACOS_UPDATE_FEED_PRIVATE_KEY`. `gh secret list --env macos-update-feed --repo
+  LoonSecIO/LoonInspect` lists the names an environment holds, never the values. The secret is
+  not there, is empty, or was stored on the repository or on another environment; or the
+  environment did not exist, and GitHub made an empty one for the run, which then shows under
+  **Settings › Environments** with no reviewer and no secret. Create the environment as the
+  README describes, store the secret, and run again.
+- *What arrived on standard input is not a Sparkle signing key* → the secret holds something
+  other than the one line `generate_keys -x` writes: two lines, quotes around it, or another
+  file. Nothing of it was shown or kept. Export the key again and store that line.
+- *The update feed just made for … is not signed by the update key committed* → the secret and
+  the committed public key are not two halves of one key; storing the public half as the secret
+  does this too. On the Mac that holds the key, `generate_keys --account LoonInspect -p` prints
+  the public half. If it is the `SUPublicEDKey=` line, store the private half in the secret
+  again; if it is not, correct the line in a pull request.
+- *The app in … carries an update key … that is not the public half of the key this feed is
+  signed with* → the build took one key from `macos/update-feed.conf` and the secret holds
+  another. An installed copy of that build would refuse every update. Settle which is right as
+  in the bullet above, before any release of that build is published.
+- *The update feed among the built files for … is not signed by the update key committed* or
+  *carries no signature* → the feed job checks the same signature before it hands the feed on,
+  so the file changed between the two jobs or is not that job's. Run again.
+- *An update key is committed … and there is no appcast.xml among the built files* → the draft
+  job was handed no feed. Open the feed job in the same run: if it failed, its own error is the
+  cause. If only the draft job was run again more than 14 days after the run, the feed's
+  artifact has expired: run the whole workflow again.
+- *does not describe this release* → the feed is signed and is another release's. The sentence
+  says which part: the version it offers, the archive it names, the page it links, or its
+  channel (a candidate's item is in the channel `candidate`; a release's is in none). The feed
+  is made for the tag given to the run, so check the tag and run again.
+- *the signature it gives for LoonInspect-…-arm64.zip is missing*, *does not verify against that
+  file* or *is for a file of … bytes* → an installed app checks the zip it downloads against
+  this signature and would discard the download. In the feed job, read what `generate_appcast`
+  and `sign_update` said above the error; in the draft job, the zip or the feed changed between
+  the jobs. Run again.
+- *offers build …, and the feed of …, the release before it, offers build …, which is not
+  lower* → Sparkle never installs a lower build number over a higher one, so Macs on the earlier
+  release would not be offered this one. A build made by **macOS release** is always higher than
+  the ones before it; a build made by hand has `0` where the run number goes and is not. Build
+  the release with the workflow. Candidates of one version also go out in order: `-rc.2` is
+  built after `-rc.1`.
+- *Could not download appcast.xml from …, the release before …* (*went unanswered*) → GitHub did
+  not serve the earlier release's feed, which is not the same as the build number being higher.
+  GitHub's own error is on the line above. Run the job again.
+- A notice that says *the feed of …, the release before it, could not be read for a build number
+  … so the two were not compared* → not a failure. The earlier release carries an `appcast.xml`
+  this check cannot read as one release's feed. Compare the two `sparkle:version` values by eye
+  before publishing.
+- *was published without appcast.xml* → the tagged commit commits an update key and the release
+  carries no feed: it was created directly, or from a draft the workflow did not make. Nothing
+  can add the file. For a release that is not a prerelease the sentence goes on to say what
+  installed apps then see: the feed's address leads to the latest such release, so it answers
+  Not Found, and **Check for Updates** fails, until a later release carries a feed. A prerelease
+  does not move that address. The disk image still installs by hand.
+- *The update feed published on … is not signed by the update key committed*, *carries no
+  signature*, *does not describe this release*, or a signature for the zip that does not hold →
+  the release does not carry the feed the workflow made: a file was replaced on the draft, or
+  the release was made by hand. Installed apps refuse that feed and stay on the version they
+  have. Publish the next version from a draft the workflow makes, and publish that draft as it
+  is.
+- *The update key committed in macos/update-feed.conf (SUPublicEDKey) is not an Ed25519 public
+  key* → the line is not what `generate_keys -p` prints: cut short, quoted, or something else.
+  Correct it in a pull request. After a publication the same sentence adds that the tagged
+  commit cannot change, so that release's check cannot pass and the next version carries the
+  correction.
+- *The feed address committed in macos/update-feed.conf (SUFeedURL) is …* → the line no longer
+  names this repository's `releases/latest/download/appcast.xml`, where a release serves its
+  feed. Restore it; serving the feed from somewhere else is a change to `release-assets.sh` in
+  the same pull request, not to this line alone.
+- *update-feed-conf: there is no …* → `macos/update-feed.conf` is missing from the commit, so
+  nothing says whether a release owes a feed. Restore it from main.
+- *SwiftPM could not bring Sparkle's tools* or *There is no generate_appcast in …* → the feed job
+  takes `generate_appcast` and `sign_update` from the Sparkle release `Package.resolved` pins,
+  and from nowhere else. The first is the download: see the bullet above on the download that
+  never starts. The second is a Sparkle release that keeps its tools elsewhere: change the path
+  in `make-appcast.sh` in the pull request that moves the pin.
+- *Sparkle's generate_appcast wrote no feed* → its own lines are above the error. *Skipped* or
+  *No usable archives* means it could not read the app in the zip or the app's code signature
+  does not verify: unpack the run's zip with `ditto -x -k` and run `codesign --verify --strict
+  --deep` on the app.
+- *Sparkle's sign_update did not sign …* or *does not accept the signature just made* → the tool
+  failed after the key was accepted. Run again; if it says so again, report its lines (§8).
+- *There is no LoonInspect-…-arm64.zip in …*, *has no SHA256SUMS that lists …* or *do not match
+  their SHA256SUMS* (the feed job) → the notarize job's files did not reach the feed job whole,
+  and nothing was signed: a feed signs the zip it is given. Run the workflow again.
+- *standard input here is a terminal* → `make-appcast.sh` was run by hand without a key piped
+  to it. It reads the key only from a pipe, so that it is never typed where it shows.
+- *did not reach an answer* → the check itself failed, which is not the same as the feed
+  holding or not holding; Python's lines are above the error. Run again, and report them if it
+  repeats (§8).
+
 1. **macOS refuses to open it** — *"LoonInspect" can't be opened because Apple cannot check it for
    malicious software*, or *is damaged and can't be opened*. Ask Gatekeeper what it thinks, in
    Terminal:
@@ -3450,8 +3781,13 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
    - `rejected` … `source=Unnotarized Developer ID` → a Developer ID build that Apple has not
      notarized: a build that skipped `macos/scripts/notarize.sh`. Not a release; ask for the
      release's disk image, whose image and app both carry a stapled ticket.
-   - `rejected` … `source=no usable signature` → an ad-hoc build copied from the Mac that built
-     it. It runs only there. Build it on this Mac, or use the release's disk image.
+   - `rejected` … `source=no usable signature` → an ad-hoc build, which checks a build and its
+     signatures and is not an app to run, on the Mac that built it or any other. It quits as it
+     opens, and the crash report reads *Library not loaded:
+     @rpath/Sparkle.framework/Versions/B/Sparkle … mapping process and mapped file (non-platform)
+     have different Team IDs*: under the hardened runtime macOS loads only libraries signed by
+     the app's own team, and an ad-hoc signature has no team. Use the release's disk image. A
+     maintainer builds one to run with a Developer ID (`macos/README.md`, Build and run).
    - `rejected` … `source=obsolete resource envelope`, or `codesign --verify --strict --deep
      /Applications/LoonInspect.app` names a file → the bundle was modified after it was signed
      (a file edited or added inside it). Copy it from the disk image again.
@@ -3497,6 +3833,10 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
      migration, and later launches run the new ones; 180 s is many times what either takes
      (`macos-app.md` › Measurements). `backend.log` says what it was doing. Report it, with the
      last 50 lines of `backend.log` and all of `shell.log`.
+   - *Another program on this Mac answered on 127.0.0.1:N, the port LoonInspect started its server
+     on* → something other than the server this start launched answered its health check, and the
+     app stopped before loading the workspace. The step-through *LoonInspect.app says another program
+     answered on its port*, later in this file, names the program with `lsof` and says what to do.
    - *The database socket would be …, N bytes, and macOS allows 103 for a Unix socket path; the
      fallback /tmp/io.loonsec.looninspect.<uid> exists and is not a directory owned by this user*
      → a long home directory path sends the socket under `/tmp`, and something else holds that
@@ -3511,7 +3851,8 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
    up and the window is what failed, which is WebKit's and worth a report with `shell.log` (its
    *window shows* line says what the page reported). The port is in `run/port` under the support
    directory, and `curl http://127.0.0.1:$(cat ~/Library/Application\ Support/LoonInspect/run/port)/api/health`
-   answers `{"status":"ok"}` when the server is fine.
+   answers `{"status":"ok","instanceId":"…"}` when the server is fine; the identity is the one the
+   app gave this start of its server, and a new one comes with every start.
 4. **Setup asks for a claim token.** The page was opened in a browser rather than in the app's
    window. Setup is meant to happen in the window, which holds this session's token; in a
    browser the token is the *claim token* line of `logs/backend.log`, as it is for the container.
@@ -3565,6 +3906,12 @@ Apple/network availability; changing Apple-ID notarization credentials does not 
    - *The local service stopped* and *Check for Updates Daily changed, and the local server did
      not come back:* → the rest of the sentence is one of step 2's. Quit and open the app: it
      starts with the new choice.
+   - `logs/shell.log` reads *in-app update: off.* → nothing is wrong. This version carries the
+     update framework (Sparkle) and does not start it, the rest of the line says why, and an
+     update is taken by hand as the steps under the notice say. A line that names one key and
+     not the other (*carries SUFeedURL and not SUPublicEDKey*) is a fault in how that app was
+     built: install the release's disk image, and report the line with the version and build
+     from **LoonInspect › About LoonInspect**.
    - *This build asks nothing* → the bundle carries no build stamp, which `macos/scripts/build-app.sh`
      gives every app it builds, so it was put together another way. Install the release's disk image.
    - *Host* reads *UPDATE_CHECK_URL's unreadable address* → the app was started with that
@@ -3741,15 +4088,18 @@ nothing here is a permissions problem in Jamf.
      bundle ID, so they count the same Macs.
    - *Unknown* under *Macs in scope* → Fleet listed the title after the counts for the filter
      were read. **Check now** reads them again; otherwise, reload the page.
-6. **The status line ends with manifests that *could not be read … and were left as held*, or
-   says *The held snapshot still has unread Mac titles*.** The check succeeded. The named
-   titles are ones this build could not read: a manifest or an index entry it cannot read, or
-   a title the file listing and the index disagree about. They keep what they showed, or stay
-   unlisted if they were new, until Fleet next changes its catalog, and the titles held are
-   partial ([`fleet-catalog.md`](fleet-catalog.md#complete-or-partial)). While Fleet changes
-   nothing, each later check's line reads
-   *The catalog tree is unchanged. The held snapshot still has unread Mac titles. They are checked again when Fleet changes its catalog.*
-   That is the same state, not a new failure, and on its own it needs nothing. Three cases do:
+6. **The status line lists *Unread Mac titles*.** Read the full list on **Fleet titles**, or
+   in `state.detail` from `GET /api/fleet-catalog`. An unchanged check repeats every name.
+   If a check failed, its sentence explains why (step 3). A failure that leaves the titles
+   as held keeps the previous list. A check cut short after updating titles also names the
+   manifests waiting for the next check.
+
+   A completed check can skip a manifest or an index entry this build cannot read, or a
+   title the file listing and the index disagree about. Each skipped title keeps its
+   previous copy, or stays unlisted if it is new, until Fleet changes its catalog. If an
+   older build left a partial snapshot with an incomplete list, **Check now** or the next
+   scheduled check recovers the names when it finishes the listing.
+
    - *unrecognized Mac manifest path* or *unrecognized Mac index entry* among the names → Fleet
      listed a Mac title in a form this build cannot read. Update LoonInspect. On the latest
      release, report it (§8) with the sentence.
@@ -3757,8 +4107,8 @@ nothing here is a permissions problem in Jamf.
      saved patch plan's **Open review items at plan creation**, or in its PDF → the plan was
      built while the titles held were unread or partial, so it drew no conclusion from Fleet:
      a Fleet title it found is listed for identity review, and no Fleet version became its
-     target. A saved plan keeps the item. Once the status line shows a check that got an
-     answer and carries neither sentence, build a new plan (§30). Until then, check the app's
+     target. A saved plan keeps the item. Once a check finishes with a complete
+     catalog and the list clears, build a new plan (§30). Until then, check the app's
      Fleet title by hand with its **Fleet source** link on this tab; a title the tab does not
      list is not proof that Fleet has none.
    - A plan shows that item while the status line carries no sentence → the instance was
@@ -3770,14 +4120,10 @@ nothing here is a permissions problem in Jamf.
    **Migration review** and an app's page say *Fleet’s catalog was read only in part, …* (step 12)
    for any of three reasons, and the report they read does not say which (#942). The status line
    on **Fleet titles** does, for two of them:
-   - *The last check, …, did not get an answer.* → a check was cut short after it had read or
-     changed some titles (its sentence ends *… were read and kept; the next check reads the
-     rest.*), or a check failed while the titles held were already partial. Its sentence is
-     step 3's. Once a check gets an answer, read the line again: it then names one of the two
-     cases below or the read is whole.
-   - *… could not be read … and were left as held: …*, or *The held snapshot still has unread Mac
-     titles.* → this step, from the top. The second form does not name the titles; only the
-     check that first skipped them did, up to five by name.
+   - *The last check, …, did not get an answer.* → a check stopped after reading some titles,
+     or failed while the held titles were already partial. Follow the failure's sentence in
+     step 3 and read the names under *Unread Mac titles*.
+   - *Unread Mac titles* under a check that got an answer → this step, from the top.
    - Neither, under *Checked …* → the upgrade to 1.3.0, the last case above.
 7. **Turning it off.** With the flag off for an organization, its tab is gone and the API
    answers it no titles. Once no organization on the instance has the flag on, the instance
@@ -4004,7 +4350,7 @@ The release markers and hardware catalog use the [SOFA macOS feed maintained by 
 
 In Connections → Collections add a **Recent Jamf activity** collection. Set the same device filter, sections and extension attribute quarantine as the daily crawl for comparable results. Each quarter-hourly poll catches up from the last fully successful window, with a two-minute overlap. The first window covers the preceding 17 minutes. If a poll fails, check its run log for Jamf version privileges, unsupported filters, paging or rate limits. The daily sweep keeps its own schedule.
 
-Open **Daily coverage** beside the daily crawl. A covered miss means the crawl first recorded a changed section with an inventory report time inside a completed, comparable poll window. Jamf can expose that inventory later than its report time. Open the poll or crawl log and the device history to investigate. Pending, failed or partial crawls have incomplete coverage. A baseline, a contact without changed inventory, and an uncovered time interval each have a separate meaning.
+Open **Daily coverage** beside the daily crawl. A covered miss means the crawl first recorded a changed section with an inventory report time inside a completed, comparable poll window. Jamf can expose that inventory later than its report time. Open the poll or crawl log and the device history to investigate. Pending, failed or partial crawls have incomplete coverage. A baseline, a contact without changed inventory, and an uncovered time interval each have a separate meaning. A section is compared with its last read, as the change log does, so an applications-only webhook between two crawls does not turn the sections it skipped into *Different scope*. A section no read in the last 64 spans held still is.
 
 ### AI Activity: missing usage or work falling behind
 
@@ -5104,11 +5450,451 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.
 2. **What is this?** opens the collected facts when AI is off. For a model answer, an administrator can check the AI feature flag, AI inference consent in **Settings › Data Sharing**, and the provider and **Explain this** switch under **Settings › AI**. See §13 for the settings and §11 for provider connectivity.
-3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
+3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. *Another AI request from this account is still running* means the account already had a question with the model, in another tab, the Prompt bar or a script using one of its API tokens: each account gets one at a time, so wait for that answer and ask again (§11 step 2). *Nothing was sent: LoonInspect could not confirm that the provider's local address is served by a program in this macOS user account …* (LoonInspect.app only) means the facts were not rendered or sent, because no program of this account was found listening at the card's loopback port: §48. If access or inventory could not be verified, check the session and database before retrying.
 4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
 5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.
 
-## 37. "My passkey is not offered, or it is refused"
+## 37. "An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"
+
+1. ***Account changes require a signed-in browser session…*** or ***The two-step sign-in policy can
+   be changed only from a signed-in browser session…***: the request carried an API token. Creating an
+   account, changing its name, roles or status, resetting a password, removing a second factor and
+   changing the two-step sign-in policy answer only a signed-in browser, by design: each leaves something
+   behind that outlives the token, so a leaked token could keep its reach after it was revoked. The same
+   rule already held for minting tokens and changing your own password. Sign in to LoonInspect in a
+   browser and make the change on **Settings › Accounts**. A script that provisioned accounts with a token
+   stops here; reading accounts (`GET /api/accounts`, `GET /api/settings/mfa-policy`) still works with one.
+   `docker compose logs app` has `session-only route refused an API token` with the path, and the audit
+   file an `authz.denied` entry with `reason: session_only`.
+2. ***You cannot reset your own password here. Use Change password on My Account, which asks for the
+   current one.***: an administrator asked for the administrative reset of their own account. Change it
+   under **My Account › Change password**. Forgotten, and signed out: another administrator resets it on
+   **Settings › Accounts**.
+
+## 38. "The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"
+
+`GET /api/devices` and `GET /api/devices/export.csv` take `ea=<attribute id or name>` or
+`ea=<attribute id or name>:<value>`, repeated, and list the Macs for which every term holds. The
+Devices page does not send it; a script or an AI client does.
+
+1. ***At most 20 extension-attribute filters (ea) per request; this one has N. Drop some, or use a
+   device scope (deviceScope).***: the request carried more than twenty `ea` terms. Each is checked
+   against the Mac's attributes, and the count is capped so one request's work stays in proportion. Ask
+   for fewer, or express the selection as a `deviceScope`, whose `any` groups also say *one of these*,
+   which repeated `ea` terms cannot.
+2. ***An extension-attribute filter (ea) is longer than 1024 characters. Shorten the value.***: one term
+   was longer than that. A value of that length is not one Jamf reports for an extension attribute;
+   check that the script built the term it meant to.
+3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
+   one term at a time to see which selects nobody.
+
+## 39. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
+
+Settings › Connections lists the connection as **Inactive**, the Last run column of its
+collections reads *Skipped* (*Never*, for one that has not run yet), and the Overview's
+status strip says *sweeps paused* for it.
+Nothing is failing: LoonInspect is not contacting that Jamf Pro at all. An inactive
+connection is not swept, its groups are not read, nothing signs in to it, and its webhooks
+are refused. Its collections keep their schedules; each one, when it comes due, is marked
+skipped with the reason instead of running, and its next due time moves on as usual.
+
+1. **Confirm it is the switch.**
+   `curl -s -b jar $BASE/api/mdm/connections/<id>/collections`: a collection that came due
+   carries `lastRunStatus: "skipped"`, and its `lastRunSummary.reason` reads *Not run: this
+   collection's connection is inactive, so its schedule is paused and Jamf Pro is not
+   contacted…*. A `reason` of `within rate floor` is a different skip: the collection ran a
+   short while ago, and its next occurrence runs. `docker compose logs app | grep 'connection
+   is inactive'` has one line for each occurrence skipped.
+2. **Who turned it off.** There is no switch on the page; the API's `isActive` is the only
+   one. The audit file's `connection.updated` entry for the connection lists `is_active`
+   among the fields changed, with who and when.
+3. **Turn it back on**, if collection should resume:
+   `curl -s -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -X PATCH -d '{"isActive": true}' $BASE/api/mdm/connections/<id>`.
+   Each collection runs at its next due time. **Sync now**, or **Run now** on one collection,
+   runs one at once.
+4. **What the Overview says meanwhile.** A collection whose last run failed keeps reading
+   *Failed*, and the Needs Attention panel keeps naming it: a skip does not replace a
+   failure. Two of a device sweep's cadences after its last success, the panel also names it
+   as stale, which is true, because nothing new has been read. Both clear when the
+   connection is active again and the collection succeeds. A connection nobody means to keep
+   is better deleted than left inactive.
+5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted
+   while the connection was active, and the connection was made inactive before the run
+   started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
+   record.
+
+## 40. "A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"
+
+LoonInspect reads at most 2 MiB of a request body. A larger one is refused before it is read:
+on the length it declares, or, sent without one, as soon as it passes 2 MiB. The answer is a
+`413` whose `detail` is that sentence, sent with `Connection: close`. The cap is not a setting.
+The pages and Jamf Pro's webhooks send kilobytes, and the MCP endpoint holds its clients to
+256 KiB on its own ([mcp.md](mcp.md)), so a refusal means something else sent the body.
+
+1. **Did the app answer, or the proxy in front?** The app's `413` is JSON carrying that
+   sentence, and it leaves two lines in `docker compose logs app`: `request body refused:
+   larger than the 2 MiB this server accepts…` with the `path` and `client_ip`, then the
+   `request` line with the same request id and `status_code` 413. A `413` with neither line
+   never reached the app: an HTML page (nginx's reads *413 Request Entity Too Large*) is the
+   proxy's own body cap, `client_max_body_size` in nginx (§0, *A proxy in front answers for
+   itself*). A `413` from `/mcp` whose body is the plain text *Request body too large* is the
+   MCP endpoint's 256 KiB cap: the client sent a call larger than any of its tools takes.
+2. **What sent it?** `docker compose logs app | grep "request body refused"` names the `path`
+   and the `client_ip`.
+   - `/webhooks/jamf/<id>`, from Jamf Pro: LoonInspect acts on `ComputerAdded` and
+     `ComputerInventoryCompleted`, whose bodies are small, so a body that large belongs to a
+     webhook set to some other event. Check the event on that webhook in Jamf Pro against
+     [jamf-webhooks.md](jamf-webhooks.md).
+   - Any other path, from a script or integration you run: send less in one request.
+   - An address you do not recognise: something that can reach the port is sending oversized
+     bodies. Each one costs the app at most 2 MiB before it is refused. Cap bodies at the proxy
+     in front (README, *Behind a reverse proxy*), or keep the port off networks that should not
+     reach it.
+3. **A LoonInspect page shows the sentence**, or a Jamf Pro webhook for one of those two events
+   draws it: that is a defect in LoonInspect, not a setting to change. Report the `path` from
+   the log line and what the page was doing (§8).
+
+## 41. "The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"
+
+`GET /api/devices` and `GET /api/devices/export.csv` with `osVersionOperator=regex` (the
+Devices page's **OS version matches regex**) match the pattern in the database, under the same
+time limit the device filter's EA regex conditions use. The Devices page shows either sentence
+in place of the table.
+
+1. ***The OS version regular expression is invalid. Check brackets and escapes, or choose 'OS
+   version is' for one exact version.***: the database could not read the pattern. It reads
+   PostgreSQL's regular-expression syntax, which takes the patterns a version needs (`^15\.`,
+   `^14\.[5-7]`, `^(14|15)\.`) as most tools do. Two differences show up in practice: a named
+   group (`(?P<name>…)`) is refused, and `\b` is not a word boundary there (`\y` is). Check for
+   an unclosed bracket or parenthesis, then try again. An unreadable pattern is refused, never
+   answered as an empty list, so an empty list means the pattern was read and no Mac's reported
+   OS version matches it.
+2. ***The regex device filter exceeded the database time limit. Simplify the expression or select
+   a narrower Jamf connection and retry.***: one statement of the request ran past five seconds,
+   or the database's own stricter limit. Nested repetition (`(.?){40}`) and back-references
+   (`\1`) are the usual cause, and a version pattern needs neither. Filtering by connection,
+   site or department as well leaves fewer Macs to test.
+3. The match is case-sensitive, and a Mac that reported no OS version never matches. To see what
+   the Macs report, list them with no OS version filter and read the OS version column.
+
+## 42. "A list filter is refused as too long: *String should have at most 255 characters*"
+
+`GET /api/devices`, `GET /api/devices/export.csv`, `GET /api/changes` and
+`GET /api/jamf-patch/titles` answer 422 with a `detail` list whose entry reads `"type":
+"string_too_long"`, `"loc": ["query", "<filter>"]`, `"ctx": {"max_length": 255}`. The boxes on
+the Devices and Changes pages stop typing at 255 characters, so this is a script, an AI client
+or a link edited by hand. Opened as a link, the Devices page says *Failed to load devices.* and
+the Changes page says *String should have at most 255 characters*.
+
+1. The second element of `loc` names the filter. Every free-text filter of these lists is bounded
+   at 255 characters, the bound the MCP tools' text arguments carry: on the devices list `q`,
+   `osVersion`, `site`, `building` and `department`; on the change feed every text filter
+   (`q`, `artifact`, `version`, `model`, `osVersion`, `user`, `site`, `department` and the rest);
+   on the Jamf Patch titles `q`. A value that long is not a name, serial, version or identifier
+   Jamf reports, so check that the script built the value it meant to.
+2. The searches test the value against every row, and the work grows with its length; the bound
+   keeps one request's cost in proportion to the question, so one caller cannot hold the
+   database's connections from everyone else.
+3. The longer bounds are unchanged: `changedTo` on the change feed takes 512 characters,
+   `deviceScope` 12,000, and each `ea` term 1,024 (§38).
+
+## 43. "A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"
+
+The rule is the one [§3](#3-events-are-not-arriving-in-splunk-or-any-destination) describes for
+destinations and AI cards, and connections keep it too: a connection's client secret, a
+destination's `authSecret` and an AI card's API key are only ever sent to the URL they were saved
+against. Here the URL that moved is the one your Save would have
+put back. A Save is judged on the connection, destination or AI card as it stands when the Save is
+written, not as it stood when your page loaded, so a Save that another one overtook is judged on
+what the other wrote. Nothing your Save carried was written.
+
+1. **Reload the page.** The URL now shown is the one saved, and the secret or key held is the one
+   saved with it. Someone saved in between: another administrator, a second tab of yours, or an
+   API token.
+2. **Find that Save in the audit file.** Your refused Save is a `connection.updated`,
+   `destination.updated` or `ai.config.saved` entry with `outcome: refused`. The entry for the same
+   connection, destination or card just before it is the Save that went first, and its actor says
+   who made it; an API token is named with its owner and the token's name.
+3. **The URL now shown is one your team chose:** make your edit again on the reloaded page. There is
+   nothing to re-enter unless you also change the URL.
+4. **Nobody on your side chose it:** revoke the token, or disable the account, named in step 2. Then
+   put the URL back and type the secret or key again in the same Save. Whatever is held for that URL
+   is what the other Save typed; the secret or key you had stored was not sent there.
+
+## 44. "Sign-in refuses every code with *Too many failed attempts*, from any network"
+
+The second step counts refused codes against the account as well as the address (§20 step 4):
+the tenth within an hour of the one before, from any mix of addresses and sign-in challenges,
+locks that account's second step for an hour, the right code and recovery codes included. The
+password step still answers; the code after it is refused again. The sign-in page reads *Too many
+failed attempts. Wait a few minutes and try again.* The server's own sentence, which a script
+sees, is ***Too many failed attempts for this account. Its second step is locked for an hour,
+from every address; if you did not enter those codes, ask an administrator to reset your
+password.***
+
+1. **Confirm it is this lock.** `docker compose logs app --since 2h | grep "second step locked"`
+   (LoonInspect.app: `logs/backend.log`). The line names the account (`email`), how many answers
+   were refused (`refused`), from how many addresses (`addresses`), and when the lock ends
+   (`locked_until`). The account's tenant audit file has `auth.mfa.locked` with the same; each
+   refused code before it is an `auth.mfa.challenge.failed` in the `system` audit file, with the
+   address it came from. No such line: it is the address lockout of §20 step 4. Wait it out.
+2. **Did the account's owner send them?** Ask. A phone whose clock drifted refuses every code
+   (§20 step 9's clocks): set it right and wait for `locked_until`. Nothing ends the lock sooner,
+   and a restart does not, since it is kept in the database.
+3. **If not, someone else holds the account's password.** Another administrator resets it on
+   **Settings › Accounts** (*Reset password*), which also ends its sessions and revokes its API
+   tokens. Without the new password nobody can start another sign-in, and a challenge already
+   handed out lapses within five minutes. The lock still runs to `locked_until`; then the owner
+   signs in with the new password and the code. With no other administrator, the break-glass
+   account resets it, or the owner changes it under **My Account › Change password** once the
+   lock has ended. Read this account's `auth.login.succeeded` records for a sign-in nobody
+   recognises.
+4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
+   The app sees one address for everyone, so the address lockout is shared too, and one person's
+   wrong codes can refuse everyone at that address. A container behind a proxy needs
+   `FORWARDED_ALLOW_IPS` set to the proxy's address or subnet (README, *Is everything
+   encrypted?*). LoonInspect.app believes no forwarded header, by design: everything that reaches
+   it is on this Mac.
+5. **The container log said `FORWARDED_ALLOW_IPS trusts every address` at start.** The setting is
+   `*` or a `/0` network, so whoever reaches the port, or a proxy that appends to
+   `X-Forwarded-For` (an AWS load balancer by default, nginx's `$proxy_add_x_forwarded_for`),
+   chooses the address the lockout counts and the audit log records: the addresses in step 1 may
+   be made up. Set it to the proxy's address or subnet (a compose network's subnet is in
+   `docker network inspect <network>`), then `docker compose up -d`. The account lock holds either
+   way; the address lockout and the audit trail's addresses need the setting right.
+
+## 45. "Device history's Customize does not list a value: *Listing 1,000 of N values*"
+
+**Customize** on a Mac's **Device history** lists the values a selected state recorded, with each one's
+value then. One state's read lists at most 1,000 of them, so opening the device page stays quick for a
+Mac with thousands of applications (four values each: version, short version, bundle version and the
+App Store flag). Every inventory field is always listed; applications, extension attributes, groups and
+the other sections share the rest, a short section whole.
+
+1. ***Listing 1,000 of N values. Search to find the rest.***: the state records more values than one read
+   lists. Type part of the name, bundle ID, path or value into the search box. After a pause the search
+   covers every value the state recorded, and matches past the list join it.
+2. ***Showing 1,000 of N matching values. Refine the search to narrow them.***: the search itself matched
+   more than one read lists. Type more of the name or the bundle ID.
+3. ***The values past those listed could not be searched.***: the search request failed; the listed values
+   still filter. Change the search to send it again. If it keeps failing, reload the page; if the card then
+   says *Device history could not be loaded*, sign in again and check `docker compose logs app` for the
+   request to `/api/devices/<id>/history/point`.
+4. A value no search finds is one this state did not record, or one the Change Log does not log: a section
+   the sweep did not read, an application the Mac did not report, or a field turned off in
+   **Settings → Change Log**. An Apple app under `/System` is offered only while that page's *Log Apple
+   system apps (/System) individually* is on.
+
+A script or an AI client reads the same list: `GET /api/devices/{id}/history/point?point=…` answers with
+`choices` (at most 1,000) and `choicesTotal` (how many there are); add `q=` to search them. The MCP tool
+`get_device_history_point` takes the same `q`.
+
+## 46. "A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"
+
+Disabling an account, an administrator's password reset (both on **Settings › Accounts**) and a
+password change on **My Account** end every credential the account holds, including the ones being made
+at that moment: a sign-in still checking the old password, an API token being created, a switch to
+another organization, a two-step sign-in between its steps. Those finish, and are then refused. Each
+step below is one of them; outside the minute of a change to the account, none of them happens.
+
+1. ***Your password was not changed: it was changed or reset elsewhere, or the account was disabled,
+   while this change was being made…***: My Account's change ran at the same moment as another change to
+   the account (an administrator's reset or disable, or a change from another browser), and the other one
+   stands: this one wrote nothing. If the page signs you out, sign in with the password the other change
+   set, which for a reset means asking the administrator who made it. Not expecting a change: the audit
+   file's `account.password.reset`, `account.disabled` or `account.password.changed` entry from that
+   minute names who, beside this attempt's own `account.password.changed` failure with
+   `reason: contained_in_flight`; the container log has `password change refused: … while this change
+   was in flight`.
+2. **An API token created around a reset or disable answers 401**, and it is not on the API Tokens page:
+   the session that created it had signed in before the account was contained, and the containment ends
+   it with the rest. Re-enabling a disabled account does not bring it back. Create a new one once signed
+   in again. The container log has `API token refused and revoked: it was created while …` with the
+   token's id the first time it is used. If the account's owner did not create it, someone holding one of
+   the account's sessions was creating tokens while it was contained; the reset or disable still ended
+   them, and the audit file's `token.created` and `auth.login.succeeded` entries before it show which
+   session and from where.
+3. **Signed out on the first page after signing in**, in the minute the password was changed or reset:
+   the sign-in checked the password the change replaced, so the session it made is ended. Sign in again
+   with the current password. The container log has `session refused: it was signed in while the
+   account's password was being changed or reset`; when its owner did not sign in at that moment, read the
+   audit file's `auth.login.succeeded` entries around the change for the address it came from.
+4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
+   a password step taken before it (§20 step 2). Start again with the current password.
+
+## 47. "LoonInspect.app says another program answered on its port"
+
+The window reads **LoonInspect could not start** (or **The local service stopped**, after **Check for
+Updates Daily** changed), and the sentence under it begins *Another program on this Mac answered on
+127.0.0.1:N, the port LoonInspect started its server on*. The app starts its server on a loopback port it
+checked was free a moment before, and the server opens that port only after its database updates, a second
+or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
+opens the workspace only when `/api/health` answers with the random identity this start gave its own
+server, while that server is still running. An answer without it stops the start before the window loads
+the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP clients where to
+connect. The check itself sent that program one `GET /api/health`, with no cookie and no credential.
+
+1. **Name the program.** In Terminal, with the port from the sentence:
+   `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Its COMMAND, PID and USER columns say what is listening and which
+   account runs it. `logs/shell.log` has the matching line, *health: 127.0.0.1:N/api/health answered 200
+   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*), and
+   says whether the server LoonInspect started was still running then.
+2. **A program you know**: a development server, a tool that remembers its own port, or LoonInspect opened
+   by another account on this Mac at the same moment (COMMAND `Python`, USER that account). Quit it or move
+   it to another port, or leave it, and reopen LoonInspect: while the port is taken the app picks a free
+   one at launch. The window's address then changes, and a password manager's saved sign-in for the old
+   address may not fill ([`macos-app.md`](macos-app.md), *What it leaves out*).
+3. **Nothing is listed**: the program answered and let go of the port. Quit LoonInspect, move
+   `~/Library/Application Support/LoonInspect/preferred-port` aside so the next launch picks a new port,
+   and open the app. A start whose own server answers opens as always; every start and every restart is
+   checked the same way.
+4. **A program you do not recognize, or one another account on this Mac runs** that has no reason to be
+   listening there: report it to whoever looks after this Mac, with the `lsof` line and `shell.log`. It was
+   waiting on the port this app was about to load its workspace from. When the window read **The local
+   service stopped**, it had emptied the page it had open before the server stopped, so the page's own
+   requests did not reach that program either. The exception is a `shell.log` line just before, *the
+   window's page was not replaced with an empty one within 2 s*: then they may have, and changing the
+   password of the account that was signed in ends its sessions (§46). MCP clients meanwhile answer
+   *LoonInspect is not ready* (§29 step 5), because no `run/mcp.json` was written for them to follow.
+
+## 48. "An AI request in LoonInspect.app says *Nothing was sent to 127.0.0.1:…*"
+
+LoonInspect.app only. Every user account on a Mac shares its loopback addresses, so the port an
+AI card names (1976 for Apple's `fm serve`, 11434 for Ollama) belongs to whichever account's
+program bound it first. Before each AI request to a loopback address, the app checks that a
+program running in its own macOS user account is listening there, and when none is it sends
+nothing: no facts, no question, no saved key. The Prompt bar, **Send** and **Load models** on
+Settings › AI, the Vulnerabilities lever, the rule draft, a group proposal and exclusion ranking
+on Data Sharing show the sentence. **Explain this** gives it as its reason (§36). An inventory
+summary records `listener_unverified`. AI Activity lists the attempt as *Not sent: port not held
+by this Mac account*, and `logs/backend.log` has `ai wire: nothing sent to 127.0.0.1:…`. A
+question's row in the disclosure log stays, because the Prompt bar and the other routes write it
+before they ask, as for a timeout; an Explain click writes none. A container deployment never
+says this, because its loopback is its own.
+
+1. ***… no program in the macOS user account running LoonInspect is listening there …*** → start
+   the server in this user account: `fm serve` in Terminal (closing that window stops it), or
+   Ollama. Then retry; the app checks again after two seconds. To ask the question the app asks,
+   run this in Terminal in the same account, with 11434 for Ollama:
+   `lsof -nP -a -iTCP:1976 -sTCP:LISTEN -u "$(id -u)"`. It lists the program only when it is
+   one of this account's.
+2. **The server is running and the sentence stays.** Then it is running in another user account,
+   or as root (`sudo fm serve`, a LaunchDaemon): the step 1 command lists nothing while
+   `curl -s http://127.0.0.1:1976/health` answers. That answer comes from a program LoonInspect
+   will not send to. Quit it in the account that started it (an administrator finds it with
+   `sudo lsof -nP -iTCP:1976 -sTCP:LISTEN`), then start your own.
+3. ***… could not check which macOS user account is listening there …*** → lsof did not answer
+   within five seconds, or failed. Retry. If it repeats, run the step 1 command: the error it
+   prints is the reason, and `logs/backend.log` says `lsof did not answer` on the refusal's line.
+4. **A Base URL other than 127.0.0.1.** `localhost`, `[::1]` and any name that resolves to
+   loopback are checked the same way, and the request goes only to the address the check
+   proved. The Mac's network address and its `.local` name are not loopback and are not checked.
+
+## 49. "A name or version ends in an ellipsis, or a Mac's sweep says *was not recorded*"
+
+Every value LoonInspect keeps about a Mac's current state sits in a column of fixed width: 64
+characters for an application's version, a serial number, a UDID or a management ID; 255 for an
+application's name or bundle ID, a computer name, a site, or the name of a configuration profile,
+group or extension attribute; 32 for the macOS build and the processor architecture. A value Jamf
+reports that is longer than its column is **shortened to fit and ends in `…`**, an application
+version Jamf reports as null is stored empty, and a NUL or a broken Unicode character (an unpaired
+surrogate) is dropped — and the Mac records. The observation ledger keeps the whole value, so
+**Devices › Changes**, the Mac's history and a `device.inventory` event's application entries carry
+it whole; the Devices and Applications pages, and `addedApps` on `device.inventory.changed`, carry
+the shortened one.
+
+1. **A value ends in `…`.** Jamf reported it that long. Open the computer in Jamf Pro and read it
+   there: an application's version under Inventory › Applications is what that app's own bundle on
+   the Mac says. There is nothing to fix in LoonInspect; if the value is not one you expect, the Mac
+   is where to look. A
+   shortened version cannot match a version the vulnerability library or a Jamf patch title knows.
+2. **A device sweep's run log says *device failed; sweep continues*, and its `error` reads *Jamf
+   computer ID N (serial S) was not recorded: … it reports is longer than the 64 characters
+   LoonInspect stores* (or *… holds a character LoonInspect cannot store*).** The value is one that
+   cannot be shortened — an ID (the computer's, a department's or building's, an extension
+   attribute's) is never cut, because a cut ID names a different object — or one in a place this
+   build does not bound. The sentence names the value as closely as the database said and where on
+   the computer's record in Jamf Pro it lives. Nothing from that read of the Mac was saved, so it
+   keeps the inventory recorded before until the value changes; every other Mac records, and the
+   census still runs and counts that Mac as present (§16). Check the value the sentence names in
+   Jamf Pro. If it looks ordinary, report the run's ID and the error code the sentence ends with.
+3. **The same sentence after Update this device, or on a webhook run.** It is the same value, read
+   for one Mac: the device page shows it where the update failed, and a webhook run carries it as
+   its error. Step 2.
+
+## 50. "Ollama runs out of memory during inventory summaries, or its model keeps reloading"
+
+Ollama's MLX runner keeps every prompt it has answered and has no setting to bound that, so
+LoonInspect unloads a model that has grown past `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (4 unless `.env`
+says otherwise) and lets it load again. [What the limit does and why](inventory-summaries.md#ollama-memory-limit)
+has the measurements. Four log lines carry this path, and all four begin with `Ollama m`.
+LoonInspect.app has no `.env`: it always runs at 4 GiB, and its container log is `logs/backend.log`
+under `~/Library/Application Support/LoonInspect` (§25).
+
+1. **Is it this?** On the Mac that runs Ollama, run `ollama ps` twice, a minute apart, while
+   summaries are being written.
+   - RUNNER reads `mlx` and SIZE climbs → this path; go to step 2.
+   - SIZE does not move → not this path. The model is as large as it will get, and the Mac is
+     short of memory for it: two rows are two models loaded at once, and a single row larger
+     than the Mac can spare needs a smaller model in **Settings › AI**. A RUNNER other than
+     `mlx` takes its memory once at load and LoonInspect never unloads it.
+2. **What the limit did.** `docker compose logs app --since 30m | grep "Ollama m"`
+   (LoonInspect.app: `grep "Ollama m" logs/backend.log`):
+   - `Ollama model … unloaded by LoonInspect: it had grown … GiB past its starting size of … GiB`
+     → the limit is holding. Each line is one unload, and names how long summaries paused for it.
+     The starting size is the model's SIZE in `ollama list`, or the least LoonInspect has seen it
+     hold just after a summary when that is lower.
+     Out of memory all the same means the Mac has less room than the limit plus about 2 GiB,
+     which is what five prompts add before the next check: lower
+     `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` in `.env` beside `docker-compose.yml`, then
+     `docker compose up -d`; in LoonInspect.app, choose a smaller model. If `ollama ps` shows
+     the model still at the SIZE it had grown to, and climbing, straight after such a line,
+     that is reportable state **AF**.
+   - `Ollama model … did not unload: … something else is using this model` → Ollama unloads a
+     model only while no request is running on it, and for 75 seconds one always was. Summaries
+     had stopped sending, so the requests are something else's: a chat window, an editor
+     plugin, a second LoonInspect on the same Ollama, or a long run of Prompt bar and Explain
+     questions. Stop it or point it at another model, or raise the limit if that use is
+     expected. The line is written once, and again only after a check that held; summaries
+     pause up to 75 seconds at every fifth summary until then.
+   - `Ollama memory limit not checked: …` → LoonInspect could not ask. The line carries Ollama's
+     answer and the address it tried. The limit needs `/api/ps`, `/api/tags` and `/api/generate`
+     beside `/v1`; a reverse proxy in front of Ollama often routes only `/v1`. From the machine
+     LoonInspect runs on, `curl -s <address>/api/ps` should list the loaded model. Summaries are
+     still written; they run without the limit until this is fixed. Written once per reason.
+   - `Ollama memory limit check failed unexpectedly` → a defect. Report it with the error type
+     and stack locations the line carries (§8).
+3. **No line, and SIZE climbs.** In order:
+   1. `grep OLLAMA_MEMORY_GROWTH_LIMIT_GIB .env` → `0` turns the limit off. Remove the line or
+      set a number of GiB, then `docker compose up -d`.
+   2. **Settings › AI**, the OpenAI-compatible card → **Service type** must read **Ollama**.
+      **Another compatible service** and **OpenAI** are never checked. **Automatic** is checked
+      only at Ollama's standard address, port 11434 with the path `/v1`.
+   3. `LOG_LEVEL` in `.env` → at `WARNING` or above the unload line is never written (§0). The
+      limit still holds; `ollama ps` shows SIZE drop back each time.
+   4. SIZE in `ollama ps` less the model's starting size → under the limit, nothing is due
+      yet. The starting size is the model's SIZE in `ollama list`, or the SIZE `ollama ps`
+      shows just after the model loads when that is lower. The check runs after every fifth
+      summary the model answers, so a short run can end before the first one.
+4. **The model keeps reloading, or summaries are slower than before.** Each reload follows an
+   `unloaded by LoonInspect` line, so count them. On a Mac with memory to spare, raise
+   `OLLAMA_MEMORY_GROWTH_LIMIT_GIB`: the model then holds that much more and reloads less often.
+   A line after every fifth summary means the model loads more than the limit above the
+   starting size the line names: raise the limit past that difference.
+   `0` never unloads, which is the behaviour before the limit existed. LoonInspect.app cannot
+   change the limit; a reload there costs a few seconds every dozen or so summaries.
+5. **The share log in Settings › Data Sharing lists `ollama_memory_limit`.** One row per check,
+   to the Ollama address, with no fields: the check sends the model's name and nothing of the
+   fleet.
+
+**AF.** The log says `unloaded by LoonInspect`, and `ollama ps` straight afterwards shows the
+model at the size it had grown to and still climbing. LoonInspect writes that line only after
+Ollama's own list stops showing the model over the limit, so the two disagree. Report the unload
+lines, two `ollama ps` outputs a minute apart, `ollama --version`, the model's tag, and the build
+(§8). Until it is answered, restarting Ollama returns the memory, and a model whose RUNNER is not
+`mlx` does not grow.
+
+## 51. "My passkey is not offered, or it is refused"
 
 A passkey (#955) signs a person in by itself, in a browser, at the host it was added at: from the email field's
 autofill menu, where a password manager offers it beside a saved password, or with **Sign in with a passkey** under
@@ -5171,7 +5957,7 @@ check the reason in `docker compose logs app --since 30m`.
    - My Account › *Passkeys* lists none at this host: it was removed, by you or by an administrator
      (`auth.passkey.removed` in the audit log names who), or it was added to an install that has since been set up
      again. The password manager still holds it: delete it there, and **Add a passkey** again;
-   - it is listed, at this host, on an active account, and still refused: reportable **AF**.
+   - it is listed, at this host, on an active account, and still refused: reportable **AG**.
 8. ***Your device did not verify you for this passkey (a fingerprint, a face or the device's own password), and
    LoonInspect asks for that every time. …*** Finish the check the device asks for. A security key with no PIN set
    cannot verify anyone: set a PIN in its maker's tool, or use another passkey.
@@ -5234,7 +6020,7 @@ check the reason in `docker compose logs app --since 30m`.
     either way, look at what sits between ([a proxy in front](#a-proxy-in-front-answers-for-itself)). A
     `"status_code"` of 500 or more: report those lines (§8).
 
-**AF.** A passkey is not offered where *Passkeys* offers **Add a passkey** (step 1), or one listed at this host on
+**AG.** A passkey is not offered where *Passkeys* offers **Add a passkey** (step 1), or one listed at this host on
 an active account is refused as not accepted (step 7). Report the browser and its version, the address in the
 address bar, what My Account › *Passkeys* lists for it (*Works at …*, *Added …*, *Last signed in …*), the
 `auth.passkey.refused` line from the audit log with its `reason`, and the build from Settings › Support (§8).

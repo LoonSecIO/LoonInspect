@@ -9,6 +9,14 @@
 # release is published, this workflow only checks that it carries the files: it cannot add them.
 # The draft run's notice says what the draft still owes before then: the lines of its notes left
 # to fill, and whether Publish images has built the commit (docs/releases/README.md).
+#
+# The update feed (#1074). Once an update key is committed in macos/update-feed.conf, a run with a
+# tag also makes appcast.xml, the signed feed an installed app reads to update itself, in a job of
+# its own between the notarize job and the draft job. That job holds the EdDSA private key and
+# nothing else; the notarize job never sees that key, and the feed job never sees the Developer
+# ID or the notary credentials. The draft then carries four files, and a release published
+# without a feed that holds fails the check. Until a key is committed the feed job is skipped and
+# everything here is as it was: three files (macos/README.md, The update feed's key).
 name: macOS release
 
 on:
@@ -47,12 +55,13 @@ jobs:
       - run: for script in macos/scripts/*.sh; do bash -n "$script"; done
       - run: python3 macos/tests/test_notarize.py
       - run: python3 macos/tests/test_release_assets.py
+      - run: python3 macos/tests/test_make_appcast.py
       - run: bash macos/tests/run-shell-tests.sh
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: github.event_name == 'pull_request'
         with:
           node-version: '22'
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: github.event_name == 'pull_request'
         with:
           version: '0.9.30'
@@ -65,6 +74,15 @@ jobs:
         run: |
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           macos/scripts/build-app.sh
+      # The build above fetched Sparkle's pinned tools. With them, and a key made and thrown away
+      # inside the test, a feed is made from a small app and from the app just built, signed, and
+      # checked with Sparkle's own sign_update and with the public key alone. No secret is used.
+      - name: Prove the update feed with Sparkle's own tools and a throwaway key
+        if: github.event_name == 'pull_request'
+        env:
+          LOONINSPECT_REQUIRE_SPARKLE: '1'
+          LOONINSPECT_BUILT_APP: macos/build/LoonInspect.app
+        run: python3 macos/tests/test_make_appcast.py
 
   notarize:
     name: Build, sign and notarize
@@ -77,6 +95,8 @@ jobs:
     environment: macos-release
     outputs:
       sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.source.outputs.version }}
+      update_feed: ${{ steps.source.outputs.update_feed }}
     env:
       EXPECTED_TEAM_ID: 6CWZ5GA79H
       TAG: ${{ inputs.tag }}
@@ -116,13 +136,18 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # A release owes an update feed once an update key is committed (macos/update-feed.conf), and
+          # the feed job runs only then. Read here, from the commit being built, because a job's
+          # condition cannot read a file; no key is in this job, only the committed public half.
+          update_key=$(macos/scripts/update-feed-conf.sh SUPublicEDKey)
+          if [ -n "$update_key" ]; then echo 'update_feed=owed'; else echo 'update_feed=none'; fi >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.9.30'
           enable-cache: false
@@ -226,14 +251,70 @@ jobs:
           if [ -f "$keychain" ]; then security delete-keychain "$keychain" || true; fi
           rm -rf "$RUNNER_TEMP/looninspect-signing"
 
+  update-feed:
+    # Makes and signs appcast.xml, the feed an installed app reads to update itself (#1074), from
+    # the notarized zip. This job holds one secret, the EdDSA private key, in an environment of its
+    # own, and nothing else: no Developer ID, no notary credential, and a token that only reads.
+    # It runs only for a tagged run of a commit that commits an update key; before one exists it is
+    # skipped, and the environment is never asked for. The maintainer creates the environment and
+    # stores the secret before committing the key (macos/README.md, The update feed's key).
+    name: Make and sign the update feed
+    needs: notarize
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != '' && needs.notarize.outputs.update_feed == 'owed'
+    runs-on: macos-15
+    timeout-minutes: 30
+    environment: macos-update-feed
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.notarize.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LoonInspect-${{ needs.notarize.outputs.version }}-arm64
+          path: ${{ runner.temp }}/assets
+      # Before the key is in this job's reach: the one download, pinned by Package.resolved and
+      # checked by SwiftPM against the checksum in Sparkle's own tag.
+      - name: Fetch Sparkle's tools at the pinned release
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          swift package --package-path macos/shell --scratch-path macos/build/swift --only-use-versions-from-resolved-file resolve
+          ls macos/build/swift/artifacts/sparkle/Sparkle/bin/generate_appcast macos/build/swift/artifacts/sparkle/Sparkle/bin/sign_update
+      - name: Check the files against SHA256SUMS, make the feed, sign it and check it against the committed key
+        env:
+          TAG: ${{ inputs.tag }}
+          ASSETS: ${{ runner.temp }}/assets
+          MACOS_UPDATE_FEED_PRIVATE_KEY: ${{ secrets.MACOS_UPDATE_FEED_PRIVATE_KEY }}
+        run: |
+          # The key goes to the script's standard input and nowhere else. It is taken out of the
+          # environment first, so nothing this step starts inherits it, and it is never in a file.
+          key=$MACOS_UPDATE_FEED_PRIVATE_KEY
+          unset MACOS_UPDATE_FEED_PRIVATE_KEY
+          printf '%s\n' "$key" | macos/scripts/make-appcast.sh
+      - name: Hand the signed feed to the draft job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LoonInspect-${{ needs.notarize.outputs.version }}-update-feed
+          path: ${{ runner.temp }}/assets/appcast.xml
+          if-no-files-found: error
+          retention-days: 14
+
   draft:
-    # The only job that writes to a release, and only to a draft: the signing job above holds
+    # The only job that writes to a release, and only to a draft: the signing jobs above hold
     # contents: read, and nothing here publishes. Publishing the draft is the repository admin's
     # act; it creates the tag and starts release.yml. The job ends by saying what the draft still
     # owes; actions: read asks whether Publish images built the commit, and never starts it.
+    # It runs after a feed job that succeeded or was skipped (no update key committed, so no feed
+    # is owed), never after one that failed; release-assets.sh reads the committed key itself, so
+    # a draft that owes a feed and has none is refused whatever this condition let through.
     name: Put the verified files on a draft release
-    needs: notarize
-    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    needs: [notarize, update-feed]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.tag != ''
+      && needs.notarize.result == 'success'
+      && (needs.update-feed.result == 'success' || needs.update-feed.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -243,12 +324,13 @@ jobs:
         with:
           ref: ${{ needs.notarize.outputs.sha }}
           persist-credentials: false
+      # The notarize job's three files and, when one was made, the feed job's appcast.xml.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: LoonInspect-*-arm64
+          pattern: LoonInspect-*
           path: ${{ runner.temp }}/assets
           merge-multiple: true
-      - name: Verify checksums, make or refill this commit's draft, and say what it still owes
+      - name: Verify checksums and the feed, make or refill this commit's draft, and say what it still owes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -260,6 +342,8 @@ jobs:
     # A published release takes no more files, so this cannot add the Mac app: it says whether
     # the release carries it, and what to do when it does not (docs/troubleshooting.md §25). It
     # also fails while the notes keep a line marked to be filled in, which can still be edited.
+    # When the tagged commit commits an update key, it checks the release's signed update feed
+    # as well, with that public key alone: this job holds no secret.
     name: The published release carries the Mac app
     if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
@@ -267,7 +351,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The release holds the disk image, the zip and their sums, they match, and no line is left to fill
+      - name: The release holds the disk image, the zip, their sums and any feed it owes, they hold, and no line is left to fill
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}

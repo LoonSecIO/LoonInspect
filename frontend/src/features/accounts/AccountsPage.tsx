@@ -396,7 +396,8 @@ export function AccountsPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === account.id}
+                            disabled={busyId === account.id || isSelf}
+                            title={isSelf ? t.accounts.cannotResetSelf : undefined}
                             onClick={() => setResetFor(resetFor === account.id ? null : account.id)}
                           >
                             <KeyRound className="mr-1 h-3 w-3" />

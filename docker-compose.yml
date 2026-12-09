@@ -76,9 +76,12 @@ services:
       SOFA_CACHE_DIR: ${SOFA_CACHE_DIR:-./data/sofa}
       TLS_CERT_PATH: ${TLS_CERT_PATH:-./data/certs/server.crt}
       TLS_KEY_PATH: ${TLS_KEY_PATH:-./data/certs/server.key}
-      # Whose X-Forwarded-For is believed. Set to your reverse proxy's address (or "*"
-      # when nothing but the proxy can reach this port) so the audit log records real
-      # client IPs instead of the proxy's. See README "Is everything encrypted?".
+      # Whose X-Forwarded-For is believed. Set to your reverse proxy's address, or its
+      # subnet when that address changes (a compose network's, from `docker network
+      # inspect`; a load balancer's subnets), so the audit log and the sign-in lockout
+      # see real client IPs instead of the proxy's. Not a wildcard: then whoever reaches
+      # this port, or a proxy that appends to the header, picks the address, and the app
+      # warns at start. See README "Is everything encrypted?".
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       # Seconds an idle connection stays open. Behind a reverse proxy or load balancer,
       # set it above the proxy's idle timeout (an AWS ALB's is 60 by default), or the
@@ -174,6 +177,9 @@ services:
       EVENT_OUTBOX_RETENTION_DAYS: ${EVENT_OUTBOX_RETENTION_DAYS:-7}
       DEAD_LETTER_RETENTION_DAYS: ${DEAD_LETTER_RETENTION_DAYS:-30}
       DEVICE_EXPORT_ROW_CAP: ${DEVICE_EXPORT_ROW_CAP:-100000}
+      # GiB an Ollama model on its MLX runner may grow past its starting size before
+      # inventory summaries unload it; 0 never unloads (docs/inventory-summaries.md).
+      OLLAMA_MEMORY_GROWTH_LIMIT_GIB: ${OLLAMA_MEMORY_GROWTH_LIMIT_GIB:-4}
       RUN_RETENTION_DAYS: ${RUN_RETENTION_DAYS:-30}
       CHANGE_LOG_RETENTION_DAYS: ${CHANGE_LOG_RETENTION_DAYS:-0}
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-30}

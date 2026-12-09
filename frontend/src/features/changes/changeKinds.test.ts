@@ -155,7 +155,7 @@ describe("isFiltered", () => {
   });
 
   it.each<[string, ChangeFilters]>([
-    ["q", { q: "KY4QVD7430" }],
+    ["q", { q: "TESTMAC001" }],
     ["artifact", { artifact: "Wiresharc" }],
     ["level", { level: "high" }],
     ["minLevel", { minLevel: "normal" }],

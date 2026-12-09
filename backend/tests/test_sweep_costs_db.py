@@ -95,13 +95,16 @@ async def connection(db):
 
 
 @contextmanager
-def statements() -> Iterator[list[str]]:
+def statements(*, check_bind_budget: bool = False) -> Iterator[list[str]]:
     """Every SQL statement the engine sends while the block runs, in order."""
     from app.core.database import engine
 
     seen: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        if check_bind_budget and not executemany:
+            arguments = len(parameters)
+            assert arguments <= 32767, f"{arguments} bind arguments in one statement"
         seen.append(statement)
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)

@@ -144,6 +144,8 @@ class Bridge:
                 if response.status_code != 200:
                     raise BridgeFailure("LoonInspect is starting or unavailable. Wait for its workspace, then retry.")
                 health = await read_json(response, 16 * 1024)
+        # The shell mints the identity for every start of the backend and writes the descriptor only
+        # after that start answered with it, so a restarted backend is a different instance here too.
         if health.get("instanceId") != descriptor["instance_id"]:
             raise BridgeFailure("The local service is not this LoonInspect instance. Quit and reopen LoonInspect.")
         return base, descriptor["instance_id"]

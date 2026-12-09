@@ -14,8 +14,11 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   httpx's read timeout is per chunk and a one-byte-per-minute drip would otherwise hold
   a worker for as long as it liked), a size cap read while streaming (a reply to "tell
   me a joke" is bytes, and a gigabyte is an attack), redirects never followed (a 302 to
-  ``169.254.169.254`` would turn the URL rule into a bypass), and at most two calls in
-  flight per process (never a fan-out, by mechanism).
+  ``169.254.169.254`` would turn the URL rule into a bypass), at most two calls in
+  flight per process (never a fan-out, by mechanism), and at most one call in flight or
+  waiting per signed-in account (``MAX_CALLS_PER_ACCOUNT``): a second is refused at once
+  as ``busy``, so one person's questions can never hold both slots and queue everyone
+  else's behind them until their deadlines pass.
 - **Thinking is a separate field, and it can eat the whole budget.** Ollama returns
   ``message.reasoning`` beside ``content`` (other servers say ``reasoning_content``);
   a small thinking model given 1024 tokens spent every one of them thinking and
@@ -27,24 +30,37 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   line, not in the reply. Errors describe the response, never the request.
 - **Failures expose status and next checks, never upstream text.** An error body or
   transport exception can echo the saved key or prompt, even when it is valid JSON.
+- **In the Mac app, a loopback port is not proof of this account.** Every user account on a
+  Mac shares 127.0.0.1, so whoever bound 1976 or 11434 after the operator's own server quit
+  would receive the facts, the question and the saved key. Before anything is built or sent,
+  the door asks lsof whether a program of this macOS account is listening at the loopback
+  address the call would reach, dials only an address it proved, and otherwise refuses as
+  ``listener_unverified`` (``_proven_listener``). A container's loopback is its own, so a
+  container is not asked.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
+import socket
 import time
 import weakref
+from collections import Counter
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
+from app.ai import host_detect
 from app.ai.providers import Wire
+from app.core.context import get_actor
 from app.core.outbound_errors import http_failure, transport_failure
 
 logger = logging.getLogger(__name__)
@@ -57,6 +73,29 @@ _CONNECT_TIMEOUT_SECONDS = 10.0
 _READ_TIMEOUT_SECONDS = 60.0
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_CONCURRENT_CALLS = 2
+# Per signed-in account (a browser session or any of the account's API tokens), per
+# process. Below the slot count on purpose: one account can never hold every slot, so
+# another person's question waits for at most one other person's call, never a backlog.
+MAX_CALLS_PER_ACCOUNT = 1
+# Whoever asked may be a viewer, so the sentence names what to wait for, not a setting.
+ACCOUNT_BUSY = (
+    "Another AI request from this account is still running, and each account gets one at a time "
+    "so that one person's questions cannot keep the model from everyone else's. Wait for that "
+    "answer (it may be in another tab, or a script using one of this account's API tokens), then ask again."
+)
+LISTENER_UNVERIFIED = "listener_unverified"
+LISTENER_NOT_THIS_ACCOUNT = (
+    "Nothing was sent to {where}: no program in the macOS user account running LoonInspect is listening "
+    "there, and another user account on this Mac may hold that port. Start fm serve or your model server "
+    "in this user account, then retry."
+)
+LISTENER_UNCHECKED = (
+    "Nothing was sent to {where}: LoonInspect could not check which macOS user account is listening there, "
+    "and another user account on this Mac may hold that port. Retry; if this repeats, check that "
+    "lsof -nP -iTCP:{port} -sTCP:LISTEN answers in Terminal."
+)
+# A name the Mac app must resolve to learn whether it means loopback; a dead resolver costs this.
+_RESOLVE_SECONDS = 2.0
 MAX_MODELS_LISTED = 500
 MAX_MODEL_ID_CHARS = 200
 
@@ -115,7 +154,11 @@ class AdapterError(Exception):
     """The call did not produce a usable answer, and which way it failed.
 
     ``kind`` is one of ``unreachable`` | ``timeout`` | ``http_status`` | ``malformed`` |
-    ``too_large``; ``status`` is set for ``http_status``. The message is safe to show
+    ``too_large`` | ``busy`` | ``listener_unverified``; ``status`` is set for
+    ``http_status``. ``busy`` sent nothing and waited for nothing: the calling account
+    already had a call in progress (``MAX_CALLS_PER_ACCOUNT``). ``listener_unverified``
+    sent nothing either: in the Mac app, no program of this macOS account was found
+    listening at the loopback address (``_proven_listener``). The message is safe to show
     verbatim.
     """
 
@@ -338,7 +381,99 @@ def _wire_slots() -> asyncio.Semaphore:
     return slots
 
 
+# Calls in progress per account, per event loop for the same reason as the slots.
+_turns: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Counter[str]] = weakref.WeakKeyDictionary()
+# Set while this task's call is counted, so the exchange a completion makes inside its own
+# turn is not refused as the account's second call.
+_turn_taken: ContextVar[bool] = ContextVar("model_turn_taken", default=False)
+
+
+@asynccontextmanager
+async def _account_turn(*, background: bool = False):
+    """The calling account's turn at the model, or ``AdapterError('busy')`` before any wait.
+
+    The account is the authenticated caller (``app.core.context``): a browser session and the
+    account's API tokens share one count. Work with no account (the scheduler, the inventory
+    summary worker) and background completions (``CompletionRequest.background``, which the
+    Apple lane already lets interactive calls overtake) are not counted; the two slots still
+    bound them."""
+    if _turn_taken.get():
+        yield
+        return
+    account = None if background else get_actor().account_id
+    turns = _turns.setdefault(asyncio.get_running_loop(), Counter())
+    if account is not None:
+        if turns[account] >= MAX_CALLS_PER_ACCOUNT:
+            raise AdapterError("busy", ACCOUNT_BUSY)
+        turns[account] += 1
+    taken = _turn_taken.set(True)
+    try:
+        yield
+    finally:
+        _turn_taken.reset(taken)
+        if account is not None:
+            turns[account] -= 1
+            if turns[account] <= 0:
+                del turns[account]
+
+
 PreparedBody = Callable[[], Awaitable[dict[str, Any]]]
+
+
+async def _loopback_addresses(host: str, port: int) -> list[str]:
+    """The loopback addresses a connection to ``host`` may reach, in the resolver's order:
+    the literal itself, or what a name such as ``localhost`` resolves to. An unresolvable
+    name has none here, and its dial fails the same way, as ``unreachable``."""
+    try:
+        candidates = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            async with asyncio.timeout(_RESOLVE_SECONDS):
+                infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError, TimeoutError):
+            return []
+        candidates = []
+        for info in infos:
+            with suppress(ValueError):
+                candidates.append(ipaddress.ip_address(info[4][0]))
+    plain = (getattr(address, "ipv4_mapped", None) or address for address in candidates)
+    return list(dict.fromkeys(str(address) for address in plain if address.is_loopback))
+
+
+async def _proven_listener(url: str, connect_ip: str | None) -> str | None:
+    """The address to dial: in the Mac app, for a loopback destination, one a program of this
+    macOS account is listening at, or ``AdapterError('listener_unverified')`` before anything
+    is sent. Every other destination, and every call in a container, keeps ``connect_ip``.
+
+    The proved address is pinned (``connect_ip``), so a name with more than one loopback
+    answer (``localhost`` is ``::1`` and ``127.0.0.1``) cannot connect to the one another
+    account holds, and no proxy from the environment stands between. What remains is the
+    moment between lsof's answer and the connection, at most ``LISTENER_CACHE_SECONDS`` plus
+    building the request: a server of this account that quits inside it can be replaced."""
+    if not host_detect.is_native_mac_app():
+        return connect_ip
+    target = httpx.URL(url)
+    port = target.port or (443 if target.scheme == "https" else 80)
+    addresses = await _loopback_addresses(connect_ip or target.host, port)
+    if not addresses:
+        return connect_ip
+    unchecked = False
+    for address in addresses:
+        owned = await host_detect.listening_in_this_account(address, port)
+        if owned:
+            return address
+        unchecked = unchecked or owned is None
+    # Named as the card names it (``localhost``), so the operator recognises their Base URL.
+    shown = target.host
+    where = f"[{shown}]:{port}" if ":" in shown else f"{shown}:{port}"
+    words = LISTENER_UNCHECKED if unchecked else LISTENER_NOT_THIS_ACCOUNT
+    logger.warning(
+        "ai wire: nothing sent to %s: no program of this macOS user account was proved listening there "
+        "(lsof %s); start fm serve or the model server in this account, another account may hold the port",
+        where,
+        "did not answer" if unchecked else "found none",
+    )
+    raise AdapterError(LISTENER_UNVERIFIED, words.format(where=where, port=port))
 
 
 async def _request(
@@ -356,42 +491,43 @@ async def _request(
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
     limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
-    extensions = {}
-    if connect_ip is not None:
-        original = httpx.URL(url)
-        headers = {"Host": original.netloc.decode(), **headers}
-        extensions["sni_hostname"] = original.host
-        url = str(original.copy_with(host=connect_ip))
     try:
         async with asyncio.timeout(timeout_seconds):
-            async with (
-                _wire_slots(),
-                httpx.AsyncClient(
+            async with _account_turn(), _wire_slots():
+                # Asked holding the slot, so the answer is as fresh as it can be when the request
+                # leaves; before the body is built, so a refusal has built and sent nothing.
+                connect_ip = await _proven_listener(url, connect_ip)
+                extensions = {}
+                if connect_ip is not None:
+                    original = httpx.URL(url)
+                    headers = {"Host": original.netloc.decode(), **headers}
+                    extensions["sni_hostname"] = original.host
+                    url = str(original.copy_with(host=connect_ip))
+                async with httpx.AsyncClient(
                     timeout=limits, transport=transport, follow_redirects=False, trust_env=connect_ip is None
-                ) as client,
-            ):
-                if prepare_body is not None:
-                    json_body = await prepare_body()
-                if on_dispatch:
-                    on_dispatch()
-                if admit_metadata is not None:
-                    await admit_metadata()
-                async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
-                    chunks: list[bytes] = []
-                    size = 0
-                    async for chunk in response.aiter_bytes():
-                        size += len(chunk)
-                        if size > MAX_RESPONSE_BYTES:
-                            raise AdapterError(
-                                "too_large",
-                                f"the reply exceeded {MAX_RESPONSE_BYTES // 1024} KiB and was cut off",
-                            )
-                        chunks.append(chunk)
-                    return _Reply(
-                        status=response.status_code,
-                        content_type=response.headers.get("content-type", ""),
-                        body=b"".join(chunks),
-                    )
+                ) as client:
+                    if prepare_body is not None:
+                        json_body = await prepare_body()
+                    if on_dispatch:
+                        on_dispatch()
+                    if admit_metadata is not None:
+                        await admit_metadata()
+                    async with client.stream(method, url, headers=headers, json=json_body, extensions=extensions) as response:
+                        chunks: list[bytes] = []
+                        size = 0
+                        async for chunk in response.aiter_bytes():
+                            size += len(chunk)
+                            if size > MAX_RESPONSE_BYTES:
+                                raise AdapterError(
+                                    "too_large",
+                                    f"the reply exceeded {MAX_RESPONSE_BYTES // 1024} KiB and was cut off",
+                                )
+                            chunks.append(chunk)
+                        return _Reply(
+                            status=response.status_code,
+                            content_type=response.headers.get("content-type", ""),
+                            body=b"".join(chunks),
+                        )
     except TimeoutError as exc:
         raise AdapterError("timeout", f"no complete reply within {timeout_seconds:g} s") from exc
     except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
@@ -473,7 +609,22 @@ async def complete(
     timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
     prepare_body: PreparedBody | None = None,
 ) -> CompletionResult:
-    """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits."""
+    """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits.
+
+    The calling account's turn is taken first, before anything is metered: a ``busy`` refusal
+    waited for nothing and sent nothing, so AI Activity has no attempt for it."""
+    async with _account_turn(background=req.background):
+        return await _metered(wire, req, transport=transport, timeout_seconds=timeout_seconds, prepare_body=prepare_body)
+
+
+async def _metered(
+    wire: Wire,
+    req: CompletionRequest,
+    *,
+    transport,
+    timeout_seconds: float,
+    prepare_body: PreparedBody | None,
+) -> CompletionResult:
     started = time.monotonic()
     deadline = req.request_deadline
     if deadline is not None and (end := deadline.when()) is not None:
@@ -572,22 +723,42 @@ def positive_window(value):
     return value if type(value) is int and value > 0 else None
 
 
-async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None):
+async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False):
     """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
     if wire is Wire.anthropic_messages and model in {".", ".."}:
         return None
-    anthropic = wire is Wire.anthropic_messages
-    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
-    try:
+
+    async def metadata(url, api_key):
         reply = await _request(
             "GET",
-            _joined_base(base, path),
-            headers=_headers(wire, key, host),
+            url,
+            headers=_headers(wire, api_key, host),
             transport=transport,
             timeout_seconds=5,
             admit_metadata=admit_metadata,
         )
-        data = _json_or_raise(reply)
+        return _json_or_raise(reply)
+
+    if ollama and base.endswith("/v1"):
+        try:
+            # Pinned-model credentials belong to the configured base path. An optional
+            # probe of its sibling must never forward them to a different route.
+            running = await metadata(base.removesuffix("/v1") + "/api/ps", None)
+        except AdapterError as exc:
+            if exc.kind in {"busy", LISTENER_UNVERIFIED}:
+                raise
+            running = None
+        if isinstance(running, dict) and isinstance(running.get("models"), list):
+            # A valid running census is authoritative, including when the model is unloaded.
+            for row in running["models"]:
+                if isinstance(row, dict) and row.get("name") == model:
+                    return positive_window(row.get("context_length"))
+            return None
+
+    anthropic = wire is Wire.anthropic_messages
+    path = "/v1/models/" + quote(model, safe="") if anthropic else "/models"
+    try:
+        data = await metadata(_joined_base(base, path), key)
         if isinstance(data, dict):
             rows = [data] if anthropic else data.get("data")
             if isinstance(rows, list):
@@ -595,7 +766,9 @@ async def pinned_window(wire, base, model, *, key, host, transport, admit_metada
                     if isinstance(row, dict) and row.get("id") == model:
                         return positive_window(row.get("max_input_tokens" if anthropic else "max_model_len"))
     except AdapterError as exc:
-        if exc.kind in {"timeout", "unreachable"}:
+        # Busy is the caller's own other call, and an unproved listener was never asked: neither
+        # is a fact about this endpoint's window.
+        if exc.kind in {"timeout", "unreachable", "busy", LISTENER_UNVERIFIED}:
             raise
         return None
 
@@ -668,3 +841,74 @@ async def discover_ollama(
             return response
     except TimeoutError as exc:
         raise AdapterError("timeout", "Ollama discovery exceeded its time limit.") from exc
+
+
+# Ollama names its runner on every loaded and installed model. Only this one grows with use:
+# it keeps each prompt it has answered as reusable history and offers no setting to bound it
+# (measured 2026-12-03 on Ollama 0.40.19: 17 GiB idle to 36 GiB after 47 summary-sized prompts).
+OLLAMA_GROWING_RUNNER = "mlx"
+# The bytes a model's growth is measured from, per endpoint and digest: its installed size,
+# lowered to the least it has held just after answering. A model can load well under its
+# installed size (measured 2026-12-04 on Ollama 0.40.21: 33.4 GiB installed, 22.8 GiB loaded),
+# and measured from the installed size it would grow that much further before the limit saw it.
+_ollama_start_bytes: dict[tuple[str, str], int] = {}
+
+
+async def _ollama_api(base_url, path, body=None, *, api_key=None, host=None, transport=None, admit_metadata=None):
+    reply = await _request(
+        "POST" if body else "GET",
+        base_url.rstrip("/").removesuffix("/v1") + path,
+        headers=_headers(Wire.openai_chat, api_key, host),
+        json_body=body,
+        transport=transport,
+        timeout_seconds=5,
+        admit_metadata=admit_metadata,
+    )
+    return _json_or_raise(reply)
+
+
+async def ollama_growth(base_url, model, *, answered=False, **wire):
+    """How far ``model`` has grown on Ollama: its loaded name, the bytes grown, and the bytes
+    it grew from (its starting size).
+
+    ``answered`` says the model has just answered a request, so what it holds is a whole
+    model and may lower the starting size; a look taken while it unloads or loads may not.
+    ``None`` when there is nothing to hold down: the model is not loaded, its runner takes
+    its memory once at load, or Ollama did not report both sizes. ``wire`` is the key, host
+    header, transport and admission of every Ollama control-plane call.
+    """
+    names = {model, model + ":latest"}
+
+    async def named(path):
+        payload = await _ollama_api(base_url, path, **wire)
+        entries = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            raise AdapterError("malformed", "Ollama did not return its model list.")
+        return next((e for e in entries[:MAX_MODELS_LISTED] if isinstance(e, dict) and e.get("name") in names), None)
+
+    loaded = await named("/api/ps")
+    if not loaded or loaded.get("runner") != OLLAMA_GROWING_RUNNER:
+        return None
+    held, digest = loaded.get("size"), loaded.get("digest")
+    if type(held) is not int or not isinstance(digest, str):
+        return None
+    start = _ollama_start_bytes.get((base_url, digest))
+    if start is None:
+        entry = await named("/api/tags")
+        start = entry.get("size") if entry and entry.get("digest") == digest else None
+        if type(start) is not int or start <= 0:
+            return None
+        if len(_ollama_start_bytes) >= MAX_MODELS_LISTED:
+            _ollama_start_bytes.clear()
+    if answered and 0 < held < start:
+        start = held
+    _ollama_start_bytes[base_url, digest] = start
+    return loaded["name"], held - start, start
+
+
+async def unload_ollama(base_url, name, **wire):
+    """Ask Ollama to unload ``name``, the only bound it offers its growing runner: context
+    length is a sizing hint there. Ollama unloads once no request is running on the model,
+    which can be long after this returns, and loads it again on the next request that names it."""
+    await _ollama_api(base_url, "/api/generate", {"model": name, "keep_alive": 0, "stream": False}, **wire)
+    logger.info("ai wire: ollama unload POST %s", httpx.URL(base_url).host)

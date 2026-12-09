@@ -12,7 +12,7 @@ from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
-from app.ai.adapters import AdapterError, CompletionRequest, complete
+from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError, CompletionRequest, complete
 from app.ai.providers import HostReach, Provider, apple_model_refused
 from app.api.ai import judged_endpoint
 from app.changes.derive import load_policy
@@ -20,7 +20,7 @@ from app.core.ai import AIFeaturesDisabled, AIRefused, ai_features_enabled, requ
 from app.core.ai_configs import get_config, saved_config
 from app.core.ai_usage import accepted, interrupt_attempts, prune, queue_event, recorder
 from app.core.auth import as_utc
-from app.core.ollama import select_model
+from app.core.ollama import hold_memory_limit, is_ollama, select_model, sibling_key, unload_finished
 from app.core.outbox import enqueue_event
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.uuid7 import uuid7
@@ -310,6 +310,26 @@ async def collect(db):
 
 
 async def work_one(tenant_id, *, transport=None):
+    """One job, then the Ollama memory check its call earned. The check runs after the job's
+    session has closed: it can wait a minute for a model to unload, and holds nothing meanwhile."""
+    await unload_finished()
+    answered = {}
+    try:
+        return await _work_one(tenant_id, answered, transport)
+    finally:
+        if answered:
+            try:
+                async with tenant_job(tenant_id) as db:
+                    await hold_memory_limit(db, **answered, transport=transport)
+            except Exception as exc:
+                logger.error(
+                    "Ollama memory limit check failed unexpectedly; inventory summaries continue without the limit. "
+                    "Report the error type and stack locations.",
+                    extra=safe_exception(exc),
+                )
+
+
+async def _work_one(tenant_id, answered, transport):
     async with tenant_job(tenant_id) as db:
         clock = now()
         settings = await db.scalar(select(Settings).with_for_update())
@@ -443,9 +463,16 @@ async def work_one(tenant_id, *, transport=None):
                 background=True,
                 minimum_interval=settings.interval_seconds if provider is Provider.apple_fm else 0,
             )
+            # Read from the card before the call: the memory check runs once this session has closed.
+            ollama = (
+                {"base": base, "destination": destination, "host": host, "model": model, "api_key": sibling_key(config)}
+                if is_ollama(config, base)
+                else {}
+            )
             result = await complete(
                 wire, request, transport=transport, timeout_seconds=min(60, (as_utc(job.expires_at) - now()).total_seconds())
             )
+            answered.update(ollama)
             job.reported_model = result.model[:200] if result.model else None
             answer = checked_reply(result.content, job.evidence["facts"])
             job.latency_ms = int((time.monotonic() - start) * 1000)
@@ -474,11 +501,19 @@ async def work_one(tenant_id, *, transport=None):
             await accepted(result, "unusable")
             await finish(db, job, "failed", reason=str(exc))
         except HTTPException as exc:
-            logger.warning(
-                "inventory summary endpoint refused; " + REASONS["endpoint_refused"],
-                extra={"summary_id": str(job_id), "http_status": exc.status_code},
+            # Model discovery answers an unproved listener on this Mac as an HTTP refusal for the
+            # routes; here it keeps its own reason, which names what to start.
+            cause = exc.__cause__
+            reason = (
+                LISTENER_UNVERIFIED
+                if isinstance(cause, AdapterError) and cause.kind == LISTENER_UNVERIFIED
+                else "endpoint_refused"
             )
-            await finish(db, job, "failed", reason="endpoint_refused")
+            logger.warning(
+                "inventory summary endpoint refused; " + REASONS[reason],
+                extra={"summary_id": str(job_id), "http_status": exc.status_code, "reason": reason},
+            )
+            await finish(db, job, "failed", reason=reason)
         except AIRefused as exc:
             await finish(db, job, "dropped", reason="disabled" if isinstance(exc, AIFeaturesDisabled) else "consent_missing")
         except AdapterError as exc:

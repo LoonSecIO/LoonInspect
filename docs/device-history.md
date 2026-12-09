@@ -35,6 +35,12 @@ not rewrite an earlier point's clock or create a point just because a heartbeat 
 Adding clock retention creates one new point on the next read when an older point lacks it.
 The six initial choices remain defaults; users can save up to 20. Search stays active at
 the limit so a value can be found before choosing which existing slot to replace.
+One state's read lists at most 1,000 values, so the page of a Mac with thousands of applications
+(four values each) opens without holding up the pod: every inventory field, then the sections
+sharing the rest, a short section whole. Past that the picker says how many it lists of how many,
+and its search covers every value the state recorded (`q` on `/history/point`; `choicesTotal`
+counts the matches). Each value is found by its entry's identity, grouped once per read, and the
+list is built off the request loop, so the read's cost grows with the inventory, not its square.
 Extension attributes are keyed by connection and definition ID, display their current
 name, and show `values[0]`. A rename changes the label without changing the saved selection.
 The main extension-attribute table filters by name, ID, and first value, with optional

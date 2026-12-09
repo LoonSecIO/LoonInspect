@@ -38,7 +38,10 @@ away, and an EA that echoes a file the user owns is a one-line script.
   prompt. Sits behind SYSTEM_WRITE and CSRF.
 - **The model endpoint.** Ollama on the host, a shim, OpenAI, Anthropic, a corporate
   gateway — or whatever is at the URL the operator typed. It sees everything sent and it
-  chooses everything returned. Treated as hostile on the way back.
+  chooses everything returned. Treated as hostile on the way back. A loopback URL does not
+  make it the operator's: on a Mac every user account shares 127.0.0.1, so `127.0.0.1:1976`
+  is whichever account's program holds the port. The native Mac app checks that the listener
+  belongs to its own macOS user account before each call (§9, 2026-12-09).
 - **The reader of the UI.** The operator or an auditor; what a model wrote is rendered in
   front of them.
 - **The SIEM.** Never a reader of model output, by doctrine. That has to stay true by
@@ -60,7 +63,7 @@ actor**, and that is where its findings are.
 | F1 | The timeout is per read, not total. `httpx.Timeout(120, connect=10)` gives `read=120.0`, the wait for *each* chunk. An endpoint that sends one byte every 100 s holds the worker for as long as it likes. The PR body says "120 s total"; that sentence is wrong. | checked: httpx 0.28.1, `Timeout(connect=10.0, read=120.0, write=120.0, pool=120.0)` | medium | closed in #323: `adapters._request` wraps the whole exchange in `asyncio.timeout`, the per-read value kept |
 | F2 | No response size cap. `client.post(...)` buffers the whole body before `.json()`. A hostile endpoint answers "tell me a joke" with a gigabyte. | `adapters.py`, `complete` | medium | closed in #323: streamed, cut off at 1 MiB |
 | F3 | Redirects are not followed, which is right, but only because httpx's default says so. A future `follow_redirects=True` turns the URL rule into a bypass (302 to `169.254.169.254`). | checked: `AsyncClient().follow_redirects` is `False` | low today, high if regressed | closed in #323: `follow_redirects=False` passed explicitly; a 302 to a link-local address is reported as `http_status 302` and never followed, by test |
-| F4 | No concurrency bound. `docs/ai-layer.md` specifies a process-wide semaphore of two; the code has none. Admin-only, so abuse is self-inflicted, but "never a sweep-time fan-out" needs a mechanism. | `adapters.py` | low | closed in #323: at most two calls in flight per process, tested by peak concurrency |
+| F4 | No concurrency bound. `docs/ai-layer.md` specifies a process-wide semaphore of two; the code has none. Admin-only, so abuse is self-inflicted, but "never a sweep-time fan-out" needs a mechanism. | `adapters.py` | low | closed in #323: at most two calls in flight per process, tested by peak concurrency. The premise did not last: viewers reach the door through the Prompt bar and Explain, so each account now also has one call in flight or waiting at a time, and its next is refused `busy` rather than queued (`MAX_CALLS_PER_ACCOUNT`) |
 | F5 | The key's absence from logs and replies is asserted; the prompt's, the content's and the reasoning's are not. True today (only the host and the status are logged) and untested. | `tests/test_ai_adapters.py`, `test_key_goes_on_the_wire_and_nowhere_else` | low | closed in #323: the prompt and the reply asserted absent from every log line |
 | F6 | Endpoint-controlled strings reach the page: `model`, `error.message` (bounded to 300 chars), `content`, `reasoning`. All render as text — React escapes, and the frontend has no markdown or HTML renderer anywhere (checked: no `dangerouslySetInnerHTML`, no markdown library) — but `model` has no bound of its own and nothing pins the text-only rendering. | `frontend/src/features/ai/AISettingsPage.tsx` | low | closed in #323 for the model name (bounded on the way out); P4 below carries the rest |
 
@@ -247,6 +250,17 @@ Kyle, 2026-11-28, on script text (#976). Keep only the current encrypted body.
 Change reports say the script changed and omit its digest. Inference requires verified
 on-device execution. Current adapters cannot establish that fact and withhold the body.
 
+Kyle, 2026-12-09, on loopback endpoints in the Mac app: "Prove the listener." A loopback
+address is the Mac's, shared by every user account on it, so it proves neither that a
+request stays with the operator's own model nor who reads the key sent with it. Before any AI
+call to a loopback address (the Apple card on 1976, Ollama on 11434, any keyed local server),
+the native Mac app confirms through lsof that a process of its own macOS user account is
+listening there, dials only the address confirmed, and otherwise refuses as
+`listener_unverified` before a fact, a question or a key is sent. The check is in the adapters'
+one door, so the unattended inventory-summary worker is held to it with every interactive
+slot. Containers are unchanged: their loopback is their own. This does not make a confirmed
+listener on-device execution; script text stays withheld as above.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -255,11 +269,25 @@ and a total byte cap; static instructions and JSON data stay separate (P2/P3).
 `test_exclusion_ranking.py` exercises hostile labels, malformed and invented outputs,
 DNS failures and mixed public/private answers, and IP pinning with preserved TLS identity.
 The endpoint gate and committed field disclosure precede the call; the adapter remains
-the only bounded HTTP door. The Data Sharing renderer is included in S4's text-only scan.
+the only bounded HTTP door. "Local" is an address (loopback, RFC 1918, unique-local), not an
+owner: in the Mac app the door also confirms that a loopback listener is this account's (§9,
+2026-12-09). The Data Sharing renderer is included in S4's text-only scan.
 Database tests verify permissions, both switches, local-only endpoints, disclosure before
 sending, and no change to saved exclusions. Model influence is limited to an explicitly
 labelled ordering and classification of code-built candidates; applying an exclusion still
 requires a separate operator action through the existing audited PUT.
+
+## Inventory summary boundary (#594, hardened after review)
+
+This slot puts device-chosen labels (app names and versions, extension attribute names and
+values) in front of a model and sends the model's sentence on to the SIEM, an exception to P5
+that `inventory-summaries.md` describes. The facts leave as a JSON data block apart from the
+instructions (P2), without format or control characters or control tokens (P3), with posture
+lines ahead of app lines so that app churn cannot push them out of the budget. A reply with a
+link, markup, hidden characters, a number the facts lack, or nothing but "no changes" is refused
+(P4). **What this does not do:** a label can still persuade a model to write a misleading plain
+sentence. The event says `advisory: true`, and its code-built `evidence` is the authority.
+Field truncation carries no visible marker yet. `test_inventory_summary.py` holds the corpus.
 
 ## Patching rule draft boundary (2026-10-03)
 

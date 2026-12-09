@@ -132,23 +132,30 @@ def _challenge_key() -> bytes:
     return hashlib.sha256(b"looninspect.mfa-challenge:" + get_encryption_key()).digest()
 
 
-def challenge_token(account_id: str, *, now: datetime | None = None) -> str:
-    """What the password step hands back instead of a session: account, expiry, and an HMAC
-    over both under a key derived from ENCRYPTION_KEY. Stateless and single-purpose."""
+def challenge_token(account_id: str, generation: int, *, now: datetime | None = None) -> str:
+    """What the password step hands back instead of a session: account, the account's
+    credential generation when its password was checked, expiry, and an HMAC over all three
+    under a key derived from ENCRYPTION_KEY. Stateless and single-purpose. The generation
+    is what ends a challenge with the password that earned it: a change, a reset or a
+    disable since then has moved the account past it (app.core.auth.next_credential_generation)."""
     expires = int((now or datetime.now(UTC)).timestamp()) + CHALLENGE_TTL_SECONDS
-    message = f"{account_id}.{expires}"
+    message = f"{account_id}.{generation}.{expires}"
     return f"{message}.{hmac.new(_challenge_key(), message.encode(), hashlib.sha256).hexdigest()}"
 
 
-def challenge_account_id(token: str, *, now: datetime | None = None) -> str | None:
-    """The account a challenge names, or None when it is forged, damaged or expired."""
-    account_id, _, rest = token.partition(".")
-    expires, _, signature = rest.partition(".")
-    if not account_id or not expires.isdigit() or not signature:
+def read_challenge(token: str, *, now: datetime | None = None) -> tuple[str, int] | None:
+    """The account a challenge names and the generation it was issued under, or None when it
+    is forged, damaged or expired. Whether that generation is still the account's is the
+    caller's question: it reads the account."""
+    parts = token.split(".")
+    if len(parts) != 4:
         return None
-    expected = hmac.new(_challenge_key(), f"{account_id}.{expires}".encode(), hashlib.sha256).hexdigest()
+    account_id, generation, expires, signature = parts
+    if not account_id or not generation.isdigit() or not expires.isdigit() or not signature:
+        return None
+    expected = hmac.new(_challenge_key(), f"{account_id}.{generation}.{expires}".encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
         return None
     if int(expires) <= int((now or datetime.now(UTC)).timestamp()):
         return None
-    return account_id
+    return account_id, int(generation)

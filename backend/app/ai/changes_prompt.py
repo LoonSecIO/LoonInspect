@@ -181,8 +181,14 @@ _ARTIFACT = "Named-entry search"
 # fewest real questions. Scored once on the other half: of 56 questions not about device
 # changes, the second version ran 43 and this one runs 17 (5 of them as the whole log) and
 # holds 1 as a proposal; of 81 real ones it refuses 5, each asking a device's current state
-# or a share of the fleet ("how much memory does VKM73DMG47 have"). The 35 are still 35 of
+# or a share of the fleet ("how much memory does TESTMAC002 have"). The 35 are still 35 of
 # 35, and the live lane adds 20 texts it must refuse. Edit it and the measurement is gone.
+#
+# The fourth (2026-12-09) changes the serial in the second example to the made-up
+# TESTMAC001, and nothing else; the serials in this comment and in the live lane's sets were
+# made up the same way. Neither set has been run on these bytes: the scores above are the
+# third version's until the live lane runs again. A serial under `app/` ships to every
+# installation, so `tests/test_made_up_serials.py` holds each one to a list of made-up values.
 SYSTEM_INSTRUCTION = """You convert a question about a device change log into filter settings.
 
 You do NOT answer the question and you do NOT see any device data. You only choose filter values. Reply with JSON only, no prose, no markdown.
@@ -204,8 +210,8 @@ Some text is not a question about device changes, and then you reply exactly {"i
 Examples:
 Q: find devices that installed wireshark
 {"search":null,"filter":"Wireshark","level":"any","section":"Applications","change":"added","unsupported":null}
-Q: anything high severity on KY4QVD7430
-{"search":"KY4QVD7430","filter":null,"level":"high","section":"any","change":"any","unsupported":null}
+Q: anything high severity on TESTMAC001
+{"search":"TESTMAC001","filter":null,"level":"high","section":"any","change":"any","unsupported":null}
 Q: machines that moved to chrome 153
 {"search":null,"filter":"Google Chrome","level":"any","section":"Applications","change":"updated","unsupported":"Cannot match a specific version — filters match names, not values."}
 Q: devices with wireshark but not docker
@@ -722,7 +728,7 @@ def _one_serial(question: str) -> str | None:
 
 def _compact(text: str) -> str:
     """Letters and digits only, compatibility-folded and casefolded: a serial typed as
-    "KY4Q-VD74-30", "ky4q vd74 30" or in full-width letters is still KY4QVD7430."""
+    "TEST-MAC0-01", "test mac0 01" or in full-width letters is still TESTMAC001."""
     return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
 
 
@@ -753,7 +759,7 @@ def guard(
        "Google Chrome", and Search names a device, so it matches none;
     3. a serial-shaped Search that is not in the question, letters and digits compared, is
        dropped: it is the model's, not the operator's. Asked "and the other mac?", the model
-       searched for KY4QVD7430, a serial from its own examples;
+       searched for TESTMAC001, a serial from its own examples;
     4. with Search empty and exactly one serial-shaped word in the question, Search is it;
     5. ``unsupported`` stands only if the question has an or / not / date / value /
        comparison word — and, with ``since_set``, only a word of the other kinds, because the
@@ -773,7 +779,7 @@ def guard(
     whole section. Held back, every answer in which the model copied a section name into
     the filter, as the first prompt did, would be a proposal.
 
-    Rule 4 also undoes a widening. A Search value the whitelist refused ("KY4QVD7430?"), or
+    Rule 4 also undoes a widening. A Search value the whitelist refused ("TESTMAC001?"), or
     that rule 3 dropped, left Search empty; filled again with the question's one serial,
     the answer is no wider than a clean reply's, so the drop is kept as said but no longer
     widens.

@@ -22,7 +22,8 @@ pytestmark = [
 ]
 
 SERVICE, ELSEWHERE = "https://api.next.loonsec.io/v1/update", "https://elsewhere.example/v1/update"
-PAGE = "https://github.com/LoonSecIO/LoonInspect/releases/tag/v1.2.1"
+RELEASES = "https://github.com/LoonSecIO/LoonInspect/releases/tag/"  # each release's page is this and its tag
+PAGE = RELEASES + "v1.2.1"
 TENANTS = (uuid.UUID("08190000-0000-4000-8000-00000000000a"), uuid.UUID("08190000-0000-4000-8000-00000000000b"))
 
 
@@ -108,12 +109,13 @@ async def test_an_unanswered_check_keeps_what_it_held_and_retries_with_the_same_
     [
         pytest.param("v1.2.0", {"tag": "v1.2.1", "url": PAGE}, (True, None, PAGE), id="another build of the same release"),
         pytest.param("v1.2.1", {"tag": "v1.2.1", "url": PAGE}, (False, None, PAGE), id="a build of the newer release"),
-        pytest.param("v1.9.0", {"tag": "v1.10.0", "url": PAGE}, (True, None, PAGE), id="v1.10.0 is higher than v1.9.0"),
-        pytest.param("v1.10.0", {"tag": "v1.9.0", "url": PAGE}, (False, None, PAGE), id="v1.9.0 is not"),
+        pytest.param(
+            "v1.9.0", {"tag": "v1.10.0", "url": PAGE}, (True, None, RELEASES + "v1.10.0"), id="v1.10.0 is higher than v1.9.0"
+        ),
+        pytest.param("v1.10.0", {"tag": "v1.9.0", "url": PAGE}, (False, None, RELEASES + "v1.9.0"), id="v1.9.0 is not"),
         pytest.param("v1.2.0", None, (None, "no_release", None), id="no latest"),
-        pytest.param("v1.2.0", {"tag": "v1.3.0" + "0" * 4400, "url": PAGE}, (None, "unreachable", PAGE), id="a tag too long"),
-        pytest.param("v1.2.0", {"tag": "v1.3.0-rc.1", "url": PAGE}, (None, "unreachable", PAGE), id="a tag of another form"),
-        pytest.param("v1.2.0", {"tag": "v1.2.1", "url": "http://github.com/x"}, (True, None, None), id="a url not https"),
+        pytest.param("v1.2.0", {"tag": "v1.3.0" + "0" * 4400, "url": PAGE}, (None, "unreachable", None), id="a tag too long"),
+        pytest.param("v1.2.0", {"tag": "v1.3.0-rc.1", "url": PAGE}, (None, "unreachable", None), id="a tag of another form"),
     ],
 )
 async def test_the_answer_is_judged_by_the_build_that_reads_it(service, monkeypatch, release, latest, read) -> None:
@@ -126,6 +128,49 @@ async def test_the_answer_is_judged_by_the_build_that_reads_it(service, monkeypa
     served = await _served()
     assert (served.update_available, served.reason, served.release_url, served.latest_sha) == (*read, None)
     assert len(service.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("tag", "url"),
+    [
+        pytest.param("v1.2.1", "https://elsewhere.example/LoonInspect-1.2.1.dmg", id="another host"),
+        pytest.param("v1.2.1", "https://github.com/someone-else/LoonInspect/releases/tag/v1.2.1", id="another repository"),
+        pytest.param(
+            "v9.9.9",
+            "https://github.com/LoonSecIO/LoonInspect/releases/download/v1.1.0/LoonInspect-1.1.0-arm64.dmg",
+            id="an older release's disk image under a newer tag",
+        ),
+        pytest.param("v1.2.1", "http://github.com/LoonSecIO/LoonInspect/releases/tag/v1.2.1", id="not https"),
+        pytest.param("v1.2.1", None, id="none"),
+    ],
+)
+async def test_the_release_link_is_the_tags_page_whatever_the_answer_links(service, tag, url) -> None:
+    """The link beside the steps to update is where LoonInspect.app's disk image is taken from, so the answer
+    does not choose it: it is the project's page for the tag the notice names, and `latest.url` is not read."""
+    from app.core.update_check import tick
+
+    service.handler = lambda request: _answer(latest={"tag": tag, "url": url})
+    assert await tick(DUE) is True
+    served = await _served()
+    assert (served.update_available, served.latest_tag, served.release_url) == (True, tag, RELEASES + tag)
+    assert (await _row()).release_url == RELEASES + tag  # the column an older build stepped back onto this one serves
+
+
+@pytest.mark.parametrize("reason", [None, "unreachable"], ids=["answered", "unanswered since"])
+async def test_a_link_stored_by_an_older_build_is_never_served(service, reason) -> None:
+    """A build before this one stored the link the answer named. Read by this build, answered or with every check
+    since unanswered, the row serves the tag's page and never that link."""
+    from app.core.database import unscoped_session
+    from app.core.update_check import tick
+    from app.models.schema import UpdateCheckState
+
+    assert await tick(DUE) is True  # answered: v1.2.1
+    async with unscoped_session() as session:
+        stored = {"release_url": "https://elsewhere.example/LoonInspect-1.2.1.dmg", "reason": reason}
+        await session.execute(update(UpdateCheckState).values(**stored))
+        await session.commit()
+    served = await _served()
+    assert (served.reason, served.latest_tag, served.release_url) == (reason, "v1.2.1", PAGE)
 
 
 ASKING = [(False, SHORT, False), (True, "0.0.0-dev+local", False), (True, "2026.11.19+unknown", True)]

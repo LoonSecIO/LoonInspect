@@ -78,8 +78,9 @@ out of the ledger entirely).
 
 ## 3. What the engine does
 
-For each span boundary the ledger reports (`changed`), the derivation loads the previous
-span's section contents by digest, diffs:
+For each span boundary the ledger reports (`changed`), the derivation loads, for each
+section that moved, the contents of the **last earlier read of that section** by digest,
+and diffs:
 
 - scalar sections leaf by leaf on the canonical documents (dotted paths; lists such as
   FileVault users or group criteria are compared whole), producing `changed` rows with
@@ -89,6 +90,26 @@ span's section contents by digest, diffs:
 
 then applies the policy and writes one `device_changes` row and one `device.change`
 outbox event per kept change, in the same transaction as the device's state tables.
+
+**The last read, not the last span.** The last read of a section is usually the previous
+span. It is not when a narrower read came between: a Webhook collection set to
+applications only, or a sweep collection of two sections, opens a span that holds only what
+it read ([`jamf-webhooks.md`](jamf-webhooks.md) §8). The next full sweep then compares
+security, local accounts, the OS and the rest with the read before the narrow one, so SIP
+turned off between two full sweeps is logged whether or not a webhook landed between them,
+and the row's `previousSpanID` names the read the old value came from. The walk back is one
+statement per Mac, only for a Mac whose previous span lacks a section, and it looks at most
+64 spans further back: a section last read before that, or never, is a first read — a
+baseline, with no rows, exactly as a Mac's first span is.
+
+**A quarantine difference is a narrower read.** When two reads quarantine different
+extension attributes — the Webhook collection leaves one out and the sweep does not, or the
+reverse — an EA a read leaves out counts as unread by that read, the same rule one grain
+finer. It is not logged as removed when the webhook skips it, nor as added when the sweep
+reads it again: the sweep compares it with the last read that admitted it, found by the same
+walk. A change made while a recon webhook between every pair of sweeps hides the EA is
+logged once, as updated, by the sweep after it, and its `previousSpanID` names the sweep
+the old value came from. An EA no read within that reach admitted is a first read.
 
 Two judgements need more than one section and live in the derivation rather than the
 engine: the system-app collapse above, and **three-cause membership** — a group joined or
@@ -146,7 +167,7 @@ since body keys freeze at the public flip. Nineteen keys:
 | `old` / `new` | The entry or value on each side. `old` is absent on `added`, `new` on `removed`. Both are absent on a script edit |
 | `level` | `high` \| `normal` \| `low` — the policy's grade, what a saved search alerts on |
 | `details` | Per-change extras: `changedFields`, `criteriaChanged`, `collapsedSystemApps`, `objectDeparted` / `departedAt` |
-| `spanID` / `previousSpanID` | Both ledger spans, so any change walks back to its evidence |
+| `spanID` / `previousSpanID` | Both ledger spans, so any change walks back to its evidence: the read that saw it, and the last earlier read of that section (§3), where the old value came from |
 | `policyVersion` | The change policy that judged it — **not** `deviceMeta.schemaVersion`, which versions the wire |
 
 Three rules a consumer can rely on:

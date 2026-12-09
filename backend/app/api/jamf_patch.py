@@ -315,7 +315,10 @@ async def coverage(db: AsyncSession = Depends(get_db)) -> JamfPatchCoverageOut:
 )
 async def list_titles(
     db: AsyncSession = Depends(get_db),
-    q: str | None = Query(default=None),
+    # An ILIKE over two columns per title, so bounded like every list's search (the MCP tools'
+    # `ShortText`): a needle's length multiplies the work of every row it is tested against.
+    # The Jamf Patch page never sends it; it filters the whole catalog in the browser.
+    q: str | None = Query(default=None, max_length=255),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=5000, alias="pageSize"),
 ) -> JamfPatchTitleListResponse:

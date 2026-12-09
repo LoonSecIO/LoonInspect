@@ -29,6 +29,16 @@ def status_hint(status: int) -> str:
     return "The endpoint refused the request. Check its expected format, resource settings and service logs."
 
 
+def deadline_failure(seconds: float) -> str:
+    """A request whose whole exchange outran its wall-clock deadline: sending it, waiting, and
+    reading the answer together, where httpx's own timeout bounds only each step. Starts with
+    the words a per-step timeout uses, so a search for either finds both."""
+    return (
+        f"The endpoint timed out: sending this request and reading its answer took longer than {round(seconds)} "
+        "seconds. Check its responsiveness and any proxy or load balancer in front of it."
+    )
+
+
 def http_failure(status: int, hint: str | None = None) -> str:
     """`hint` replaces the generic next check where a path has its own (the sharing exchange carries no key)."""
     return f"HTTP {status}: {hint or status_hint(status)} Response body withheld."

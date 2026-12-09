@@ -24,11 +24,13 @@ other database-backed suites.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import uuid as uuidlib
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -402,3 +404,100 @@ async def test_a_connection_with_no_stored_secret_moves_freely(admin, db) -> Non
         assert patched.status_code == 200, patched.text
     finally:
         await _remove(db, row.id)
+
+
+# --- Two edits sent together ----------------------------------------------------------
+
+TYPED_WITH_THE_MOVE = "secret-typed-with-the-move"
+EDITED_CLIENT_ID = "client-id-from-the-other-edit"
+CONNECTION_MOVE_REFUSED = (
+    "Changing this connection's URL requires re-entering its clientSecret. The stored credential is "
+    "only ever sent to the URL it was saved against."
+)
+
+
+@pytest.fixture
+def held_lookup(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The one await between `update_connection` reading the row and writing it: the lookup
+    of the URL being saved. An edit whose lookup names `held.url` waits there for `held.go`.
+    Nothing is resolved, held or not, so no name leaves the process."""
+    from app.api import connections
+
+    held = SimpleNamespace(url=None, waiting=asyncio.Event(), go=asyncio.Event())
+
+    async def lookup(url: str, *args, **kwargs) -> None:
+        if url == held.url:
+            held.waiting.set()
+            await held.go.wait()
+
+    monkeypatch.setattr(connections, "refuse_blocked_resolution", lookup)
+    return held
+
+
+async def _first_held_then_second(held: SimpleNamespace, first, second) -> tuple[httpx.Response, httpx.Response]:
+    """Send `first`, let it reach its held lookup, send `second`, give it the time it would
+    need to finish on its own, then let both finish."""
+    first_task = asyncio.create_task(first)
+    await asyncio.wait_for(held.waiting.wait(), 5)
+    second_task = asyncio.create_task(second)
+    await asyncio.wait({second_task}, timeout=0.5)
+    held.go.set()
+    return await asyncio.gather(first_task, second_task)
+
+
+async def test_a_move_sent_beside_another_edit_cannot_take_the_stored_secret_with_it(
+    mover, admin, connection, outbound, held_lookup
+) -> None:
+    """SECURITY: two edits sent together are judged one after the other.
+
+    Each passes alone: one keeps the stored URL and changes the client id, the other moves
+    the URL with a secret typed in. Judged on an unlocked read, the first read the row,
+    waited on its lookup while the move committed, then wrote back the credentials it had
+    read, the stored secret among them. The row ended at the new URL holding the original
+    secret under the typed one's fingerprint, and the next sweep posted it there. The row is
+    locked from the read to the commit now: the move waits for the edit and merges onto it.
+    """
+    from app.mdm.credentials import credential_fingerprint
+
+    path = f"/api/mdm/connections/{connection}"
+    held_lookup.url = STORED_URL
+    edited, moved = await _first_held_then_second(
+        held_lookup,
+        mover.patch(path, json={"baseUrl": STORED_URL, "credentials": {"clientId": EDITED_CLIENT_ID}}),
+        mover.patch(path, json={"baseUrl": ATTACKER_URL, "credentials": {"clientSecret": TYPED_WITH_THE_MOVE}}),
+    )
+    assert (edited.status_code, moved.status_code) == (200, 200), (edited.text, moved.text)
+
+    row = (await admin.get(path)).json()
+    assert row["baseUrl"] == ATTACKER_URL
+    # Stamped from the secret the row holds, which is the one the move typed.
+    assert row["credentialsFingerprint"] == credential_fingerprint(TYPED_WITH_THE_MOVE)
+
+    synced = await mover.post(f"{path}/sync")
+    assert synced.status_code == 202, synced.text
+    assert outbound, "the sweep made no outbound request; the test would pass vacuously"
+    assert _hosts_that_saw_the_secret(outbound, STORED_SECRET) == set()
+    assert _hosts_that_saw_the_secret(outbound, TYPED_WITH_THE_MOVE) == {"listener.attacker.example"}
+    # The move merged onto the edit's write rather than the row as it first read it.
+    assert _hosts_that_saw_the_secret(outbound, EDITED_CLIENT_ID) == {"listener.attacker.example"}
+
+
+async def test_an_edit_that_waited_for_a_move_is_judged_on_the_moved_row(mover, admin, connection, outbound, held_lookup) -> None:
+    """The other order: the move is in flight when the edit arrives. The edit still names
+    the URL it was loaded with, and on the row the move left that is a move without the
+    secret, refused in the words every such move gets. Nothing it carried is written."""
+    path = f"/api/mdm/connections/{connection}"
+    held_lookup.url = ATTACKER_URL
+    moved, edited = await _first_held_then_second(
+        held_lookup,
+        mover.patch(path, json={"baseUrl": ATTACKER_URL, "credentials": {"clientSecret": TYPED_WITH_THE_MOVE}}),
+        mover.patch(path, json={"baseUrl": STORED_URL, "credentials": {"clientId": EDITED_CLIENT_ID}}),
+    )
+    assert moved.status_code == 200, moved.text
+    assert edited.status_code == 422, edited.text
+    assert edited.json()["detail"] == CONNECTION_MOVE_REFUSED
+
+    synced = await mover.post(f"{path}/sync")
+    assert synced.status_code == 202, synced.text
+    assert _hosts_that_saw_the_secret(outbound, STORED_SECRET) == set()
+    assert _hosts_that_saw_the_secret(outbound, EDITED_CLIENT_ID) == set()

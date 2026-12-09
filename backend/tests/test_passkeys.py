@@ -183,7 +183,7 @@ def test_a_passkey_session_method_fits_the_column_that_records_it() -> None:
     assert all(len(method) <= width for method in passkeys.SESSION_METHODS)
 
 
-# --- every refusal has its line in docs/troubleshooting.md §37 (docs/diagnosability.md rule 4) -------------------
+# --- every refusal has its line in docs/troubleshooting.md §51 (docs/diagnosability.md rule 4) -------------------
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -195,13 +195,13 @@ def _flat(text: str) -> str:
 
 def _step_through() -> str:
     document = (_ROOT / "docs" / "troubleshooting.md").read_text()
-    heading = '## 37. "My passkey is not offered, or it is refused"'
-    assert heading in document, "§37's heading has been reworded"
+    heading = '## 51. "My passkey is not offered, or it is refused"'
+    assert heading in document, "§51's heading has been reworded"
     return _flat(document.split(heading, 1)[1].split("\n## ", 1)[0])
 
 
 def test_every_refusal_the_server_words_is_in_the_step_through() -> None:
-    """Each sentence a passkey refusal can end in, by its opening words: rewording the code without §37 fails here,
+    """Each sentence a passkey refusal can end in, by its opening words: rewording the code without §51 fails here,
     and so does the reverse."""
     from app.api.passkeys import SESSION_ONLY
     from app.core.auth import RECENT_FACTOR_REQUIRED
@@ -239,7 +239,7 @@ def test_every_refusal_the_server_words_is_in_the_step_through() -> None:
         words = sentence.split()[:7]
         opening = " ".join(words[: next((i for i, word in enumerate(words) if "://" in word), len(words))]).rstrip(",")
         assert len(opening.split()) >= 3, f"too few words before the address to look for: {sentence}"
-        assert opening in step_through, f"docs/troubleshooting.md §37 has no line for: {sentence}"
+        assert opening in step_through, f"docs/troubleshooting.md §51 has no line for: {sentence}"
 
 
 # The page's own sentences (frontend/src/i18n/en.ts), each a fragment that holds still across its placeholders.
@@ -261,7 +261,7 @@ _PAGE = (
     "LoonInspect's answer did not arrive or could not be read.",
     "Every session it signed in ends, this one included if it did.",
     "Your passkeys could not be read, which is not the same as having none. Reload the page.",
-    # What the page shows for a lockout in place of the server's 429 sentence (answerError), which §37 quotes too.
+    # What the page shows for a lockout in place of the server's 429 sentence (answerError), which §51 quotes too.
     "Too many failed attempts. Wait a few minutes and try again.",
 )
 
@@ -270,7 +270,7 @@ _PAGE = (
 def test_every_sentence_the_page_says_is_in_en_ts_and_the_step_through(fragment: str) -> None:
     english = _flat((_ROOT / "frontend" / "src" / "i18n" / "en.ts").read_text())
     assert fragment in english, f"frontend/src/i18n/en.ts no longer says: {fragment}"
-    assert fragment in _step_through(), f"docs/troubleshooting.md §37 has no line for: {fragment}"
+    assert fragment in _step_through(), f"docs/troubleshooting.md §51 has no line for: {fragment}"
 
 
 def test_a_name_keeps_no_invisible_characters_and_runs_of_spaces_close_up() -> None:

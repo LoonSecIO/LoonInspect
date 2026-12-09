@@ -164,7 +164,11 @@ export function SetupPage() {
                 checked={share}
                 onChange={(event) => setShare(event.target.checked)}
               />
-              <span className="text-xs text-muted-foreground">{t.auth.sharingChoice}</span>
+              <span className="text-xs text-muted-foreground">
+                {t.auth.sharingChoice}
+                {/* What "pseudonymous" costs, inside the label: it is part of what the box consents to. */}
+                <span className="mt-1 block">{t.auth.sharingChoiceDetail}</span>
+              </span>
             </label>
             {/* The update check (#819), said beside the sharing choice: a statement, not a choice, so outside its label. */}
             <p className="px-1 text-xs text-muted-foreground">{t.updateCheckNotice.setup}</p>

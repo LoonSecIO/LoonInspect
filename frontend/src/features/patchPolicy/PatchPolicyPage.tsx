@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { listJamfPatchTitles } from "@/features/jamfPatch/api";
 import { AppPicker } from "@/features/patchPolicy/AppPicker";
@@ -9,6 +9,7 @@ import { SLIDER_STOPS, isSliderStop, type ReadResult, type SliderStop } from "@/
 import { REPLAY_INDEX, loadReplay } from "@/features/patchPolicy/replayIndex";
 import { ReplayView } from "@/features/patchPolicy/ReplayView";
 import {
+  WALK_SOURCES,
   channelsSetAside,
   defaultTrack,
   esrFoldedIn,
@@ -25,7 +26,7 @@ import {
 import { reasonWords, type WalkCopy } from "@/features/patchPolicy/walkCopy";
 import { WalkControls } from "@/features/patchPolicy/WalkControls";
 import { WalkView } from "@/features/patchPolicy/WalkView";
-import { describeFeed, getPatchPolicyApps, type PatchPolicyAppsResponse } from "@/features/support/patchPolicyFeed";
+import { PATCH_POLICY_FEED_ANCHOR, describeFeed, getPatchPolicyApps, type PatchPolicyAppsResponse } from "@/features/support/patchPolicyFeed";
 import { useLocale } from "@/i18n/LocaleContext";
 
 /** `/apps`'s answer: the response, or the status of a read that failed (null for no answer). */
@@ -203,6 +204,9 @@ export function PatchPolicyPage() {
   }, [entry]);
 
   const indexed = useMemo(() => (apps ? apps.map((each) => ({ id: each.app, name: each.name, bundleIds: each.bundleIds })) : REPLAY_INDEX), [apps]);
+  const withoutDates = useMemo(() => new Set(apps?.filter(item =>
+    !item.tracks.some(track => WALK_SOURCES.some(source => sourceTrack(item, source, track.track)?.available))
+  ).map(item => item.app)), [apps]);
   const pickable = useMemo(() => pickerApps(titles ?? [], indexed), [titles, indexed]);
   // Replaced, not pushed: a drag across the slider is one visit, not six. A new app, track, source
   // or window starts the CVE list on its first page, and a new app on its own default track.
@@ -239,14 +243,15 @@ export function PatchPolicyPage() {
       {appsRead !== null && (
         <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           {/* Stays beside the walk on a wide screen, under the navbar, while the tables scroll. */}
-          <div className="space-y-2 lg:sticky lg:top-24 lg:self-start">
+          <div className="space-y-2 lg:sticky lg:top-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] lg:self-start">
             <AppPicker
               apps={pickable}
               selected={walking ? (app?.app ?? null) : (entry?.id ?? null)}
               onSelect={(id) => set({ app: id })}
               copy={copy}
-              labels={walking ? { has: words.appInData, none: words.appNoReference } : undefined}
+              feed={walking ? { has: words.appInData, none: words.appNoReference, withoutDates } : undefined}
             />
+            {fallback && <Link className="block text-sm underline" to={`/settings/support#${PATCH_POLICY_FEED_ANCHOR}`}>{copy.feedStatus}</Link>}
             {titles === null && <p className="text-xs text-muted-foreground">{copy.catalogLoading}</p>}
             {/* Without the catalog the list is the walk's apps or the build's replays: each mode says which. */}
             {catalogFailed && <p className="text-xs text-destructive">{(walking ? words : copy).catalogFailed}</p>}

@@ -41,8 +41,12 @@ remains the evidence fallback. Only completed/cached meaningful-change briefings
 ## Evidence and prompt
 
 Code owns all counts and comparisons. The model receives at most 2400 UTF-8 bytes of compact fact
-lines plus 800 bytes of preference, not raw inventory, device identity or CVE lists. Omitted lines
-are counted. It returns at most 180 tokens of advisory prose. Bounded/plain-text/numeric checks
+lines plus 800 bytes of preference, not raw inventory, device identity or CVE lists. They
+travel as one JSON object, apart from the instructions, with format and control characters and
+model control tokens removed. Security, disk encryption and OS lines come before app and
+extension attribute lines, so the budget drops the latter first. Omitted lines
+are counted. It returns at most 180 tokens of advisory prose. Bounded/plain-text/numeric checks,
+and refusals of links, hidden characters and bare "nothing changed" replies,
 reject unsupported output; they do **not** prove semantic accuracy. A shortened version such as
 `128` when only `128.0.1` occurs in the facts is conservatively refused as `unsupported_number`.
 The detailed deterministic evidence remains authoritative for SOAR decisions.
@@ -95,6 +99,57 @@ have a two-minute recovery lease. Rate-limit/timeouts/unreachable failures retry
 Cache keys include tenant isolation, selected configuration, prompt version and complete evidence.
 A process crash after inference can repeat the call; exactly-once inference is not promised.
 
+### Ollama memory limit
+
+Ollama runs some models on its MLX runner: `ollama ps` names it in the RUNNER column, and the
+`-mlx` tags use it. That runner keeps every prompt it has answered as reusable history, and bounds
+the history only by the memory the Mac has free. Ollama has no setting for it, and a context length
+is a sizing hint there, not a cap. A summary run sends one distinct prompt per changed Mac, so the
+model grows with every summary. Measured 2026-12-03 on Ollama 0.40.19 with a 27B model: 17 GiB
+loaded, 36 GiB after 47 summary-sized prompts, about 0.4 GiB per prompt. One summary run had sent
+1,072 prompts in an hour when its runner stopped answering.
+
+So the summary worker holds the model to a limit itself. After every fifth summary an Ollama card
+answers, it reads Ollama's list of loaded models. When the model runs on that runner and holds more
+than `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (default `4`) beyond its starting size, both workers stop
+sending, Ollama is asked to unload the model, and the workers resume once Ollama no longer lists it.
+The model loads again on the next summary. `0` turns the limit off. LoonInspect.app passes no such
+setting to its backend, so it always runs at the default.
+
+The starting size is the model's installed size, the SIZE `ollama list` shows, or the least the
+worker has seen the model hold just after a summary when that is lower. Some models load well under
+their installed size: one measured 2026-12-04 on Ollama 0.40.21 is 33.4 GiB installed and holds 22.8
+GiB loaded. Measured from its installed size it reached 38.1 GiB before the limit unloaded it;
+measured from what it held it peaked at 28.2 GiB, with six unloads in 192 summaries. The worker
+keeps the starting size in memory, per Ollama address and model build, and learns it again after the
+backend restarts. Until a first unload it may start from a size the model had already grown to,
+never from more than its installed size.
+
+The pause is the working part. Ollama unloads a model only while no request is running on it, and
+two workers sending back to back never leave it idle: an unload request alone was accepted three
+times in a row while the model grew from 18.7 to 26.3 GiB. With the pause, the same load unloaded
+three times in 48 summaries, about 2 seconds each, peaked at 22.7 GiB and failed no summary. The
+workers wait at most 75 seconds, which covers a summary already in flight at its 60-second limit; a
+model still loaded after that is being used by something else, and the log says so. The model can
+pass the limit by what five prompts add, about 2 GiB in that measurement, so leave that much room
+above the limit.
+
+The limit applies to an OpenAI-compatible card whose **Service type** is **Ollama**, a card set to
+prefer a loaded model, and a card left on **Automatic** at Ollama's standard local address (port
+11434, path `/v1`). A model on Ollama's other runner takes its memory once at load and is never
+unloaded. Only inventory summaries run the check. While a model loads again, the Prompt bar and
+Explain wait for it as they do for any first request.
+
+The check uses Ollama's own routes beside `/v1`: `GET /api/ps`, `GET /api/tags` the first time a
+model is seen, and `POST /api/generate` with `keep_alive: 0` to unload. They carry the model's name
+and nothing of the fleet. Each check is one AI share-log row, feature `ollama_memory_limit`, with no
+fields. A pinned card's API key is not sent to those routes; a card that prefers a loaded model
+already sends its key there to list models.
+
+The container log says every unload, and every check that could not hold the limit, with what to
+check next. [Troubleshooting §50](troubleshooting.md#50-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
+is the step-through.
+
 ## Wire contract
 
 One `device.inventory.summary` event, stamped with registered `loon:inventory:summary`, is sent
@@ -117,7 +172,7 @@ for independent review; once shipped it follows the frozen additive-only contrac
 | `summaryProvider` | `apple_fm` or `openai_compatible`. |
 | `requestedModel` | Optional string naming the model LoonInspect asked to generate the briefing. Cached summaries carry the original request's model when recorded. |
 | `reportedModel` | Optional string naming the model the provider reported in its response. Cached summaries carry the original response's model when recorded. |
-| `promptVersion` | String identifying the prompt contract (`inventory-1`). |
+| `promptVersion` | String identifying the prompt contract (`inventory-2`). |
 | `shortSummary` | Validated advisory string, always present on emitted briefings. |
 | `advisory` | Boolean, always true. |
 | `corpusAsOf` | Array of available corpus timestamp strings; empty if unavailable. |
@@ -189,11 +244,12 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | `http_status` | The provider refused the request. Test its model, key and endpoint in Settings > AI. |
 | `malformed` | The provider returned an unsupported response shape. Check OpenAI-compatible API support. |
 | `too_large` | The provider response exceeded the size limit. Check the model's response behavior. |
+| `listener_unverified` | LoonInspect.app only: nothing was sent, because no program in the macOS user account running LoonInspect was found listening at the provider's loopback address, and another user account on this Mac may hold that port. Start fm serve or the model server in this user account (troubleshooting §48). |
 | `unsupported_number` | The reply introduced a numeric token absent from the facts, including a shortened version. Check model choice or customer emphasis; full evidence remains authoritative. |
 | `unsupported_no_change` | The reply claimed no changes despite changed evidence. Check model choice and customer emphasis. |
 | `invalid_summary` | The reply was empty, too long, multiline or contained markup. Check model choice and output behavior. |
 | `endpoint_refused` | Endpoint safety or key validation refused the saved configuration. Re-save and test it in Settings > AI. |
-| `apple_model_refused` | The Apple card uses only Apple's on-device model, system. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the Apple Foundation Models via Docker Desktop card again in Settings › AI with the model system. |
+| `apple_model_refused` | The Apple card uses only Apple's on-device model, system. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the Apple Foundation Models card again in Settings › AI with the model system. |
 | `internal_error` | The summary worker encountered an unexpected error. Check the exception type and stack locations in container logs and report the summary ID. |
 
 posture_snapshot: none

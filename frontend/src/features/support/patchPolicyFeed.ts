@@ -7,6 +7,8 @@ import type { Translations } from "@/i18n/en";
  * backend's own (`app.core.patch_policy_feed.sentence_for`) in a test.
  */
 
+export const PATCH_POLICY_FEED_ANCHOR = "patch-policy-data";
+
 export type PatchPolicyFeedState =
   | "tier_off"
   | "never"

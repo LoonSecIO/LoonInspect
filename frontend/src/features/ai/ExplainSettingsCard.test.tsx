@@ -21,14 +21,18 @@ it("opens off, discloses fields and destination as selections change, and saves 
   vi.mocked(apiRequest).mockResolvedValueOnce(settings).mockResolvedValueOnce({
     enabled: true, provider: "anthropic", sources: ["change_log"]
   });
-  render(<LocaleProvider><ExplainSettingsCard saved={{ anthropic: config }} canWrite /></LocaleProvider>);
+  const openConnection = vi.fn();
+  render(<LocaleProvider><ExplainSettingsCard saved={{ anthropic: config }} canWrite openConnection={openConnection} /></LocaleProvider>);
   const toggle = await screen.findByRole("checkbox", { name: "Enable Explain this" });
   expect((toggle as HTMLInputElement).checked).toBe(false);
   expect(screen.getByText("os_build")).toBeDefined();
   expect(screen.queryByText("changed_field")).toBeNull();
   fireEvent.click(toggle);
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "anthropic" } });
-  expect(screen.getByText(/https:\/\/model.example · test-model/)).toBeDefined();
+  expect(screen.getByText("Destination: https://model.example")).toBeDefined();
+  expect(screen.getByText("Pinned model: test-model")).toBeDefined();
+  fireEvent.click(screen.getByRole("link", { name: "Configure this connection under Endpoint" }));
+  expect(openConnection).toHaveBeenCalledWith("anthropic");
   fireEvent.click(screen.getByLabelText("Inventory"));
   expect(screen.queryByText("os_build")).toBeNull();
   expect(screen.getByText("No model fields are registered for the selected sources.")).toBeDefined();
@@ -43,9 +47,23 @@ it("opens off, discloses fields and destination as selections change, and saves 
 
 it("keeps disclosure visible to read-only administrators", async () => {
   vi.mocked(apiRequest).mockResolvedValue(settings);
-  render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite={false} /></LocaleProvider>);
-  expect(await screen.findByText("os_build")).toBeDefined();
+  render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite={false} openConnection={vi.fn()} /></LocaleProvider>);
+  const field = await screen.findByText("os_build");
+  expect(field.closest("details")?.open).toBe(false);
+  fireEvent.click(screen.getByText("Fields eligible to be sent (1)"));
+  expect(field.closest("details")?.open).toBe(true);
   expect(screen.getByRole("button").closest("fieldset")?.disabled).toBe(true);
+});
+
+it("shows the saved Ollama selection policy instead of presenting a pinned model as the destination", async () => {
+  vi.mocked(apiRequest).mockResolvedValue({ ...settings, provider: "openai_compatible" });
+  const ollama: SavedConfig = { ...config, provider: "openai_compatible", model: "unused-pin",
+    ollamaPolicy: { preferences: ["preferred"], fallback: "backup" } };
+  render(<LocaleProvider><ExplainSettingsCard saved={{ openai_compatible: ollama }} canWrite openConnection={vi.fn()} /></LocaleProvider>);
+  expect(await screen.findByText("Prefer a loaded Ollama model")).toBeDefined();
+  expect(screen.getByText("Model preference order: preferred")).toBeDefined();
+  expect(screen.getByText("Fallback model: backup")).toBeDefined();
+  expect(screen.queryByText(/unused-pin/)).toBeNull();
 });
 
 it.each([
@@ -54,7 +72,7 @@ it.each([
   { ...settings, disclosure: { ...settings.disclosure, inventory: [42] } }
 ])("keeps the editor closed when the server cannot supply a complete disclosure", async (response) => {
   vi.mocked(apiRequest).mockResolvedValue(response);
-  render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite /></LocaleProvider>);
+  render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite openConnection={vi.fn()} /></LocaleProvider>);
   expect((await screen.findByRole("status")).textContent).toBe("Could not load Explain settings. Reload this page to retry.");
   expect(screen.queryByRole("button")).toBeNull();
 });
