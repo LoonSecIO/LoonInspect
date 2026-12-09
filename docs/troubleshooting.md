@@ -5648,7 +5648,9 @@ password.***
    signs in with the new password and the code. With no other administrator, the break-glass
    account resets it, or the owner changes it under **My Account › Change password** once the
    lock has ended. Read this account's `auth.login.succeeded` records for a sign-in nobody
-   recognises.
+   recognises. An owner who holds a passkey can sign in with it meanwhile: the lock holds codes,
+   and a passkey's answer is not one (§51 step 17). A reset leaves passkeys in place, so look at the
+   account's passkey count on **Settings › Accounts** too, for one its owner did not add.
 4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
    The app sees one address for everyone, so the address lockout is shared too, and one person's
    wrong codes can refuse everyone at that address. A container behind a proxy needs
@@ -5721,6 +5723,10 @@ step below is one of them; outside the minute of a change to the account, none o
    audit file's `auth.login.succeeded` entries around the change for the address it came from.
 4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
    a password step taken before it (§20 step 2). Start again with the current password.
+5. **A browser signed in with a passkey is back at the sign-in page** after a password change, a reset or
+   a disable: those end passkey sessions as they end password ones, a passkey sign-in finishing at that
+   moment included. The passkey itself is not ended: sign in with it again, unless the account is
+   disabled (§51 step 7). When the reset was because someone else held the password, §51 step 18.
 
 ## 47. "LoonInspect.app says another program answered on its port"
 
@@ -5988,7 +5994,10 @@ check the reason in `docker compose logs app --since 30m`.
       host than this page's, …***: what the password manager or key made is not a passkey LoonInspect can use.
       Use another, and report the one that made it (§8);
     - ***Adding or removing a passkey requires a signed-in browser session***: an API token asked. A leaked token
-      must not add a way in, so only a signed-in browser adds or removes a passkey.
+      must not add a way in or take the owner's away, so only a signed-in browser adds or removes a passkey, as
+      §37 says of every account change. `docker compose logs app` has `session-only route refused an API token`
+      with the path, and the audit file an `authz.denied` entry with `reason: session_only`. Listing them
+      (`GET /api/auth/passkeys`) still answers a token.
 13. ***The browser's answer could not be read as a passkey. …***, ***This browser has no passkey or security key
     it can use here. …*** or ***The passkey request failed in this browser before LoonInspect saw an answer. …***
     The browser, an extension or a password manager sent something that is not a passkey, or failed on its own.
@@ -6010,7 +6019,9 @@ check the reason in `docker compose logs app --since 30m`.
     found*** is one already removed, in another tab. An administrator's Accounts › **Remove passkey** (or *Remove N
     passkeys*) removes every passkey of another account and signs out every session it has; it answers ***You
     cannot remove your own passkeys here. Remove them under My Account › Passkeys.*** for your own, and ***That
-    account has no passkeys to remove.*** when there are none left.
+    account has no passkeys to remove.*** when there are none left. From an API token it answers §37's
+    ***Account changes require a signed-in browser session…***: sign in to a browser and use **Settings ›
+    Accounts**.
 16. ***Your passkeys could not be read, which is not the same as having none. Reload the page.*** The page's own,
     under *Passkeys* on My Account: the list read had no answer it could use, so the section lists no passkey and
     offers no **Remove**. Reload the page; the sign-in page instead means the session had ended, so sign in and come
@@ -6019,6 +6030,18 @@ check the reason in `docker compose logs app --since 30m`.
     reload means the read never reached the app, and a `"status_code": 200` means its answer never reached the page:
     either way, look at what sits between ([a proxy in front](#a-proxy-in-front-answers-for-itself)). A
     `"status_code"` of 500 or more: report those lines (§8).
+17. ***Too many failed attempts for this account. Its second step is locked for an hour, …*** on the code after
+    the password (§44), and the account holds a passkey: sign in with the passkey. The second step's lock and its
+    counts are about codes; a passkey sign-in neither waits on them nor clears them, so whoever is sending the
+    codes gets no fresh count from the owner signing in. The address lockout (§20 step 4) does not hold a passkey
+    sign-in either, but it does hold **Add a passkey**, which starts with the current password.
+18. **A passkey session ended by a password change, a reset or a disable** (§46 step 5). Those end every session
+    the account has, passkey ones included, and a passkey sign-in finishing at that moment too: the containment
+    waits for it, then ends it. They do not remove the passkeys: each still signs in afterwards. When the reset or
+    disable was because someone else held the password, list the account's passkeys (**Settings › Accounts**
+    shows how many; the owner sees each under *Passkeys* with *Added …*), and if one is not the owner's, an
+    administrator removes them all with **Remove passkey** (*Remove N passkeys* when there are several) and
+    the owner adds theirs again.
 
 **AG.** A passkey is not offered where *Passkeys* offers **Add a passkey** (step 1), or one listed at this host on
 an active account is refused as not accepted (step 7). Report the browser and its version, the address in the

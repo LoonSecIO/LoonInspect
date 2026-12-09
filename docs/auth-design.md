@@ -274,7 +274,7 @@ Two rules added during implementation, neither in the original sketch:
 
 **Minting a token requires an interactive session — a token cannot create another token.** Without this, a leaked token issues a replacement, and revoking the original stops containing the compromise. It's a three-line check that turns token revocation back into an actual containment action.
 
-**Account management requires an interactive session too (2026-12-09).** The same containment argument covers anything a token could leave behind that outlives it: an account created with a password the caller chose, a role granted, a password reset, a second factor removed, the two-step policy turned off. A token narrowed to `account:write` could otherwise create an Admin — every permission, not the one it was given — and that Admin survives the token's revocation. So every write under `/api/accounts` and `PUT /api/settings/mfa-policy` answer a signed-in browser session only (`require_session` in `core/auth.py`, 403 naming the rule); reads stay open to tokens. Scripted provisioning was the alternative weighed — a role ceiling refusing a grant above the token's own scopes — and set aside: it keeps the reset and factor-removal lockouts, and the provisioning this design plans is SCIM (§3.5), which arrives on its own endpoint with a service-account token and creates IdP-managed accounts with no password to choose.
+**Account management requires an interactive session too (2026-12-09).** The same containment argument covers anything a token could leave behind that outlives it: an account created with a password the caller chose, a role granted, a password reset, a second factor removed, the two-step policy turned off. A token narrowed to `account:write` could otherwise create an Admin — every permission, not the one it was given — and that Admin survives the token's revocation. So every write under `/api/accounts` and `PUT /api/settings/mfa-policy` answer a signed-in browser session only (`require_session` in `core/auth.py`, 403 naming the rule); reads stay open to tokens. Passkeys (§4.10) follow it: an administrator's removal of another account's passkeys is a write under `/api/accounts`, and a person's own **Add a passkey** and **Remove** on My Account are `require_session` routes too, since a passkey a token added would be a way in that outlives it; the list of one's own stays readable by a token. Scripted provisioning was the alternative weighed — a role ceiling refusing a grant above the token's own scopes — and set aside: it keeps the reset and factor-removal lockouts, and the provisioning this design plans is SCIM (§3.5), which arrives on its own endpoint with a service-account token and creates IdP-managed accounts with no password to choose.
 
 ### 4.4 Default-deny enforcement
 
@@ -309,7 +309,7 @@ DB-backed failed-attempt counter with exponential backoff, keyed on `(email, ip)
 - **Per account, from every address together:** the tenth refused answer within an hour of the one before locks the account's second step for an hour, for everyone, the right code included. The lock writes `auth.mfa.locked` to the account's **tenant** trail (the refused codes before it are in the system trail, where unauthenticated failures go) and a WARNING, `second step locked for an hour: …`, that names the next check: if the owner did not send them, the password is known, and another administrator resets it. Answers are counted in one statement *before* the code is checked, so answers sent together cannot all be checked against one stale count. The password step is not locked: whoever holds the password can still mint a challenge, and the lock holds that challenge's answers too.
 - **Per challenge:** five answers, then *Start again from the password step*. A challenge is its account and expiry, signed (`core/mfa.py`), so two minted in one second are one challenge. Its row is a digest of the token and is dropped five minutes after its last answer.
 
-A sign-in through the second step clears all three counts. The password step alone clears none for an enrolled account: the code is the half still unproven, so a password step between wrong codes must not wipe the address's count. Not built: a per-account count on the **password** step. Anyone who knows an address could then lock its owner out without the password, so it waits for a ruling; the same per-address counter is all that password guessing meets today.
+A sign-in through the second step clears all three counts. A passkey sign-in (§4.10) neither waits on nor clears any of them: it is not a code, and clearing them would hand whoever is running up the account's count a fresh budget each time its owner signs in with a passkey. The password step alone clears none for an enrolled account: the code is the half still unproven, so a password step between wrong codes must not wipe the address's count. Not built: a per-account count on the **password** step. Anyone who knows an address could then lock its owner out without the password, so it waits for a ruling; the same per-address counter is all that password guessing meets today.
 
 **Whose address is counted.** The per-address counter, every session row and every audit record use the client address uvicorn reports, which `FORWARDED_ALLOW_IPS` decides (Phase 6 notes, §8). LoonInspect.app (`INSTANCE_KIND=mac-app`) believes no forwarded header at all: nothing sits in front of it, so any local process could otherwise name its own address. A container behind a proxy sets the proxy's address or subnet; `*` (or a `/0` network) is accepted with a startup warning, because uvicorn then takes the leftmost entry, which a proxy that appends to the header passes on as the caller wrote it.
 
@@ -435,10 +435,11 @@ checks, the challenge, the sentences) and `app/api/passkeys.py` (the routes); th
 Beside it: the COSE public key, the signature counter, the transports the browser reported, the two backup flags,
 the host (`rp_id`) and the name its owner gave it. A `local` or `totp` row leaves them all null.
 
-Passkey storage follows main’s historical group-projection repair `d1044b7e1c30`.
+Passkey storage follows main’s credential generation `1556c8342bee` (§4.3's containment; v1.5.1 floor).
 Run `alembic upgrade head` for both main and archived passkey installations. The migration
 planner uses the recorded passkey revision to apply missing steps and converge at
-`f958d63e1b21`. The upgrade preserves complete keys and recorded session proof times.
+`f958d63e1b21`, joining main at whatever `c955b7a2d4e2` revises (`migrations/env.py`), so an
+archived installation runs main's later migrations on the way. The upgrade preserves complete keys and recorded session proof times.
 Group coverage on historical observations stays unknown until a fresh read.
 
 Rolling back across the passkey schema retires the keys and their sessions before dropping key material.
@@ -475,13 +476,25 @@ mints the session in the same step, `auth_method` `passkey`. An unknown passkey,
 service account, a user handle that is not the account's and a signature that does not verify all get one
 sentence. The password lockout (§4.6) neither counts a refused passkey nor holds one back: it exists to slow the
 guessing of a low-entropy secret, a signature over a fresh challenge is not a guess, and a person who mistyped the
-password five times is the one most likely to reach for the passkey. The current-password check that starts
+password five times is the one most likely to reach for the passkey. The second step's per-account and
+per-challenge budgets (§4.6) do not hold one either, and a passkey sign-in clears none of the counts. The current-password check that starts
 **Add a passkey** does count, and waits on it, as a wrong code on *New recovery codes* does.
 
 Sign-in holds the account row lock while verifying and updating a key's signature counter and minting
 the session. Enrolment and administrative factor resets use the same lock. A reset sees keys saved
 before it acquired the lock, and a later enrolment checks the session's revocation under that lock.
 Zero-counter synced keys continue to rely on the single-use challenge.
+
+**The credential generation** (§4.3's containment, 2026-12-09). A passkey sign-in mints its session under the
+account's `credential_generation`, read while it holds the account row's lock, and authentication refuses a session
+whose generation the account has left, as for every other. Disabling the account, an administrator's password
+reset and a password change move the generation and revoke the account's sessions, so they end passkey sessions
+as they end password ones; one being written at that moment holds the lock, and the containment waits for it and
+then ends it. None of them removes a passkey: each signs in afresh afterwards, under the new generation. A
+containment against someone who held the password is therefore followed by a look at the account's passkeys, and
+the administrator's removal below if one is not its owner's. The factor-change and tenant-switch lock
+(`lock_active_session`) refuses a session the account's generation has left, and the switch carries the generation
+it reread there. Adding and removing a passkey are `require_session` writes (§4.3).
 
 **The policy** (`mfa_required`, §9): a session a passkey signed in satisfies it, and so does a password session
 that adds a passkey, whose ceremony proved the device and the person just then (`auth_method`
