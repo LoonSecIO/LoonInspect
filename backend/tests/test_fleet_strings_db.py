@@ -4,7 +4,9 @@ Against a real Postgres, through the real sweep and the suite's FakeJamf:
 
 1. One fixture Mac reports an application version longer than `installed_apps` holds and another
    with no version at all. The Mac records — the first version shortened and marked, the second
-   empty — and the sweep fails no device. Both used to fail that Mac on every sweep.
+   empty — and the sweep fails no device. Both used to fail that Mac on every sweep. So does an
+   app two Jamf patch titles match, with its version null or missing, once the catalog is loaded:
+   its patch answer carries both titles and no sentence, which the wire accepts.
 2. A Mac whose ingest still fails (a department id longer than its column: ids are not cut) counts
    as present, so it does not depart, and the Mac deleted in Jamf beside it still does. Its run-log
    line names the value and the Mac instead of telling the operator to check database health.
@@ -17,17 +19,35 @@ from __future__ import annotations
 import os
 
 import pytest
-from sqlalchemy import select
+import pytest_asyncio
+from sqlalchemy import delete, select
 
 from app.core.runs import TRIGGER_SWEEP
 from app.mdm.jamf.contract import SHORTENED
 from tests.jamf_fake import FakeJamf
 from tests.test_departure_db import COMPUTER, _departures, connection  # noqa: F401
+from tests.test_patch_matching_db import _forget_fixture_apps, catalog_rows  # noqa: F401
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
     pytest.mark.asyncio(loop_scope="session"),
 ]
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def _forget_catalog_rows(db, connection):  # noqa: F811
+    """Catalog rows outlive devices by design, and a shortened or empty version is a build no
+    other suite expects to find: remove this connection's, as tests/test_patch_matching_db.py
+    does for its own, before the connection's own teardown removes the devices."""
+    connection_id = connection.id  # read now: the rollback below expires it
+    yield
+    from app.models.schema import AppCatalogEntry, Device, InstalledApp
+
+    await db.rollback()
+    device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
+    hashes = select(InstalledApp.version_hash).where(InstalledApp.device_id.in_(device_ids))
+    await db.execute(delete(AppCatalogEntry).where(AppCatalogEntry.version_hash.in_(hashes)))
+    await db.commit()
 
 
 async def _lines(db, connection_id: int, message: str) -> list:
@@ -66,6 +86,44 @@ async def test_a_version_too_long_and_a_null_one_record_the_mac_shortened_and_em
     assert len(rows) == len(jamf.real["applications"])
     assert versions[long_app["name"]] == "9" * 63 + SHORTENED
     assert versions[null_app["name"]] == ""
+
+
+@pytest.mark.parametrize("absent", ["null", "missing"])
+async def test_an_app_two_patch_titles_match_records_with_no_version(
+    db,
+    jamf: FakeJamf,
+    connection,  # noqa: F811
+    catalog_rows,  # noqa: F811
+    absent: str,
+) -> None:
+    from app.mdm import service
+    from app.mdm.patch.matching import cached_title_names
+    from app.mdm.snapshot import patch_answer
+    from app.models.schema import Device, InstalledApp
+
+    camtasia = next(app for app in jamf.real["applications"] if app["bundleId"] == "com.techsmith.camtasia2022")
+    if absent == "null":
+        camtasia["version"] = None
+    else:
+        del camtasia["version"]
+    await _forget_fixture_apps(db, jamf)
+
+    result = await service.sweep_jamf_connection(db, connection, trigger="sweep")
+    assert result.ok and result.devices_failed == 0, result
+
+    row = (
+        await db.execute(
+            select(InstalledApp)
+            .join(Device, Device.id == InstalledApp.device_id)
+            .where(Device.mdm_connection_id == connection.id, Device.external_id == jamf.real["id"])
+            .where(InstalledApp.bundle_id == camtasia["bundleId"])
+        )
+    ).scalar_one()
+    assert row.version == "" and sorted(row.jamf_title_ids) == ["514", "608"]
+    assert row.sentence_title_id is None and row.releases_missed is None and row.patch_available_since is None
+    answer = patch_answer([row], cached_title_names())[(row.name, row.bundle_id, "")]
+    assert answer.supported and answer.jamf_patch.reference_title_id in {"514", "608"}
+    assert answer.jamf_patch.sentence_title_id is None
 
 
 async def test_a_mac_that_fails_to_record_counts_as_present_and_a_deleted_one_still_departs(
