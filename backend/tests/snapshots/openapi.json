@@ -16353,7 +16353,7 @@
     },
     "/api/auth/login/mfa": {
       "post": {
-        "description": "The second sign-in step (#653): the challenge from the password step plus a code or a\nrecovery code. Failures share the password lockout.",
+        "description": "The second sign-in step (#653): the challenge from the password step plus a code or a\nrecovery code. Failures share the password lockout, and count against the account and the\nchallenge besides (the budgets at the top of this module).",
         "operationId": "login_mfa_api_auth_login_mfa_post",
         "requestBody": {
           "content": {
