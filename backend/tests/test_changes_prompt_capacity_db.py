@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import time
 
 import httpx
@@ -26,7 +27,6 @@ from app.ai.adapters import ACCOUNT_BUSY
 from tests.test_changes_prompt_db import (  # noqa: F401 — fixtures
     WIRESHARK,
     _reply,
-    _saved,
     _switches,
     accounts,
     clean,
@@ -44,11 +44,17 @@ MODEL_SECONDS, DEADLINE_SECONDS = 1.0, 3.0
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def model(db, clean, seeded, monkeypatch):
+async def model(db, clean, seeded, client, monkeypatch):
     """AI on, the two-slot card saved, a model that answers in a second, the deadline scaled to 3 s.
     Returns the questions in the order they reached the model."""
     await _switches(db, flag=True, consent=True)
-    await _saved(db, "openai_compatible")
+    # The card's address is a loopback port bound here and never listened on, so nothing can answer
+    # at it and its destination check looks up no name; the transport below answers instead.
+    nobody = socket.socket()
+    nobody.bind(("127.0.0.1", 0))
+    card = {"model": "capacity-model", "baseUrl": f"http://127.0.0.1:{nobody.getsockname()[1]}/v1"}
+    saved = await client.put("/api/system/ai/configs/openai_compatible", json=card)
+    assert saved.status_code == 200, saved.text
     arrived: list[str] = []
 
     async def answer(request: httpx.Request) -> httpx.Response:
@@ -58,7 +64,10 @@ async def model(db, clean, seeded, monkeypatch):
 
     monkeypatch.setattr("app.api.changes_prompt.transport_override", httpx.MockTransport(answer))
     monkeypatch.setattr("app.api.changes_prompt.CALL_TIMEOUT_SECONDS", DEADLINE_SECONDS)
-    return arrived
+    try:
+        yield arrived
+    finally:
+        nobody.close()
 
 
 async def _ask(person: httpx.AsyncClient, question: str) -> tuple[str, dict | None, float]:
