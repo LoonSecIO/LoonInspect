@@ -7,6 +7,8 @@ import uuid
 from typing import Any
 
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
@@ -255,3 +257,153 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
+
+
+_MIB = 1024 * 1024
+
+# The largest request body this process reads. Authentication is a route dependency
+# (`Depends(authenticate)` on the app, app.main), and FastAPI reads a route's whole body
+# before it solves a route's dependencies — so without a ceiling ahead of routing, a
+# caller with no session could make any route that takes a body hold as much as it cared
+# to send, in memory, before the 401; and sign-in is open to everyone in any case.
+#
+# 2 MiB because nothing the app is sent comes near it: no route takes a file, a Jamf Pro
+# webhook is a few KiB, the largest bodies the pages send are lists of names or hashes (a
+# catalog lookup, at most three lists of 500 hashes, is about 100 KiB), and the MCP
+# transport refuses anything over 256 KiB on its own (app.mcp.server). A constant rather
+# than a setting, for the reason that one is: the app knows its own traffic, so there is
+# nothing here for an operator to tune. SPLUNK_HEC_MAX_REQUEST_BYTES is a setting because
+# it is the *receiver's* limit, which only the operator knows. A proxy in front should cap
+# bodies too (README, "Behind a reverse proxy"): this bounds what one request can cost the
+# process, not how many arrive.
+MAX_REQUEST_BODY_BYTES = 2 * _MIB
+
+
+def _size(limit: int) -> str:
+    return f"{limit / _MIB:g} MiB"
+
+
+def request_body_too_large(limit: int = MAX_REQUEST_BODY_BYTES) -> str:
+    """The 413's `detail`, the same whether the body declared its length or not."""
+    return (
+        f"The request body is larger than the {_size(limit)} this server accepts, so it was refused "
+        "without being read. No LoonInspect page or Jamf Pro webhook sends a body that large; check "
+        "the script or integration that sent this one."
+    )
+
+
+class RequestBodyTooLarge(HTTPException):
+    """Raised from `receive` once a body passes the ceiling.
+
+    An HTTPException on purpose: FastAPI turns any other error raised while it reads a
+    body into a bare 400 ("There was an error parsing the body"), but re-raises this one,
+    so the app's own handler answers it in the usual `{"detail": …}` shape. A reader that
+    lets it escape instead (a plain ASGI route) is answered by RequestBodyLimitMiddleware.
+    """
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(status_code=413, detail=request_body_too_large(limit), headers={"Connection": "close"})
+
+
+def _declared_length(scope: Scope) -> int | None:
+    for key, value in scope.get("headers", []):
+        if key == b"content-length":
+            try:
+                return int(value)
+            except ValueError:
+                # uvicorn's parser refuses a length that is not a number before the app is
+                # called; if one gets here anyway, the bytes are counted instead.
+                return None
+    return None
+
+
+def _log_refusal(scope: Scope, limit: int, declared: int | None) -> None:
+    client = scope.get("client")
+    # Rule 2 of docs/diagnosability.md: the line names the next check. The `request` line
+    # RequestContextMiddleware writes after it carries the same request id and the 413.
+    logger.warning(
+        "request body refused: larger than the %s this server accepts, and no LoonInspect page or "
+        "Jamf Pro webhook sends one that large. Check what is sending from client_ip to this path; "
+        "a proxy in front should refuse such bodies before they reach this process (README, "
+        '"Behind a reverse proxy")',
+        _size(limit),
+        extra={
+            "path": scope.get("path", ""),
+            "client_ip": client[0] if client else None,
+            # Null when the body was sent without a length and counted past the ceiling.
+            "declared_bytes": declared,
+        },
+    )
+
+
+def _refusal(limit: int) -> JSONResponse:
+    exc = RequestBodyTooLarge(limit)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
+class RequestBodyLimitMiddleware:
+    """Refuses a request body over MAX_REQUEST_BODY_BYTES with a 413 before the app has
+    buffered it: on its declared Content-Length without reading a byte of it, and a body
+    sent without one (chunked) as soon as the bytes counted through `receive` pass the
+    ceiling, so at most one more chunk than the ceiling is ever held.
+
+    Counted as the app reads, rather than read ahead as the MCP SDK's own limit does: a
+    route that never reads its body still reads none of it, and nothing is held twice.
+    Pure ASGI for the reasons RequestContextMiddleware gives. Registered first in main.py
+    so it ends up innermost, directly ahead of routing: its 413 then passes out
+    through RequestContextMiddleware, which logs it under a request id, and
+    SecurityHeadersMiddleware, which stamps it like any other response.
+
+    The 413 carries `Connection: close`. The rest of a refused body is still on the
+    socket, and uvicorn would otherwise read and discard all of it to keep the
+    connection open for a next request.
+    """
+
+    def __init__(self, app: ASGIApp, max_body_bytes: int = MAX_REQUEST_BODY_BYTES) -> None:
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        limit = self.max_body_bytes
+        declared = _declared_length(scope)
+        if declared is not None and declared > limit:
+            _log_refusal(scope, limit, declared)
+            await _refusal(limit)(scope, receive, send)
+            return
+
+        received = 0
+        refused = False
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal received, refused
+            if refused:
+                # Never read past the ceiling, whatever the reader did with the first refusal.
+                raise RequestBodyTooLarge(limit)
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    refused = True
+                    _log_refusal(scope, limit, declared)
+                    raise RequestBodyTooLarge(limit)
+            return message
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except RequestBodyTooLarge:
+            # A reader that let the refusal escape rather than answer it. Answered here,
+            # unless a response is already under way and there is nothing left to say on it.
+            if response_started:
+                raise
+            await _refusal(limit)(scope, receive, send)

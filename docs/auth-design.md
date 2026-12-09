@@ -284,6 +284,8 @@ The default holds outside `/api/` too. The only open routes there are the webhoo
 
 "Public" here means *exempt from session auth*, not unauthenticated. `/webhooks/` is on the list because it authenticates with its own per-connection header credential (§4.7), implemented in #14.
 
+**A body is read before the gate runs.** FastAPI reads and parses a route's body before it solves the route's dependencies, `authenticate` among them, so default-deny decides who may *use* a route, not whose body the process reads: a body that is not JSON is refused `422` before the caller is asked who they are, and a JSON one is parsed in full before the `401`. What bounds that is the request-body ceiling, `RequestBodyLimitMiddleware` in `app.core.middleware`, innermost and directly ahead of routing: a body over 2 MiB is answered `413` on its declared length without being read, and one sent without a length is cut off as soon as it passes 2 MiB. It is a constant, not a setting, because nothing the app is sent comes near it; a proxy in front should cap bodies too (README, *Behind a reverse proxy*).
+
 ### 4.5 Bootstrap (first run)
 
 The container starts with zero accounts, which is the moment of maximum exposure: whoever reaches it first becomes admin.
