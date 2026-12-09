@@ -671,6 +671,7 @@ export const en = {
     breakGlass: "break-glass",
     breakGlassHint: "Keeps local password sign-in even if an identity provider is ever made mandatory (none is configured today). Every login by this account is logged at high severity.",
     cannotDisableSelf: "You cannot disable your own account.",
+    cannotResetSelf: "Change your own password under My Account, which asks for the current one.",
     disableHint:
       "Disabling an account immediately revokes its sessions and API tokens. Accounts are never deleted, so past audit records stay attributable.",
     loading: "Loading accounts…",

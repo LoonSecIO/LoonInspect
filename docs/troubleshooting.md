@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§36, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§37, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -80,6 +80,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§34** ["A CSV export is refused, empty, or shorter than the list"](#34-a-csv-export-is-refused-empty-or-shorter-than-the-list)
 - **§35** ["An attribute or group page shows no chart, no values, or a count that looks wrong"](#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong)
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
+- **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5328,3 +5329,20 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. If access or inventory could not be verified, check the session and database before retrying.
 4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
 5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.
+
+## 37. "An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"
+
+1. ***Account changes require a signed-in browser session…*** or ***The two-step sign-in policy can
+   be changed only from a signed-in browser session…***: the request carried an API token. Creating an
+   account, changing its name, roles or status, resetting a password, removing a second factor and
+   changing the two-step sign-in policy answer only a signed-in browser, by design: each leaves something
+   behind that outlives the token, so a leaked token could keep its reach after it was revoked. The same
+   rule already held for minting tokens and changing your own password. Sign in to LoonInspect in a
+   browser and make the change on **Settings › Accounts**. A script that provisioned accounts with a token
+   stops here; reading accounts (`GET /api/accounts`, `GET /api/settings/mfa-policy`) still works with one.
+   `docker compose logs app` has `session-only route refused an API token` with the path, and the audit
+   file an `authz.denied` entry with `reason: session_only`.
+2. ***You cannot reset your own password here. Use Change password on My Account, which asks for the
+   current one.***: an administrator asked for the administrative reset of their own account. Change it
+   under **My Account › Change password**. Forgotten, and signed out: another administrator resets it on
+   **Settings › Accounts**.

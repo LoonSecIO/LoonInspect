@@ -268,6 +268,8 @@ Two rules added during implementation, neither in the original sketch:
 
 **Minting a token requires an interactive session — a token cannot create another token.** Without this, a leaked token issues a replacement, and revoking the original stops containing the compromise. It's a three-line check that turns token revocation back into an actual containment action.
 
+**Account management requires an interactive session too (2026-12-09).** The same containment argument covers anything a token could leave behind that outlives it: an account created with a password the caller chose, a role granted, a password reset, a second factor removed, the two-step policy turned off. A token narrowed to `account:write` could otherwise create an Admin — every permission, not the one it was given — and that Admin survives the token's revocation. So every write under `/api/accounts` and `PUT /api/settings/mfa-policy` answer a signed-in browser session only (`require_session` in `core/auth.py`, 403 naming the rule); reads stay open to tokens. Scripted provisioning was the alternative weighed — a role ceiling refusing a grant above the token's own scopes — and set aside: it keeps the reset and factor-removal lockouts, and the provisioning this design plans is SCIM (§3.5), which arrives on its own endpoint with a service-account token and creates IdP-managed accounts with no password to choose.
+
 ### 4.4 Default-deny enforcement
 
 This is the load-bearing piece. Rather than adding `Depends(require_auth)` to each route — where the failure mode is a forgotten decorator on a route added six months from now — authentication is a **global dependency** on the app, with a small explicit allowlist:
@@ -630,6 +632,10 @@ states which is which rather than leaving it as a surprise.
 
 Password changes require a session — a bearer token cannot change its owner's password,
 or a leaked token could lock the actual owner out of their own account.
+The administrative reset refuses the caller's own account (409): it asks for no current
+password, so a session that was taken over could otherwise set one its owner does not know.
+Your own password changes under My Account. Both resets, and every other account write,
+need a session (§4.3).
 
 ### Phase 6 notes — TLS
 

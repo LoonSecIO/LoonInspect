@@ -788,6 +788,7 @@ export const de: Translations = {
     breakGlass: "Notfallzugang",
     breakGlassHint: "Behält die lokale Anmeldung auch dann, wenn einmal ein Identitätsanbieter verpflichtend wird (heute ist keiner konfiguriert). Jede Anmeldung dieses Kontos wird mit hoher Priorität protokolliert.",
     cannotDisableSelf: "Sie können Ihr eigenes Konto nicht deaktivieren.",
+    cannotResetSelf: "Ändern Sie Ihr eigenes Passwort unter „Mein Konto“; dort wird das aktuelle abgefragt.",
     disableHint:
       "Beim Deaktivieren werden Sitzungen und API-Token sofort widerrufen. Konten werden nie gelöscht, damit frühere Audit-Einträge zuordenbar bleiben.",
     loading: "Konten werden geladen…",
