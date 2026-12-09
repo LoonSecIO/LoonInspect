@@ -2481,10 +2481,10 @@ a link to that page on the connection's row. Both doors need the **Auditor** rol
    named because none had been seen yet. Open the connection's run panel for the newest device sweep and
    read its finish time; ask again for a window that reaches it.
 3. **It says *Some of this window has no observation behind it*.** Days the report holds no document
-   for, counted as *no observation* rather than folded into met or unmet. **Three different facts read
-   that way and the page cannot tell them apart**, so the box names all three and this step separates
-   them. Find the Mac and the dates in the **Every interval** table first — the stretch is a row of its
-   own, with its own start and end — then:
+   for, counted as *no observation* rather than folded into met or unmet. **Several facts read that way
+   and the page cannot tell them apart**, so the box names each and this step separates them. Find the
+   Mac and the dates in the **Every interval** table first — the stretch is a row of its own, with its
+   own start and end — then:
    - The stretch runs from the window's **opening** to that Mac's first observation → the window opens
      before the Mac was enrolled, or before this connection's ledger does. Expected on any window older
      than the connection, which the default ninety days often is. Nothing to fix.
@@ -2497,9 +2497,23 @@ a link to that page on the connection's row. Both doors need the **Auditor** rol
      section…*. The start of the stretch should match **Inventory reported by Jamf** on the Mac's device
      page (**Last Inventory Update** in Jamf Pro): if it does, the Mac stopped reporting to Jamf, and that
      is the thing to chase.
-   - The same dates are missing for **every** Mac → no device sweep ran on them. Open the connection's
-     run panel for those dates: a scheduled sweep that did not fire is §1 or §12, and one that ran and
-     failed has a run row that says why.
+   - The same closing dates are missing for **every** Mac → no device sweep has run since. Open the
+     connection's run panel for those dates: a scheduled sweep that did not fire is §1 or §12, and one
+     that ran and failed has a run row that says why.
+   - The window was asked for after it closed (its **Dated** is in the past), and the stretch is the last
+     two days or less before it, for a Mac that kept reporting (longer across a stretch an earlier build
+     recorded, which reaches back to that stretch's first read) → expected. The ledger keeps a run of
+     identical reads as its first and last read, so it cannot say which of the later ones came before
+     **Dated**; the report says less rather than more, counts and cites only that run's first read, and
+     leaves those days unanswered. Nothing to fix: the same window asked for on its own last day read them.
+
+   Days *between* two of a Mac's reads are never in this figure, however many. They read as the state
+   last seen — met or unmet — carried forward, and **Every interval** prints the silence under **Longest
+   gap** when it is over two days: a Mac with its firewall on that is away for fifty days and comes back
+   with the same record reads met across those fifty days, with a fifty-day gap on the same row. Reads less than two days apart that
+   say the same thing are kept together and the time between them is not measured, so a dash or a gap
+   under two days means none wider. A stretch an earlier build recorded may still be bridged with no gap
+   shown; from this build on, the next silence over two days is on the record.
 4. **It says *This report is dated later than the last collection it could read*.** The tail between the
    last collection and `asOf` is counted as not observed rather than as the last known state carried
    forward — a Mac silent for three weeks is not a Mac that passed for three weeks. If a sweep should

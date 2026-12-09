@@ -157,14 +157,15 @@ Two clocks, never conflated:
 | `observed_at` | the device's own inventory time | Jamf `general.reportDate`; for a computer read without it, the report time already on record; our clock for subjects without one (groups) |
 | `collected_at` | when we read it | our clock |
 
-A span is a run of consecutive observations with the same head digest and group membership coverage.
-The ledger checks device time first and records one of five outcomes.
+A span is a run of consecutive observations with the same head digest and group membership coverage,
+no two of them more than two days apart in device time (`ledger.SPAN_GAP_LIMIT`). The ledger checks
+device time first and records one of five outcomes.
 
 | Outcome | Condition | Effect |
 | --- | --- | --- |
 | `new` | no current span for the subject | span opened, all content written |
 | `changed` | head digest or membership coverage differs | old span closed, new one opened with `previous_id`; only sections whose digest changed have content written |
-| `unchanged` | same head and coverage, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance |
+| `unchanged` | same head and coverage, newer `observed_at` | `observation_count`, `last_observed_at`, `last_collected_at` advance — or, for a computer more than two days after the span's last device time, the span is closed and a new one opens on the same head with `previous_id`; no content, no change log |
 | `repeat` | same head and coverage, same `observed_at` — or a computer read with no device time | nothing written — Jamf served the same submission twice (a sweep after a webhook), or the read cannot say the Mac reported again |
 | `stale` | device time older than the current span's | ignored entirely |
 
@@ -198,10 +199,25 @@ device time with our clock. The change log is a separate clock: a change found b
 without device time is stamped with its collection time, as `observedAt` on the wire says
 (`docs/change-log.md`).
 
+**A silence is a hole between spans.** A span keeps its first and last observation and a
+count, nothing between, so an identical report after fifty days would otherwise stretch one
+span across the fifty and the evidence report would print them as witnessed. Past two days
+an unchanged computer read opens a new span instead — the same head and digests, `previous_id`
+pointing back, every caller still told `unchanged` — and the interval query measures the
+silence as the gap between the two (`app.baseline.intervals`, `longestGap` in
+[`compliance-evidence.md`](compliance-evidence.md)). Two days because Jamf inventory normally
+reports daily and a daily report drifts; a one-day limit would split a healthy Mac most days.
+A gap under the limit stays inside a span and is not measured. Spans an earlier build wrote
+may still bridge a longer silence; nothing rewrites them. Groups and definitions are not
+split: they have no device time; nor is a span on our clock. The interval query holds those
+spans to their first read when a window closes inside one, since only that read is provably
+before it (`app.baseline.intervals`).
+
 Storage is therefore proportional to **change rate, not sweep count**: an unchanged
-device costs one `UPDATE` per sweep (or nothing, on `repeat`), and "sustained for k
-observations" — the debouncer that should gate anything destructive — is
-`observation_count`, a column.
+device costs one `UPDATE` per sweep (or nothing, on `repeat`), plus one span row each time
+it reports again after a silence over two days — so a fleet that inventories weekly pays a
+span per report. "Sustained for k observations" — the debouncer that should gate anything
+destructive — is `observation_count`, a column, counted within one span.
 
 ---
 

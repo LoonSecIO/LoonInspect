@@ -38,6 +38,24 @@ plus `sectionDigest` and `contractVersion` where the span carried a digest for t
 **`sectionDigest`** lets a row say *this content hashes to this value under contract v0*, stronger than a printed
 number and free, the hash being on disk.
 
+**`longestGap`** is the widest part of a row's stretch with no read behind it, absent at zero. On an observed row it
+is where the state was carried forward rather than seen again — a hole between two spans of one stretch, or the
+carry-forward to the next state's first read; on a row with no observation it is the whole row. A span keeps its
+first and last read and a count, nothing between, so the ledger opens a new span when an unchanged read comes more
+than **two days** (`ledger.SPAN_GAP_LIMIT`) after the last one: a Mac silent for fifty days that comes back with the
+same record is carried forward across the fifty days, as the design is, and `longestGap` says so. A gap shorter than
+two days stays inside a span and is not measured, so a `longestGap` under two days, or none, means no gap wider than
+two days — for stretches this build recorded on a Mac's report time; a span an earlier build wrote, or one on
+collection time (a Mac read only without General), may bridge a longer one.
+**`observations`** and **`collectedTo`** count and cite only reads at or before `asOf`. A span whose reads run on
+past `asOf` cannot say which of them came before it, so it says less rather than more: it counts its first read
+alone and cites that read's collection, leaving the rest to the not-observed tail. Its state is held to `asOf` less
+two days at the latest when the two-day split bounds it — a Mac's span on report time from its first read, its last
+read before `asOf` no earlier than that — and to its first read otherwise: a span on collection time, and any
+subject without a report time, may have bridged any silence, so its first read is the only one provably before
+`asOf`. A window read again after it closed therefore prints no more than it did on the day
+(`app.baseline.intervals`).
+
 **`readThisFirst`** is the ordered list of sentences this report has to say about itself — the **Read this first**
 boxes of §6, stepped through in [`troubleshooting.md`](troubleshooting.md) §17. Added by
 [#536](https://github.com/LoonSecIO/LoonInspect/issues/536), **additive in the strict sense**: nothing moved for it,
@@ -142,11 +160,15 @@ bought on a guess, and whether a printed page is an acceptable artefact is a que
 The page also says what it cannot answer rather than printing a thin table and letting a reader infer — five
 sentences in `app.baseline.page`, stepped through in [`troubleshooting.md`](troubleshooting.md) §17. A connection
 with no ledger at all has no sixth: the endpoint refuses it at 409 with its own words, so a page for it is never
-rendered. **`notObserved` is where several facts wear one label**, and the sentence about it names all three the
-page cannot tell apart — the head before a Mac's first observation, the tail after its last, and dates nobody swept
-— because naming the alarming one alone sends every reader to a run history with no missing run in it
-([`diagnosability.md`](diagnosability.md) §2 rule 1). §4's grain is on the page too: the sum's heading reads
-**= the window × rows** and the prose above it gives the window's own length and both multiples, so the reader who
-finds the third number can also check it.
+rendered. **`notObserved` is where several facts wear one label**, and the sentence about it names each the page
+cannot tell apart — the head before a Mac's first observation, and the tail after its last (a Mac gone quiet, no
+sweep since, or up to the last two days of a window read after it closed) — because naming the alarming one alone
+sends every reader to a run history with no missing run in it ([`diagnosability.md`](diagnosability.md) §2 rule 1).
+It also says what is *not* there: the days between two of a Mac's reads carry the state forward, met or unmet, with
+the silence in `longestGap` when it is over two days, so a sentence promising them as no observation would send an
+auditor looking for absences the page printed as met. **Every interval** prints `observations` and `longestGap`
+beside each row's stretch, under a paragraph that says where measuring stops (§1). §4's grain is on the page too:
+the sum's heading reads **= the window × rows** and the prose above it gives the window's own length and both
+multiples, so the reader who finds the third number can also check it.
 
 No posture keys: the report's own wait for #183's follow-up, as #219 ruled.
