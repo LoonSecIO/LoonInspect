@@ -90,6 +90,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§44** ["Sign-in refuses every code with *Too many failed attempts*, from any network"](#44-sign-in-refuses-every-code-with-too-many-failed-attempts-from-any-network)
 - **§45** ["Device history's Customize does not list a value: *Listing 1,000 of N values*"](#45-device-historys-customize-does-not-list-a-value-listing-1000-of-n-values)
 - **§46** ["A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"](#46-a-password-change-says-your-password-was-not-changed-or-a-token-or-sign-in-made-during-a-reset-stops-working)
+- **§XX** ["An AI request in LoonInspect.app says *Nothing was sent to 127.0.0.1:…*"](#xx-an-ai-request-in-looninspectapp-says-nothing-was-sent-to-127001)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -1813,7 +1814,7 @@ writes one row to the disclosure log naming the destination, the model asked for
 field that left, `query_text`.
 
 When Explain returns reader facts with `unreachable`, test the selected provider in Settings › AI. For `unusable_reply`,
-check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13. For `busy`, this account already had an AI request running; wait for it, then ask again (step 2, *Another AI request from this account is still running*).
+check AI Activity for the attempt. Explain rejected the reply and kept the facts. For `evidence_changed`, ask again on the current facts. For `local_read_timeout`, check the database and the device scope, then retry. For `budget_exhausted` or `context_window_unknown`, see §13. For `busy`, this account already had an AI request running; wait for it, then ask again (step 2, *Another AI request from this account is still running*). For `listener_unverified` (LoonInspect.app only), nothing was sent because no program of this macOS user account was found listening at the card's loopback address: §XX.
 
 1. **The bar is missing.** Read the *Changes Prompt bar* line on Settings › AI:
    - *hidden — the AI features flag is off* → Settings › Feature Flags, turn **AI features** on,
@@ -1842,8 +1843,13 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      page opened. Step 1.
    - *No AI provider is saved …* or *… is not saved in Settings › AI* → the card was removed after
      the page opened. Save it again and reload.
+   - *Nothing was sent to 127.0.0.1:…: no program in the macOS user account running LoonInspect
+     is listening there …* → LoonInspect.app only. The app sends to a loopback port only when a
+     program of its own user account holds it, because every account on the Mac shares loopback.
+     Start `fm serve` or the model server in this user account: §XX.
    - *Connection refused*, *Connection failed* or *The endpoint's host name did not resolve* → the app could not
-     open a connection to the saved Base URL; *refused* is nothing listening at its port. For
+     open a connection to the saved Base URL; *refused* is nothing listening at its port
+     (LoonInspect.app says *Nothing was sent …* instead, the bullet above). For
      Apple's model on the same Mac, on the Mac: `curl -s http://127.0.0.1:1976/health` prints
      `fm serve is running` when it is; if not, run `fm serve` in Terminal. From the container:
      `docker compose exec -T app python -c "import urllib.request as u; print(u.urlopen('http://host.docker.internal:1976/health', timeout=5).read())"`.
@@ -5411,7 +5417,7 @@ For missing nested group evidence, check Inventory and Definitions under **Setti
 
 1. With device read access, right-click an attribute value on a Mac or in a device row on an attribute page, a change row, or a group membership on either the Mac or group page. The question-mark button offers the same action with a keyboard or touch. A link keeps its ordinary browser menu.
 2. **What is this?** opens the collected facts when AI is off. For a model answer, an administrator can check the AI feature flag, AI inference consent in **Settings › Data Sharing**, and the provider and **Explain this** switch under **Settings › AI**. See §13 for the settings and §11 for provider connectivity.
-3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. *Another AI request from this account is still running* means the account already had a question with the model, in another tab, the Prompt bar or a script using one of its API tokens: each account gets one at a time, so wait for that answer and ask again (§11 step 2). If access or inventory could not be verified, check the session and database before retrying.
+3. Read the reason in the panel. Check the selected evidence sources. Attribute and group clicks need inventory, and change clicks need the change log. A model with an unknown context limit needs a verified limit in AI settings. A timeout or unusable reply can still leave verified facts available. *Another AI request from this account is still running* means the account already had a question with the model, in another tab, the Prompt bar or a script using one of its API tokens: each account gets one at a time, so wait for that answer and ask again (§11 step 2). *Nothing was sent: LoonInspect could not confirm that the provider's local address is served by a program in this macOS user account …* (LoonInspect.app only) means the facts were not rendered or sent, because no program of this account was found listening at the card's loopback port: §XX. If access or inventory could not be verified, check the session and database before retrying.
 4. **What was withheld or not read** lists excluded sources and facts. A script-backed attribute can identify its input type even when its body is withheld. Script text requires verified on-device execution. A local endpoint address alone cannot establish that.
 5. When a model does answer, start with **Verified facts**. In the [Explain benchmark](ai-layer.md#explain-held-out-evaluation), models sometimes gave the inventory time as the time of the underlying event. Compare the summary and any guess with the source record before acting.
 
@@ -5682,3 +5688,37 @@ step below is one of them; outside the minute of a change to the account, none o
    audit file's `auth.login.succeeded` entries around the change for the address it came from.
 4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
    a password step taken before it (§20 step 2). Start again with the current password.
+
+## XX. "An AI request in LoonInspect.app says *Nothing was sent to 127.0.0.1:…*"
+
+LoonInspect.app only. Every user account on a Mac shares its loopback addresses, so the port an
+AI card names (1976 for Apple's `fm serve`, 11434 for Ollama) belongs to whichever account's
+program bound it first. Before each AI request to a loopback address, the app checks that a
+program running in its own macOS user account is listening there, and when none is it sends
+nothing: no facts, no question, no saved key. The Prompt bar, **Send** and **Load models** on
+Settings › AI, the Vulnerabilities lever, the rule draft, a group proposal and exclusion ranking
+on Data Sharing show the sentence. **Explain this** gives it as its reason (§36). An inventory
+summary records `listener_unverified`. AI Activity lists the attempt as *Not sent: port not held
+by this Mac account*, and `logs/backend.log` has `ai wire: nothing sent to 127.0.0.1:…`. A
+question's row in the disclosure log stays, because the Prompt bar and the other routes write it
+before they ask, as for a timeout; an Explain click writes none. A container deployment never
+says this, because its loopback is its own.
+
+1. ***… no program in the macOS user account running LoonInspect is listening there …*** → start
+   the server in this user account: `fm serve` in Terminal (closing that window stops it), or
+   Ollama. Then retry; the app checks again after two seconds. To ask the question the app asks,
+   run this in Terminal in the same account, with 11434 for Ollama:
+   `lsof -nP -a -iTCP:1976 -sTCP:LISTEN -u "$(id -u)"`. It lists the program only when it is
+   one of this account's.
+2. **The server is running and the sentence stays.** Then it is running in another user account,
+   or as root (`sudo fm serve`, a LaunchDaemon): the step 1 command lists nothing while
+   `curl -s http://127.0.0.1:1976/health` answers. That answer comes from a program LoonInspect
+   will not send to. Quit it in the account that started it (an administrator finds it with
+   `sudo lsof -nP -iTCP:1976 -sTCP:LISTEN`), then start your own.
+3. ***… could not check which macOS user account is listening there …*** → lsof did not answer
+   within five seconds, or failed. Retry. If it repeats, run the step 1 command: the error it
+   prints is the reason, and `logs/backend.log` says `lsof did not answer` on the refusal's line.
+4. **A Base URL other than 127.0.0.1.** `localhost`, `[::1]` and any name that resolves to
+   loopback are checked the same way, and the request goes only to the address the check
+   proved. The Mac's network address and its `.local` name are not loopback and are not checked.
+

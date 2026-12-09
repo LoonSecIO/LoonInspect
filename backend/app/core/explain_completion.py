@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app.ai.adapters import (
+    LISTENER_UNVERIFIED,
     OUTCOME_ANSWERED,
     OUTCOME_BUDGET_EXHAUSTED_THINKING,
     AdapterError,
@@ -119,8 +120,8 @@ async def complete_explain(
     try:
         result = await complete(wire, request, transport=transport, prepare_body=prepare_body)
     except AdapterError as exc:
-        if exc.kind == "busy":
-            return "busy"
+        if exc.kind in {"busy", LISTENER_UNVERIFIED}:
+            return exc.kind
         return "unusable_reply" if exc.kind in {"malformed", "too_large"} else "unreachable"
     if result.outcome == OUTCOME_BUDGET_EXHAUSTED_THINKING or result.finish_reason == "length":
         await accepted(result, "unusable")

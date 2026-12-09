@@ -896,3 +896,52 @@ async def test_native_apple_endpoint_can_be_saved_then_used_for_inventory(summar
     )
     await inventory_summaries.save(options, db)
     assert await inventory_summaries.options(db) == options
+
+
+@pytest.mark.parametrize("path", ["completion", "model_discovery"])
+async def test_in_the_mac_app_no_summary_facts_leave_for_a_port_this_account_does_not_hold(summary_db, monkeypatch, caplog, path):
+    """The unattended worker's call to a loopback card, in the Mac app, where no program of this
+    macOS account listens: the job fails naming why, and the endpoint receives nothing, whether the
+    first call is the completion or an Ollama card's model discovery."""
+    import socket
+
+    from sqlalchemy import update
+
+    from app.ai import host_detect
+    from app.models.schema import AIProviderConfig, InventorySummarySettings
+    from app.models.schema import InventorySummaryJob as Job
+    from app.summaries.diagnostics import REASONS
+    from app.summaries.service import collect, now, work_one
+
+    db, tenant = summary_db
+    nobody = socket.socket()
+    nobody.bind(("127.0.0.1", 0))
+    base_url = f"http://127.0.0.1:{nobody.getsockname()[1]}/v1"
+    if path == "completion":
+        await db.execute(update(AIProviderConfig).values(base_url=base_url))
+    else:
+        (await db.scalar(select(InventorySummarySettings))).provider = "openai_compatible"
+        db.add(
+            AIProviderConfig(
+                provider="openai_compatible",
+                base_url=base_url,
+                model="qwen",
+                ollama_policy={"preferences": ["qwen"], "fallback": None},
+                updated_at=now(),
+            )
+        )
+    await db.commit()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "_listeners", {})
+    await emit(db, snapshot())
+    await collect(db)
+    source = await emit(db, snapshot(version="2"))
+    await collect(db)
+    try:
+        await work_one(tenant, transport=httpx.MockTransport(lambda r: pytest.fail("facts left for another account")))
+    finally:
+        nobody.close()
+    await db.rollback()
+    job = (await db.execute(select(Job.status, Job.reason).where(Job.source_id == source))).one()
+    assert tuple(job) == ("failed", "listener_unverified")
+    assert REASONS["listener_unverified"] in caplog.text

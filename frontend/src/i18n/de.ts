@@ -50,7 +50,8 @@ export const de: Translations = {
       local_read_timeout: "Zugriff und Belege konnten nicht rechtzeitig geprüft werden. Prüfen Sie Datenbanklast und Geräteauswahl und versuchen Sie es erneut.",
       unreachable: "Der Anbieter konnte nicht rechtzeitig antworten. Prüfen Sie die Verbindung.", unusable_reply: "Die Modellantwort war unbrauchbar. Versuchen Sie es erneut.",
       budget_exhausted: "Die Belege überschreiten die Eingabegrenze des Modells.",
-      busy: "Eine andere KI-Anfrage dieses Kontos läuft noch, und jedes Konto stellt jeweils nur eine. Warten Sie, bis sie fertig ist (vielleicht in einem anderen Tab), und fragen Sie dann erneut."
+      busy: "Eine andere KI-Anfrage dieses Kontos läuft noch, und jedes Konto stellt jeweils nur eine. Warten Sie, bis sie fertig ist (vielleicht in einem anderen Tab), und fragen Sie dann erneut.",
+      listener_unverified: "Nichts wurde gesendet: LoonInspect konnte nicht bestätigen, dass die lokale Adresse des Anbieters von einem Programm dieses macOS-Benutzerkontos bedient wird, und ein anderes Benutzerkonto auf diesem Mac könnte den Port belegen. Starten Sie fm serve oder Ihren Modellserver in diesem Benutzerkonto und versuchen Sie es erneut."
     },
     error: { access: "Der aktuelle Zugriff konnte nicht bestätigt werden. Prüfen Sie die Sitzung und versuchen Sie es erneut.", 499: "Die Verbindung wurde unterbrochen. Stellen Sie die Anfrage erneut.",
       0: "Antwort nicht lesbar. Prüfen Sie die Serververbindung.", 401: "Melden Sie sich erneut an, um die Belege zu lesen.",
@@ -2759,7 +2760,7 @@ export const de: Translations = {
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
     detectionHeading: "Wo LoonInspect läuft",
     nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
-    nativeAppleHelp: "Starten Sie fm serve auf diesem Mac und verwenden Sie das Modell system.",
+    nativeAppleHelp: "Starten Sie fm serve in diesem macOS-Benutzerkonto und verwenden Sie das Modell system. An ein fm serve, das ein anderes Konto gestartet hat, sendet LoonInspect nichts.",
     listedModels: "Modelle von diesem Endpunkt",
     chooseListedModel: "Ein aufgeführtes Modell auswählen",
     modelsLoadFailed: "Die Modellliste konnte nicht gelesen werden. Prüfen Sie die Basis-URL, geben Sie bei Bedarf den API-Schlüssel ein und versuchen Sie es erneut.",

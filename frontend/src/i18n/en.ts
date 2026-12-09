@@ -48,7 +48,8 @@ export const en = {
       local_read_timeout: "Access and evidence could not be verified in time. Check database load and device scope, then retry.",
       unreachable: "The provider could not answer in time. Check its connection and try again.", unusable_reply: "The model reply could not be used. Try again.",
       budget_exhausted: "The evidence did not fit the model input budget.",
-      busy: "Another AI request from this account is still running, and each account gets one at a time. Wait for it to finish (it may be in another tab), then ask again."
+      busy: "Another AI request from this account is still running, and each account gets one at a time. Wait for it to finish (it may be in another tab), then ask again.",
+      listener_unverified: "Nothing was sent: LoonInspect could not confirm that the provider’s local address is served by a program in this macOS user account, and another user account on this Mac may hold that port. Start fm serve or your model server in this user account, then retry."
     },
     error: { access: "Current access could not be verified. Check the session and retry.", 499: "The request disconnected. Ask again.",
       0: "Could not read the answer. Check the server connection and retry.", 401: "Sign in again to read this evidence.",
@@ -2823,7 +2824,7 @@ export const en = {
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
     detectionHeading: "Where LoonInspect runs",
     nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
-    nativeAppleHelp: "Start fm serve on this Mac and use the system model.",
+    nativeAppleHelp: "Start fm serve in this macOS user account and use the system model. LoonInspect sends nothing to an fm serve another account started.",
     listedModels: "Models from this endpoint",
     chooseListedModel: "Choose a listed model",
     modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",
