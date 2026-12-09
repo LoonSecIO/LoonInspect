@@ -113,6 +113,15 @@ Mac costs ~9 KB, not ~90 bytes. At 40,000 devices with 5% of the fleet changing 
 given day that is roughly 18 MB a day, **6.6 GB a year** — arithmetic on the measured
 constant, not an observation.
 
+**A silence opens a span.** An unchanged read that comes more than two days after a Mac's
+last one opens a new span row, so the evidence report can measure the silence as a gap
+([docs/jamf-observations.md](docs/jamf-observations.md) §4). It writes no section rows.
+**Measured**, on 22,000 span rows copied from the test suite's fixture Macs (about ten
+section digests each): **1.7 KB a row**, all in — 1.3 KB of heap and 0.4 KB of index.
+A Mac that goes quiet every weekend, or a fleet that inventories weekly, adds about 52 a
+year: roughly 88 KB a Mac, **3.5 GB a year at 40,000 devices**. That is arithmetic on the
+measured constant, and the ceiling: a Mac that reports daily adds none.
+
 **Workaround.** Capacity planning, and only that. There is deliberately no purge
 command here: unlike the change log, the ledger is the truth the change log is derived
 from, and a hand-written `DELETE` that orphans a span's section digests leaves the
