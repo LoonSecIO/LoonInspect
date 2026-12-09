@@ -209,7 +209,9 @@ silence as the gap between the two (`app.baseline.intervals`, `longestGap` in
 reports daily and a daily report drifts; a one-day limit would split a healthy Mac most days.
 A gap under the limit stays inside a span and is not measured. Spans an earlier build wrote
 may still bridge a longer silence; nothing rewrites them. Groups and definitions are not
-split: they have no device time.
+split: they have no device time; nor is a span on our clock. The interval query holds those
+spans to their first read when a window closes inside one, since only that read is provably
+before it (`app.baseline.intervals`).
 
 Storage is therefore proportional to **change rate, not sweep count**: an unchanged
 device costs one `UPDATE` per sweep (or nothing, on `repeat`), plus one span row each time

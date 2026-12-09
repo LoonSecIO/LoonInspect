@@ -94,6 +94,10 @@ _DEVICE_TIME_KINDS = frozenset({SUBJECT_COMPUTER})
 # words in docs/compliance-evidence.md, docs/troubleshooting.md §17 and `app.baseline.page`
 # name the figure.
 SPAN_GAP_LIMIT = timedelta(days=2)
+# The subject kinds whose spans the limit bounds — `after_silence` splits these and nothing
+# else — and, within them, only a span on device time from its first read. The interval
+# query reads the same set to decide how far a span open past `as_of` may be held.
+SPAN_GAP_KINDS = _DEVICE_TIME_KINDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,8 +277,10 @@ def after_silence(current: ObservationSpan, observed_at: datetime) -> bool:
 
     Device time against device time, like `is_stale`, and only there: a read filed under a
     carried time is a `repeat` before it gets here, and a span whose clock is ours has no
-    device time to measure from — the gap would be between two different clocks."""
-    if current.subject_kind not in _DEVICE_TIME_KINDS or clock_is_ours(current):
+    device time to measure from — the gap would be between two different clocks. So the limit
+    bounds the reads of a `SPAN_GAP_KINDS` span on device time from its first read, and no
+    other span: one on our clock, or of a kind with no device time, can bridge any silence."""
+    if current.subject_kind not in SPAN_GAP_KINDS or clock_is_ours(current):
         return False
     return observed_at - current.last_observed_at > SPAN_GAP_LIMIT
 

@@ -199,3 +199,72 @@ async def test_a_window_closed_inside_a_run_of_reads_cites_no_read_made_after_it
     assert after["to"] == (_at(close) - SPAN_GAP_LIMIT).isoformat()
     assert after["seconds"] <= during["seconds"] and after_tail["seconds"] >= during_tail["seconds"]
     assert after_tail["state"] == "noObservation" and after_tail["to"] == _at(close).isoformat()
+
+
+async def test_a_span_the_limit_does_not_bound_is_held_to_its_first_read(db, ledger) -> None:
+    """The hold to `asOf` less the limit rests on the ledger splitting a span rather than let two of its reads sit
+    further apart, and it splits only a computer span on device time. A span on our clock — the shape an earlier
+    build left for every read without `general` — and a group's span bridge any silence, so a window closed inside
+    one is held to its first read, the only read provably before `asOf`. A computer span on report time beside them
+    is held to `asOf` less the limit."""
+    from app.baseline.intervals import NOT_OBSERVED, OBSERVED, section_intervals
+    from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP, canonicalize_smart_group
+    from app.models.schema import ObservationSpan
+    from app.observations.ledger import SPAN_GAP_LIMIT, record_observation
+
+    connection, aperture_digest = ledger
+    close = 20
+    ours, reported = f"ours-{uuidlib.uuid4().hex[:8]}", f"reported-{uuidlib.uuid4().hex[:8]}"
+    for subject, report_at, lag in ((ours, None, timedelta(0)), (reported, _at(40), LAG)):
+        db.add(
+            ObservationSpan(
+                mdm_connection_id=connection.id,
+                subject_kind="computer",
+                subject_id=subject,
+                contract_version="v0",
+                aperture_digest=aperture_digest,
+                head_digest=f"v0:head-{uuidlib.uuid4().hex[:12]}",
+                section_digests={"security": "v0:sec-steady"},
+                report_at=report_at,
+                first_observed_at=_at(0),
+                last_observed_at=_at(40),
+                first_collected_at=_at(0) + lag,
+                last_collected_at=_at(40) + lag,
+                observation_count=30,
+                last_trigger="sweep",
+                is_current=True,
+            )
+        )
+    await db.commit()
+    group = canonicalize_smart_group({"id": uuidlib.uuid4().int % 10**9, "name": "Steady", "criteria": []})
+    for day in range(41):  # our clock every day, and never split: a group has no device time
+        await record_observation(
+            db,
+            connection_id=connection.id,
+            observation=group,
+            aperture_digest=aperture_digest,
+            trigger="sweep",
+            collected_at=_at(day),
+        )
+    await db.commit()
+
+    def cover(result, subject):
+        (found,) = [s.intervals for s in result.subjects if s.subject_id == subject]
+        return [(i.state, i.starts_at, i.ends_at, i.observation_count, i.last_collected_at) for i in found]
+
+    computers = await section_intervals(db, connection_id=connection.id, section="security", window_from=BASE, as_of=_at(close))
+    assert cover(computers, ours) == [(OBSERVED, _at(0), _at(0), 1, _at(0)), (NOT_OBSERVED, _at(0), _at(close), 0, None)]
+    held = _at(close) - SPAN_GAP_LIMIT
+    first = _at(0) + LAG
+    assert cover(computers, reported) == [(OBSERVED, _at(0), held, 1, first), (NOT_OBSERVED, held, _at(close), 0, None)]
+
+    groups = await section_intervals(
+        db,
+        connection_id=connection.id,
+        section=GROUP_DEFINITION_SECTION,
+        window_from=BASE,
+        as_of=_at(close),
+        subject_kind=SUBJECT_COMPUTER_GROUP,
+    )
+    expected = [(OBSERVED, _at(0), _at(0), 1, _at(0)), (NOT_OBSERVED, _at(0), _at(close), 0, None)]
+    assert cover(groups, group.subject_id) == expected

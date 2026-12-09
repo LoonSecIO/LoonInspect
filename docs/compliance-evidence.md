@@ -45,12 +45,16 @@ first and last read and a count, nothing between, so the ledger opens a new span
 than **two days** (`ledger.SPAN_GAP_LIMIT`) after the last one: a Mac silent for fifty days that comes back with the
 same record is carried forward across the fifty days, as the design is, and `longestGap` says so. A gap shorter than
 two days stays inside a span and is not measured, so a `longestGap` under two days, or none, means no gap wider than
-two days — for stretches this build recorded; a span an earlier build wrote may bridge a longer one.
+two days — for stretches this build recorded on a Mac's report time; a span an earlier build wrote, or one on
+collection time (a Mac read only without General), may bridge a longer one.
 **`observations`** and **`collectedTo`** count and cite only reads at or before `asOf`. A span whose reads run on
 past `asOf` cannot say which of them came before it, so it says less rather than more: it counts its first read
-alone, cites that read's collection, and holds its state to `asOf` less two days at the latest — no later than its
-last read before `asOf` can have been — leaving the rest to the not-observed tail. A window read again after it
-closed therefore prints no more than it did on the day (`app.baseline.intervals`).
+alone and cites that read's collection, leaving the rest to the not-observed tail. Its state is held to `asOf` less
+two days at the latest when the two-day split bounds it — a Mac's span on report time from its first read, its last
+read before `asOf` no earlier than that — and to its first read otherwise: a span on collection time, and any
+subject without a report time, may have bridged any silence, so its first read is the only one provably before
+`asOf`. A window read again after it closed therefore prints no more than it did on the day
+(`app.baseline.intervals`).
 
 **`readThisFirst`** is the ordered list of sentences this report has to say about itself — the **Read this first**
 boxes of §6, stepped through in [`troubleshooting.md`](troubleshooting.md) §17. Added by

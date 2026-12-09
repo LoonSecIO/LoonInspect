@@ -2500,7 +2500,8 @@ a link to that page on the connection's row. Both doors need the **Auditor** rol
      connection's run panel for those dates: a scheduled sweep that did not fire is §1 or §12, and one
      that ran and failed has a run row that says why.
    - The window was asked for after it closed (its **Dated** is in the past), and the stretch is the last
-     two days or less before it, for a Mac that kept reporting → expected. The ledger keeps a run of
+     two days or less before it, for a Mac that kept reporting (longer across a stretch an earlier build
+     recorded, which reaches back to that stretch's first read) → expected. The ledger keeps a run of
      identical reads as its first and last read, so it cannot say which of the later ones came before
      **Dated**; the report says less rather than more, counts and cites only that run's first read, and
      leaves those days unanswered. Nothing to fix: the same window asked for on its own last day read them.
