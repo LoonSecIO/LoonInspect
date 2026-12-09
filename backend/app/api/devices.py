@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.dependencies.utils import get_dependant
 from fastapi.responses import StreamingResponse
-from sqlalchemy import ARRAY, ColumnElement, Integer, Select, and_, any_, cast, func, or_, select, tuple_
+from sqlalchemy import ARRAY, ColumnElement, Integer, Select, String, and_, any_, cast, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,7 +27,7 @@ from app.core.device_scope_queries import (
     get_scope_snapshot_db,
     get_scope_vuln_read_db,
     prepare_scope,
-    prepare_version_regex,
+    reported_versions_matching,
 )
 from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.core.permissions import Permission
@@ -278,7 +278,8 @@ async def device_selection(
         alias="osVersionOperator",
         description=(
             "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; "
-            "an invalid one is refused (422) and one that runs past the database's time limit answers 408."
+            "an invalid one is refused (422), so is one the database would need too much memory to prepare, and "
+            "one that runs past the database's time limit answers 408."
         ),
     ),
     site: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
@@ -339,9 +340,10 @@ async def device_selection(
         stmt = stmt.where(Device.os_version == os_version)
     elif os_version and os_version_operator == VersionOperator.regex:
         # Matched by Postgres under a statement time limit, never by Python's `re` on the event
-        # loop (`prepare_version_regex` says why). Case-sensitive, as `re.search` was.
-        await prepare_version_regex(db, os_version)
-        stmt = stmt.where(Device.os_version.regexp_match(os_version))
+        # loop (`prepare_version_regex` says why), and once for the request, over the versions
+        # reported rather than in each statement's WHERE clause. Case-sensitive, as `re.search` was.
+        matching = await reported_versions_matching(db, os_version)
+        stmt = stmt.where(Device.os_version == any_(cast(matching, ARRAY(String))))
     if site:
         stmt = stmt.where(Device.site == site)
     if building:
