@@ -691,3 +691,37 @@ def require(*permissions: Permission) -> Callable[[Request], Principal]:
         return principal
 
     return dependency
+
+
+def require_session(detail: str) -> Callable[[Request], Principal]:
+    """Build a dependency refusing an API token: the route answers a signed-in browser session only.
+
+    For an act that would leave a credential behind the token that did it: an account it created
+    with a password it chose, a role it granted, a password it reset, a second factor it removed.
+    Revoking a leaked token has to stay a containment action (docs/auth-design.md §4.3), the rule
+    token minting and password changes already follow. `detail` is the sentence the caller reads.
+    """
+
+    def dependency(request: Request) -> Principal:
+        principal = current_principal(request)
+        if principal.auth_method != "session":
+            logger.warning(
+                "session-only route refused an API token",
+                extra={
+                    "account_id": principal.account.id,
+                    "email": principal.account.email,
+                    "http": {"method": request.method, "path": request.url.path},
+                },
+            )
+            audit(
+                AuditAction.AUTHZ_DENIED,
+                outcome="failure",
+                target_type="endpoint",
+                target_id=request.url.path,
+                method=request.method,
+                reason="session_only",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        return principal
+
+    return dependency
