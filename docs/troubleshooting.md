@@ -82,6 +82,8 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
+- **§XX** ["The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"](#xx-the-devices-list-refuses-os-version-matches-regex-the-os-version-regular-expression-is-invalid-or-exceeded-the-database-time-limit)
+- **§XX** ["A list filter is refused as too long: *String should have at most 255 characters*"](#xx-a-list-filter-is-refused-as-too-long-string-should-have-at-most-255-characters)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5364,3 +5366,47 @@ Devices page does not send it; a script or an AI client does.
    check that the script built the term it meant to.
 3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
    one term at a time to see which selects nobody.
+
+## XX. "The Devices list refuses *OS version matches regex*: *the OS version regular expression is invalid*, or *exceeded the database time limit*"
+
+`GET /api/devices` and `GET /api/devices/export.csv` with `osVersionOperator=regex` (the
+Devices page's **OS version matches regex**) match the pattern in the database, under the same
+time limit the device filter's EA regex conditions use. The Devices page shows either sentence
+in place of the table.
+
+1. ***The OS version regular expression is invalid. Check brackets and escapes, or choose 'OS
+   version is' for one exact version.***: the database could not read the pattern. It reads
+   PostgreSQL's regular-expression syntax, which takes the patterns a version needs (`^15\.`,
+   `^14\.[5-7]`, `^(14|15)\.`) as most tools do. Two differences show up in practice: a named
+   group (`(?P<name>…)`) is refused, and `\b` is not a word boundary there (`\y` is). Check for
+   an unclosed bracket or parenthesis, then try again. An unreadable pattern is refused, never
+   answered as an empty list, so an empty list means the pattern was read and no Mac's reported
+   OS version matches it.
+2. ***The regex device filter exceeded the database time limit. Simplify the expression or select
+   a narrower Jamf connection and retry.***: one statement of the request ran past five seconds,
+   or the database's own stricter limit. Nested repetition (`(.?){40}`) and back-references
+   (`\1`) are the usual cause, and a version pattern needs neither. Filtering by connection,
+   site or department as well leaves fewer Macs to test.
+3. The match is case-sensitive, and a Mac that reported no OS version never matches. To see what
+   the Macs report, list them with no OS version filter and read the OS version column.
+
+## XX. "A list filter is refused as too long: *String should have at most 255 characters*"
+
+`GET /api/devices`, `GET /api/devices/export.csv`, `GET /api/changes` and
+`GET /api/jamf-patch/titles` answer 422 with a `detail` list whose entry reads `"type":
+"string_too_long"`, `"loc": ["query", "<filter>"]`, `"ctx": {"max_length": 255}`. The boxes on
+the Devices and Changes pages stop typing at 255 characters, so this is a script, an AI client
+or a link edited by hand. Opened as a link, the Devices page says *Failed to load devices.* and
+the Changes page says *String should have at most 255 characters*.
+
+1. The second element of `loc` names the filter. Every free-text filter of these lists is bounded
+   at 255 characters, the bound the MCP tools' text arguments carry: on the devices list `q`,
+   `osVersion`, `site`, `building` and `department`; on the change feed every text filter
+   (`q`, `artifact`, `version`, `model`, `osVersion`, `user`, `site`, `department` and the rest);
+   on the Jamf Patch titles `q`. A value that long is not a name, serial, version or identifier
+   Jamf reports, so check that the script built the value it meant to.
+2. The searches test the value against every row, and the work grows with its length; the bound
+   keeps one request's cost in proportion to the question, so one caller cannot hold the
+   database's connections from everyone else.
+3. The longer bounds are unchanged: `changedTo` on the change feed takes 512 characters,
+   `deviceScope` 12,000, and each `ea` term 1,024 (§38).
