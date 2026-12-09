@@ -82,6 +82,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
+- **§XX** ["A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"](#xx-a-save-is-refused-with-requires-re-entering-a-secret-or-key-and-i-did-not-change-the-url)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5364,3 +5365,26 @@ Devices page does not send it; a script or an AI client does.
    check that the script built the term it meant to.
 3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
    one term at a time to see which selects nobody.
+
+## XX. "A Save is refused with *requires re-entering* a secret or key, and I did not change the URL"
+
+The rule is the one [§3](#3-events-are-not-arriving-in-splunk-or-any-destination) describes for
+destinations and AI cards, and connections keep it too: a connection's client secret, a
+destination's `authSecret` and an AI card's API key are only ever sent to the URL they were saved
+against. Here the URL that moved is the one your Save would have
+put back. A Save is judged on the connection, destination or AI card as it stands when the Save is
+written, not as it stood when your page loaded, so a Save that another one overtook is judged on
+what the other wrote. Nothing your Save carried was written.
+
+1. **Reload the page.** The URL now shown is the one saved, and the secret or key held is the one
+   saved with it. Someone saved in between: another administrator, a second tab of yours, or an
+   API token.
+2. **Find that Save in the audit file.** Your refused Save is a `connection.updated`,
+   `destination.updated` or `ai.config.saved` entry with `outcome: refused`. The entry for the same
+   connection, destination or card just before it is the Save that went first, and its actor says
+   who made it; an API token is named with its owner and the token's name.
+3. **The URL now shown is one your team chose:** make your edit again on the reloaded page. There is
+   nothing to re-enter unless you also change the URL.
+4. **Nobody on your side chose it:** revoke the token, or disable the account, named in step 2. Then
+   put the URL back and type the secret or key again in the same Save. Whatever is held for that URL
+   is what the other Save typed; the secret or key you had stored was not sent there.

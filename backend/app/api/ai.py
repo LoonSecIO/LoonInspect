@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, date, datetime, timedelta
+from typing import NoReturn
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -53,7 +54,15 @@ from app.ai.providers import (
 )
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled, metadata_admission, require_ai
 from app.core.ai_activity import activity_report, live_report
-from app.core.ai_configs import SavedConfig, delete_config, keeps_key, list_configs, save_config, saved_config
+from app.core.ai_configs import (
+    KeySavedForAnotherUrl,
+    SavedConfig,
+    delete_config,
+    keeps_key,
+    list_configs,
+    save_config,
+    saved_config,
+)
 from app.core.ai_usage import RETENTION_DAYS, accepted, recorder, usage_report
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
@@ -498,6 +507,27 @@ def config_out(config: SavedConfig) -> AIConfigOut:
     )
 
 
+def _refuse_key_move(provider: Provider, destination: str) -> NoReturn:
+    """The refusal of a Save that would send the stored key to a URL it was not saved
+    against, whether the route's read or the write itself found the move."""
+    audit(
+        AuditAction.AI_CONFIG_SAVED,
+        outcome="refused",
+        target_type="ai_provider_config",
+        target_id=provider.value,
+        provider=provider.value,
+        destination=destination,
+        reason="base_url_moved_without_key",
+    )
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            "Changing this provider's base URL requires re-entering its API key, or removing the "
+            "stored one. A stored key is only ever sent to the URL it was saved against."
+        ),
+    )
+
+
 @router.get(
     "/configs",
     response_model=AIConfigsOut,
@@ -532,24 +562,11 @@ async def save_provider_config(
     has_key = keeps_key(stored is not None and stored.has_key, payload.api_key, payload.clear_key)
     _, base_url, destination, _ = await judged_endpoint(provider, payload.host_reach, payload.base_url, carries_key=has_key)
     # A stored key is only ever sent to the URL it was saved against, as for an MDM
-    # connection (#132): omitting apiKey keeps it, so a move has to send it again.
+    # connection (#132): omitting apiKey keeps it, so a move has to send it again. Judged
+    # here on the read, and again by the write on the row as it then is (`save_config`):
+    # another Save can store a key for another URL while this one waits on the URL check.
     if has_key and not payload.api_key and base_url != stored.base_url:
-        audit(
-            AuditAction.AI_CONFIG_SAVED,
-            outcome="refused",
-            target_type="ai_provider_config",
-            target_id=provider.value,
-            provider=provider.value,
-            destination=destination,
-            reason="base_url_moved_without_key",
-        )
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Changing this provider's base URL requires re-entering its API key, or removing the "
-                "stored one. A stored key is only ever sent to the URL it was saved against."
-            ),
-        )
+        _refuse_key_move(provider, destination)
 
     validate_policy(provider, base_url, payload.ollama_policy)
     window = payload.verified_window
@@ -560,22 +577,25 @@ async def save_provider_config(
         or effective_reach(provider, window.host_reach) != effective_reach(provider, payload.host_reach)
     ):
         raise HTTPException(422, "Confirm the context limit for the non-Apple endpoint, host reach and model on this card.")
-    config = await save_config(
-        db,
-        provider,
-        host_reach=payload.host_reach.value if payload.host_reach else None,
-        base_url=base_url,
-        model=payload.model,
-        reasoning_effort=payload.reasoning_effort,
-        api_key=payload.api_key,
-        clear_key=payload.clear_key,
-        verified_window={**window.model_dump(), "base_url": base_url} if window else None,
-        update_window="verified_window" in payload.model_fields_set,
-        updated_by=principal.account.email,
-        ollama_policy=payload.ollama_policy.model_dump() if payload.ollama_policy else None,
-        service_label=payload.service_label,
-        service_kind=payload.service_kind,
-    )
+    try:
+        config = await save_config(
+            db,
+            provider,
+            host_reach=payload.host_reach.value if payload.host_reach else None,
+            base_url=base_url,
+            model=payload.model,
+            reasoning_effort=payload.reasoning_effort,
+            api_key=payload.api_key,
+            clear_key=payload.clear_key,
+            verified_window={**window.model_dump(), "base_url": base_url} if window else None,
+            update_window="verified_window" in payload.model_fields_set,
+            updated_by=principal.account.email,
+            ollama_policy=payload.ollama_policy.model_dump() if payload.ollama_policy else None,
+            service_label=payload.service_label,
+            service_kind=payload.service_kind,
+        )
+    except KeySavedForAnotherUrl:
+        _refuse_key_move(provider, destination)
     audit(
         AuditAction.AI_CONFIG_SAVED,
         target_type="ai_provider_config",

@@ -142,8 +142,15 @@ async def _refuse_blocked_destination(url: str) -> None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
-async def _get_or_404(db: AsyncSession, destination_id: int) -> Destination:
-    destination = await db.get(Destination, destination_id)
+async def _get_or_404(db: AsyncSession, destination_id: int, *, for_update: bool = False) -> Destination:
+    """The row, or a 404. `for_update` locks it until the request's transaction ends, for an
+    edit whose judgement depends on what the row holds (see `update_destination`)."""
+    if for_update:
+        # NO KEY UPDATE: an edit changes no key column of this table, and the weaker lock
+        # leaves a fan-out inserting this destination's deliveries (KEY SHARE) unblocked.
+        destination = await db.get(Destination, destination_id, with_for_update={"key_share": True}, populate_existing=True)
+    else:
+        destination = await db.get(Destination, destination_id)
     if destination is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Destination not found")
     return destination
@@ -236,7 +243,13 @@ async def update_destination(
     principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(get_db),
 ) -> DestinationOut:
-    destination = await _get_or_404(db, destination_id)
+    # Locked until the commit, so `_secret_must_go` judges the row this edit writes. Read
+    # unlocked, an edit moving the URL of a destination that held no secret could pass,
+    # wait on the destination check below while another edit gave the destination a secret,
+    # and then write only its URL: the new secret went to the moved URL. Locked, the second
+    # edit waits for the first and is judged on what it left. The lock spans that one
+    # await, which app.core.egress bounds at two seconds.
+    destination = await _get_or_404(db, destination_id, for_update=True)
     data = payload.model_dump(exclude_unset=True)
 
     # `type` is immutable, so only here is the pairing knowable. Without this an
