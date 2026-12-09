@@ -29,6 +29,11 @@ from app.core.middleware import (
     request_body_too_large,
 )
 
+# On the session loop like the database suites: no case here should reach the database,
+# but one that does (a route answering a body the ceiling failed to refuse) then shares the
+# pool's loop instead of leaving a connection bound to a loop that has closed.
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
 MIB = 1024 * 1024
 LARGE = 64 * MIB
 
