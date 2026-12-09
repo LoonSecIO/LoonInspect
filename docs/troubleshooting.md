@@ -82,6 +82,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
+- **§XX** ["A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"](#xx-a-connections-collections-say-skipped-and-nothing-new-arrives-from-its-jamf-pro)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -2088,7 +2089,10 @@ Read it against the two neighbours it is easy to confuse:
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
    keep is fixed by clearing **Active** on it, or by deleting it. An inactive connection is
-   not swept and not ticked.
+   not swept and not ticked: its collections read *Skipped* from their next due time, and
+   nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
+   this document). A collection that last failed keeps reading *Failed*
+   until it runs again; deleting the connection is what clears that.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -5364,3 +5368,38 @@ Devices page does not send it; a script or an AI client does.
    check that the script built the term it meant to.
 3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
    one term at a time to see which selects nobody.
+
+## XX. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
+
+Settings › Connections lists the connection as **Inactive**, the Last run column of its
+collections reads *Skipped* (*Never*, for one that has not run yet), and the Overview's
+status strip says *sweeps paused* for it.
+Nothing is failing: LoonInspect is not contacting that Jamf Pro at all. An inactive
+connection is not swept, its groups are not read, nothing signs in to it, and its webhooks
+are refused. Its collections keep their schedules; each one, when it comes due, is marked
+skipped with the reason instead of running, and its next due time moves on as usual.
+
+1. **Confirm it is the switch.**
+   `curl -s -b jar $BASE/api/mdm/connections/<id>/collections`: a collection that came due
+   carries `lastRunStatus: "skipped"`, and its `lastRunSummary.reason` reads *Not run: this
+   collection's connection is inactive, so its schedule is paused and Jamf Pro is not
+   contacted…*. A `reason` of `within rate floor` is a different skip: the collection ran a
+   short while ago, and its next occurrence runs. `docker compose logs app | grep 'connection
+   is inactive'` has one line for each occurrence skipped.
+2. **Who turned it off.** There is no switch on the page; the API's `isActive` is the only
+   one. The audit file's `connection.updated` entry for the connection lists `is_active`
+   among the fields changed, with who and when.
+3. **Turn it back on**, if collection should resume:
+   `curl -s -b jar -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -X PATCH -d '{"isActive": true}' $BASE/api/mdm/connections/<id>`.
+   Each collection runs at its next due time. **Sync now**, or **Run now** on one collection,
+   runs one at once.
+4. **What the Overview says meanwhile.** A collection whose last run failed keeps reading
+   *Failed*, and the Needs Attention panel keeps naming it: a skip does not replace a
+   failure. Two of a device sweep's cadences after its last success, the panel also names it
+   as stale, which is true, because nothing new has been read. Both clear when the
+   connection is active again and the collection succeeds. A connection nobody means to keep
+   is better deleted than left inactive.
+5. **A run that closed *failed* with the same sentence.** Sync now or Run now was accepted
+   while the connection was active, and the connection was made inactive before the run
+   started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
+   record.
