@@ -841,3 +841,74 @@ async def discover_ollama(
             return response
     except TimeoutError as exc:
         raise AdapterError("timeout", "Ollama discovery exceeded its time limit.") from exc
+
+
+# Ollama names its runner on every loaded and installed model. Only this one grows with use:
+# it keeps each prompt it has answered as reusable history and offers no setting to bound it
+# (measured 2026-12-03 on Ollama 0.40.19: 17 GiB idle to 36 GiB after 47 summary-sized prompts).
+OLLAMA_GROWING_RUNNER = "mlx"
+# The bytes a model's growth is measured from, per endpoint and digest: its installed size,
+# lowered to the least it has held just after answering. A model can load well under its
+# installed size (measured 2026-12-04 on Ollama 0.40.21: 33.4 GiB installed, 22.8 GiB loaded),
+# and measured from the installed size it would grow that much further before the limit saw it.
+_ollama_start_bytes: dict[tuple[str, str], int] = {}
+
+
+async def _ollama_api(base_url, path, body=None, *, api_key=None, host=None, transport=None, admit_metadata=None):
+    reply = await _request(
+        "POST" if body else "GET",
+        base_url.rstrip("/").removesuffix("/v1") + path,
+        headers=_headers(Wire.openai_chat, api_key, host),
+        json_body=body,
+        transport=transport,
+        timeout_seconds=5,
+        admit_metadata=admit_metadata,
+    )
+    return _json_or_raise(reply)
+
+
+async def ollama_growth(base_url, model, *, answered=False, **wire):
+    """How far ``model`` has grown on Ollama: its loaded name, the bytes grown, and the bytes
+    it grew from (its starting size).
+
+    ``answered`` says the model has just answered a request, so what it holds is a whole
+    model and may lower the starting size; a look taken while it unloads or loads may not.
+    ``None`` when there is nothing to hold down: the model is not loaded, its runner takes
+    its memory once at load, or Ollama did not report both sizes. ``wire`` is the key, host
+    header, transport and admission of every Ollama control-plane call.
+    """
+    names = {model, model + ":latest"}
+
+    async def named(path):
+        payload = await _ollama_api(base_url, path, **wire)
+        entries = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            raise AdapterError("malformed", "Ollama did not return its model list.")
+        return next((e for e in entries[:MAX_MODELS_LISTED] if isinstance(e, dict) and e.get("name") in names), None)
+
+    loaded = await named("/api/ps")
+    if not loaded or loaded.get("runner") != OLLAMA_GROWING_RUNNER:
+        return None
+    held, digest = loaded.get("size"), loaded.get("digest")
+    if type(held) is not int or not isinstance(digest, str):
+        return None
+    start = _ollama_start_bytes.get((base_url, digest))
+    if start is None:
+        entry = await named("/api/tags")
+        start = entry.get("size") if entry and entry.get("digest") == digest else None
+        if type(start) is not int or start <= 0:
+            return None
+        if len(_ollama_start_bytes) >= MAX_MODELS_LISTED:
+            _ollama_start_bytes.clear()
+    if answered and 0 < held < start:
+        start = held
+    _ollama_start_bytes[base_url, digest] = start
+    return loaded["name"], held - start, start
+
+
+async def unload_ollama(base_url, name, **wire):
+    """Ask Ollama to unload ``name``, the only bound it offers its growing runner: context
+    length is a sizing hint there. Ollama unloads once no request is running on the model,
+    which can be long after this returns, and loads it again on the next request that names it."""
+    await _ollama_api(base_url, "/api/generate", {"model": name, "keep_alive": 0, "stream": False}, **wire)
+    logger.info("ai wire: ollama unload POST %s", httpx.URL(base_url).host)

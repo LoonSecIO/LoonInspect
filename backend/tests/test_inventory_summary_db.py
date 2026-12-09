@@ -720,6 +720,104 @@ async def test_loaded_model_change_partitions_the_summary_cache(summary_db):
     assert set(calls) == {("gemma", "gemma-reported"), ("qwen", "qwen-reported")}
 
 
+async def changed_mac_on_an_ollama_card(db):
+    """One summary job for a pinned card on Ollama's standard local address, saved before cards named their service."""
+    from app.models.schema import AIProviderConfig, InventorySummarySettings
+    from app.summaries.service import collect, now
+
+    settings = await db.scalar(select(InventorySummarySettings))
+    settings.provider = "openai_compatible"
+    db.add(AIProviderConfig(provider=settings.provider, base_url="http://127.0.0.1:11434/v1", model="qwen:27b", updated_at=now()))
+    await db.commit()
+    await emit(db, snapshot())
+    await collect(db)
+    await emit(db, snapshot(version="2"))
+    await collect(db)
+
+
+def summary_reply(req):
+    assert req.url.path == "/v1/chat/completions"
+    return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome updated to version 2."}}]})
+
+
+async def summary_job_statuses(db):
+    from app.models.schema import InventorySummaryJob
+
+    await db.rollback()
+    return [job.status for job in (await db.scalars(select(InventorySummaryJob))).all()]
+
+
+async def test_a_grown_ollama_model_is_unloaded_once_its_summary_is_settled(summary_db, monkeypatch):
+    import json
+
+    from app.core import ollama
+    from app.models.schema import ShareLog
+    from app.summaries.service import work_one
+
+    db, tenant = summary_db
+    await changed_mac_on_an_ollama_card(db)
+    monkeypatch.setattr(ollama, "MEMORY_CHECK_EVERY", 1)
+    asked, unload = [], {"model": "qwen:27b", "keep_alive": 0, "stream": False}
+
+    def reply(req):
+        asked.append((req.url.path, json.loads(req.content) if req.content else None))
+        loaded = {"name": "qwen:27b", "digest": "sha-27b", "size": 30 * 2**30, "runner": "mlx"}
+        if req.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [] if ("/api/generate", unload) in asked else [loaded]})
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{**loaded, "size": 17 * 2**30}]})
+        if req.url.path == "/api/generate":
+            return httpx.Response(200, json={"done": True, "done_reason": "unload"})
+        return summary_reply(req)
+
+    assert await work_one(tenant, transport=httpx.MockTransport(reply))
+    assert await summary_job_statuses(db) == ["completed"]
+    # The last look confirms the model left; the log says "unloaded" only after it.
+    assert [path for path, _ in asked] == ["/v1/chat/completions", "/api/ps", "/api/tags", "/api/generate", "/api/ps"]
+    assert asked[3][1] == unload and ollama._unloading is None
+    # No silent egress: the whole check is one share-log row, to the same place, naming no fleet field.
+    rows = (await db.scalars(select(ShareLog).where(ShareLog.tier == "ai").order_by(ShareLog.occurred_at))).all()
+    assert [row.payload["feature"] for row in rows] == ["inventory_summary", "ollama_memory_limit"]
+    assert rows[1].payload == {"feature": "ollama_memory_limit", "fields": []} and rows[1].endpoint == rows[0].endpoint
+
+
+async def test_no_summary_is_claimed_or_sent_while_a_model_unloads(summary_db, monkeypatch):
+    import asyncio
+
+    from app.core import ollama
+    from app.summaries.service import work_one
+
+    db, tenant = summary_db
+    await changed_mac_on_an_ollama_card(db)
+    sent = []
+    transport = httpx.MockTransport(lambda req: sent.append(req.url.path) or summary_reply(req))
+    monkeypatch.setattr(ollama, "_unloading", unloading := asyncio.Event())
+    working = asyncio.create_task(work_one(tenant, transport=transport))
+    await asyncio.sleep(0.2)
+    # Ollama unloads only once nothing is running on the model. Unclaimed, so no two-minute lease runs out meanwhile.
+    assert not working.done() and sent == [] and await summary_job_statuses(db) == ["pending"]
+    monkeypatch.setattr(ollama, "_unloading", None)
+    unloading.set()
+    assert await asyncio.wait_for(working, 10) and sent == ["/v1/chat/completions"]
+    assert await summary_job_statuses(db) == ["completed"]
+
+
+async def test_a_memory_check_that_breaks_is_said_and_never_fails_the_summary(summary_db, monkeypatch, caplog):
+    from app.summaries import service
+
+    db, tenant = summary_db
+    await changed_mac_on_an_ollama_card(db)
+
+    async def broken(db, **card):
+        raise RuntimeError("the model's reply, which no log line may carry")
+
+    monkeypatch.setattr(service, "hold_memory_limit", broken)
+    assert await service.work_one(tenant, transport=httpx.MockTransport(summary_reply))
+    assert await summary_job_statuses(db) == ["completed"]
+    (record,) = [r for r in caplog.records if r.getMessage().startswith("Ollama memory limit check failed unexpectedly")]
+    assert record.error_type == "RuntimeError" and record.stack and "no log line may carry" not in caplog.text
+
+
 async def seed_abandoned_summary_attempt(db, *, dispatched):
     from app.ai.providers import Provider
     from app.core.ai_configs import get_config
