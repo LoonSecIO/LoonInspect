@@ -16,7 +16,7 @@ Additive only: an earlier release neither reads nor writes any of it. Downgrade 
 columns, and with them every passkey; each account still signs in with its password.
 
 Revision ID: c955b7a2d4e2
-Revises: d1044b7e1c30
+Revises: 1556c8342bee
 Create Date: 2026-11-28
 """
 
@@ -25,7 +25,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "c955b7a2d4e2"
-down_revision = "d1044b7e1c30"
+down_revision = "1556c8342bee"
 branch_labels = None
 depends_on = None
 

@@ -67,6 +67,8 @@ def use_recorded_passkey_lineage(connection: Connection) -> None:
     Reusing the old IDs above d1044 would make a data-only repair indistinguishable from one
     that never ran. Fresh installations use distinct IDs. For archived installations, expose
     the old steps to Alembic and join them to the repaired main branch at the common final ID.
+    Main's side of the join is whatever c955b7a2d4e2 revises today, so re-pointing that file
+    onto a newer main head is the only edit a rebase onto main needs.
     """
     migration = context.get_context()
     heads = migration.get_current_heads()
@@ -85,6 +87,7 @@ def use_recorded_passkey_lineage(connection: Connection) -> None:
         "f958d63e1b21": ("f958d63e1b20", "e9581b8d902a" if linear else ("c1044a7e1b20", "e9581b8d902a")),
     }
     directory = migration.script
+    main_head = directory.get_revision("c955b7a2d4e2").down_revision
     nodes = []
     for script in directory.walk_revisions():
         revision, parent = historical.get(script.revision, (script.revision, script.down_revision))
@@ -95,7 +98,7 @@ def use_recorded_passkey_lineage(connection: Connection) -> None:
             # Both the old and new integration markers are no-ops. The real main and feature
             # steps run with their own upgrade functions; Alembic records the join atomically.
             join = Script(script.module, script.revision, script.path)
-            join.down_revision = ("d1044b7e1c30", revision)
+            join.down_revision = (main_head, revision)
             nodes.append(join)
     directory.revision_map = RevisionMap(lambda: iter(nodes))
 
