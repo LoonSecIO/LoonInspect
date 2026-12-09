@@ -401,8 +401,10 @@ revokes the session that made the request, mints a new one whose row lives at ho
 whose index row (`session_tenants.tenant_id`, plus the new `home_tenant_id`) names the
 target, and sets the new cookies. The credential is what names the acting tenant (§4.8),
 so a switch is a new credential, never a mutation of the current one; the old cookie is
-`401` from that moment. The new session carries the old one's credential generation, so a
-disable or reset that commits while the switch runs ends it too (Phase 5 notes).
+`401` from that moment. The new session carries the old one's credential generation, reread
+under the account row's lock that the switch holds until it commits (`lock_active_session`,
+§4.10): a disable or reset that starts while the switch runs waits for it and then ends the new
+session, and one that committed first leaves the switch refused (Phase 5 notes).
 Authentication reads the index for both halves, rebinds to home
 to read the session and the account, takes the roles from the membership — re-read on
 every request, so a membership removed after the switch ends the session on its next
