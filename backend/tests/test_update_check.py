@@ -299,17 +299,47 @@ async def test_disabled_is_named_and_never_calls_out(monkeypatch) -> None:
     assert seen == []
 
 
-async def test_the_release_page_is_only_ever_an_https_link(monkeypatch) -> None:
-    """`release_url` is rendered as an `href`, and the provider is whatever UPDATE_CHECK_URL
-    names; anything but https is dropped and the rest of the answer stands."""
+@pytest.mark.parametrize(
+    "html_url",
+    [
+        pytest.param("javascript:alert(1)", id="not a web address"),
+        pytest.param("https://elsewhere.example/LoonInspect.dmg", id="another host"),
+        pytest.param(
+            "https://github.com/LoonSecIO/LoonInspect/releases/download/v1.1.0/LoonInspect-1.1.0-arm64.dmg", id="an older image"
+        ),
+        pytest.param(None, id="none"),
+    ],
+)
+async def test_the_release_page_is_the_tags_whatever_the_answer_links(monkeypatch, html_url) -> None:
+    """`release_url` is the link beside the steps to update, and the provider is whatever
+    UPDATE_CHECK_URL names: it is the project's page for the tag, built here, and `html_url`
+    is not read. The rest of the answer stands."""
     from app.core.update_check import get_update_status
 
     _stamp(monkeypatch, SHORT)
-    _serve(monkeypatch, _github(release=httpx.Response(200, json=_release_body(html_url="javascript:alert(1)"))))
+    _serve(monkeypatch, _github(release=httpx.Response(200, json=_release_body(html_url=html_url))))
 
     result = await get_update_status()
 
-    assert result.release_url is None and result.latest_tag == TAG and result.update_available is False
+    assert (result.release_url, result.latest_tag, result.update_available) == (RELEASE_PAGE, TAG, False)
+
+
+@pytest.mark.parametrize(
+    ("tag", "page"),
+    [
+        pytest.param("v1.10.0", "https://github.com/LoonSecIO/LoonInspect/releases/tag/v1.10.0", id="a release"),
+        pytest.param("v1.3.0-rc.1", None, id="a tag of another form"),
+        pytest.param("v1.3.0/../../../evil", None, id="a path"),
+        pytest.param("v1.3." + "0" * 4400, None, id="longer than any release"),
+        pytest.param(None, None, id="no tag"),
+    ],
+)
+async def test_only_a_release_tag_has_a_page(tag, page) -> None:
+    """Only a vMAJOR.MINOR.PATCH tag, which is all URL-safe, is built into a link; the pages link
+    the list of releases for any other."""
+    from app.core.update_check import release_page
+
+    assert release_page(tag) == page
 
 
 async def test_the_override_names_a_base_and_the_tag_is_quoted_into_the_path(monkeypatch) -> None:

@@ -577,7 +577,9 @@ this build's release, compared as numbers (`v1.10.0` is above `v1.9.0`). A relea
 unit: `main` is staging, so a merge to `main` never raises the notice. When one is available,
 signed-in operators see a banner naming it, with what changed and how to update; the sign-in
 page deliberately shows nothing, so an outdated instance never advertises that fact to
-strangers.
+strangers. Its link is that tag's page under `https://github.com/LoonSecIO/LoonInspect/releases/`,
+which the instance builds from the tag: the answer's `url`, like a GitHub-shaped provider's
+`html_url`, is not read, so whoever answers the check never chooses where the link goes.
 
 **Counted, with no identifier.** Running instances are counted by default (#819), and `last` is
 how. Every instance answered on one day is given the same number, so `last` says when this
