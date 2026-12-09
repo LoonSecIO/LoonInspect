@@ -13,10 +13,10 @@ from app.core.audit import AuditAction, audit
 from app.core.auth import (
     Principal,
     current_principal,
+    end_all_credentials,
     require,
     require_session,
     revoke_all_sessions,
-    revoke_all_tokens,
 )
 from app.core.bootstrap import create_account
 from app.core.database import get_db
@@ -234,9 +234,10 @@ async def update_account(
             account.status = "disabled"
             # Synchronous and complete. A disabled operator still holding a valid
             # session cookie or API token is precisely what disabling exists to stop;
-            # letting those expire on their own is not an answer anyone accepts.
-            await revoke_all_sessions(db, account.id)
-            await revoke_all_tokens(db, account.id)
+            # letting those expire on their own is not an answer anyone accepts. That
+            # includes one being minted right now: it carries the generation this moves
+            # past, so re-enabling the account does not bring it back either.
+            await end_all_credentials(db, account.id)
             events.append((AuditAction.ACCOUNT_DISABLED, {"email": account.email}))
         else:
             account.status = "active"
@@ -281,13 +282,15 @@ async def reset_password(
     if identity is None:
         raise HTTPException(status_code=422, detail="That account has no password identity to reset")
 
-    identity.secret_hash = hash_password(payload.new_password)
-    identity.password_changed_at = datetime.now(UTC)
-
+    new_hash = hash_password(payload.new_password)
     # Everything that authenticated with the old password dies with it. An attacker
-    # who prompted the reset by locking someone out shouldn't keep their foothold.
-    await revoke_all_sessions(db, account.id)
-    await revoke_all_tokens(db, account.id)
+    # who prompted the reset by locking someone out shouldn't keep their foothold —
+    # including a sign-in, token mint or tenant switch in flight as this commits, and a
+    # password change in flight, which is refused rather than written over this one. The
+    # generation moves first, so the account row's lock orders this against that change.
+    await end_all_credentials(db, account.id)
+    identity.secret_hash = new_hash
+    identity.password_changed_at = datetime.now(UTC)
     await db.commit()
 
     audit(

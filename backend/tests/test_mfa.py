@@ -58,12 +58,14 @@ def test_recovery_codes_are_ten_distinct_and_each_is_spent_once():
 
 
 def test_the_challenge_names_its_account_until_it_expires_and_never_when_touched(encryption_key):
-    token = mfa.challenge_token("acct-1", now=NOW)
-    assert mfa.challenge_account_id(token, now=NOW) == "acct-1"
-    assert mfa.challenge_account_id(token, now=NOW + timedelta(seconds=299)) == "acct-1"
-    assert mfa.challenge_account_id(token, now=NOW + timedelta(seconds=300)) is None
+    token = mfa.challenge_token("acct-1", 3, now=NOW)
+    assert mfa.read_challenge(token, now=NOW) == ("acct-1", 3)
+    assert mfa.read_challenge(token, now=NOW + timedelta(seconds=299)) == ("acct-1", 3)
+    assert mfa.read_challenge(token, now=NOW + timedelta(seconds=300)) is None
     flipped = token[:-1] + ("0" if token[-1] != "0" else "1")
-    assert mfa.challenge_account_id(flipped, now=NOW) is None
-    assert mfa.challenge_account_id("acct-2" + token[len("acct-1") :], now=NOW) is None
-    assert mfa.challenge_account_id("garbage", now=NOW) is None
-    assert mfa.challenge_account_id("", now=NOW) is None
+    assert mfa.read_challenge(flipped, now=NOW) is None
+    assert mfa.read_challenge("acct-2" + token[len("acct-1") :], now=NOW) is None
+    # The generation is signed with the rest: a challenge cannot be carried past a password change.
+    assert mfa.read_challenge(token.replace("acct-1.3.", "acct-1.4.", 1), now=NOW) is None
+    assert mfa.read_challenge("garbage", now=NOW) is None
+    assert mfa.read_challenge("", now=NOW) is None
