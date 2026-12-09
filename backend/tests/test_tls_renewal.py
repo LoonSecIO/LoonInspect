@@ -6,11 +6,18 @@ validity span, 183 days)`, measured from its own `not_valid_before_utc` — neve
 `_VALIDITY_DAYS`, so editing that constant later does not retroactively reclassify a
 certificate already on an operator's data volume. `TLS_MODE=provided` is the mirror
 case: never regenerated, overwritten, or deleted — warn only, louder once expired.
+
+A provided pair is refused for one reason only: the TLS library cannot load it, which is
+the call the server makes next. That refusal is one sentence naming both files, not a
+traceback. A certificate the TLS library loads but whose dates this module's stricter
+reader cannot parse is served, with a warning that says the expiry check is off for it.
 """
 
 from __future__ import annotations
 
 import datetime
+import logging
+import ssl
 
 import pytest
 from cryptography import x509
@@ -18,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from app import serve
 from app.core import tls
 from app.core.config import settings
 
@@ -25,7 +33,12 @@ _HOSTNAME = "tls-test.example"
 
 
 def _write_cert(
-    cert_path, key_path, *, not_valid_before: datetime.datetime, not_valid_after: datetime.datetime
+    cert_path,
+    key_path,
+    *,
+    not_valid_before: datetime.datetime,
+    not_valid_after: datetime.datetime,
+    email: str | None = None,
 ) -> x509.Certificate:
     """Build and write a self-signed pair with an explicit validity window.
 
@@ -34,7 +47,10 @@ def _write_cert(
     outside the renewal window, which only an explicit window can produce.
     """
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, _HOSTNAME)])
+    attributes = [x509.NameAttribute(NameOID.COMMON_NAME, _HOSTNAME)]
+    if email is not None:
+        attributes.append(x509.NameAttribute(NameOID.EMAIL_ADDRESS, email))
+    name = x509.Name(attributes)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -187,6 +203,113 @@ class TestProvidedCertIsNeverTouched:
 
         with pytest.raises(FileNotFoundError):
             tls.ensure_certificate()
+
+
+class TestProvidedPairThatCannotBeRead:
+    def _fresh_pair(self, cert_paths):
+        cert_path, key_path = cert_paths
+        now = datetime.datetime.now(datetime.UTC)
+        _write_cert(cert_path, key_path, not_valid_before=now, not_valid_after=now + datetime.timedelta(days=825))
+        return cert_path, key_path
+
+    def test_a_file_that_is_not_a_certificate_refuses_in_one_sentence(self, cert_paths, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Before this, the certificate reader raised a `ValueError` nothing caught, and
+        the operator read a traceback ending in a library's FAQ link."""
+        monkeypatch.setattr(settings, "tls_mode", "provided")
+        cert_path, key_path = self._fresh_pair(cert_paths)
+        cert_path.write_bytes(b"not a certificate\n")
+
+        with pytest.raises(tls.ProvidedCertificateError) as refused:
+            tls.ensure_certificate()
+
+        sentence = str(refused.value)
+        assert sentence.startswith(f"TLS_MODE=provided but the certificate {cert_path} and key {key_path} could not be loaded")
+        assert "Check that both are PEM files" in sentence
+        assert f"`openssl x509 -in {cert_path} -noout -subject -enddate`" in sentence
+        assert sentence.endswith("or switch to TLS_MODE=self-signed.")
+        assert cert_path.read_bytes() == b"not a certificate\n", "a provided file must never be rewritten"
+
+    def test_a_key_for_another_certificate_refuses_in_the_same_sentence(
+        self, cert_paths, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The certificate reads perfectly well here, so only loading the pair the way
+        the server does can catch it. It used to be uvicorn's traceback."""
+        monkeypatch.setattr(settings, "tls_mode", "provided")
+        _, key_path = self._fresh_pair(cert_paths)
+        stranger = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        key_path.write_bytes(
+            stranger.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+
+        with pytest.raises(tls.ProvidedCertificateError, match="the key is the one the certificate was issued for"):
+            tls.ensure_certificate()
+
+    def test_the_entrypoint_exits_1_on_that_sentence_with_no_traceback(
+        self, cert_paths, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setattr(settings, "tls_mode", "provided")
+        cert_path, _ = self._fresh_pair(cert_paths)
+        cert_path.write_bytes(b"not a certificate\n")
+
+        def _must_not_bind(*args, **kwargs):
+            raise AssertionError("the server was started on a pair that cannot be loaded")
+
+        monkeypatch.setattr(serve.uvicorn, "run", _must_not_bind)
+        # configure_logging replaces the root handlers for the whole process, pytest's
+        # capture handler among them.
+        monkeypatch.setattr(serve, "configure_logging", lambda: None)
+        caplog.set_level(logging.ERROR, logger="app.serve")
+
+        assert serve.main() == 1
+
+        (refusal,) = [record for record in caplog.records if record.name == "app.serve"]
+        assert refusal.getMessage().startswith(
+            f"TLS was requested but could not be configured: TLS_MODE=provided but the certificate {cert_path}"
+        )
+        assert refusal.exc_info is None, "the refusal is a sentence, not a traceback"
+
+    def test_a_certificate_whose_dates_cannot_be_read_is_served_with_a_warning(
+        self, cert_paths, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The case that made this visible: cryptography 51 refuses a certificate whose
+        subject holds a non-ASCII character in an IA5String, and OpenSSL serves it. The
+        date check is advice, so the instance starts and says the check is off."""
+        monkeypatch.setattr(settings, "tls_mode", "provided")
+        cert_path, key_path = cert_paths
+        now = datetime.datetime.now(datetime.UTC)
+        certificate = _write_cert(
+            cert_path,
+            key_path,
+            not_valid_before=now,
+            not_valid_after=now + datetime.timedelta(days=825),
+            email="operateur@tls-test.example",
+        )
+        # cryptography will not write such a certificate, so make one the way a careless
+        # issuer does: put a Latin-1 byte into the IA5String, in subject and issuer.
+        der = certificate.public_bytes(serialization.Encoding.DER)
+        assert der.count(b"operateur@") == 2
+        cert_path.write_bytes(ssl.DER_cert_to_PEM_cert(der.replace(b"operateur@", b"op\xe9rateur@")).encode())
+        mounted = cert_path.read_bytes()
+        # The premise. If this stops raising, the reader accepts such certificates again
+        # and this test has nothing left to pin.
+        with pytest.raises(ValueError):
+            x509.load_pem_x509_certificate(mounted)
+
+        with caplog.at_level("WARNING", logger="app.core.tls"):
+            result = tls.ensure_certificate()
+
+        assert result == (cert_path, key_path)
+        assert cert_path.read_bytes() == mounted, "a provided cert must never be overwritten"
+        (warning,) = caplog.records
+        assert warning.levelname == "WARNING"
+        assert "loads and will be served, but its validity dates could not be read" in warning.getMessage()
+        assert f"`openssl x509 -in {cert_path} -noout -enddate`" in warning.getMessage()
+        assert warning.cert_path == str(cert_path)
+        assert "IA5String" in warning.reason
 
 
 class TestAtomicWrite:

@@ -55,12 +55,18 @@ async def test_legacy_group_projection_upgrade(monkeypatch):
                 await db.execute(update(ObservationSpan).filter_by(id=result.span_id).values(group_memberships_complete=None))
                 await db.execute(update(DeviceGroupMembership).values(group_ids=sorted(legacy_ids)))
                 if tenant == OPERATIONAL_TENANT_ID:
-                    await create_account(db, email=ADMIN[0], display_name="Reviewer", password=ADMIN[1])
                     subject = {"deviceId": await db.scalar(select(Device.id))}
                     cid = connection.id
                 await db.commit()
 
-        await _alembic(url, "upgrade", "d1044b7e1c30")
+        # To head, not to the revision that fixed the projections: the reviewer below signs in
+        # through today's app, which reads every column the models carry.
+        await _alembic(url, "upgrade", "head")
+        async with database.session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            # Made after the upgrade: the account is for signing in, not part of the legacy data,
+            # and today's model would write columns the old schema lacks.
+            await create_account(db, email=ADMIN[0], display_name="Reviewer", password=ADMIN[1])
+            await db.commit()
         for tenant in (ROOT_TENANT_ID, OPERATIONAL_TENANT_ID):
             async with database.session_for_tenant(tenant) as db:
                 expected = ["07", "7", "pilot", str(10**16), str(10**19)]

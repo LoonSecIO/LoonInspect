@@ -22,7 +22,7 @@ export function Navbar() {
   }
 
   return (
-    <header className="app-navbar sticky top-0 z-40 border-b bg-background/95 backdrop-blur">
+    <header className="app-navbar border-b bg-background/95 backdrop-blur">
       <div className="app-navbar-inner">
         <div className="flex items-center gap-3">
           <MobileNav />

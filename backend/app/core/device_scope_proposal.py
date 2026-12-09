@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import func, select
 
-from app.ai.adapters import OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
+from app.ai.adapters import LISTENER_UNVERIFIED, OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
 from app.ai.changes_prompt import sanitize_question
 from app.ai.providers import HostReach, Provider
 from app.api.ai import judged_endpoint
@@ -192,6 +192,10 @@ async def propose_scope(db, payload, options):
         result = await complete(wire, request, timeout_seconds=120, transport=transport_override)
     except AdapterError as exc:
         audit("device-scope.proposal", outcome="error", provider=provider.value, error_kind=exc.kind)
+        if exc.kind == "busy":
+            raise HTTPException(429, exc.message) from exc
+        if exc.kind == LISTENER_UNVERIFIED:
+            raise HTTPException(409, exc.message) from exc
         raise HTTPException(
             502, f"The AI service could not propose a group. {exc.message} Check Settings > AI and retry."
         ) from exc

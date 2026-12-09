@@ -111,6 +111,10 @@ def inference_blocked_reason(address: _IpAddress) -> str | None:
     literals are allowed because a developer running the backend outside compose types
     `http://127.0.0.1:11434/v1`, and refusing that helps no one. Link-local stays
     refused: nothing legitimate serves chat completions at 169.254.169.254.
+
+    Allowed is not owned. On a Mac every user account shares loopback, so in the Mac app
+    the adapters also prove the listener is this account's before sending
+    (``app.ai.adapters._proven_listener``); in a container, loopback is the container's own.
     """
     # IPv6 ::1 is also classified as reserved; explicit inference loopback permission wins.
     if _unwrap(address).is_loopback:
@@ -399,7 +403,9 @@ def validate_inference_base_url(value: str, *, carries_key: bool) -> str:
     allowed (the endpoints this feature exists for are on the host, over http), and
     loopback literals are allowed (see `inference_blocked_reason`). Stricter in one: a
     key over plain http to a host that is not local is refused, because that is a
-    credential on the wire in clear to somewhere the operator does not own.
+    credential on the wire in clear to somewhere the operator does not own. A local host
+    is not proof of ownership either: a Mac's loopback is every account's, which the Mac
+    app answers by proving the listener (``app.ai.adapters._proven_listener``).
     """
     url = value.strip()
     if not url:

@@ -211,10 +211,13 @@ class Settings(BaseSettings):
     # sent one POST of five keys (app.core.update_check), as is any value ending `/v1/update`. Any other is the
     # base of a GitHub-shaped repository API (GitHub's own, which keeps the notice and is not counted, is
     # `https://api.github.com/repos/LoonSecIO/LoonInspect`), asked as v1.1.0 asks it, with no body: the check
-    # asks `<base>/releases/latest` for `tag_name` and `html_url`, then
-    # `<base>/compare/<tag>...<build sha>` for `status` and `base_commit.sha`.
+    # asks `<base>/releases/latest` for `tag_name`, then
+    # `<base>/compare/<tag>...<build sha>` for `status` and `base_commit.sha`. Whichever is asked, the release
+    # link the notice gives is LoonSecIO/LoonInspect's page for the tag, built by the instance: never a link
+    # the answer names (`html_url`, LoonSec's `latest.url`).
     update_check_url: str = ""
-    # Sent as that check's `kind`: `mac-app` once LoonInspect.app's shell sets it (#820), else `container`. An identity.
+    # Sent as that check's `kind`: `mac-app` once LoonInspect.app's shell sets it (#820), else `container`. An identity,
+    # which app.serve also reads: `mac-app` has nothing in front of it, so it believes no X-Forwarded-For.
     instance_kind: Literal["container", "mac-app"] = "container"
 
     # Every timed loop in `app.main`, on or off for this process. False is how a second
@@ -274,8 +277,10 @@ class Settings(BaseSettings):
 
     # Which peer addresses may set X-Forwarded-For/-Proto. Defaults to uvicorn's own
     # default of localhost only: trusting an arbitrary peer's forwarded headers lets
-    # anyone who can reach the port forge the client IP recorded in the audit log.
-    # Behind a reverse proxy, set this to the proxy's address.
+    # anyone who can reach the port forge the client IP recorded in the audit log, and
+    # pick the row the sign-in lockout counts on. Behind a reverse proxy, set this to the
+    # proxy's address or subnet; "*" (or a /0 network) is accepted with a warning at start
+    # (app.serve). LoonInspect.app (INSTANCE_KIND=mac-app) believes no forwarded header at all.
     forwarded_allow_ips: str = "127.0.0.1"
 
     # How long an idle connection is held open for the client's next request, in seconds

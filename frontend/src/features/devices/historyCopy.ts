@@ -15,6 +15,13 @@ export const historyEnglish = {
   atLimit: "20 values selected. Choose a value to replace, or remove one.",
   search: "Search tracked values…",
   noMatches: "No matching values available to add.",
+  partial: (listed: number, total: number) =>
+    `Listing ${listed.toLocaleString("en")} of ${total.toLocaleString("en")} values. Search to find the rest.`,
+  searching: "Searching every value…",
+  searchPartial: (listed: number, total: number) =>
+    `Showing ${listed.toLocaleString("en")} of ${total.toLocaleString("en")} matching values. Refine the search to narrow them.`,
+  searchFailed:
+    "The values past those listed could not be searched. Search again; if it fails again, reload the page.",
   attributeName: "Name",
   attributeValue: "Value",
   attributeId: "ID",
@@ -113,6 +120,13 @@ export const historyGerman: typeof historyEnglish = {
     "20 Werte ausgewählt. Einen Wert zum Ersetzen auswählen oder entfernen.",
   search: "Erfasste Werte suchen…",
   noMatches: "Keine passenden Werte zum Hinzufügen verfügbar.",
+  partial: (listed, total) =>
+    `${listed.toLocaleString("de")} von ${total.toLocaleString("de")} Werten aufgeführt. Suchen, um die übrigen zu finden.`,
+  searching: "Alle Werte werden durchsucht…",
+  searchPartial: (listed, total) =>
+    `${listed.toLocaleString("de")} von ${total.toLocaleString("de")} passenden Werten angezeigt. Suche verfeinern, um sie einzugrenzen.`,
+  searchFailed:
+    "Die übrigen Werte konnten nicht durchsucht werden. Erneut suchen; schlägt es wieder fehl, die Seite neu laden.",
   attributeName: "Name",
   attributeValue: "Wert",
   attributeId: "ID",

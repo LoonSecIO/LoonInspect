@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 # Builds macos/build/LoonInspect.app and its disk image: the backend, the built frontend, a
-# relocatable CPython 3.12 and PostgreSQL 17 under a small Swift shell, every Mach-O file signed
-# with the hardened runtime. With a "Developer ID Application" identity in the keychain the build
+# relocatable CPython 3.12 and PostgreSQL 17 under a small Swift shell, with Sparkle 2 in
+# Contents/Frameworks (embedded and not started: #1074), every Mach-O file signed with the
+# hardened runtime. With a "Developer ID Application" identity in the keychain the build
 # is the one a release ships, once macos/scripts/notarize.sh has had Apple notarize it; without
-# one it is signed ad-hoc, which runs on this Mac and is refused by Gatekeeper on any other.
+# one it is signed ad-hoc, which checks the build and its signatures and does not run: under the
+# hardened runtime a process loads only its own team's libraries, and an ad-hoc signature has no
+# team (docs/macos-app.md, Version, signature, release).
 #
 # Contents/Resources/backend is laid out the way the image lays out /app: app/ with the SPA in
 # app/static and build_info.json, migrations/, alembic.ini, docs/baseline-rules.yml. The backend's
 # locked runtime dependencies are exported from uv.lock by pinned native uv and installed on this
 # host, by the bundled Python, as macOS arm64 wheels checked against the lockfile's hashes.
 # Postgres goes to Contents/Resources/postgres. Needs Xcode's swift, node and npm (the image and
-# CI use node 22), uv 0.9.30, and the network for the pinned downloads and
+# CI use node 22), uv 0.9.30, and the network for the pinned downloads (the runtimes, and the
+# Sparkle release macos/shell/Package.resolved pins, which SwiftPM fetches and checks) and
 # the signature timestamps.
 #
 #   macos/scripts/build-app.sh                       # then: open --env UPDATE_CHECK=false macos/build/LoonInspect.app
 #   SIGN_IDENTITY=- macos/scripts/build-app.sh       # ad-hoc on purpose, with a Developer ID in the keychain
-#   BUILD_NUMBER=42 macos/scripts/build-app.sh       # CFBundleVersion; default is the UTC build minute
+#   BUILD_NUMBER=72.1 macos/scripts/build-app.sh     # the workflow's <run number>.<attempt>, for CFBundleVersion
+#                                                    # (macos/scripts/build-number.sh); unset, 0 and the UTC minute
 set -euo pipefail
 
 started=$(date +%s)
@@ -41,7 +46,7 @@ thin_to_arm64() {
 }
 
 [ "$(uname -m)" = arm64 ] || die "this builds for Apple silicon only, and uname -m says $(uname -m)"
-for tool in swift swiftc node npm uv codesign lipo shasum git plutil hdiutil; do
+for tool in swift swiftc node npm uv codesign lipo shasum git plutil hdiutil ditto otool; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
 [ "$(uv --version | awk '{print $2}')" = "$UV_VERSION" ] ||
@@ -54,14 +59,15 @@ done
 identity=$("$macos/scripts/sign-identity.sh")
 if [ "$identity" = - ]; then
   sign=(codesign --force --sign - --timestamp=none --options runtime)
-  signed_as="ad-hoc: runs on this Mac only, not for distribution"
+  signed_as="ad-hoc: a check of the build and its signatures, which does not run and is not for distribution"
 else
   sign=(codesign --force --sign "$identity" --timestamp --options runtime)
   signed_as="$identity"
 fi
 [ -z "${SIGN_KEYCHAIN:-}" ] || sign+=(--keychain "$SIGN_KEYCHAIN")
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$macos/shell/Info.plist")
-build_number=${BUILD_NUMBER:-$(date -u +%Y%m%d.%H%M)}
+# The one build number every reader gets: CFBundleVersion, build_info.json and build-manifest.json.
+build_number=$("$macos/scripts/build-number.sh" "$version" "${BUILD_NUMBER:-}")
 commit=$(git -C "$repo" rev-parse HEAD)
 tree=clean
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=normal)" ] || tree=modified
@@ -161,13 +167,60 @@ swiftc -O -o "$build/make-icon" "$macos/scripts/make-icon.swift"
 "$build/make-icon" "$src/frontend/public/brand/loon-mark-reversed.svg" "$res/LoonInspect.icns" "$build"
 
 step "shell: swift build -c release"
-swift build -c release --package-path "$shell_source" --scratch-path "$build/swift"
-bin=$(swift build -c release --package-path "$shell_source" --scratch-path "$build/swift" --show-bin-path)
+# Sparkle comes at the commit macos/shell/Package.resolved pins, or the build stops: with this flag
+# SwiftPM fails on a missing or out-of-date resolved file instead of quietly resolving again.
+swift_build=(swift build -c release --package-path "$shell_source" --scratch-path "$build/swift" --only-use-versions-from-resolved-file)
+"${swift_build[@]}"
+bin=$("${swift_build[@]}" --show-bin-path)
 [ -x "$bin/LoonInspect" ] || die "swift build produced no $bin/LoonInspect"
 cp "$bin/LoonInspect" "$app/Contents/MacOS/LoonInspect"
 cp "$macos/shell/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build_number" "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
+
+# SwiftPM leaves the framework beside the executable, as it unpacked it; the bundle wants it in
+# Contents/Frameworks, where the shell's run path looks. ditto, because a framework is symlinks
+# (Versions/Current, and the top-level names that point through it) and a copy that followed them
+# would not seal.
+step "sparkle: the framework SwiftPM fetched, into Contents/Frameworks"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+sparkle_built="$bin/Sparkle.framework"
+# A SwiftPM that does not leave it there still holds the same files in the artifact it unpacked.
+[ -d "$sparkle_built" ] ||
+  sparkle_built=$(find "$build/swift/artifacts" -type d -path '*/Sparkle.xcframework/macos-*/Sparkle.framework' -print -quit 2>/dev/null || true)
+[ -d "${sparkle_built:-}" ] ||
+  die "swift build left no Sparkle.framework beside the shell in $bin or under $build/swift/artifacts, and the app does not open without it. Check that macos/shell/Package.swift still names the Sparkle package and product; if it does, remove $build/swift and build again."
+otool -l "$app/Contents/MacOS/LoonInspect" | grep -A2 LC_RPATH | grep '@executable_path/\.\./Frameworks' >/dev/null ||
+  die "the shell has no run path to Contents/Frameworks, so the app would not open: it could not find Sparkle.framework. Restore the linkerSettings line in macos/shell/Package.swift that adds @executable_path/../Frameworks."
+mkdir -p "$app/Contents/Frameworks"
+ditto "$sparkle_built" "$framework"
+# The two XPC services are for sandboxed apps. This app is not sandboxed and Sparkle then does
+# their work in process, so they are left out: what is not shipped is not signed or notarized.
+rm -rf "$framework/XPCServices" "$framework/Versions/B/XPCServices"
+# Sparkle's code, in the order it is signed and checked below: the installer, the progress app,
+# and the library itself. A Sparkle release that moves one of them fails here, by name.
+sparkle_code=("$framework/Versions/B/Autoupdate" "$framework/Versions/B/Updater.app/Contents/MacOS/Updater" "$framework/Versions/B/Sparkle")
+for f in "${sparkle_code[@]}"; do
+  [ -f "$f" ] && is_mach_o "$f" ||
+    die "Sparkle.framework has no executable at ${f#"$app/"}. This script signs Sparkle's Autoupdate, Updater.app and library by those paths; a Sparkle release that moved them needs the paths here changed with the pin in macos/shell/Package.swift."
+done
+# And nothing else in it may be code: an executable this script does not know would ship under
+# the Sparkle project's signature, not this build's, and pass every check below.
+while IFS= read -r -d '' f; do
+  is_mach_o "$f" || continue
+  known=0
+  for k in "${sparkle_code[@]}"; do [ "$f" != "$k" ] || known=1; done
+  [ "$known" = 1 ] ||
+    die "Sparkle.framework carries an executable this script does not sign: ${f#"$app/"}. A Sparkle release added it; sign it in macos/scripts/build-app.sh before the framework that holds it, in the pull request that moves the pin."
+done < <(find "$framework" -type f -print0)
+# What was embedded is what the committed pin names: the manifest below records both.
+sparkle_version=$(plutil -extract CFBundleShortVersionString raw -o - "$framework/Versions/B/Resources/Info.plist")
+sparkle_pin=$("$py" -I -c 'import json, sys
+print(*[p["state"]["version"] + " " + p["state"]["revision"] for p in json.load(open(sys.argv[1]))["pins"] if p["identity"] == "sparkle"])' "$shell_source/Package.resolved")
+[ "$sparkle_version" = "${sparkle_pin% *}" ] ||
+  die "the Sparkle.framework this build found is $sparkle_version, and macos/shell/Package.resolved pins ${sparkle_pin% *}: SwiftPM's scratch directory holds another build's framework. Remove $build/swift and build again."
+sparkle_revision=${sparkle_pin#* }
+echo "build-app: Sparkle $sparkle_version (${sparkle_revision:0:7}) embedded without its XPC services; in-app update is off in this build"
 release=$(sed -n 's/^RELEASE = "\(.*\)"$/\1/p' "$repo/backend/app/core/version.py")
 cat >"$res/build-manifest.json" <<JSON
 {
@@ -179,6 +232,7 @@ cat >"$res/build-manifest.json" <<JSON
   "backend_release": "$release",
   "python": "$PYTHON_VERSION+$PYTHON_RELEASE ($PYTHON_SHA256)",
   "postgres": "zonky $POSTGRES_VERSION ($POSTGRES_SHA256)",
+  "sparkle": "$sparkle_version ($sparkle_revision)",
   "requirements": "$(shasum -a 256 "$build/requirements.txt" | cut -d' ' -f1)",
   "node": "$(node --version)",
   "signed_as": "$signed_as"
@@ -204,25 +258,39 @@ while IFS= read -r -d '' f; do
   count=$((count + 1))
 done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) ! -name '*.py' -print0)
 echo "build-app: signed $count Mach-O files under Contents/Resources"
+# Sparkle's code arrives signed ad-hoc by the Sparkle project. Under the hardened runtime the shell
+# loads only its own team's libraries, so it is signed again as this build, inside out as Sparkle's
+# documentation orders it: the installer, the progress app, then the framework that holds them.
+# No entitlement is carried over or added: as delivered Autoupdate holds one naming the Sparkle
+# project's own identifier, which is not this app's to claim, and nothing in this bundle needs one.
+for nested in "$framework/Versions/B/Autoupdate" "$framework/Versions/B/Updater.app" "$framework"; do
+  if ! signing_output=$("${sign[@]}" "$nested" 2>&1); then
+    printf '%s\n' "$signing_output" >&2
+    die "could not sign Sparkle's ${nested#"$app/Contents/Frameworks/"}; read codesign's error above and check the signing keychain and timestamp service (docs/troubleshooting.md, section 25)"
+  fi
+done
+echo "build-app: signed Sparkle.framework, its Autoupdate and its Updater.app"
 "${sign[@]}" "$app"
-codesign --verify --strict --deep "$app"
+codesign --verify --strict --deep "$app" ||
+  die "the sealed bundle does not verify. codesign's lines above say why, and \"In subcomponent\" names the part of the bundle whose signature does not hold (docs/troubleshooting.md, section 25)"
 unsigned=0
 while IFS= read -r -d '' f; do
   is_mach_o "$f" || continue
   codesign --verify --strict "$f" 2>/dev/null || { echo "build-app: signature does not verify: $f" >&2; unsigned=$((unsigned + 1)); }
   codesign -d --verbose=1 "$f" 2>&1 | grep 'flags=.*runtime' >/dev/null || { echo "build-app: no hardened runtime: $f" >&2; unsigned=$((unsigned + 1)); }
-done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/*' -o -name LoonInspect-Uninstall \) ! -name '*.py' -print0)
+done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/*' -o -name LoonInspect-Uninstall \) ! -name '*.py' -print0; printf '%s\0' "${sparkle_code[@]}")
 [ "$unsigned" = 0 ] || die "$unsigned Mach-O file(s) in the bundle do not verify with the hardened runtime"
+echo "build-app: Sparkle's three executables verify with the hardened runtime: ${sparkle_code[*]##*/}"
 codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|Signature)=' | head -6
 # What Gatekeeper would say today. A Developer ID build reads "rejected" until notarize.sh has run.
 spctl --assess --type execute --verbose=2 "$app" 2>&1 | sed 's/^/build-app: spctl: /' || true
 
 step "disk image"
-du -sh "$app" "$res/python" "$res/postgres" "$res/backend" "$app/Contents/MacOS"
+du -sh "$app" "$res/python" "$res/postgres" "$res/backend" "$app/Contents/Frameworks" "$app/Contents/MacOS"
 "$macos/scripts/package-dmg.sh"
 echo "build-app: done in $(($(date +%s) - started)) s: $app and $build/LoonInspect-$version-arm64.dmg"
 if [ "$identity" = - ]; then
-  echo "build-app: signed ad-hoc. For a release, put a Developer ID Application identity in the keychain, build again, and run macos/scripts/notarize.sh (macos/README.md)."
+  echo "build-app: signed ad-hoc, so this app does not open: under the hardened runtime macOS refuses a process without a team its own libraries. To run it, put a Developer ID Application identity in the keychain and build again; for a release, then run macos/scripts/notarize.sh (macos/README.md)."
 else
   echo "build-app: signed with a Developer ID; Gatekeeper accepts it on other Macs once macos/scripts/notarize.sh has run."
 fi

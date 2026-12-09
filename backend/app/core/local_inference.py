@@ -1,4 +1,10 @@
-"""Resolve and pin local-only inference destinations before inventory leaves the pod (#409)."""
+"""Resolve and pin local-only inference destinations before inventory leaves the pod (#409).
+
+Local means a loopback or private network address, never a hosted provider. It does not mean
+the operator's own account: on a Mac, every user account shares loopback, so in the Mac app the
+adapters also prove that a program of this macOS account is listening at the pinned address
+before anything is sent (``app.ai.adapters._proven_listener``).
+"""
 
 import asyncio
 import ipaddress
@@ -10,8 +16,8 @@ from app.ai.providers import Provider
 from app.core.egress import BlockedBaseUrl, inference_blocked_reason
 
 LOCAL_ONLY = (
-    "Exclusion ranking needs Apple Foundation Models or an OpenAI-compatible endpoint on a loopback or private "
-    "network address. Save a local endpoint in Settings › AI; hosted endpoints cannot receive these candidates."
+    "Exclusion ranking sends candidates only to Apple Foundation Models or an OpenAI-compatible endpoint at a "
+    "loopback or private network address, never to a hosted provider. Save one in Settings › AI."
 )
 _NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 

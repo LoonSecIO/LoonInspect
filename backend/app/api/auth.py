@@ -1,10 +1,13 @@
 """Sign-in, sign-out, the first-run setup, the tenant switch and the caller's own account.
 
-The password step and the second step (#653) share one lockout per address and client.
+The password step and the second step (#653) share one lockout per address and client. The
+second step also counts refused codes per account, from every address together, and per
+challenge (docs/auth-design.md §4.6).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from collections.abc import Iterable
@@ -13,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import EmailStr, TypeAdapter, ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +33,7 @@ from app.core.auth import (
     current_principal,
     membership_roles,
     memberships_for,
+    next_credential_generation,
     resolve_session,
     revoke_session,
     set_session_cookies,
@@ -41,7 +45,7 @@ from app.core.permissions import Permission, permissions_for
 from app.core.security import hash_password, tokens_equal, verify_password
 from app.core.sharing import record_setup_choice
 from app.core.version import get_app_version
-from app.models.schema import Account, AuthIdentity, LoginAttempt, Tenant, UserSession
+from app.models.schema import Account, ApiToken, AuthIdentity, LoginAttempt, Tenant, UserSession
 from app.schemas.accounts import PasswordChangeRequest
 from app.schemas.auth import (
     AccountOut,
@@ -64,6 +68,24 @@ _LOCKOUT_MAX_SECONDS = 3600
 # Bounds the exponent so a long-running attack can't ask Python to compute 2**900.
 _LOCKOUT_MAX_EXPONENT = 16
 _EMAIL_IDENTIFIER = TypeAdapter(EmailStr)
+
+# The second step's own budgets, beside the lockout above. That lockout counts what one address
+# does, so a caller with many addresses (or one whose X-Forwarded-For is believed, and so names
+# its own) was never counted at all, and whoever holds the password mints a fresh challenge
+# whenever one runs out: three codes in a million are right at any moment, and that is the only
+# thing between a known password and a session. So a refused answer is also counted against the
+# account, whoever sends it: the tenth within an hour of the one before locks the account's
+# second step for an hour, from every address. And one challenge takes five answers; after that
+# it is spent, and the password step is asked again.
+_SECOND_STEP_ACCOUNT_BUDGET = 10
+_SECOND_STEP_LOCK_SECONDS = 3600
+_SECOND_STEP_CHALLENGE_BUDGET = 5
+# The `ip` these budgets' `login_attempts` rows carry, on the account's identifier like the rest.
+# A comma never appears in a client address: a socket peer is an IP address, and uvicorn splits
+# X-Forwarded-For on commas. So no caller can name its way onto one of these rows.
+_SECOND_STEP_ROWS = "second step, "
+_EVERY_ADDRESS = _SECOND_STEP_ROWS + "every address"
+_ONE_CHALLENGE = _SECOND_STEP_ROWS + "challenge "
 
 
 def _client_ip(request: Request) -> str:
@@ -171,6 +193,115 @@ async def _clear_failures(db: AsyncSession, identifier: str, ip: str) -> None:
     attempt = await _get_attempt(db, identifier, ip)
     if attempt is not None:
         await db.delete(attempt)
+
+
+async def _count_answer(db: AsyncSession, identifier: str, row: str, now: datetime) -> int:
+    """Count one second-step answer on a budget's row before the code is checked, and return
+    the count, this answer's included.
+
+    One statement and committed at once, so answers sent together each get their own number:
+    read first and counted after, fifty answers at once would all be checked against the same
+    old count. An hour since the last answer counted, or a lock that has run out, starts the
+    count again. A right answer is not handed back: signing in clears the rows instead.
+    """
+    table = LoginAttempt.__table__
+    counted = await db.execute(
+        pg_insert(LoginAttempt)
+        .values(identifier=_canonical_identifier(identifier), ip=row, failure_count=1, last_failure_at=now)
+        .on_conflict_do_update(
+            constraint="uq_login_attempt_identifier_ip",
+            set_={
+                "failure_count": case(
+                    (
+                        or_(
+                            table.c.last_failure_at < now - timedelta(seconds=_SECOND_STEP_LOCK_SECONDS),
+                            table.c.locked_until <= now,
+                        ),
+                        1,
+                    ),
+                    else_=table.c.failure_count + 1,
+                ),
+                "locked_until": case((table.c.locked_until <= now, None), else_=table.c.locked_until),
+                "last_failure_at": now,
+            },
+        )
+        .returning(table.c.failure_count)
+    )
+    await db.commit()
+    return counted.scalar_one()
+
+
+async def _count_challenge_answer(db: AsyncSession, identifier: str, challenge: str, now: datetime) -> int:
+    """`_count_answer` for one challenge, on a digest of it (never the token). A challenge lives
+    five minutes, so the account's rows for challenges not answered since are dropped first."""
+    await db.execute(
+        delete(LoginAttempt).where(
+            LoginAttempt.identifier == _canonical_identifier(identifier),
+            LoginAttempt.ip.startswith(_ONE_CHALLENGE),
+            LoginAttempt.last_failure_at < now - timedelta(seconds=mfa.CHALLENGE_TTL_SECONDS),
+        )
+    )
+    return await _count_answer(db, identifier, _ONE_CHALLENGE + hashlib.sha256(challenge.encode()).hexdigest()[:32], now)
+
+
+async def _lock_second_step(db: AsyncSession, account: Account, ip: str, now: datetime) -> None:
+    """Lock the account's second step for an hour, from every address, and say so once: answers
+    past the budget together find it locked already and add nothing to the log or the trail."""
+    key = _canonical_identifier(account.email)
+    until = now + timedelta(seconds=_SECOND_STEP_LOCK_SECONDS)
+    refused = (
+        await db.execute(
+            update(LoginAttempt)
+            .where(
+                LoginAttempt.identifier == key,
+                LoginAttempt.ip == _EVERY_ADDRESS,
+                or_(LoginAttempt.locked_until.is_(None), LoginAttempt.locked_until <= now),
+            )
+            .values(locked_until=until)
+            .returning(LoginAttempt.failure_count)
+            .execution_options(synchronize_session=False)
+        )
+    ).scalar_one_or_none()
+    # Where the refusals came from, as the address lockout saw them: one address is likely the
+    # owner (or everyone, if the app sees a proxy's address for every caller); many is not.
+    addresses = await db.scalar(
+        select(func.count())
+        .select_from(LoginAttempt)
+        .where(
+            LoginAttempt.identifier == key,
+            LoginAttempt.ip.not_like(_SECOND_STEP_ROWS + "%"),
+            LoginAttempt.last_failure_at >= now - timedelta(seconds=_SECOND_STEP_LOCK_SECONDS),
+        )
+    )
+    await db.commit()
+    if refused is None:
+        return
+    logger.warning(
+        "second step locked for an hour: this account's codes were refused too often, from every address"
+        " together. If its owner did not send them, someone else holds its password: another administrator resets"
+        " it on Settings › Accounts. The lock ends on its own",
+        extra={
+            "account_id": account.id,
+            "email": account.email,
+            "refused": refused,
+            "addresses": addresses,
+            "client_ip": ip,
+            "locked_until": until.isoformat(),
+        },
+    )
+    audit(
+        AuditAction.MFA_LOCKED,
+        outcome="failure",
+        # In the account's own tenant trail, where its administrators read. The refused codes
+        # before it went to the system trail: nobody had signed in to name a tenant.
+        actor=Actor(type="anonymous", tenant_id=account.tenant_id),
+        target_type="account",
+        target_id=account.id,
+        email=account.email,
+        refused=refused,
+        addresses=addresses,
+        locked_until=until.isoformat(),
+    )
 
 
 @router.get("/status", response_model=AuthStatusOut)
@@ -281,6 +412,12 @@ async def login(
 ) -> AccountOut:
     email = payload.email.strip().lower()
     account = await _account_for_login(db, email)
+    # The generation the session is minted under, taken now, from the account row, which is
+    # read before its identities and so before the password hash: a password change or
+    # reset that commits after this line, while the password is being checked, has moved
+    # the account past it, and this sign-in's session is refused on first use. (Read the
+    # other way round, the session could carry the new generation and the old password.)
+    generation = account.credential_generation if account is not None else 0
     # Logged and audited as the lockout row's key, whether or not an account matched.
     email = _canonical_identifier(email)
     ip = _client_ip(request)
@@ -324,14 +461,15 @@ async def login(
         audit(AuditAction.LOGIN_FAILED, outcome="failure", attempted_email=email)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
-    await _clear_failures(db, email, ip)
-
     if mfa.confirmed(account) is not None:
-        # An enrolled account gets a short-lived challenge here, never a session (#653).
+        # An enrolled account gets a short-lived challenge here, never a session (#653). The
+        # address's failures stand until the second step signs in: the code is the half still
+        # unproven, so a password step between wrong codes must not wipe their count.
         logger.info("login needs a second factor", extra={"account_id": account.id, "client_ip": ip})
-        challenge = MfaChallengeOut(challenge=mfa.challenge_token(account.id), methods=["totp", "recovery"])
+        challenge = MfaChallengeOut(challenge=mfa.challenge_token(account.id, generation), methods=["totp", "recovery"])
         return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=challenge.model_dump(by_alias=True))
 
+    await _clear_failures(db, email, ip)
     roles = sorted({row.role for row in account.roles})
     enrolment_required = await mfa.enrolment_required(db, account, roles, account.tenant_id)
     if account.is_break_glass and await mfa.policy_asks(db, roles, account.tenant_id):
@@ -343,6 +481,7 @@ async def login(
         identity_id=identity.id,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
+        credential_generation=generation,
     )
     account.last_login_at = now
     identity.last_used_at = now
@@ -384,17 +523,37 @@ async def login_mfa(
     db: AsyncSession = Depends(get_db),
 ) -> AccountOut:
     """The second sign-in step (#653): the challenge from the password step plus a code or a
-    recovery code. Failures share the password lockout."""
+    recovery code. Failures share the password lockout, and count against the account and the
+    challenge besides (the budgets at the top of this module)."""
     ip = _client_ip(request)
     now = datetime.now(UTC)
     expired = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="The sign-in challenge has expired or is not valid. Start again from the password step.",
     )
-    account_id = mfa.challenge_account_id(payload.challenge, now=now)
+    account_locked = HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=(
+            "Too many failed attempts for this account. Its second step is locked for an hour, from every address;"
+            " if you did not enter those codes, ask an administrator to reset your password."
+        ),
+    )
+    challenge = mfa.read_challenge(payload.challenge, now=now)
+    account_id, generation = challenge if challenge is not None else (None, None)
     account = await db.get(Account, account_id) if account_id else None
     identity = mfa.confirmed(account) if account is not None and account.status == "active" else None
     if account is None or identity is None:
+        raise expired
+    if generation != account.credential_generation:
+        # The password step passed before the account's password was changed or reset, or
+        # the account disabled: that ended what the old password started, this challenge
+        # included. The session below carries the challenge's generation as well, for a
+        # containment that commits between this check and its row.
+        logger.info(
+            "sign-in challenge refused: the account's password was changed or reset, or the account disabled, "
+            "after its password step; the next sign-in starts from the password",
+            extra={"account_id": account.id, "client_ip": ip},
+        )
         raise expired
 
     attempt = await _get_attempt(db, account.email, ip)
@@ -402,6 +561,44 @@ async def login_mfa(
     if locked_until is not None and locked_until > now:
         audit(AuditAction.LOGIN_BLOCKED, outcome="failure", attempted_email=account.email, failure_count=attempt.failure_count)
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many failed attempts. Try again later.")
+
+    budget = await _get_attempt(db, account.email, _EVERY_ADDRESS)
+    budget_locked_until = as_utc(budget.locked_until) if budget is not None else None
+    if budget_locked_until is not None and budget_locked_until > now:
+        audit(
+            AuditAction.LOGIN_BLOCKED,
+            outcome="failure",
+            attempted_email=account.email,
+            failure_count=budget.failure_count,
+            lockout="account",
+        )
+        raise account_locked
+
+    # Counted before the code is checked (see _count_answer), so the budget holds however many
+    # answers arrive at once; a right one clears the counts below.
+    refused = await _count_answer(db, account.email, _EVERY_ADDRESS, now)
+    if refused > _SECOND_STEP_ACCOUNT_BUDGET:
+        # Sent together with the answer that used the budget up: none of these is checked.
+        await _lock_second_step(db, account, ip, now)
+        raise account_locked
+    if await _count_challenge_answer(db, account.email, payload.challenge, now) > _SECOND_STEP_CHALLENGE_BUDGET:
+        # Not checked either, but a refused answer all the same: it counts toward the account.
+        if refused >= _SECOND_STEP_ACCOUNT_BUDGET:
+            await _lock_second_step(db, account, ip, now)
+        audit(
+            AuditAction.MFA_CHALLENGE_FAILED,
+            outcome="failure",
+            target_type="account",
+            target_id=account.id,
+            reason="challenge_spent",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                f"This sign-in has had {_SECOND_STEP_CHALLENGE_BUDGET} wrong codes, the most one challenge takes."
+                " Start again from the password step."
+            ),
+        )
 
     method = mfa.METHOD_TOTP
     step = mfa.verify_code(identity.secret_encrypted or "", payload.code, identity.last_otp_step, now=now)
@@ -418,7 +615,9 @@ async def login_mfa(
         )
     else:
         await _record_failure(db, account.email, ip)
-        logger.warning("second factor refused", extra={"account_id": account.id, "client_ip": ip})
+        if refused >= _SECOND_STEP_ACCOUNT_BUDGET:
+            await _lock_second_step(db, account, ip, now)
+        logger.warning("second factor refused", extra={"account_id": account.id, "client_ip": ip, "refused": refused})
         audit(AuditAction.MFA_CHALLENGE_FAILED, outcome="failure", target_type="account", target_id=account.id)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -428,8 +627,20 @@ async def login_mfa(
         )
 
     await _clear_failures(db, account.email, ip)
+    # The account's count and its challenges' rows go with a sign-in, as the address's does.
+    await db.execute(
+        delete(LoginAttempt).where(
+            LoginAttempt.identifier == _canonical_identifier(account.email), LoginAttempt.ip.startswith(_SECOND_STEP_ROWS)
+        )
+    )
     session, raw_token = await create_session(
-        db, account, identity_id=identity.id, auth_method=method, ip=ip, user_agent=request.headers.get("user-agent")
+        db,
+        account,
+        identity_id=identity.id,
+        auth_method=method,
+        ip=ip,
+        user_agent=request.headers.get("user-agent"),
+        credential_generation=generation,
     )
     account.last_login_at = now
     identity.last_used_at = now
@@ -514,14 +725,45 @@ async def change_password(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
 
+    new_hash = hash_password(payload.new_password)
+    # First write, and conditional: the account moves to its next credential generation only
+    # from the one this session authenticated at. An administrator's reset, a disable or
+    # another change that committed since then has already moved it, and this change — which
+    # checked a password that is no longer the account's — is refused rather than written
+    # over the reset. One that commits after this line waits on the account row and writes
+    # its own password last.
+    generation = await next_credential_generation(db, principal.account.id, expected=principal.session.credential_generation)
+    if generation is None:
+        # Nothing was written: the conditional UPDATE matched no row.
+        logger.warning(
+            "password change refused: the account's password was reset or changed, or the account disabled, while "
+            "this change was in flight; nothing was written, and the audit trail's password and account events "
+            "around it say which",
+            extra={"account_id": principal.account.id},
+        )
+        audit(
+            AuditAction.PASSWORD_CHANGED,
+            outcome="failure",
+            target_type="account",
+            target_id=principal.account.id,
+            reason="contained_in_flight",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Your password was not changed: it was changed or reset elsewhere, or the account was disabled, "
+                "while this change was being made. If you are signed out, sign in again with the current password; "
+                "if you did not expect a change, ask an administrator who made it."
+            ),
+        )
+
     now = datetime.now(UTC)
-    identity.secret_hash = hash_password(payload.new_password)
+    identity.secret_hash = new_hash
     identity.password_changed_at = now
 
     # Every other session dies; this one survives so the user isn't logged out by their
-    # own password change. API tokens are deliberately left alone — a routine rotation
-    # shouldn't silently break the macOS client and every CI job. Revoking those is a
-    # separate, explicit action on the API Tokens page.
+    # own password change, carried to the new generation with the account. Sessions still
+    # being signed in with the old password carry the old one and end on first use.
     await db.execute(
         update(UserSession)
         .where(
@@ -530,6 +772,20 @@ async def change_password(
             UserSession.revoked_at.is_(None),
         )
         .values(revoked_at=now)
+    )
+    await db.execute(update(UserSession).where(UserSession.id == principal.session.id).values(credential_generation=generation))
+    # API tokens are deliberately left alone — a routine rotation shouldn't silently break
+    # the macOS client and every CI job. Revoking those is a separate, explicit action on
+    # the API Tokens page. So the live ones move to the new generation too; a token still
+    # being minted by a session this change ends does not, and is refused on first use.
+    await db.execute(
+        update(ApiToken)
+        .where(
+            ApiToken.account_id == principal.account.id,
+            ApiToken.revoked_at.is_(None),
+            ApiToken.credential_generation == generation - 1,
+        )
+        .values(credential_generation=generation)
     )
     await db.commit()
 
@@ -592,6 +848,9 @@ async def switch_tenant(
         ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
         acting_tenant_id=target,
+        # The replaced session's own: a disable or a password reset that commits while this
+        # switch runs revokes the old row and has moved the account past the new one.
+        credential_generation=principal.session.credential_generation,
     )
     await db.commit()
     set_session_cookies(response, raw_token, session.csrf_token)

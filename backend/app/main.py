@@ -84,7 +84,7 @@ from app.catalog.index import rebuild_index
 from app.catalog.service import refresh_tenant
 from app.changes.retention import purge_changes
 from app.core.audit import configure_audit_logging
-from app.core.auth import authenticate
+from app.core.auth import authenticate, public_page
 from app.core.bootstrap import bootstrap_accounts, bootstrap_tenants, migrate_legacy_siem_webhook
 from app.core.config import settings
 from app.core.context import SYSTEM, reset_actor, set_actor
@@ -94,7 +94,12 @@ from app.core.diagnostics import database_error_message
 from app.core.fleet_catalog import tick as fleet_catalog_check
 from app.core.fleet_history import run_worker as fleet_history_worker
 from app.core.logging import configure_logging
-from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware, content_security_policy_mode
+from app.core.middleware import (
+    RequestBodyLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+    content_security_policy_mode,
+)
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
@@ -888,7 +893,14 @@ async def _request_validation_error(request: Request, exc: RequestValidationErro
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(detail)})
 
 
-# Registered first so it ends up innermost, closest to the router — it only needs to
+# Registered before everything so it ends up innermost, directly ahead of routing: a body
+# over MAX_REQUEST_BODY_BYTES is refused with a 413 before any route has buffered it, and
+# before the global `authenticate` dependency runs, since FastAPI reads a body before it
+# solves dependencies. Its 413 still leaves through every layer registered after it, so
+# it is logged under a request id and carries the security headers like any other response.
+app.add_middleware(RequestBodyLimitMiddleware)
+
+# Registered next so it ends up just outside that, close to the router — it only needs to
 # compress what a route actually produced. #172: 964 KB of static payload (a ~500 KB JS
 # bundle, ~230 KB of woff/woff2) was going out uncompressed on every load; the default
 # `exclude_content_types` already leaves woff/woff2 alone (already-compressed formats),
@@ -1117,6 +1129,7 @@ if static_dir.exists():
     # contract, unchanged outside assets/. GET and HEAD both route here (methods=);
     # FastAPI's own `@app.get` does not register HEAD the way plain Starlette routes do.
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    @public_page
     async def serve_spa(full_path: str, request: Request) -> Response:
         if full_path.startswith(("api/", "webhooks/", "mcp/")):
             raise HTTPException(status_code=404, detail="Not Found")

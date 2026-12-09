@@ -22,12 +22,20 @@ REASONS = {
     "http_status": "The provider refused the request. Test its model, key and endpoint in Settings > AI.",
     "malformed": "The provider returned an unsupported response shape. Check OpenAI-compatible API support.",
     "too_large": "The provider response exceeded the size limit. Check the model's response behavior.",
+    "listener_unverified": (
+        "Nothing was sent: no program in the macOS user account running LoonInspect was found listening at the "
+        "provider's loopback address, and another user account on this Mac may hold that port. Start fm serve "
+        "or the model server in this user account."
+    ),
     "unsupported_number": (
         "The reply introduced a numeric token absent from the facts, including a shortened "
         "version. Check model choice or customer emphasis; full evidence remains authoritative."
     ),
     "unsupported_no_change": "The reply claimed no changes despite changed evidence. Check model choice and customer emphasis.",
-    "invalid_summary": "The reply was empty, too long, multiline or contained markup. Check model choice and output behavior.",
+    "invalid_summary": (
+        "The reply was empty, too long, multiline, or contained markup, a link or hidden characters. "
+        "Check model choice and output behavior."
+    ),
     "endpoint_refused": (
         "Endpoint safety or key validation refused the saved configuration. Re-save and test it in Settings > AI."
     ),

@@ -151,6 +151,14 @@ async def test_history_point_pages_available_fields_without_losing_saved_values_
     request.assert_awaited_once_with("GET", "/api/devices/3/history/point", params={"point": "point-id"})
 
 
+async def test_history_point_search_reaches_fields_past_what_one_read_lists():
+    data = {"choices": [{"key": "app-version"}], "choicesTotal": 1, "values": [], "summary": {"status": "disabled"}}
+    request = AsyncMock(return_value=data)
+    result = await TOOLS["get_device_history_point"].execute({"device_id": 3, "point": "point-id", "q": "Browser"}, request)
+    assert (result["choices"], result["choicesTotal"]) == ([{"key": "app-version"}], 1)
+    request.assert_awaited_once_with("GET", "/api/devices/3/history/point", params={"point": "point-id", "q": "Browser"})
+
+
 async def test_evidence_page_preserves_whole_report_claims_and_only_exposes_page_devices():
     data = {
         "header": {"notVisible": {"statement": "These controls are not observed."}, "refusal": "Not certification."},

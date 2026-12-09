@@ -11,14 +11,18 @@ content. That second case is an outcome of its own, never "the model said nothin
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import ipaddress
 import json
 import logging
+import time
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from app.ai.adapters import (
+    ACCOUNT_BUSY,
     MAX_CONCURRENT_CALLS,
     MAX_MODELS_LISTED,
     MAX_RESPONSE_BYTES,
@@ -48,6 +52,8 @@ from app.ai.providers import (
     hostname_for,
     presented_host,
 )
+from app.core.context import SYSTEM as SYSTEM_ACTOR
+from app.core.context import Actor, set_actor
 from app.core.egress import (
     BlockedBaseUrl,
     destination_for_log,
@@ -513,6 +519,103 @@ async def test_at_most_two_calls_are_in_flight_per_process():
     results = await asyncio.gather(*(complete(Wire.openai_chat, REQ, transport=_server(handler)) for _ in range(6)))
     assert len(results) == 6
     assert peak == MAX_CONCURRENT_CALLS
+
+
+# --- one call at a time per account -----------------------------------------------------------
+
+SESSION = Actor(type="account", id="turn-account", label="turn@example.com", account_id="turn-account")
+TOKEN = Actor(type="api_token", id="turn-token", label="turn@example.com via token 'ci'", account_id="turn-account")
+SOMEONE_ELSE = Actor(type="account", id="other-account", label="other@example.com", account_id="other-account")
+
+
+def _as(actor: Actor) -> contextvars.Context:
+    """A context with `actor` as the caller, the way authentication leaves one for a request."""
+    context = contextvars.copy_context()
+    context.run(set_actor, actor)
+    return context
+
+
+async def _until(condition) -> None:
+    deadline = time.monotonic() + 2
+    while not condition():
+        assert time.monotonic() < deadline, "the calls never reached the endpoint"
+        await asyncio.sleep(0.005)
+
+
+def _held(sent: list[str], release: asyncio.Event):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        await release.wait()
+        return httpx.Response(200, json=OLLAMA_REPLY if request.method == "POST" else {"data": [{"id": "m"}]})
+
+    return _server(handler)
+
+
+async def test_an_account_has_one_model_call_at_a_time_and_its_second_is_refused_at_once():
+    sent: list[str] = []
+    release = asyncio.Event()
+    metered: list[str] = []
+
+    async def meter(outcome, result, elapsed_ms):
+        metered.append(outcome)
+
+    first = asyncio.create_task(complete(Wire.openai_chat, REQ, transport=_held(sent, release)), context=_as(SESSION))
+    await _until(lambda: len(sent) == 1)
+    # The browser session and the account's API token are one account; a model listing is a call too.
+    refused = [
+        complete(Wire.openai_chat, replace(REQ, record_usage=meter), transport=_held(sent, release)),
+        list_models(Wire.openai_chat, REQ.base_url, None, transport=_held(sent, release)),
+    ]
+    for actor, call in zip((SESSION, TOKEN), refused, strict=True):
+        with pytest.raises(AdapterError) as excinfo:
+            async with asyncio.timeout(0.5):  # refused, not queued: the first call is still held
+                await asyncio.create_task(call, context=_as(actor))
+        assert (excinfo.value.kind, excinfo.value.message) == ("busy", ACCOUNT_BUSY)
+    assert sent == ["/v1/chat/completions"] and metered == []
+
+    # Someone else's call takes the other slot meanwhile, and the turn is given back at the end.
+    other = asyncio.create_task(complete(Wire.openai_chat, REQ, transport=_held(sent, release)), context=_as(SOMEONE_ELSE))
+    await _until(lambda: len(sent) == 2)
+    release.set()
+    assert (await first).outcome == (await other).outcome == OUTCOME_ANSWERED
+    again = asyncio.create_task(complete(Wire.openai_chat, REQ, transport=_held(sent, release)), context=_as(TOKEN))
+    assert (await again).outcome == OUTCOME_ANSWERED
+
+
+async def test_a_call_that_times_out_or_is_cancelled_gives_the_turn_back():
+    sent: list[str] = []
+    never = asyncio.Event()
+    with pytest.raises(AdapterError, match="no complete reply"):
+        await asyncio.create_task(
+            complete(Wire.openai_chat, REQ, transport=_held(sent, never), timeout_seconds=0.05), context=_as(SESSION)
+        )
+    cancelled = asyncio.create_task(complete(Wire.openai_chat, REQ, transport=_held(sent, never)), context=_as(SESSION))
+    await _until(lambda: len(sent) == 2)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    answered = asyncio.create_task(
+        complete(Wire.openai_chat, REQ, transport=_server(lambda r: httpx.Response(200, json=OLLAMA_REPLY))), context=_as(SESSION)
+    )
+    assert (await answered).outcome == OUTCOME_ANSWERED
+
+
+async def test_background_completions_and_work_without_an_account_are_not_held_to_one():
+    sent: list[str] = []
+    release = asyncio.Event()
+    interactive = asyncio.create_task(complete(Wire.openai_chat, REQ, transport=_held(sent, release)), context=_as(SESSION))
+    await _until(lambda: len(sent) == 1)
+    background = asyncio.create_task(
+        complete(Wire.openai_chat, replace(REQ, background=True), transport=_held(sent, release)), context=_as(SESSION)
+    )
+    await _until(lambda: len(sent) == 2)
+    unattributed = [
+        asyncio.create_task(complete(Wire.openai_chat, REQ, transport=_held(sent, release)), context=_as(SYSTEM_ACTOR))
+        for _ in range(2)
+    ]
+    release.set()
+    results = await asyncio.gather(interactive, background, *unattributed)
+    assert [result.outcome for result in results] == [OUTCOME_ANSWERED] * 4
 
 
 # --- the model listing ------------------------------------------------------------------------

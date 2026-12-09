@@ -47,7 +47,9 @@ export const en = {
       evidence_changed: "The evidence changed. These are the current facts. Ask again for a new summary.",
       local_read_timeout: "Access and evidence could not be verified in time. Check database load and device scope, then retry.",
       unreachable: "The provider could not answer in time. Check its connection and try again.", unusable_reply: "The model reply could not be used. Try again.",
-      budget_exhausted: "The evidence did not fit the model input budget."
+      budget_exhausted: "The evidence did not fit the model input budget.",
+      busy: "Another AI request from this account is still running, and each account gets one at a time. Wait for it to finish (it may be in another tab), then ask again.",
+      listener_unverified: "Nothing was sent: LoonInspect could not confirm that the provider’s local address is served by a program in this macOS user account, and another user account on this Mac may hold that port. Start fm serve or your model server in this user account, then retry."
     },
     error: { access: "Current access could not be verified. Check the session and retry.", 499: "The request disconnected. Ask again.",
       0: "Could not read the answer. Check the server connection and retry.", 401: "Sign in again to read this evidence.",
@@ -152,7 +154,7 @@ export const en = {
         "Daily pseudonymous inventory keys and install counts, and your consent to answer requests for plaintext app names. Those requests are paused: this build answers none, and a saved choice alone never restarts them. Use exclusions to protect internal applications.",
       tierKeys: "Share keys only",
       tierKeysHelp:
-        "Daily anonymous inventory keys with install counts. Never answers requests for app names — contributes prevalence signal only.",
+        "Daily pseudonymous inventory keys with install counts. Never answers requests for app names — contributes prevalence signal only.",
       tierOff: "Off",
       tierOffHelp:
         "Stops community inventory uploads. Paid access, when enabled, is managed separately above.",
@@ -164,7 +166,7 @@ export const en = {
       disclosureReveals:
         "The exchange sends no app names. Requests for plaintext names are paused, because the proposed five-contributor threshold is neither a proven privacy safeguard nor proof of independent customers, and this build answers none at any tier.",
       disclosurePseudonym:
-        "Submissions are pseudonymous, not anonymous: snapshots from this tenant are linkable to each other through the submission ID (that is how re-submissions replace older ones instead of double-counting). The ID is random, tied to nothing, and resettable below.",
+        "Submissions are pseudonymous, not anonymous: snapshots from this tenant are linkable to each other through the submission ID (that is how re-submissions replace older ones instead of double-counting). The ID is random, tied to nothing, and resettable below. The keys are unsalted hashes, so an app name someone can guess, such as one named after your company, can be matched back, and the counts are exact, so the OS rows add up to your fleet's size.",
       previewHeading: "Exactly what would be sent",
       previewHelp:
         "Renders the literal next payload from this instance's live data, through the same code path the daily exchange uses.",
@@ -356,8 +358,13 @@ export const en = {
     createAdmin: "Create administrator",
     creating: "Creating…",
     invalidClaimToken: "That claim token is not valid.",
+    // The consent the setup page asks for, pre-ticked: the label, then the line that says what
+    // "pseudonymous" costs. Both say what Settings › Data Sharing says (system.sharing.disclosure*);
+    // the wizard is not the place to promise more than the page it points to.
     sharingChoice:
-      "Contribute anonymous app, OS, and hardware prevalence to the community patching and vulnerability feeds. Aggregated counts and content hashes only — never device, user, or company-identifying data. Reviewable any time under Settings \u2192 Data Sharing.",
+      "Contribute pseudonymous app, OS, and hardware prevalence to the community patching and vulnerability feeds: content hashes with install counts summed across devices, never device identifiers or user names. Reviewable any time under Settings \u2192 Data Sharing.",
+    sharingChoiceDetail:
+      "Pseudonymous, not anonymous: the hashes are unsalted, so an app name someone can guess, such as one named after your company, can be matched back, and the counts are exact, so the OS rows add up to your fleet's size.",
     setupAlreadyDone: "This instance has already been set up. Sign in instead.",
     passwordTooShort: "Password must be at least 12 characters.",
     validationFailed: "Some of those details weren't accepted. Check the form and try again.",
@@ -565,7 +572,7 @@ export const en = {
     urlHintSplunk:
       "The full HEC endpoint including the /services/collector path — port 8088 by default. The secret below is the HEC token, and the index is the one that token writes to.",
     urlHintElastic: "Base URL of the cluster — events are POSTed to {url}/{index}/_bulk via the bulk API.",
-    urlHintRunReveal: "The ingest URL of your RunReveal webhook source, shown under Source Details.",
+    urlHintRunReveal: "The ingest URL of your RunReveal webhook source, shown under Source Details. It is a secret: anyone holding it can send events to your source.",
     elasticIndex: "Index",
     elasticIndexHint:
       "Index or data stream to write to. Leave blank for the default, which Elastic's built-in logs-*-* template accepts without setup.",
@@ -671,6 +678,7 @@ export const en = {
     breakGlass: "break-glass",
     breakGlassHint: "Keeps local password sign-in even if an identity provider is ever made mandatory (none is configured today). Every login by this account is logged at high severity.",
     cannotDisableSelf: "You cannot disable your own account.",
+    cannotResetSelf: "Change your own password under My Account, which asks for the current one.",
     disableHint:
       "Disabling an account immediately revokes its sessions and API tokens. Accounts are never deleted, so past audit records stay attributable.",
     loading: "Loading accounts…",
@@ -2821,7 +2829,7 @@ export const en = {
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
     detectionHeading: "Where LoonInspect runs",
     nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
-    nativeAppleHelp: "Start fm serve on this Mac and use the system model.",
+    nativeAppleHelp: "Start fm serve in this macOS user account and use the system model. LoonInspect sends nothing to an fm serve another account started.",
     listedModels: "Models from this endpoint",
     chooseListedModel: "Choose a listed model",
     modelsLoadFailed: "Could not read the model list. Check the base URL, enter a key if the endpoint requires one, and try again.",

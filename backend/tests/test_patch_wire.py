@@ -522,6 +522,31 @@ def test_the_sentence_subject_rides_only_with_the_sentence() -> None:
         )
 
 
+def test_an_app_reported_with_no_version_ships_an_answer_the_model_accepts(catalog: Catalog, title_names) -> None:
+    """A null or missing version is stored empty (`normalize_computer`), and Camtasia 2022 then
+    matches both of its lines as `unknown` with no date and no count. The block names both titles
+    and its reference and carries no sentence, which is what `JamfPatchAnswer` accepts; it used to
+    name a sentence title with no sentence, and the refusal failed the Mac's ingest."""
+    row = InstalledApp(
+        name="Camtasia 2022.app",
+        bundle_id="com.techsmith.camtasia2022",
+        version="",
+        app_hash="a",
+        version_hash="v",
+        key_title="v1:t",
+        key_full="v1:f",
+    )
+    entry = AppCatalogEntry()
+    _apply_summary(
+        entry, match_app(Facts(app_name=row.name, bundle_id=row.bundle_id, versions=()), catalog), now=_NOW, signature="t"
+    )
+    copy_answer(entry, row, now=_NOW)
+    answer = patch_answer([row], title_names)[(row.name, row.bundle_id, "")].model_dump(by_alias=True)["jamfPatch"]
+    assert sorted(answer["titleIDs"]) == ["514", "608"] and answer["state"] == STATE_UNKNOWN
+    assert answer["referenceTitleID"] in answer["titleIDs"]
+    assert not {"sentenceTitleID", "releasesMissed", "patchAvailableSince"} & set(answer)
+
+
 # --- what it costs --------------------------------------------------------------------
 
 

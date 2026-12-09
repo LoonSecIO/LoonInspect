@@ -83,7 +83,7 @@ SELFTEST = [
         "Wireshark",
         None,
     ),
-    ('```json\n{"search":"KY4QVD7430","filter":null,"level":"HIGH","section":"Hardware"}\n```', "hardware", None, "high"),
+    ('```json\n{"search":"TESTMAC001","filter":null,"level":"HIGH","section":"Hardware"}\n```', "hardware", None, "high"),
     ('{"search":null,"filter":"Chrome","level":"any","section":"apps"}', None, "Chrome", None),
     ('{"filter":"Robert\'); DROP TABLE devices;--","section":"Applications"}', "applications", None, None),
     ('Sure! Here is the filter: {"filter":"Docker","section":"Applications","level":"any"}', "applications", "Docker", None),
@@ -98,7 +98,7 @@ def test_the_handoff_selftest_lands_on_the_right_section_artifact_and_level(repl
 
 def test_a_fenced_reply_keeps_its_search_and_an_upper_case_level():
     filters, unsupported, repairs = _coerced(SELFTEST[1][0])
-    assert filters == {**NO_FILTERS, "q": "KY4QVD7430", "level": "high", "section": "hardware"}
+    assert filters == {**NO_FILTERS, "q": "TESTMAC001", "level": "high", "section": "hardware"}
     assert unsupported is None
     assert repairs == []
 
@@ -324,7 +324,7 @@ def test_an_object_with_none_of_the_fields_asked_for_is_not_an_answer(reply):
     """Coerced, it is every control unset: applied, the whole feed under a readback that
     says the question was understood."""
     assert parse_reply(reply) is not None
-    assert interpret("anything high severity on KY4QVD7430", reply) == NOT_PARSED
+    assert interpret("anything high severity on TESTMAC001", reply) == NOT_PARSED
 
 
 def test_one_field_asked_for_is_an_answer_even_when_it_is_null():
@@ -460,20 +460,20 @@ def test_a_device_whose_name_holds_the_app_name_stands(question, q, artifact):
 
 
 def test_a_device_beside_a_name_stands():
-    filters, _, repairs = guard("wireshark on KY4QVD7430", {**NO_FILTERS, "q": "KY4QVD7430", "artifact": "Wireshark"}, None, [])
-    assert (filters["q"], filters["artifact"]) == ("KY4QVD7430", "Wireshark")
+    filters, _, repairs = guard("wireshark on TESTMAC001", {**NO_FILTERS, "q": "TESTMAC001", "artifact": "Wireshark"}, None, [])
+    assert (filters["q"], filters["artifact"]) == ("TESTMAC001", "Wireshark")
     assert repairs == []
 
 
 def test_a_cleared_search_is_filled_from_the_one_serial_in_the_question():
-    filters, _, repairs = guard("wireshark on VKM73DMG47", {**NO_FILTERS, "q": "Wireshark", "artifact": "Wireshark"}, None, [])
-    assert (filters["q"], filters["artifact"]) == ("VKM73DMG47", "Wireshark")
+    filters, _, repairs = guard("wireshark on TESTMAC002", {**NO_FILTERS, "q": "Wireshark", "artifact": "Wireshark"}, None, [])
+    assert (filters["q"], filters["artifact"]) == ("TESTMAC002", "Wireshark")
     assert len(repairs) == 2
 
 
 def test_the_one_serial_in_the_question_fills_an_empty_search():
-    filters, _, repairs = guard("local account changes on VKM73DMG47", NO_FILTERS, None, [])
-    assert filters["q"] == "VKM73DMG47"
+    filters, _, repairs = guard("local account changes on TESTMAC002", NO_FILTERS, None, [])
+    assert filters["q"] == "TESTMAC002"
     assert any("serial" in repair for repair in repairs)
 
 
@@ -481,7 +481,7 @@ def test_the_one_serial_in_the_question_fills_an_empty_search():
     "question",
     [
         "did anyone install 1password",
-        "compare KY4QVD7430 and VKM73DMG47",
+        "compare TESTMAC001 and TESTMAC002",
     ],
 )
 def test_no_serial_or_two_serials_fill_nothing(question):
@@ -491,7 +491,7 @@ def test_no_serial_or_two_serials_fill_nothing(question):
 
 
 def test_the_serial_rule_never_overrides_the_models_search():
-    filters, _, _ = guard("changes on VKM73DMG47", {**NO_FILTERS, "q": "Kyle\u2019s Mac mini"}, None, [])
+    filters, _, _ = guard("changes on TESTMAC002", {**NO_FILTERS, "q": "Kyle\u2019s Mac mini"}, None, [])
     assert filters["q"] == "Kyle\u2019s Mac mini"
 
 
@@ -540,7 +540,7 @@ def test_unsupported_is_dropped_when_the_question_asks_for_nothing_the_controls_
         "When was Wireshark last installed?",
         "Who installed Wireshark most recently?",
         "most recent Wireshark install",
-        "latest changes on KY4QVD7430",
+        "latest changes on TESTMAC001",
         "what was installed recently",
         "when did anyone add zoom",
     ],
@@ -609,7 +609,7 @@ def test_a_change_the_section_records_or_with_no_section_stands(section, change)
 def test_guard_works_on_copies():
     filters = {**NO_FILTERS, "artifact": "Application"}
     repairs: list[str] = []
-    guard("local account changes on VKM73DMG47", filters, None, repairs)
+    guard("local account changes on TESTMAC002", filters, None, repairs)
     assert filters == {**NO_FILTERS, "artifact": "Application"}
     assert repairs == []
 
@@ -631,7 +631,7 @@ def test_a_repair_is_the_sentence_it_says_and_carries_its_direction():
     [
         ("show me changes", {**NO_FILTERS, "artifact": "Application"}, None),
         ("machines that moved to chrome 153", {**NO_FILTERS, "q": "Chrome", "artifact": "Google Chrome"}, None),
-        ("local account changes on VKM73DMG47", NO_FILTERS, None),
+        ("local account changes on TESTMAC002", NO_FILTERS, None),
         ("who added zoom", NO_FILTERS, "Cannot express 'but not'."),
         ("show me changes", {**NO_FILTERS, "section": "local_user_accounts", "change": "changed"}, None),
         ("show me changes", {**NO_FILTERS, "section": "hardware", "change": "added"}, None),
@@ -691,7 +691,7 @@ def test_a_name_in_any_script_is_applied_not_proposed():
 
 @pytest.mark.parametrize(
     "field",
-    [{"section": "Apps"}, {"level": "critical"}, {"change": "installed"}, {"search": ["KY4QVD7430"]}, {"filter": "a" * 65}],
+    [{"section": "Apps"}, {"level": "critical"}, {"change": "installed"}, {"search": ["TESTMAC001"]}, {"filter": "a" * 65}],
     ids=["section", "level", "change", "search not text", "name too long"],
 )
 def test_each_widening_kind_marks_the_answer_widened(field):
@@ -704,27 +704,27 @@ def test_each_widening_kind_marks_the_answer_widened(field):
 
 def test_a_serial_filled_by_the_guard_is_applied_not_proposed():
     reply = '{"search":null,"filter":null,"level":"any","section":"any","change":"any","unsupported":null}'
-    result = interpret("what happened on VKM73DMG47", reply)
-    assert result.filters == {**NO_FILTERS, "q": "VKM73DMG47"}
+    result = interpret("what happened on TESTMAC002", reply)
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC002"}
     assert result.repairs == ["Filled Device search with the one serial-number-shaped word in the question."]
     assert result.widened is False
     assert result.widening == []
 
 
-@pytest.mark.parametrize("search", ["KY4QVD7430?", ["KY4QVD7430"]], ids=["refused", "not text"])
+@pytest.mark.parametrize("search", ["TESTMAC001?", ["TESTMAC001"]], ids=["refused", "not text"])
 def test_a_search_dropped_then_filled_with_the_serial_is_applied_not_proposed(search):
     """The filters come out as a clean reply's, so the drop is said but does not widen."""
     reply = json.dumps({"search": search, "filter": None, "level": "any", "section": "any", "change": "any"})
-    result = interpret("what happened on KY4QVD7430?", reply)
-    assert result.filters == {**NO_FILTERS, "q": "KY4QVD7430"}
+    result = interpret("what happened on TESTMAC001?", reply)
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC001"}
     assert len(result.repairs) == 2 and result.repairs[0].startswith("Dropped the model's value for Device search")
     assert result.widened is False
 
 
 def test_the_serial_undoes_only_the_search_drop():
-    reply = '{"search":"KY4QVD7430?","filter":"Wireshark;","level":"any","section":"any","change":"any"}'
-    result = interpret("did KY4QVD7430 install wireshark", reply)
-    assert result.filters == {**NO_FILTERS, "q": "KY4QVD7430"}
+    reply = '{"search":"TESTMAC001?","filter":"Wireshark;","level":"any","section":"any","change":"any"}'
+    result = interpret("did TESTMAC001 install wireshark", reply)
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC001"}
     assert result.widening == [REFUSED_FILTER]
 
 
@@ -787,8 +787,8 @@ def test_a_refusal_the_parser_can_read_is_a_refusal(reply):
 def test_a_refusal_wins_over_the_filters_beside_it():
     """Refused is refused: filters beside it are the model's guess at a question it said
     was not one, and running them is the defect."""
-    reply = '{"invalid":true,"search":"KY4QVD7430","filter":"Wireshark","level":"high","section":"Security","change":"added"}'
-    result = interpret("uninstall wireshark from KY4QVD7430", reply)
+    reply = '{"invalid":true,"search":"TESTMAC001","filter":"Wireshark","level":"high","section":"Security","change":"added"}'
+    result = interpret("uninstall wireshark from TESTMAC001", reply)
     assert result.invalid == NOT_ABOUT_CHANGES
     assert result.filters == NO_FILTERS and result.repairs == []
 
@@ -834,9 +834,9 @@ SERIAL_NOT_ASKED = "Dropped the model's value for Device search: that serial num
 
 
 def test_a_serial_the_question_never_named_is_dropped_and_widens():
-    """Asked "and the other mac?", the model searched for KY4QVD7430, a serial from its own
+    """Asked "and the other mac?", the model searched for TESTMAC001, a serial from its own
     examples (the shipped instructions, 2026-09-15): an answer about a Mac nobody named."""
-    reply = '{"search":"KY4QVD7430","filter":null,"level":"any","section":"any","change":"any"}'
+    reply = '{"search":"TESTMAC001","filter":null,"level":"any","section":"any","change":"any"}'
     result = interpret("and the other mac?", reply)
     assert result.filters == NO_FILTERS
     assert result.widening == [SERIAL_NOT_ASKED]
@@ -845,31 +845,31 @@ def test_a_serial_the_question_never_named_is_dropped_and_widens():
 @pytest.mark.parametrize(
     "question",
     [
-        "what changed on KY4Q-VD74-30",
-        "what changed on ky4q vd74 30",
-        "what changed on " + "".join(chr(ord(c) + 0xFEE0) for c in "KY4QVD7430"),
+        "what changed on TEST-MAC0-01",
+        "what changed on test mac0 01",
+        "what changed on " + "".join(chr(ord(c) + 0xFEE0) for c in "TESTMAC001"),
     ],
     ids=["dashed", "spaced, lower case", "full-width"],
 )
 def test_a_serial_the_operator_typed_another_way_is_still_theirs(question):
-    reply = '{"search":"KY4QVD7430","filter":null,"level":"any","section":"any","change":"any"}'
+    reply = '{"search":"TESTMAC001","filter":null,"level":"any","section":"any","change":"any"}'
     result = interpret(question, reply)
-    assert result.filters == {**NO_FILTERS, "q": "KY4QVD7430"}
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC001"}
     assert result.repairs == []
 
 
 def test_a_serial_in_the_question_is_kept_in_any_case():
-    reply = '{"search":"VKM73DMG47","filter":null,"level":"any","section":"any","change":"any"}'
-    result = interpret("what changed on vkm73dmg47", reply)
-    assert result.filters == {**NO_FILTERS, "q": "VKM73DMG47"}
+    reply = '{"search":"TESTMAC002","filter":null,"level":"any","section":"any","change":"any"}'
+    result = interpret("what changed on testmac002", reply)
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC002"}
     assert result.repairs == []
 
 
 def test_the_wrong_serial_is_replaced_by_the_one_the_question_named():
     """Dropped, then filled with the question's one serial: no wider than a clean reply."""
     reply = '{"search":"C02XL0ABJG5H","filter":null,"level":"any","section":"any","change":"any"}'
-    result = interpret("what changed on KY4QVD7430", reply)
-    assert result.filters == {**NO_FILTERS, "q": "KY4QVD7430"}
+    result = interpret("what changed on TESTMAC001", reply)
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC001"}
     assert result.repairs == [SERIAL_NOT_ASKED, "Filled Device search with the one serial-number-shaped word in the question."]
     assert result.widened is False
 
@@ -896,10 +896,10 @@ def test_the_demo_question_end_to_end_filters_without_a_banner():
 
 
 def test_local_account_changes_are_any_change_not_changed_values():
-    reply = '{"search":"VKM73DMG47","filter":null,"level":"any","section":"Local accounts","change":"changed","unsupported":null}'
-    result = interpret("local account changes on VKM73DMG47", reply)
+    reply = '{"search":"TESTMAC002","filter":null,"level":"any","section":"Local accounts","change":"changed","unsupported":null}'
+    result = interpret("local account changes on TESTMAC002", reply)
     assert result.parsed is True
-    assert result.filters == {**NO_FILTERS, "q": "VKM73DMG47", "section": "local_user_accounts"}
+    assert result.filters == {**NO_FILTERS, "q": "TESTMAC002", "section": "local_user_accounts"}
     assert result.repairs == ["Entries in Local accounts are added, removed or updated, never changed; showing any change."]
 
 
@@ -925,9 +925,9 @@ DEMO = [
         None,
     ),
     (
-        "Changes made to VKM73DMG47",
-        '{"search":"VKM73DMG47","filter":null,"level":"any","section":"any","change":"any","unsupported":null}',
-        {**NO_FILTERS, "q": "VKM73DMG47"},
+        "Changes made to TESTMAC002",
+        '{"search":"TESTMAC002","filter":null,"level":"any","section":"any","change":"any","unsupported":null}',
+        {**NO_FILTERS, "q": "TESTMAC002"},
         None,
     ),
     (
@@ -1113,7 +1113,7 @@ def test_the_phrase_table_resolves_a_start_against_the_clock_and_the_zone(questi
         "machines that moved to chrome 153",
         # Ruling 11: an order word is not a range, and the answer box already states the time.
         "when was the last time someone installed wireshark",
-        "Changes made to VKM73DMG47",  # Kyle's demo question: still the whole log
+        "Changes made to TESTMAC002",  # Kyle's demo question: still the whole log
         "what changed before September",  # two-ended, and there is no `until` to set
         "changes between Monday and Friday",
         "what changed last night",  # a phrase the list does not hold; a miss costs nothing
@@ -1171,7 +1171,9 @@ def test_a_start_that_expresses_the_question_drops_the_caveat_and_a_closed_one_k
 # Chrome move: a new version of an app that was already there) and nothing else in them
 # moved. The second prompt's lines are pinned, with the first prompt's beside them so the
 # key is provably the only difference. Copied here, not read from anywhere, so a reword of
-# any copy fails. (question, the answer as measured, the answer as first handed over)
+# any copy fails. (question, the answer as measured, the answer as first handed over) The
+# second example's serial is the made-up one the instructions carry since 2026-12-09, in
+# every copy; the rest of each line is as measured.
 ORIGINAL_EXAMPLES = [
     (
         "Q: find devices that installed wireshark",
@@ -1179,9 +1181,9 @@ ORIGINAL_EXAMPLES = [
         '{"search":null,"filter":"Wireshark","level":"any","section":"Applications","unsupported":null}',
     ),
     (
-        "Q: anything high severity on KY4QVD7430",
-        '{"search":"KY4QVD7430","filter":null,"level":"high","section":"any","change":"any","unsupported":null}',
-        '{"search":"KY4QVD7430","filter":null,"level":"high","section":"any","unsupported":null}',
+        "Q: anything high severity on TESTMAC001",
+        '{"search":"TESTMAC001","filter":null,"level":"high","section":"any","change":"any","unsupported":null}',
+        '{"search":"TESTMAC001","filter":null,"level":"high","section":"any","unsupported":null}',
     ),
     (
         "Q: machines that moved to chrome 153",
@@ -1236,14 +1238,14 @@ def test_the_instructions_are_the_measured_text():
     is allowed; doing it without re-running the eval and updating the comment, and this
     digest, is what this refuses."""
     digest = hashlib.sha256(SYSTEM_INSTRUCTION.encode()).hexdigest()
-    assert digest == "de50b016e824d3bdad4af41c257cc4ff9d5cee48669a961da7fe12eb2e355280"
+    assert digest == "10061ebd17da7b922b09be295d4eeb26097789582eda574e8648b237e68ebcad"
 
 
 def test_the_time_bound_is_read_from_the_question_and_never_asked_of_the_model():
     """#444's whole point. Ruling 11 measured a sixth reply field at 2 to 6 wrong answers of
     68, the injection refusal broken in every arrangement; the start is read server-side
     instead, so these bytes — and their measurement — do not move."""
-    assert hashlib.sha256(SYSTEM_INSTRUCTION.encode()).hexdigest().startswith("de50b016")
+    assert hashlib.sha256(SYSTEM_INSTRUCTION.encode()).hexdigest().startswith("10061ebd")
     assert "since" not in SYSTEM_INSTRUCTION.lower()
     assert '"since"' not in SYSTEM_INSTRUCTION
     # The reply keys the parser reads are the six that were measured; `since` is not one.
