@@ -96,9 +96,30 @@ async def update_device_from_jamf(
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
+# How many `ea` terms one request may carry, and how long each may be. The terms are folded into
+# one predicate below, so the count no longer multiplies what Postgres plans; the cap keeps a
+# request's work in proportion to what a person or a script asks, like the device scope's twenty
+# conditions (`schemas/patch_plans.py`).
+MAX_EA_TERMS = 20
+MAX_EA_TERM_LENGTH = 1024
+
+
 def _parse_ea_filters(ea: list[str] | None) -> list[ExtensionAttributeFilter]:
     """`ea=<definition id or name>:<value>`, repeated. A term with no colon asks only
     that the device carry the attribute, whatever its value."""
+    if len(ea or []) > MAX_EA_TERMS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"At most {MAX_EA_TERMS} extension-attribute filters (ea) per request; this one has {len(ea or [])}. "
+                "Drop some, or use a device scope (deviceScope)."
+            ),
+        )
+    if any(len(item) > MAX_EA_TERM_LENGTH for item in ea or []):
+        raise HTTPException(
+            status_code=422,
+            detail=f"An extension-attribute filter (ea) is longer than {MAX_EA_TERM_LENGTH} characters. Shorten the value.",
+        )
     filters: list[ExtensionAttributeFilter] = []
     for item in ea or []:
         key, colon, value = item.partition(":")
@@ -106,6 +127,17 @@ def _parse_ea_filters(ea: list[str] | None) -> list[ExtensionAttributeFilter]:
             continue
         filters.append(ExtensionAttributeFilter(key=key, value=value if colon else None))
     return filters
+
+
+def _ea_term(ea_filter: ExtensionAttributeFilter) -> ColumnElement[bool]:
+    """One `ea` term as a predicate on a `device_extension_attributes` row. By definition id
+    or by name (#197): the id is the identity a script can rely on across a rename, the name
+    is what a person types."""
+    term = or_(DeviceExtensionAttribute.definition_id == ea_filter.key, DeviceExtensionAttribute.name == ea_filter.key)
+    if ea_filter.value is not None:
+        # Containment, not equality: a multi-value EA matches on any of its elements.
+        term = and_(term, DeviceExtensionAttribute.values.contains([ea_filter.value]))
+    return term
 
 
 async def _org_unit_where(db: AsyncSession, kind: str, column: ColumnElement[str | None], value: str) -> ColumnElement[bool]:
@@ -343,18 +375,17 @@ async def device_selection(
             carrying = carrying.where(_counted("kev") > 0)
         stmt = stmt.where(Device.id.in_(carrying))
 
-    for ea_filter in _parse_ea_filters(ea):
-        # By definition id or by name (#197): the id is the identity a script can rely
-        # on across a rename, the name is what a person types.
-        carrying = select(DeviceExtensionAttribute.device_id).where(
-            or_(
-                DeviceExtensionAttribute.definition_id == ea_filter.key,
-                DeviceExtensionAttribute.name == ea_filter.key,
-            )
+    if terms := [_ea_term(ea_filter) for ea_filter in _parse_ea_filters(ea)]:
+        # Every term must hold for one of the Mac's attributes. One grouped read over the rows any
+        # term matches, never a semi-join per term: Postgres plans N semi-joins by trying their
+        # orders, and the memory that takes grows about eightfold each time N doubles, so a few
+        # dozen terms in one URL could exhaust the database's memory.
+        carrying = (
+            select(DeviceExtensionAttribute.device_id)
+            .where(or_(*terms))
+            .group_by(DeviceExtensionAttribute.device_id)
+            .having(and_(*(func.bool_or(term) for term in terms)))
         )
-        if ea_filter.value is not None:
-            # Containment, not equality: a multi-value EA matches on any of its elements.
-            carrying = carrying.where(DeviceExtensionAttribute.values.contains([ea_filter.value]))
         stmt = stmt.where(Device.id.in_(carrying))
 
     # os_version is a free-text string, and comparing it as one misorders multi-digit
