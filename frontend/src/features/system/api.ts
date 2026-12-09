@@ -19,7 +19,9 @@ export interface UpdateStatusResponse {
   latestSha: string | null;
   checkedAt: string | null;
   latestTag: string | null;
-  /** The release's page on GitHub: "what changed". Only ever an https link. */
+  /** The release's page on GitHub: "what changed", and LoonInspect.app's disk image. Built by the instance
+   *  from `latestTag` (the project's releases, `tag/<latestTag>`), never a link the update answer named; null
+   *  for a tag that is not vMAJOR.MINOR.PATCH, and the pages then link `SUPPORT_LINKS.releases`. */
   releaseUrl: string | null;
   reason: UpdateReason | null;
   /** The shape the check asks (#819): `loonsec`, one POST of five keys (UPDATE_CHECK_URL unset, or

@@ -155,7 +155,7 @@ export function UpdatesBlock() {
               <li key={step}>{step}</li>
             ))}
           </ol>
-          {/* The release's page, where the disk image is; the list of releases when the answer named none. */}
+          {/* The release's page, where the disk image is, built by the instance from the tag; the list of releases when the tag is not a release's. */}
           <p className="max-w-3xl text-sm">
             <ExternalLink href={status.releaseUrl ?? SUPPORT_LINKS.releases}>{status.releaseUrl ? ta.releasePage : tu.releasesPage}</ExternalLink>
           </p>

@@ -367,7 +367,9 @@ key, which is empty until the key exists. Once a key is there a release carries 
 ([`macos/README.md`](../macos/README.md#the-update-feeds-key)).
 [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where the updater is turned on.
 
-**Taking an update** is by hand, with the newer disk image from the release page.
+**Taking an update** is by hand, with the newer disk image from the release page. The banner's
+link is that page for the release it names, on `github.com/LoonSecIO/LoonInspect/releases`, built
+by the app from the release's tag; the update answer never chooses it.
 
 1. **Quit LoonInspect**, from the menu or with ⌘Q. Closing the window is not quitting: the
    backend and Postgres keep running, and the app must not be replaced under them.

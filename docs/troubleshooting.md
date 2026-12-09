@@ -1567,6 +1567,9 @@ It asks LoonSec's update service, `api.next.loonsec.io`, unless `UPDATE_CHECK_UR
 (the container log's `update check on` line at startup names the host), and compares releases by number.
 LoonInspect.app has no `.env` and no container: its banner and block print the app's own steps and
 sentences, and §25 step 9 names its switch, its log and where their step-through differs.
+The banner's link, and the tag under *Latest release*, open that release's page under
+`https://github.com/LoonSecIO/LoonInspect/releases/`, which the instance builds from the tag
+whichever provider answered; a link the answer names is never used.
 
 Under the block's sentence, *What the check sends* is read from the instance too: *Host*, the host
 asked and its shape (LoonSec's update service's, one `POST` carrying a body; or a GitHub-shaped
@@ -1737,6 +1740,18 @@ slot says why.
      (`docker compose ps`, or LoonInspect.app open) and that this browser reaches its address, then try again.
    - Dismissed, and back → the database went back to before the dismissal: a dump restored, or a
      downgrade below v1.2.0 and the update again. Dismiss it again.
+7. **The release link opens GitHub's *Page not found*, or the list of releases instead of one.**
+   The link is the tag the notice names, on LoonSecIO/LoonInspect's Releases, and nothing else.
+   - The list of releases → the tag under *Latest release* is not of the form `vMAJOR.MINOR.PATCH`,
+     so no page is built for it. Only a GitHub-shaped `UPDATE_CHECK_URL` names such a tag: find it
+     on that repository's own Releases page.
+   - *Page not found*, with a GitHub-shaped `UPDATE_CHECK_URL` naming another repository (a fork, a
+     mirror) → its releases are its own. Open that repository's Releases page for the tag.
+   - *Page not found* from LoonSec's update service (`UPDATE_CHECK_URL` empty, or ending `/v1/update`)
+     → the service named a release the project has not published. Take no disk image or image tag
+     from anywhere else for it. Report it privately (Settings › Support › *Report a vulnerability
+     privately*) with the Updates block's four lines and the `update check answered` line from
+     `docker compose logs app --since 24h` (LoonInspect.app: `logs/backend.log`).
 
 **N.** The Updates block says a release is available while `git merge-base --is-ancestor`
 says this build contains it, or, from LoonSec's update service, for a build of that release's

@@ -211,8 +211,10 @@ class Settings(BaseSettings):
     # sent one POST of five keys (app.core.update_check), as is any value ending `/v1/update`. Any other is the
     # base of a GitHub-shaped repository API (GitHub's own, which keeps the notice and is not counted, is
     # `https://api.github.com/repos/LoonSecIO/LoonInspect`), asked as v1.1.0 asks it, with no body: the check
-    # asks `<base>/releases/latest` for `tag_name` and `html_url`, then
-    # `<base>/compare/<tag>...<build sha>` for `status` and `base_commit.sha`.
+    # asks `<base>/releases/latest` for `tag_name`, then
+    # `<base>/compare/<tag>...<build sha>` for `status` and `base_commit.sha`. Whichever is asked, the release
+    # link the notice gives is LoonSecIO/LoonInspect's page for the tag, built by the instance: never a link
+    # the answer names (`html_url`, LoonSec's `latest.url`).
     update_check_url: str = ""
     # Sent as that check's `kind`: `mac-app` once LoonInspect.app's shell sets it (#820), else `container`. An identity.
     instance_kind: Literal["container", "mac-app"] = "container"
