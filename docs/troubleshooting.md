@@ -3078,6 +3078,7 @@ the step says so.
 7. **An administrator removed my second factor** (Accounts › *Remove second factor*, never
    one's own; `auth.mfa.removed` in the audit log names who). Every session ended, and the
    old *LoonInspect* entry and recovery codes are dead: sign in with the password (step 5 if the policy asks).
+   A second step that was locked (§44) is not locked for the factor set up next.
 8. ***Whether two-step sign-in is on for this account could not be read, which is not the same
    as off. Reload the page; if it keeps happening, LoonInspect is not answering, and
    Settings › Support says where to report that.*** The page's own sentence: the status read had
@@ -5634,16 +5635,17 @@ password.***
    refused code before it is an `auth.mfa.challenge.failed` in the `system` audit file, with the
    address it came from. No such line: it is the address lockout of §20 step 4. Wait it out.
 2. **Did the account's owner send them?** Ask. A phone whose clock drifted refuses every code
-   (§20 step 9's clocks): set it right and wait for `locked_until`. Nothing ends the lock sooner,
-   and a restart does not, since it is kept in the database.
+   (§20 step 9's clocks): set it right and wait for `locked_until`. A restart does not end the
+   lock, since it is kept in the database; another administrator's password reset does (step 3).
 3. **If not, someone else holds the account's password.** Another administrator resets it on
    **Settings › Accounts** (*Reset password*), which also ends its sessions and revokes its API
    tokens. Without the new password nobody can start another sign-in, and a challenge already
-   handed out lapses within five minutes. The lock still runs to `locked_until`; then the owner
-   signs in with the new password and the code. With no other administrator, the break-glass
-   account resets it, or the owner changes it under **My Account › Change password** once the
-   lock has ended. Read this account's `auth.login.succeeded` records for a sign-in nobody
-   recognises.
+   handed out is refused. The reset ends the lock too: the owner signs in with the new password
+   and the code straight away. An address that sent five or more of the refused codes still waits
+   out its own lockout (§20 step 4), which no reset ends. With no other administrator, the
+   break-glass account resets it; with neither, the lock runs to `locked_until`, and the owner
+   then signs in and changes the password under **My Account › Change password**, which does not
+   end a lock. Read this account's `auth.login.succeeded` records for a sign-in nobody recognises.
 4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
    The app sees one address for everyone, so the address lockout is shared too, and one person's
    wrong codes can refuse everyone at that address. A container behind a proxy needs

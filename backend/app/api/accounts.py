@@ -8,6 +8,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import _clear_second_step
 from app.core import mfa
 from app.core.audit import AuditAction, audit
 from app.core.auth import (
@@ -300,6 +301,17 @@ async def reset_password(
         email=account.email,
     )
     logger.warning("password reset by administrator", extra={"account_id": account.id})
+    # The second step's count and lock go with the old password (docs/auth-design.md §4.6): this
+    # reset is what a locked second step tells its owner to ask for. Every answer in that count
+    # followed a password step the old password passed, and the commit above ended every challenge
+    # that password earned, so the count limits nobody; left in place, it would refuse the new
+    # password's right code until its hour was up. Here because the caller is another
+    # administrator's session; the owner's own change keeps the count (see _clear_second_step).
+    # After the commit rather than in it: a sign-in finishing its second step holds these rows
+    # while it waits for the account row, which this reset held until then, and the two would
+    # deadlock. The address lockout's rows stay: they count wrong passwords too.
+    await _clear_second_step(db, account.email)
+    await db.commit()
 
 
 @router.delete("/{account_id}/mfa", status_code=204, dependencies=_ACCOUNT_WRITE)
@@ -325,3 +337,9 @@ async def remove_second_factor(
     await db.commit()
     audit(AuditAction.MFA_REMOVED, target_type="account", target_id=account.id, email=account.email)
     logger.warning("second factor removed by an administrator", extra={"account_id": account.id, "by": principal.account.id})
+    # The second step's count and lock were about answers to the factor that is gone. Kept, a lock
+    # would refuse the right code of the factor set up next, for what is left of its hour. Removing
+    # the factor already lets the password alone sign in, so no count is being forgiven that still
+    # stood between a password and a session. Once the removal has committed, as the reset does it.
+    await _clear_second_step(db, account.email)
+    await db.commit()
