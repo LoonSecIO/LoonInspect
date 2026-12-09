@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§38, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§39, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -82,7 +82,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§36** ["Explain this is not offered, or it shows facts and no answer"](#36-explain-this-is-not-offered-or-it-shows-facts-and-no-answer)
 - **§37** ["An account change is refused: *requires a signed-in browser session*, or *cannot reset your own password here*"](#37-an-account-change-is-refused-requires-a-signed-in-browser-session-or-cannot-reset-your-own-password-here)
 - **§38** ["The devices list or its CSV export refuses an `ea` filter: *At most 20 extension-attribute filters*"](#38-the-devices-list-or-its-csv-export-refuses-an-ea-filter-at-most-20-extension-attribute-filters)
-- **§XX** ["A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"](#xx-a-connections-collections-say-skipped-and-nothing-new-arrives-from-its-jamf-pro)
+- **§39** ["A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"](#39-a-connections-collections-say-skipped-and-nothing-new-arrives-from-its-jamf-pro)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -5384,7 +5384,7 @@ Devices page does not send it; a script or an AI client does.
 3. Under the cap, an empty answer means no Mac holds every term at once: the terms are an AND. Ask for
    one term at a time to see which selects nobody.
 
-## XX. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
+## 39. "A connection's collections say Skipped, and nothing new arrives from its Jamf Pro"
 
 Settings › Connections lists the connection as **Inactive**, the Last run column of its
 collections reads *Skipped* (*Never*, for one that has not run yet), and the Overview's
