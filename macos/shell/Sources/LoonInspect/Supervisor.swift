@@ -11,7 +11,8 @@ import Foundation
 /// container's volume. The first launch runs initdb and creates the application role the way
 /// ops/postgres/initdb/10-app-role.sh does; every launch starts Postgres on a Unix socket only
 /// (no TCP port), starts the backend on a free 127.0.0.1 port with the container's settings
-/// adapted, and waits for /api/health. Quitting stops the backend, then Postgres, in that order.
+/// adapted, and waits for /api/health to answer as that backend (waitForOwnHealth). Quitting
+/// stops the backend, then Postgres, in that order.
 final class Supervisor: @unchecked Sendable {
     static let supportName = "LoonInspect"
     /// A log this large is moved aside at the next launch (`<name>.1`, replacing the one before).
@@ -48,7 +49,6 @@ final class Supervisor: @unchecked Sendable {
     private(set) var port: Int?
     private var backendLogStart: UInt64 = 0
     private let launched = Date()
-    private let instanceID = UUID().uuidString
     private var secrets: Secrets?  // for restartBackend
     private var backendUpdateCheck: [String: String] = [:]  // what the running backend was told (updateCheckChanged)
     private var choiceObservation: NSKeyValueObservation?
@@ -109,9 +109,9 @@ final class Supervisor: @unchecked Sendable {
         log.info("postgres ready, \(since(launched)) after launch")
         let port = try choosePort()
         onProgress?("Starting LoonInspect", "Loading the server and checking for database updates.")
-        try startBackend(port: port, secrets: secrets)
-        try waitUntilHealthy(port: port)
-        try publishMCPRuntime(port: port)
+        let backend = try startBackend(port: port, secrets: secrets)
+        try waitUntilHealthy(port: port, backend: backend)
+        try publishMCPRuntime(port: port, instanceID: backend.instanceID)
         onProgress?("Opening your workspace", "The server is ready.")
         log.info("healthy at http://127.0.0.1:\(port)/ \(since(launched)) after launch (\(fresh ? "first" : "warm") launch)")
         return port
@@ -320,7 +320,7 @@ final class Supervisor: @unchecked Sendable {
             if isStopping { throw ShellFailure.stopping }
             guard process.isRunning else {
                 throw ShellFailure("Postgres exited while starting (status \(process.terminationStatus)). Its log is "
-                    + "\(logURL.path); the last lines:\n\(tail(logURL))")
+                    + "\(logURL.path); the last lines:\n\(Self.tail(logURL))")
             }
             guard Date() < deadline else {
                 throw ShellFailure("Postgres did not report ready within 60 s. Its log is \(logURL.path).")
@@ -350,9 +350,10 @@ final class Supervisor: @unchecked Sendable {
         return port
     }
 
-    /// Publish only a healthy instance. MCP clients verify this private descriptor against
-    /// the backend before sending their credentials to a remembered loopback port.
-    private func publishMCPRuntime(port: Int) throws {
+    /// Publish only a backend that answered as itself (waitForOwnHealth). MCP clients verify this
+    /// private descriptor against the backend before sending their credentials to a remembered
+    /// loopback port; `instanceID` is the current start's, so a restart publishes a new one.
+    private func publishMCPRuntime(port: Int, instanceID: String) throws {
         lock.lock()
         defer { lock.unlock() }
         guard !stopping else { throw ShellFailure.stopping }
@@ -364,7 +365,9 @@ final class Supervisor: @unchecked Sendable {
     }
 
     /// Binds 127.0.0.1:`port` (0 = any) the way uvicorn will, SO_REUSEADDR included, and
-    /// returns the port bound. Released at once; the backend binds it a moment later.
+    /// returns the port bound. Released at once; the backend binds it a moment later, after its
+    /// migrations, and until then any program of any account on this Mac can bind it instead.
+    /// waitForOwnHealth is what keeps such a program from being taken for the backend.
     private func bindLoopback(_ port: Int) throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ShellFailure("socket() failed: \(String(cString: strerror(errno)))") }
@@ -404,15 +407,35 @@ final class Supervisor: @unchecked Sendable {
         env["DATABASE_URL"] = "postgresql+asyncpg://\(appRole):\(secrets.appPassword)@/\(database)?host=\(socketDir.path)"
         env["ENCRYPTION_KEY"] = secrets.encryptionKey
         env["SECURE_COOKIES"] = "false"
+        // In the environment, as ENCRYPTION_KEY is, and never in an argument. Probed on macOS 27.3
+        // as an admin account, not root: `ps -E` (setuid root) prints the arguments of another
+        // account's processes and none of their environment, and sysctl KERN_PROCARGS2 on another
+        // account's process fails with EINVAL; both return this account's own environment.
         if let instanceID { env["LOONINSPECT_INSTANCE_ID"] = instanceID }
         return env.merging(updateCheck(checksDaily: checksDaily, inherited: inherited)) { $1 }
     }
 
-    private func startBackend(port: Int, secrets: Secrets) throws {
+    /// A backend process and the identity it was started with, which its /api/health must echo.
+    struct BackendStart {
+        let process: Process
+        let instanceID: String
+    }
+
+    /// A fresh identity for one backend start, the first and every restart: 16 bytes from the
+    /// system's CSPRNG in the 8-4-4-4-12 shape mcp.json and the MCP helper (loon_mcp.py) read.
+    /// /api/health tells it to anyone on the port once that backend answers, so an earlier start's
+    /// identity is public; only this start's, which nothing but this shell and its backend has
+    /// seen, says that the answer came from the process this start launched.
+    static func newInstanceID() -> String {
+        randomBytes(16).withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }.uuidString
+    }
+
+    private func startBackend(port: Int, secrets: Secrets) throws -> BackendStart {
         let logURL = logDir.appendingPathComponent("backend.log")
         let handle = try appendHandle(logURL)
         backendLogStart = (try? handle.seekToEnd()) ?? 0
         let inherited = ProcessInfo.processInfo.environment, checksDaily = checksForUpdatesDaily
+        let instanceID = Self.newInstanceID()
         var env = Self.backendEnvironment(inherited: inherited, resources: resources, port: port, socketDir: socketDir,
                                           secrets: secrets, checksDaily: checksDaily, instanceID: instanceID)
         let from = inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily" : "the app's environment, over Check for Updates Daily"
@@ -437,38 +460,102 @@ final class Supervisor: @unchecked Sendable {
         process.standardOutput = handle
         process.standardError = handle
         try launch(process, name: "backend") { $0.backend = $1 }
+        return BackendStart(process: process, instanceID: instanceID)
     }
 
-    private func waitUntilHealthy(port: Int) throws {
-        let url = URL(string: "http://127.0.0.1:\(port)/api/health")!
+    private func waitUntilHealthy(port: Int, backend: BackendStart) throws {
         let logURL = logDir.appendingPathComponent("backend.log")
-        let deadline = Date().addingTimeInterval(180)
-        while httpStatus(url) != 200 {
-            if isStopping { throw ShellFailure.stopping }
-            lock.lock(); let process = backend; lock.unlock()
-            if let process, !process.isRunning {
+        do {
+            try Self.waitForOwnHealth(port: port, backend: backend, seconds: 180, logURL: logURL) { isStopping }
+        } catch let refused as HealthRefusal {
+            log.error("health: 127.0.0.1:\(port)/api/health answered 200 \(refused.answer) while the backend started as "
+                + "PID \(backend.process.processIdentifier) was \(refused.backendRunning ? "running" : "gone"); "
+                + "not loading the window or writing mcp.json. lsof -nP -iTCP:\(port) -sTCP:LISTEN names the listener")
+            throw refused.failure
+        }
+    }
+
+    /// What one answer from /api/health says about the backend a start launched.
+    enum HealthVerdict: Equatable {
+        /// No answer, or one that is not 200 (a database outage answers 503): keep waiting.
+        case notYet
+        /// 200, with this start's identity.
+        case ours
+        /// 200 without this start's identity: something else answers on the port. The words say
+        /// which, for shell.log; the identity itself is never logged.
+        case someoneElse(String)
+    }
+
+    static func healthVerdict(status: Int?, body: Data?, instanceID: String) -> HealthVerdict {
+        guard status == 200 else { return .notYet }
+        let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        switch fields?["instanceId"] {
+        case let echoed as String where echoed == instanceID: return .ours
+        case nil: return .someoneElse(fields == nil ? "with a body that is not the backend's JSON" : "with no instanceId")
+        default: return .someoneElse("with another instanceId")
+        }
+    }
+
+    /// A 200 from /api/health that is not this start's backend: the reason the wait stopped.
+    struct HealthRefusal: Error {
+        let answer: String
+        let backendRunning: Bool
+        let failure: ShellFailure
+    }
+
+    /// Polls 127.0.0.1:`port`/api/health until `backend` answers as itself: a 200 whose
+    /// `instanceId` is the identity this start gave it, read while its process still runs. Any 200
+    /// is not enough: the port is free from choosePort's bind until the backend binds it after its
+    /// migrations, and whatever answers on it meanwhile would be handed the window (its session
+    /// cookies, the setup claim token) and mcp.json. A 200 without the identity stops the wait at
+    /// once, and the operator reads which port and what to check. Not a 200 (no answer yet, a 503
+    /// while the database is unavailable) keeps waiting.
+    static func waitForOwnHealth(port: Int, backend: BackendStart, seconds: Double, logURL: URL,
+                                 isStopping: () -> Bool = { false }) throws {
+        let url = URL(string: "http://127.0.0.1:\(port)/api/health")!
+        let process = backend.process
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            if isStopping() { throw ShellFailure.stopping }
+            let answer = fetchHealth(url)
+            // After the answer: a process still running now was running when it answered.
+            let running = process.isRunning
+            switch healthVerdict(status: answer.status, body: answer.body, instanceID: backend.instanceID) {
+            case .ours where running:
+                return
+            case .someoneElse(let what):
+                throw HealthRefusal(answer: what, backendRunning: running, failure: ShellFailure(
+                    "Another program on this Mac answered on 127.0.0.1:\(port), the port LoonInspect started its server on, "
+                    + "so your workspace was not opened: the window, its sign-in and MCP clients would have been talking to "
+                    + "that program. In Terminal, lsof -nP -iTCP:\(port) -sTCP:LISTEN names the program and the account "
+                    + "running it. Quit it, then reopen LoonInspect, which picks another port while this one is taken. "
+                    + "Report a program you do not recognize, or one another account runs, to whoever looks after this Mac."))
+            case .ours, .notYet:
+                break
+            }
+            if !running {
                 throw ShellFailure("The backend exited while starting (status \(process.terminationStatus)). Its log is "
                     + "\(logURL.path); the last lines:\n\(tail(logURL))")
             }
             guard Date() < deadline else {
-                throw ShellFailure("The backend did not answer /api/health with 200 within 180 s. Its log is \(logURL.path).")
+                throw ShellFailure("The backend did not answer /api/health with 200 within \(Int(seconds)) s. Its log is \(logURL.path).")
             }
             usleep(200_000)
         }
     }
 
-    private let probe = URLSession(configuration: .ephemeral)
+    private static let probe = URLSession(configuration: .ephemeral)
 
-    private func httpStatus(_ url: URL) -> Int? {
+    private static func fetchHealth(_ url: URL) -> (status: Int?, body: Data?) {
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         let done = DispatchSemaphore(value: 0)
-        var status: Int?
-        probe.dataTask(with: request) { _, response, _ in
-            status = (response as? HTTPURLResponse)?.statusCode
+        var answer: (status: Int?, body: Data?) = (nil, nil)
+        probe.dataTask(with: request) { data, response, _ in
+            answer = ((response as? HTTPURLResponse)?.statusCode, data)
             done.signal()
         }.resume()
         done.wait()
-        return status
+        return answer
     }
 
     private func launch(_ process: Process, name: String, store: (Supervisor, Process) -> Void) throws {
@@ -532,6 +619,8 @@ final class Supervisor: @unchecked Sendable {
 
     /// Stops the backend and starts it again on its port, told what the choice now says. Postgres keeps
     /// running. For a change to Check for Updates Daily while the app runs, so off asks nothing from then on.
+    /// The new backend gets a new identity, and the same wait for it: the port is free again between the
+    /// old one's exit and the new one's bind, and the old identity is one /api/health told anyone who asked.
     func restartBackend() throws {
         lock.lock()
         let old = backend, secrets = self.secrets, port = self.port
@@ -548,9 +637,9 @@ final class Supervisor: @unchecked Sendable {
                 _ = waitForExit(old, seconds: 5)
             }
         }
-        try startBackend(port: port, secrets: secrets)
-        try waitUntilHealthy(port: port)
-        try publishMCPRuntime(port: port)
+        let backend = try startBackend(port: port, secrets: secrets)
+        try waitUntilHealthy(port: port, backend: backend)
+        try publishMCPRuntime(port: port, instanceID: backend.instanceID)
         log.info("backend restarted, healthy at http://127.0.0.1:\(port)/")
     }
 
@@ -643,7 +732,7 @@ final class Supervisor: @unchecked Sendable {
         return nil
     }
 
-    func tail(_ url: URL, lines: Int = 12) -> String {
+    static func tail(_ url: URL, lines: Int = 12) -> String {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "(no log yet)" }
         return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
     }

@@ -55,8 +55,11 @@ credential for that profile; revoke the previous connection in LoonInspect Setti
 The adapter requires the app to be running. Closing its window keeps MCP available; quitting
 or sleeping the Mac interrupts requests. It discovers the current loopback port through the
 private `run/mcp.json` descriptor and checks the server's instance identity before sending
-the credential. It does not launch a second database or turn on network access. Reconnect
-the MCP client after quitting and reopening LoonInspect. A timed-out sync has an unknown
+the credential. The app writes that descriptor only once its server has answered with the
+identity it was started with, a new one for every start of the server. It does not launch a
+second database or turn on network access. Reconnect the MCP client after quitting and
+reopening LoonInspect, and after changing **Check for Updates Daily**, which restarts the
+server. A timed-out sync has an unknown
 outcome: inspect its run status before deliberately retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
@@ -328,6 +331,9 @@ its own: `UPDATE_FEED_CONFIG` names a file in place of `update-feed.conf`, and
 `bash macos/tests/run-shell-tests.sh` checks saved-port recovery, failed log/input pipes,
 watchdog behavior, export replacement and the backend's environment for each state of Check for
 Updates Daily and of the app's own environment, using temporary files and mocked signals. It
+checks the wait for the server's health against a listener of its own on a free loopback port: a
+200 without this start's identity is refused at once with the sentence that names the port, this
+start's identity from a server that has exited is refused, and from a running one accepted. It
 also holds what `shell.log` says about in-app update for each state of the bundle's two keys,
 that only `SparkleUpdater.swift` imports Sparkle and that it starts no updater, and
 (`macos/tests/test_build_number.py`) the order of the build number across a patch, a minor, a
