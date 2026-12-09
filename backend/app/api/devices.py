@@ -273,7 +273,14 @@ async def device_selection(
     db: AsyncSession = Depends(get_db),
     q: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     os_version: str | None = Query(default=None, alias="osVersion", max_length=FILTER_TEXT_MAX),
-    os_version_operator: VersionOperator = Query(default=VersionOperator.eq, alias="osVersionOperator"),
+    os_version_operator: VersionOperator = Query(
+        default=VersionOperator.eq,
+        alias="osVersionOperator",
+        description=(
+            "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; "
+            "an invalid one is refused (422) and one that runs past the database's time limit answers 408."
+        ),
+    ),
     site: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     building: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
     department: str | None = Query(default=None, max_length=FILTER_TEXT_MAX),
