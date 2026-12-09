@@ -191,3 +191,62 @@ async def test_the_clock_is_the_ledgers_and_history_outlives_the_runs(db, ledger
     assert security.as_of == HEARTBEAT
     assert {s.subject_id for s in security.subjects} == {"4", "5", "6", "7", "8", "9", "10", "10b"}
     assert all(i.ends_at <= HEARTBEAT for s in security.subjects for i in s.intervals)
+
+
+async def test_an_island_stops_at_the_last_device_time_not_at_the_last_read(db) -> None:
+    """Earlier builds filed each read of a sweep that did not read `general` under the instant it was collected, so a
+    Mac that stopped reporting to Jamf on day 4 held a span on our clock running to day 40, and its island ran with it:
+    observed, and compliant, for weeks it never reported. Those spans are history and are never purged. The island
+    now stops at the subject's last device time; a state read only on our clock after it prints at that instant
+    and no longer. A Mac only ever read without `general` has no device time at all and keeps its own clock."""
+    from app.models.schema import MdmConnection, ObservationSpan
+
+    row = MdmConnection(name=f"intervals clock {uuidlib.uuid4().hex[:8]}", provider="jamf", base_url="https://ledger.test")
+    db.add(row)
+    await db.commit()
+    connection_id = row.id
+
+    def span(subject: str, security: str, *, observed: tuple[int, int], ours: bool, current: bool) -> ObservationSpan:
+        first, last = _at(observed[0]), _at(observed[1])
+        lag = timedelta(0) if ours else LAG  # our clock is one instant in both columns, with no report time
+        return ObservationSpan(
+            mdm_connection_id=connection_id,
+            subject_kind=COMPUTER,
+            subject_id=subject,
+            contract_version="v0",
+            aperture_digest="v0:aperture",
+            head_digest=f"v0:head-{uuidlib.uuid4().hex[:12]}",
+            section_digests={SECURITY: security, APPLICATIONS: APP},
+            report_at=None if ours else first,
+            first_observed_at=first,
+            last_observed_at=last,
+            first_collected_at=first + lag,
+            last_collected_at=last + lag,
+            observation_count=1,
+            last_trigger="sweep",
+            is_current=current,
+        )
+
+    try:
+        db.add_all(
+            [
+                span("20", SEC_A, observed=(0, 4), ours=False, current=False),  # reported days 0 to 4
+                span("20", SEC_A, observed=(5, 40), ours=True, current=True),  # then read on our clock to day 40
+                span("21", SEC_A, observed=(0, 4), ours=False, current=False),
+                span("21", SEC_B, observed=(5, 40), ours=True, current=True),  # a new state, on our clock only
+                span("22", SEC_A, observed=(5, 40), ours=True, current=True),  # never read with `general`
+            ]
+        )
+        await db.commit()
+        security = await section_intervals(db, connection_id=connection_id, section=SECURITY, window_from=BASE, as_of=AS_OF)
+        assert _days(security, "20") == [(OBSERVED, 0, 4), (NOT_OBSERVED, 4, 60)]
+        assert _days(security, "21") == [(OBSERVED, 0, 4), (OBSERVED, 4, 4), (NOT_OBSERVED, 4, 60)]
+        assert [i.digest for i in _held(security, "21")] == [SEC_A, SEC_B]
+        assert _days(security, "22") == [(NOT_OBSERVED, 0, 5), (OBSERVED, 5, 40), (NOT_OBSERVED, 40, 60)]
+        for subject in security.subjects:
+            assert all(a.ends_at == b.starts_at for a, b in zip(subject.intervals, subject.intervals[1:], strict=False))
+            assert all(i.longest_gap <= i.duration for i in subject.intervals)
+    finally:
+        await db.rollback()
+        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await db.commit()

@@ -49,6 +49,12 @@ class FakeJamf:
         self.filters: list[str | None] = []  # the RSQL `filter=` each inventory page asked for
         self.sections: list[str | None] = []  # the `section=` each inventory page asked for
         self.page_sizes: list[int] = []  # the `page-size=` each inventory page asked for
+        # A tenant fills only the sections an inventory page asked for and answers null for
+        # the rest — `general` included, which is where `reportDate` lives, so a page from a
+        # sweep that did not ask for it carries no device time. Off by default: the
+        # suite grew up on pages that answer every section, and a test about what a narrow
+        # page lacks turns it on.
+        self.pages_carry_only_requested_sections = False
         self.in_flight = 0
         self.max_in_flight = 0
         # Departments and buildings, keyed to the ids the synthetic record carries
@@ -143,6 +149,8 @@ class FakeJamf:
             self.page_sizes.append(size)
             fleet = self.computers
             results = fleet[page * size : (page + 1) * size]
+            if self.pages_carry_only_requested_sections:
+                results = [_as_paged(computer, request.url.params.get("section")) for computer in results]
             if page == 0 and self.appear_after_first_page:
                 # The totalCount-floor case: the fleet grows right after page 0 is
                 # served, as a device enrolling mid-sweep does. The totalCount already
@@ -203,3 +211,13 @@ class FakeJamf:
             return self.handler(request)
         finally:
             self.in_flight -= 1
+
+
+def _as_paged(computer: dict, section_param: str | None) -> dict:
+    """One record as an inventory page answers `section=`: `id`, `udid` and the sections
+    asked for, and null for every other section of the record."""
+    from app.mdm.jamf.contract import SECTIONS
+
+    response_keys = {spec.jamf_section: spec.response_key for spec in SECTIONS.values()}
+    asked = {response_keys[name] for name in (section_param or "").split(",") if name in response_keys}
+    return {key: value if key in asked or key in ("id", "udid") else None for key, value in computer.items()}

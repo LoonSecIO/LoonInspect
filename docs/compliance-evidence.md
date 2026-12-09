@@ -49,7 +49,11 @@ rendering prints that key — the bundle inside the download included, so an arc
 Five things, in this order (R5 5.3): **`method`** (`statement`, `connection`, `source`, `catalogue` at its version,
 `window` with `start` and `asOf`); **`notVisible`** — what cannot be seen from here, named: policy controls, process
 controls, personnel controls; **`refusal`**, the one line; **`contractVersions`**, read off the digests the rows
-rest on; **`clock`**, device time as the interval clock with collection time beside it (R5 5.4).
+rest on; **`clock`**, device time as the interval clock with collection time beside it (R5 5.4). The claim holds
+because no interval runs past a Mac's last device time: a sweep that does not read General reads no report time,
+so reading the Mac again says nothing about whether it reported, and a Mac that stopped reporting to Jamf is not
+observed after its last report however often it was read since (`app.baseline.intervals`). A Mac only ever
+read without General has no device time at all; its intervals run on collection time, the only clock there is.
 
 **No framework is named anywhere on the artefact** — not as an example, not as a "shaped like", not in a footnote.
 `backend/tests/test_evidence_report_db.py` greps the whole serialized object for CMMC, 800-171, SOC 2 and Cyber
