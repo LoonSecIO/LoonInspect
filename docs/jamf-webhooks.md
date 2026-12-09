@@ -168,14 +168,13 @@ between them, and the change's window starts at the sweep its old value came fro
 
 A different quarantine on the Webhook collection and the sweep is a narrower read too: an
 extension attribute one of them leaves out is not logged as removed when the webhook skips
-it, nor as added when the sweep reads it again. Two limits remain:
+it, nor as added when the sweep reads it again. The sweep compares it with the last read that
+admitted it, so a value that moved between two sweeps is logged once, as updated, whatever
+the webhooks between them left out.
 
-- **A change to that extension attribute is not logged** while the two disagree. It is
-  compared only between two reads in a row that both admit it, and with a recon webhook
-  between every pair of sweeps there are none. Quarantine it on both, or on neither.
-- **A section's last read is looked for at most 64 spans back.** A Mac whose narrow reads
-  moved that often between two full sweeps has the older sections taken as a first read
-  at the next one: a baseline, with no change rows.
+One limit remains: **a section's last read, or an extension attribute's, is looked for at
+most 64 spans back.** A Mac whose narrow reads moved that often between two full sweeps has
+the older sections taken as a first read at the next one: a baseline, with no change rows.
 
 ## 9. How fast: Sign-in reuse
 

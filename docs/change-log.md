@@ -102,13 +102,14 @@ statement per Mac, only for a Mac whose previous span lacks a section, and it lo
 64 spans further back: a section last read before that, or never, is a first read — a
 baseline, with no rows, exactly as a Mac's first span is.
 
-**A quarantine difference is a narrower read.** When the two reads compared quarantine
-different extension attributes — the Webhook collection leaves one out and the sweep does
-not, or the reverse — an EA one of them left out counts as unread for that comparison. It
-is not logged as removed when the webhook skips it, nor as added when the sweep reads it
-again. The limit that leaves: a change to that EA is logged only between two consecutive
-reads that both admit it, so with a recon webhook between every pair of sweeps it is never
-logged. Quarantine it on every collection of the connection, or on none.
+**A quarantine difference is a narrower read.** When two reads quarantine different
+extension attributes — the Webhook collection leaves one out and the sweep does not, or the
+reverse — an EA a read leaves out counts as unread by that read, the same rule one grain
+finer. It is not logged as removed when the webhook skips it, nor as added when the sweep
+reads it again: the sweep compares it with the last read that admitted it, found by the same
+walk. A change made while a recon webhook between every pair of sweeps hides the EA is
+logged once, as updated, by the sweep after it, and its `previousSpanID` names the sweep
+the old value came from. An EA no read within that reach admitted is a first read.
 
 Two judgements need more than one section and live in the derivation rather than the
 engine: the system-app collapse above, and **three-cause membership** — a group joined or

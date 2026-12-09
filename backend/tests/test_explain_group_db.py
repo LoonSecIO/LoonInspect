@@ -117,7 +117,9 @@ async def test_membership_boundaries_scope_and_sources(fleet):  # noqa: F811
         (2, [7], "in", (NOW + 2 * HOUR).isoformat()),
         (4, [], "not_in", missing),
         (5, None, "unknown", missing),
-        (6, [7], "in", missing),
+        # Compared with the last read of the memberships (hour 4, not in), across the
+        # general-only read at hour 5: a recorded addition, which confirms the membership.
+        (6, [7], "in", (NOW + 6 * HOUR).isoformat()),
     ]:
         if hour == 4:
             await reconcile_census(
