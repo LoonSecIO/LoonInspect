@@ -276,8 +276,8 @@ async def test_dropped_by_design_acks_and_writes_nothing(armed, jamf: FakeJamf, 
 
 async def test_an_oversized_dropped_event_is_still_a_clean_ack(armed, jamf: FakeJamf) -> None:
     """A ~1 MB heartbeat: the body is parsed (the secret was proved) and then dropped by
-    design, so the size buys nothing and still nothing is written. A reminder that the
-    body cap is the deployment's to set, not this route's."""
+    design, so the size buys nothing and still nothing is written. Under the app-wide
+    body ceiling (app.core.middleware), which this route does not narrow."""
     body = b'{"webhook":{"webhookEvent":"ComputerCheckIn"},"event":{"jssID":1},"pad":"' + b"x" * 1_000_000 + b'"}'
     before = await _write_counts()
     response = await _post(armed, headers=_AUTH, content=body)
@@ -285,6 +285,33 @@ async def test_an_oversized_dropped_event_is_still_a_clean_ack(armed, jamf: Fake
 
     assert response.status_code == 200, response.text
     assert response.json() == {"status": "ignored"}
+    assert after == before
+    assert jamf.requests == []
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["content-length-declared", "streamed-with-no-length"])
+async def test_a_body_over_the_ceiling_behind_a_valid_secret_is_a_413_and_writes_nothing(
+    armed, jamf: FakeJamf, declared: bool
+) -> None:
+    """The route reads its body itself, after the secret is proved, so a body sent without
+    a length reaches the ceiling inside the route rather than ahead of it; it is refused
+    there the same way, and the refusal is not mistaken for a body that is not JSON."""
+    from app.core.middleware import MAX_REQUEST_BODY_BYTES, request_body_too_large
+
+    piece = b" " * (256 * 1024)
+    pieces = (MAX_REQUEST_BODY_BYTES // len(piece)) * 4
+
+    async def streamed():
+        for _ in range(pieces):
+            yield piece
+
+    content = piece * pieces if declared else streamed()
+    before = await _write_counts()
+    response = await _post(armed, headers=_AUTH, content=content)
+    after = await _write_counts()
+
+    assert response.status_code == 413, response.text
+    assert response.json() == {"detail": request_body_too_large()}
     assert after == before
     assert jamf.requests == []
 
