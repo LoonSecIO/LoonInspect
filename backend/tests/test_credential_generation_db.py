@@ -197,8 +197,11 @@ async def test_a_token_minted_while_the_account_is_contained_never_authenticates
 
 
 async def test_a_tenant_switch_during_a_reset_leaves_no_live_session(people, hold):
-    """The switch revokes the session it was made with and writes a new one; a reset that
-    commits between the two leaves the new one refused."""
+    """The switch revokes the session it was made with and writes a new one, holding the account
+    row's lock from before the first until the second commits (lock_active_session, #955). A reset
+    started between the two waits on that lock, then ends the new session with the rest."""
+    from sqlalchemy import text
+
     from app.api import auth as auth_module
     from app.models.schema import AccountTenant, SessionTenant, Tenant, UserSession
 
@@ -215,9 +218,21 @@ async def test_a_tenant_switch_during_a_reset_leaves_no_live_session(people, hol
             gate = hold(auth_module, "create_session")
             switching = asyncio.create_task(own.post("/api/auth/switch-tenant", json={"tenantId": str(tenant_id)}))
             await asyncio.wait_for(gate.reached.wait(), 10)
-            assert await _contain("reset", people) == 204
+            resetting = asyncio.create_task(_contain("reset", people))
+            waiting = text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            )
+            for _ in range(500):
+                async with session_for_tenant(OPERATIONAL_TENANT_ID) as observer:
+                    if await observer.scalar(waiting):
+                        break
+                await asyncio.sleep(0.01)
+            else:
+                pytest.fail("the reset never waited on the account row the switch holds")
+            assert not resetting.done()
             gate.release.set()
             assert (await switching).status_code == 200
+            assert await resetting == 204
             assert (await own.get("/api/auth/me")).status_code == 401  # the switched session's cookie
     finally:
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
