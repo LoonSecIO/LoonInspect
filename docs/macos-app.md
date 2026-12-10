@@ -423,9 +423,11 @@ and waits, the window empties its page, the backend stops, then PostgreSQL, and 
 bundle replaced. When **Install Update** is answered, the attempt is written beside the data
 (`update-attempt.json`); the next launch reads it once and says in `shell.log` *in-app update:
 this is <version>, the version the update of <time> asked for*, or *…set out to replace <from>
-with <to>, and this is <now>*, and hands the same to the window's page as a read-only
-`window.looninspectLastUpdate` ([#1088](https://github.com/LoonSecIO/LoonInspect/issues/1088)
-shows it). An `UPDATE_CHECK` or `UPDATE_CHECK_URL` the app was started with is carried across
+with <to>, and this is <now>*, and hands the same to the window's page: a read-only, frozen
+`window.looninspectLastUpdate`, `{at, from, fromBuild, asked, askedBuild, now, nowBuild, installed}`
+(the time, the three versions and their build numbers, and whether this is the build asked for),
+defined at document start on the app's own origin, in that launch's session only. Nothing in the
+page reads it yet; [#1088](https://github.com/LoonSecIO/LoonInspect/issues/1088) shows it. An `UPDATE_CHECK` or `UPDATE_CHECK_URL` the app was started with is carried across
 that one relaunch, which Launch Services makes without the `open --env` it was started with. A
 failure, or nothing to install, is a sheet on LoonInspect's window and never Sparkle's app-modal
 alert, which would hold a quit until it was answered; each says what failed and what to check
