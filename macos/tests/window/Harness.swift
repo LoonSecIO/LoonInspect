@@ -80,6 +80,8 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         delegates.append(delegate)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         try check(updater.starts == 1, "A launch should tell the updater once that the app has launched; it was told \(updater.starts) times")
+        // The menu has Check for Updates… only for an updater that started, so it is built after the start (#1087).
+        try check(!updater.askedBeforeStart, "The window asked whether there is an updater before it was started")
         // A build that cannot update itself keeps 1.5.1's app menu; one that can has Check for Updates… after About (#1087).
         let appMenu = NSApp.mainMenu?.items.first?.submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
         try check(appMenu == ["About LoonInspect"] + (updater.isAvailable ? ["Check for Updates…"] : []) + ["-", "Check for Updates Daily", "-",

@@ -41,13 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before the services, so what shell.log says about updating does not wait on a server that will not
+        // start, and a release whose server will not start can still be replaced from the menu; and before the
+        // menu, which has Check for Updates… only for an updater that started.
+        reportLastUpdate()
+        updater.start(ui: self)
         buildMenu()
         buildWindow()
         show("Starting LoonInspect", "Preparing your local workspace on this Mac.", spinner: true)
-        // Before the services, so what shell.log says about updating does not wait on a server that will not
-        // start, and a release whose server will not start can still be replaced from the menu.
-        reportLastUpdate()
-        updater.start(ui: self)
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
@@ -255,7 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return
         case .unreadable?:
             supervisor.log.error("in-app update: \(InAppUpdate.attemptFileName) beside the data does not read as an update's "
-                + "record, so whether this is the version an update asked for is not known; it was removed")
+                + "record, so whether this is the version an update asked for is not known; it was removed. LoonInspect › "
+                + "About LoonInspect names the version running (docs/troubleshooting.md §51)")
         case .attempt(let attempt)?:
             let now = InAppUpdate.Build.of(Bundle.main.infoDictionary ?? [:])
             let line = InAppUpdate.afterwardsLine(attempt, now: now)
@@ -292,7 +294,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                     + "this app's environment carried across the relaunch"))
         } catch {
             supervisor.log.error("in-app update: could not write \(InAppUpdate.attemptFileName) beside the data "
-                + "(\(error.localizedDescription)), so the next launch cannot say whether it is \(asked); the update goes ahead")
+                + "(\(error.localizedDescription)), so the next launch cannot say whether it is \(asked); the update goes ahead, "
+                + "and after it LoonInspect › About LoonInspect names the version running (docs/troubleshooting.md §51)")
         }
     }
 
@@ -364,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item.keyEquivalentModifierMask = mask
             return item
         }
-        // A build that cannot update itself keeps the menu it had, with no item for an updater.
+        // A build that cannot update itself, or whose updater Sparkle refused, keeps the menu it had, with no item for it.
         let updates = updater.isAvailable ? [item("Check for Updates…", #selector(AppDelegate.checkForUpdates))] : []
         _ = submenu("LoonInspect", [
             item("About LoonInspect", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),

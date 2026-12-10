@@ -5,13 +5,14 @@ import Foundation
 /// one is `SparkleUpdater`, the only file in the shell that imports the framework.
 @MainActor
 protocol InAppUpdating: AnyObject {
-    /// The bundle carries a feed address and an update key, so the app menu has
-    /// LoonInspect › Check for Updates….
+    /// The updater started: the bundle carries a feed address and an update key, and Sparkle took them. Only
+    /// then has the app menu LoonInspect › Check for Updates…, so it is read after `start(ui:)`.
     var isAvailable: Bool { get }
     /// A person may ask now: the updater started, and no check, download or install of its own is under way.
     var canCheck: Bool { get }
-    /// Once, at launch, before the services start, so a release whose server will not start can still be
-    /// replaced. `shell.log` says whether in-app update is ready, and from which feed, or off, and why.
+    /// Once, at launch, before the menu is built and before the services start, so a release whose server will
+    /// not start can still be replaced. `shell.log` says whether in-app update is ready, and from which feed, or
+    /// off, and why.
     func start(ui: InAppUpdateUI)
     /// A person chose LoonInspect › Check for Updates…: the one thing that reads the feed.
     func checkForUpdates()
@@ -69,9 +70,6 @@ enum InAppUpdate {
     private static func carries(_ info: [String: Any], _ key: String) -> Bool {
         !((info[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
-
-    /// Whether this build updates itself: it carries both keys.
-    static func isConfigured(_ info: [String: Any]) -> Bool { carries(info, feedKey) && carries(info, publicKeyKey) }
 
     /// The line `shell.log` gets each time a build that cannot update itself is opened: that in-app update is
     /// off, why, and which Sparkle the bundle carries without running it. Nil for a build that carries both keys.
@@ -253,6 +251,8 @@ enum InAppUpdate {
         case (1, _): message = "\(this) is the newest version \(offers) offers, so there is nothing to install."
         case (2, let latest?): message = "This is \(this), newer than \(latest), the newest version \(offers) offers, so there is nothing to install."
         case (3, let latest?): message = "The newest version \(offers) offers, \(latest), needs a newer macOS than this Mac has, so there is nothing to install here. \(this) stays installed."
+        case (4, let latest?): message = "The newest version \(offers) offers, \(latest), does not run on a macOS as new as this Mac's, so there is nothing to install here. \(this) stays installed."
+        case (5, let latest?): message = "The newest version \(offers) offers, \(latest), needs an Apple silicon Mac, so there is nothing to install here. \(this) stays installed."
         default: message = "\(offers.prefix(1).uppercased() + offers.dropFirst()) offers nothing newer than \(this), so there is nothing to install."
         }
         return Sheet(title: "No update to install", message: message, failure: false)

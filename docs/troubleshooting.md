@@ -5921,8 +5921,8 @@ pressed. Every step, and every sheet word for word, is an `in-app update:` line 
      Sparkle's window for it is open; or the app is quitting.
 2. **Read the `in-app update:` lines of the attempt**:
    `grep 'in-app update' ~/Library/Application\ Support/LoonInspect/logs/shell.log`. A sheet's
-   line is followed by *Sparkle stopped while …*: the stage it stopped in and what Sparkle and
-   the system said, whole. Each sheet names its next check:
+   line comes right after *Sparkle stopped while …*, which says the stage it stopped in and what
+   Sparkle and the system said, whole. Each sheet names its next check:
    - *LoonInspect could not read its update feed at … (…)* → step 3. Nothing was changed.
    - *The update feed was refused* or *The download was refused* → step 4.
    - *The download of … stopped: …* → the connection dropped while it downloaded. Ask again: the
@@ -5939,8 +5939,10 @@ pressed. Every step, and every sheet word for word, is an `in-app update:` line 
    - *refused a check …; only a person's request, LoonInspect › Check for Updates…, reads the
      feed. Nothing was sent.* → nothing is wrong. Sparkle wanted to ask on its own and was
      turned away.
+   - *Cancel was pressed while downloading …; nothing was installed* → nothing is wrong: the
+     download was cancelled in Sparkle's window, and no sheet follows. Ask again for the update.
    - *Check for Updates… stopped (Sparkle error N): …* → none of the above. Report the sheet's
-     line and the *Sparkle stopped* line under it (§8).
+     line and the *Sparkle stopped* line above it (§8).
 3. **Can this Mac reach the feed?** In Terminal:
    `curl -sIL https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml`.
    The last status line reads `200` once `release-assets.githubusercontent.com` has handed the
@@ -5967,13 +5969,16 @@ pressed. Every step, and every sheet word for word, is an `in-app update:` line 
 6. **It quit to update and did not come back.** Open it from Applications. If macOS refuses to
    open it, §25 step 1. Once it opens, its `shell.log` says *in-app update: this is …, the
    version the update of … asked for*, or *the update of … set out to replace … with …, and
-   this is …*: the update did not go in, and the version named last is the one running. If the
-   new version opens and its server will not start (§25 step 2), choose Check for Updates… for
-   a newer release; the updater starts before the server. Otherwise put the previous release
-   back from its disk image, dragged onto Applications over the new one: Sparkle keeps no copy,
-   and steps back never. §25 step 5 says what an older release can read of a database a newer
-   one migrated. The data is not in the app: the database, the keychain items and the
-   preferences stay where they were through an update and a step back.
+   this is …*: the update did not go in, and the version named last is the one running. When it
+   says the record *does not read as an update's record*, or the session that asked said it
+   *could not write update-attempt.json*, it cannot tell: **LoonInspect › About LoonInspect**
+   names the version running. If the new version opens and its server will not start
+   (§25 step 2), choose Check for Updates… for a newer release; the updater starts before the
+   server. Otherwise put the previous release back from its disk image, dragged onto
+   Applications over the new one: Sparkle keeps no copy, and steps back never. §25 step 5 says
+   what an older release can read of a database a newer one migrated. The data is not in the
+   app: the database, the keychain items and the preferences stay where they were through an
+   update and a step back.
 7. **A collection run was in progress.** An update quits the app as **Quit** does, and a run in
    progress stops with it. Until runs end as interrupted at a quit, its row (the panel under
    the connection after **Sync now**, or `GET /api/runs/{jobId}`) still reads `running` once

@@ -12,7 +12,7 @@ extension HarnessRunner {
     }
     private func available() -> FakeInAppUpdater {
         let updater = FakeInAppUpdater()
-        updater.isAvailable = true
+        updater.startsWell = true
         return updater
     }
 
@@ -162,7 +162,21 @@ extension HarnessRunner {
         try check(unreadable.line?.hasPrefix("in-app update: \(InAppUpdate.attemptFileName) beside the data does not read as an update's record") == true
                   && unreadable.page == nil && unreadable.carried.isEmpty && !FileManager.default.fileExists(atPath: record.path),
                   "A record that does not read as one gave \(unreadable.line ?? "nothing")")
-        print("PASS: Install writes the attempt beside the data; the next launch says, in shell.log and to the page, that it is the version asked for or that it is not, and carries UPDATE_CHECK and UPDATE_CHECK_URL once")
+
+        // Install answered, then the attempt ended with nothing installed, as SparkleUpdater ends it for a failure, for
+        // Skip and for the Cancel of Sparkle's download window: the next launch is an ordinary one, with nothing to say.
+        let cancelling = Supervisor(port: port, directory: support)
+        cancelling.environment = ["UPDATE_CHECK": "false", "UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/update"]
+        let cancelled = available()
+        _ = try launch(cancelling, updater: cancelled)
+        cancelled.ui?.personAnsweredInstall(asked)
+        try check(FileManager.default.fileExists(atPath: record.path), "Install did not write the record of the attempt")
+        cancelled.ui?.updateAttemptEnded()
+        let ordinary = try await launchAfter(support)
+        try check(!FileManager.default.fileExists(atPath: record.path) && ordinary.line == nil && ordinary.page == nil && ordinary.carried.isEmpty,
+                  "A launch after an attempt that ended with nothing installed said \(ordinary.line ?? "nothing"), told the page "
+                  + "\(String(describing: ordinary.page)) and carried \(ordinary.carried)")
+        print("PASS: Install writes the attempt beside the data; the next launch says, in shell.log and to the page, that it is the version asked for or that it is not, and carries UPDATE_CHECK and UPDATE_CHECK_URL once; an attempt that ended with nothing installed leaves the next launch nothing to say or carry")
     }
 
     /// A launch on `support`: its first `in-app update:` line, what its page was told, and what it carried.

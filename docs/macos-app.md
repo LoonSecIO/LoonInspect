@@ -421,7 +421,8 @@ when LoonInspect quits: at once with **Install and Relaunch**, or at the next qu
 LoonInspect's window says so. The stop is the quit's: Sparkle's installer sends an ordinary quit
 and waits, the window empties its page, the backend stops, then PostgreSQL, and only then is the
 bundle replaced. When **Install Update** is answered, the attempt is written beside the data
-(`update-attempt.json`); the next launch reads it once and says in `shell.log` *in-app update:
+(`update-attempt.json`), and a failure or **Cancel** while it downloads removes it again, with
+nothing installed; the next launch reads it once and says in `shell.log` *in-app update:
 this is <version>, the version the update of <time> asked for*, or *…set out to replace <from>
 with <to>, and this is <now>*, and hands the same to the window's page: a read-only, frozen
 `window.looninspectLastUpdate`, `{at, from, fromBuild, asked, askedBuild, now, nowBuild, installed}`

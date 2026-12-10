@@ -445,12 +445,14 @@ class ShellReliabilityTests(unittest.TestCase):
             ("1", "1.6.0 (10600.72.1) is the newest version LoonInspect's signed update feed offers, so there is nothing to install."),
             ("2", "This is 1.6.0 (10600.72.1), newer than 1.5.9 (10509.70.1), the newest version LoonInspect's signed update feed offers"),
             ("3", "The newest version LoonInspect's signed update feed offers, 1.5.9 (10509.70.1), needs a newer macOS than this Mac has"),
+            ("4", "The newest version LoonInspect's signed update feed offers, 1.5.9 (10509.70.1), does not run on a macOS as new as this Mac's"),
+            ("5", "The newest version LoonInspect's signed update feed offers, 1.5.9 (10509.70.1), needs an Apple silicon Mac"),
             ("0", "LoonInspect's signed update feed offers nothing newer than 1.6.0 (10600.72.1), so there is nothing to install."),
         ]:
             with self.subTest(reason=reason):
                 message = self.run_harness("nothing", reason)[0]
                 self.assertTrue(message.startswith(words), message)
-                self.assertTrue(message.endswith("nothing to install." if reason != "3" else "1.6.0 (10600.72.1) stays installed."), message)
+                self.assertTrue(message.endswith("nothing to install." if reason in "012" else "1.6.0 (10600.72.1) stays installed."), message)
 
     def test_update_check_is_carried_across_the_relaunch_once(self):
         # Sparkle reopens the app through Launch Services, which drops `open --env`: what the app was started with is
@@ -481,6 +483,8 @@ class ShellReliabilityTests(unittest.TestCase):
         self.assertIn("guard let feed = InAppUpdate.feed(info: info, environment: environment)", code)
         self.assertIn("InAppUpdate.refusal(check, personAsked: personAsked)", code)
         self.assertIn("func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool { false }", code)
+        # The menu item, and the failed start's pointer at it, only for an updater Sparkle started.
+        self.assertIn("var isAvailable: Bool { updater != nil }", code)
         # Sparkle's schedule is reset in the preferences before Sparkle reads them.
         start = code.split("func start(ui: InAppUpdateUI) {")[1].split("\n    }\n")[0]
         self.assertLess(start.index("updater.automaticallyChecksForUpdates = false"), start.index("try updater.start()"))
@@ -492,6 +496,21 @@ class ShellReliabilityTests(unittest.TestCase):
             body = driver.split(own)[1].split("\n    }\n")[0]
             self.assertIn("owner.show(", body, own)
             self.assertNotIn("standard.show", body, own)
+
+    def test_every_end_with_nothing_installed_removes_the_attempt(self):
+        # The record Install writes must go whenever Sparkle 2.10.1 ends that attempt with nothing installed, or the next
+        # ordinary launch says an update failed and carries the old environment. A failure reaches didAbortWithError and
+        # Skip reaches userDidMake; the Cancel of Sparkle's download window reaches only userDidCancelDownload, and the
+        # request then ends with no error (SPUUIBasedUpdateDriver's cancellation; SPUUpdater calls didAbortWithError
+        # only for an error).
+        code = "\n".join(line for line in (MACOS / "shell/Sources/LoonInspect/SparkleUpdater.swift").read_text().splitlines()
+                         if not line.strip().startswith("//"))
+        for callback in ["func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {",
+                         "func userDidCancelDownload(_ updater: SPUUpdater) {"]:
+            self.assertIn(callback, code)
+            self.assertIn("ui?.updateAttemptEnded()", code.split(callback)[1].split("\n    }\n")[0], callback)
+        self.assertIn("case .skip: ui?.updateAttemptEnded()", code)
+        self.assertEqual(code.count("ui?.personAnsweredInstall("), 1, "only Install writes the record")
 
     def test_mcp_profile_and_token_validation_without_keychain_access(self):
         token = "loon_pat_" + "a" * 32 + "_fake_credential"

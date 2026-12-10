@@ -30,7 +30,8 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
         self.environment = environment
     }
 
-    var isAvailable: Bool { InAppUpdate.isConfigured(info) }
+    /// Sparkle started: a build without both keys, or one whose settings Sparkle refused, has no menu item.
+    var isAvailable: Bool { updater != nil }
     var canCheck: Bool { updater?.canCheckForUpdates == true }
     private var this: InAppUpdate.Build { .of(info) }
     private var sparkle: String? { Bundle(for: SPUUpdater.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
@@ -188,6 +189,14 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, failedToDownloadUpdate item: SUAppcastItem, error: Error) {
         log.error("in-app update: the download of \(Self.build(item)) failed: \(Self.words(error as NSError))")
+    }
+
+    // The Cancel of Sparkle's download window. Sparkle 2.10.1 then ends the request with no error, so
+    // didAbortWithError never comes, and the attempt ends here, with nothing installed.
+    func userDidCancelDownload(_ updater: SPUUpdater) {
+        log.info("in-app update: Cancel was pressed \(driver.map { "\($0.stage)" } ?? "during the download"); nothing was "
+            + "installed, and \(this) is still installed and running")
+        ui?.updateAttemptEnded()
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {

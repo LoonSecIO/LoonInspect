@@ -78,7 +78,13 @@ final class Supervisor: @unchecked Sendable {
 final class FakeInAppUpdater: InAppUpdating {
     private(set) var starts = 0
     private(set) var checks = 0
-    var isAvailable = false
+    /// Whether the updater "starts": what `isAvailable` answers once it has been started, and only then.
+    var startsWell = false
+    private(set) var askedBeforeStart = false
+    var isAvailable: Bool {
+        if starts == 0 { askedBeforeStart = true }
+        return startsWell && starts > 0
+    }
     var canCheck = true
     private(set) weak var ui: InAppUpdateUI?
     func start(ui: InAppUpdateUI) { starts += 1; self.ui = ui }
