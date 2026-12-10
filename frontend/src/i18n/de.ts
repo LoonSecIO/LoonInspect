@@ -962,7 +962,7 @@ export const de: Translations = {
       rollbackLink: "Rollback, Schritt für Schritt",
       selfHostedOnly: "Diese Schritte gelten für eine Installation, die Sie selbst mit Docker Compose betreiben.",
       app: {
-        help: "Etwa einmal am Tag fragt diese Instanz den Update-Dienst von LoonSec, ob es ein neueres Release gibt. Die Anfrage trägt die unten gezeigten Schlüssel, höchstens fünf, und sonst nichts: keine Kennung der Instanz und kein Inventar. LoonSec führt Zählungen nach release, kind und stage, ohne Aufzeichnung einer einzelnen Prüfung und ohne Adresse. LoonInspect › Check for Updates Daily schaltet die Prüfung aus, und die App fragt nur, solange sie geöffnet und dieser Mac wach ist. Aktualisiert wird von Hand, mit dem Disk-Image des Releases; hier wird nichts ausgeführt.",
+        help: "Etwa einmal am Tag fragt diese Instanz den Update-Dienst von LoonSec, ob es ein neueres Release gibt. Die Anfrage trägt die unten gezeigten Schlüssel, höchstens fünf, und sonst nichts: keine Kennung der Instanz und kein Inventar. LoonSec führt Zählungen nach release, kind und stage, ohne Aufzeichnung einer einzelnen Prüfung und ohne Adresse. LoonInspect › Check for Updates Daily schaltet die Prüfung aus, und die App fragt nur, solange sie geöffnet und dieser Mac wach ist. Diese Seite installiert nichts: Ein Update kommt von Hand, unten, oder in einer Version, die den Eintrag hat, über LoonInspect › Check for Updates….",
         reasons: {
           disabled:
             "Die Prüfung ist aus: LoonInspect › Check for Updates Daily hat kein Häkchen, oder UPDATE_CHECK ist in der Umgebung der App gesetzt, also wird nichts gefragt und kein Hinweis erscheint. Zum Einschalten im Menü LoonInspect den Eintrag Check for Updates Daily wählen; ist der Eintrag abgeblendet, entscheidet die Umgebung. logs/shell.log sagt bei jedem Start, was gilt (troubleshooting.md §25 Schritt 9).",
@@ -986,10 +986,12 @@ export const de: Translations = {
           "Die App öffnen. Ihr erster Start führt die Migrationen des neueren Releases aus, bevor das Fenster lädt."
         ],
         releasePage: "Die Seite des Releases, mit seinem Disk-Image",
+        inApp:
+          "In einer Version, deren Menü LoonInspect den Eintrag Check for Updates… hat, liest dessen Wahl den signierten Update-Feed der App, und Installieren lädt das Update: Anfragen an github.com, das die Dateien von release-assets.githubusercontent.com ausliefert, jede mit User-Agent: LoonInspect/<version> Sparkle/<version> und Accept-Language, ohne Cookie und ohne Kennung. Nur wer Check for Updates… wählt, sendet sie, auch wenn Check for Updates Daily aus ist; nichts in der App sendet sie von selbst, und diese Seite nie. Installiert wird nur, was der Update-Schlüssel von LoonSec bestätigt, und erst, wenn LoonInspect beendet wird.",
         rollback:
           "Der Weg zurück sind dieselben Schritte mit dem älteren Disk-Image. Eine ältere App, die eine von einer neueren migrierte Datenbank findet, startet, wenn das neuere Release festgehalten hat, dass die ältere sie lesen kann, und verweigert sonst den Start und nennt beide Releases: dann die neuere App zurücklegen oder die Kopie von pgdata wiederherstellen.",
         rollbackLink: "Updates und der Weg zurück, im Leitfaden der App",
-        selfHostedOnly: "Diese Schritte gelten für LoonInspect.app auf diesem Mac, die sich nicht von selbst aktualisiert. Die App zu ersetzen behält ihre Daten, ihre Schlüsselbund-Einträge und ihre Einstellungen, die alle außerhalb von ihr liegen."
+        selfHostedOnly: "Diese Schritte gelten für LoonInspect.app auf diesem Mac, für jede ihrer Versionen. Die App zu ersetzen behält ihre Daten, ihre Schlüsselbund-Einträge und ihre Einstellungen, die alle außerhalb von ihr liegen."
       }
     },
     storage: {

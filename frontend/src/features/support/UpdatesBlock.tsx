@@ -159,6 +159,7 @@ export function UpdatesBlock() {
           <p className="max-w-3xl text-sm">
             <ExternalLink href={status.releaseUrl ?? SUPPORT_LINKS.releases}>{status.releaseUrl ? ta.releasePage : tu.releasesPage}</ExternalLink>
           </p>
+          <p className="max-w-3xl text-sm text-muted-foreground">{ta.inApp}</p>
           <p className="max-w-3xl text-sm text-muted-foreground">
             {ta.rollback} <ExternalLink href={SUPPORT_LINKS.macAppUpdates}>{ta.rollbackLink}</ExternalLink>
           </p>
