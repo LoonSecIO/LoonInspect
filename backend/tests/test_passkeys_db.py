@@ -735,8 +735,13 @@ async def test_a_disable_a_reset_and_a_password_change_end_a_passkey_session(peo
             # Re-enabled, the account does not bring back what the disable ended.
             assert (await admin.patch(f"/api/accounts/{people[VIEWER]}", json={"status": "active"})).status_code == 200
             assert (await by_passkey.get("/api/auth/me")).status_code == 401
-        # The passkey itself is not a credential any of them ends: it signs in afresh, under the new generation.
         async with _client() as again:
+            if how == "reset":
+                # A reset removes the passkeys too (ruled 2026-12-09): the next sign-in is the new password.
+                refused = await _passkey_sign_in(again, key)
+                assert (refused.status_code, refused.json()["detail"]) == (401, passkeys.NOT_ACCEPTED)
+                return
+            # A disable or a password change leaves the passkey: it signs in afresh, under the new generation.
             assert (await _passkey_sign_in(again, key)).status_code == 200
             assert list((await _generations(people[VIEWER]))[1].values()) == [after]
 
@@ -851,3 +856,71 @@ async def test_a_passkey_sign_in_is_not_held_by_a_locked_second_step_and_leaves_
     # The refused code above counted on the account's row; nothing a passkey did took a count away.
     assert left[_EVERY_ADDRESS][0] >= _SECOND_STEP_ACCOUNT_BUDGET and left[_EVERY_ADDRESS][1]
     assert left["198.51.100.7"] == (5, True) and "127.0.0.1" not in left
+
+
+async def test_an_administrators_password_reset_removes_every_passkey_and_audits_how_many(people, audited):
+    """Ruled 2026-12-09: a passkey signs in by itself, so a reset after a break-in has to take away one the intruder
+    added. Every passkey of the account goes with its sessions and tokens; the owner signs in with the new password
+    and adds theirs again."""
+    key, _ = await _enrolled(VIEWER)
+    other, _ = await _enrolled(VIEWER, SoftPasskey())
+    async with _client() as admin:
+        await _sign_in(admin, ADMIN)
+        assert {r["email"]: r["passkeys"] for r in (await admin.get("/api/accounts")).json()}[VIEWER] == 2
+        reset = await admin.post(f"/api/accounts/{people[VIEWER]}/reset-password", json={"newPassword": PASSWORD})
+        assert reset.status_code == 204, reset.text
+        assert {r["email"]: r["passkeys"] for r in (await admin.get("/api/accounts")).json()}[VIEWER] == 0
+    async with _client() as client:
+        for removed in (key, other):
+            refused = await _passkey_sign_in(client, removed)
+            assert (refused.status_code, refused.json()["detail"]) == (401, passkeys.NOT_ACCEPTED)
+        assert (await _sign_in(client, VIEWER)).status_code == 200
+        assert (await client.get(MINE)).json() == []
+        # Added again by its owner, a passkey signs in as before.
+        assert (await _add(client, key)).status_code == 201
+    async with _client() as client:
+        assert (await _passkey_sign_in(client, key)).status_code == 200
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        # Sessions the removed passkeys signed in let go of them before their rows went.
+        rows = await db.execute(select(AuthIdentity.id).where(AuthIdentity.account_id == people[VIEWER]))
+        assert len(rows.scalars().all()) == 2  # the password and the one added again
+    trail = [(r["actor_label"], r["metadata"]) for r in audited if r["action"] == "auth.passkey.removed"]
+    assert trail == [(ADMIN, {"email": VIEWER, "removed": 2, "by_administrator": True, "reason": "password_reset"})]
+
+
+async def test_a_passkey_sign_in_waiting_on_a_reset_finds_its_passkey_gone(people, monkeypatch):
+    """The reset removes the passkeys under the account row's lock, and a passkey sign-in takes that lock before it
+    reads the key: one that arrives while the reset is being written waits, then finds nothing to verify."""
+    from sqlalchemy import text
+
+    key, _ = await _enrolled(VIEWER)
+    reached, release = asyncio.Event(), asyncio.Event()
+    remove = passkeys.remove
+
+    async def held(db, identities, **kwargs):
+        await remove(db, identities, **kwargs)
+        reached.set()
+        await release.wait()
+
+    monkeypatch.setattr(passkeys, "remove", held)
+    async with _client() as admin, _client() as client:
+        await _sign_in(admin, ADMIN)
+        resetting = asyncio.create_task(
+            admin.post(f"/api/accounts/{people[VIEWER]}/reset-password", json={"newPassword": PASSWORD})
+        )
+        await asyncio.wait_for(reached.wait(), 10)
+        signing_in = asyncio.create_task(_passkey_sign_in(client, key))
+        waiting = text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()")
+        for _ in range(500):
+            async with session_for_tenant(OPERATIONAL_TENANT_ID) as observer:
+                if await observer.scalar(waiting):
+                    break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail("the passkey sign-in never waited on the account row the reset holds")
+        assert not signing_in.done()
+        release.set()
+        assert (await resetting).status_code == 204
+        refused = await signing_in
+        assert (refused.status_code, refused.json()["detail"]) == (401, passkeys.NOT_ACCEPTED)
+    assert [row.auth_method for row in await _sessions(people[VIEWER]) if row.revoked_at is None] == []
