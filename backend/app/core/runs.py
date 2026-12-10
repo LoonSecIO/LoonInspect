@@ -1147,7 +1147,9 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
                     raise asyncio.CancelledError
         finally:
             if outermost:
-                _held.pop(run.id, None)
+                # The id the context took at entry, never `run.id`: a rollback in the body expires
+                # the row, and reading an expired attribute under asyncio raises.
+                _held.pop(context.id, None)
             reset_run(token)
 
 
