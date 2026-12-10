@@ -2380,7 +2380,10 @@ export const en = {
       turnOff: "Turn off",
       turnOnMakesSecret: "Turning it on makes a secret too, and shows its header once.",
       lastRun: (when: string, outcome: string) => `Last webhook run: ${when}, ${outcome}.`,
-      runOutcomes: { running: "running", succeeded: "succeeded", failed: "failed" } as Record<string, string>,
+      runOutcomes: { running: "running", succeeded: "succeeded", failed: "failed", interrupted: "interrupted" } as Record<
+        string,
+        string
+      >,
       noRun: "No webhook run in the last 30 days. A refused webhook leaves none: its reason is in the container log.",
       lastRunUnreadable: "The last webhook run could not be read.",
       addressLabel: "1. The address Jamf Pro posts to",

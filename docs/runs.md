@@ -106,9 +106,10 @@ kill after Docker's timeout. uvicorn then waits for every request to finish, and
 sweep is a request's background task: one waiting on Jamf held the backend until the kill,
 and its row read `running` until the next start reclaimed it as a failure five minutes later,
 answering Sync now with the dead run in the meantime. Now `app.serve`'s server, before uvicorn
-drains, cancels every run this process is performing (`app.core.runs.stop_held_runs`), and
-the application's shutdown does the same for the scheduler's runs, which uvicorn never waits
-on. Each row still `running` is closed `interrupted`, its sentence on the row's `error` and as
+drains, cancels every run this process is performing, the scheduler's included
+(`app.core.runs.stop_held_runs`); the application's shutdown makes a last stop, the backstop
+for a run entered while uvicorn drained and for a server other than `app.serve`'s. Each row
+still `running` is closed `interrupted`, its sentence on the row's `error` and as
 the last line of its log: *interrupted: LoonInspect quit while this run was waiting on Jamf; it
 runs again on its schedule*, *the LoonInspect container stopped* on the container. A webhook
 run or a device update says *the next sweep reads this computer again*, and a re-emit, which
@@ -127,6 +128,17 @@ got. A run entered while the process is already stopping ends the same way befor
 step. Reclaim remains for the process that could not do this — killed, crashed, or on the
 Mac app asleep through the stale window — and on the Mac app its sentence names the app's own
 logs rather than a container log ([`troubleshooting.md`](troubleshooting.md) §1 steps 7 and 8).
+
+**An update of LoonInspect.app asks first.** Its quit installs the update, so before that quit
+the shell asks its backend which collection runs it is performing (each device sweep and
+catalog refresh entered and not yet ended, whose rows still read `running`; not a webhook run,
+one computer's update or a re-emit). With one in progress the app's own sheet says *A collection
+run is in progress on `<connection>`. Updating now stops it. What it has already written is
+kept, and it runs again on its schedule.* and offers **Update Now**, which stops the run as above
+(`interrupted`, then the next occurrence of its schedule, or **Sync now**), and **After This
+Run**, which waits until no collection run is in progress
+([`macos-app.md`](macos-app.md#updates)). The question is `GET /api/shell/runs-in-progress`,
+answered only to the shell's token for this start of the backend, and only on the Mac app.
 
 ## 3. The window, and the `_time` rule
 

@@ -353,10 +353,14 @@ sweeps nothing ([README §3](../README.md)).
    zero; the log's last `devices processed` line says how far it got.
    1. Nothing to fix. **Sync now** starts a new run straight away; a scheduled collection
       runs again at its next occurrence.
-   2. It recurs although nobody stopped LoonInspect: the process is being restarted under
-      it. `docker inspect --format '{{.State.StartedAt}} {{.RestartCount}}' <container>`
-      names a restart count that climbs (an out-of-memory kill, a failing health check); on
-      LoonInspect.app, `shell.log` says when and why the shell restarted its backend.
+   2. It recurs although nobody stopped LoonInspect: something keeps sending the process
+      SIGTERM. A deploy, a `docker stop` or `docker restart` from a script or a cron job, an
+      orchestrator replacing the task (ECS and Kubernetes replace one whose health check fails;
+      Docker alone never does, KNOWN_ISSUES.md §4). `docker inspect --format '{{.State.StartedAt}}'
+      <container>` is the container's last start: one later than the run's `run started` line is
+      the stop that ended it. An out-of-memory kill or a crash does not end a run interrupted: it
+      is a SIGKILL or an exit, and the run is reclaimed later (step 7). On LoonInspect.app,
+      `shell.log` says when the shell stopped or restarted its backend, and why.
 
 **A.** A device sweep failed with an error that is not 401 or 403. Report the run's
 `jobID`, its `error`, and the panel's lines.
@@ -5959,9 +5963,10 @@ A LoonInspect.app built with LoonSec's update key has **LoonInspect › Check fo
 update feed: the address the app carries, on `github.com`, which hands the file over from
 `release-assets.githubusercontent.com`. Check for Updates Daily and `UPDATE_CHECK` do not
 change that, and nothing else in the app asks it. Sparkle's windows carry an update that
-works; a failure, or nothing to install, is a sheet on LoonInspect's window. From **Install
-Update** on, the update goes in at the next quit, whether or not **Install and Relaunch** is
-pressed. Every step, and every sheet word for word, is an `in-app update:` line in
+works; a failure, or nothing to install, is a sheet on LoonInspect's window. From **Ready to
+Install** on, the update goes in at the next quit, whether or not **Install and Relaunch** is
+pressed; a quit while it downloads, or while Sparkle unpacks and checks it, installs nothing
+(step 6). Every step, and every sheet word for word, is an `in-app update:` line in
 `logs/shell.log` (**LoonInspect › Show Logs in Finder**).
 
 1. **Which build is this?** Each launch's `shell.log` says it once:
@@ -6044,12 +6049,41 @@ pressed. Every step, and every sheet word for word, is an `in-app update:` line 
    what an older release can read of a database a newer one migrated. The data is not in the
    app: the database, the keychain items and the preferences stay where they were through an
    update and a step back.
-7. **A collection run was in progress.** An update quits the app as **Quit** does, and a run in
-   progress stops with it. Until runs end as interrupted at a quit, its row (the panel under
-   the connection after **Sync now**, or `GET /api/runs/{jobId}`) still reads `running` once
-   the app is back, and **Sync now** joins it rather than starting one. About five minutes after
-   its last heartbeat (`RUN_STALE_AFTER_SECONDS`, 300) the next run to start closes it as
-   `failed`: *reclaimed: no heartbeat within 300s — progress was not observed. Check the
-   container log and database connectivity before retrying the run.* On the Mac app that
-   sentence means the quit, not the container. What it had written is kept, and it runs again
-   on its schedule, or with **Sync now** once the row is closed.
+7. **A collection run was in progress.** The quit that installs an update asks first
+   ([`macos-app.md`](macos-app.md#updates)): a sheet on LoonInspect's window reads *A collection
+   run is in progress on `<connection>`. Updating now stops it. What it has already written is
+   kept, and it runs again on its schedule.*, ends with what **After This Run** will do (*installs
+   … and reopens* or *quits, and … is installed as it quits*), and offers **Update Now** and
+   **After This Run**. `shell.log` has the sheet word for word, then what happened:
+   - *Update Now was chosen; the device sweep on … (job …, since …) ends interrupted* → the run
+     stopped with the quit. Its row (the panel under the connection after **Sync now**, or
+     `GET /api/runs/<jobId>` with the job named in that line) reads `interrupted`: *interrupted:
+     LoonInspect quit while this run was waiting on Jamf; it runs again on its schedule* (§1 step
+     8). What it had written is kept. It runs again at its collection's next occurrence, or at once
+     with **Sync now** in the updated app.
+   - *After This Run was chosen; waiting from …* → the app stayed open and asked every 15 seconds.
+     *still waiting … another collection run started meanwhile* names a run it then waited for too.
+     *the wait that began at … ended at …: no collection run is in progress. Now, as After This Run
+     said: …* → the runs ended on their own (their rows read `succeeded` or `failed`), and the app
+     did what the sheet promised. *…ended at …: LoonInspect was quit* → a quit came first: the
+     update went in at it, and a run still in progress reads `interrupted`, as above. *still
+     waiting … no answer (…)* → the backend missed an ask, and the wait went on. *…without an
+     answer 3 times in a row (…)* → it missed three, 15 seconds apart; the update went in, as at a
+     quit it does not answer. *…the update is no longer waiting to be installed* → Sparkle ended
+     the attempt (its sheet, and *Sparkle stopped …*, say why): nothing went in.
+   - *LoonInspect was quit while it asked about the collection run in progress* → the app was quit
+     with the sheet up: the update went in, and the run reads `interrupted`, as above.
+   - *… goes in at this quit without asking whether a collection run is in progress: …* → nothing
+     was asked, and the line says why: the quit came from a logout, a restart, a shutdown or a
+     signal, or the backend was not running, was restarting for Check for Updates Daily, or did
+     not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
+     server answered …* with a status → backend.log says why; a 403 there, or *…is not the list of
+     runs this version of the shell reads*, means the app and its backend disagree: report it (§8).
+   - *no collection run is in progress, so nothing was asked* → nothing was stopped.
+   - No `in-app update:` line at the quit, a run reads `interrupted`, and the next launch says
+     *this is …, the version the update of … asked for* → the quit came in the moments before
+     **Ready to Install**, while Sparkle prepared the new copy, when nothing had told the app that
+     a quit would install it ([`macos-app.md`](macos-app.md#updates)). It is not asked there.
+   - The row still reads `running` once the app is back → the backend was killed before it could
+     close the run: §1 step 7 (*reclaimed: no heartbeat within 300s*, which on the Mac app names
+     shell.log and backend.log).

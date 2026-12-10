@@ -55,6 +55,14 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A quit asked of AppKit while this runner is the app's delegate: counted and called off, so the harness runs on.
+    /// The last test makes the delegate under test the app's, as LoonInspect.app's is (#1089).
+    private(set) var quitsAsked = 0
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quitsAsked += 1
+        return .terminateCancel
+    }
+
     func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         if !condition() { throw HarnessFailure.failed(message) }
     }

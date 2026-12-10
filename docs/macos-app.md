@@ -158,6 +158,7 @@ completion or failure; cancelling the save dialog cancels that download.
 | `UPDATE_CHECK` | `true` | **Check for Updates Daily**: `true` until it is turned off | The app's user has no `.env`; the menu item is the switch ([Updates](#updates)). |
 | `INSTANCE_KIND` | `container` | `mac-app` | The update check's `kind`, which says the request comes from the app. |
 | `LOONINSPECT_INSTANCE_ID` | unset | a fresh random value for every start of the backend, the first and each restart | `/api/health` echoes it; the shell and the MCP helper trust a port only when its answer carries the current one. In the environment and not an argument: on macOS 27.3 another account's `ps -E` shows a process's arguments and not its environment. |
+| `LOONINSPECT_SHELL_TOKEN` | unset | 32 random bytes for every start of the backend, in hex, the first and each restart | The shell's proof when it asks which collection runs are in progress before an update is installed ([Updates](#updates)). Never echoed, logged or written to a file; the backend compares it in constant time. |
 | Everything else | compose's defaults, which equal `config.py`'s | `config.py`'s defaults | pydantic-settings reads a `.env` from the working directory, which here is the support directory. |
 
 ### The first administrator
@@ -182,7 +183,9 @@ uvicorn's graceful shutdown, SIGKILL after 15 s), then `pg_ctl stop -m fast`, an
 the app exit. On SIGTERM the backend first ends any collection run in progress, a sweep waiting
 on Jamf included, as *interrupted* ([`runs.md`](runs.md) §2): what the run had written is kept,
 its log's last line reads *interrupted: LoonInspect quit while this run was waiting on Jamf; it
-runs again on its schedule*, and Sync now after the next launch starts a run at once. Before
+runs again on its schedule*, and Sync now after the next launch starts a run at once. A quit
+asks nothing first, except one that installs an update while a collection run is in progress
+([Updates](#updates), *An update asks first while a collection run is in progress*). Before
 [#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089) such a sweep held the backend
 until the SIGKILL. The page goes first on a restart and after a failure too: it keeps running behind the
 status view, its own timers ask the server for data with its sign-in, and once the backend lets go
@@ -426,7 +429,7 @@ other identity, and every build says which values it stamped.
 
 **Taking an update, in the app.** Sparkle's standard windows carry the path that works: the
 update found (**Install Update**, **Skip This Version**), the download and its check, then
-**Ready to Install** with **Install and Relaunch**. From **Install Update** on, the update goes in
+**Ready to Install** with **Install and Relaunch**. From **Ready to Install** on, the update goes in
 when LoonInspect quits: at once with **Install and Relaunch**, or at the next quit, and
 LoonInspect's window says so. The stop is the quit's: Sparkle's installer sends an ordinary quit
 and waits, the window empties its page, the backend stops, then PostgreSQL, and only then is the
@@ -443,6 +446,70 @@ that one relaunch, which Launch Services makes without the `open --env` it was s
 failure, or nothing to install, is a sheet on LoonInspect's window and never Sparkle's app-modal
 alert, which would hold a quit until it was answered; each says what failed and what to check
 ([`troubleshooting.md`](troubleshooting.md) §51).
+
+**An update asks first while a collection run is in progress.** The moment is the quit that
+installs it, since Sparkle replaces the bundle only once the app has exited, and the exit waits on
+the app's answer to the quit: **Install and Relaunch** sends the app a quit event, and otherwise the
+update goes in at the next quit. The quit asks from **Ready to Install** on, the first moment the app
+is told that a quit installs the update. Before it a quit asks nothing: while Sparkle still unpacks
+and checks the download, it installs nothing, since Sparkle's installer exits when the app goes
+away that early, and the next launch says so (*…set out to replace…*). In the moments after those
+checks and before Ready to Install, while Sparkle prepares the new copy (which can include macOS's
+Gatekeeper scan of it), a quit installs it unasked, with no `in-app update:` line at the quit.
+Asking at **Install Update** would be too early (a run can start before the quit), and Sparkle's
+postpone hook is not called for the next quit. So the quit asks the backend which collection runs
+it is performing. None: nothing is shown and the update goes in.
+One: a sheet on the window says *A collection run is in progress on `<connection>`. Updating now
+stops it. What it has already written is kept, and it runs again on its schedule.* More than one:
+*N collection runs are in progress on A and B…*, the plural of the same sentence, with up to three
+names and then how many more. A run whose connection's name cannot be read is described without one.
+Every run has a connection, a catalog refresh included. The sheet offers **Update Now** and **After
+This Run**, and its last sentence says what After This Run then does: *installs `<version>` and
+reopens* after Install and Relaunch, *quits, and `<version>` is installed as it quits* after a
+person's Quit.
+
+- **Update Now** quits at once. The run ends *interrupted* as at any quit ([`runs.md`](runs.md) §2),
+  and it runs again at its schedule's next occurrence, or with **Sync now** after the update.
+- **After This Run** keeps the app as it was and asks again every 15 seconds, for as long as runs
+  are in progress, with no limit of its own: a limit would install over the run the person chose to
+  keep. A run that starts while it waits is waited for too, and named in `shell.log`. When none is
+  in progress the app does what the sheet said. A quit while it waits goes ahead at once: the update
+  goes in at it, and the run ends interrupted. An ask the backend misses is said in `shell.log` and
+  the wait goes on; three in a row end it as a quit the backend does not answer: the update goes in.
+- **A quit while the sheet is up** still quits, and installs. The sheet is LoonInspect's, never an
+  app-modal alert.
+- **Not asked**: a quit by SIGTERM, SIGINT or SIGHUP, or for a logout, a restart or a shutdown,
+  which cannot wait for an answer; and a quit while the backend is not running, restarting, or does
+  not answer within 2 seconds (the updater starts before the backend, so a release whose server will
+  not start can still be replaced). Each goes ahead, and `shell.log` says it did not ask, and why.
+
+Every step is an `in-app update:` line in `shell.log`: the sheet word for word, with the
+connection's name; the answer chosen; and when a wait began, when it ended and how.
+
+**What the shell may be told without a session.** The shell has no user session, and a connection's
+name is the organization's data, where a count would not be. Decided in the pull request for
+[#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089): **nothing, without a proof only the
+shell can present.** At each start of the backend the shell makes a secret (32 bytes from the
+system's random source) and hands it over in the environment, as it hands `ENCRYPTION_KEY`. It sends
+it back in one header, and the backend compares it in constant time. With it,
+`GET /api/shell/runs-in-progress` answers each collection run's id, connection name, kind and start.
+Without it, the answer is 403 and a fixed sentence, not even a count. On a container the route
+answers 404. A count needing no proof was weighed: the sheet could then not say the ruled sentence,
+which names the connection, and even a count would tell any program on the Mac when runs happen, for
+no caller that needs it. What each caller can learn:
+
+- A program of another account on this Mac reaches the port but not the backend's environment, as
+  `LOONINSPECT_INSTANCE_ID`'s row above records: 403, nothing.
+- A page in a browser, of any origin and from a name rebound to 127.0.0.1 too, has no token to
+  send: 403, nothing. Across origins it cannot even read that, unless `CORS_ORIGINS` names it.
+- A signed-in page is refused too, since the route is the shell's: it reads runs from `/api/runs`
+  with its own permissions.
+- A program of this account can read the backend's environment, and with it `ENCRYPTION_KEY` and the
+  database itself; the token tells it nothing it could not read already.
+
+The setup claim token's way in was not reused: the backend writes it to its log for the shell to
+read, and this secret is never logged. Its check was reused: `hmac.compare_digest`, as the claim's.
+`LOONINSPECT_INSTANCE_ID` was not reused either: `/api/health` tells it to anyone.
 
 **By hand**, with the newer disk image from the release page: for a version with no **Check for
 Updates…** (1.5.x and earlier, and any build made while the key is empty), for the first install,

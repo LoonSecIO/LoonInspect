@@ -16,6 +16,10 @@ protocol InAppUpdating: AnyObject {
     func start(ui: InAppUpdateUI)
     /// A person chose LoonInspect › Check for Updates…: the one thing that reads the feed.
     func checkForUpdates()
+    /// The update that goes in when this app quits, from Ready to Install until the attempt ends. Nil before it: a quit
+    /// then installs nothing, or, in the moments Sparkle prepares the checked copy, installs it with nothing telling this
+    /// app it will. The quit reads it, and asks first (#1089).
+    var waitingToInstall: InAppUpdate.Waiting? { get }
 }
 
 /// What the updater asks of the window.
@@ -24,7 +28,7 @@ protocol InAppUpdateUI: AnyObject {
     /// One of LoonInspect's own sheets: a failure, nothing to install, or an update that goes in at the quit.
     /// A sheet on the window and never an app-modal alert, which would hold a quit until it was answered.
     func showUpdateSheet(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void)
-    /// The person answered Install for `asked`: from here the update goes in at the next quit.
+    /// The person answered Install for `asked`: Sparkle downloads it, and from Ready to Install it goes in at the next quit.
     func personAnsweredInstall(_ asked: InAppUpdate.Build)
     /// The attempt ended with nothing installed, and the app is still running to say so.
     func updateAttemptEnded()
@@ -258,10 +262,145 @@ enum InAppUpdate {
         return Sheet(title: "No update to install", message: message, failure: false)
     }
 
-    /// After Install Update, the update goes in at the next quit whether or not Install and Relaunch is pressed.
+    /// From Ready to Install, the update goes in at the next quit whether or not Install and Relaunch is pressed.
     static func installsAtQuit(_ asked: Build) -> Sheet {
         Sheet(title: "The update is ready", message: "\(asked) is downloaded and will be installed when LoonInspect quits: now, "
             + "with Install and Relaunch, or at the next quit.", failure: false)
+    }
+
+    // MARK: - an update asks first (#1089)
+
+    /// An update waiting for the quit: what goes in, and whether LoonInspect then reopens (Install and Relaunch was
+    /// pressed, and Sparkle's installer was told so) or not (it goes in at the next quit, whatever ends the app).
+    struct Waiting: Equatable {
+        let build: Build
+        var relaunches: Bool
+    }
+
+    /// A collection run the server is performing, as the shell is told it (backend/app/api/shell.py).
+    struct RunInProgress: Equatable {
+        let jobId: String
+        let connection: String
+        let lockClass: String
+        let startedAt: String
+        var described: String {
+            "the \(lockClass == "catalog" ? "catalog refresh" : "device sweep")\(connection.isEmpty ? "" : " on \(connection)") "
+                + "(job \(jobId), since \(startedAt))"
+        }
+    }
+
+    /// The server's answer: the runs in progress, none included, or no answer and why, for shell.log.
+    enum RunsAnswer: Equatable { case runs([RunInProgress]), noAnswer(String) }
+
+    /// The one question the shell asks its backend, with the token it gave this start of it (Supervisor).
+    static let runsPath = "/api/shell/runs-in-progress"
+    static let shellTokenHeader = "X-LoonInspect-Shell-Token"
+    static let updateNowButton = "Update Now", afterThisRunButton = "After This Run"
+    /// How often After This Run asks again while it waits.
+    static let waitPollSeconds: TimeInterval = 15
+    /// After This Run's asks in a row that get no answer before its wait ends without one, as a quit does at the first.
+    static let waitUnansweredLimit = 3
+
+    static func runsAnswer(status: Int?, body: Data?, failure: String?) -> RunsAnswer {
+        let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        guard let status else { return .noAnswer("the local server did not answer (\(printable(failure ?? "no response")))") }
+        guard status == 200 else {
+            let detail = (fields?["detail"] as? String).map { ": \(printable($0))" } ?? ""
+            return .noAnswer("the local server answered \(status)\(detail); backend.log says why")
+        }
+        let runs = (fields?["runs"] as? [[String: Any]])?.compactMap { run -> RunInProgress? in
+            guard let job = run["jobId"] as? String, let lock = run["lockClass"] as? String,
+                  let since = run["startedAt"] as? String else { return nil }
+            return RunInProgress(jobId: printable(job), connection: printable(run["connectionName"] as? String ?? ""),
+                                 lockClass: printable(lock), startedAt: printable(since))
+        }
+        guard let runs, runs.count == (fields?["runs"] as? [Any])?.count else {
+            return .noAnswer("the local server's answer is not the list of runs this version of the shell reads")
+        }
+        return .runs(runs)
+    }
+
+    /// Why a quit cannot wait for a person's answer: the quit event says the Mac is logging out, restarting or
+    /// shutting down. Nil for any other quit: the menu's, ⌘Q, the Dock's, Sparkle's Install and Relaunch, a script's.
+    static func systemQuit(_ event: NSAppleEventDescriptor?) -> String? {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEQuitApplication),
+              let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+                ?? event.paramDescriptor(forKeyword: AEKeyword(kAEQuitReason)) else { return nil }
+        let code = reason.enumCodeValue != 0 ? reason.enumCodeValue : reason.typeCodeValue
+        guard code != 0 else { return nil }
+        let doing = [OSType(kAEShutDown): "shutting down", OSType(kAEShowShutdownDialog): "shutting down",
+                     OSType(kAERestart): "restarting", OSType(kAEShowRestartDialog): "restarting"][code] ?? "logging out"
+        return "this quit came from the Mac \(doing), which cannot wait for an answer"
+    }
+
+    /// What After This Run promises: word for word in the sheet, in the line that starts the wait and in the one
+    /// that ends it, so shell.log shows whether it was kept.
+    static func promise(_ waiting: Waiting) -> String {
+        waiting.relaunches ? "LoonInspect installs \(waiting.build) and reopens"
+            : "LoonInspect quits, and \(waiting.build) is installed as it quits"
+    }
+
+    /// The question, on LoonInspect's own sheet: the finding's sentence for one run (ruled on #1074), the same in
+    /// the plural for more, the connections by name (a few, then how many more), and what After This Run does.
+    static func runQuestion(_ runs: [RunInProgress], waiting: Waiting) -> Sheet {
+        var names: [String] = []
+        for run in runs where !run.connection.isEmpty && !names.contains(run.connection) { names.append(run.connection) }
+        let shown = names.prefix(3), more = names.count - shown.count
+        let listed = more > 0 ? shown.joined(separator: ", ") + " and \(more) more"
+            : shown.count < 2 ? shown.joined() : shown.dropLast().joined(separator: ", ") + " and " + shown.last!
+        let on = names.isEmpty ? "" : " on \(listed)"
+        let said = runs.count == 1
+            ? "A collection run is in progress\(on). Updating now stops it. What it has already written is kept, and it "
+                + "runs again on its schedule."
+            : "\(runs.count) collection runs are in progress\(on). Updating now stops them. What they have already written "
+                + "is kept, and they run again on their schedules."
+        return Sheet(title: runs.count == 1 ? "A collection run is in progress" : "\(runs.count) collection runs are in progress",
+                     message: "\(said) After This Run waits until no collection run is in progress; then \(promise(waiting)).",
+                     failure: false)
+    }
+
+    private static func stamp(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    /// The quit that installs an update, when it shows nothing: no run is in progress, or nobody could be asked.
+    static func goesIn(_ waiting: Waiting, notAsked why: String?) -> String {
+        let reopens = waiting.relaunches ? ", and LoonInspect reopens" : ""
+        guard let why else {
+            return "in-app update: no collection run is in progress, so nothing was asked; \(waiting.build) goes in at this quit\(reopens)"
+        }
+        return "in-app update: \(waiting.build) goes in at this quit\(reopens) without asking whether a collection run is in "
+            + "progress: \(why). A run in progress ends interrupted (docs/runs.md §2)"
+    }
+
+    static func choseUpdateNow(_ waiting: Waiting, runs: [RunInProgress]) -> String {
+        "in-app update: \(updateNowButton) was chosen; \(runs.map(\.described).joined(separator: "; ")) ends interrupted "
+            + "(docs/runs.md §2), and \(waiting.build) goes in at the quit that follows"
+            + (waiting.relaunches ? ", and LoonInspect reopens" : "")
+    }
+
+    static func choseAfterThisRun(_ waiting: Waiting, runs: [RunInProgress], since: Date, every: TimeInterval) -> String {
+        "in-app update: \(afterThisRunButton) was chosen; waiting from \(stamp(since)) until no collection run is in progress "
+            + "(now \(runs.map(\.described).joined(separator: "; "))), asking every \(Int(every.rounded(.up))) s; then "
+            + "\(promise(waiting)). A quit meanwhile installs it at once"
+    }
+
+    static func stillWaiting(since: Date, started: [RunInProgress]) -> String {
+        "in-app update: still waiting (since \(stamp(since))): another collection run started meanwhile, "
+            + started.map(\.described).joined(separator: "; ")
+    }
+
+    static func waitUnanswered(since: Date, _ why: String, inARow: Int) -> String {
+        "in-app update: still waiting (since \(stamp(since))): no answer (\(why)), \(inARow) in a row; the wait ends without "
+            + "an answer at \(waitUnansweredLimit)"
+    }
+
+    /// The end of a wait: when it began, when it ended, and how.
+    static func waitEnded(since: Date, at end: Date, _ how: String) -> String {
+        "in-app update: the wait that began at \(stamp(since)) ended at \(stamp(end)): \(how)"
+    }
+
+    static func quitWhileAsked(_ waiting: Waiting) -> String {
+        "in-app update: LoonInspect was quit while it asked about the collection run in progress; the quit goes ahead, "
+            + "\(waiting.build) goes in at it, and the run ends interrupted (docs/runs.md §2)"
     }
 
     // MARK: - the attempt, across the relaunch
