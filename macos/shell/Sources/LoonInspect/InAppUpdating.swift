@@ -39,7 +39,7 @@ enum InAppUpdate {
     static let feedVariable = "UPDATE_FEED_URL"
     /// The channel macos/scripts/make-appcast.sh puts a candidate's item in; read only with UPDATE_FEED_URL set.
     static let candidateChannel = "candidate"
-    /// What the committed feed's address reaches: GitHub, which hands the file over from its release-assets host.
+    /// What a feed on GitHub's releases reaches: GitHub, which hands the file over from its release-assets host.
     static let feedHosts = "github.com and release-assets.githubusercontent.com"
 
     /// A version and its build number (CFBundleShortVersionString, CFBundleVersion). Sparkle orders by the build.
@@ -165,7 +165,17 @@ enum InAppUpdate {
     }
 
     /// How far a check had got when it failed, which tells the feed's signature from the archive's.
-    enum Stage: Equatable { case checking, downloading(Build), unpacking(Build), installing(Build) }
+    enum Stage: Equatable, CustomStringConvertible {
+        case checking, downloading(Build), unpacking(Build), installing(Build)
+        var description: String {
+            switch self {
+            case .checking: return "while reading the feed"
+            case .downloading(let build): return "while downloading \(build)"
+            case .unpacking(let build): return "while checking and unpacking \(build)"
+            case .installing(let build): return "while installing \(build)"
+            }
+        }
+    }
 
     /// Why an administrator's approval was asked for, when macOS asked for one.
     enum Approval: Equatable { case anotherAccount, folder(String) }
@@ -178,7 +188,7 @@ enum InAppUpdate {
         let said = String(said.trimmingCharacters(in: .whitespacesAndNewlines).reversed().drop { $0 == "." }.reversed())
         let sparkleSaid = sparkleSaid.trimmingCharacters(in: .whitespacesAndNewlines)
         let host = feed?.host ?? "its feed's address"
-        let allow = feed?.namedByEnvironment == false ? feedHosts + " are" : host + " is"
+        let allow = feed?.host == "github.com" ? feedHosts + " are" : host + " is"
         let report = "report it privately (Settings › Support, Report a vulnerability privately)"
         var asked: Build? {
             switch stage {
@@ -187,7 +197,10 @@ enum InAppUpdate {
             }
         }
         switch code {
-        case SparkleCode.appcast, SparkleCode.appcastParse, SparkleCode.resumeAppcast:
+        // A feed that answers 404, or nothing that answers, reaches here as Sparkle's download error while the feed
+        // is read (walked for #1087), and a feed Sparkle cannot read as one as its appcast errors.
+        case SparkleCode.appcast, SparkleCode.appcastParse, SparkleCode.resumeAppcast,
+             SparkleCode.download where stage == .checking, SparkleCode.temporaryDirectory where stage == .checking:
             return Sheet(title: "LoonInspect could not read its update feed", message:
                 "LoonInspect could not read its update feed at \(host) (\(said)). Nothing was changed. Check this Mac's "
                 + "connection and that \(allow) allowed, then choose Check for Updates… again, or take the disk image "
@@ -247,7 +260,8 @@ enum InAppUpdate {
 
     /// After Install Update, the update goes in at the next quit whether or not Install and Relaunch is pressed.
     static func installsAtQuit(_ asked: Build) -> Sheet {
-        Sheet(title: "The update is ready", message: "\(asked) is downloaded and will be installed when LoonInspect quits.", failure: false)
+        Sheet(title: "The update is ready", message: "\(asked) is downloaded and will be installed when LoonInspect quits: now, "
+            + "with Install and Relaunch, or at the next quit.", failure: false)
     }
 
     // MARK: - the attempt, across the relaunch

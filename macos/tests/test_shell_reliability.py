@@ -101,12 +101,14 @@ case "may-check":
         }
     }
 case "failure":
-    // Arguments: Sparkle's code, the stage, what was said under Sparkle's sentence, stable|candidate, folder|another.
+    // Arguments: Sparkle's code, the stage, what was said under Sparkle's sentence, stable|candidate|walk, folder|another.
     let args = Array(CommandLine.arguments.dropFirst(2))
     let asked = InAppUpdate.Build(version: "1.6.1", build: "10601.80.1")
     let stage: InAppUpdate.Stage = ["downloading": .downloading(asked), "unpacking": .unpacking(asked), "installing": .installing(asked)][args[1]] ?? .checking
+    let named = ["candidate": "https://github.com/LoonSecIO/LoonInspect/releases/download/v1.6.1-rc.2/appcast.xml",
+                 "walk": "http://127.0.0.1:8765/appcast.xml"][args[3]]
     let feed = InAppUpdate.feed(info: [InAppUpdate.feedKey: "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"],
-                                environment: args[3] == "candidate" ? [InAppUpdate.feedVariable: "https://github.com/LoonSecIO/LoonInspect/releases/download/v1.6.1-rc.2/appcast.xml"] : [:])
+                                environment: named.map { [InAppUpdate.feedVariable: $0] } ?? [:])
     let sheet = InAppUpdate.failure(code: Int(args[0])!, stage: stage, said: args[2], sparkleSaid: "Sparkle's own sentence.", feed: feed,
                                     this: InAppUpdate.Build(version: "1.6.0", build: "10600.72.1"),
                                     approval: args[4] == "another" ? .anotherAccount : .folder("/Applications"))
@@ -397,7 +399,13 @@ class ShellReliabilityTests(unittest.TestCase):
               f"connect to the server). Nothing was changed. Check this Mac's connection and that {hosts}, then choose Check "
               "for Updates… again, or take the disk image from the release page.")),
             (("1002", "checking", "The resource could not be loaded.", "candidate", "folder"),
-             ("LoonInspect could not read its update feed", "Check this Mac's connection and that github.com is allowed")),
+             ("LoonInspect could not read its update feed", f"Check this Mac's connection and that {hosts}")),
+            (("1002", "checking", "Could not connect to the server.", "walk", "folder"),
+             ("LoonInspect could not read its update feed", "at 127.0.0.1 (Could not connect to the server). Nothing was changed. "
+              "Check this Mac's connection and that 127.0.0.1 is allowed")),
+            # A feed that answers 404, or nothing that answers: Sparkle's download error, while the feed is read.
+            (("2001", "checking", "Could not connect to the server.", "stable", "folder"),
+             ("LoonInspect could not read its update feed", "at github.com (Could not connect to the server). Nothing was changed.")),
             (("1000", "checking", "-", "stable", "folder"), ("LoonInspect could not read its update feed", hosts)),
             (("3001", "checking", "-", "stable", "folder"),
              ("The update feed was refused", "The update feed did not carry LoonSec's signature, so LoonInspect did not read it. "

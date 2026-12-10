@@ -78,15 +78,29 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     }
 
     fileprivate func failure(_ error: NSError, stage: InAppUpdate.Stage) -> InAppUpdate.Sheet {
-        log.error("in-app update: Sparkle stopped: \(Self.words(error))")
+        log.error("in-app update: Sparkle stopped \(stage): \(Self.words(error))")
         let bundle = Bundle.main.bundleURL
         let owner = (try? FileManager.default.attributesOfItem(atPath: bundle.path))?[.ownerAccountID] as? NSNumber
         let approval: InAppUpdate.Approval = owner.map { $0.uint32Value != getuid() } == true
             ? .anotherAccount : .folder(bundle.deletingLastPathComponent().path)
-        return InAppUpdate.failure(code: error.domain == SUSparkleErrorDomain ? error.code : -1, stage: stage,
-                                   said: Self.said(error), sparkleSaid: Self.sparkleSaid(error), feed: feed, this: this,
-                                   approval: approval)
+        var code = error.domain == SUSparkleErrorDomain ? error.code : -1
+        // Sparkle 2.10.1 reports a changed archive as an installation error (4005), as it reports an installer that
+        // did not start, and tells them apart only by its sentence (walked for #1087). The same sentence from
+        // Sparkle's own table, in this Mac's language, tells them apart here.
+        if [Self.feedImproperlySigned, Self.archiveImproperlySigned].contains(error.localizedDescription) {
+            code = InAppUpdate.SparkleCode.signature
+        }
+        return InAppUpdate.failure(code: code, stage: stage, said: Self.said(error), sparkleSaid: Self.sparkleSaid(error),
+                                   feed: feed, this: this, approval: approval)
     }
+
+    private static func sparkleSentence(_ key: String) -> String {
+        Bundle(for: SPUUpdater.self).localizedString(forKey: key, value: key, table: "Sparkle")
+    }
+    private static let feedImproperlySigned = sparkleSentence(
+        "The update feed is improperly signed and could not be validated. Please try again later or contact the app developer.")
+    private static let archiveImproperlySigned = sparkleSentence(
+        "The update is improperly signed and could not be validated. Please try again later or contact the app developer.")
 
     fileprivate func nothingToInstall(_ error: NSError) -> InAppUpdate.Sheet {
         log.info("in-app update: nothing to install: \(Self.words(error))")
@@ -99,10 +113,17 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
         InAppUpdate.Build(version: item.displayVersionString, build: item.versionString)
     }
 
-    /// What the system or Sparkle said under Sparkle's own sentence, as Sparkle's alert would show it.
+    /// The error and the ones under it, outermost first.
+    private static func chain(_ error: NSError) -> [NSError] {
+        var errors = [error]
+        while errors.count < 8, let under = errors.last?.userInfo[NSUnderlyingErrorKey] as? NSError { errors.append(under) }
+        return errors
+    }
+
+    /// What the system said under Sparkle's own sentence (the network, the file system), or else Sparkle's innermost words.
     private static func said(_ error: NSError) -> String {
-        if let under = error.userInfo[NSUnderlyingErrorKey] as? NSError { return under.localizedDescription }
-        return error.localizedFailureReason ?? error.localizedDescription
+        let errors = chain(error)
+        return (errors.first { $0.domain != SUSparkleErrorDomain } ?? errors.last ?? error).localizedDescription
     }
 
     private static func sparkleSaid(_ error: NSError) -> String {
@@ -111,12 +132,7 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
 
     /// The error whole, for shell.log.
     private static func words(_ error: NSError) -> String {
-        var text = "\(error.localizedDescription) [\(error.domain) \(error.code)]"
-        if let reason = error.localizedFailureReason { text += " Reason: \(reason)" }
-        if let under = error.userInfo[NSUnderlyingErrorKey] as? NSError {
-            text += " Under it: \(under.localizedDescription) [\(under.domain) \(under.code)]"
-        }
-        return text
+        chain(error).map { "\($0.localizedDescription) [\($0.domain) \($0.code)]" }.joined(separator: " Under it: ")
     }
 
     // MARK: - SPUUpdaterDelegate: where the feed is, and who may ask
@@ -256,12 +272,14 @@ private final class UserDriver: NSObject, SPUUserDriver {
 
     func showExtractionReceivedProgress(_ progress: Double) { standard.showExtractionReceivedProgress(progress) }
 
-    // Ready to Install, closed without Install and Relaunch: it still goes in at the quit, and the window says so.
+    // From Install Update on, the update goes in at the next quit whether or not Install and Relaunch is pressed,
+    // and Sparkle's Ready to Install window cannot be closed (walked for #1087). LoonInspect's window says so, and
+    // Sparkle's window, with its Install and Relaunch, is brought back in front of it.
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        standard.showReady(toInstallAndRelaunch: { [weak self] choice in
-            if choice == .dismiss, let self, let found = self.found { self.owner.show(InAppUpdate.installsAtQuit(found), answered: {}) }
-            reply(choice)
-        })
+        standard.showReady(toInstallAndRelaunch: reply)
+        guard let found else { return }
+        owner.show(InAppUpdate.installsAtQuit(found), answered: {})
+        standard.showUpdateInFocus()
     }
 
     func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {

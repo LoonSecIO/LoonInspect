@@ -87,7 +87,7 @@ extension HarnessRunner {
             ("any other failure", failed(4006, .installing(next)), "Check for Updates… stopped (Sparkle error 4006): Sparkle's own sentence. Nothing was changed: 1.6.0 (10600.72.1) is still installed and running."),
             ("nothing to install", InAppUpdate.nothingToInstall(reason: 1, latest: this, this: this, feed: feed),
              "1.6.0 (10600.72.1) is the newest version LoonInspect's signed update feed offers, so there is nothing to install."),
-            ("an update waiting for the quit", InAppUpdate.installsAtQuit(next), "1.6.1 (10601.80.1) is downloaded and will be installed when LoonInspect quits."),
+            ("an update waiting for the quit", InAppUpdate.installsAtQuit(next), "1.6.1 (10601.80.1) is downloaded and will be installed when LoonInspect quits: now, with Install and Relaunch, or at the next quit."),
         ]
         for (what, sheet, words) in sheets {
             try check(sheet.message.contains(words), "\(what): the sheet does not say \"\(words)\": \(sheet.message)")
