@@ -6036,7 +6036,13 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    this is …*: the update did not go in, and the version named last is the one running. When it
    says the record *does not read as an update's record*, or the session that asked said it
    *could not write update-attempt.json*, it cannot tell: **LoonInspect › About LoonInspect**
-   names the version running. If the new version opens and its server will not start
+   names the version running. When the session that asked said *UPDATE_CHECK* or
+   *UPDATE_CHECK_URL from this app's environment is not carried across the relaunch*, the line
+   says why: its value is longer than 2048 bytes, or has a character in it that does not print.
+   The launch after the update got no such variable from that session, and its *update check:
+   the backend is told …* line says what the backend was told then (§25 step 9); quit that
+   launch and open the app with the variable in its environment to have it again.
+   If the new version opens and its server will not start
    (§25 step 2), choose Check for Updates… for a newer release; the updater starts before the
    server. Otherwise put the previous release back from its disk image, dragged onto
    Applications over the new one: Sparkle keeps no copy, and steps back never. §25 step 5 says

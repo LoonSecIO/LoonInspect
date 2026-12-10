@@ -441,6 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 + "beside the data as \(InAppUpdate.attemptFileName), so the next launch can say whether it is that version"
                 + (attempt.carried.isEmpty ? "" : ", with \(attempt.carried.keys.sorted().joined(separator: " and ")) from "
                     + "this app's environment carried across the relaunch"))
+            InAppUpdate.notCarriedLines(supervisor.appEnvironment).forEach { supervisor.log.error($0) }
         } catch {
             supervisor.log.error("in-app update: could not write \(InAppUpdate.attemptFileName) beside the data "
                 + "(\(error.localizedDescription)), so the next launch cannot say whether it is \(asked); the update goes ahead, "

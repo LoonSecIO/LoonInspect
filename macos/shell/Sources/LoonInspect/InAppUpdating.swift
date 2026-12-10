@@ -423,8 +423,31 @@ enum InAppUpdate {
         String(String.UnicodeScalarView(value.unicodeScalars.prefix(200).map { CharacterSet.controlCharacters.contains($0) ? "?" : $0 }))
     }
 
+    /// Why a value is not carried, or nil for one that is. Judged over the whole value, and in bytes, so that two
+    /// values at the bound make a record `takeAttempt` still reads; `printable` keeps the first 200 scalars only.
+    private static func notCarriable(_ value: String) -> String? {
+        let bytes = value.utf8.count
+        if bytes > 2048 { return "its value is \(bytes) bytes long, and at most 2048 are carried" }
+        if value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+            return "its value has a character in it that does not print, such as a line break, a tab or a zero-width space"
+        }
+        return nil
+    }
+
     private static func isCarriable(_ name: String, _ value: String) -> Bool {
-        carriedNames.contains(name) && value.count <= 2048 && printable(value) == value
+        carriedNames.contains(name) && notCarriable(value) == nil
+    }
+
+    /// The lines `shell.log` gets when Install is answered, one for each of UPDATE_CHECK and UPDATE_CHECK_URL that
+    /// the app's environment holds and the record leaves out: which, why, and the next check. Never the value.
+    static func notCarriedLines(_ environment: [String: String]) -> [String] {
+        carriedNames.compactMap { name in
+            guard let why = environment[name].flatMap(notCarriable) else { return nil }
+            return "in-app update: \(name) from this app's environment is not carried across the relaunch: \(why). The launch "
+                + "after the update gets no \(name) from this one, and its \"update check: the backend is told\" line here says "
+                + "what the backend was told then. To have \(name) again, quit that launch and open the app with it in its "
+                + "environment (docs/troubleshooting.md §51)."
+        }
     }
 
     @discardableResult
