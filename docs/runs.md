@@ -98,6 +98,36 @@ replaces (`main.py`, now deleted) failed runs that a *different, healthy* instan
 still performing during a rolling restart — while that instance carried on writing under
 a status saying it had died.
 
+**A stop ends the runs its own process holds, as `interrupted`
+([#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089)).** SIGTERM is how both
+deployments stop the backend: LoonInspect.app's shell sends it at Quit, at a restart and at an
+update, and kills after 15 seconds; `docker stop` and a deploy send it to the container, and
+kill after Docker's timeout. uvicorn then waits for every request to finish, and a Sync now's
+sweep is a request's background task: one waiting on Jamf held the backend until the kill,
+and its row read `running` until the next start reclaimed it as a failure five minutes later,
+answering Sync now with the dead run in the meantime. Now `app.serve`'s server, before uvicorn
+drains, cancels every run this process is performing (`app.core.runs.stop_held_runs`), and
+the application's shutdown does the same for the scheduler's runs, which uvicorn never waits
+on. Each row still `running` is closed `interrupted`, its sentence on the row's `error` and as
+the last line of its log: *interrupted: LoonInspect quit while this run was waiting on Jamf; it
+runs again on its schedule*, *the LoonInspect container stopped* on the container. A webhook
+run or a device update says *the next sweep reads this computer again*, and a re-emit, which
+has no schedule, *start it again from Settings › Connections*. Measured with a sweep held on
+Jamf: the image's container exits 0.3 to 0.4 seconds after its SIGTERM, where it had waited
+until killed.
+
+What the run had committed stays: every device ingested before the stop, the catalog, the
+log. The row is finished rather than stale, so the next acquisition starts at once, and Sync
+now after the next start begins a run instead of joining a dead one. An interrupted run is not
+a failure and not a finish: it emits neither `run.failed` (a quit pages nobody) nor
+`run.completed` (§7), its collection keeps the outcome and schedule it had, and a device
+sweep's connection goes back to reading its last sync rather than *Syncing*. The row's counts
+stay at zero, as a reclaimed run's do; the log's last `devices processed` line says how far it
+got. A run entered while the process is already stopping ends the same way before its first
+step. Reclaim remains for the process that could not do this — killed, crashed, or on the
+Mac app asleep through the stale window — and on the Mac app its sentence names the app's own
+logs rather than a container log ([`troubleshooting.md`](troubleshooting.md) §1 steps 7 and 8).
+
 ## 3. The window, and the `_time` rule
 
 `occurred_at` used to be `datetime.now()` at emit time on all three paths, so a scheduled
@@ -776,7 +806,10 @@ an hourly catalog `run.completed` would satisfy the absence search the nightly s
 was supposed to answer, and a catalog pull has no device count worth reporting. A
 *reclaimed* run emits no `run.completed` either — the reclaim is not a finish, and the
 absence downstream is the signal that the run died (it does emit `run.failed`; see
-below).
+below). An *interrupted* run (§2) emits neither event: it did not complete, so the absence
+search fires for it as for any sweep that did not close, and a person quitting the app is not
+a failure to page anyone about. Neither family's `status` gains a value, so the wire is
+unchanged.
 
 Always-emitting for a sweep or a webhook is the least-regret choice: it puts partial
 failure in the evidence trail, where the silent gap — this product's worst class of bug

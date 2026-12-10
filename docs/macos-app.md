@@ -177,7 +177,12 @@ in 1.1.0 ([What it leaves out](#what-it-leaves-out)).
 **Quit.** From the menu, with ⌘Q, through AppleScript, at logout, or on SIGTERM, SIGINT or
 SIGHUP: the window's page is replaced with an empty one, then the backend stops (SIGTERM,
 uvicorn's graceful shutdown, SIGKILL after 15 s), then `pg_ctl stop -m fast`, and only then does
-the app exit. The page goes first on a restart and after a failure too: it keeps running behind the
+the app exit. On SIGTERM the backend first ends any collection run in progress, a sweep waiting
+on Jamf included, as *interrupted* ([`runs.md`](runs.md) §2): what the run had written is kept,
+its log's last line reads *interrupted: LoonInspect quit while this run was waiting on Jamf; it
+runs again on its schedule*, and Sync now after the next launch starts a run at once. Before
+[#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089) such a sweep held the backend
+until the SIGKILL. The page goes first on a restart and after a failure too: it keeps running behind the
 status view, its own timers ask the server for data with its sign-in, and once the backend lets go
 of the port any program on this Mac can bind it. After a crash the backend has let go of it already,
 and the window empties its page as soon as the shell hears. If the shell itself is killed, the
@@ -361,7 +366,8 @@ sets `UPDATE_CHECK`. The choice is kept in the app's preferences (`CheckForUpdat
 `io.loonsec.looninspect`), outside the bundle, so an update keeps it. Off, the backend asks
 nothing. A change while the app runs restarts the backend at once on the same port: the window
 reads *Restarting LoonInspect*, empties its page before the backend stops, then reloads that page,
-and a collection run in progress stops as at Quit. The restarted backend has a new instance identity, checked as at launch, so a connected
+and a collection run in progress ends as *interrupted*, as at Quit, its log naming the quit the
+backend cannot tell from this restart. The restarted backend has a new instance identity, checked as at launch, so a connected
 MCP client answers *LoonInspect restarted. Reconnect this MCP client* until it is reconnected.
 `defaults write io.loonsec.looninspect CheckForUpdatesDaily -bool false` is the same
 switch, applied the same way by a running window and at start by `--headless`. An

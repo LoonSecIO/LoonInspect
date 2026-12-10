@@ -18,7 +18,7 @@ class RunOut(BaseModel):
     trigger: str  # sweep | manual | webhook
     comparison: str  # baseline | delta
     lock_class: str  # device_sweep | catalog | webhook
-    status: str  # running | succeeded | failed
+    status: str  # running | succeeded | failed | interrupted
     window_start: datetime
     window_end: datetime | None
     started_at: datetime

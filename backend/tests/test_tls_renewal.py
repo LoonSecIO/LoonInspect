@@ -258,7 +258,7 @@ class TestProvidedPairThatCannotBeRead:
         def _must_not_bind(*args, **kwargs):
             raise AssertionError("the server was started on a pair that cannot be loaded")
 
-        monkeypatch.setattr(serve.uvicorn, "run", _must_not_bind)
+        monkeypatch.setattr(serve, "run_uvicorn", _must_not_bind)
         # configure_logging replaces the root handlers for the whole process, pytest's
         # capture handler among them.
         monkeypatch.setattr(serve, "configure_logging", lambda: None)

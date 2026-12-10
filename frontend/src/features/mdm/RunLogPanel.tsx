@@ -21,11 +21,16 @@ export function RunLogPanel({ jobId, joined, onFinished }: {
   const [expanded, setExpanded] = useState(false);
 
   const running = run === null || run.status === "running";
+  // Stopped with its process (#1089): not a failure, and its counts are not a measurement — it
+  // ended before it counted, so the panel prints none and its last log line says how far it got.
+  const interrupted = run?.status === "interrupted";
   const label = running
     ? t.settings.runProcessing
     : run.status === "succeeded"
       ? t.settings.runSucceeded
-      : t.settings.runFailed;
+      : interrupted
+        ? t.settings.runInterrupted
+        : t.settings.runFailed;
 
   return (
     <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs">
@@ -33,7 +38,7 @@ export function RunLogPanel({ jobId, joined, onFinished }: {
         <span className={running ? "text-primary" : run.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
           {label}
         </span>
-        {run && !running && (
+        {run && !running && !interrupted && (
           <span className="text-muted-foreground">
             {t.settings.runSummary(run.deviceCount, run.groupCount)}
           </span>
@@ -80,7 +85,7 @@ export function RunLogPanel({ jobId, joined, onFinished }: {
               </p>
             ))}
           </div>
-          {run?.error && <p className="text-destructive">{run.error}</p>}
+          {run?.error && <p className={interrupted ? "text-muted-foreground" : "text-destructive"}>{run.error}</p>}
         </div>
       )}
     </div>
