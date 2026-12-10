@@ -40,8 +40,11 @@ plutil -replace SUSignedFeedFailureExpirationInterval -float 0 "$plist"
 sealed="Sparkle's schedule off, a signed feed required, the archive verified before it is unpacked, and no reduced form for a feed that fails its signature"
 
 if [ -z "$key" ]; then
-  plutil -remove SUFeedURL "$plist" 2>/dev/null || true
-  plutil -remove SUPublicEDKey "$plist" 2>/dev/null || true
+  # Each is removed only where the plist carries it. Asked to remove a key that is not there, plutil says it could
+  # not, on stdout on the hosted runner, and a build without a key then showed two lines that read as errors.
+  for absent in SUFeedURL SUPublicEDKey; do
+    if plutil -extract "$absent" xml1 -o - "$plist" >/dev/null 2>&1; then plutil -remove "$absent" "$plist"; fi
+  done
   echo "build-app: in-app update is off in this build: $from has no update key (SUPublicEDKey is empty), so neither SUFeedURL nor SUPublicEDKey was stamped, and shell.log says so at every launch. Stamped: $sealed."
   exit 0
 fi

@@ -119,7 +119,8 @@ case "nothing":
     print(InAppUpdate.nothingToInstall(reason: Int(CommandLine.arguments[2])!, latest: latest, this: this, feed: nil).message)
 case "carry":
     // Arguments: a directory, the app's environment when Install was answered (KEY=value), "--", and the environment
-    // of the launch after it. Prints what was carried, what the backend is then told, and whether it is carried twice.
+    // of the launch after it. Prints what was carried, what the backend is then told, whether it is carried twice, and
+    // what shell.log is told was left out.
     let dir = URL(fileURLWithPath: CommandLine.arguments[2])
     let rest = Array(CommandLine.arguments.dropFirst(3)), split = rest.firstIndex(of: "--")!
     func pairs(_ items: ArraySlice<String>) -> [String: String] {
@@ -133,7 +134,8 @@ case "carry":
         resources: URL(fileURLWithPath: "/Resources"), port: 49152, socketDir: URL(fileURLWithPath: "/socket"),
         secrets: Supervisor.Secrets(encryptionKey: "key", appPassword: "password", superuserPassword: ""), checksDaily: true)
     let answer: [String: Any] = ["carried": attempt.carried, "told": told.filter { $0.key.hasPrefix("UPDATE_CHECK") },
-                                 "again": InAppUpdate.takeAttempt(in: dir) == nil ? "none" : "taken twice"]
+                                 "again": InAppUpdate.takeAttempt(in: dir) == nil ? "none" : "taken twice",
+                                 "said": InAppUpdate.notCarriedLines(pairs(rest[..<split]))]
     print(String(decoding: try JSONSerialization.data(withJSONObject: answer, options: .sortedKeys), as: UTF8.self))
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
@@ -468,8 +470,54 @@ class ShellReliabilityTests(unittest.TestCase):
         ]:
             with self.subTest(asking=asking, next_launch=next_launch), tempfile.TemporaryDirectory(prefix="looninspect-carry-") as dir:
                 answer = json.loads(self.run_harness("carry", dir, *asking, "--", *next_launch)[0])
-                self.assertEqual(answer, {"carried": carried, "told": told, "again": "none"})
+                self.assertEqual(answer, {"carried": carried, "told": told, "again": "none", "said": []})
                 self.assertEqual(os.listdir(dir), [], "the record, taken, is gone")
+
+    def test_a_value_is_carried_whole_to_its_bound_and_shell_log_says_when_one_is_left_out(self):
+        # The bound is 2048 bytes, judged over the whole value. A value past 200 characters used to be left out with no
+        # line in shell.log, and the launch after the update then told the backend no UPDATE_CHECK_URL (the second
+        # review of pull request 1105, #1087).
+        start = "http://127.0.0.1:9/v1/update?walk="
+
+        def address(length, end=""):
+            return start + "x" * (length - len(start) - len(end)) + end
+
+        def left_out(name, why):
+            return (f"in-app update: {name} from this app's environment is not carried across the relaunch: {why}. The "
+                    f"launch after the update gets no {name} from this one, and its \"update check: the backend is told\" line "
+                    f"here says what the backend was told then. To have {name} again, quit that launch and open the app with "
+                    "it in its environment (docs/troubleshooting.md §51).")
+
+        too_long = "its value is {} bytes long, and at most 2048 are carried"
+        not_printing = "its value has a character in it that does not print, such as a line break, a tab or a zero-width space"
+        for case, asking, said in [
+            ("201 characters", {"UPDATE_CHECK_URL": address(201)}, []),
+            ("2048 characters", {"UPDATE_CHECK_URL": address(2048)}, []),
+            ("2049 characters", {"UPDATE_CHECK_URL": address(2049)}, [("UPDATE_CHECK_URL", too_long.format(2049))]),
+            # Fewer characters than the bound and more bytes: the record is bounded in bytes.
+            ("1058 characters, 2082 bytes", {"UPDATE_CHECK_URL": start + "é" * 1024}, [("UPDATE_CHECK_URL", too_long.format(2082))]),
+            ("a line break", {"UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/update\n"}, [("UPDATE_CHECK_URL", not_printing)]),
+            ("a zero-width space", {"UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/" + chr(0x200B) + "update"}, [("UPDATE_CHECK_URL", not_printing)]),
+            ("a control character past the first 200", {"UPDATE_CHECK_URL": address(300, end="\x07")},
+             [("UPDATE_CHECK_URL", not_printing)]),
+            ("neither", {"UPDATE_CHECK": "false\t", "UPDATE_CHECK_URL": address(2049)},
+             [("UPDATE_CHECK", not_printing), ("UPDATE_CHECK_URL", too_long.format(2049))]),
+            # Both at the bound, of the character the record spends two bytes on: what is written is still read.
+            ("both at the bound", {"UPDATE_CHECK": "/" * 2048, "UPDATE_CHECK_URL": "http:" + "/" * 2043}, []),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix="looninspect-carry-") as dir:
+                asking = {"UPDATE_CHECK": "false"} | asking
+                carried = {name: value for name, value in asking.items() if name not in dict(said)}
+                answer = json.loads(self.run_harness("carry", dir, *[f"{name}={value}" for name, value in asking.items()], "--")[0])
+                self.assertEqual(answer["carried"], carried)
+                self.assertEqual(answer["told"], {"UPDATE_CHECK": "true"} | carried)
+                self.assertEqual(answer["again"], "none")
+                # One line for each left out, which names it and the next check and never prints the value.
+                self.assertEqual(answer["said"], [left_out(name, why) for name, why in said])
+        # The line reaches shell.log where the Install line does.
+        install = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text().split("func personAnsweredInstall(")[1]
+        self.assertIn("InAppUpdate.notCarriedLines(supervisor.appEnvironment).forEach { supervisor.log.error($0) }",
+                      install.split("\n    }\n")[0])
 
     def test_sparkle_stays_behind_in_app_updating(self):
         sources = MACOS / "shell/Sources/LoonInspect"
