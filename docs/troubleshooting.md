@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§51, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§52, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -97,6 +97,8 @@ they were written — §9 ends by saying the paths continue at §10.
   reloading"](#50-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
 - **§51** ["The Mac app will not update itself, or quit to update and did not come
   back"](#51-the-mac-app-will-not-update-itself-or-quit-to-update-and-did-not-come-back)
+- **§52** ["My passkey is not offered, or it is
+  refused"](#52-my-passkey-is-not-offered-or-it-is-refused)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -137,6 +139,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AD** | §33 | A patch-policy walk refused because LoonSec's data does not hold up: its totals disagree, none match, it fails the walk's check, it leaves a held line undated, or a channel it names misses builds |
 | **AE** | §33 | A patch-policy walk refused as a defect in LoonInspect: its own totals disagree, a timeline or request it built is refused, or the page cannot read or draw it |
 | **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
+| **AG** | §52 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
 
 ## 0. The four things you can read
 
@@ -201,6 +204,7 @@ words nobody sees.
 | *The last check, … did not get an answer.* above the Fleet catalog table | §27 step 3 |
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
+| *No passkey can be added or used at …* under My Account › Passkeys | §52 step 1 |
 
 ### The front page is not the same for every role
 
@@ -3112,7 +3116,8 @@ the step says so.
    Account and says so there: the policy (Settings › Accounts) asks this account for a
    factor, and until a code confirms one only My Account's set-up, `/api/auth/me` and
    signing out answer. Set it up; that includes the administrator who turned it on.
-   Still there once the recovery codes show? Save them, then reload the page.
+   Save the recovery codes and reload the page. In any other password session, sign out and sign in
+   again with the confirmed code, a recovery code or a passkey.
 6. **The break-glass account is not asked**, by design and under every policy: it is the way
    in when phones are lost. Its sign-in says `the policy exempts it` in the container log.
 7. **An administrator removed my second factor** (Accounts › *Remove second factor*, never
@@ -5710,7 +5715,11 @@ password.***
    out its own lockout (§20 step 4), which no reset ends. With no other administrator, the
    break-glass account resets it; with neither, the lock runs to `locked_until`, and the owner
    then signs in and changes the password under **My Account › Change password**, which does not
-   end a lock. Read this account's `auth.login.succeeded` records for a sign-in nobody recognises.
+   end a lock. Read this account's `auth.login.succeeded` records for a sign-in nobody
+   recognises. An owner who holds a passkey can sign in with it meanwhile: the lock holds codes,
+   and a passkey's answer is not one (§52 step 17). A reset removes the account's passkeys as well,
+   the owner's included, so one added by whoever held the password stops working; the owner signs
+   in with the new password and the code, and adds theirs again (§52 step 18).
 4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
    The app sees one address for everyone, so the address lockout is shared too, and one person's
    wrong codes can refuse everyone at that address. A container behind a proxy needs
@@ -5783,6 +5792,11 @@ step below is one of them; outside the minute of a change to the account, none o
    audit file's `auth.login.succeeded` entries around the change for the address it came from.
 4. ***The sign-in challenge has expired or is not valid***, after a password change or reset: a code for
    a password step taken before it (§20 step 2). Start again with the current password.
+5. **A browser signed in with a passkey is back at the sign-in page** after a password change, a reset or
+   a disable: those end passkey sessions as they end password ones, a passkey sign-in finishing at that
+   moment included. A password change or a disable leaves the passkey: sign in with it again, unless the
+   account is disabled (§52 step 7). An administrator's reset removes the account's passkeys as well: sign in
+   with the new password and add yours again under My Account › *Passkeys* (§52 step 18).
 
 ## 47. "LoonInspect.app says another program answered on its port"
 
@@ -6114,3 +6128,173 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    - *refused a request to check for updates from a frame inside the window's page …* or *…from a
      page …* → something other than the window's own page asked, and nothing was asked. LoonInspect's
      own page never sends one from there: note what the window showed, and report the line (§8).
+
+## 52. "My passkey is not offered, or it is refused"
+
+A passkey (#955) signs a person in by itself, in a browser, at the host it was added at: from the email field's
+autofill menu, where a password manager offers it beside a saved password, or with **Sign in with a passkey** under
+the password form. It is added under *Passkeys* on My Account, for the current password, and the password keeps
+working on every account. An account that requires two-step sign-in needs an existing factor to replace a lost
+passkey (step 14). The steps below quote the message shown by the server or browser. For server-side refusals,
+check the reason in `docker compose logs app --since 30m`.
+
+1. **No *Sign in with a passkey* on the sign-in page.** Sign in with the password and open My Account: *Passkeys*
+   says why, in one of three of the page's own sentences.
+   - ***No passkey can be added or used at http://10.0.0.5:8001: it is an IP address, and a passkey is bound to a
+     host name. …*** A passkey belongs to a host name, and no browser makes one for an IP address. Open LoonInspect
+     at a host name: an HTTPS address with a certificate the browser trusts (a proxy in front that terminates TLS,
+     or `TLS_MODE=provided` with your certificate), or `http://localhost:8001` in a browser on the machine it runs
+     on, as the sentence says. The Mac app's window is at `127.0.0.1`, so it says this too (#956).
+   - ***No passkey can be added or used at http://inspect.corp.example:8001: browsers offer passkeys only over
+     HTTPS, or over plain HTTP at localhost. …*** Plain HTTP anywhere but `localhost` is not a secure context, and a
+     browser offers no passkey to a page that is not. Serve this host name over HTTPS, or use `http://localhost`
+     on the machine itself. `TLS_MODE=self-signed` gets you HTTPS that browsers do not trust, which step 9 covers.
+   - ***This browser lacks the WebAuthn methods needed here.*** Update the browser or use your password.
+     A browser with WebAuthn can offer **Add a passkey** and **Sign in with a passkey** for a USB security key
+     even on a computer without a built-in authenticator. Conditional autofill requires separate browser support.
+     If the key asks for verification, complete its PIN or biometric prompt.
+2. **The button is there, but the autofill menu offers no passkey.** A password manager lists a passkey only at
+   the host it was added at, and only when you click into the email field. My Account lists each passkey with
+   ***Works at inspect.example.com***, and, when this page is somewhere else (a host renamed, `localhost` where it
+   was added at a host name, another port's host), ***Not offered at this address: it works only at …*** Open the
+   address it names, or add a passkey here. A browser without the autofill form for passkeys (Safari before 18,
+   older Firefox) never lists one there: use **Sign in with a passkey**.
+3. ***Passkeys need a host name, and this page was reached at …, which is an IP address.*** or ***Passkeys need
+   HTTPS, and this page was reached at … over plain HTTP.*** The server's, under **Sign in with a passkey** or
+   **Add a passkey**, or to anything that asks the API: the same two rules as step 1, read from the address the
+   request arrived at. The fixes are step 1's. ***This request named no host name LoonInspect can use, so it cannot
+   tell which address a passkey would be for. …*** is a client whose `Host` header was missing or was no host name:
+   longer than a host name's 253 characters, or with a port past 65535. A browser sends neither: open LoonInspect
+   in a browser.
+4. ***This browser is at https://inspect.corp.example, and LoonInspect sees the request as
+   http://inspect.corp.example. …*** Something in front of LoonInspect changed the address on the way, and a passkey
+   is checked against the address the browser is at. Check, in order:
+   - the proxy's address is in `FORWARDED_ALLOW_IPS`: `docker compose logs app | grep binding` shows
+     `forwarded_allow_ips`, which is `127.0.0.1` unless set. A proxy not named there is not believed when it says
+     the page was HTTPS (`X-Forwarded-Proto`), so the scheme reads `http`;
+   - the proxy sends `X-Forwarded-Proto` at all (nginx: `proxy_set_header X-Forwarded-Proto $scheme;`);
+   - the proxy passes the `Host` header through unchanged: a second address with the container's own name or port,
+     `https://looninspect-app:8001` say, is a proxy that rewrote it (nginx: `proxy_set_header Host $host;`).
+   `docker compose up -d` after a change to `.env`, then **Sign in with a passkey** again.
+5. ***This browser signed the passkey for …, and LoonInspect handed the request out at ….*** The answer was signed at
+   another address than the one its challenge was handed out at: the page moved between the two (a second tab at
+   another address, a bookmark), or something in front rewrote the address after the challenge. Start again from
+   the page at the address you use; behind a proxy, step 4's checks.
+6. ***That passkey request was already answered or has expired. Choose Sign in with a passkey to start a new
+   one.*** (or ***… Choose Add a passkey to start again.***) Each passkey request is good for one answer within
+   five minutes, and a refused answer spends it too. A sign-in page or My Account left open, a second tab, or a
+   double click: choose it again. The sign-in page opens a new request in the autofill menu by itself.
+7. ***This passkey was not accepted here: it may have been removed from its account, or the account may be
+   disabled. Sign in with your password, or ask an administrator.*** One sentence for every reason that would say
+   which accounts and passkeys exist, so check them in turn:
+   - sign in with the password. Refused as well: the account is disabled or its password is wrong, which Accounts
+     shows an administrator;
+   - My Account › *Passkeys* lists none at this host: it was removed, by you or by an administrator, or by an
+     administrator's password reset (`auth.passkey.removed` in the audit log names who; `reason: password_reset`
+     for a reset, step 18), or it was added to an install that has since been set up again. The password manager
+     still holds it: delete it there, and **Add a passkey** again;
+   - it is listed, at this host, on an active account, and still refused: reportable **AG**.
+8. ***Your device did not verify you for this passkey (a fingerprint, a face or the device's own password), and
+   LoonInspect asks for that every time. …*** Finish the check the device asks for. A security key with no PIN set
+   cannot verify anyone: set a PIN in its maker's tool, or use another passkey.
+9. ***This browser refused a passkey at https://…. Over HTTPS, the usual cause is a certificate this browser does
+   not trust, …*** The page's own. Browsers offer no passkey to a page whose certificate they do not trust, the one
+   `TLS_MODE=self-signed` makes included. Use a certificate the browser trusts (`TLS_MODE=provided`, or a proxy in
+   front with one), and open LoonInspect at the host name that certificate names.
+10. ***The passkey request was cancelled or timed out, or this browser holds no passkey for this address. …*** The
+    page's own: the browser's dialog was closed, it waited past its time, or the browser found no passkey for this
+    host (step 2). Choose **Sign in with a passkey** again, or use the password.
+11. ***This passkey's signature counter did not advance. …*** The count was equal to or lower than the
+    last accepted count. Two simultaneous sign-ins can finish out of order. Close other prompts and try
+    again. If this recurs, use the password and contact an administrator. A copied or malfunctioning key
+    can cause repeated refusals. The audit event `auth.passkey.refused` with reason `counter_went_backwards`
+    identifies the account and passkey. Keys that always report zero can continue signing in.
+12. **Add a passkey refused.** Each sentence, and what it means:
+    - ***Current password is incorrect***: the password, not the passkey. Wrong ones count toward the sign-in
+      lockout: after five, ***Too many failed attempts. Wait a few minutes and try again.*** (the page's own; the
+      API answers ***Too many failed attempts. Try again later.***). Wait it out, as §20 step 4 says;
+    - ***Give the passkey a name of 1 to 64 characters, such as the device or password manager that holds it.***;
+    - ***No passkey was made: the request was cancelled or timed out. …*** (the page's own): choose it again;
+    - ***This device or password manager already holds a passkey for this account at this address. …*** (the
+      page's own): one is enough per device and host; it is the one My Account already lists here, unless it was
+      removed there, in which case delete it in the password manager first;
+    - ***This passkey is already added here, so it was not added again.***: the same passkey, sent twice;
+    - ***This passkey's ID is 1,024 bytes long, and WebAuthn allows at most 1,023, so it was not added. …***,
+      ***This passkey uses a kind of key LoonInspect does not accept. …*** or ***This passkey was made for another
+      host than this page's, …***: what the password manager or key made is not a passkey LoonInspect can use.
+      Use another, and report the one that made it (§8);
+    - ***Adding or removing a passkey requires a signed-in browser session***: an API token asked. A leaked token
+      must not add a way in or take the owner's away, so only a signed-in browser adds or removes a passkey, as
+      §37 says of every account change. `docker compose logs app` has `session-only route refused an API token`
+      with the path, and the audit file an `authz.denied` entry with `reason: session_only`. Listing them
+      (`GET /api/auth/passkeys`) still answers a token.
+13. ***The browser's answer could not be read as a passkey. …***, ***This browser has no passkey or security key
+    it can use here. …*** or ***The passkey request failed in this browser before LoonInspect saw an answer. …***
+    The browser, an extension or a password manager sent something that is not a passkey, or failed on its own.
+    Try another browser or password manager; if one keeps failing, report it with its name and version (§8).
+    ***LoonInspect's answer did not arrive or could not be read. …*** (the page's own) is the app not answering:
+    restarting, or [a proxy in front](#a-proxy-in-front-answers-for-itself) answering for it; a `"status_code"`
+    of 500 or more on a `/api/auth/…passkey…` line in `docker compose logs app --since 30m` is to report (§8).
+14. **Under the two-step policy** (Settings › Accounts, §20 step 5). A passkey sign-in answers it: user
+    verification proved the device and the person. A password sign-in of an account that has only a passkey does
+    not, and is held on My Account with §20 step 5's sentence. With no enrolled factor, *Passkeys* says
+    ***If you already use an authenticator code, sign out and sign in with it. Otherwise, you can add your first passkey here.*** With a passkey already listed, the message is
+    ***Sign out and sign in with your existing passkey.*** Open its listed host to sign in.
+    ***Two-step sign-in is required for this account.*** Sign in with an existing passkey, authenticator code
+    or recovery code and complete the change within five minutes. If that time expires while the browser is
+    open, sign in again and restart **Add a passkey**. If the only factor is lost, another administrator can
+    reset it from **Settings › Accounts** after verifying the account owner's identity.
+15. **Removing.** My Account's **Remove** takes one passkey after ***Remove … ? Every session it signed in ends,
+    this one included if it did. …***; if it signed in this browser, the sign-in page follows. ***Passkey not
+    found*** is one already removed, in another tab. An administrator's Accounts › **Remove passkey** (or *Remove N
+    passkeys*) removes every passkey of another account and signs out every session it has; it answers ***You
+    cannot remove your own passkeys here. Remove them under My Account › Passkeys.*** for your own, and ***That
+    account has no passkeys to remove.*** when there are none left. An administrator's **Reset password** removes
+    them as well (step 18). From an API token it answers §37's
+    ***Account changes require a signed-in browser session…***: sign in to a browser and use **Settings ›
+    Accounts**.
+16. ***Your passkeys could not be read, which is not the same as having none. Reload the page.*** The page's own,
+    under *Passkeys* on My Account: the list read had no answer it could use, so the section lists no passkey and
+    offers no **Remove**. Reload the page; the sign-in page instead means the session had ended, so sign in and come
+    back (***Not authenticated*** under **Add a passkey** or **Remove** is that ended session too). Still there while
+    other pages answer: `docker compose logs app --since 30m | grep /api/auth/passkeys`. No `GET` line from the
+    reload means the read never reached the app, and a `"status_code": 200` means its answer never reached the page:
+    either way, look at what sits between ([a proxy in front](#a-proxy-in-front-answers-for-itself)). A
+    `"status_code"` of 500 or more: report those lines (§8).
+17. ***Too many failed attempts for this account. Its second step is locked for an hour, …*** on the code after
+    the password (§44), and the account holds a passkey: sign in with the passkey. The second step's lock and its
+    counts are about codes; a passkey sign-in neither waits on them nor clears them, so whoever is sending the
+    codes gets no fresh count from the owner signing in. The address lockout (§20 step 4) does not hold a passkey
+    sign-in either, but it does hold **Add a passkey**, which starts with the current password. An administrator's
+    password reset since the lock began removed the passkeys too (step 18) and ended the lock with them: sign in
+    with the new password and the code (§44 step 3).
+18. **A passkey session ended by a password change, a reset or a disable** (§46 step 5). Those end every session
+    the account has, passkey ones included, and a passkey sign-in finishing at that moment too: the containment
+    waits for it, then ends it.
+    - **An administrator's password reset also removes every passkey of the account**, in the same step: a passkey
+      signs in by itself, so one added by whoever held the password would otherwise outlive the reset. A passkey
+      sign-in that arrives while the reset is being written waits for it, then is refused as in step 7. The audit
+      file has `auth.passkey.removed` with `removed` (how many), `by_administrator: true` and
+      `reason: password_reset`, beside `account.password.reset`; the container log's `password reset by
+      administrator` line carries `passkeys_removed`. The owner signs in with the new password, adds theirs again
+      under *Passkeys*, and deletes the old one in the password manager, which otherwise keeps offering it.
+    - **A disable or a password change leaves the passkeys**: each signs in again afterwards (a disabled
+      account's is refused until it is enabled, step 7). When either was because someone else held the password,
+      list the account's passkeys (**Settings › Accounts** shows how many; the owner sees each under *Passkeys*
+      with *Added …*). If one is not the owner's, reset the password, which removes them all, or remove them with
+      **Remove passkey** (*Remove N passkeys* when there are several).
+
+**AG.** A passkey is not offered where *Passkeys* offers **Add a passkey** (step 1), or one listed at this host on
+an active account is refused as not accepted (step 7). Report the browser and its version, the address in the
+address bar, what My Account › *Passkeys* lists for it (*Works at …*, *Added …*, *Last signed in …*), the
+`auth.passkey.refused` line from the audit log with its `reason`, and the build from Settings › Support (§8).
+
+***This passkey answer reached …*** Open the address where the sign-in or registration started and try
+again. Both requests must reach the same scheme, host and port. ***The browser sent an unreadable origin. Reopen LoonInspect at its usual address.***
+Open the site directly. Use the same spelling throughout, including any final dot in the hostname.
+Behind a reverse proxy, check the forwarded scheme and Host.
+
+**If another window just enrolled a factor**, sign in again in this window with the confirmed code,
+a recovery code or a passkey. Each session proves its own factor. An administrative factor reset ends
+existing sessions. After a downgrade across the passkey migration, sign in with the remaining method
+and register the key again on the upgraded instance.

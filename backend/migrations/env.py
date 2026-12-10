@@ -2,7 +2,9 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from alembic.script import Script
+from alembic.script.revision import RevisionMap
+from sqlalchemy import inspect, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -59,10 +61,57 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def use_recorded_passkey_lineage(connection: Connection) -> None:
+    """Run outstanding migrations from the graph that produced an archived passkey revision.
+
+    Reusing the old IDs above d1044 would make a data-only repair indistinguishable from one
+    that never ran. Fresh installations use distinct IDs. For archived installations, expose
+    the old steps to Alembic and join them to the repaired main branch at the common final ID.
+    Main's side of the join is whatever c955b7a2d4e2 revises today, so re-pointing that file
+    onto a newer main head is the only edit a rebase onto main needs.
+    """
+    migration = context.get_context()
+    heads = migration.get_current_heads()
+    archived = {"c955b7a2d4e1", "d958f3a7c2b1", "e9581b8d902a", "f958d63e1b20"}
+    if archived.isdisjoint(heads):
+        return
+
+    # The earliest feature fork preceded group coverage. The cleared integration based on
+    # c1044 used the same IDs. A separate recorded main head belongs to the earlier fork.
+    has_coverage = any(c["name"] == "group_memberships_complete" for c in inspect(connection).get_columns("observation_spans"))
+    linear = has_coverage and len(heads) == 1
+    historical = {
+        "c955b7a2d4e2": ("c955b7a2d4e1", "c1044a7e1b20" if linear else "c614b3d2e8f4"),
+        "d958f3a7c2b2": ("d958f3a7c2b1", "c955b7a2d4e1" if linear else ("ab990d0a1027", "c955b7a2d4e1")),
+        "e9581b8d902b": ("e9581b8d902a", "d958f3a7c2b1"),
+        "f958d63e1b21": ("f958d63e1b20", "e9581b8d902a" if linear else ("c1044a7e1b20", "e9581b8d902a")),
+    }
+    directory = migration.script
+    scripts = list(directory.walk_revisions())
+    main_head = next((script.down_revision for script in scripts if script.revision == "c955b7a2d4e2"), None)
+    if main_head is None:
+        # Run from the archived scripts themselves (the round-trip tests do): their graph is already the old one.
+        return
+    nodes = []
+    for script in scripts:
+        revision, parent = historical.get(script.revision, (script.revision, script.down_revision))
+        node = Script(script.module, revision, script.path)
+        node.down_revision = parent
+        nodes.append(node)
+        if script.revision == "f958d63e1b21":
+            # Both the old and new integration markers are no-ops. The real main and feature
+            # steps run with their own upgrade functions; Alembic records the join atomically.
+            join = Script(script.module, script.revision, script.path)
+            join.down_revision = (main_head, revision)
+            nodes.append(join)
+    directory.revision_map = RevisionMap(lambda: iter(nodes))
+
+
 def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
 
     with context.begin_transaction():
+        use_recorded_passkey_lineage(connection)
         context.run_migrations()
 
 

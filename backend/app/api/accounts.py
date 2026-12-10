@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import _clear_second_step
-from app.core import mfa
+from app.core import mfa, passkeys
 from app.core.audit import AuditAction, audit
 from app.core.auth import (
     Principal,
@@ -48,7 +48,7 @@ _MANUAL = "manual"
 # rule token minting and password changes already follow (docs/auth-design.md §4.3).
 SESSION_ONLY = (
     "Account changes require a signed-in browser session. An API token cannot create, change or "
-    "reset accounts or remove a second factor; sign in to LoonInspect in a browser and use "
+    "reset accounts or remove a second factor or passkeys; sign in to LoonInspect in a browser and use "
     "Settings › Accounts."
 )
 _ACCOUNT_WRITE = [Depends(require(Permission.ACCOUNT_WRITE)), Depends(require_session(SESSION_ONLY))]
@@ -67,11 +67,12 @@ def _to_out(account: Account) -> AccountSummaryOut:
         created_at=account.created_at,
         last_login_at=account.last_login_at,
         mfa_enrolled=mfa.confirmed(account) is not None,
+        passkeys=len(passkeys.passkeys_of(account)),
     )
 
 
-async def _get_or_404(db: AsyncSession, account_id: str) -> Account:
-    account = await db.get(Account, account_id)
+async def _get_or_404(db: AsyncSession, account_id: str, *, lock: bool = False) -> Account:
+    account = await db.get(Account, account_id, with_for_update=lock, populate_existing=lock)
     if account is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
     return account
@@ -268,8 +269,9 @@ async def reset_password(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Administrative password reset — the only account recovery path, since there is
-    no mail transport to send a reset link through."""
-    account = await _get_or_404(db, account_id)
+    no mail transport to send a reset link through. It ends every session and API token
+    the account holds and removes its passkeys: what a reset after a break-in has to end."""
+    account = await _get_or_404(db, account_id, lock=True)
     # Your own password changes on My Account, which asks for the current one. Here it would not:
     # a session that was taken over could set a password its owner does not know.
     if account.id == principal.account.id:
@@ -290,6 +292,13 @@ async def reset_password(
     # password change in flight, which is refused rather than written over this one. The
     # generation moves first, so the account row's lock orders this against that change.
     await end_all_credentials(db, account.id)
+    # So do the account's passkeys (#955, ruled 2026-12-09). A passkey signs in by itself, so
+    # one added by whoever held the password would outlive a reset that left it. Removed in
+    # this transaction, under the account row's lock taken above: a passkey sign-in takes that
+    # lock before it reads the key, so it either committed first (its session is revoked
+    # above) or waits and then finds no passkey. The owner adds theirs again on My Account.
+    removed = passkeys.passkeys_of(account)
+    await passkeys.remove(db, removed, end_their_sessions=False)
     identity.secret_hash = new_hash
     identity.password_changed_at = datetime.now(UTC)
     await db.commit()
@@ -300,7 +309,20 @@ async def reset_password(
         target_id=account.id,
         email=account.email,
     )
-    logger.warning("password reset by administrator", extra={"account_id": account.id})
+    if removed:
+        audit(
+            AuditAction.PASSKEY_REMOVED,
+            target_type="account",
+            target_id=account.id,
+            email=account.email,
+            removed=len(removed),
+            by_administrator=True,
+            reason="password_reset",
+        )
+    logger.warning(
+        "password reset by administrator",
+        extra={"account_id": account.id, "by": principal.account.id, "passkeys_removed": len(removed)},
+    )
     # The second step's count and lock go with the old password (docs/auth-design.md §4.6): this
     # reset is what a locked second step tells its owner to ask for. Every answer in that count
     # followed a password step the old password passed, and the commit above ended every challenge
@@ -322,7 +344,7 @@ async def remove_second_factor(
 ) -> None:
     """The lost-phone path (#653). The account's sessions are revoked, and let go of the factor
     (`sessions.identity_id` references it), before its row goes; the next sign-in is the password."""
-    account = await _get_or_404(db, account_id)
+    account = await _get_or_404(db, account_id, lock=True)
     if account.id == principal.account.id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -343,3 +365,38 @@ async def remove_second_factor(
     # stood between a password and a session. Once the removal has committed, as the reset does it.
     await _clear_second_step(db, account.email)
     await db.commit()
+
+
+@router.delete("/{account_id}/passkeys", status_code=204, dependencies=_ACCOUNT_WRITE)
+async def remove_passkeys(
+    account_id: str,
+    principal: Principal = Depends(current_principal),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """A lost or stolen device's path (#955), the way the second factor goes: every passkey on the account, and every
+    session it has, end together; the next sign-in is the password. Never one's own here: My Account removes those,
+    one at a time."""
+    account = await _get_or_404(db, account_id, lock=True)
+    if account.id == principal.account.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You cannot remove your own passkeys here. Remove them under My Account › Passkeys.",
+        )
+    found = passkeys.passkeys_of(account)
+    if not found:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That account has no passkeys to remove.")
+    await revoke_all_sessions(db, account.id)
+    await passkeys.remove(db, found, end_their_sessions=False)
+    await db.commit()
+    audit(
+        AuditAction.PASSKEY_REMOVED,
+        target_type="account",
+        target_id=account.id,
+        email=account.email,
+        removed=len(found),
+        by_administrator=True,
+    )
+    logger.warning(
+        "passkeys removed by an administrator",
+        extra={"account_id": account.id, "by": principal.account.id, "count": len(found)},
+    )
