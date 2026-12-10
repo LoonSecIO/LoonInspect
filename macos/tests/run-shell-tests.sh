@@ -7,6 +7,8 @@ trap 'rm -rf "$scratch"' EXIT
 python3 "$macos/tests/test_shell_reliability.py"
 # The order of the app's build number, which Sparkle orders releases by (#1074).
 python3 "$macos/tests/test_build_number.py"
+# What build-app.sh stamps into Info.plist for each state of macos/update-feed.conf (#1087).
+python3 "$macos/tests/test_update_feed_stamp.py"
 swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/shell/Sources/LoonInspect/ExportDestination.swift" \
   "$macos/tests/test_exports.swift" -o "$scratch/exports"

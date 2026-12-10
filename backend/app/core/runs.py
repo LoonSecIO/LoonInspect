@@ -1153,6 +1153,19 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
             reset_run(token)
 
 
+def held_collection_runs() -> dict[uuid.UUID, list[uuid.UUID]]:
+    """The collection runs this process is performing, run ids by tenant (#1089): each device sweep
+    and catalog refresh entered and not yet left or taken by the stop. They are what a stop ends as
+    interrupted and what then runs again on its schedule, so they are what LoonInspect.app's shell
+    asks about before an update is installed (`app.api.shell`). A webhook run, one computer's
+    update and a re-emit are not collection runs and are not here."""
+    held: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for run_id, run in list(_held.items()):
+        if run.lock_class in (LOCK_DEVICE_SWEEP, LOCK_CATALOG) and run.tenant_id is not None and run_id not in _ending:
+            held.setdefault(run.tenant_id, []).append(run_id)
+    return held
+
+
 def interrupted_error(lock_class: str) -> str:
     """What an interrupted run's row and log say (#1089): what stopped, and what happens next.
 
@@ -1177,11 +1190,13 @@ async def stop_held_runs(*, last: bool = False) -> int:
     """End every run this process holds as interrupted (#1089); the number closed.
 
     Called twice as the process stops. `app.serve`'s server calls it the moment it is told to
-    stop, before uvicorn's graceful shutdown waits on its requests: a Sync now's sweep is a
-    request's background task, and one waiting on Jamf held the drain past the Mac shell's 15
-    seconds, to be killed with its row still `running` — a lock the next start honoured for
-    five minutes and then reclaimed as a failure. The application's shutdown calls it last, for
-    the scheduler's runs, which uvicorn does not wait on, and for any run entered since.
+    stop, before uvicorn's graceful shutdown waits on its requests, and ends every run held then,
+    the scheduler's included: a Sync now's sweep is a request's background task, and one waiting
+    on Jamf held the drain past the Mac shell's 15 seconds, to be killed with its row still
+    `running` — a lock the next start honoured for five minutes and then reclaimed as a failure.
+    The application's shutdown calls it last, as the backstop: for a run entered while uvicorn
+    drained, and for every held run under a server other than `app.serve`'s, which never made
+    the first call.
 
     Each held task is cancelled where it stands, and given a moment to unwind; what its run had
     committed stays. Then each row still `running` is closed `interrupted`, with its sentence on
@@ -1196,21 +1211,25 @@ async def stop_held_runs(*, last: bool = False) -> int:
     """
     global _stopping
     _stopping = True
-    waiting = []
+    waiting: dict[asyncio.Task, uuid.UUID] = {}
     for run_id, held in list(_held.items()):
         if held.task is asyncio.current_task():
             _ending[run_id] = held  # never the stop's own task: cancelling it would end the stop
             continue
         _end_for_stop(run_id, held)
         if held.task is not None and not held.task.done():
-            waiting.append(held.task)
+            waiting[held.task] = run_id
     if waiting:
         _, unwinding = await asyncio.wait(waiting, timeout=_STOP_SETTLE_SECONDS)
         if unwinding:
             logger.warning(
-                "stopping: %d task(s) holding a run did not end within %.0fs; their runs are closed as interrupted regardless",
+                "stopping: %d task(s) holding a run did not end within %.0fs of being cancelled; their runs are closed as "
+                "interrupted regardless. Each run's log (GET /api/runs/<jobId>/log) says what it was doing last. If the "
+                "process then had to be killed (shell.log: 'the backend did not stop within 15 s'; a container's exit "
+                "code 137), report it with these run ids",
                 len(unwinding),
                 _STOP_SETTLE_SECONDS,
+                extra={"run_ids": sorted(str(waiting[task]) for task in unwinding)},
             )
     closed = await _close_ending()
     if last:

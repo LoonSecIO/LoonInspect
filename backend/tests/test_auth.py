@@ -76,10 +76,12 @@ def test_the_allowlist_is_the_routes_a_signed_out_browser_needs() -> None:
     """Adding to this set is the one change that can expose a route by accident, so the
     set itself is pinned: health for the container probe, status/setup/login for the
     sign-in flow with its second step (#653) and a passkey's two (#955), logout so an
-    expired session can still clear its cookies."""
+    expired session can still clear its cookies. And one that is not a browser's:
+    LoonInspect.app's shell asking about runs in progress, which refuses any caller without
+    the shell's token (#1089, tests/test_shell_runs.py)."""
     public = {"/api/health", "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/login/mfa", "/api/auth/logout"}
     passkey = {"/api/auth/login/passkey/options", "/api/auth/login/passkey"}
-    assert public | passkey == _PUBLIC_EXACT
+    assert public | passkey | {"/api/shell/runs-in-progress"} == _PUBLIC_EXACT
 
 
 def test_every_registered_api_route_needs_a_session_unless_allowlisted() -> None:

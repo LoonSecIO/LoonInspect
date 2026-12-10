@@ -102,7 +102,9 @@ async def test_a_stop_that_fails_still_lets_the_server_shut_down(
     await serve.Server(uvicorn.Config("app.main:app")).shutdown()
     assert drained == [True]
     assert [record.getMessage() for record in caplog.records] == [
-        "stopping: the runs this process holds could not all be ended; shutting down regardless"
+        "stopping: the runs this process holds could not all be ended; shutting down regardless. A run left running "
+        "is closed as failed by the next run to start once its heartbeat is RUN_STALE_AFTER_SECONDS old. The traceback "
+        "below names the cause; check database connectivity first (docs/troubleshooting.md §1 step 7)"
     ]
 
 
@@ -134,6 +136,39 @@ async def test_the_stop_ends_a_task_waiting_inside_a_run_and_the_task_reports_no
     await runs.stop_held_runs()
     assert sweeping.done() and not sweeping.cancelled() and sweeping.exception() is None
     assert runs._held == {}
+
+
+async def test_a_task_that_outlasts_the_stops_wait_is_named_with_the_next_check(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its run is closed regardless; the line says which runs, where to read what each was doing, and when it
+    is worth a report (docs/diagnosability.md rule 2)."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    run = _run()
+
+    async def stubborn() -> None:
+        async with runs.entered(run):
+            reached.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()  # a frame that does not let go when it is cancelled
+
+    holding = asyncio.create_task(stubborn())
+    await reached.wait()
+    monkeypatch.setattr(runs, "_STOP_SETTLE_SECONDS", 0.05)
+    caplog.set_level(logging.WARNING, logger="app.core.runs")
+    await runs.stop_held_runs()
+    release.set()
+    await asyncio.wait({holding}, timeout=5)
+    [record] = [r for r in caplog.records if "did not end within" in r.getMessage()]
+    assert record.getMessage() == (
+        "stopping: 1 task(s) holding a run did not end within 0s of being cancelled; their runs are closed as "
+        "interrupted regardless. Each run's log (GET /api/runs/<jobId>/log) says what it was doing last. If the "
+        "process then had to be killed (shell.log: 'the backend did not stop within 15 s'; a container's exit code "
+        "137), report it with these run ids"
+    )
+    assert record.run_ids == [str(run.id)]
 
 
 async def test_a_cancellation_that_is_not_the_stops_still_escapes() -> None:

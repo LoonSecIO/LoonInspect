@@ -74,6 +74,7 @@ from app.api.promotions import router as promotions_router
 from app.api.routes import router as api_router
 from app.api.runs import router as runs_router
 from app.api.settings import router as settings_router
+from app.api.shell import router as shell_router
 from app.api.smart_groups import router as smart_groups_router
 from app.api.submissions import router as submissions_router
 from app.api.system import router as system_router
@@ -780,10 +781,12 @@ async def _application_lifespan(app: FastAPI):
     async with app.state.mcp.lifespan():
         yield
 
-    # The runs this process still holds end as interrupted (#1089). app.serve's server ended the ones
-    # its requests held before draining them; these are the tick's, which uvicorn never waits on, and
-    # any entered since. Before the scheduler stops, whose shutdown would cancel a tick mid-sweep and
-    # leave its run `running`, and with the scheduler paused first, so no tick starts one meanwhile.
+    # The last stop (#1089), the backstop. app.serve's server already ended every run this process held
+    # when it was told to stop, the tick's included, before uvicorn drained its requests. This one closes
+    # a run entered during that drain, and every held run under a server other than app.serve's (a test's,
+    # `uvicorn app.main:app`), which never made the first stop. Before the scheduler stops, whose shutdown
+    # would cancel a tick mid-sweep and leave its run `running`, and with the scheduler paused first, so no
+    # tick starts one meanwhile.
     if scheduler.running:
         scheduler.pause()
     await stop_held_runs(last=True)
@@ -969,6 +972,7 @@ app.include_router(alerts_router)
 app.include_router(destinations_router)
 app.include_router(outbox_router)
 app.include_router(system_router)
+app.include_router(shell_router)
 app.include_router(promotions_router)
 app.include_router(settings_router)
 app.include_router(ai_router)

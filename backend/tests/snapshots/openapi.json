@@ -13447,6 +13447,53 @@
         "title": "SharingTier",
         "type": "string"
       },
+      "ShellRunOut": {
+        "description": "A collection run this server is performing, as LoonInspect.app's shell is told it before an\nupdate is installed (#1089, `app.api.shell`): the run, its connection's name for the\nconfirmation's sentence, its kind, and since when.",
+        "properties": {
+          "connectionName": {
+            "title": "Connectionname",
+            "type": "string"
+          },
+          "jobId": {
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "lockClass": {
+            "title": "Lockclass",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connectionName",
+          "jobId",
+          "lockClass",
+          "startedAt"
+        ],
+        "title": "ShellRunOut",
+        "type": "object"
+      },
+      "ShellRunsOut": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ShellRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "ShellRunsOut",
+        "type": "object"
+      },
       "SmartGroupCostOut": {
         "properties": {
           "band": {
@@ -22829,6 +22876,62 @@
         "summary": "Draft",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/shell/runs-in-progress": {
+      "get": {
+        "description": "The collection runs this server is performing now (each device sweep and catalog refresh that\na stop would end as interrupted), for LoonInspect.app's shell before it installs an update.\n\nSession-less, and refused without the shell's token for this start of the server: a signed-in\npage is refused too, since it reads runs from `/api/runs` with its own permissions. An empty\nlist is the answer for no run, never a refusal.",
+        "operationId": "runs_in_progress_api_shell_runs_in_progress_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-LoonInspect-Shell-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Looninspect-Shell-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShellRunsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only LoonInspect.app's own shell asks this, with the token it gave this server when it started it."
+          },
+          "404": {
+            "description": "Not LoonInspect.app: a container has no shell to ask."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Runs In Progress",
+        "tags": [
+          "system"
         ]
       }
     },

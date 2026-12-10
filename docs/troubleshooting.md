@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§51, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§52, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -95,8 +95,10 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§49** ["A name or version ends in an ellipsis, or a Mac's sweep says *was not recorded*"](#49-a-name-or-version-ends-in-an-ellipsis-or-a-macs-sweep-says-was-not-recorded)
 - **§50** ["Ollama runs out of memory during inventory summaries, or its model keeps
   reloading"](#50-ollama-runs-out-of-memory-during-inventory-summaries-or-its-model-keeps-reloading)
-- **§51** ["My passkey is not offered, or it is
-  refused"](#51-my-passkey-is-not-offered-or-it-is-refused)
+- **§51** ["The Mac app will not update itself, or quit to update and did not come
+  back"](#51-the-mac-app-will-not-update-itself-or-quit-to-update-and-did-not-come-back)
+- **§52** ["My passkey is not offered, or it is
+  refused"](#52-my-passkey-is-not-offered-or-it-is-refused)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -137,7 +139,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AD** | §33 | A patch-policy walk refused because LoonSec's data does not hold up: its totals disagree, none match, it fails the walk's check, it leaves a held line undated, or a channel it names misses builds |
 | **AE** | §33 | A patch-policy walk refused as a defect in LoonInspect: its own totals disagree, a timeline or request it built is refused, or the page cannot read or draw it |
 | **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
-| **AG** | §51 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
+| **AG** | §52 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
 
 ## 0. The four things you can read
 
@@ -202,7 +204,7 @@ words nobody sees.
 | *The last check, … did not get an answer.* above the Fleet catalog table | §27 step 3 |
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
-| *No passkey can be added or used at …* under My Account › Passkeys | §51 step 1 |
+| *No passkey can be added or used at …* under My Account › Passkeys | §52 step 1 |
 
 ### The front page is not the same for every role
 
@@ -355,10 +357,14 @@ sweeps nothing ([README §3](../README.md)).
    zero; the log's last `devices processed` line says how far it got.
    1. Nothing to fix. **Sync now** starts a new run straight away; a scheduled collection
       runs again at its next occurrence.
-   2. It recurs although nobody stopped LoonInspect: the process is being restarted under
-      it. `docker inspect --format '{{.State.StartedAt}} {{.RestartCount}}' <container>`
-      names a restart count that climbs (an out-of-memory kill, a failing health check); on
-      LoonInspect.app, `shell.log` says when and why the shell restarted its backend.
+   2. It recurs although nobody stopped LoonInspect: something keeps sending the process
+      SIGTERM. A deploy, a `docker stop` or `docker restart` from a script or a cron job, an
+      orchestrator replacing the task (ECS and Kubernetes replace one whose health check fails;
+      Docker alone never does, KNOWN_ISSUES.md §4). `docker inspect --format '{{.State.StartedAt}}'
+      <container>` is the container's last start: one later than the run's `run started` line is
+      the stop that ended it. An out-of-memory kill or a crash does not end a run interrupted: it
+      is a SIGKILL or an exit, and the run is reclaimed later (step 7). On LoonInspect.app,
+      `shell.log` says when the shell stopped or restarted its backend, and why.
 
 **A.** A device sweep failed with an error that is not 401 or 403. Report the run's
 `jobID`, its `error`, and the panel's lines.
@@ -1644,7 +1650,10 @@ started with `SCHEDULER_ENABLED=false` never asks ([`operations.md`](operations.
 It asks LoonSec's update service, `api.next.loonsec.io`, unless `UPDATE_CHECK_URL` names another provider
 (the container log's `update check on` line at startup names the host), and compares releases by number.
 LoonInspect.app has no `.env` and no container: its banner and block print the app's own steps and
-sentences, and §25 step 9 names its switch, its log and where their step-through differs.
+sentences, and §25 step 9 names its switch, its log and where their step-through differs. Its
+**LoonInspect › Check for Updates…** is not this check: it reads the app's signed update feed from
+`github.com` and `release-assets.githubusercontent.com`, only when a person chooses it, and installs
+what that feed offers; §51 is its step-through.
 The banner's link, and the tag under *Latest release*, open that release's page under
 `https://github.com/LoonSecIO/LoonInspect/releases/`, which the instance builds from the tag
 whichever provider answered; a link the answer names is never used.
@@ -3934,16 +3943,15 @@ which takes no more files: the way out is the next version, from a draft the wor
    - The item is dimmed, or the line says *from the app's environment, over Check for Updates
      Daily* → the app was started with `UPDATE_CHECK` in its environment, which wins over the
      check mark. Quit, and open it from Finder or the Dock; `launchctl getenv UPDATE_CHECK`
-     prints a value set for every app, which `launchctl unsetenv UPDATE_CHECK` removes.
+     prints a value set for every app, which `launchctl unsetenv UPDATE_CHECK` removes. With
+     *(carried across the update it was reopened from)* in the line, the value came from the
+     session that asked for an update, for this one launch (§51); the next goes by the check mark.
    - *The local service stopped* and *Check for Updates Daily changed, and the local server did
      not come back:* → the rest of the sentence is one of step 2's. Quit and open the app: it
      starts with the new choice.
-   - `logs/shell.log` reads *in-app update: off.* → nothing is wrong. This version carries the
-     update framework (Sparkle) and does not start it, the rest of the line says why, and an
-     update is taken by hand as the steps under the notice say. A line that names one key and
-     not the other (*carries SUFeedURL and not SUPublicEDKey*) is a fault in how that app was
-     built: install the release's disk image, and report the line with the version and build
-     from **LoonInspect › About LoonInspect**.
+   - `logs/shell.log` reads *in-app update:* → that is the app updating itself, **LoonInspect ›
+     Check for Updates…**, which this check neither starts nor needs. §51 step 1 says what each
+     launch's line means.
    - *This build asks nothing* → the bundle carries no build stamp, which `macos/scripts/build-app.sh`
      gives every app it builds, so it was put together another way. Install the release's disk image.
    - *Host* reads *UPDATE_CHECK_URL's unreadable address* → the app was started with that
@@ -5709,9 +5717,9 @@ password.***
    then signs in and changes the password under **My Account › Change password**, which does not
    end a lock. Read this account's `auth.login.succeeded` records for a sign-in nobody
    recognises. An owner who holds a passkey can sign in with it meanwhile: the lock holds codes,
-   and a passkey's answer is not one (§51 step 17). A reset removes the account's passkeys as well,
+   and a passkey's answer is not one (§52 step 17). A reset removes the account's passkeys as well,
    the owner's included, so one added by whoever held the password stops working; the owner signs
-   in with the new password and the code, and adds theirs again (§51 step 18).
+   in with the new password and the code, and adds theirs again (§52 step 18).
 4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
    The app sees one address for everyone, so the address lockout is shared too, and one person's
    wrong codes can refuse everyone at that address. A container behind a proxy needs
@@ -5787,8 +5795,8 @@ step below is one of them; outside the minute of a change to the account, none o
 5. **A browser signed in with a passkey is back at the sign-in page** after a password change, a reset or
    a disable: those end passkey sessions as they end password ones, a passkey sign-in finishing at that
    moment included. A password change or a disable leaves the passkey: sign in with it again, unless the
-   account is disabled (§51 step 7). An administrator's reset removes the account's passkeys as well: sign in
-   with the new password and add yours again under My Account › *Passkeys* (§51 step 18).
+   account is disabled (§52 step 7). An administrator's reset removes the account's passkeys as well: sign in
+   with the new password and add yours again under My Account › *Passkeys* (§52 step 18).
 
 ## 47. "LoonInspect.app says another program answered on its port"
 
@@ -5962,7 +5970,166 @@ lines, two `ollama ps` outputs a minute apart, `ollama --version`, the model's t
 (§8). Until it is answered, restarting Ollama returns the memory, and a model whose RUNNER is not
 `mlx` does not grow.
 
-## 51. "My passkey is not offered, or it is refused"
+## 51. "The Mac app will not update itself, or quit to update and did not come back"
+
+A LoonInspect.app built with LoonSec's update key has **LoonInspect › Check for Updates…**
+([`macos-app.md`](macos-app.md#updates)). Only a person choosing it, from the menu or from the
+page in the app's own window (step 8), reads the app's signed
+update feed: the address the app carries, on `github.com`, which hands the file over from
+`release-assets.githubusercontent.com`. Check for Updates Daily and `UPDATE_CHECK` do not
+change that, and nothing else in the app asks it. Sparkle's windows carry an update that
+works; a failure, or nothing to install, is a sheet on LoonInspect's window. From **Ready to
+Install** on, the update goes in at the next quit, whether or not **Install and Relaunch** is
+pressed; a quit while it downloads, or while Sparkle unpacks and checks it, installs nothing
+(step 6). Every step, and every sheet word for word, is an `in-app update:` line in
+`logs/shell.log` (**LoonInspect › Show Logs in Finder**).
+
+1. **Which build is this?** Each launch's `shell.log` says it once:
+   - *in-app update: ready, Sparkle … The feed is …* → this build updates itself from that
+     address. *…named by UPDATE_FEED_URL in the app's environment* means it was started with
+     another feed, a release candidate's; open it from Finder or the Dock to read its own.
+   - *in-app update: off. This build carries no update feed address (SUFeedURL) and no update
+     signing key (SUPublicEDKey)* → this version cannot update itself, and its menu has no
+     Check for Updates…. Take the newer disk image from the release page once
+     ([`macos-app.md`](macos-app.md#updates), *By hand*); releases from one that can update
+     itself on come through the menu.
+   - *off* naming one key and not the other, or *Sparkle refused to start with this build's
+     settings* → a fault in how that app was built. Install the release's disk image, and
+     report the line with **LoonInspect › About LoonInspect**'s version and build (§8).
+   - Check for Updates… is dimmed → a check, a download or an install is already under way, and
+     Sparkle's window for it is open; or the app is quitting.
+2. **Read the `in-app update:` lines of the attempt**:
+   `grep 'in-app update' ~/Library/Application\ Support/LoonInspect/logs/shell.log`. A sheet's
+   line comes right after *Sparkle stopped while …*, which says the stage it stopped in and what
+   Sparkle and the system said, whole. Each sheet names its next check:
+   - *LoonInspect could not read its update feed at … (…)* → step 3. Nothing was changed.
+   - *The update feed was refused* or *The download was refused* → step 4.
+   - *The download of … stopped: …* → the connection dropped while it downloaded. Ask again: the
+     download starts over. If it stops again, step 3.
+   - *The update was not installed: macOS's permission prompt was cancelled* → step 5.
+   - *macOS did not let LoonInspect start its installer (…)* → nothing was changed. An
+     administrator installs the release's disk image by hand.
+   - *LoonInspect cannot update itself from here*, with Sparkle's sentence about *a read-only or
+     a temporary location* → it was opened from the disk image, or from a copy macOS moved
+     aside. Copy LoonInspect to the Applications folder, open it from there, and ask again.
+   - *No update to install* → nothing is wrong: the signed feed offers nothing newer. When
+     **Settings › Support › Updates** names a newer release anyway, that release's feed is not
+     published yet; the feed, not that notice, decides what the app installs (step 8 quotes what
+     the page then says).
+   - *refused a check …; only a person's request, LoonInspect › Check for Updates…, reads the
+     feed. Nothing was sent.* → nothing is wrong. Sparkle wanted to ask on its own and was
+     turned away.
+   - *Cancel was pressed while downloading …; nothing was installed* → nothing is wrong: the
+     download was cancelled in Sparkle's window, and no sheet follows. Ask again for the update.
+   - *Check for Updates… stopped (Sparkle error N): …* → none of the above. Report the sheet's
+     line and the *Sparkle stopped* line above it (§8).
+3. **Can this Mac reach the feed?** In Terminal:
+   `curl -sIL https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml`.
+   The last status line reads `200` once `release-assets.githubusercontent.com` has handed the
+   file over. No answer, or a proxy's page → behind an egress allowlist the app needs
+   `github.com` and `release-assets.githubusercontent.com` on port 443, and only when a person
+   asks. A `404` at the end → the latest release carries no feed (§25, *Maintainer: the update
+   feed*, *was published without appcast.xml*); take its disk image by hand. With
+   `UPDATE_FEED_URL` set, ask the address it names instead.
+4. **A signature sentence is the mechanism working.** The feed, or the download, did not verify
+   with the update key the app carries, and nothing was installed: the version in the sheet is
+   still the one running. Stop there. Install that release from nowhere else until its release
+   page says why. Compare the release's files with its `SHA256SUMS`: in a folder holding the
+   downloaded files and `SHA256SUMS`, `shasum -a 256 -c SHA256SUMS`. Then report privately
+   (**Settings › Support**, *Report a vulnerability privately*) with the sheet's two lines from
+   `shell.log`. A damaged download reads the same, so one more Check for Updates… is fair; a
+   second refusal is the report.
+5. **macOS asked for an administrator** (*LoonInspect wants permission to update*). It asks when
+   this account cannot change the app or the folder it is in: a standard account in
+   `/Applications`, or an app copied there by another account.
+   `ls -ld /Applications /Applications/LoonInspect.app` shows the owner and who may write. The
+   two ways out: an administrator approves the prompt, or LoonInspect moves to the Applications
+   folder in your home folder (`~/Applications`), where no approval is needed. A cancelled
+   prompt leaves the installed version running, and its sheet says so.
+6. **It quit to update and did not come back.** Open it from Applications. If macOS refuses to
+   open it, §25 step 1. Once it opens, its `shell.log` says *in-app update: this is …, the
+   version the update of … asked for*, or *the update of … set out to replace … with …, and
+   this is …*: the update did not go in, and the version named last is the one running. When it
+   says the record *does not read as an update's record*, or the session that asked said it
+   *could not write update-attempt.json*, it cannot tell: **LoonInspect › About LoonInspect**
+   names the version running. When the session that asked said *UPDATE_CHECK* or
+   *UPDATE_CHECK_URL from this app's environment is not carried across the relaunch*, the line
+   says why: its value is longer than 2048 bytes, or has a character in it that does not print.
+   The launch after the update got no such variable from that session, and its *update check:
+   the backend is told …* line says what the backend was told then (§25 step 9); quit that
+   launch and open the app with the variable in its environment to have it again.
+   If the new version opens and its server will not start
+   (§25 step 2), choose Check for Updates… for a newer release; the updater starts before the
+   server. Otherwise put the previous release back from its disk image, dragged onto
+   Applications over the new one: Sparkle keeps no copy, and steps back never. §25 step 5 says
+   what an older release can read of a database a newer one migrated. The data is not in the
+   app: the database, the keychain items and the preferences stay where they were through an
+   update and a step back.
+7. **A collection run was in progress.** The quit that installs an update asks first
+   ([`macos-app.md`](macos-app.md#updates)): a sheet on LoonInspect's window reads *A collection
+   run is in progress on `<connection>`. Updating now stops it. What it has already written is
+   kept, and it runs again on its schedule.*, ends with what **After This Run** will do (*installs
+   … and reopens* or *quits, and … is installed as it quits*), and offers **Update Now** and
+   **After This Run**. `shell.log` has the sheet word for word, then what happened:
+   - *Update Now was chosen; the device sweep on … (job …, since …) ends interrupted* → the run
+     stopped with the quit. Its row (the panel under the connection after **Sync now**, or
+     `GET /api/runs/<jobId>` with the job named in that line) reads `interrupted`: *interrupted:
+     LoonInspect quit while this run was waiting on Jamf; it runs again on its schedule* (§1 step
+     8). What it had written is kept. It runs again at its collection's next occurrence, or at once
+     with **Sync now** in the updated app.
+   - *After This Run was chosen; waiting from …* → the app stayed open and asked every 15 seconds.
+     *still waiting … another collection run started meanwhile* names a run it then waited for too.
+     *the wait that began at … ended at …: no collection run is in progress. Now, as After This Run
+     said: …* → the runs ended on their own (their rows read `succeeded` or `failed`), and the app
+     did what the sheet promised. *…ended at …: LoonInspect was quit* → a quit came first: the
+     update went in at it, and a run still in progress reads `interrupted`, as above. *still
+     waiting … no answer (…)* → the backend missed an ask, and the wait went on. *…without an
+     answer 3 times in a row (…)* → it missed three, 15 seconds apart; the update went in, as at a
+     quit it does not answer. *…the update is no longer waiting to be installed* → Sparkle ended
+     the attempt (its sheet, and *Sparkle stopped …*, say why): nothing went in.
+   - *LoonInspect was quit while it asked about the collection run in progress* → the app was quit
+     with the sheet up: the update went in, and the run reads `interrupted`, as above.
+   - *… goes in at this quit without asking whether a collection run is in progress: …* → nothing
+     was asked, and the line says why: the quit came from a logout, a restart, a shutdown or a
+     signal, or the backend was not running, was restarting for Check for Updates Daily, or did
+     not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
+     server answered …* with a status → backend.log says why; a 403 there, or *…is not the list of
+     runs this version of the shell reads*, means the app and its backend disagree: report it (§8).
+   - *no collection run is in progress, so nothing was asked* → nothing was stopped.
+   - No `in-app update:` line at the quit, a run reads `interrupted`, and the next launch says
+     *this is …, the version the update of … asked for* → the quit came in the moments before
+     **Ready to Install**, while Sparkle prepared the new copy, when nothing had told the app that
+     a quit would install it ([`macos-app.md`](macos-app.md#updates)). It is not asked there.
+   - The row still reads `running` once the app is back → the backend was killed before it could
+     close the run: §1 step 7 (*reclaimed: no heartbeat within 300s*, which on the Mac app names
+     shell.log and backend.log).
+8. **From the page, in the app's own window** ([`macos-app.md`](macos-app.md#updates), *From the
+   page*). The circular arrow beside the version, the update notice's **Check for Updates…** and
+   the one in **Settings › Support › Updates** ask the app as the menu item does. At each start
+   `shell.log` says what the page was told: *in-app update: the window's page is told it can
+   install updates*, or *…it cannot install updates …, because this build's updater is off*, after
+   step 1's *off* line.
+   - No arrow, and the notice prints the steps by hand → the page was told it cannot (step 1), or
+     it is open in a browser, where **Settings › Support › Updates** says *Updates are installed
+     from LoonInspect's own window*: use **Window › Show LoonInspect**. The arrow shows only to an
+     account that sees **Settings › Support › Updates**, and only while it names a newer release.
+   - Pressed, and no window or sheet came → `shell.log`'s *the window's page asked …* line. *It
+     does what LoonInspect › Check for Updates… does* → read the lines after it (step 2). *Nothing
+     more was asked: …* says why: a check, a download or an install already under way, or
+     LoonInspect quitting. No such line → the press did not reach the app: **View › Reload
+     Window**, and press it again.
+   - **Settings › Support › Updates** says *LoonSec's update service names `<tag>`, and the signed
+     feed does not offer it for the Mac app yet, so there is nothing to install from here. The feed
+     decides what this app installs.* → nothing is wrong on this Mac. The check found nothing in
+     the signed feed newer than this version (its sheet said *No update to install*, and
+     `shell.log` *the window's page is told the feed offers nothing newer*): that release's feed is
+     not published yet. Step 3's `curl` reads what the feed offers now. Ask again once it is, or
+     take the release's disk image by hand.
+   - *refused a request to check for updates from a frame inside the window's page …* or *…from a
+     page …* → something other than the window's own page asked, and nothing was asked. LoonInspect's
+     own page never sends one from there: note what the window showed, and report the line (§8).
+
+## 52. "My passkey is not offered, or it is refused"
 
 A passkey (#955) signs a person in by itself, in a browser, at the host it was added at: from the email field's
 autofill menu, where a password manager offers it beside a saved password, or with **Sign in with a passkey** under

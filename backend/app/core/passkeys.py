@@ -3,7 +3,7 @@
 A passkey is one more `auth_identities` row, provider `webauthn`, several to an account; `AuthIdentity`
 says what each column holds. The checks a ceremony needs are fido2's (Yubico's library,
 docs/auth-design.md §9): the challenge, the relying-party hash, the signature. What this module puts
-around them, each refusal with its sentence (docs/troubleshooting.md §51):
+around them, each refusal with its sentence (docs/troubleshooting.md §52):
 
 - the address (traps 1 and 2): a passkey is bound to a host name, over HTTPS or at localhost, so a request
   reached at an IP address, or over plain HTTP anywhere else, is refused before a challenge exists; and
