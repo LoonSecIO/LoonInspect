@@ -3078,6 +3078,7 @@ the step says so.
 7. **An administrator removed my second factor** (Accounts › *Remove second factor*, never
    one's own; `auth.mfa.removed` in the audit log names who). Every session ended, and the
    old *LoonInspect* entry and recovery codes are dead: sign in with the password (step 5 if the policy asks).
+   A second step that was locked (§44) is not locked for the factor set up next.
 8. ***Whether two-step sign-in is on for this account could not be read, which is not the same
    as off. Reload the page; if it keeps happening, LoonInspect is not answering, and
    Settings › Support says where to report that.*** The page's own sentence: the status read had
@@ -4575,6 +4576,10 @@ Start in **Settings → AI connections**, with the intended organization selecte
 - **The regex device filter exceeded the database time limit.** Simplify the expression
   or narrow the Jamf connection and retry. Each database statement is limited to five
   seconds (or the database's stricter configured limit). No partial plan was saved.
+- **The EA regular expression would take the database too much memory to prepare**, **starts
+  with '\*\*\*' or an option that changes its syntax**, or **The database is still preparing
+  other regex filters.** A device filter's EA regex rules are counted and compiled as the
+  Devices list's OS version pattern is: §41, steps 4 to 6. No partial plan was saved.
 - **Before/After date differs from an expected device count.** Check the UTC boundary:
   both exclude the selected calendar day. Missing dates and future timestamps count as
   unknown. Confirm whether you meant Last contact or Last inventory; these are distinct.
@@ -5571,6 +5576,28 @@ in place of the table.
    site or department as well leaves fewer Macs to test.
 3. The match is case-sensitive, and a Mac that reported no OS version never matches. To see what
    the Macs report, list them with no OS version filter and read the OS version column.
+4. ***The OS version regular expression would take the database too much memory to prepare. Use
+   smaller repeat counts and fewer optional or word-boundary parts in a row, then try again.***
+   (422; a device filter's EA regex rule says the same of *the EA regular expression*): the
+   pattern was counted before the database saw it, and the automaton PostgreSQL would build for
+   it is too large. PostgreSQL compiles a pattern before it matches anything, and the time limit
+   does not bound the memory that takes. Three things make the count grow: optional parts in a
+   row under a repeat (`(a?){100}`, or `(.?){40}` inside another repeat), word boundaries or
+   anchors that can meet with nothing matched between them (`\y\y\y`, `(^|$)` several times
+   over), and many back references (`\1`). A version or an attribute value needs none of them:
+   `\d{1,3}`, `[0-9a-f]{64}`, `.{0,255}` and a 250-character list of alternatives are all far
+   inside the limit ([KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §11 has the count and what was
+   measured). Shorten the repeat, or put a required character between the optional parts.
+5. ***The OS version regular expression starts with '\*\*\*' or an option that changes its syntax
+   ('(?b)', '(?e)', '(?q)' or '(?x)'). Write it in PostgreSQL's default syntax, then try again.***
+   (422, and the same for an EA rule): those openings make PostgreSQL read the rest as a literal
+   string or in another syntax, which the count in step 4 does not read. `(?i)` and the other
+   options are taken. For a literal match choose **OS version is**, or `like` in a device filter.
+6. ***The database is still preparing other regex filters. Try again in a few seconds.*** (503):
+   patterns are compiled one at a time, and this request waited a second for its turn. Compiling
+   an accepted pattern takes milliseconds, so this means a great many regex requests at once;
+   one retry usually goes through. If it keeps happening, the access log shows who is sending
+   `osVersionOperator=regex` or a `deviceScope` with regex rules.
 
 ## 42. "A list filter is refused as too long: *String should have at most 255 characters*"
 
@@ -5634,16 +5661,17 @@ password.***
    refused code before it is an `auth.mfa.challenge.failed` in the `system` audit file, with the
    address it came from. No such line: it is the address lockout of §20 step 4. Wait it out.
 2. **Did the account's owner send them?** Ask. A phone whose clock drifted refuses every code
-   (§20 step 9's clocks): set it right and wait for `locked_until`. Nothing ends the lock sooner,
-   and a restart does not, since it is kept in the database.
+   (§20 step 9's clocks): set it right and wait for `locked_until`. A restart does not end the
+   lock, since it is kept in the database; another administrator's password reset does (step 3).
 3. **If not, someone else holds the account's password.** Another administrator resets it on
    **Settings › Accounts** (*Reset password*), which also ends its sessions and revokes its API
    tokens. Without the new password nobody can start another sign-in, and a challenge already
-   handed out lapses within five minutes. The lock still runs to `locked_until`; then the owner
-   signs in with the new password and the code. With no other administrator, the break-glass
-   account resets it, or the owner changes it under **My Account › Change password** once the
-   lock has ended. Read this account's `auth.login.succeeded` records for a sign-in nobody
-   recognises.
+   handed out is refused. The reset ends the lock too: the owner signs in with the new password
+   and the code straight away. An address that sent five or more of the refused codes still waits
+   out its own lockout (§20 step 4), which no reset ends. With no other administrator, the
+   break-glass account resets it; with neither, the lock runs to `locked_until`, and the owner
+   then signs in and changes the password under **My Account › Change password**, which does not
+   end a lock. Read this account's `auth.login.succeeded` records for a sign-in nobody recognises.
 4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
    The app sees one address for everyone, so the address lockout is shared too, and one person's
    wrong codes can refuse everyone at that address. A container behind a proxy needs

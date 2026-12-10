@@ -56,6 +56,8 @@ Jamf's engine. Existing `is` / `is_not` retain exact, case-sensitive matching.
 A positive comparison matches any EA value; a negative comparison requires an observed,
 nonempty values list with no matching element. Missing/empty EAs match only unknown.
 Invalid regex is rejected before querying inventory, even when there are no devices.
+So is a pattern PostgreSQL would need too much memory to compile, by a count of the pattern
+taken before the database sees it ([troubleshooting](troubleshooting.md) §41, step 4).
 Regex-scoped database statements have a five-second limit (or a stricter configured
 limit); a timeout returns an explicit error, never a partial plan or empty-success result.
 

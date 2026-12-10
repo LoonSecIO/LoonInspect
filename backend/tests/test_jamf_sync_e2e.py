@@ -35,6 +35,9 @@ What it pins, in order:
 8. A Mac back after a silence with the same record opens a span on the same head, so
    the evidence report measures the silence, and the sweep writes and sends no more than
    a quiet one: no change-log row, no change event, no departure.
+9. A change first read by a sweep that does not read GENERAL is filed at the instant it
+   was read: the device page and the change log have it at once, the next full sweep
+   dates it to the Mac's report, and no window is told the state held before that.
 
 Gated on RUN_DB_TESTS like the other database-backed suites.
 """
@@ -720,6 +723,83 @@ async def test_a_mac_back_after_a_silence_with_the_same_record_opens_a_span_and_
     real = next(subject for subject in security.subjects if subject.subject_id == jamf.real["id"])
     (held,) = [i for i in real.intervals if i.state == OBSERVED]
     assert (held.observation_count, held.longest_gap) == (3, timedelta(days=50))
+
+
+async def test_a_change_first_read_by_a_sweep_without_general_is_filed_when_it_was_read(db, jamf: FakeJamf, connection) -> None:
+    """The real Mac is swept with its firewall off, then reports a month later with it on, and an hourly sweep of
+    `security` alone reads that record before the full sweep does. Its page has no report time, and the one on
+    record is a month old and said otherwise, so the span goes on our clock: the device page shows the firewall on
+    at once and the change log gets its row, stamped with the collection time. The full sweep then dates the state
+    to the Mac's report and logs the change no second time. Nothing says the firewall was on during the silent
+    month, and a window that closed inside it reads as it did."""
+    from app.baseline.intervals import OBSERVED, section_intervals
+    from app.core.config import settings
+    from app.mdm.collections import KIND_DEVICE_SWEEP, apply_schedule, ensure_default_collections, run_one_collection
+    from app.mdm.jamf.contract import parse_jamf_datetime
+    from app.models.schema import Collection, Device, DeviceChange
+    from app.observations.ledger import clock_is_ours, current_span
+    from app.observations.read import device_observation
+
+    jamf.pages_carry_only_requested_sections = True
+    subject = jamf.real["id"]
+    assert jamf.real["security"]["firewallEnabled"] is False
+    full = next(row for row in await ensure_default_collections(db, connection) if row.kind == KIND_DEVICE_SWEEP)
+    hourly = Collection(
+        mdm_connection_id=connection.id,
+        name="hourly security",
+        kind=KIND_DEVICE_SWEEP,
+        enabled=True,
+        sections=["security"],
+        selector=None,
+        quarantined_extension_attributes=[],
+        frequency="hourly",
+        at_minute=5,
+        timezone=settings.sync_timezone,
+    )
+    apply_schedule(hourly)
+    db.add(hourly)
+    await db.commit()
+    assert (await run_one_collection(db, full, trigger=TRIGGER_SWEEP)).ok
+    reported = parse_jamf_datetime(jamf.real["general"]["reportDate"])
+    back = reported + timedelta(days=30)
+
+    async def cover(as_of=None) -> list[tuple]:
+        security = await section_intervals(db, connection_id=connection.id, section="security", window_from=reported, as_of=as_of)
+        mac = next(found for found in security.subjects if found.subject_id == subject)
+        return [(i.state, i.digest, i.starts_at, i.ends_at, i.observation_count) for i in mac.intervals]
+
+    closed = await cover(reported + timedelta(days=20))
+
+    jamf.real["general"]["reportDate"] = back.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    jamf.real["security"]["firewallEnabled"] = True
+    assert (await run_one_collection(db, hourly, trigger=TRIGGER_SWEEP)).ok
+    span = await current_span(db, connection_id=connection.id, subject_kind="computer", subject_id=subject)
+    assert clock_is_ours(span) and span.first_observed_at == span.first_collected_at > back
+    firewall_on, read_at = span.section_digests["security"], span.first_collected_at
+
+    device = (
+        await db.execute(select(Device).where(Device.mdm_connection_id == connection.id, Device.external_id == subject))
+    ).scalar_one()
+    shown = next(section for section in (await device_observation(db, device)).sections if section.name == "security")
+    assert shown.body["firewallEnabled"] is True, "the device page reads the Mac's current span"
+    logged = select(DeviceChange).where(
+        DeviceChange.mdm_connection_id == connection.id,
+        DeviceChange.subject_id == subject,
+        DeviceChange.field == "firewallEnabled",
+    )
+    (row,) = (await db.execute(logged)).scalars().all()
+    assert row.observed_at == row.collected_at == read_at, "the change log's clock for a read without a report time"
+
+    again = await run_one_collection(db, hourly, trigger=TRIGGER_SWEEP)
+    assert again.ok and again.observations.get("repeat") == 2, again.observations
+    second = await run_one_collection(db, full, trigger=TRIGGER_SWEEP)
+    assert second.ok and "stale" not in second.observations, second.observations
+    assert len((await db.execute(logged)).scalars().all()) == 1, "the full sweep finds the firewall as the narrow read left it"
+
+    off, on = [interval for interval in await cover() if interval[0] == OBSERVED]
+    assert off[2:4] == (reported, back), "off, carried forward to the report that said otherwise"
+    assert on[1:] == (firewall_on, back, back, 2), "on from the Mac's own report of it, read twice"
+    assert await cover(reported + timedelta(days=20)) == closed
 
 
 async def test_webhook_without_a_computer_is_ignored(db, jamf: FakeJamf, connection) -> None:

@@ -40,7 +40,9 @@ number and free, the hash being on disk.
 
 **`longestGap`** is the widest part of a row's stretch with no read behind it, absent at zero. On an observed row it
 is where the state was carried forward rather than seen again — a hole between two spans of one stretch, or the
-carry-forward to the next state's first read; on a row with no observation it is the whole row. A span keeps its
+carry-forward to the next state's first read; on a row with no observation it is the whole row. It is measured inside
+the window: on a row that opens with the window, a silence that ended before the opening is not counted, and one the
+window opens inside counts from the opening. A span keeps its
 first and last read and a count, nothing between, so the ledger opens a new span when an unchanged read comes more
 than **two days** (`ledger.SPAN_GAP_LIMIT`) after the last one: a Mac silent for fifty days that comes back with the
 same record is carried forward across the fifty days, as the design is, and `longestGap` says so. A gap shorter than
@@ -54,7 +56,10 @@ two days at the latest when the two-day split bounds it — a Mac's span on repo
 read before `asOf` no earlier than that — and to its first read otherwise: a span on collection time, and any
 subject without a report time, may have bridged any silence, so its first read is the only one provably before
 `asOf`. A window read again after it closed therefore prints no more than it did on the day
-(`app.baseline.intervals`).
+(`app.baseline.intervals`). The window's opening does not cut the count: on a row that opens with the window,
+`observations` still counts every read of the stretch and `collectedFrom` still cites the first of them, made before
+the window. A span keeps a count and not each read, so how many of its reads fell inside a window that opens within it
+is not on record, and the count is the stretch's rather than an estimate of the window's.
 
 **`readThisFirst`** is the ordered list of sentences this report has to say about itself — the **Read this first**
 boxes of §6, stepped through in [`troubleshooting.md`](troubleshooting.md) §17. Added by

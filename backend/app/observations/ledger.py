@@ -217,9 +217,10 @@ def clock_is_ours(span: ObservationSpan) -> bool:
     """Whether a span's `last_observed_at` is our collection clock rather than device time.
 
     Always true of a group or a definition, which have no device time. True of a computer
-    span only when the ledger held no device time for the Mac when it wrote it: a sweep
-    that did not read `general` met the Mac first (`observed_clock`), or an earlier build
-    wrote it, when every such read was filed under the instant it was collected. The ledger puts
+    span only when the ledger had no device time to file it under when it wrote it: a sweep
+    that did not read `general` met the Mac first, or found a section changed since the report
+    on record (`observed_clock`), or an earlier build wrote it, when every such read was filed
+    under the instant it was collected. The ledger puts
     our clock into both columns from one value and nowhere else, so the mark is the pair
     agreeing with no report time behind them. Device time is whole seconds (Jamf's
     reportDate with the fraction dropped) and is never the instant we read it. The interval
@@ -238,7 +239,11 @@ def is_stale(current: ObservationSpan | None, observed_at: datetime | None) -> b
     reported, and a Mac's next report is almost always older than our last read of it.
     Comparing the two is what turned every full sweep after an applications-only one into
     `stale`, leaving the device row on old OS, security and user data while every run
-    reported success. A group or a definition has only our clock, and is compared on it."""
+    reported success. So the guard is open for a Mac from a read that put its current span
+    on our clock until the next dated one. Reads without device time come only from device
+    sweeps, and a connection runs one device sweep at a time, so the page the guard exists
+    to refuse — read before a webhook wrote, reached after — is never in flight across one.
+    A group or a definition has only our clock, and is compared on it."""
     if current is None or observed_at is None:
         return False
     if current.subject_kind in _DEVICE_TIME_KINDS and clock_is_ours(current):
@@ -261,6 +266,16 @@ def observed_clock(observation: Observation, current: ObservationSpan | None, co
       it, as earlier builds did, moved `last_observed_at` to *now* on every narrow run: the
       next full sweep refused every Mac that had not reported since, and the evidence report
       printed a Mac that had stopped reporting to Jamf as observed through today.
+    - Unless that read opens a span on a section that reads differently from the current
+      span's. The carried time is the Mac's last report on record, and that report did not
+      say this, so `record_observation` files the span under our clock instead, the instant
+      we read it, marked as ours. Carried, a Mac that reported with its firewall off, went
+      silent for a month and reported with it on, read first by such a sweep, held a span
+      saying the firewall was on from the first report: the evidence report printed the
+      silent month as on, and a window already closed inside it gained the state. The span
+      is one instant and stays one: the same read again is still a `repeat`, so it never
+      advances as an earlier build's did, and the interval query holds it to the Mac's last
+      device time until a dated read arrives (`app.baseline.intervals`).
     - A computer with no device time on record yet → our clock, the instant we first saw
       it: the only clock there is, marked as ours (`clock_is_ours`) so it refuses nothing.
     """
@@ -349,8 +364,9 @@ async def record_observation(
     `observed_at` is the device's own time when the source has one (Jamf's reportDate)
     and our clock otherwise — groups have no device time. The monotonic guard compares
     device time, which is why the two are never conflated: a computer read that arrives
-    without device time is filed under the device time already on record, never under
-    the instant we read it (`observed_clock`).
+    without device time is filed under the device time already on record while it says
+    nothing that report did not, and under the instant we read it, marked as our clock,
+    when there is no such time or a section it read has changed since (`observed_clock`).
 
     Pass `current` (with `current_loaded=True`) when the caller already fetched the
     span to decide whether to proceed at all; otherwise it is fetched here.
@@ -407,6 +423,10 @@ async def record_observation(
             )
             await _write_sections(db, (observation.sections[name] for name in changed))
             outcome = "changed"
+            if undated and changed:
+                # These sections read differently from the span the carried time comes from, so
+                # that time is not when this was seen: on our clock instead (`observed_clock`).
+                observed_at = collected_at
 
         # Close the old span before the new insert so the partial unique index sees
         # one current row at a time. Explicit rather than left to flush ordering.
