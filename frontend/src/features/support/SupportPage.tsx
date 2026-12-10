@@ -139,7 +139,7 @@ export function SupportPage() {
 
       {/* Right after the build, because it is the next question about it: is this the
           latest release, and if not, how to get there with the dump taken first. */}
-      {canSeeUpdates && <UpdatesBlock />}
+      {canSeeUpdates && <UpdatesBlock installed={version} />}
 
       {/* What the database holds and the clock each table is on (#786): the capacity
           question KNOWN_ISSUES §1–§3 answer with arithmetic, read from the instance. */}

@@ -134,6 +134,9 @@ export const de: Translations = {
     updateHowTo: "so aktualisieren Sie",
     updateAppRelease: "Disk-Image und Änderungen",
     updateAppSteps: "LoonInspect beenden, das neuere Disk-Image öffnen, LoonInspect auf Applications ziehen und dann öffnen",
+    checkForUpdates: "Nach Updates suchen …",
+    updateIcon: (tag: string | null) =>
+      `${tag ? `LoonInspect ${tag} ist verfügbar` : "Ein neueres Release von LoonInspect ist verfügbar"}: Nach Updates suchen …`,
     dismissUpdate: "Update-Hinweis ausblenden",
     sharing: {
       pageDescription:
@@ -962,7 +965,20 @@ export const de: Translations = {
       rollbackLink: "Rollback, Schritt für Schritt",
       selfHostedOnly: "Diese Schritte gelten für eine Installation, die Sie selbst mit Docker Compose betreiben.",
       app: {
-        help: "Etwa einmal am Tag fragt diese Instanz den Update-Dienst von LoonSec, ob es ein neueres Release gibt. Die Anfrage trägt die unten gezeigten Schlüssel, höchstens fünf, und sonst nichts: keine Kennung der Instanz und kein Inventar. LoonSec führt Zählungen nach release, kind und stage, ohne Aufzeichnung einer einzelnen Prüfung und ohne Adresse. LoonInspect › Check for Updates Daily schaltet die Prüfung aus, und die App fragt nur, solange sie geöffnet und dieser Mac wach ist. Diese Seite installiert nichts: Ein Update kommt von Hand, unten, oder in einer Version, die den Eintrag hat, über LoonInspect › Check for Updates….",
+        help: "Etwa einmal am Tag fragt diese Instanz den Update-Dienst von LoonSec, ob es ein neueres Release gibt. Die Anfrage trägt die unten gezeigten Schlüssel, höchstens fünf, und sonst nichts: keine Kennung der Instanz und kein Inventar. LoonSec führt Zählungen nach release, kind und stage, ohne Aufzeichnung einer einzelnen Prüfung und ohne Adresse. LoonInspect › Check for Updates Daily schaltet die Prüfung aus, und die App fragt nur, solange sie geöffnet und dieser Mac wach ist.",
+        here: {
+          can: "In diesem Fenster fragt Nach Updates suchen … unten die App, wie LoonInspect › Check for Updates… es tut, und schickt ihr keine Version und keine Adresse: Die App liest ihren signierten Update-Feed, und was dieser Feed anbietet, ist, was installiert werden kann.",
+          cannot: "Diese Version kann Updates nicht selbst installieren: Ihr Updater ist aus, und logs/shell.log sagt in der Zeile in-app update: off, warum. Das neuere Disk-Image von Hand nehmen, mit den Schritten unten; eine Version, deren Menü LoonInspect den Eintrag Check for Updates… hat, installiert spätere Releases aus ihrem eigenen Fenster.",
+          browser: "Updates werden aus dem eigenen Fenster von LoonInspect installiert. Öffnen Sie die App, oder folgen Sie den Schritten unten."
+        },
+        notOffered: (tag: string | null) =>
+          `Der Update-Dienst von LoonSec nennt ${tag ?? "ein neueres Release"}, und der signierte Feed bietet es für die Mac-App noch nicht an, also gibt es von hier aus nichts zu installieren. Der Feed entscheidet, was diese App installiert.`,
+        lastUpdate: {
+          installed: (at: string, asked: string, from: string) => `Das Update vom ${at} hat ${asked} anstelle von ${from} installiert.`,
+          notInstalled: (at: string, from: string, asked: string, now: string) =>
+            `Das Update vom ${at} sollte ${from} durch ${asked} ersetzen, und dies ist ${now}: Es wurde nicht installiert. logs/shell.log sagt in seinen Zeilen in-app update:, warum (troubleshooting.md §51).`,
+          none: "Dieser Start folgte keinem Update. LoonInspect sagt dieser Seite einmal, was ein Update getan hat, im Start danach; logs/shell.log behält jede Zeile in-app update:."
+        },
         reasons: {
           disabled:
             "Die Prüfung ist aus: LoonInspect › Check for Updates Daily hat kein Häkchen, oder UPDATE_CHECK ist in der Umgebung der App gesetzt, also wird nichts gefragt und kein Hinweis erscheint. Zum Einschalten im Menü LoonInspect den Eintrag Check for Updates Daily wählen; ist der Eintrag abgeblendet, entscheidet die Umgebung. logs/shell.log sagt bei jedem Start, was gilt (troubleshooting.md §25 Schritt 9).",
@@ -987,7 +1003,7 @@ export const de: Translations = {
         ],
         releasePage: "Die Seite des Releases, mit seinem Disk-Image",
         inApp:
-          "In einer Version, deren Menü LoonInspect den Eintrag Check for Updates… hat, liest dessen Wahl den signierten Update-Feed der App, und Installieren lädt das Update: Anfragen an github.com, das die Dateien von release-assets.githubusercontent.com ausliefert, jede mit User-Agent: LoonInspect/<version> Sparkle/<version> und Accept-Language, ohne Kennung von LoonInspect. Nur wer Check for Updates… wählt, sendet sie, auch wenn Check for Updates Daily aus ist; nichts in der App sendet sie von selbst, und diese Seite nie. github.com setzt eigene Cookies, zwei davon für ein Jahr, und die App schickt sie mit jeder späteren Anfrage an github.com zurück; die Adresse, an die github.com weiterleitet, trägt GitHubs signierten Query-String. Installiert wird nur, was der Update-Schlüssel von LoonSec bestätigt, und erst, wenn LoonInspect beendet wird.",
+          "In einer Version, deren Menü LoonInspect den Eintrag Check for Updates… hat, liest dessen Wahl den signierten Update-Feed der App, und Installieren lädt das Update: Anfragen an github.com, das die Dateien von release-assets.githubusercontent.com ausliefert, jede mit User-Agent: LoonInspect/<version> Sparkle/<version> und Accept-Language, ohne Kennung von LoonInspect. Nur wer Check for Updates… wählt, sendet sie, im Menü LoonInspect oder auf dieser Seite im eigenen Fenster der App (Nach Updates suchen …), auch wenn Check for Updates Daily aus ist; nichts in der App sendet sie von selbst. github.com setzt eigene Cookies, zwei davon für ein Jahr, und die App schickt sie mit jeder späteren Anfrage an github.com zurück; die Adresse, an die github.com weiterleitet, trägt GitHubs signierten Query-String. Installiert wird nur, was der Update-Schlüssel von LoonSec bestätigt, und erst, wenn LoonInspect beendet wird.",
         rollback:
           "Der Weg zurück sind dieselben Schritte mit dem älteren Disk-Image. Eine ältere App, die eine von einer neueren migrierte Datenbank findet, startet, wenn das neuere Release festgehalten hat, dass die ältere sie lesen kann, und verweigert sonst den Start und nennt beide Releases: dann die neuere App zurücklegen oder die Kopie von pgdata wiederherstellen.",
         rollbackLink: "Updates und der Weg zurück, im Leitfaden der App",

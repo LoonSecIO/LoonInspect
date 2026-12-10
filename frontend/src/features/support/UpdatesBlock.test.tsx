@@ -3,19 +3,18 @@
  *  send, for statuses as the wire carries them; `updateStatus.test.ts` holds the decisions. Then how the instance is
  *  updated (#820): LoonInspect.app's steps and words from a `mac-app` read, the container's from any other. Nothing is fetched. */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdatesBlock } from "@/features/support/UpdatesBlock";
 import { SUPPORT_LINKS } from "@/features/support/links";
-import { UPDATE_REASONS, type UpdateStatusResponse } from "@/features/system/api";
+import { UPDATE_REASONS, type UpdateStatusResponse, type VersionResponse } from "@/features/system/api";
+import { ASKED_EVENT, NOT_OFFERED_EVENT } from "@/features/system/inAppUpdate";
 import { upgradeCommands } from "@/features/system/updateStatus";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 
-vi.mock("@/i18n/LocaleContext", async () => {
-  const { en: t } = await import("@/i18n/en");
-  return { useLocale: () => ({ t, locale: "en" }) };
-});
+const page = vi.hoisted(() => ({ t: null as unknown }));
+vi.mock("@/i18n/LocaleContext", () => ({ useLocale: () => ({ t: page.t }) }));
 const api = vi.hoisted(() => ({ getUpdateStatus: vi.fn() }));
 vi.mock("@/features/system/api", async (actual) => ({ ...(await actual<object>()), ...api }));
 
@@ -31,10 +30,10 @@ const WIRE = `{"enabled": true, "currentVersion": "2026.11.19+0123abc", "updateA
   "nextCheckAt": "2026-11-20T07:41:00Z", "noticePending": false}`;
 const AFTER: UpdateStatusResponse = JSON.parse(WIRE);
 
-async function open(status: UpdateStatusResponse) {
+async function open(status: UpdateStatusResponse, installed?: VersionResponse) {
   api.getUpdateStatus.mockResolvedValue(status);
   await act(async () => {
-    render(<UpdatesBlock />);
+    render(<UpdatesBlock installed={installed} />);
   });
 }
 /** The JSON text a slot prints, or null when it prints why it has none. */
@@ -42,12 +41,15 @@ const printed = (label: string) => screen.getByText(label).closest("figure")?.qu
 const keys = (label: string) => Object.keys(JSON.parse(printed(label) ?? "{}"));
 
 beforeEach(() => {
+  page.t = en;
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-19T10:00:30Z"));
   api.getUpdateStatus.mockReset();
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  for (const name of ["looninspectCanUpdate", "looninspectLastUpdate", "webkit"]) Reflect.deleteProperty(window, name);
+  window.dispatchEvent(new Event(ASKED_EVENT));
 });
 
 describe("the Updates block says what the check sends", () => {
@@ -195,5 +197,111 @@ describe("from a container, the block reads as it did before (#820)", () => {
 
     expect(screen.getByText("Checking is off: UPDATE_CHECK=false is set for this container, so nothing is asked and no notice " +
       "appears. To turn it on, remove that line from the .env file beside docker-compose.yml and run docker compose up -d.")).toBeTruthy();
+  });
+});
+
+/** The window as LoonInspect.app's shell leaves it (#1088): `can` undefined is a browser's, which gets no value. */
+function shellSays(can: boolean | undefined, last?: object) {
+  const postMessage = vi.fn();
+  if (can !== undefined) Object.defineProperty(window, "looninspectCanUpdate", { value: can, configurable: true });
+  if (last) Object.defineProperty(window, "looninspectLastUpdate", { value: Object.freeze(last), configurable: true });
+  Object.defineProperty(window, "webkit", { value: { messageHandlers: { looninspectUpdate: { postMessage } } }, configurable: true });
+  return postMessage;
+}
+const RECORD = { at: "2026-12-10T04:00:00Z", from: "1.6.0", fromBuild: "10600.72.1", asked: "1.6.1", askedBuild: "10601.80.1" };
+const at = new Date(RECORD.at).toLocaleString();
+const said = (sentence: string) => drawn().includes(sentence);
+const showsFeedSentence = () => act(() => void window.dispatchEvent(new Event(NOT_OFFERED_EVENT)));
+
+describe("in LoonInspect.app's own window, the block asks the app (#1088)", () => {
+  it("where its updater started: says so, shows the installed version, and Check for Updates… sends the one message", async () => {
+    const postMessage = shellSays(true);
+    await open(APP, { version: "2026.11.19+0123abc", kind: "mac-app", appVersion: "1.6.0", appBuild: "10600.72.1" });
+
+    expect(screen.getByText(words.app.here.can)).toBeTruthy();
+    expect(screen.getByText("1.6.0 (10600.72.1)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: en.system.checkForUpdates }));
+    expect(postMessage.mock.calls).toEqual([[null]]);
+    expect([...document.querySelectorAll("ol > li")].map((step) => step.textContent)).toEqual(words.app.steps); // by hand, still
+  });
+
+  it("says the finding's sentence once the app says its check found nothing newer, until the next check begins", async () => {
+    shellSays(true);
+    await open(APP);
+    const sentence = "LoonSec's update service names v1.2.1, and the signed feed does not offer it for the Mac app yet, so there is " +
+      "nothing to install from here. The feed decides what this app installs.";
+    expect(said(sentence)).toBe(false);
+
+    showsFeedSentence();
+    expect(screen.getByText(sentence)).toBeTruthy();
+    act(() => void window.dispatchEvent(new Event(ASKED_EVENT)));
+    expect(said(sentence)).toBe(false);
+  });
+
+  it("says nothing of the feed when the update service names nothing newer", async () => {
+    shellSays(true);
+    await open({ ...APP, updateAvailable: false });
+    showsFeedSentence();
+
+    expect(said("the signed feed does not offer it")).toBe(false);
+  });
+
+  it.each([
+    ["installed", { ...RECORD, now: "1.6.1", nowBuild: "10601.80.1", installed: true },
+      `The update of ${at} installed 1.6.1 (10601.80.1) in place of 1.6.0 (10600.72.1).`],
+    ["not installed", { ...RECORD, now: "1.6.0", nowBuild: "10600.72.1", installed: false },
+      `The update of ${at} set out to replace 1.6.0 (10600.72.1) with 1.6.1 (10601.80.1), and this is 1.6.0 (10600.72.1): it was not ` +
+      "installed. logs/shell.log says why in its in-app update: lines (troubleshooting.md §51)."],
+    ["no update before this launch", undefined, words.app.lastUpdate.none]
+  ])("says what the last update did: %s", async (_, last, sentence) => {
+    shellSays(true, last);
+    await open(APP);
+
+    expect(screen.getByText(sentence)).toBeTruthy();
+  });
+
+  it.each([
+    [false, words.app.here.cannot],
+    [undefined, words.app.here.browser]
+  ])("where the shell said %s, says why and keeps the three steps, with no button", async (can, why) => {
+    shellSays(can);
+    await open(APP);
+
+    expect(screen.getByText(why)).toBeTruthy();
+    expect(document.querySelectorAll("ol > li")).toHaveLength(3);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(said(words.app.lastUpdate.none)).toBe(false);
+  });
+
+  it("from a container, says nothing of the app's window", async () => {
+    shellSays(true);
+    await open(AFTER);
+
+    expect(screen.queryByRole("button")).toBeNull();
+    for (const why of Object.values(words.app.here)) expect(said(why)).toBe(false);
+  });
+
+  it("says each of these in German on a German page, and none of them in English", async () => {
+    page.t = de;
+    const dw = de.support.updates.app;
+    shellSays(true, { ...RECORD, now: "1.6.0", nowBuild: "10600.72.1", installed: false });
+    await open(APP);
+    showsFeedSentence();
+
+    for (const sentence of [dw.here.can, dw.notOffered("v1.2.1"),
+      dw.lastUpdate.notInstalled(at, "1.6.0 (10600.72.1)", "1.6.1 (10601.80.1)", "1.6.0 (10600.72.1)")]) expect(screen.getByText(sentence)).toBeTruthy();
+    // The German sentences name the menu's item in English, as the menu is; the button is German.
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Nach Updates suchen …"]);
+    for (const sentence of [words.app.here.can, words.app.notOffered("v1.2.1")]) expect(said(sentence)).toBe(false);
+  });
+
+  it("has each new sentence in German, and not the English one, so no German page falls back to English", () => {
+    const [e, d] = [en.support.updates.app, de.support.updates.app];
+    const pairs = [...(["can", "cannot", "browser"] as const).map((k) => [e.here[k], d.here[k]]), [e.notOffered("v1"), d.notOffered("v1")],
+      [e.notOffered(null), d.notOffered(null)], [e.lastUpdate.installed("t", "a", "b"), d.lastUpdate.installed("t", "a", "b")],
+      [e.lastUpdate.notInstalled("t", "a", "b", "c"), d.lastUpdate.notInstalled("t", "a", "b", "c")], [e.lastUpdate.none, d.lastUpdate.none],
+      [en.system.checkForUpdates, de.system.checkForUpdates], [en.system.updateIcon("v1"), de.system.updateIcon("v1")],
+      [en.system.updateIcon(null), de.system.updateIcon(null)]];
+    for (const [english, german] of pairs) expect(Boolean(german) && german !== english).toBe(true);
   });
 });

@@ -3,7 +3,7 @@
  *  where its disk image is; from a container, what changed and how to update, as before. Nothing at all while the check
  *  cannot answer. The API and the permission are stubbed; nothing is fetched. */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUPPORT_LINKS } from "@/features/support/links";
@@ -42,7 +42,36 @@ beforeEach(() => {
   sessionStorage.clear();
   api.getUpdateStatus.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  for (const name of ["looninspectCanUpdate", "webkit"]) Reflect.deleteProperty(window, name);
+});
+
+/** The window as LoonInspect.app's shell leaves it (#1088): `can` undefined is a browser's, which gets no value. */
+function shellSays(can: boolean | undefined) {
+  const postMessage = vi.fn();
+  if (can !== undefined) Object.defineProperty(window, "looninspectCanUpdate", { value: can, configurable: true });
+  Object.defineProperty(window, "webkit", { value: { messageHandlers: { looninspectUpdate: { postMessage } } }, configurable: true });
+  return postMessage;
+}
+
+describe("in LoonInspect.app's own window (#1088)", () => {
+  it("where its updater started, Check for Updates… stands in for the steps, and sends the one message", async () => {
+    const postMessage = shellSays(true);
+    const text = await banner({ kind: "mac-app" });
+
+    expect(text).not.toContain(words.updateAppSteps);
+    expect(linked(words.updateAppRelease)).toBe(PAGE);
+    fireEvent.click(screen.getByRole("button", { name: words.checkForUpdates }));
+    expect(postMessage.mock.calls).toEqual([[null]]);
+  });
+
+  it.each([false, undefined])("where the shell said %s, keeps the steps by hand and has no button", async (can) => {
+    shellSays(can);
+    expect(await banner({ kind: "mac-app" })).toContain(words.updateAppSteps);
+    expect(screen.queryByRole("button", { name: words.checkForUpdates })).toBeNull();
+  });
+});
 
 describe("the update banner", () => {
   it("from LoonInspect.app, prints the app's steps and links the release's page, and no docker, compose or .env", async () => {

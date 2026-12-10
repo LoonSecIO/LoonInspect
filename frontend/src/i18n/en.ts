@@ -7,6 +7,7 @@ import { aiActivityEnglish } from "@/features/ai/activityCopy";
 import { fleetPlanningEnglish } from "@/features/fleetCatalog/planningCopy";
 import { fleetDetailEnglish } from "@/features/fleetCatalog/detailCopy";
 import type { UpdateReason } from "@/features/system/api";
+import type { UpdateHere } from "@/features/system/inAppUpdate";
 import type { Unsent } from "@/features/system/updateStatus";
 export const en = {
   scopeBar: {
@@ -138,6 +139,11 @@ export const en = {
     // #820: LoonInspect.app's own steps (docs/macos-app.md › Updates) and its release page, where the disk image is.
     updateAppRelease: "disk image and what changed",
     updateAppSteps: "quit LoonInspect, open the newer disk image, drag LoonInspect onto Applications, then open it",
+    // #1088: in the app's own window, the icon beside the version, the notice and Settings › Support › Updates ask the
+    // app as LoonInspect › Check for Updates… does, and are named for what they open.
+    checkForUpdates: "Check for Updates…",
+    updateIcon: (tag: string | null) =>
+      `${tag ? `LoonInspect ${tag} is available` : "A newer release of LoonInspect is available"}: Check for Updates…`,
     dismissUpdate: "Dismiss update notice",
     sharing: {
       // Sharing describes uploads; paid intelligence is a separate opt-in surface (#622).
@@ -856,7 +862,22 @@ export const en = {
       // LoonInspect.app, whose `kind` is mac-app (#820): its own steps, docs/macos-app.md › Updates, and its own words
       // wherever the container's above are false for it ("this container", .env, docker compose). The rest hold as they are.
       app: {
-        help: "About once a day this instance asks LoonSec's update service whether a newer release exists. The request carries the keys shown below, five at most, and nothing else: no instance identifier and no inventory. LoonSec keeps tallies by release, kind and stage, with no record of a single check and no address. LoonInspect › Check for Updates Daily turns it off, and the app asks only while it is open and this Mac is awake. This page installs nothing: an update is taken by hand, below, or from LoonInspect › Check for Updates… in a version that has it.",
+        help: "About once a day this instance asks LoonSec's update service whether a newer release exists. The request carries the keys shown below, five at most, and nothing else: no instance identifier and no inventory. LoonSec keeps tallies by release, kind and stage, with no record of a single check and no address. LoonInspect › Check for Updates Daily turns it off, and the app asks only while it is open and this Mac is awake.",
+        // #1088: what this page can do about an update, as the shell says it (window.looninspectCanUpdate).
+        here: {
+          can: "In this window, Check for Updates… below asks the app as LoonInspect › Check for Updates… does, and sends it no version and no address: the app reads its signed update feed, and what that feed offers is what can be installed.",
+          cannot: "This version cannot install updates itself: its updater is off, and logs/shell.log says why in its in-app update: off line. Take the newer disk image by hand, with the steps below; a version whose LoonInspect menu has Check for Updates… installs later releases from its own window.",
+          browser: "Updates are installed from LoonInspect's own window. Open the app, or follow the steps below."
+        } satisfies Record<UpdateHere, string>,
+        // The finding's sentence (docs/spikes/macos-in-app-update.md), once the app says its check found nothing newer.
+        notOffered: (tag: string | null) =>
+          `LoonSec's update service names ${tag ?? "a newer release"}, and the signed feed does not offer it for the Mac app yet, so there is nothing to install from here. The feed decides what this app installs.`,
+        lastUpdate: {
+          installed: (at: string, asked: string, from: string) => `The update of ${at} installed ${asked} in place of ${from}.`,
+          notInstalled: (at: string, from: string, asked: string, now: string) =>
+            `The update of ${at} set out to replace ${from} with ${asked}, and this is ${now}: it was not installed. logs/shell.log says why in its in-app update: lines (troubleshooting.md §51).`,
+          none: "This launch did not follow an update. LoonInspect tells this page what an update did once, in the launch after it; logs/shell.log keeps every in-app update: line."
+        },
         reasons: {
           disabled:
             "Checking is off: LoonInspect › Check for Updates Daily has no check mark, or UPDATE_CHECK is set in the app's environment, so nothing is asked and no notice appears. To turn it on, choose Check for Updates Daily in the LoonInspect menu; while it is dimmed, the environment decides. logs/shell.log says which at every start (troubleshooting.md §25 step 9).",
@@ -882,7 +903,7 @@ export const en = {
         releasePage: "The release's page, with its disk image",
         // What LoonInspect › Check for Updates… sends, and to whom, said before it is sent (#819's rule, #1087).
         inApp:
-          "In a version whose LoonInspect menu has Check for Updates…, choosing it reads the app's signed update feed, and installing downloads the update: requests to github.com, which hands the files over from release-assets.githubusercontent.com, each carrying User-Agent: LoonInspect/<version> Sparkle/<version> and Accept-Language, and no identifier of LoonInspect's. Only a person choosing Check for Updates… sends them, with Check for Updates Daily off too; nothing in the app sends them on its own, and this page never does. github.com sets cookies of its own, two of them for a year, and the app sends them back with each later request to github.com; the address it hands over carries GitHub's signed query string. What is installed is what LoonSec's update key verifies, and it goes in when LoonInspect quits.",
+          "In a version whose LoonInspect menu has Check for Updates…, choosing it reads the app's signed update feed, and installing downloads the update: requests to github.com, which hands the files over from release-assets.githubusercontent.com, each carrying User-Agent: LoonInspect/<version> Sparkle/<version> and Accept-Language, and no identifier of LoonInspect's. Only a person choosing Check for Updates… sends them, from the LoonInspect menu or from this page in the app's own window, with Check for Updates Daily off too; nothing in the app sends them on its own. github.com sets cookies of its own, two of them for a year, and the app sends them back with each later request to github.com; the address it hands over carries GitHub's signed query string. What is installed is what LoonSec's update key verifies, and it goes in when LoonInspect quits.",
         rollback:
           "Stepping back is the same steps with the older disk image. An older app that finds a database a newer one migrated starts when the newer release recorded that the older can read it, and otherwise refuses, naming both releases: then put the newer app back, or restore the copy of pgdata.",
         rollbackLink: "Updates and stepping back, in the app's guide",

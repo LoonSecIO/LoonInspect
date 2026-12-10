@@ -4,10 +4,12 @@ import WebKit
 /// The window: one WKWebView on the backend's own UI, native startup and recovery views,
 /// a readable failure with direct access to logs, and the app menu's Check for Updates… (in a build
 /// that updates itself), Check for Updates Daily, Open in Browser, Show Logs in Finder and Quit. On a
-/// first launch the window's page is handed this session's setup claim token. Quitting (the menu, ⌘Q,
+/// first launch the window's page is handed this session's setup claim token, and on every launch whether
+/// this window can install updates, which its page then asks for as the menu does (#1088). Quitting (the menu, ⌘Q,
 /// `osascript -e 'quit app "LoonInspect"'`, logout, SIGTERM, an update's installer) stops the children first.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, InAppUpdateUI {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+                         WKScriptMessageHandler, InAppUpdateUI {
     private let supervisor: Supervisor
     private let updater: InAppUpdating
     private var window: NSWindow!
@@ -200,6 +202,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 source: InAppUpdate.pageScript(lastUpdate, now: .of(Bundle.main.infoDictionary ?? [:]), port: port),
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        // What this window can do about an update (#1088), the same way: false in a build whose updater is off.
+        webView.configuration.userContentController.addUserScript(WKUserScript(
+            source: InAppUpdate.capabilityScript(canUpdate: updater.isAvailable, port: port),
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        supervisor.log.info(InAppUpdate.capabilityLine(canUpdate: updater.isAvailable))
         guard let token = supervisor.claimToken(),
               token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
             supervisor.log.info("no usable setup claim token in this session's backend log; none handed to the window")
@@ -419,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func showUpdateSheet(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
         if sheet.failure { supervisor.log.error(sheet.logLine) } else { supervisor.log.info(sheet.logLine) }
         guard !quitting else { return answered() }
+        if sheet.feedOffersNothingNewer, tellPage(InAppUpdate.pageNotOfferedEvent) { supervisor.log.info(InAppUpdate.notOfferedLine) }
         let alert = NSAlert()
         alert.alertStyle = sheet.failure ? .warning : .informational
         alert.messageText = sheet.title
@@ -451,12 +459,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func updateAttemptEnded() { InAppUpdate.removeAttempt(in: supervisor.support) }
 
+    // MARK: - the window's page asks (#1088)
+
+    /// The update icon, the update notice and Settings › Support › Updates post one message: a person asked. Who sent
+    /// it is read as WebKit reports the frame, never what it carries; then it is LoonInspect › Check for Updates…, the
+    /// same function, so the same sheets and the same question about a run in progress follow, and what installs is
+    /// what the signed feed offers. Registered only for an updater that started (`buildWindow`), as the menu's item is.
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == InAppUpdate.pageMessage else { return }
+        let frame = message.frameInfo, origin = frame.securityOrigin
+        if let refused = InAppUpdate.pageRefusal(mainFrame: frame.isMainFrame, scheme: origin.protocol, host: origin.host,
+                                                 port: origin.port, instancePort: port) {
+            return supervisor.log.error(refused)
+        }
+        supervisor.log.info(InAppUpdate.pageAsked(notPassedOn: quitting ? "LoonInspect is quitting" : updater.canCheck ? nil
+            : "a check, a download or an install is already under way, as when LoonInspect › Check for Updates… is dimmed"))
+        checkForUpdates()
+    }
+
+    /// An event on the window's page, in its own world, when the window shows this instance's page; true when it did.
+    @discardableResult
+    private func tellPage(_ event: String) -> Bool {
+        guard !restarting, let url = webView.url, isOurs(url) else { return false }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event(\"\(event)\"))", in: nil, in: .page) { _ in }
+        return true
+    }
+
     // MARK: - window and menu
 
     private func buildWindow() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         webView = WKWebView(frame: .zero, configuration: configuration)
+        // The page's one way to ask (#1088), in its own world, only where the menu has Check for Updates….
+        if updater.isAvailable {
+            webView.configuration.userContentController.add(self, contentWorld: .page, name: InAppUpdate.pageMessage)
+        }
         pageFind = PageFindController(webView: webView)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -593,6 +631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     @objc private func checkForUpdates() {
         guard !quitting, updater.canCheck else { return }
+        tellPage(InAppUpdate.pageAskedEvent)  // what the page learned from an earlier check is no longer known
         updater.checkForUpdates()
     }
 
