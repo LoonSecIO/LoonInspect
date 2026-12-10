@@ -14,7 +14,7 @@ from app.core.context import Actor, reset_actor, set_actor
 from app.core.database import get_db, session_for_tenant
 from app.core.diagnostics import error_text
 from app.core.permissions import Permission
-from app.core.runs import RunReclaimed, acquire, entered, finish
+from app.core.runs import RunReclaimed, acquire, ends_at_stop, entered, finish
 from app.core.scheduling import KIND_CATALOG, KIND_DEVICE_SWEEP, KIND_RECENT, KIND_WEBHOOK, ScheduleError, stale_after
 from app.core.tenancy import reset_tenant_id, set_tenant_id
 from app.mdm.collections import (
@@ -327,6 +327,7 @@ async def delete_collection(collection_id: int, db: AsyncSession = Depends(get_d
     )
 
 
+@ends_at_stop
 async def _run_collection_task(collection_id: int, actor: Actor, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     """Background worker for a manual run — same shape as `_run_connection_sync` in
     `app.api.connections`: re-establishes the actor and the tenant, because the request's

@@ -6,15 +6,22 @@ module to resolve the import string *before* uvicorn applies its own dictConfig,
 meant the import-time logging setup was overwritten and the first few startup lines
 escaped as plain text. Calling configure_logging() here and passing log_config=None
 removes that whole class of problem.
+
+It also decides how the process stops: the runs it holds end as interrupted before uvicorn
+drains its requests (`Server` below). The container's CMD and LoonInspect.app's launcher both
+start here, so a SIGTERM means the same thing to both.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import logging
+import socket
 import sys
 
 import uvicorn
+from uvicorn.config import STARTUP_FAILURE
 
 from app.core.config import settings
 from app.core.logging import configure_logging
@@ -22,6 +29,39 @@ from app.core.logging import configure_logging
 # Named explicitly rather than __name__: this module runs as __main__, and a log line
 # attributed to "__main__" tells a reader nothing.
 logger = logging.getLogger("app.serve")
+
+
+class Server(uvicorn.Server):
+    """uvicorn's server, with the runs this process holds ended before its graceful shutdown (#1089).
+
+    uvicorn tells the application to shut down only once every request has finished, and a
+    request's background task is part of the request: a Sync now waiting on Jamf held a
+    LoonInspect.app backend past the shell's 15 seconds, and it was killed with its run still
+    `running`. `app.core.runs.stop_held_runs` cancels each such run and closes it interrupted;
+    then uvicorn's own shutdown runs, with nothing of ours left for it to wait on.
+    """
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        # Imported here: the runs module brings the database layer, which a process refusing
+        # to start (a TLS pair it cannot load) never needs.
+        from app.core.runs import stop_held_runs
+
+        try:
+            await stop_held_runs()
+        except Exception:
+            # Never the reason the process does not stop: a run left `running` is reclaimed at the next start.
+            logger.exception("stopping: the runs this process holds could not all be ended; shutting down regardless")
+        await super().shutdown(sockets=sockets)
+
+
+def run_uvicorn(target: str, **options) -> None:
+    """`uvicorn.run` for one worker and no reload, which is how this process serves, with the
+    server above in place of uvicorn's own."""
+    server = Server(uvicorn.Config(target, **options))
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        sys.exit(STARTUP_FAILURE)
 
 
 def _believes_every_peer(forwarded_allow_ips: str) -> bool:
@@ -106,7 +146,7 @@ def main() -> int:
         },
     )
 
-    uvicorn.run(
+    run_uvicorn(
         "app.main:app",
         host=settings.host,
         port=settings.port,

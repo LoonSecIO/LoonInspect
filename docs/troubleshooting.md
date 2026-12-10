@@ -258,6 +258,7 @@ sweeps nothing ([README §3](../README.md)).
    - `failed`, and the error mentions **403** → the API Role lacks **Read Computers**.
      Step 3.
    - `failed`, and the error begins **reclaimed: no heartbeat** → step 7.
+   - `interrupted`, and the error begins **interrupted:** → step 8.
    - `failed` with another error → reportable state **A**.
    - `succeeded` with `deviceCount: 0` → step 3.
 3. **The API Role.** In Jamf Pro: Settings → System → API roles and clients → the role
@@ -284,8 +285,21 @@ sweeps nothing ([README §3](../README.md)).
    with the original error and releases the lock immediately. Read that error, correct
    the cause, and retry; there is no heartbeat-staleness wait for a handled failure.
 7. **The panel reports `reclaimed: no heartbeat within 300s — progress was not observed`.**
-   Another acquisition released a stale run. Work through these checks in order; replace
-   `<jobId>` with that run's id and `<container>` with the server container name.
+   Another acquisition released a stale run. An ordinary stop no longer leaves one: it ends
+   its runs as interrupted (step 8). What is left is a process that was killed first — a stop
+   that outlasted `docker stop`'s timeout, an out-of-memory kill, a crash — or a stalled live
+   worker. Work through these checks in order; replace `<jobId>` with that run's id and
+   `<container>` with the server container name.
+
+   **On LoonInspect.app** the sentence goes on *LoonInspect stopped without closing the run, or
+   this Mac slept while it ran; shell.log and backend.log (LoonInspect › Show Logs in Finder) say which*.
+   There is no container: read `logs/backend.log` wherever a check below reads
+   `docker logs <container>` (`grep '<jobId>' logs/backend.log`). `shell.log` saying *the
+   backend did not stop within 15 s; killing it* after the run's `startedAt` is a backend killed
+   before it could close the run, which a stop should not need: report it with both logs
+   (reportable state **A**). A `heartbeat refused` line for the run in `backend.log` with no such
+   kill is a Mac that slept through the stale window, which the app cannot prevent
+   (KNOWN_ISSUES.md §10).
 
    1. Read the run's lines and locate its opening line:
       ```sh
@@ -324,6 +338,23 @@ sweeps nothing ([README §3](../README.md)).
       The tick restores only its own claim and retries next minute. Check active runs if
       it repeats. Raising the stale timeout is a temporary workaround; repeated reclaim
       with a live worker is reportable state **A**.
+8. **The panel reads *Interrupted*, and under *More details* the run's error is
+   `interrupted: LoonInspect quit while this run was waiting on Jamf; it runs again on its schedule`**
+   (on the container, *the LoonInspect container stopped while…*; a single computer's update
+   or webhook ends *the next sweep reads this computer again*, a re-emit *start it again from
+   Settings › Connections*). LoonInspect stopped while the run was in progress — Quit, a
+   restart or an update of LoonInspect.app; `docker stop`, a deploy or a restart of the
+   container — and the stop ended the run itself ([`runs.md`](runs.md) §2). It is not a
+   failure: nothing was paged (no `run.failed`) and no `run.completed` claims the sweep
+   finished. What the run had saved before the stop is kept, the lock was released at once,
+   and its collection kept its last result and its schedule. The counts on the row stay at
+   zero; the log's last `devices processed` line says how far it got.
+   1. Nothing to fix. **Sync now** starts a new run straight away; a scheduled collection
+      runs again at its next occurrence.
+   2. It recurs although nobody stopped LoonInspect: the process is being restarted under
+      it. `docker inspect --format '{{.State.StartedAt}} {{.RestartCount}}' <container>`
+      names a restart count that climbs (an out-of-memory kill, a failing health check); on
+      LoonInspect.app, `shell.log` says when and why the shell restarted its backend.
 
 **A.** A device sweep failed with an error that is not 401 or 403. Report the run's
 `jobID`, its `error`, and the panel's lines.

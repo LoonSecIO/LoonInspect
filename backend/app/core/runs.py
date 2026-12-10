@@ -2,7 +2,8 @@
 
 A run is the object every pull happens inside. This module owns its whole life:
 acquiring it (which *is* taking the lock), keeping it alive, resolving the `_time` rule
-from its window, writing its log, finishing it, and reclaiming one whose process died.
+from its window, writing its log, finishing it, ending the ones this process holds when it
+stops, and reclaiming one whose process died.
 
 Three things are worth reading before changing anything here.
 
@@ -32,9 +33,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import time
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -52,7 +55,8 @@ from app.core.outbox import enqueue_event
 from app.core.uuid7 import uuid7
 from app.core.wire import ENVELOPE, envelope, instance_label
 from app.core.wire_vocabulary import RUN_COMPLETED_EVENT_TYPE, RUN_FAILED_EVENT_TYPE
-from app.models.schema import Collection, MdmConnection, Run, RunLogLine
+from app.models.schema import Collection, MdmConnection, MdmSyncState, Run, RunLogLine
+from app.schemas.payload import SyncStatus
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +95,13 @@ LOCK_DEVICE_REFRESH = "device_refresh"
 STATUS_RUNNING = "running"
 STATUS_SUCCEEDED = "succeeded"
 STATUS_FAILED = "failed"
+# Ended by its own process's stop while still in progress: a quit, an update or a restart of
+# LoonInspect.app, `docker stop` or a deploy of the container (#1089, `stop_held_runs`). A status
+# of its own rather than `failed` with a reason, because every reader of `failed` is right to treat
+# it as an alarm — run.failed pages, the posture tape counts it, the panel prints it red — and a
+# person quitting the app is not one. Nor `succeeded`: the run did not finish, so it emits no
+# run.completed either, and the absence is as true as a reclaimed run's.
+STATUS_INTERRUPTED = "interrupted"
 
 # Emitted through the outbox when a device-sweep or webhook run closes — success or
 # failure — so absence is itself a signal downstream: the silent gap this product must
@@ -529,6 +540,23 @@ async def _emit_after_release(db: AsyncSession, run_id: uuid.UUID, event_type: s
         await lost()
 
 
+def reclaim_error() -> str:
+    """The reclaimed run's sentence, with the next check this instance's operator can make.
+
+    On LoonInspect.app there is no container (#1089), and a stop there now ends its runs as
+    interrupted itself (`stop_held_runs`). What is left to reclaim on a Mac is a backend killed
+    before it could — the shell's SIGKILL at 15 seconds, a crash — or a Mac that slept through
+    the stale window, and its shell.log and backend.log say which.
+    """
+    stale = f"reclaimed: no heartbeat within {settings.run_stale_after_seconds}s — progress was not observed."
+    if settings.instance_kind == "mac-app":
+        return (
+            f"{stale} LoonInspect stopped without closing the run, or this Mac slept while it ran; "
+            "shell.log and backend.log (LoonInspect › Show Logs in Finder) say which."
+        )
+    return f"{stale} Check the container log and database connectivity before retrying the run."
+
+
 async def _reclaim_stale(db: AsyncSession) -> int:
     """Fail every run in this tenant whose process stopped heartbeating.
 
@@ -570,10 +598,7 @@ async def _reclaim_stale(db: AsyncSession) -> int:
     """
     now = _utcnow()
     cutoff = now - timedelta(seconds=settings.run_stale_after_seconds)
-    error = (
-        f"reclaimed: no heartbeat within {settings.run_stale_after_seconds}s — progress was not observed. "
-        "Check the container log and database connectivity before retrying the run."
-    )
+    error = reclaim_error()
     result = await db.execute(
         update(Run)
         .where(Run.status == STATUS_RUNNING, Run.heartbeat_at < cutoff)
@@ -1042,6 +1067,41 @@ async def acquire(
         return Acquisition(run=run, started=True)
 
 
+@dataclass(frozen=True, slots=True)
+class _Held:
+    """A run this process is performing, as the stop needs it: whose rows, which sentence, and
+    the task to cancel."""
+
+    tenant_id: uuid.UUID | None
+    lock_class: str
+    task: asyncio.Task | None
+
+
+# The runs this process is performing: entered (below) and not yet left.
+_held: dict[uuid.UUID, _Held] = {}
+# The runs the stop has taken from their tasks and not yet closed. Apart from `_held`, because a
+# cancelled task leaves `entered` — and so `_held` — before the stop reaches its row.
+_ending: dict[uuid.UUID, _Held] = {}
+# The tasks the stop cancelled, so their frames can tell its cancellation from anyone else's.
+_cancelled: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
+# From the first `stop_held_runs` until the application's own shutdown has made the last.
+_stopping = False
+
+# How long the stop waits for the tasks it cancelled to unwind, and how long one tenant's
+# closing statements may take. Each is a bound, not a pause: a sweep waiting on Jamf unwinds
+# at once, and both together stay well inside the Mac shell's 15 seconds and Docker's 10.
+_STOP_SETTLE_SECONDS = 3.0
+_STOP_CLOSE_SECONDS = 3.0
+
+
+def _end_for_stop(run_id: uuid.UUID, held: _Held) -> None:
+    """Hand one held run to the stop: its row is the stop's to close, and its task is cancelled."""
+    _ending[run_id] = held
+    if held.task is not None and not held.task.done():
+        _cancelled.add(held.task)
+        held.task.cancel()
+
+
 @contextlib.asynccontextmanager
 async def entered(run: Run) -> AsyncIterator[RunContext]:
     """Make `run` the active run for everything called inside.
@@ -1049,6 +1109,10 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
     Entered by whoever acquired it *and* by a caller reusing one acquired elsewhere —
     the background task behind run-now takes the run from the request that acquired it,
     and a fresh task has a fresh context to establish.
+
+    The outermost entry is also what makes the run one this process holds (#1089): from here
+    until it is left, `stop_held_runs` can end it. One entered after this process began to
+    stop — a Sync now the server answered a moment before — ends at once, before any work.
     """
     context = RunContext(
         id=run.id,
@@ -1064,8 +1128,13 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
         context = previous  # nested callers must update the keeper's same progress clock
     token = set_run(context)
     keeper = None
-    if run.tenant_id is not None and (previous is None or previous.id != run.id):
-        keeper = asyncio.create_task(_keep_alive(run.tenant_id, context))
+    outermost = previous is None or previous.id != run.id
+    if outermost:
+        held = _held[run.id] = _Held(run.tenant_id, run.lock_class, asyncio.current_task())
+        if _stopping:
+            _end_for_stop(run.id, held)
+        elif run.tenant_id is not None:
+            keeper = asyncio.create_task(_keep_alive(run.tenant_id, context))
     try:
         yield context
     finally:
@@ -1077,7 +1146,180 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
                 if asyncio.current_task().cancelling():
                     raise asyncio.CancelledError
         finally:
+            if outermost:
+                _held.pop(run.id, None)
             reset_run(token)
+
+
+def interrupted_error(lock_class: str) -> str:
+    """What an interrupted run's row and log say (#1089): what stopped, and what happens next.
+
+    The first half is this instance's: LoonInspect.app's shell stops its backend at Quit, at
+    an update and at a restart, the container stops at `docker stop`, a deploy or a restart,
+    and neither backend can tell which from the SIGTERM. The second half is the run's: a
+    collection runs again on its schedule, one computer is read again by the next sweep, and a
+    re-emit, which has no schedule and asks Jamf nothing, is started again by hand.
+    """
+    stopped = "LoonInspect quit" if settings.instance_kind == "mac-app" else "the LoonInspect container stopped"
+    if lock_class == LOCK_RE_EMIT:
+        return f"interrupted: {stopped} while this re-emit was in progress; start it again from Settings › Connections"
+    after = (
+        "it runs again on its schedule"
+        if lock_class in (LOCK_DEVICE_SWEEP, LOCK_CATALOG)
+        else "the next sweep reads this computer again"
+    )
+    return f"interrupted: {stopped} while this run was waiting on Jamf; {after}"
+
+
+async def stop_held_runs(*, last: bool = False) -> int:
+    """End every run this process holds as interrupted (#1089); the number closed.
+
+    Called twice as the process stops. `app.serve`'s server calls it the moment it is told to
+    stop, before uvicorn's graceful shutdown waits on its requests: a Sync now's sweep is a
+    request's background task, and one waiting on Jamf held the drain past the Mac shell's 15
+    seconds, to be killed with its row still `running` — a lock the next start honoured for
+    five minutes and then reclaimed as a failure. The application's shutdown calls it last, for
+    the scheduler's runs, which uvicorn does not wait on, and for any run entered since.
+
+    Each held task is cancelled where it stands, and given a moment to unwind; what its run had
+    committed stays. Then each row still `running` is closed `interrupted`, with its sentence on
+    the row and in its log, and the release is committed before anything else is written — a
+    finished row, not a stale one, so the next acquisition starts at once. Nothing reaches the
+    wire: the run did not complete, and a quit pages nobody. A device sweep's connection stops
+    reading `syncing`, or the Connections settings page would hold Sync now disabled until the
+    next sweep. The collection keeps its last outcome: an interruption is neither a failure for
+    Needs Attention to raise nor a success, and its schedule decides when it runs again.
+
+    A row the stop cannot close stays `running`, and the next start reclaims it as before.
+    """
+    global _stopping
+    _stopping = True
+    waiting = []
+    for run_id, held in list(_held.items()):
+        if held.task is asyncio.current_task():
+            _ending[run_id] = held  # never the stop's own task: cancelling it would end the stop
+            continue
+        _end_for_stop(run_id, held)
+        if held.task is not None and not held.task.done():
+            waiting.append(held.task)
+    if waiting:
+        _, unwinding = await asyncio.wait(waiting, timeout=_STOP_SETTLE_SECONDS)
+        if unwinding:
+            logger.warning(
+                "stopping: %d task(s) holding a run did not end within %.0fs; their runs are closed as interrupted regardless",
+                len(unwinding),
+                _STOP_SETTLE_SECONDS,
+            )
+    closed = await _close_ending()
+    if last:
+        # Nothing in this process starts a run after the application's shutdown; a process that
+        # serves the application again (the tests do) starts with runs allowed.
+        _stopping = False
+        _ending.clear()
+    return closed
+
+
+async def _close_ending() -> int:
+    from app.core.database import session_for_tenant
+
+    by_tenant: dict[uuid.UUID, list[tuple[uuid.UUID, _Held]]] = {}
+    for run_id, held in list(_ending.items()):
+        if held.tenant_id is None:
+            _ending.pop(run_id, None)  # nothing to scope a session by; never so for a stored run
+            continue
+        by_tenant.setdefault(held.tenant_id, []).append((run_id, held))
+    closed = 0
+    for tenant_id, ending in by_tenant.items():
+        try:
+            async with asyncio.timeout(_STOP_CLOSE_SECONDS), session_for_tenant(tenant_id) as db:
+                closed += await _close_interrupted(db, ending)
+        except Exception:
+            logger.warning(
+                "stopping: could not close %d run(s) as interrupted; each stays running until the next start "
+                "reclaims it. Check database connectivity.",
+                len(ending),
+                extra={"run_ids": [str(run_id) for run_id, _ in ending]},
+                exc_info=True,
+            )
+            continue
+        for run_id, _ in ending:
+            _ending.pop(run_id, None)
+    return closed
+
+
+async def _close_interrupted(db: AsyncSession, ending: list[tuple[uuid.UUID, _Held]]) -> int:
+    now = _utcnow()
+    closed = []
+    for run_id, held in ending:
+        error = interrupted_error(held.lock_class)
+        row = (
+            await db.execute(
+                update(Run)
+                .where(Run.id == run_id, Run.status == STATUS_RUNNING)
+                .values(status=STATUS_INTERRUPTED, finished_at=now, window_end=now, heartbeat_at=now, error=error)
+                .returning(Run.id, Run.mdm_connection_id, Run.lock_class)
+            )
+        ).first()
+        if row is not None:  # a run that finished on its own before the stop reached it keeps its verdict
+            closed.append((row, error))
+    # The release, alone and first, as `finish` commits it: the lines below cannot take it back.
+    await db.commit()
+    if not closed:
+        return 0
+    logger.info(
+        "stopping: ended %d run(s) this process held as interrupted",
+        len(closed),
+        extra={"run_ids": [str(row.id) for row, _ in closed]},
+    )
+    try:
+        for row, error in closed:
+            db.add(RunLogLine(run_id=row.id, ts=now, level="warning", message=error))
+        sweeping = {row.mdm_connection_id for row, _ in closed if row.lock_class == LOCK_DEVICE_SWEEP}
+        if sweeping:
+            await db.execute(
+                update(MdmSyncState)
+                .where(MdmSyncState.mdm_connection_id.in_(sweeping), MdmSyncState.status == SyncStatus.syncing.value)
+                .values(status=SyncStatus.idle.value)
+            )
+        await db.commit()
+    except Exception:
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        logger.warning(
+            "stopping: the interrupted runs are closed, and their log lines could not be written. Check database connectivity.",
+            extra={"run_ids": [str(row.id) for row, _ in closed]},
+            exc_info=True,
+        )
+    return len(closed)
+
+
+def stop_cancelled() -> bool:
+    """Whether the cancellation unwinding this task is the stop's, taken back if so (#1089).
+
+    For the frame at the top of a task that performs runs. True: the stop is closing this
+    task's run as interrupted, and the task ends here, quietly, rather than reporting a crash
+    to uvicorn or the scheduler. False: someone else's cancellation, which the caller re-raises.
+    """
+    task = asyncio.current_task()
+    if task is None or task not in _cancelled:
+        return False
+    _cancelled.discard(task)
+    return task.uncancel() == 0
+
+
+def ends_at_stop(work: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """A task that performs runs — run-now's background task, the minute tick — ends quietly
+    when the stop cancels it (`stop_cancelled`)."""
+
+    @functools.wraps(work)
+    async def performing(*args: object, **kwargs: object) -> None:
+        try:
+            await work(*args, **kwargs)
+        except asyncio.CancelledError:
+            if not stop_cancelled():
+                raise
+
+    return performing
 
 
 async def log(db: AsyncSession, run: Run, level: str, message: str, **fields: object) -> None:
@@ -1231,8 +1473,15 @@ async def finish(
     release back with it, the row stayed `running`, and the reclaim on every subsequent
     acquire — for every connection — failed on the same INSERT. The pairing was worth
     less than the mutex.
+
+    **A failure recorded by a frame the stop cancelled is not one (#1089).** The webhook and
+    the device update each close their run `failed` when their task is cancelled, and the
+    stop is what cancels it: written, that close would page someone for a quit. It is refused
+    here, unwritten, and the stop closes the run `interrupted` (`stop_held_runs`).
     """
     run_id = run.id
+    if not ok and asyncio.current_task() in _cancelled:
+        return False
     now = _utcnow()
     status = STATUS_SUCCEEDED if ok else STATUS_FAILED
     async with asyncio.timeout(release_timeout):

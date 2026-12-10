@@ -38,6 +38,7 @@ from app.core.runs import (
     TRIGGER_MANUAL,
     RunReclaimed,
     acquire,
+    ends_at_stop,
     entered,
     finish,
 )
@@ -659,6 +660,7 @@ async def update_connection(
     return _to_out(connection)
 
 
+@ends_at_stop
 async def _run_connection_sync(connection_id: int, actor: Actor, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     """Background worker for a manually triggered sync.
 
@@ -905,6 +907,7 @@ async def delete_connection(connection_id: int, db: AsyncSession = Depends(get_d
     )
 
 
+@ends_at_stop
 async def _run_connection_re_emit(
     connection_id: int, destination_id: int | None, actor: Actor, tenant_id: uuid.UUID, job_id: uuid.UUID
 ) -> None:

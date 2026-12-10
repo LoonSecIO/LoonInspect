@@ -103,7 +103,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, purge_runs
+from app.core.runs import AcquisitionBusy, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -166,13 +166,15 @@ async def sign_in_tick() -> None:
         await SIGN_INS.retire_absent(str(tenant_id), keep)
 
 
+@ends_at_stop
 async def collections_tick() -> None:
     """The minute tick that replaced the single nightly cron (#27, docs/ingest-scheduling.md
     §5): ask the database which collections are due, claim each with a conditional
     UPDATE, run it. Schedule changes are ordinary row writes; no live scheduler state,
     identical behaviour on one process or six. Runs sequentially within a tick, and
     APScheduler's max_instances=1 keeps ticks from overlapping, so a long sweep simply
-    delays the next tick rather than doubling up.
+    delays the next tick rather than doubling up. A tick the process's stop cancels mid-sweep
+    ends there; the stop closes its run as interrupted (`ends_at_stop`, #1089).
     """
     for tenant_id in await operational_tenant_ids():
         async with tenant_job(tenant_id) as db:
@@ -776,6 +778,14 @@ async def _application_lifespan(app: FastAPI):
 
     async with app.state.mcp.lifespan():
         yield
+
+    # The runs this process still holds end as interrupted (#1089). app.serve's server ended the ones
+    # its requests held before draining them; these are the tick's, which uvicorn never waits on, and
+    # any entered since. Before the scheduler stops, whose shutdown would cancel a tick mid-sweep and
+    # leave its run `running`, and with the scheduler paused first, so no tick starts one meanwhile.
+    if scheduler.running:
+        scheduler.pause()
+    await stop_held_runs(last=True)
 
     for task in (summary_task, history_task):
         if task is not None:

@@ -391,3 +391,23 @@ describe("the run-now poller (useRunLog, through RunLogPanel)", () => {
   });
 
 });
+
+describe("a run its own process stopped (RunLogPanel, #1089)", () => {
+  it("reads Interrupted, not Failed, prints no counts, and shows its sentence outside the failure colour", async () => {
+    const sentence = "interrupted: LoonInspect quit while this run was waiting on Jamf; it runs again on its schedule";
+    // As the backend closes one: the counts it never recorded, and the sentence as its error.
+    const stopped = (ids: number[]): RunLogResponse => {
+      const answer = page(ids, "interrupted");
+      return { ...answer, run: { ...answer.run, deviceCount: 0, groupCount: 0, devicesProcessed: 0, error: sentence } };
+    };
+    answers.push(stopped([1]), stopped([]), stopped([]));
+    await mount();
+    await advance(10_000);
+    expect(labelled(en.settings.runInterrupted)).toBe(true);
+    expect(labelled(en.settings.runFailed)).toBe(false);
+    expect(labelled(en.settings.runSummary(0, 0))).toBe(false);
+    expect(screen.getByText(sentence).className).toBe("text-muted-foreground");
+    // A terminal status like the others: the poller stops, and says so once.
+    expect(finished).toHaveBeenCalledTimes(1);
+  });
+});

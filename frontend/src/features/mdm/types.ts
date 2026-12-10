@@ -113,7 +113,8 @@ export interface MdmSyncTriggerResult {
 
 // --- Runs (#31): the object a pull happens inside ------------------------------------
 
-export type RunStatus = "running" | "succeeded" | "failed";
+/** `interrupted`: its own process stopped while it ran (a quit, a restart, `docker stop`), not a failure. */
+export type RunStatus = "running" | "succeeded" | "failed" | "interrupted";
 
 export interface Run {
   /** The jobID, stamped on every event this run produced. */
