@@ -5,6 +5,7 @@ final class ShellLog: @unchecked Sendable {
     private var entries: [String] = []
     func info(_ message: String) { record(message) }
     func error(_ message: String) { record(message) }
+    var lines: [String] { lock.lock(); defer { lock.unlock() }; return entries }
     private func record(_ message: String) {
         lock.lock(); defer { lock.unlock() }
         entries.append(message)
@@ -64,11 +65,28 @@ final class Supervisor: @unchecked Sendable {
     var restartCount: Int { locked { restarts } }
     func observeUpdateCheckChoice(_ changed: @escaping @Sendable () -> Void) { choiceChanged = changed }
     func restartBackend() throws { onRestart?(); locked { restarts += 1; toldBackend = choice } }
+
+    // The app's own environment, held in memory, and what an update carried across its relaunch (#1087).
+    var environment: [String: String] = [:]
+    var carriedAcrossUpdate: [String: String] = [:]
+    var appEnvironment: [String: String] { carriedAcrossUpdate.merging(environment) { $1 } }
 }
 
-/// Stands where SparkleUpdater stands in the app, so the harness never links Sparkle.
+/// Stands where SparkleUpdater stands in the app, so the harness never links Sparkle. It reads no feed:
+/// a test speaks for Sparkle through the window it was handed (`ui`).
 @MainActor
 final class FakeInAppUpdater: InAppUpdating {
     private(set) var starts = 0
-    func start() { starts += 1 }
+    private(set) var checks = 0
+    /// Whether the updater "starts": what `isAvailable` answers once it has been started, and only then.
+    var startsWell = false
+    private(set) var askedBeforeStart = false
+    var isAvailable: Bool {
+        if starts == 0 { askedBeforeStart = true }
+        return startsWell && starts > 0
+    }
+    var canCheck = true
+    private(set) weak var ui: InAppUpdateUI?
+    func start(ui: InAppUpdateUI) { starts += 1; self.ui = ui }
+    func checkForUpdates() { checks += 1 }
 }

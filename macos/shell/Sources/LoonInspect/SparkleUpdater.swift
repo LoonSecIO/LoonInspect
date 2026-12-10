@@ -1,23 +1,309 @@
-import Foundation
+import AppKit
 import Sparkle
 
-/// Sparkle 2 behind `InAppUpdating` (#1074), and the only file in the shell that imports it.
+/// Sparkle 2 behind `InAppUpdating` (#1074, #1087), and the only file in the shell that imports it.
 ///
-/// This version embeds the framework and does not start it. It makes no `SPUUpdater`, the object
-/// that reads a feed, keeps Sparkle's schedule, writes its keys into the app's preferences and
-/// shows its windows, so none of that happens. What it does do is name the embedded Sparkle in
-/// `shell.log`, which also shows the framework loaded from `Contents/Frameworks` under the
-/// hardened runtime, and say why in-app update is off (`InAppUpdate.offLine`).
+/// Sparkle reads the feed, checks the EdDSA signature, shows its standard windows for the path that works
+/// (the update found, the download, Ready to Install) and installs at the quit. What it does by default that
+/// must not ship (docs/spikes/macos-in-app-update.md) is answered here: the feed is this delegate's answer
+/// and never the preferences' (`InAppUpdate.feed`); only a person's request reads it (Sparkle's schedule is
+/// reset in the preferences at every start, and `InAppUpdate.refusal` turns away any other check); and a
+/// failure or "nothing to install" is LoonInspect's own sheet, not Sparkle's app-modal alert, which holds a
+/// quit until it is answered. The stop is the quit's: Sparkle sends an ordinary quit and waits for the
+/// process, and `applicationShouldTerminate` stops the backend, then PostgreSQL. No second stop path.
 @MainActor
-final class SparkleUpdater: InAppUpdating {
+final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private let log: ShellLog
+    private let info: [String: Any]
+    private let environment: [String: String]
+    private var updater: SPUUpdater?
+    private var driver: UserDriver?
+    private var feed: InAppUpdate.Feed?
+    private var personAsked = false
+    private var sheetShown = false
+    private weak var ui: InAppUpdateUI?
 
-    init(log: ShellLog) {
+    init(log: ShellLog, info: [String: Any] = Bundle.main.infoDictionary ?? [:],
+         environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.log = log
+        self.info = info
+        self.environment = environment
     }
 
-    func start() {
-        let sparkle = Bundle(for: SPUUpdater.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        log.info(InAppUpdate.offLine(Bundle.main.infoDictionary ?? [:], sparkle: sparkle))
+    /// Sparkle started: a build without both keys, or one whose settings Sparkle refused, has no menu item.
+    var isAvailable: Bool { updater != nil }
+    var canCheck: Bool { updater?.canCheckForUpdates == true }
+    private var this: InAppUpdate.Build { .of(info) }
+    private var sparkle: String? { Bundle(for: SPUUpdater.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
+
+    func start(ui: InAppUpdateUI) {
+        self.ui = ui
+        if let off = InAppUpdate.offLine(info, sparkle: sparkle) { return log.info(off) }
+        guard let feed = InAppUpdate.feed(info: info, environment: environment) else { return }
+        let driver = UserDriver(owner: self)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
+        // Written to the preferences before start() reads them: a SUEnableAutomaticChecks someone wrote there
+        // would otherwise turn Sparkle's schedule on over the Info.plist's NO. mayPerform refuses it as well.
+        updater.automaticallyChecksForUpdates = false
+        updater.automaticallyDownloadsUpdates = false
+        updater.sendsSystemProfile = false
+        // The delegate's answer is in place before Sparkle asks for it, which it does while it starts.
+        (self.driver, self.feed) = (driver, feed)
+        do {
+            try updater.start()
+        } catch {
+            (self.driver, self.feed) = (nil, nil)
+            return log.error("in-app update: off. Sparkle refused to start with this build's settings: \(Self.words(error as NSError)) "
+                + "Take an update by hand from the release's disk image (Help › Using LoonInspect on This Mac), and report "
+                + "this line with LoonInspect › About LoonInspect's version and build.")
+        }
+        if let planted = updater.clearFeedURLFromUserDefaults() {
+            log.info("in-app update: this app's preferences named another feed (SUFeedURL \(planted.absoluteString)); "
+                + "it was removed, and it was never read")
+        }
+        self.updater = updater
+        log.info(InAppUpdate.readyLine(feed: feed, sparkle: sparkle))
     }
+
+    func checkForUpdates() {
+        guard let updater, let feed, updater.canCheckForUpdates else { return }
+        personAsked = true
+        sheetShown = false
+        log.info("in-app update: a person asked (LoonInspect › Check for Updates…); reading \(feed.address)")
+        updater.checkForUpdates()
+    }
+
+    // MARK: - for the user driver
+
+    fileprivate func show(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
+        sheetShown = true
+        guard let ui else { return answered() }
+        ui.showUpdateSheet(sheet, answered: answered)
+    }
+
+    fileprivate func failure(_ error: NSError, stage: InAppUpdate.Stage) -> InAppUpdate.Sheet {
+        log.error("in-app update: Sparkle stopped \(stage): \(Self.words(error))")
+        let bundle = Bundle.main.bundleURL
+        let owner = (try? FileManager.default.attributesOfItem(atPath: bundle.path))?[.ownerAccountID] as? NSNumber
+        let approval: InAppUpdate.Approval = owner.map { $0.uint32Value != getuid() } == true
+            ? .anotherAccount : .folder(bundle.deletingLastPathComponent().path)
+        var code = error.domain == SUSparkleErrorDomain ? error.code : -1
+        // Sparkle 2.10.1 reports a changed archive as an installation error (4005), as it reports an installer that
+        // did not start, and tells them apart only by its sentence (walked for #1087). The same sentence from
+        // Sparkle's own table, in this Mac's language, tells them apart here.
+        if [Self.feedImproperlySigned, Self.archiveImproperlySigned].contains(error.localizedDescription) {
+            code = InAppUpdate.SparkleCode.signature
+        }
+        return InAppUpdate.failure(code: code, stage: stage, said: Self.said(error), sparkleSaid: Self.sparkleSaid(error),
+                                   feed: feed, this: this, approval: approval)
+    }
+
+    private static func sparkleSentence(_ key: String) -> String {
+        Bundle(for: SPUUpdater.self).localizedString(forKey: key, value: key, table: "Sparkle")
+    }
+    private static let feedImproperlySigned = sparkleSentence(
+        "The update feed is improperly signed and could not be validated. Please try again later or contact the app developer.")
+    private static let archiveImproperlySigned = sparkleSentence(
+        "The update is improperly signed and could not be validated. Please try again later or contact the app developer.")
+
+    fileprivate func nothingToInstall(_ error: NSError) -> InAppUpdate.Sheet {
+        log.info("in-app update: nothing to install: \(Self.words(error))")
+        let latest = (error.userInfo[SPULatestAppcastItemFoundKey] as? SUAppcastItem).map { Self.build($0) }
+        let reason = (error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber)?.intValue ?? 0
+        return InAppUpdate.nothingToInstall(reason: reason, latest: latest, this: this, feed: feed)
+    }
+
+    fileprivate static func build(_ item: SUAppcastItem) -> InAppUpdate.Build {
+        InAppUpdate.Build(version: item.displayVersionString, build: item.versionString)
+    }
+
+    /// The error and the ones under it, outermost first.
+    private static func chain(_ error: NSError) -> [NSError] {
+        var errors = [error]
+        while errors.count < 8, let under = errors.last?.userInfo[NSUnderlyingErrorKey] as? NSError { errors.append(under) }
+        return errors
+    }
+
+    /// What the system said under Sparkle's own sentence (the network, the file system), or else Sparkle's innermost words.
+    private static func said(_ error: NSError) -> String {
+        let errors = chain(error)
+        return (errors.first { $0.domain != SUSparkleErrorDomain } ?? errors.last ?? error).localizedDescription
+    }
+
+    private static func sparkleSaid(_ error: NSError) -> String {
+        [error.localizedDescription, error.localizedRecoverySuggestion].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// The error whole, for shell.log.
+    private static func words(_ error: NSError) -> String {
+        chain(error).map { "\($0.localizedDescription) [\($0.domain) \($0.code)]" }.joined(separator: " Under it: ")
+    }
+
+    // MARK: - SPUUpdaterDelegate: where the feed is, and who may ask
+
+    func feedURLString(for updater: SPUUpdater) -> String? { feed?.address }
+
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { feed?.channels ?? [] }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        let check: InAppUpdate.Check
+        switch updateCheck {
+        case .updates: check = .updates
+        case .updatesInBackground: check = .inBackground
+        default: check = .information
+        }
+        guard let refusal = InAppUpdate.refusal(check, personAsked: personAsked) else { return }
+        log.info(refusal)
+        throw NSError(domain: "io.loonsec.looninspect.update", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "LoonInspect reads its update feed only when a person chooses Check for Updates…."])
+    }
+
+    func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool { false }
+
+    func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
+        log.error("in-app update: Sparkle scheduled a check of its own in \(Int(delay)) s, which this build never asks for; "
+            + "it is refused when it comes. Report this line with LoonInspect › About LoonInspect's version and build.")
+    }
+
+    // MARK: - SPUUpdaterDelegate: each step, in shell.log
+
+    func updater(_ updater: SPUUpdater, didFinishLoading appcast: SUAppcast) {
+        let offers = appcast.items.map { Self.build($0).description + ($0.channel.map { " in the channel \($0)" } ?? "") }
+        log.info("in-app update: the feed answered and offers \(offers.isEmpty ? "nothing" : offers.joined(separator: ", "))")
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        log.info("in-app update: \(Self.build(item)) is newer than this \(this); its archive is \(item.fileURL?.absoluteString ?? "not named")")
+    }
+
+    func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
+                 state: SPUUserUpdateState) {
+        let said = [SPUUserUpdateChoice.install: "install", .skip: "skip this version", .dismiss: "not now"][choice] ?? "\(choice.rawValue)"
+        log.info("in-app update: the answer for \(Self.build(updateItem)) was: \(said)")
+        switch choice {
+        case .install: ui?.personAnsweredInstall(Self.build(updateItem))
+        case .skip: ui?.updateAttemptEnded()
+        default: break
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, failedToDownloadUpdate item: SUAppcastItem, error: Error) {
+        log.error("in-app update: the download of \(Self.build(item)) failed: \(Self.words(error as NSError))")
+    }
+
+    // The Cancel of Sparkle's download window. Sparkle 2.10.1 then ends the request with no error, so
+    // didAbortWithError never comes, and the attempt ends here, with nothing installed.
+    func userDidCancelDownload(_ updater: SPUUpdater) {
+        log.info("in-app update: Cancel was pressed \(driver.map { "\($0.stage)" } ?? "during the download"); nothing was "
+            + "installed, and \(this) is still installed and running")
+        ui?.updateAttemptEnded()
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        log.info("in-app update: installing \(Self.build(item)) over \(this) at \(Bundle.main.bundlePath); the installer waits "
+            + "for this app to quit, and the quit stops the server, then the database")
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        log.info("in-app update: \(Self.build(item)) is downloaded and will be installed when LoonInspect quits")
+        return false
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        let error = error as NSError
+        guard error.code != InAppUpdate.SparkleCode.noUpdate else { return }
+        ui?.updateAttemptEnded()
+        // Sparkle shows nothing when its permission prompt is cancelled; the person still reads why.
+        if error.code == InAppUpdate.SparkleCode.installationCanceled, !sheetShown, let driver {
+            show(failure(error, stage: driver.stage), answered: {})
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        personAsked = false
+        log.info("in-app update: this request is over" + (error.map { " (\(Self.words($0 as NSError)))" } ?? ", with no error"))
+    }
+}
+
+/// Sparkle's standard windows for the path that works, and LoonInspect's own sheets for the two ends that
+/// are not (#1087): a failure, and nothing to install. Everything else goes to the standard driver.
+@MainActor
+private final class UserDriver: NSObject, SPUUserDriver {
+    private let standard = SPUStandardUserDriver(hostBundle: .main, delegate: nil)
+    private unowned let owner: SparkleUpdater
+    private(set) var stage = InAppUpdate.Stage.checking
+    private var found: InAppUpdate.Build?
+
+    init(owner: SparkleUpdater) { self.owner = owner }
+
+    // Whether Sparkle may check on its own: it may not, and nobody is asked.
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
+    }
+
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        (stage, found) = (.checking, nil)
+        standard.showUserInitiatedUpdateCheck(cancellation: cancellation)
+    }
+
+    func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        found = SparkleUpdater.build(appcastItem)
+        standard.showUpdateFound(with: appcastItem, state: state, reply: reply)
+    }
+
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) { standard.showUpdateReleaseNotes(with: downloadData) }
+
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) { standard.showUpdateReleaseNotesFailedToDownloadWithError(error) }
+
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        standard.dismissUpdateInstallation()  // its "Checking for updates" window, which the sheet replaces
+        owner.show(owner.nothingToInstall(error as NSError), answered: acknowledgement)
+    }
+
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        standard.dismissUpdateInstallation()
+        owner.show(owner.failure(error as NSError, stage: stage), answered: acknowledgement)
+    }
+
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        if let found { stage = .downloading(found) }
+        standard.showDownloadInitiated(cancellation: cancellation)
+    }
+
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        standard.showDownloadDidReceiveExpectedContentLength(expectedContentLength)
+    }
+
+    func showDownloadDidReceiveData(ofLength length: UInt64) { standard.showDownloadDidReceiveData(ofLength: length) }
+
+    func showDownloadDidStartExtractingUpdate() {
+        if let found { stage = .unpacking(found) }
+        standard.showDownloadDidStartExtractingUpdate()
+    }
+
+    func showExtractionReceivedProgress(_ progress: Double) { standard.showExtractionReceivedProgress(progress) }
+
+    // From Install Update on, the update goes in at the next quit whether or not Install and Relaunch is pressed,
+    // and Sparkle's Ready to Install window cannot be closed (walked for #1087). LoonInspect's window says so, and
+    // Sparkle's window, with its Install and Relaunch, is brought back in front of it.
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        standard.showReady(toInstallAndRelaunch: reply)
+        guard let found else { return }
+        owner.show(InAppUpdate.installsAtQuit(found), answered: {})
+        standard.showUpdateInFocus()
+    }
+
+    func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
+        if let found { stage = .installing(found) }
+        standard.showInstallingUpdate(withApplicationTerminated: applicationTerminated, retryTerminatingApplication: retryTerminatingApplication)
+    }
+
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        standard.showUpdateInstalledAndRelaunched(relaunched, acknowledgement: acknowledgement)
+    }
+
+    func showUpdateInFocus() { standard.showUpdateInFocus() }
+
+    func dismissUpdateInstallation() { standard.dismissUpdateInstallation() }
 }

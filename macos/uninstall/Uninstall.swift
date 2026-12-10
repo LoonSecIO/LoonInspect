@@ -40,7 +40,8 @@ struct UninstallPlan {
         var removals: [Removal] = [], retained: [String] = []
         // Named runtime directories only. A sibling backup/export, even under the support
         // directory, is retained. Symlinks inside a removed directory are unlinked, never followed.
-        var paths = ["pgdata", "pgdata.initdb", "logs", "data/audit", "data/sofa", "data/certs", "preferred-port", "run"].map { support + "/" + $0 }
+        var paths = ["pgdata", "pgdata.initdb", "logs", "data/audit", "data/sofa", "data/certs", "preferred-port", "run",
+                     "update-attempt.json"].map { support + "/" + $0 }
             + [home + "/Library/WebKit/" + Self.bundleID, home + "/Library/Caches/" + Self.bundleID,
                home + "/Library/HTTPStorages/" + Self.bundleID,
                home + "/Library/HTTPStorages/" + Self.bundleID + ".binarycookies",

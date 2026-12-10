@@ -1,0 +1,238 @@
+import AppKit
+import WebKit
+
+/// In-app update through the real delegate, with a fake updater (#1087): the menu item's state, LoonInspect's
+/// own sheets, the line a launch after an update writes, and a quit while a sheet is up. Sparkle is never
+/// linked; a test speaks for it through the window the fake was handed.
+extension HarnessRunner {
+    private func appMenu() -> [NSMenuItem] { NSApp.mainMenu?.items.first?.submenu?.items ?? [] }
+    private func menuItem(titled title: String) throws -> NSMenuItem {
+        guard let item = appMenu().first(where: { $0.title == title }) else { throw HarnessFailure.failed("\(title) is not in the app menu") }
+        return item
+    }
+    private func available() -> FakeInAppUpdater {
+        let updater = FakeInAppUpdater()
+        updater.startsWell = true
+        return updater
+    }
+
+    func exerciseInAppUpdate() async throws {
+        try await exerciseCheckForUpdatesItem()
+        try await exerciseUpdateSheets()
+        try await exerciseLaunchAfterAnUpdate()
+    }
+
+    private func exerciseCheckForUpdatesItem() async throws {
+        let supervisor = Supervisor(port: port, directory: directory, delayedStart: true)
+        let updater = available()
+        let (delegate, web, status) = try launch(supervisor, updater: updater)
+        let item = try menuItem(titled: "Check for Updates…"), daily = try menuItem(titled: "Check for Updates Daily")
+        // The updater started before the server: a person can ask while it is still starting.
+        try await eventually("the server is starting") { supervisor.startEntered && !supervisor.startReturned }
+        try check(delegate.validateMenuItem(item), "Check for Updates… is dimmed while the server starts")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        try check(updater.checks == 1, "Check for Updates… did not ask the updater while the server started")
+        supervisor.releaseStart.signal()
+        try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+
+        // Off means the app asks nothing on its own; a click is a person asking (ruled on #1074, 2026-12-05).
+        NSApp.sendAction(daily.action!, to: delegate, from: daily)
+        try await eventually("Check for Updates Daily off restarts the server") {
+            supervisor.restartCount == 1 && !web.isLoading && !web.isHidden && status.isHidden
+        }
+        supervisor.updateCheckSetByEnvironment = true
+        try check(!supervisor.checksForUpdatesDaily && !delegate.validateMenuItem(daily) && delegate.validateMenuItem(item),
+                  "Check for Updates… should work with Check for Updates Daily off and UPDATE_CHECK in the app's environment")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        try check(updater.checks == 2, "Check for Updates… did not ask with the daily check off")
+
+        // Dimmed while the updater is busy with a check, a download or an install of its own.
+        updater.canCheck = false
+        try check(!delegate.validateMenuItem(item), "Check for Updates… is not dimmed while the updater is busy")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        try check(updater.checks == 2, "A dimmed Check for Updates… asked the updater")
+        updater.canCheck = true
+
+        // A release whose server stopped can still be replaced: the updater does not need it.
+        supervisor.onUnexpectedExit?("Fixture service stopped.")
+        try await eventually("the service failure is shown") { supervisor.stopCount == 1 && !status.isHidden }
+        let failure = views(status).compactMap { ($0 as? NSTextView)?.string ?? ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        try check(failure.contains("quit and reopen LoonInspect, or choose LoonInspect › Check for Updates… for a newer release."),
+                  "The failure does not point at Check for Updates…: \(failure)")
+        try check(delegate.validateMenuItem(item), "Check for Updates… is dimmed after the local service stopped")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        try check(updater.checks == 3, "Check for Updates… did not ask after the local service stopped")
+        print("PASS: Check for Updates… asks while the server starts, with the daily check off or UPDATE_CHECK set, and after a failure; dimmed only while the updater is busy")
+    }
+
+    private func exerciseUpdateSheets() async throws {
+        let supervisor = Supervisor(port: port, directory: directory)
+        let updater = available()
+        let (_, web, status) = try launch(supervisor, updater: updater)
+        try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+        guard let ui = updater.ui, let window = web.window else { throw HarnessFailure.failed("The updater was not handed the window") }
+        let this = InAppUpdate.Build(version: "1.6.0", build: "10600.72.1"), next = InAppUpdate.Build(version: "1.6.1", build: "10601.80.1")
+        let feed = InAppUpdate.feed(info: [InAppUpdate.feedKey: "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"],
+                                    environment: [:])
+        func failed(_ code: Int, _ stage: InAppUpdate.Stage, _ said: String = "The network connection was lost.") -> InAppUpdate.Sheet {
+            InAppUpdate.failure(code: code, stage: stage, said: said, sparkleSaid: "Sparkle's own sentence.", feed: feed, this: this,
+                                approval: .folder("/Applications"))
+        }
+        let sheets: [(String, InAppUpdate.Sheet, String)] = [
+            ("an unanswered feed", failed(1002, .checking, "Could not connect to the server."),
+             "could not read its update feed at github.com (Could not connect to the server). Nothing was changed. Check this Mac's connection and that github.com and release-assets.githubusercontent.com are allowed"),
+            ("an unsigned feed", failed(3001, .checking), "did not carry LoonSec's signature, so LoonInspect did not read it. Nothing was downloaded."),
+            ("a changed archive", failed(3001, .unpacking(next)), "was thrown away before it was unpacked. 1.6.0 (10600.72.1) is still installed and running."),
+            ("a cut download", failed(2001, .downloading(next)), "The download of 1.6.1 (10601.80.1) stopped: The network connection was lost. Nothing was changed."),
+            ("a cancelled permission prompt", failed(4007, .unpacking(next)), "macOS's permission prompt was cancelled. An administrator has to approve it because this account cannot change the folder it is in (/Applications)."),
+            ("an installer that did not start", failed(4005, .installing(next), "Operation not permitted"), "macOS did not let LoonInspect start its installer (Operation not permitted). Nothing was changed."),
+            ("the disk image", failed(1003, .checking), "Sparkle's own sentence."),
+            ("any other failure", failed(4006, .installing(next)), "Check for Updates… stopped (Sparkle error 4006): Sparkle's own sentence. Nothing was changed: 1.6.0 (10600.72.1) is still installed and running."),
+            ("nothing to install", InAppUpdate.nothingToInstall(reason: 1, latest: this, this: this, feed: feed),
+             "1.6.0 (10600.72.1) is the newest version LoonInspect's signed update feed offers, so there is nothing to install."),
+            ("an update waiting for the quit", InAppUpdate.installsAtQuit(next), "1.6.1 (10601.80.1) is downloaded and will be installed when LoonInspect quits: now, with Install and Relaunch, or at the next quit."),
+        ]
+        for (what, sheet, words) in sheets {
+            try check(sheet.message.contains(words), "\(what): the sheet does not say \"\(words)\": \(sheet.message)")
+            var answered = 0
+            ui.showUpdateSheet(sheet) { answered += 1 }
+            try await eventually("\(what): its sheet is on the window") { window.attachedSheet != nil }
+            guard let content = window.attachedSheet?.contentView else { throw HarnessFailure.failed("\(what): the sheet has no content") }
+            let texts = views(content).compactMap { ($0 as? NSTextField)?.stringValue }
+            try check(texts.contains(sheet.title) && texts.contains(sheet.message), "\(what): the sheet shows \(texts)")
+            // On the window and not an app-modal alert, which would hold every other event, Quit included.
+            try check(NSApp.modalWindow == nil, "\(what): the sheet runs an app-modal session")
+            try check(supervisor.log.lines.contains(sheet.logLine), "\(what): shell.log did not get the sheet's line")
+            guard let ok = views(content).compactMap({ $0 as? NSButton }).first(where: { $0.title == "OK" }) else {
+                throw HarnessFailure.failed("\(what): the sheet has no OK button")
+            }
+            ok.performClick(nil)
+            try await eventually("\(what): the sheet closes, answered once") { window.attachedSheet == nil && answered == 1 }
+        }
+        print("PASS: each failure, nothing to install and an update waiting for the quit are LoonInspect's own sheets, with their words, in shell.log, answered once")
+    }
+
+    private func exerciseLaunchAfterAnUpdate() async throws {
+        let support = directory.appendingPathComponent("after-an-update", isDirectory: true)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let record = support.appendingPathComponent(InAppUpdate.attemptFileName)
+        // The harness's own Info.plist says what "this build" is (run.py): 9.8.7 (90807.1.1).
+        let this = InAppUpdate.Build.of(Bundle.main.infoDictionary ?? [:])
+        let asked = InAppUpdate.Build(version: "9.8.8", build: "90808.1.1")
+        try check(this == InAppUpdate.Build(version: "9.8.7", build: "90807.1.1"), "The harness bundle is \(this), not 9.8.7 (90807.1.1)")
+
+        // The answer Install writes the attempt beside the data, with what the app's environment would lose.
+        let asking = Supervisor(port: port, directory: support)
+        asking.environment = ["UPDATE_CHECK": "false", "UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/update", "PATH": "/usr/bin"]
+        let updater = available()
+        _ = try launch(asking, updater: updater)
+        updater.ui?.personAnsweredInstall(asked)
+        let written = try JSONDecoder().decode(InAppUpdate.Attempt.self, from: Data(contentsOf: record))
+        try check(written.from == this && written.asked == asked
+                  && written.carried == ["UPDATE_CHECK": "false", "UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/update"],
+                  "The record of the attempt reads \(written)")
+        let mode = (try FileManager.default.attributesOfItem(atPath: record.path)[.posixPermissions] as? NSNumber)?.intValue
+        try check(mode == 0o600, "The record of the attempt is mode \(String(mode ?? 0, radix: 8)), not 600")
+
+        // The next launch is not the version asked for: shell.log and the page say so, and the environment is carried.
+        let notIt = try await launchAfter(support)
+        try check(notIt.line == "in-app update: the update of \(written.at) set out to replace \(this) with \(asked), and this is \(this). "
+                  + "Nothing outside the app was changed. Choose LoonInspect › Check for Updates… to ask again, or take the release's "
+                  + "disk image by hand (docs/troubleshooting.md §51).", "A launch that is not the version asked for said: \(notIt.line ?? "nothing")")
+        try check(notIt.page?["installed"] as? Bool == false && notIt.page?["asked"] as? String == "9.8.8"
+                  && notIt.page?["askedBuild"] as? String == "90808.1.1" && notIt.page?["nowBuild"] as? String == "90807.1.1"
+                  && notIt.page?["at"] as? String == written.at && notIt.readOnly, "The page was told \(String(describing: notIt.page))")
+        try check(notIt.carried == written.carried, "The launch after the update did not carry \(written.carried)")
+        try check(!FileManager.default.fileExists(atPath: record.path), "The launch after the update left the record to be read again")
+
+        // An attempt that asked for this very build: it is the version asked for.
+        let earlier = InAppUpdate.Build(version: "9.8.6", build: "90806.1.1")
+        let installed = try InAppUpdate.recordAttempt(asked: this, from: earlier, environment: [:], in: support)
+        let isIt = try await launchAfter(support)
+        try check(isIt.line == "in-app update: this is \(this), the version the update of \(installed.at) asked for, in place of \(earlier).",
+                  "A launch that is the version asked for said: \(isIt.line ?? "nothing")")
+        try check(isIt.page?["installed"] as? Bool == true && isIt.page?["from"] as? String == "9.8.6" && isIt.carried.isEmpty,
+                  "The page was told \(String(describing: isIt.page))")
+
+        // No attempt: nothing is said and nothing handed to the page. One that does not read as one is removed, and said so.
+        let none = try await launchAfter(support)
+        try check(none.line == nil && none.page == nil, "A launch with no attempt said \(none.line ?? "nothing") and told the page \(String(describing: none.page))")
+        try Data(#"{"at": "never", "from": {"version": "1", "build": "1"}, "asked": {"version": "2", "build": "2"}, "carried": {"PATH": "/x"}}"#.utf8).write(to: record)
+        let unreadable = try await launchAfter(support)
+        try check(unreadable.line?.hasPrefix("in-app update: \(InAppUpdate.attemptFileName) beside the data does not read as an update's record") == true
+                  && unreadable.page == nil && unreadable.carried.isEmpty && !FileManager.default.fileExists(atPath: record.path),
+                  "A record that does not read as one gave \(unreadable.line ?? "nothing")")
+
+        // Install answered, then the attempt ended with nothing installed, as SparkleUpdater ends it for a failure, for
+        // Skip and for the Cancel of Sparkle's download window: the next launch is an ordinary one, with nothing to say.
+        let cancelling = Supervisor(port: port, directory: support)
+        cancelling.environment = ["UPDATE_CHECK": "false", "UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/update"]
+        let cancelled = available()
+        _ = try launch(cancelling, updater: cancelled)
+        cancelled.ui?.personAnsweredInstall(asked)
+        try check(FileManager.default.fileExists(atPath: record.path), "Install did not write the record of the attempt")
+        cancelled.ui?.updateAttemptEnded()
+        let ordinary = try await launchAfter(support)
+        try check(!FileManager.default.fileExists(atPath: record.path) && ordinary.line == nil && ordinary.page == nil && ordinary.carried.isEmpty,
+                  "A launch after an attempt that ended with nothing installed said \(ordinary.line ?? "nothing"), told the page "
+                  + "\(String(describing: ordinary.page)) and carried \(ordinary.carried)")
+        print("PASS: Install writes the attempt beside the data; the next launch says, in shell.log and to the page, that it is the version asked for or that it is not, and carries UPDATE_CHECK and UPDATE_CHECK_URL once; an attempt that ended with nothing installed leaves the next launch nothing to say or carry")
+    }
+
+    /// A launch on `support`: its first `in-app update:` line, what its page was told, and what it carried.
+    private func launchAfter(_ support: URL) async throws -> (line: String?, page: [String: Any]?, readOnly: Bool, carried: [String: String]) {
+        let supervisor = Supervisor(port: port, directory: support)
+        let (_, web, status) = try launch(supervisor)
+        try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+        let json = try await web.evaluateJavaScript("JSON.stringify(window.looninspectLastUpdate ?? null)") as? String ?? "null"
+        let page = try JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed) as? [String: Any]
+        let readOnly = try await web.evaluateJavaScript("""
+            (() => { const d = Object.getOwnPropertyDescriptor(window, "looninspectLastUpdate");
+                     return !!d && d.writable === false && Object.isFrozen(d.value); })()
+            """) as? Bool ?? false
+        return (supervisor.log.lines.first { $0.hasPrefix("in-app update:") }, page, readOnly, supervisor.carriedAcrossUpdate)
+    }
+
+    /// Last, because it ends this process: AppKit's own quit, with an update's sheet on the window, answers the
+    /// sheet, stops the server once and exits. An app-modal alert, Sparkle's, would hold the quit (the spike).
+    func exerciseQuitWithAnUpdateSheet() async throws {
+        let supervisor = Supervisor(port: port, directory: directory)
+        let updater = available()
+        let (delegate, web, status) = try launch(supervisor, updater: updater)
+        try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+        guard let ui = updater.ui, let window = web.window else { throw HarnessFailure.failed("The updater was not handed the window") }
+        _ = try menuItem(titled: "Check for Updates…")
+        var answered = 0
+        ui.showUpdateSheet(InAppUpdate.installsAtQuit(.init(version: "9.8.8", build: "90808.1.1"))) { answered += 1 }
+        try await eventually("the sheet is on the window") { window.attachedSheet != nil }
+        try check(NSApp.modalWindow == nil, "The update's sheet runs an app-modal session")
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                let item = (try? self.menuItem(titled: "Check for Updates…")) ?? NSMenuItem()
+                guard answered == 1, supervisor.stopCount == 1, window.attachedSheet == nil, !delegate.validateMenuItem(item) else {
+                    fputs("FAIL: the quit ended the process with the sheet answered \(answered) times, the server stopped "
+                        + "\(supervisor.stopCount) times, and Check for Updates… \(delegate.validateMenuItem(item) ? "enabled" : "dimmed")\n", stderr)
+                    exit(1)
+                }
+                self.windows.forEach { $0.orderOut(nil) }
+                print("PASS: a quit with an update's sheet up answers the sheet, dims Check for Updates…, stops the server once and ends the process")
+                print(HarnessRunner.summary)
+                fflush(stdout)
+            }
+        }
+        // Off the main thread: a quit that is held would hold a timer on it too.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
+            fputs("FAIL: Timed out: a quit with an update's sheet up did not end the process within 20 s\n", stderr)
+            exit(1)
+        }
+        NSApp.delegate = delegate  // AppKit asks the app's own delegate, as it does in LoonInspect.app
+        // As the app's SIGTERM handler calls it, and as a menu's Quit arrives: from the run loop. terminate() waits
+        // for its reply in a nested run loop, and inside a main-queue job (this Task) the reply could never run.
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        try await Task.sleep(for: .seconds(60))
+        throw HarnessFailure.failed("The quit returned and the process did not end")
+    }
+}

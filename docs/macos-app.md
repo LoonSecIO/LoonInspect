@@ -44,8 +44,9 @@ server deployment for incoming webhooks and continuous operation.
 
 Local storage does not mean no outbound traffic. LoonInspect contacts Jamf and the destinations
 you configure; community sharing and configured AI have their own controls, the Fleet catalog,
-while its flag is on, reads Fleet's repository on GitHub once a day, and the update check asks
-LoonSec once a day whether a newer release exists ([Updates](#updates)). Setup preselects
+while its flag is on, reads Fleet's repository on GitHub once a day, the update check asks
+LoonSec once a day whether a newer release exists, and **Check for Updates…**, when a person
+chooses it, reads the app's update feed on GitHub ([Updates](#updates)). Setup preselects
 the community-sharing choice. Review it there and under **Settings › Data Sharing** before
 collecting production inventory. Connection secrets are encrypted in the database with a key
 in login Keychain; the database itself is not encrypted by LoonInspect.
@@ -64,7 +65,7 @@ instance requires the matching database and secrets described under [Backup](#ba
 | Path in the bundle | Holds |
 | --- | --- |
 | `Contents/MacOS/LoonInspect` | The shell: the window, the menu, the supervisor (`macos/shell/`). |
-| `Contents/Frameworks/Sparkle.framework` | [Sparkle](https://github.com/sparkle-project/Sparkle) 2, the update framework [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) builds on, at the release `macos/shell/Package.resolved` pins and without its two XPC services, which are for sandboxed apps. Embedded, signed as the rest of the bundle is, and not started: this version does not update itself ([Updates](#updates)). |
+| `Contents/Frameworks/Sparkle.framework` | [Sparkle](https://github.com/sparkle-project/Sparkle) 2, the update framework [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) builds on, at the release `macos/shell/Package.resolved` pins and without its two XPC services, which are for sandboxed apps. Signed as the rest of the bundle is, and started only in a build that carries the update key ([Updates](#updates)). |
 | `Contents/Resources/backend` | Laid out as the image's `/app`: `app/` with the SPA in `app/static` and `build_info.json` stamped as the Dockerfile stamps it, `migrations/`, `alembic.ini`, `docs/baseline-rules.yml`. |
 | `Contents/Resources/python` | CPython 3.12 from python-build-standalone and the runtime packages `uv.lock` names, installed as macOS arm64 wheels against the lockfile's hashes, bytecode compiled at build time. |
 | `Contents/Resources/postgres` | PostgreSQL 17 from zonky's embedded-postgres-binaries (EnterpriseDB's build): `initdb`, `pg_ctl`, `postgres`, and no `psql` or `pg_dump`. |
@@ -89,11 +90,12 @@ The app's own files are all in `~/Library/Application Support/LoonInspect`, mode
 | `logs/` | `shell.log`, `postgres.log`, `backend.log` (the container's JSON stdout, line for line) and `initdb.log`. Each is moved to `<name>.1` at a launch that finds it over 20 MB. |
 | `data/` | The backend's `./data`: it runs with the support directory as its working directory, so the audit log lands here as it lands on the container's volume. |
 | `preferred-port` | Last launch's port, which the next launch reuses if it is free, so the UI's origin and its per-origin browser storage survive a relaunch. |
+| `update-attempt.json` | The update a person answered **Install Update** for, until the next launch reads it and says whether it is that version ([Updates](#updates)). |
 
 The window adds the paths macOS and WebKit name after the bundle identifier for any app with a
 web view: `~/Library/WebKit/io.loonsec.looninspect` (the page's site data),
-`~/Library/Caches/io.loonsec.looninspect` (WebKit's HTTP cache),
-`~/Library/Preferences/io.loonsec.looninspect.plist` (the window's frame and Check for Updates Daily), and the per-user
+`~/Library/Caches/io.loonsec.looninspect` (WebKit's HTTP cache, and Sparkle's downloads),
+`~/Library/Preferences/io.loonsec.looninspect.plist` (the window's frame, Check for Updates Daily and Sparkle's own keys), and the per-user
 temporary and cache entries under `/var/folders` that WebKit's own processes make.
 
 **The socket path.** `sockaddr_un.sun_path` is 104 bytes on macOS, terminator included, and
@@ -277,7 +279,9 @@ made of, removes the two XPC services, and stops with a sentence if the shell ha
 `Contents/Frameworks`, if one of Sparkle's three executables is not where it signs them, or if
 the framework's version is not the pinned one. To move the pin, change the version in
 `Package.swift`, run `swift package --package-path macos/shell resolve`, and commit both files.
-In this version the framework is embedded and not started ([Updates](#updates)).
+The shell starts it only in a build that carries the update key, from
+`macos/shell/Sources/LoonInspect/SparkleUpdater.swift`, the one file that imports it
+([Updates](#updates)).
 
 **Notarization** is the release step. It runs in the `macOS release` GitHub Action or locally
 on a Mac with the signing identity. This command prompts for an app-specific password:
@@ -378,24 +382,73 @@ With `UPDATE_CHECK=false`, or a URL naming a stand-in of your own, a test starts
 nowhere ([`macos/README.md`](../macos/README.md#build-and-run)). `shell.log` says at every start
 what the backend was told and from where (*update check: the backend is told …*).
 
-**In-app update is off.** The bundle carries Sparkle and this version does not start it: it
-makes no updater, so no feed is read, nothing is scheduled and the menu has no item for it. Each
-time the app is opened `shell.log` says so and why (a `--headless` run has no window or menu,
-and says nothing about it): *in-app update: off. This
-build carries no update feed address (SUFeedURL) and no update signing key (SUPublicEDKey), so
-the updater was not started and the menu has no item for it. Take an update by hand from the
-release's disk image (Help › Using LoonInspect on This Mac). Sparkle 2.10.1 is in the bundle and
-is not running.* The two names are keys of the bundle's own `Info.plist`, which the signature
-seals, and nothing stamps them yet. A build that carried only one of them would say which, and
-that it is a fault in the build rather than a setting. Their values are committed in
-`macos/update-feed.conf`, where the release scripts read them: the feed's address, and the public
-key, which is empty until the key exists. Once a key is there a release carries a signed feed
-([`macos/README.md`](../macos/README.md#the-update-feeds-key)).
-[#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where the updater is turned on.
+Neither the switch nor `UPDATE_CHECK` touches **Check for Updates…**, below: off means the app
+asks nothing on its own, and a click is a person asking (ruled on
+[#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074), 2026-12-05).
 
-**Taking an update** is by hand, with the newer disk image from the release page. The banner's
-link is that page for the release it names, on `github.com/LoonSecIO/LoonInspect/releases`, built
-by the app from the release's tag; the update answer never chooses it.
+**Check for Updates…** A build that carries LoonSec's update key has **LoonInspect › Check for
+Updates…**, under **About LoonInspect**. Choosing it reads the app's update feed with
+[Sparkle](https://github.com/sparkle-project/Sparkle) 2:
+`https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml`, which GitHub
+answers with the feed of the latest release that is not a prerelease, handed over from
+`release-assets.githubusercontent.com`. The feed, and the archive when a person takes the update,
+are requests to those two hosts, each carrying `User-Agent: LoonInspect/<version> Sparkle/<version>`,
+`Accept`, `Accept-Encoding` and `Accept-Language` from this Mac's address, and no identifier of
+LoonInspect's. Only a person's click sends them. GitHub adds its own: `github.com` answers with
+cookies (`_gh_sess`, and `_octo` and `logged_in`, which last a year) that the app keeps
+(`~/Library/HTTPStorages/io.loonsec.looninspect.binarycookies`, which the uninstaller removes) and
+sends back with each later request to `github.com`, the next check's included, and the
+`release-assets.githubusercontent.com` address it hands over carries GitHub's signed query
+string. Sparkle's own schedule is off in the bundle's `Info.plist`, reset in the preferences at
+every start and refused by the shell, so an idle app sends GitHub nothing and the check above
+stays the app's one automatic request about updates. The item works with Check for Updates
+Daily off and with `UPDATE_CHECK=false`, while the server starts and after it has failed: the
+updater starts before the services, so a release whose server will not start can still be
+replaced. Every step is an `in-app update:` line in `shell.log`, and each launch's first one
+says *ready* and the feed's address, or *off* and why.
+
+**What decides what is installed.** The feed's address and the public half of LoonSec's EdDSA
+update key are stamped into the bundle's `Info.plist` from `macos/update-feed.conf`
+(`macos/scripts/stamp-update-feed.sh`) and sealed by its signature, together with
+`SURequireSignedFeed` (the feed itself must be signed), `SUVerifyUpdateBeforeExtraction` (the
+archive is verified before it is unpacked) and `SUSignedFeedFailureExpirationInterval` 0 (a feed
+that fails its signature is never taken in a reduced form, however long it has failed). The feed
+is the shell's own answer to Sparkle, never a `SUFeedURL` in the app's preferences, which the
+shell removes unread. So whoever serves the feed can refuse to answer, and cannot offer anything
+the key did not sign. While the committed key is empty, as it is until the key exists, a build
+carries neither line, has no menu item, and says so: *in-app update: off. This build carries no
+update feed address (SUFeedURL) and no update signing key (SUPublicEDKey)…*. A release candidate
+is read only when `UPDATE_FEED_URL` in the app's own environment names its feed, as
+`UPDATE_CHECK_URL` names where the check asks, and only then are items in the channel `candidate`
+accepted; the key decides either way. Another feed and key go into a build only when it is signed
+ad-hoc (`UPDATE_FEED_CONFIG`, for a walk with a throwaway key); `build-app.sh` refuses them for any
+other identity, and every build says which values it stamped.
+
+**Taking an update, in the app.** Sparkle's standard windows carry the path that works: the
+update found (**Install Update**, **Skip This Version**), the download and its check, then
+**Ready to Install** with **Install and Relaunch**. From **Install Update** on, the update goes in
+when LoonInspect quits: at once with **Install and Relaunch**, or at the next quit, and
+LoonInspect's window says so. The stop is the quit's: Sparkle's installer sends an ordinary quit
+and waits, the window empties its page, the backend stops, then PostgreSQL, and only then is the
+bundle replaced. When **Install Update** is answered, the attempt is written beside the data
+(`update-attempt.json`), and a failure or **Cancel** while it downloads removes it again, with
+nothing installed; the next launch reads it once and says in `shell.log` *in-app update:
+this is <version>, the version the update of <time> asked for*, or *…set out to replace <from>
+with <to>, and this is <now>*, and hands the same to the window's page: a read-only, frozen
+`window.looninspectLastUpdate`, `{at, from, fromBuild, asked, askedBuild, now, nowBuild, installed}`
+(the time, the three versions and their build numbers, and whether this is the build asked for),
+defined at document start on the app's own origin, in that launch's session only. Nothing in the
+page reads it yet; [#1088](https://github.com/LoonSecIO/LoonInspect/issues/1088) shows it. An `UPDATE_CHECK` or `UPDATE_CHECK_URL` the app was started with is carried across
+that one relaunch, which Launch Services makes without the `open --env` it was started with. A
+failure, or nothing to install, is a sheet on LoonInspect's window and never Sparkle's app-modal
+alert, which would hold a quit until it was answered; each says what failed and what to check
+([`troubleshooting.md`](troubleshooting.md) §51).
+
+**By hand**, with the newer disk image from the release page: for a version with no **Check for
+Updates…** (1.5.x and earlier, and any build made while the key is empty), for the first install,
+and for a Mac whose update failed. The banner's link is that page for the release it names, on
+`github.com/LoonSecIO/LoonInspect/releases`, built by the app from the release's tag; the update
+answer never chooses it.
 
 1. **Quit LoonInspect**, from the menu or with ⌘Q. Closing the window is not quitting: the
    backend and Postgres keep running, and the app must not be replaced under them.
@@ -407,9 +460,14 @@ What an update keeps: everything outside the bundle. The data directory, the thr
 items, `preferred-port` and the preferences are the ones the older app made, so accounts, connections with their
 credentials, settings, inventory, the port and Check for Updates Daily all carry over, and a browser session opened with
 **Open in Browser** stays signed in because the origin did not move. What it replaces: the
-bundle, and so the backend, the frontend, the runtimes and the shell.
+bundle, and so the backend, the frontend, the runtimes and the shell. Sparkle adds its own keys to
+the same preferences (`SUEnableAutomaticChecks`, kept off, `SUHasLaunchedBefore`,
+`SUSendProfileInfo`, `SULastCheckTime`, and `SUSkippedVersion` once a version is skipped) and
+keeps downloads under `~/Library/Caches/io.loonsec.looninspect/org.sparkle-project.Sparkle`; the
+uninstall helper removes both, and `update-attempt.json`, with the rest.
 
-**Stepping back** is the same three steps with the older disk image, and it obeys the image's
+**Stepping back** is always by hand, since Sparkle refuses every downgrade: the same three steps
+with the older disk image. It obeys the image's
 rule (`operations.md` §5): a build that finds a schema revision it does not carry reads the
 database's release record, starts without migrating when its own `RELEASE` is at or above the
 record, and refuses with a sentence naming both when it is below. 1.2.0's first migration records that
@@ -480,13 +538,6 @@ and [failure recovery](troubleshooting.md#macos-clean-uninstall-and-reinstall).
   failed to sign in after the port changed. If this happens, enter the password manually. Password fill
   and save in the signed app remain open questions.
   [Measurement details](#saved-passwords-and-passkeys-in-the-window).
-- **No update mechanism.** The app says that a newer release exists, and taking it is
-  [by hand](#updates). The spike of 2026-12-01 found that Sparkle 2 with an EdDSA-signed feed can
-  take it, and what it needs first ([`spikes/macos-in-app-update.md`](spikes/macos-in-app-update.md));
-  [#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074) is where it is built. Its first
-  piece put Sparkle in the bundle, signed and not started
-  ([Version, signature, release](#version-signature-release)); until the rest lands, taking an
-  update has not changed.
 - **No `pg_dump`.** EnterpriseDB's client binaries (zonky's own upstream) with a Back Up command
   in the app menu would give `operations.md` §2 to the app.
 - **The keychain items trust `/usr/bin/security`**, so any process of the same user reads them

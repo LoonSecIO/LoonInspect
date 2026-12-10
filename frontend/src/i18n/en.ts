@@ -856,7 +856,7 @@ export const en = {
       // LoonInspect.app, whose `kind` is mac-app (#820): its own steps, docs/macos-app.md › Updates, and its own words
       // wherever the container's above are false for it ("this container", .env, docker compose). The rest hold as they are.
       app: {
-        help: "About once a day this instance asks LoonSec's update service whether a newer release exists. The request carries the keys shown below, five at most, and nothing else: no instance identifier and no inventory. LoonSec keeps tallies by release, kind and stage, with no record of a single check and no address. LoonInspect › Check for Updates Daily turns it off, and the app asks only while it is open and this Mac is awake. Updating is by hand, with the release's disk image; nothing here runs anything.",
+        help: "About once a day this instance asks LoonSec's update service whether a newer release exists. The request carries the keys shown below, five at most, and nothing else: no instance identifier and no inventory. LoonSec keeps tallies by release, kind and stage, with no record of a single check and no address. LoonInspect › Check for Updates Daily turns it off, and the app asks only while it is open and this Mac is awake. This page installs nothing: an update is taken by hand, below, or from LoonInspect › Check for Updates… in a version that has it.",
         reasons: {
           disabled:
             "Checking is off: LoonInspect › Check for Updates Daily has no check mark, or UPDATE_CHECK is set in the app's environment, so nothing is asked and no notice appears. To turn it on, choose Check for Updates Daily in the LoonInspect menu; while it is dimmed, the environment decides. logs/shell.log says which at every start (troubleshooting.md §25 step 9).",
@@ -880,10 +880,13 @@ export const en = {
           "Open it. Its first launch runs the newer release's migrations before the window loads."
         ],
         releasePage: "The release's page, with its disk image",
+        // What LoonInspect › Check for Updates… sends, and to whom, said before it is sent (#819's rule, #1087).
+        inApp:
+          "In a version whose LoonInspect menu has Check for Updates…, choosing it reads the app's signed update feed, and installing downloads the update: requests to github.com, which hands the files over from release-assets.githubusercontent.com, each carrying User-Agent: LoonInspect/<version> Sparkle/<version> and Accept-Language, and no identifier of LoonInspect's. Only a person choosing Check for Updates… sends them, with Check for Updates Daily off too; nothing in the app sends them on its own, and this page never does. github.com sets cookies of its own, two of them for a year, and the app sends them back with each later request to github.com; the address it hands over carries GitHub's signed query string. What is installed is what LoonSec's update key verifies, and it goes in when LoonInspect quits.",
         rollback:
           "Stepping back is the same steps with the older disk image. An older app that finds a database a newer one migrated starts when the newer release recorded that the older can read it, and otherwise refuses, naming both releases: then put the newer app back, or restore the copy of pgdata.",
         rollbackLink: "Updates and stepping back, in the app's guide",
-        selfHostedOnly: "These steps are for LoonInspect.app on this Mac, which does not update itself. Replacing the app keeps its data, its keychain items and its settings, which live outside it."
+        selfHostedOnly: "These steps are for LoonInspect.app on this Mac, and work for every version of it. Replacing the app keeps its data, its keychain items and its settings, which live outside it."
       }
     },
     storage: {

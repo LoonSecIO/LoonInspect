@@ -1,0 +1,139 @@
+"""What build-app.sh stamps into the bundle's Info.plist for each state of macos/update-feed.conf (#1087).
+
+Run with python3 macos/tests/test_update_feed_stamp.py. It runs macos/scripts/stamp-update-feed.sh,
+the step build-app.sh takes, against copies of the scripts and of shell/Info.plist in a temporary
+directory, so each state of the committed file can be laid out without touching it. Nothing is built
+or signed, no keychain is read, and no signing identity is looked up: the identity is an argument.
+"""
+
+import base64
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+MACOS = Path(__file__).resolve().parents[1]
+FEED = "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"
+WALK_FEED = "http://127.0.0.1:8765/latest/download/appcast.xml"
+KEY = base64.b64encode(os.urandom(32)).decode()  # made up for each run: no key of anyone's
+DEVELOPER_ID = "Developer ID Application: Example Person (ABCDE12345)"
+# What every build carries, key or none: Sparkle's schedule off, and the three settings that leave the
+# signature the only say over what is installed (docs/spikes/macos-in-app-update.md).
+SEALED = {
+    "SUEnableAutomaticChecks": False,
+    "SUAllowsAutomaticUpdates": False,
+    "SURequireSignedFeed": True,
+    "SUVerifyUpdateBeforeExtraction": True,
+    "SUSignedFeedFailureExpirationInterval": 0.0,
+}
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("plutil"), "requires macOS and plutil")
+class StampTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="looninspect-stamp-tests-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "macos/scripts").mkdir(parents=True)
+        for name in ("stamp-update-feed.sh", "update-feed-conf.sh"):
+            shutil.copy2(MACOS / "scripts" / name, self.root / "macos/scripts" / name)
+        self.plist = self.root / "Info.plist"
+        shutil.copy2(MACOS / "shell/Info.plist", self.plist)
+
+    def commit(self, feed, key):
+        """The state of macos/update-feed.conf, in the place the copied scripts read as the committed file."""
+        (self.root / "macos/update-feed.conf").write_text(f"# a test's state\nSUFeedURL={feed}\nSUPublicEDKey={key}\n")
+
+    def stamp(self, identity, conf=None):
+        env = {name: value for name, value in os.environ.items() if name != "UPDATE_FEED_CONFIG"}
+        if conf is not None:
+            env["UPDATE_FEED_CONFIG"] = str(conf)
+        return subprocess.run(
+            ["bash", str(self.root / "macos/scripts/stamp-update-feed.sh"), str(self.plist), identity],
+            env=env, capture_output=True, text=True, timeout=30, check=False,
+        )
+
+    def stamped(self):
+        with open(self.plist, "rb") as handle:
+            return {name: value for name, value in plistlib.load(handle).items() if name.startswith("SU")}
+
+    def test_the_committed_plist_carries_no_feed_and_no_key(self):
+        # Both come from update-feed.conf at build time, so a plist edit cannot give a build a feed or a key.
+        with open(MACOS / "shell/Info.plist", "rb") as handle:
+            self.assertEqual({name for name in plistlib.load(handle) if name.startswith("SU")}, set())
+
+    def test_no_key_stamps_neither_and_the_rest_whatever_the_identity(self):
+        self.commit(FEED, "")
+        for identity in ("-", DEVELOPER_ID):
+            with self.subTest(identity=identity):
+                result = self.stamp(identity)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.stamped(), SEALED)
+                self.assertIn("in-app update is off in this build: macos/update-feed.conf has no update key (SUPublicEDKey "
+                              "is empty), so neither SUFeedURL nor SUPublicEDKey was stamped", result.stdout)
+
+    def test_both_committed_are_stamped_whatever_the_identity(self):
+        self.commit(FEED, KEY)
+        for identity in ("-", DEVELOPER_ID):
+            with self.subTest(identity=identity):
+                result = self.stamp(identity)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.stamped(), SEALED | {"SUFeedURL": FEED, "SUPublicEDKey": KEY})
+                self.assertIn(f"in-app update is on in this build, stamped from macos/update-feed.conf: SUFeedURL {FEED}, "
+                              f"SUPublicEDKey {KEY}.", result.stdout)
+
+    def test_another_feed_and_key_are_stamped_only_into_an_ad_hoc_build(self):
+        self.commit(FEED, "")
+        walk = self.root / "walk.conf"
+        walk.write_text(f"SUFeedURL={WALK_FEED}\nSUPublicEDKey={KEY}\n")
+        result = self.stamp("-", walk)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stamped(), SEALED | {"SUFeedURL": WALK_FEED, "SUPublicEDKey": KEY})
+        self.assertIn(f"stamped from {walk} (UPDATE_FEED_CONFIG, an ad-hoc build: not the committed values): "
+                      f"SUFeedURL {WALK_FEED}, SUPublicEDKey {KEY}.", result.stdout)
+
+        shutil.copy2(MACOS / "shell/Info.plist", self.plist)
+        refused = self.stamp(DEVELOPER_ID, walk)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn(f"UPDATE_FEED_CONFIG names {walk}, a feed address and update key other than the committed ones in "
+                      f"macos/update-feed.conf, and this build would be signed as {DEVELOPER_ID}. Only an ad-hoc build "
+                      "(SIGN_IDENTITY=-)", refused.stderr)
+        self.assertIn("Unset UPDATE_FEED_CONFIG to build with the committed values.", refused.stderr)
+        self.assertEqual(self.stamped(), {}, "a refusal stamps nothing")
+
+        # Naming the committed file itself is no other feed: a signed build may.
+        self.commit(FEED, KEY)
+        named = self.stamp(DEVELOPER_ID, self.root / "macos/update-feed.conf")
+        self.assertEqual(named.returncode, 0, named.stderr)
+        self.assertEqual(self.stamped(), SEALED | {"SUFeedURL": FEED, "SUPublicEDKey": KEY})
+
+    def test_a_key_or_feed_no_build_could_use_stops_the_build_with_its_sentence(self):
+        for feed, key, sentence in [
+            (FEED, "not-a-key", "the update key in macos/update-feed.conf (SUPublicEDKey) is not an Ed25519 public key"),
+            (FEED, KEY[:-2] + "==", "is not an Ed25519 public key"),
+            ("", KEY, "macos/update-feed.conf has an update key (SUPublicEDKey) and no feed address (SUFeedURL)"),
+            ("http://github.com/appcast.xml", KEY, "the feed address in macos/update-feed.conf (SUFeedURL) is "
+                                                   "'http://github.com/appcast.xml', which is not an address this build may read"),
+        ]:
+            with self.subTest(feed=feed, key=key):
+                self.commit(feed, key)
+                shutil.copy2(MACOS / "shell/Info.plist", self.plist)
+                result = self.stamp("-")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(sentence, result.stderr)
+                self.assertNotIn("SUFeedURL", self.stamped())
+
+    def test_build_app_stamps_before_it_builds_and_the_bundle_gets_that_plist(self):
+        script = (MACOS / "scripts/build-app.sh").read_text()
+        stamp = script.index('"$macos/scripts/stamp-update-feed.sh" "$info_plist" "$identity"')
+        self.assertLess(script.index('identity=$("$macos/scripts/sign-identity.sh")'), stamp)
+        self.assertLess(stamp, script.index('step "runtimes'))
+        self.assertIn('cp "$info_plist" "$app/Contents/Info.plist"', script)
+        self.assertNotIn('cp "$macos/shell/Info.plist" "$app/', script)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

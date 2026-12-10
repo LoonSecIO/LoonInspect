@@ -2,12 +2,12 @@ import AppKit
 import WebKit
 
 /// The window: one WKWebView on the backend's own UI, native startup and recovery views,
-/// a readable failure with direct access to logs, and the app menu's Check for Updates Daily,
-/// Open in Browser, Show Logs in Finder and Quit. On a first launch the window's page is handed
-/// this session's setup claim token. Quitting (the menu, ⌘Q, `osascript -e 'quit app
-/// "LoonInspect"'`, logout, SIGTERM) stops the children first.
+/// a readable failure with direct access to logs, and the app menu's Check for Updates… (in a build
+/// that updates itself), Check for Updates Daily, Open in Browser, Show Logs in Finder and Quit. On a
+/// first launch the window's page is handed this session's setup claim token. Quitting (the menu, ⌘Q,
+/// `osascript -e 'quit app "LoonInspect"'`, logout, SIGTERM, an update's installer) stops the children first.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, InAppUpdateUI {
     private let supervisor: Supervisor
     private let updater: InAppUpdating
     private var window: NSWindow!
@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var downloads: [ObjectIdentifier: ExportDestination] = [:]
     private var reportedFirstPage = false
     private var signalSources: [DispatchSourceSignal] = []
+    /// In-app update's sheets on the window now, which a quit ends rather than waits for.
+    private var updateSheets: [NSAlert] = []
+    /// The update an earlier session asked for, found at this launch, for the window's page.
+    private var lastUpdate: InAppUpdate.Attempt?
 
     init(supervisor: Supervisor, updater: InAppUpdating) {
         self.supervisor = supervisor
@@ -37,11 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before the services, so what shell.log says about updating does not wait on a server that will not
+        // start, and a release whose server will not start can still be replaced from the menu; and before the
+        // menu, which has Check for Updates… only for an updater that started.
+        reportLastUpdate()
+        updater.start(ui: self)
         buildMenu()
         buildWindow()
         show("Starting LoonInspect", "Preparing your local workspace on this Mac.", spinner: true)
-        // Before the services, so what shell.log says about updating does not wait on a server that will not start.
-        updater.start()
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
@@ -88,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
         quitting = true
+        // An update's sheet is answered by the quit and never holds it (#1087).
+        updateSheets.forEach { window.endSheet($0.window) }
         show("Stopping LoonInspect…", "Stopping the server, then the database.", spinner: true)
         stopServices { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
@@ -176,6 +185,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         webView.configuration.userContentController.removeAllUserScripts()
         pageFind.installScript()
         windowNavigation.installScript(port: port)
+        if let lastUpdate {
+            webView.configuration.userContentController.addUserScript(WKUserScript(
+                source: InAppUpdate.pageScript(lastUpdate, now: .of(Bundle.main.infoDictionary ?? [:]), port: port),
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         guard let token = supervisor.claimToken(),
               token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
             supervisor.log.info("no usable setup claim token in this session's backend log; none handed to the window")
@@ -197,7 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         serviceFailed = true
         port = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
-        show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect.", spinner: false)
+        // The updater started before the server and does not need it (#1087).
+        let newer = updater.isAvailable ? ", or choose LoonInspect › Check for Updates… for a newer release" : ""
+        show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect\(newer).", spinner: false)
         stopServices {}  // replaces the page first; after a crash the port is free already
     }
 
@@ -228,6 +244,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         afterStop.removeAll()
         completions.forEach { $0() }
     }
+
+    // MARK: - in-app update (#1087)
+
+    /// The update a person answered Install for in an earlier session, read once: `shell.log` says whether this
+    /// is the version it asked for, the window's page is told (`handClaimTokenToWindow`), and what it carried
+    /// from that session's environment (UPDATE_CHECK, UPDATE_CHECK_URL) is this launch's.
+    private func reportLastUpdate() {
+        switch InAppUpdate.takeAttempt(in: supervisor.support) {
+        case nil:
+            return
+        case .unreadable?:
+            supervisor.log.error("in-app update: \(InAppUpdate.attemptFileName) beside the data does not read as an update's "
+                + "record, so whether this is the version an update asked for is not known; it was removed. LoonInspect › "
+                + "About LoonInspect names the version running (docs/troubleshooting.md §51)")
+        case .attempt(let attempt)?:
+            let now = InAppUpdate.Build.of(Bundle.main.infoDictionary ?? [:])
+            let line = InAppUpdate.afterwardsLine(attempt, now: now)
+            if now.build == attempt.asked.build { supervisor.log.info(line) } else { supervisor.log.error(line) }
+            lastUpdate = attempt
+            supervisor.carriedAcrossUpdate = attempt.carried
+        }
+    }
+
+    func showUpdateSheet(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
+        if sheet.failure { supervisor.log.error(sheet.logLine) } else { supervisor.log.info(sheet.logLine) }
+        guard !quitting else { return answered() }
+        let alert = NSAlert()
+        alert.alertStyle = sheet.failure ? .warning : .informational
+        alert.messageText = sheet.title
+        alert.informativeText = sheet.message
+        alert.addButton(withTitle: "OK")
+        updateSheets.append(alert)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        alert.beginSheetModal(for: window) { [weak self, weak alert] _ in
+            self?.updateSheets.removeAll { $0 === alert }
+            answered()
+        }
+    }
+
+    func personAnsweredInstall(_ asked: InAppUpdate.Build) {
+        do {
+            let attempt = try InAppUpdate.recordAttempt(asked: asked, from: .of(Bundle.main.infoDictionary ?? [:]),
+                                                        environment: supervisor.appEnvironment, in: supervisor.support)
+            supervisor.log.info("in-app update: \(asked) is to replace this version, at the next quit at the latest; written "
+                + "beside the data as \(InAppUpdate.attemptFileName), so the next launch can say whether it is that version"
+                + (attempt.carried.isEmpty ? "" : ", with \(attempt.carried.keys.sorted().joined(separator: " and ")) from "
+                    + "this app's environment carried across the relaunch"))
+        } catch {
+            supervisor.log.error("in-app update: could not write \(InAppUpdate.attemptFileName) beside the data "
+                + "(\(error.localizedDescription)), so the next launch cannot say whether it is \(asked); the update goes ahead, "
+                + "and after it LoonInspect › About LoonInspect names the version running (docs/troubleshooting.md §51)")
+        }
+    }
+
+    func updateAttemptEnded() { InAppUpdate.removeAttempt(in: supervisor.support) }
 
     // MARK: - window and menu
 
@@ -295,8 +367,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item.keyEquivalentModifierMask = mask
             return item
         }
+        // A build that cannot update itself, or whose updater Sparkle refused, keeps the menu it had, with no item for it.
+        let updates = updater.isAvailable ? [item("Check for Updates…", #selector(AppDelegate.checkForUpdates))] : []
         _ = submenu("LoonInspect", [
             item("About LoonInspect", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+        ] + updates + [
             .separator(),
             item("Check for Updates Daily", #selector(toggleUpdateCheck)),
             .separator(),
@@ -356,12 +431,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case #selector(toggleUpdateCheck):
             menuItem.state = supervisor.checksForUpdatesDaily ? .on : .off
             return !quitting && !restarting && !supervisor.updateCheckSetByEnvironment
+        // A person asking, whatever the backend is doing and whatever Check for Updates Daily or UPDATE_CHECK
+        // say: off means the app asks nothing on its own, and a click is a person asking (ruled on #1074).
+        case #selector(checkForUpdates): return !quitting && updater.canCheck
         default: return true
         }
     }
 
     /// The choice goes to the app's preferences; the observer set at launch applies it.
     @objc private func toggleUpdateCheck() { supervisor.checksForUpdatesDaily.toggle() }
+
+    @objc private func checkForUpdates() {
+        guard !quitting, updater.canCheck else { return }
+        updater.checkForUpdates()
+    }
 
     @objc private func openInBrowser() {
         if let port { NSWorkspace.shared.open(URL(string: "http://127.0.0.1:\(port)/")!) }

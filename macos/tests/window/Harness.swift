@@ -30,9 +30,11 @@ enum HarnessFailure: Error, CustomStringConvertible {
 @MainActor
 final class HarnessRunner: NSObject, NSApplicationDelegate {
     private var delegates: [AppDelegate] = []
-    private var windows: [NSWindow] = []
-    private let port = Int(ProcessInfo.processInfo.environment["LOONINSPECT_TEST_PORT"]!)!
-    private let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LOONINSPECT_TEST_DIR"]!)
+    var windows: [NSWindow] = []
+    let port = Int(ProcessInfo.processInfo.environment["LOONINSPECT_TEST_PORT"]!)!
+    let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LOONINSPECT_TEST_DIR"]!)
+    /// The last line of a run that passed; printed as the process ends (exerciseQuitWithAnUpdateSheet).
+    static let summary = "PASS: real-AppDelegate window, lifecycle, in-app update, Find and navigation regression checks complete"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
@@ -40,12 +42,11 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
                 try await exerciseWindowRecovery()
                 try await exerciseLateStartup()
                 try await exerciseUpdateCheckSwitch()
+                try await exerciseInAppUpdate()
                 try await exerciseFind()
                 try await exerciseNavigation()
-                windows.forEach { $0.orderOut(nil) }
-                print("PASS: real-AppDelegate window, lifecycle, Find and navigation regression checks complete")
-                fflush(stdout)
-                exit(0)
+                // Last, because it ends the process: AppKit's own quit, with an update's sheet up (#1087).
+                try await exerciseQuitWithAnUpdateSheet()
             } catch {
                 windows.forEach { $0.orderOut(nil) }
                 fputs("FAIL: \(error)\n", stderr)
@@ -54,10 +55,10 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+    func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         if !condition() { throw HarnessFailure.failed(message) }
     }
-    private func eventually(_ message: String, timeout: TimeInterval = 15,
+    func eventually(_ message: String, timeout: TimeInterval = 15,
                             condition: @escaping @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
@@ -65,24 +66,26 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
             try await Task.sleep(for: .milliseconds(25))
         }
     }
-    private func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
     private func heading(_ status: StatusView) -> String {
         views(status).compactMap { $0 as? NSTextField }.first { ($0.font?.pointSize ?? 0) >= 20 }?.stringValue ?? ""
     }
     private func menuItem(_ action: String) -> NSMenuItem {
         NSMenuItem(title: action, action: NSSelectorFromString(action), keyEquivalent: "")
     }
-    private func launch(_ supervisor: Supervisor) throws -> (AppDelegate, WKWebView, StatusView) {
+    func launch(_ supervisor: Supervisor, updater given: FakeInAppUpdater? = nil) throws -> (AppDelegate, WKWebView, StatusView) {
         let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
-        let updater = FakeInAppUpdater()
+        let updater = given ?? FakeInAppUpdater()
         let delegate = AppDelegate(supervisor: supervisor, updater: updater)
         delegates.append(delegate)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         try check(updater.starts == 1, "A launch should tell the updater once that the app has launched; it was told \(updater.starts) times")
-        // In-app update is off (#1085): the app menu is 1.5.1's, with no item for an updater.
+        // The menu has Check for Updates… only for an updater that started, so it is built after the start (#1087).
+        try check(!updater.askedBeforeStart, "The window asked whether there is an updater before it was started")
+        // A build that cannot update itself keeps 1.5.1's app menu; one that can has Check for Updates… after About (#1087).
         let appMenu = NSApp.mainMenu?.items.first?.submenu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? []
-        try check(appMenu == ["About LoonInspect", "-", "Check for Updates Daily", "-", "Open in Browser", "Show Logs in Finder",
-                              "-", "Hide LoonInspect", "Quit LoonInspect"], "The app menu changed: \(appMenu)")
+        try check(appMenu == ["About LoonInspect"] + (updater.isAvailable ? ["Check for Updates…"] : []) + ["-", "Check for Updates Daily", "-",
+                              "Open in Browser", "Show Logs in Finder", "-", "Hide LoonInspect", "Quit LoonInspect"], "The app menu changed: \(appMenu)")
         guard let window = NSApp.windows.first(where: { !previous.contains(ObjectIdentifier($0)) && $0.title == "LoonInspect" }),
               let content = window.contentView,
               let web = views(content).compactMap({ $0 as? WKWebView }).first,
@@ -147,6 +150,9 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
                   "The window still held the local page when the service was stopped: \(atStop.value ?? "never stopped")")
         try NavigationHarness.assertDisabled(delegate: delegate, web: web, reason: "service failure")
         try check(heading(status) == "The local service stopped", "Runtime failure used a startup heading")
+        try check(!views(status).compactMap { ($0 as? NSTextView)?.string ?? ($0 as? NSTextField)?.stringValue }.joined()
+                    .contains("Check for Updates…") && views(status).contains { ($0 as? NSTextView)?.string.contains("quit and reopen") == true },
+                  "A build that cannot update itself points its failure at Check for Updates…")
         try check(!delegate.validateMenuItem(menuItem("reload")), "Reload enabled after service stopped")
         try check(!delegate.validateMenuItem(menuItem("openInBrowser")), "Browser enabled after service stopped")
         supervisor.onUnexpectedExit?("Duplicate fixture exit.")

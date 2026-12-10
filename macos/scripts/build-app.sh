@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds macos/build/LoonInspect.app and its disk image: the backend, the built frontend, a
 # relocatable CPython 3.12 and PostgreSQL 17 under a small Swift shell, with Sparkle 2 in
-# Contents/Frameworks (embedded and not started: #1074), every Mach-O file signed with the
-# hardened runtime. With a "Developer ID Application" identity in the keychain the build
+# Contents/Frameworks (#1074), every Mach-O file signed with the hardened runtime. The update feed's
+# address and key are stamped from macos/update-feed.conf (stamp-update-feed.sh, #1087); while its
+# key is empty the app's updater is off. With a "Developer ID Application" identity in the keychain the build
 # is the one a release ships, once macos/scripts/notarize.sh has had Apple notarize it; without
 # one it is signed ad-hoc, which checks the build and its signatures and does not run: under the
 # hardened runtime a process loads only its own team's libraries, and an ad-hoc signature has no
@@ -21,6 +22,8 @@
 #   SIGN_IDENTITY=- macos/scripts/build-app.sh       # ad-hoc on purpose, with a Developer ID in the keychain
 #   BUILD_NUMBER=72.1 macos/scripts/build-app.sh     # the workflow's <run number>.<attempt>, for CFBundleVersion
 #                                                    # (macos/scripts/build-number.sh); unset, 0 and the UTC minute
+#   SIGN_IDENTITY=- UPDATE_FEED_CONFIG=/path/walk.conf macos/scripts/build-app.sh
+#                                                    # another feed and a throwaway key, for a walk: ad-hoc only
 set -euo pipefail
 
 started=$(date +%s)
@@ -76,6 +79,13 @@ tree=clean
 [ "${REQUIRE_CLEAN_TREE:-0}" != 1 ] || [ "$tree" = clean ] ||
   die "a release requires a clean checkout, including untracked files; commit or remove build inputs and retry."
 echo "build-app: LoonInspect $version ($build_number) from ${commit:0:7} ($tree tree), signing as $signed_as"
+# The Info.plist the bundle gets, with the update feed's settings stamped now, so a refused feed or key
+# stops the build before it starts rather than after it.
+mkdir -p "$build"
+info_plist="$build/Info.plist"
+cp "$macos/shell/Info.plist" "$info_plist"
+plutil -replace CFBundleVersion -string "$build_number" "$info_plist"
+"$macos/scripts/stamp-update-feed.sh" "$info_plist" "$identity"
 
 step "runtimes: pinned by version and sha256"
 "$macos/scripts/fetch-runtime.sh"
@@ -174,8 +184,7 @@ swift_build=(swift build -c release --package-path "$shell_source" --scratch-pat
 bin=$("${swift_build[@]}" --show-bin-path)
 [ -x "$bin/LoonInspect" ] || die "swift build produced no $bin/LoonInspect"
 cp "$bin/LoonInspect" "$app/Contents/MacOS/LoonInspect"
-cp "$macos/shell/Info.plist" "$app/Contents/Info.plist"
-plutil -replace CFBundleVersion -string "$build_number" "$app/Contents/Info.plist"
+cp "$info_plist" "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 
 # SwiftPM leaves the framework beside the executable, as it unpacked it; the bundle wants it in
@@ -220,7 +229,7 @@ print(*[p["state"]["version"] + " " + p["state"]["revision"] for p in json.load(
 [ "$sparkle_version" = "${sparkle_pin% *}" ] ||
   die "the Sparkle.framework this build found is $sparkle_version, and macos/shell/Package.resolved pins ${sparkle_pin% *}: SwiftPM's scratch directory holds another build's framework. Remove $build/swift and build again."
 sparkle_revision=${sparkle_pin#* }
-echo "build-app: Sparkle $sparkle_version (${sparkle_revision:0:7}) embedded without its XPC services; in-app update is off in this build"
+echo "build-app: Sparkle $sparkle_version (${sparkle_revision:0:7}) embedded without its XPC services"
 release=$(sed -n 's/^RELEASE = "\(.*\)"$/\1/p' "$repo/backend/app/core/version.py")
 cat >"$res/build-manifest.json" <<JSON
 {

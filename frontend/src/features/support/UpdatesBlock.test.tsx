@@ -138,6 +138,24 @@ describe("from LoonInspect.app, the block says how the app is updated (#820)", (
     expect(linked(words.releasesPage)).toBe(SUPPORT_LINKS.releases);
   });
 
+  it("says what Check for Updates… sends and to whom, and that only a person sends it, before it is sent (#1087)", async () => {
+    await open(APP);
+
+    expect(screen.getByText(words.app.inApp)).toBeTruthy();
+    for (const said of [en.support.updates.app.inApp, de.support.updates.app.inApp]) {
+      expect(said).toMatch(/github\.com.*release-assets\.githubusercontent\.com/);
+      expect(said).toContain("User-Agent: LoonInspect/<version> Sparkle/<version>");
+      expect(said).toContain("Accept-Language");
+      expect(said).toContain("Check for Updates Daily");
+      // github.com's first answer sets its own cookies, and Sparkle's downloader sends them back: none may be denied.
+      expect(said).not.toMatch(/no cookie|ohne Cookie/i);
+    }
+    expect(en.support.updates.app.inApp).toContain("Only a person choosing Check for Updates… sends them");
+    expect(de.support.updates.app.inApp).toContain("Nur wer Check for Updates… wählt, sendet sie");
+    expect(en.support.updates.app.inApp).toContain("github.com sets cookies of its own, two of them for a year");
+    expect(de.support.updates.app.inApp).toContain("github.com setzt eigene Cookies, zwei davon für ein Jahr");
+  });
+
   it("has every one of its words in both languages, as many steps in each, and none of the container's", () => {
     for (const t of [en, de]) expect(JSON.stringify([t.support.updates.app, t.system.updateAppSteps, t.system.updateAppRelease])).not.toMatch(CONTAINERS);
     expect(de.support.updates.app.steps).toHaveLength(words.app.steps.length);
@@ -163,6 +181,7 @@ describe("from a container, the block reads as it did before (#820)", () => {
     expect(linked(words.rollbackLink)).toBe(SUPPORT_LINKS.rollbackDocs);
     expect(document.querySelector("ol")).toBeNull();
     expect(drawn()).not.toContain(words.app.stepsHeading);
+    expect(drawn()).not.toContain(words.app.inApp);
   });
 
   it.each(UPDATE_REASONS)("says the container's own sentence for %s", async (reason) => {
