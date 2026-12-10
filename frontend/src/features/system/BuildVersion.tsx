@@ -61,7 +61,7 @@ export function BuildVersion({ collapsed = false }: BuildVersionProps) {
       onClick={askToUpdate}
       aria-label={name}
       title={name}
-      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-primary hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded app-nav-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
     </button>
