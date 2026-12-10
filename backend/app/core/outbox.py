@@ -931,6 +931,8 @@ async def deliver_pending(db: AsyncSession) -> None:
     result = await db.execute(
         select(OutboxDelivery)
         .where(OutboxDelivery.status == "pending", OutboxDelivery.next_attempt_at <= now)
+        # A paused destination resumes with its original due times when enabled.
+        .where(OutboxDelivery.destination_id.in_(select(Destination.id).where(Destination.enabled.is_(True))))
         .order_by(OutboxDelivery.next_attempt_at, OutboxDelivery.id)
         .limit(_TICK_LIMIT)
     )

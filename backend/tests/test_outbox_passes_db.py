@@ -710,7 +710,7 @@ async def test_a_destination_disabled_after_fan_out_leaves_its_delivery_pending(
     assert delivery.last_attempted_at is None
     assert delivery.last_error is None
     assert destination.last_failure_at is None
-    # Still due, so every tick re-reads it for as long as it stays disabled.
+    # Still due when the destination is enabled again.
     assert delivery.next_attempt_at <= datetime.now(UTC)
 
     destination.enabled = True
@@ -719,6 +719,31 @@ async def test_a_destination_disabled_after_fan_out_leaves_its_delivery_pending(
 
     assert len(seen) == 1
     assert delivery.status == "delivered"
+
+
+async def test_paused_delivery_leaves_the_tick_slot_for_an_enabled_destination(db, monkeypatch) -> None:
+    from app.core.outbox import deliver_pending, enqueue_event, fan_out_pending
+
+    _mock_posts(monkeypatch)
+    paused, _event, waiting = await _one_pending_delivery(db)
+    paused.enabled = False
+    await db.commit()
+    db.add(_destination("active"))
+    await enqueue_event(db, EVENT_TYPE, {"event": EVENT_TYPE})
+    await db.commit()
+    await fan_out_pending(db)
+    _, ready = await _deliveries(db)
+    _lower_the_ceiling(monkeypatch, 1)
+
+    await deliver_pending(db)
+    assert ready.status == "delivered"
+    assert waiting.status == "pending"
+    assert waiting.attempt_count == 0
+
+    paused.enabled = True
+    await db.commit()
+    await deliver_pending(db)
+    assert waiting.status == "delivered"
 
 
 async def test_one_destination_failing_does_not_hold_up_the_other(db, monkeypatch) -> None:
