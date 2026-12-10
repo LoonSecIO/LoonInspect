@@ -279,7 +279,7 @@ async def _lock_second_step(db: AsyncSession, account: Account, ip: str, now: da
     logger.warning(
         "second step locked for an hour: this account's codes were refused too often, from every address"
         " together. If its owner did not send them, someone else holds its password: another administrator resets"
-        " it on Settings › Accounts. The lock ends on its own",
+        " it on Settings › Accounts, which ends the lock as well. Left alone, the lock ends on its own",
         extra={
             "account_id": account.id,
             "email": account.email,
@@ -301,6 +301,23 @@ async def _lock_second_step(db: AsyncSession, account: Account, ip: str, now: da
         refused=refused,
         addresses=addresses,
         locked_until=until.isoformat(),
+    )
+
+
+async def _clear_second_step(db: AsyncSession, identifier: str) -> None:
+    """Drop the account's second-step rows: its count from every address, the lock that count
+    set, and its challenges' counts. The address lockout's rows stay. The caller commits.
+
+    A sign-in through the second step does this, and so do the two acts by which another
+    administrator ends what was being counted (api/accounts.py): a password reset and removing
+    the factor. Disabling the account does not, since its password and factor come back as they
+    were. Nor does the owner's own password change: it takes a session and the current password,
+    and whoever holds both would get ten more answers with each change.
+    """
+    await db.execute(
+        delete(LoginAttempt).where(
+            LoginAttempt.identifier == _canonical_identifier(identifier), LoginAttempt.ip.startswith(_SECOND_STEP_ROWS)
+        )
     )
 
 
@@ -628,11 +645,7 @@ async def login_mfa(
 
     await _clear_failures(db, account.email, ip)
     # The account's count and its challenges' rows go with a sign-in, as the address's does.
-    await db.execute(
-        delete(LoginAttempt).where(
-            LoginAttempt.identifier == _canonical_identifier(account.email), LoginAttempt.ip.startswith(_SECOND_STEP_ROWS)
-        )
-    )
+    await _clear_second_step(db, account.email)
     session, raw_token = await create_session(
         db,
         account,
