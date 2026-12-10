@@ -1129,7 +1129,8 @@ export const de: Translations = {
       triggerWebhook: "Webhook",
       statusRunning: "Läuft",
       statusSucceeded: "Beendet",
-      statusFailed: "Fehlgeschlagen"
+      statusFailed: "Fehlgeschlagen",
+      statusInterrupted: "Unterbrochen"
     },
     laggards: {
       title: "Patch-Nachzügler",
@@ -2264,6 +2265,7 @@ export const de: Translations = {
     runLogEmpty: "Warten auf die erste Zeile…",
     runSucceeded: "Abgeschlossen",
     runFailed: "Fehlgeschlagen",
+    runInterrupted: "Unterbrochen",
     runSummary: (devices: number, groups: number) =>
       `${devices} Gerät${devices === 1 ? "" : "e"}, ${groups} Gruppe${groups === 1 ? "" : "n"}`,
     runDevicesFailed: (n: number) => `${n} fehlgeschlagen`,

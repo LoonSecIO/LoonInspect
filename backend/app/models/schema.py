@@ -2065,7 +2065,7 @@ class Run(Base):
     # The mutex dimension: device_sweep | catalog. Derived from the collection's kind.
     lock_class: Mapped[str] = mapped_column(String(16))
 
-    status: Mapped[str] = mapped_column(String(16), index=True)  # running | succeeded | failed
+    status: Mapped[str] = mapped_column(String(16), index=True)  # running | succeeded | failed | interrupted
 
     # The `_time` anchor. A scheduled run back-dates its events to the occurrence it
     # serves — the time it was *due*, not the time the tick got to it — so a sweep that

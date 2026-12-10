@@ -51,7 +51,7 @@ def test_serve_hands_the_keep_alive_to_uvicorn_and_logs_it(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     calls: list[dict] = []
-    monkeypatch.setattr(serve.uvicorn, "run", lambda app, **kwargs: calls.append({"app": app, **kwargs}))
+    monkeypatch.setattr(serve, "run_uvicorn", lambda app, **kwargs: calls.append({"app": app, **kwargs}))
     # configure_logging replaces the root handlers for the whole process, pytest's
     # capture handler among them.
     monkeypatch.setattr(serve, "configure_logging", lambda: None)

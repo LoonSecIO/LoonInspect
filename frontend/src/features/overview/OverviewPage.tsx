@@ -234,8 +234,11 @@ function OverviewContent() {
   );
 
   // Whether the hero currently owns the page. A succeeded run hands the page to the
-  // settled line; a failed one keeps it, so the failure is not silently swallowed.
-  const heroRun = watching && outcome?.status !== "succeeded" ? watching : null;
+  // settled line; a failed one keeps it, so the failure is not silently swallowed. An
+  // interrupted one (#1089) hands it back too: a stop is not a failure, and the recent-runs
+  // table names it.
+  const heroRun =
+    watching && outcome?.status !== "succeeded" && outcome?.status !== "interrupted" ? watching : null;
 
   // While no run is being watched, this page is the only thing that would notice a
   // scheduled sweep starting. One small request every fifteen seconds, and none at all

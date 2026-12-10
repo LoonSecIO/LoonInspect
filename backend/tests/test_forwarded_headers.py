@@ -1,6 +1,6 @@
 """Whose X-Forwarded-For the server believes, as `app.serve` hands it to uvicorn.
 
-No database. `app.serve.main()` runs with `uvicorn.run` replaced by a recorder, and what it
+No database. `app.serve.main()` runs with `run_uvicorn` replaced by a recorder, and what it
 recorded wraps a stand-in app the way uvicorn would: the stand-in answers with the client
 address and scheme it was handed, which is what the real app counts a sign-in failure
 against and writes on a session and an audit record.
@@ -44,7 +44,7 @@ def served(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         # capture handler among them.
         monkeypatch.setattr(serve, "configure_logging", lambda: None)
         recorded: dict = {}
-        monkeypatch.setattr(serve.uvicorn, "run", lambda target, **options: recorded.update(options))
+        monkeypatch.setattr(serve, "run_uvicorn", lambda target, **options: recorded.update(options))
         caplog.clear()
         caplog.set_level(logging.INFO, logger="app.serve")
         assert serve.main() == 0  # a warning, never a refusal
