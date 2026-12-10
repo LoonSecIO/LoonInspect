@@ -450,8 +450,9 @@ alert, which would hold a quit until it was answered; each says what failed and 
 **An update asks first while a collection run is in progress.** The moment is the quit that
 installs it, since Sparkle replaces the bundle only once the app has exited, and the exit waits on
 the app's answer to the quit: **Install and Relaunch** sends the app a quit event, and otherwise the
-update goes in at the next quit. Asking at **Install Update** would be too early (a run can start
-before the quit), and Sparkle's postpone hook is not called for the next quit. So the quit asks the
+update goes in at the next quit (any quit from the moment Sparkle unpacks the download, when its
+installer starts). Asking at **Install Update** would be too early (a run can start before the
+quit), and Sparkle's postpone hook is not called for the next quit. So the quit asks the
 backend which collection runs it is performing. None: nothing is shown and the update goes in.
 One: a sheet on the window says *A collection run is in progress on `<connection>`. Updating now
 stops it. What it has already written is kept, and it runs again on its schedule.* More than one:
@@ -493,8 +494,8 @@ no caller that needs it. What each caller can learn:
 
 - A program of another account on this Mac reaches the port but not the backend's environment, as
   `LOONINSPECT_INSTANCE_ID`'s row above records: 403, nothing.
-- A page in a browser cannot read the answer across origins, cannot send the header without a
-  preflight the backend does not allow, and from a name rebound to 127.0.0.1 gets 403: nothing.
+- A page in a browser, of any origin and from a name rebound to 127.0.0.1 too, has no token to
+  send: 403, nothing. Across origins it cannot even read that, unless `CORS_ORIGINS` names it.
 - A signed-in page is refused too, since the route is the shell's: it reads runs from `/api/runs`
   with its own permissions.
 - A program of this account can read the backend's environment, and with it `ENCRYPTION_KEY` and the

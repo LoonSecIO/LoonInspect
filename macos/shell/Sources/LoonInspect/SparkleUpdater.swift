@@ -22,7 +22,8 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private var feed: InAppUpdate.Feed?
     private var personAsked = false
     private var sheetShown = false
-    /// From Ready to Install until the attempt ends: the update the next quit installs (#1089).
+    /// From the unpacking of the archive until the attempt ends: the update the next quit installs (#1089). Sparkle's
+    /// installer is running from then on, and once this app is gone it finishes and installs, Ready to Install or not.
     private(set) var waitingToInstall: InAppUpdate.Waiting?
     private weak var ui: InAppUpdateUI?
 
@@ -78,7 +79,9 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
 
     // MARK: - for the user driver
 
-    fileprivate func readyToInstall(_ build: InAppUpdate.Build) { waitingToInstall = .init(build: build, relaunches: false) }
+    fileprivate func installsAtTheQuit(_ build: InAppUpdate.Build) {
+        if waitingToInstall?.build != build { waitingToInstall = .init(build: build, relaunches: false) }
+    }
 
     fileprivate func show(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
         sheetShown = true
@@ -288,7 +291,7 @@ private final class UserDriver: NSObject, SPUUserDriver {
     func showDownloadDidReceiveData(ofLength length: UInt64) { standard.showDownloadDidReceiveData(ofLength: length) }
 
     func showDownloadDidStartExtractingUpdate() {
-        if let found { stage = .unpacking(found) }
+        if let found { stage = .unpacking(found); owner.installsAtTheQuit(found) }
         standard.showDownloadDidStartExtractingUpdate()
     }
 
@@ -300,7 +303,7 @@ private final class UserDriver: NSObject, SPUUserDriver {
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         standard.showReady(toInstallAndRelaunch: reply)
         guard let found else { return }
-        owner.readyToInstall(found)
+        owner.installsAtTheQuit(found)
         owner.show(InAppUpdate.installsAtQuit(found), answered: {})
         standard.showUpdateInFocus()
     }

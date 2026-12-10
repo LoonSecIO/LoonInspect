@@ -16,8 +16,8 @@ protocol InAppUpdating: AnyObject {
     func start(ui: InAppUpdateUI)
     /// A person chose LoonInspect › Check for Updates…: the one thing that reads the feed.
     func checkForUpdates()
-    /// The update that goes in when this app quits, from Sparkle's Ready to Install until the attempt ends; nil
-    /// when a quit installs nothing. The quit reads it, and asks first (#1089).
+    /// The update that goes in when this app quits, from the unpacking of its archive (Sparkle's installer is then
+    /// running) until the attempt ends; nil when a quit installs nothing. The quit reads it, and asks first (#1089).
     var waitingToInstall: InAppUpdate.Waiting? { get }
 }
 
