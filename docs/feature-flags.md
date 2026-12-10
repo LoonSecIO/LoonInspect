@@ -4,7 +4,8 @@ Status: **verdicts ruled 2026-09-26 (#652) and 2026-09-27 (#692), with the #692 
 condition per Kyle's instruction of 2026-09-27; the v1.1.0 gate ruled 2026-11-15 (#797); the
 v1.2.0 gate ruled 2026-11-19 (#813); v1.3.0 gate recorded 2026-11-23 (#867); `patch_policy`
 promoted and removed between gates, 2026-11-24; the v1.4.0 gate ruled 2026-11-27 (#946);
-Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30. The v1.5.1 and v1.5.2 patches carry those verdicts forward**.
+Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30. The v1.5.1 and v1.5.2 patches carry those verdicts forward;
+the v1.6.0 gate is recommended, not yet ruled**.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -198,6 +199,18 @@ paid-preview status and account permissions. Patch Policy uses the current feed 
 No control was added, removed or re-defaulted since v1.5.1. All 21 keep the defaults, reasons
 and retirement decisions recorded in [the v1.5.0 table](#the-v150-gate). The Mac app now carries
 Sparkle with its updater off; that is not a switch an operator can turn on.
+
+## The v1.6.0 gate
+
+**Recommended, not yet ruled.** The inventory, checked against `6936ad68`, is the same 21 as at
+v1.5.1: thirteen boolean environment settings (`grep -c ': bool = '
+backend/app/core/config.py` reads 13 at both), `DATABASE_MODE`, five registry keys
+(`backend/app/core/feature_flags.py` is unchanged since v1.5.1), `INSTANCE_KIND` and the Mac
+app's update preference. No control was added, removed or re-defaulted. Two settings added since
+v1.5.1 are not switches: `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` (#1082) is a number, and the Mac app's
+in-app update (#1074) is on in a build exactly when `macos/update-feed.conf` carries a public key,
+which a build decides and an operator does not. The recommendation is to keep all 21 with the
+defaults, reasons and retirement decisions in [the v1.5.0 table](#the-v150-gate).
 
 ## Explain (#984)
 
