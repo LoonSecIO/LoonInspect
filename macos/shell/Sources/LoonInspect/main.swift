@@ -43,6 +43,7 @@ if CommandLine.arguments.contains("--headless") {
     // Top-level code runs on the main thread; say so, since the delegate is main-actor isolated.
     MainActor.assumeIsolated {
         let app = NSApplication.shared
+        // --headless has no updater: it has no window to ask from or to show what happened.
         let delegate = AppDelegate(supervisor: supervisor, updater: SparkleUpdater(log: supervisor.log))
         app.delegate = delegate
         app.setActivationPolicy(.regular)

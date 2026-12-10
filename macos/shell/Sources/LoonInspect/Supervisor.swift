@@ -434,13 +434,15 @@ final class Supervisor: @unchecked Sendable {
         let logURL = logDir.appendingPathComponent("backend.log")
         let handle = try appendHandle(logURL)
         backendLogStart = (try? handle.seekToEnd()) ?? 0
-        let inherited = ProcessInfo.processInfo.environment, checksDaily = checksForUpdatesDaily
+        let inherited = appEnvironment, checksDaily = checksForUpdatesDaily
         let instanceID = Self.newInstanceID()
         var env = Self.backendEnvironment(inherited: inherited, resources: resources, port: port, socketDir: socketDir,
                                           secrets: secrets, checksDaily: checksDaily, instanceID: instanceID)
-        let from = inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily" : "the app's environment, over Check for Updates Daily"
+        let carried = { (name: String) in ProcessInfo.processInfo.environment[name] == nil ? " (carried across the update it was reopened from)" : "" }
+        let from = inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily"
+            : "the app's environment\(carried("UPDATE_CHECK")), over Check for Updates Daily"
         log.info("update check: the backend is told INSTANCE_KIND=mac-app and UPDATE_CHECK=\(env["UPDATE_CHECK"] ?? ""), from \(from)"
-            + (inherited["UPDATE_CHECK_URL"] == nil ? "" : "; UPDATE_CHECK_URL is passed from the app's environment"))
+            + (inherited["UPDATE_CHECK_URL"] == nil ? "" : "; UPDATE_CHECK_URL is passed from the app's environment\(carried("UPDATE_CHECK_URL"))"))
         // Not settings: what the launcher's watchdog needs to stop this Postgres if the shell dies.
         lock.lock()
         let postgresPID = postgres?.processIdentifier
@@ -601,12 +603,24 @@ final class Supervisor: @unchecked Sendable {
         return env
     }
 
+    /// UPDATE_CHECK and UPDATE_CHECK_URL carried across an in-app update (#1087): what the app's environment held
+    /// when a person answered Install, read back at the launch after it. Sparkle reopens the app through Launch
+    /// Services, which drops `open --env`. Set before start(); the environment this launch has wins.
+    var carriedAcrossUpdate: [String: String] = [:]
+
+    /// The app's own environment as the update check reads it: this launch's, over what an update carried.
+    var appEnvironment: [String: String] { Self.appEnvironment(ProcessInfo.processInfo.environment, carried: carriedAcrossUpdate) }
+
+    static func appEnvironment(_ own: [String: String], carried: [String: String]) -> [String: String] {
+        carried.filter { InAppUpdate.carriedNames.contains($0.key) }.merging(own) { $1 }
+    }
+
     /// The app's own environment decides, and the menu item cannot change what the backend is told.
-    var updateCheckSetByEnvironment: Bool { ProcessInfo.processInfo.environment["UPDATE_CHECK"] != nil }
+    var updateCheckSetByEnvironment: Bool { appEnvironment["UPDATE_CHECK"] != nil }
 
     /// The running backend was told otherwise than it would be now: restartBackend applies the choice.
     var updateCheckChanged: Bool {
-        let now = Self.updateCheck(checksDaily: checksForUpdatesDaily, inherited: ProcessInfo.processInfo.environment)
+        let now = Self.updateCheck(checksDaily: checksForUpdatesDaily, inherited: appEnvironment)
         lock.lock(); defer { lock.unlock() }
         return backend != nil && now != backendUpdateCheck
     }

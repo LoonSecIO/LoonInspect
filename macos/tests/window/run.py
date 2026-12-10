@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
+SUMMARY = "PASS: real-AppDelegate window, lifecycle, in-app update, Find and navigation regression checks complete"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source-dir", type=Path, help="LoonInspect checkout to compile")
 parser.add_argument("--report", type=Path, help="Optional nonsecret JSON validation record")
@@ -55,6 +56,8 @@ else:
 <key>CFBundleIdentifier</key><string>io.loonsec.isolated-window-regression</string>
 <key>CFBundleExecutable</key><string>WindowRegression</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>9.8.7</string>
+<key>CFBundleVersion</key><string>90807.1.1</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSQuitAlwaysKeepsWindows</key><false/>
 </dict></plist>""")
@@ -68,7 +71,7 @@ else:
         "PageFindBridge.swift",
         "WindowNavigationController.swift",
     ]
-    harness_names = ["Fakes.swift", "Harness.swift", "FindHarness.swift", "NavigationHarness.swift"]
+    harness_names = ["Fakes.swift", "Harness.swift", "FindHarness.swift", "NavigationHarness.swift", "UpdateHarness.swift"]
     target = f"{platform.machine()}-apple-macosx13.0"
     metadata = {
         "build_target": target,
@@ -155,6 +158,11 @@ try:
     )
     print(result.stdout, end="")
     print(result.stderr, end="", file=sys.stderr)
+    # The harness ends with AppKit's own quit (UpdateHarness.swift), so an exit status of 0 alone could be a
+    # quit that came early; the summary line is printed only as a run that passed ends.
+    if result.returncode == 0 and SUMMARY not in result.stdout.splitlines():
+        print("FAIL: the harness exited 0 without its summary line", file=sys.stderr)
+        result = subprocess.CompletedProcess(result.args, 1, result.stdout, result.stderr)
     if args.report:
         args.report.write_text(
             json.dumps(
