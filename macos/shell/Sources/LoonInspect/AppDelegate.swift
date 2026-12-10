@@ -34,6 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var updateSheets: [NSAlert] = []
     /// The update an earlier session asked for, found at this launch, for the window's page.
     private var lastUpdate: InAppUpdate.Attempt?
+    /// Where the question an update asks first stands (#1089): its sheet on the window, or After This Run's wait
+    /// (since when, for what, and the runs it has seen).
+    private enum RunQuestion { case none, shown(NSAlert, InAppUpdate.Waiting), waiting(Date, InAppUpdate.Waiting, [String]) }
+    private var runQuestion = RunQuestion.none
+    /// Update Now was chosen, or After This Run's wait ended: the quit that follows installs without asking again.
+    private var installGoesAhead = false
+    /// The signal a quit came from, through the handler below: nobody at the window can answer it.
+    private var quitSignal: String?
+    /// How often After This Run asks again; the window harness shortens it.
+    var afterThisRunPoll = InAppUpdate.waitPollSeconds
 
     init(supervisor: Supervisor, updater: InAppUpdating) {
         self.supervisor = supervisor
@@ -49,16 +59,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         buildMenu()
         buildWindow()
         show("Starting LoonInspect", "Preparing your local workspace on this Mac.", spinner: true)
-        for sig in [SIGTERM, SIGINT, SIGHUP] {
+        for (sig, name) in [(SIGTERM, "SIGTERM"), (SIGINT, "SIGINT"), (SIGHUP, "SIGHUP")] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler {
-                // Not terminate() here: it waits for its reply in a nested run loop, and inside this
-                // main-queue block the main queue (where the reply arrives) would never run again.
-                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-                    MainActor.assumeIsolated { NSApp.terminate(nil) }
-                }
-                CFRunLoopWakeUp(CFRunLoopGetMain())
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.quitSignal = name }
+                Self.quitFromRunLoop()
             }
             source.resume()
             signalSources.append(source)
@@ -94,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
+        // An update asks first (#1089): with a collection run in progress, this quit is called off for the question.
+        if asksBeforeInstalling() { return .terminateCancel }
         quitting = true
         // An update's sheet is answered by the quit and never holds it (#1087).
         updateSheets.forEach { window.endSheet($0.window) }
@@ -243,6 +251,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let completions = afterStop
         afterStop.removeAll()
         completions.forEach { $0() }
+    }
+
+    /// NSApp.terminate as AppKit's own quit arrives, from the run loop: never inside a main-queue job, where
+    /// terminate() waits for its reply in a nested run loop and the main queue, where the reply comes, never runs.
+    private nonisolated static func quitFromRunLoop() {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    // MARK: - an update asks first (#1089)
+
+    /// Before an update is installed: at the quit that installs it, which every route to an install passes. Install
+    /// and Relaunch sends this app a quit event (Sparkle's installer replaces the bundle once the process is gone);
+    /// otherwise the update goes in at the next quit; Check for Updates…, from the menu or the page, leads to one of
+    /// the two. True when this quit is called off for the question; a quit while it is up or while After This Run
+    /// waits goes ahead, as does one nobody at the window can answer, or one the server cannot be asked about.
+    private func asksBeforeInstalling() -> Bool {
+        guard let waiting = updater.waitingToInstall, !installGoesAhead else { return false }
+        let log = supervisor.log
+        switch runQuestion {
+        case .shown:
+            log.info(InAppUpdate.quitWhileAsked(waiting))  // the caller ends its sheet with the update's others
+            runQuestion = .none
+            return false
+        case .waiting(let since, _, _):
+            log.info(InAppUpdate.waitEnded(since: since, at: Date(), "LoonInspect was quit, and the quit goes ahead: "
+                + "\(waiting.build) goes in at it, and a run still in progress ends interrupted (docs/runs.md §2)"))
+            runQuestion = .none
+            return false
+        case .none:
+            break
+        }
+        let unasked = quitSignal.map { "this quit came from \($0), which cannot wait for an answer" }
+            ?? InAppUpdate.systemQuit(NSAppleEventManager.shared().currentAppleEvent)
+            ?? (port == nil || serviceFailed ? "the local server is not running"
+                : restarting ? "the local server is restarting for Check for Updates Daily" : nil)
+        if let unasked {
+            log.info(InAppUpdate.goesIn(waiting, notAsked: unasked))
+            return false
+        }
+        // On the main thread, for 2 s at most: the server answers from memory and one small query.
+        switch supervisor.collectionRunsInProgress(timeout: 2) {
+        case .noAnswer(let why):
+            log.info(InAppUpdate.goesIn(waiting, notAsked: why))
+            return false
+        case .runs(let runs) where runs.isEmpty:
+            log.info(InAppUpdate.goesIn(waiting, notAsked: nil))
+            return false
+        case .runs(let runs):
+            ask(runs, waiting)
+            return true
+        }
+    }
+
+    /// LoonInspect's own sheet on the window, never an app-modal alert: a quit while it is up still quits.
+    private func ask(_ runs: [InAppUpdate.RunInProgress], _ waiting: InAppUpdate.Waiting) {
+        let sheet = InAppUpdate.runQuestion(runs, waiting: waiting)
+        supervisor.log.info(sheet.logLine)
+        updateSheets.forEach { window.endSheet($0.window) }  // the update's own sheets: this quit answers them
+        let alert = NSAlert()
+        alert.messageText = sheet.title
+        alert.informativeText = sheet.message
+        alert.addButton(withTitle: InAppUpdate.updateNowButton)
+        alert.addButton(withTitle: InAppUpdate.afterThisRunButton)
+        updateSheets.append(alert)
+        runQuestion = .shown(alert, waiting)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        alert.beginSheetModal(for: window) { [weak self, weak alert] response in
+            guard let self else { return }
+            self.updateSheets.removeAll { $0 === alert }
+            // Ended by a quit, which said so and goes ahead.
+            guard case .shown(let shown, let waiting) = self.runQuestion, shown === alert else { return }
+            self.runQuestion = .none
+            switch response {
+            case .alertFirstButtonReturn:
+                self.supervisor.log.info(InAppUpdate.choseUpdateNow(waiting, runs: runs))
+                self.installGoesAhead = true
+                Self.quitFromRunLoop()
+            case .alertSecondButtonReturn:
+                let since = Date()
+                self.supervisor.log.info(InAppUpdate.choseAfterThisRun(waiting, runs: runs, since: since, every: self.afterThisRunPoll))
+                self.runQuestion = .waiting(since, waiting, runs.map(\.jobId))
+                self.askAgainAfterThisRun()
+            default:
+                break
+            }
+        }
+    }
+
+    /// After This Run holds the update until no collection run is in progress, whichever runs those are, for as
+    /// long as that takes: a limit would install over the run the person chose to keep. A quit ends the wait.
+    private func askAgainAfterThisRun() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + afterThisRunPoll) { [weak self] in
+            guard let self, case .waiting(let since, _, _) = self.runQuestion, !self.quitting else { return }
+            guard self.updater.waitingToInstall != nil else {
+                self.runQuestion = .none
+                return self.supervisor.log.info(InAppUpdate.waitEnded(since: since, at: Date(),
+                    "the update is no longer waiting to be installed, so nothing is installed"))
+            }
+            if self.restarting { return self.askAgainAfterThisRun() }  // asked once the server is back
+            guard self.port != nil, !self.serviceFailed else { return self.waited(.noAnswer("the local server stopped")) }
+            let supervisor = self.supervisor
+            DispatchQueue.global(qos: .utility).async {
+                let answer = supervisor.collectionRunsInProgress(timeout: 3)
+                Task { @MainActor in self.waited(answer) }
+            }
+        }
+    }
+
+    private func waited(_ answer: InAppUpdate.RunsAnswer) {
+        guard case .waiting(let since, let waiting, let seen) = runQuestion, !quitting else { return }
+        switch answer {
+        case .runs(let runs) where !runs.isEmpty:
+            let started = runs.filter { !seen.contains($0.jobId) }
+            if !started.isEmpty { supervisor.log.info(InAppUpdate.stillWaiting(since: since, started: started)) }
+            runQuestion = .waiting(since, waiting, seen + started.map(\.jobId))
+            return askAgainAfterThisRun()
+        case .runs:
+            supervisor.log.info(InAppUpdate.waitEnded(since: since, at: Date(), "no collection run is in progress. Now, as "
+                + "\(InAppUpdate.afterThisRunButton) said: \(InAppUpdate.promise(waiting))"))
+        case .noAnswer(let why):
+            supervisor.log.info(InAppUpdate.waitEnded(since: since, at: Date(), "without an answer (\(why)), so "
+                + "\(waiting.build) goes in now, as at a quit the server does not answer, and a run still in progress ends "
+                + "interrupted (docs/runs.md §2)"))
+        }
+        runQuestion = .none
+        installGoesAhead = true
+        Self.quitFromRunLoop()
     }
 
     // MARK: - in-app update (#1087)

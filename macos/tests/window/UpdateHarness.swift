@@ -20,6 +20,7 @@ extension HarnessRunner {
         try await exerciseCheckForUpdatesItem()
         try await exerciseUpdateSheets()
         try await exerciseLaunchAfterAnUpdate()
+        try await exerciseUpdateAsksFirst()
     }
 
     private func exerciseCheckForUpdatesItem() async throws {
@@ -177,6 +178,159 @@ extension HarnessRunner {
                   "A launch after an attempt that ended with nothing installed said \(ordinary.line ?? "nothing"), told the page "
                   + "\(String(describing: ordinary.page)) and carried \(ordinary.carried)")
         print("PASS: Install writes the attempt beside the data; the next launch says, in shell.log and to the page, that it is the version asked for or that it is not, and carries UPDATE_CHECK and UPDATE_CHECK_URL once; an attempt that ended with nothing installed leaves the next launch nothing to say or carry")
+    }
+
+    /// An update asks first (#1089): at the quit that installs it, the real delegate asks the fake server whether a
+    /// collection run is in progress. AppKit's own quit is used once, with the delegate under test as the app's, to
+    /// show the quit called off for the question; otherwise a test asks the delegate as AppKit would, and a quit the
+    /// delegate makes reaches this runner, which counts it and calls it off.
+    private func exerciseUpdateAsksFirst() async throws {
+        let next = InAppUpdate.Build(version: "9.8.8", build: "90808.1.1")
+        let sweep = InAppUpdate.RunInProgress(jobId: "0193f1c2-7a10-7000-8000-00000000a001", connection: "Jamf Production",
+                                              lockClass: "device_sweep", startedAt: "2026-12-10T04:00:00.000000Z")
+        let catalog = InAppUpdate.RunInProgress(jobId: "0193f1c2-7a10-7000-8000-00000000a002", connection: "Jamf Test",
+                                                lockClass: "catalog", startedAt: "2026-12-10T04:00:30.000000Z")
+        let ruled = "A collection run is in progress on Jamf Production. Updating now stops it. What it has already written "
+            + "is kept, and it runs again on its schedule."
+        func waiting(_ answer: InAppUpdate.RunsAnswer, relaunches: Bool = true) async throws -> (AppDelegate, Supervisor, NSWindow) {
+            let supervisor = Supervisor(port: port, directory: directory)
+            supervisor.runsAnswer = answer
+            let updater = available()
+            updater.waitingToInstall = .init(build: next, relaunches: relaunches)
+            let (delegate, web, status) = try launch(supervisor, updater: updater)
+            try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+            delegate.afterThisRunPoll = 0.05
+            guard let window = web.window else { throw HarnessFailure.failed("the web view has no window") }
+            return (delegate, supervisor, window)
+        }
+        func question(_ window: NSWindow) throws -> (texts: [String], buttons: [NSButton]) {
+            guard let content = window.attachedSheet?.contentView else { throw HarnessFailure.failed("no sheet is on the window") }
+            return (views(content).compactMap { ($0 as? NSTextField)?.stringValue }, views(content).compactMap { $0 as? NSButton })
+        }
+        func choose(_ title: String, on window: NSWindow) throws {
+            guard let button = try question(window).buttons.first(where: { $0.title == title }) else {
+                throw HarnessFailure.failed("the question has no \(title)")
+            }
+            button.performClick(nil)
+        }
+
+        // No run in progress: nothing new is shown, and the quit goes ahead.
+        var (delegate, supervisor, window) = try await waiting(.runs([]))
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && window.attachedSheet == nil && supervisor.runsAsked == 1,
+                  "With no run in progress the quit did not go ahead without a sheet")
+        try check(supervisor.log.lines.contains("in-app update: no collection run is in progress, so nothing was asked; 9.8.8 (90808.1.1) "
+                  + "goes in at this quit, and LoonInspect reopens"), "shell.log did not say that nothing was asked: \(supervisor.log.lines)")
+        try await eventually("the quit stops the server") { supervisor.stopCount == 1 }
+
+        // A server that does not answer: no sheet, and shell.log says it did not ask and why.
+        (delegate, supervisor, window) = try await waiting(.noAnswer("the local server did not answer (The request timed out.)"), relaunches: false)
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && window.attachedSheet == nil,
+                  "A server that did not answer held the quit")
+        try check(supervisor.log.lines.contains("in-app update: 9.8.8 (90808.1.1) goes in at this quit without asking whether a collection "
+                  + "run is in progress: the local server did not answer (The request timed out.). A run in progress ends interrupted "
+                  + "(docs/runs.md §2)"), "shell.log did not say why nothing was asked: \(supervisor.log.lines)")
+
+        // A run in progress, through AppKit's own quit (Install and Relaunch's): called off, and the question is asked.
+        (delegate, supervisor, window) = try await waiting(.runs([sweep]))
+        NSApp.delegate = delegate
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        try await eventually("AppKit's quit is called off for the question") { window.attachedSheet != nil }
+        NSApp.delegate = self
+        let sheet = InAppUpdate.runQuestion([sweep], waiting: .init(build: next, relaunches: true))
+        var asked = try question(window)
+        try check(sheet.message == ruled + " After This Run waits until no collection run is in progress; then LoonInspect installs "
+                  + "9.8.8 (90808.1.1) and reopens.", "The question does not say the finding's sentence and the promise: \(sheet.message)")
+        try check(asked.texts.contains("A collection run is in progress") && asked.texts.contains(sheet.message)
+                  && asked.buttons.map(\.title) == ["Update Now", "After This Run"], "The question shows \(asked.texts), \(asked.buttons.map(\.title))")
+        try check(NSApp.modalWindow == nil, "The question runs an app-modal session")
+        try check(supervisor.log.lines.contains(sheet.logLine), "shell.log did not get the question as shown")
+        // Update Now goes on: the delegate quits, and the quit that follows asks nothing again and stops the server.
+        var quits = quitsAsked
+        try choose("Update Now", on: window)
+        try await eventually("Update Now quits") { self.quitsAsked == quits + 1 && window.attachedSheet == nil }
+        try check(supervisor.log.lines.contains("in-app update: Update Now was chosen; the device sweep on Jamf Production (job "
+                  + "\(sweep.jobId), since \(sweep.startedAt)) ends interrupted (docs/runs.md §2), and 9.8.8 (90808.1.1) goes in at the "
+                  + "quit that follows, and LoonInspect reopens"), "shell.log did not say Update Now")
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == 1, "Update Now's quit asked again")
+        try await eventually("Update Now's quit stops the server") { supervisor.stopCount == 1 }
+        print("PASS: an update asks first at the quit: no run, nothing shown; no answer, shell.log says why; a run, AppKit's quit called off for LoonInspect's own sheet with the finding's sentence and the connection's name; Update Now goes on")
+
+        // After This Run holds the update, through another run that starts meanwhile, then does what it said.
+        (delegate, supervisor, window) = try await waiting(.runs([sweep]), relaunches: false)
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateCancel, "A person's quit with a run in progress was not called off")
+        try await eventually("the question is on the window") { window.attachedSheet != nil }
+        asked = try question(window)
+        let promise = "LoonInspect quits, and 9.8.8 (90808.1.1) is installed as it quits"
+        try check(asked.texts.contains(ruled + " After This Run waits until no collection run is in progress; then \(promise)."),
+                  "The question at a person's quit does not promise the quit: \(asked.texts)")
+        quits = quitsAsked
+        try choose("After This Run", on: window)
+        try await eventually("the wait asks again") { supervisor.runsAsked >= 4 }
+        try check(quitsAsked == quits && supervisor.stopCount == 0 && window.attachedSheet == nil, "After This Run did not hold the update")
+        try check(supervisor.log.lines.contains { $0.hasPrefix("in-app update: After This Run was chosen; waiting from ")
+                  && $0.contains("(now the device sweep on Jamf Production (job \(sweep.jobId), since \(sweep.startedAt))), asking every 1 s; "
+                  + "then \(promise). A quit meanwhile installs it at once") }, "shell.log did not say when the wait began and what it promised")
+        supervisor.runsAnswer = .runs([sweep, catalog])
+        try await eventually("a run that starts while it waits is named") {
+            supervisor.log.lines.contains { $0.hasPrefix("in-app update: still waiting (since ") && $0.hasSuffix(
+                "another collection run started meanwhile, the catalog refresh on Jamf Test (job \(catalog.jobId), since \(catalog.startedAt))") }
+        }
+        supervisor.runsAnswer = .runs([catalog])
+        try await Task.sleep(for: .milliseconds(200))
+        try check(quitsAsked == quits, "After This Run went on while a run that started meanwhile was in progress")
+        supervisor.runsAnswer = .runs([])
+        try await eventually("the wait ends once no run is in progress, and LoonInspect quits") { self.quitsAsked == quits + 1 }
+        try check(supervisor.log.lines.contains { $0.hasPrefix("in-app update: the wait that began at ") && $0.hasSuffix(
+                  ": no collection run is in progress. Now, as After This Run said: \(promise)") }, "shell.log did not keep the promise")
+        let questions = supervisor.runsAsked
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == questions,
+                  "After This Run's quit asked again")
+        try await eventually("After This Run's quit stops the server") { supervisor.stopCount == 1 }
+        print("PASS: After This Run holds the update while any collection run is in progress, names one that starts meanwhile, then quits as its sheet promised, and shell.log says when the wait began and ended")
+
+        // A Quit while the question is up still quits; so does one while After This Run waits.
+        (delegate, supervisor, window) = try await waiting(.runs([sweep]))
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateCancel, "The question was not asked")
+        try await eventually("the question is on the window") { window.attachedSheet != nil }
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == 1, "A quit while the question was up did not quit")
+        try await eventually("that quit answers the question and stops the server") { window.attachedSheet == nil && supervisor.stopCount == 1 }
+        try check(supervisor.log.lines.contains(InAppUpdate.quitWhileAsked(.init(build: next, relaunches: true))), "shell.log did not say the quit came while it asked")
+        (delegate, supervisor, window) = try await waiting(.runs([sweep]))
+        _ = delegate.applicationShouldTerminate(NSApp)
+        try await eventually("the question is on the window") { window.attachedSheet != nil }
+        try choose("After This Run", on: window)
+        try await eventually("the wait asks again") { supervisor.runsAsked >= 3 }
+        quits = quitsAsked
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater, "A quit while After This Run waited did not quit")
+        try await eventually("that quit stops the server") { supervisor.stopCount == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        try check(quitsAsked == quits && supervisor.log.lines.contains { $0.hasPrefix("in-app update: the wait that began at ")
+                  && $0.contains(": LoonInspect was quit, and the quit goes ahead: 9.8.8 (90808.1.1) goes in at it") },
+                  "The wait did not end with the quit: \(supervisor.log.lines.suffix(3))")
+
+        // Quits nobody at the window can answer go ahead unasked: a signal, and the Mac logging out or shutting down.
+        (delegate, supervisor, window) = try await waiting(.runs([sweep]))
+        quits = quitsAsked
+        kill(getpid(), SIGTERM)  // every launched delegate's handler hears it, and each quit reaches this runner
+        try await eventually("the signal's quit reaches AppKit") { self.quitsAsked > quits }
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == 0 && window.attachedSheet == nil,
+                  "A quit by SIGTERM asked")
+        try check(supervisor.log.lines.contains(InAppUpdate.goesIn(.init(build: next, relaunches: true),
+                  notAsked: "this quit came from SIGTERM, which cannot wait for an answer")), "shell.log did not say why SIGTERM was not asked")
+        func quitEvent(_ reason: OSType?) -> NSAppleEventDescriptor {
+            let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                                               targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+                                               transactionID: AETransactionID(kAnyTransactionID))
+            if let reason { event.setParam(NSAppleEventDescriptor(enumCode: reason), forKeyword: AEKeyword(kAEQuitReason)) }
+            return event
+        }
+        try check(InAppUpdate.systemQuit(quitEvent(kAEReallyLogOut)) == "this quit came from the Mac logging out, which cannot wait for an answer"
+                  && InAppUpdate.systemQuit(quitEvent(kAEShutDown))?.contains("shutting down") == true
+                  && InAppUpdate.systemQuit(quitEvent(kAERestart))?.contains("restarting") == true
+                  && InAppUpdate.systemQuit(quitEvent(nil)) == nil && InAppUpdate.systemQuit(nil) == nil,
+                  "A logout, a restart or a shutdown is not told from a quit a person can answer")
+        print("PASS: a quit while the question is up, or while After This Run waits, goes ahead and installs; a quit by signal, logout, restart or shutdown is not asked, and shell.log says why")
     }
 
     /// A launch on `support`: its first `in-app update:` line, what its page was told, and what it carried.

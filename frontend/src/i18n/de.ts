@@ -2357,7 +2357,12 @@ export const de: Translations = {
       turnOff: "Ausschalten",
       turnOnMakesSecret: "Beim Einschalten entsteht auch ein Geheimnis, und sein Header wird einmal angezeigt.",
       lastRun: (when: string, outcome: string) => `Letzter Webhook-Lauf: ${when}, ${outcome}.`,
-      runOutcomes: { running: "läuft", succeeded: "erfolgreich", failed: "fehlgeschlagen" } as Record<string, string>,
+      runOutcomes: {
+        running: "läuft",
+        succeeded: "erfolgreich",
+        failed: "fehlgeschlagen",
+        interrupted: "unterbrochen"
+      } as Record<string, string>,
       noRun: "Kein Webhook-Lauf in den letzten 30 Tagen. Ein abgewiesener Webhook hinterlässt keinen: sein Grund steht im Container-Log.",
       lastRunUnreadable: "Der letzte Webhook-Lauf konnte nicht gelesen werden.",
       addressLabel: "1. Die Adresse, an die Jamf Pro sendet",

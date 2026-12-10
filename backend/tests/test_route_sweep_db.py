@@ -201,6 +201,8 @@ STOPS = {
         *("GET /api/fleet-catalog/migration/apps/{app_hash}", "GET /api/fleet-catalog/migration/titles/{slug}"),
         *("GET /api/fleet-catalog/briefing", "POST /api/fleet-catalog/briefing"),
     ],
+    # LoonInspect.app's shell asks it with a token no session holds; on a container it is not there (#1089).
+    "the sweep is no Mac app's shell": ["GET /api/shell/runs-in-progress"],
 }
 STOPPED = {route: why for why, routes in STOPS.items() for route in routes}
 

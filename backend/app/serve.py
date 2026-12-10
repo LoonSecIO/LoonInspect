@@ -50,7 +50,12 @@ class Server(uvicorn.Server):
             await stop_held_runs()
         except Exception:
             # Never the reason the process does not stop: a run left `running` is reclaimed at the next start.
-            logger.exception("stopping: the runs this process holds could not all be ended; shutting down regardless")
+            logger.exception(
+                "stopping: the runs this process holds could not all be ended; shutting down regardless. A run left "
+                "running is closed as failed by the next run to start once its heartbeat is RUN_STALE_AFTER_SECONDS "
+                "old. The traceback below names the cause; check database connectivity first "
+                "(docs/troubleshooting.md §1 step 7)"
+            )
         await super().shutdown(sockets=sockets)
 
 

@@ -23,6 +23,13 @@ export function findBaselineRun(runs: Run[]): Run | null {
   return runs.find((run) => takesTheHero(run) && run.comparison === "baseline" && run.status === "succeeded") ?? null;
 }
 
+/** The run the hero holds the page for, or null once it hands the page back. A succeeded run hands it to the settled
+ *  line; a failed one keeps it, so the failure is not silently swallowed. An interrupted one (#1089) hands it back
+ *  too: a stop is not a failure, and the recent-runs table names it. */
+export function heroHolds(watching: Run | null, outcome: Run | null): Run | null {
+  return watching && outcome?.status !== "succeeded" && outcome?.status !== "interrupted" ? watching : null;
+}
+
 /** The run in flight that the hero should show, if any. */
 export function findRunningHeroRun(runs: Run[]): Run | null {
   return runs.find((run) => takesTheHero(run) && run.status === "running") ?? null;

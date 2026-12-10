@@ -104,3 +104,23 @@ class RunLogResponse(BaseModel):
     # The client stops polling on this rather than on an empty page: a run mid-sweep can
     # produce no new lines for a minute and still be very much alive.
     complete: bool
+
+
+class ShellRunOut(BaseModel):
+    """A collection run this server is performing, as LoonInspect.app's shell is told it before an
+    update is installed (#1089, `app.api.shell`): the run, its connection's name for the
+    confirmation's sentence, its kind, and since when."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    job_id: uuid.UUID
+    connection_name: str
+    lock_class: str  # device_sweep | catalog
+    started_at: datetime
+
+
+class ShellRunsOut(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    # Oldest first. Empty when no collection run is in progress.
+    runs: list[ShellRunOut]

@@ -10,7 +10,8 @@ import Sparkle
 /// reset in the preferences at every start, and `InAppUpdate.refusal` turns away any other check); and a
 /// failure or "nothing to install" is LoonInspect's own sheet, not Sparkle's app-modal alert, which holds a
 /// quit until it is answered. The stop is the quit's: Sparkle sends an ordinary quit and waits for the
-/// process, and `applicationShouldTerminate` stops the backend, then PostgreSQL. No second stop path.
+/// process, and `applicationShouldTerminate` stops the backend, then PostgreSQL. No second stop path; the
+/// quit asks first while a collection run is in progress (#1089), and this updater says what it waits to install.
 @MainActor
 final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private let log: ShellLog
@@ -21,6 +22,8 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private var feed: InAppUpdate.Feed?
     private var personAsked = false
     private var sheetShown = false
+    /// From Ready to Install until the attempt ends: the update the next quit installs (#1089).
+    private(set) var waitingToInstall: InAppUpdate.Waiting?
     private weak var ui: InAppUpdateUI?
 
     init(log: ShellLog, info: [String: Any] = Bundle.main.infoDictionary ?? [:],
@@ -74,6 +77,8 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     }
 
     // MARK: - for the user driver
+
+    fileprivate func readyToInstall(_ build: InAppUpdate.Build) { waitingToInstall = .init(build: build, relaunches: false) }
 
     fileprivate func show(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
         sheetShown = true
@@ -201,8 +206,12 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         log.info("in-app update: installing \(Self.build(item)) over \(this) at \(Bundle.main.bundlePath); the installer waits "
-            + "for this app to quit, and the quit stops the server, then the database")
+            + "for this app to quit, and the quit asks first while a collection run is in progress, then stops the server, "
+            + "then the database")
     }
+
+    // Install and Relaunch: Sparkle told its installer to reopen the app once it has replaced it, at whatever quit.
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) { waitingToInstall?.relaunches = true }
 
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                  immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
@@ -213,6 +222,7 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         let error = error as NSError
         guard error.code != InAppUpdate.SparkleCode.noUpdate else { return }
+        waitingToInstall = nil
         ui?.updateAttemptEnded()
         // Sparkle shows nothing when its permission prompt is cancelled; the person still reads why.
         if error.code == InAppUpdate.SparkleCode.installationCanceled, !sheetShown, let driver {
@@ -290,6 +300,7 @@ private final class UserDriver: NSObject, SPUUserDriver {
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         standard.showReady(toInstallAndRelaunch: reply)
         guard let found else { return }
+        owner.readyToInstall(found)
         owner.show(InAppUpdate.installsAtQuit(found), answered: {})
         standard.showUpdateInFocus()
     }

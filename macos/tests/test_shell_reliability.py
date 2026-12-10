@@ -9,6 +9,7 @@ all files live in a temporary directory, and Supervisor is never instantiated.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -77,7 +78,8 @@ case "backend-env":
         inherited: inherited, resources: URL(fileURLWithPath: "/Resources"), port: 49152,
         socketDir: URL(fileURLWithPath: "/socket"),
         secrets: Supervisor.Secrets(encryptionKey: "key", appPassword: "password", superuserPassword: ""),
-        checksDaily: Supervisor.checksForUpdatesDaily(in: defaults), instanceID: "shell-generated-instance")
+        checksDaily: Supervisor.checksForUpdatesDaily(in: defaults), instanceID: "shell-generated-instance",
+        shellToken: "shell-generated-token")
     print(String(decoding: try JSONSerialization.data(withJSONObject: env, options: .sortedKeys), as: UTF8.self))
 case "in-app-update-off":
     // Each argument is KEY=value, an entry of a bundle's Info.plist; the last names the embedded Sparkle.
@@ -140,6 +142,25 @@ case "mcp-validate":
     print(MCPCommand.validToken(CommandLine.arguments[3]))
 case "instance-ids":
     for _ in 0..<3 { print(Supervisor.newInstanceID()) }
+case "shell-tokens":
+    for _ in 0..<3 { print(Supervisor.newShellToken()) }
+case "runs-answer":
+    // Arguments: the status ("-" for no answer at all), the body, and what the system said.
+    let status = Int(CommandLine.arguments[2]), body = Data(CommandLine.arguments[3].utf8)
+    switch InAppUpdate.runsAnswer(status: status, body: body, failure: CommandLine.arguments[4]) {
+    case .runs(let runs): runs.forEach { print("run: \($0.described)") }; if runs.isEmpty { print("none") }
+    case .noAnswer(let why): print("no answer: \(why)")
+    }
+case "run-question":
+    // Arguments: relaunches (true|false), then each run as connection=lockClass.
+    let runs = CommandLine.arguments.dropFirst(3).enumerated().map { index, run in
+        let parts = run.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        return InAppUpdate.RunInProgress(jobId: "job-\(index)", connection: parts[0], lockClass: parts[1], startedAt: "t\(index)")
+    }
+    let sheet = InAppUpdate.runQuestion(runs, waiting: .init(build: InAppUpdate.Build(version: "1.6.1", build: "10601.80.1"),
+                                                              relaunches: CommandLine.arguments[2] == "true"))
+    print(sheet.title)
+    print(sheet.message)
 case "health-wait":
     // Arguments: port, the start's identity, live|exited, seconds, a backend.log path. A child of this
     // harness stands where the backend stands: /bin/sleep while it runs, /usr/bin/true once it has exited.
@@ -308,7 +329,7 @@ class ShellReliabilityTests(unittest.TestCase):
             (
                 "off",
                 ["INSTANCE_KIND=container", "DATABASE_URL=elsewhere", "PYTHONPATH=/x", "PGDATA=/x", "HOME=/Users/t",
-                 "LOONINSPECT_INSTANCE_ID=untrusted-inherited-instance"],
+                 "LOONINSPECT_INSTANCE_ID=untrusted-inherited-instance", "LOONINSPECT_SHELL_TOKEN=untrusted-inherited-token"],
                 {"UPDATE_CHECK": "false", "HOME": "/Users/t"},
             ),
         ]
@@ -608,8 +629,76 @@ class ShellReliabilityTests(unittest.TestCase):
                 caller,
             )
 
+    def test_each_backend_start_gets_its_own_shell_token_and_no_log_line_carries_it(self):
+        # The proof that the question about runs comes from this shell (#1089): per start, secret, never written down.
+        tokens = self.run_harness("shell-tokens")
+        self.assertEqual(len(set(tokens)), 3, tokens)
+        for token in tokens:
+            self.assertRegex(token, r"^[0-9a-f]{64}$")
+        sources = MACOS / "shell/Sources/LoonInspect"
+        supervisor = (sources / "Supervisor.swift").read_text()
+        self.assertIn("let instanceID = Self.newInstanceID(), shellToken = Self.newShellToken()",
+                      supervisor.split("func startBackend(")[1].split("\n    }\n")[0])
+        self.assertEqual(supervisor.count("newShellToken()"), 2, "minted only in startBackend")
+        for line in supervisor.splitlines():
+            if "shellToken" in line:
+                self.assertNotRegex(line, r"log\.|print\(|\.write\(|arguments", line.strip())
+        others = [path.name for path in sources.glob("*.swift") if re.search(r"\bshellToken\b", path.read_text())]
+        self.assertEqual(others, ["Supervisor.swift"], "only the supervisor holds it")
+
+    def test_the_servers_answer_about_runs_is_read_and_each_failure_named(self):
+        run = {"jobId": "0193", "connectionName": "Jamf Production", "lockClass": "device_sweep", "startedAt": "2026-12-10T04:00:00Z"}
+        catalog = run | {"jobId": "0194", "connectionName": "", "lockClass": "catalog"}
+        for status, body, said in [
+            ("200", {"runs": [run, catalog]}, ["run: the device sweep on Jamf Production (job 0193, since 2026-12-10T04:00:00Z)",
+                                               "run: the catalog refresh (job 0194, since 2026-12-10T04:00:00Z)"]),
+            ("200", {"runs": []}, ["none"]),
+            ("403", {"detail": "Only LoonInspect.app's own shell asks this."},
+             ["no answer: the local server answered 403: Only LoonInspect.app's own shell asks this.; backend.log says why"]),
+            ("-", "", ["no answer: the local server did not answer (The request timed out.)"]),
+            ("200", "<html>a page</html>", ["no answer: the local server's answer is not the list of runs this version of the shell reads"]),
+            ("200", {"runs": [run | {"jobId": None}]}, ["no answer: the local server's answer is not the list of runs this version of the shell reads"]),
+        ]:
+            with self.subTest(status=status, body=body):
+                text = body if isinstance(body, str) else json.dumps(body)
+                self.assertEqual(self.run_harness("runs-answer", status, text, "The request timed out."), said)
+
+    def test_the_question_says_the_findings_sentence_and_what_after_this_run_does(self):
+        ruled = ("A collection run is in progress on Jamf Production. Updating now stops it. What it has already written is "
+                 "kept, and it runs again on its schedule.")
+        reopens = " After This Run waits until no collection run is in progress; then LoonInspect installs 1.6.1 (10601.80.1) and reopens."
+        quits = (" After This Run waits until no collection run is in progress; then LoonInspect quits, and 1.6.1 (10601.80.1) "
+                 "is installed as it quits.")
+        plural = "Updating now stops them. What they have already written is kept, and they run again on their schedules."
+        for relaunches, runs, said in [
+            ("true", ["Jamf Production=device_sweep"], ["A collection run is in progress", ruled + reopens]),
+            ("false", ["Jamf Production=catalog"], ["A collection run is in progress", ruled + quits]),
+            ("true", ["Jamf Production=device_sweep", "Jamf Production=catalog"],
+             ["2 collection runs are in progress", f"2 collection runs are in progress on Jamf Production. {plural}{reopens}"]),
+            ("true", ["A=device_sweep", "B=catalog"], ["2 collection runs are in progress", f"2 collection runs are in progress on A and B. {plural}{reopens}"]),
+            ("true", [f"{name}=device_sweep" for name in "ABCDE"],
+             ["5 collection runs are in progress", f"5 collection runs are in progress on A, B, C and 2 more. {plural}{reopens}"]),
+            # A name the server could not give: the sentence without its "on".
+            ("true", ["=device_sweep"], ["A collection run is in progress", "A collection run is in progress. Updating now stops it. "
+                                         "What it has already written is kept, and it runs again on its schedule." + reopens]),
+        ]:
+            with self.subTest(runs=runs):
+                self.assertEqual(self.run_harness("run-question", relaunches, *runs), said)
+
 
 class WindowOrderTests(unittest.TestCase):
+    def test_an_update_asks_at_the_quit_and_not_at_the_menu_item(self):
+        # One path (#1089): every route to an install passes the quit, and the page's action (issue 1088) will open the
+        # same flow as the menu item, so the question is in applicationShouldTerminate, before the stop, and never in
+        # the item's handler. macos/tests/window/run.py holds what it shows and what each answer does.
+        source = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text()
+        quit = source.split("func applicationShouldTerminate(")[1].split("\n    }\n")[0]
+        self.assertLess(quit.index("if asksBeforeInstalling() { return .terminateCancel }"), quit.index("quitting = true"))
+        item = source.split("@objc private func checkForUpdates() {")[1].split("\n    }\n")[0]
+        for asking in ["asksBeforeInstalling", "collectionRunsInProgress", "waitingToInstall"]:
+            self.assertNotIn(asking, item)
+        self.assertEqual(source.count("collectionRunsInProgress("), 2, "asked at the quit and by After This Run's wait")
+
     def test_the_window_lets_go_of_its_page_before_the_server_stops(self):
         # macos/tests/window/run.py shows it in WebKit on a Mac with a window session; this holds the
         # order where there is none. A page left loaded keeps asking the port, which is free once the
@@ -698,6 +787,7 @@ class HealthListener:
 # What the backend is told with the choice on, for the harness's port, paths and secrets.
 BACKEND_ENVIRONMENT = {
     "LOONINSPECT_INSTANCE_ID": "shell-generated-instance",
+    "LOONINSPECT_SHELL_TOKEN": "shell-generated-token",
     "DATABASE_MODE": "bundled",
     "DATABASE_URL": "postgresql+asyncpg://looninspect_app:password@/looninspect?host=/socket",
     "ENCRYPTION_KEY": "key",

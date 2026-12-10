@@ -66,6 +66,10 @@ _PUBLIC_EXACT = frozenset(
         # Logout stays public so it works with an already-expired session — clearing
         # cookies should never itself require a valid one.
         "/api/auth/logout",
+        # LoonInspect.app's shell, which has no session, before it installs an update (#1089).
+        # Exempt from session auth, not unauthenticated: the route itself refuses any caller
+        # without the token the shell gave this start of the server (app.api.shell).
+        "/api/shell/runs-in-progress",
     }
 )
 
