@@ -22,9 +22,13 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private var feed: InAppUpdate.Feed?
     private var personAsked = false
     private var sheetShown = false
-    /// From the unpacking of the archive until the attempt ends: the update the next quit installs (#1089). Sparkle's
-    /// installer is running from then on, and once this app is gone it finishes and installs, Ready to Install or not.
-    private(set) var waitingToInstall: InAppUpdate.Waiting?
+    /// From Ready to Install until the attempt ends: the update the next quit installs (#1089), and whether Install and
+    /// Relaunch was pressed, whichever of the two Sparkle says first. Not from the unpacking: Sparkle 2.10.1's installer
+    /// exits, installing nothing, if this app goes away before it has unpacked and checked the download
+    /// (Autoupdate/AppInstaller.m, `_willCompleteInstallation`), and Ready to Install is the next thing this app is told.
+    var waitingToInstall: InAppUpdate.Waiting? { ready.map { .init(build: $0, relaunches: relaunchAsked) } }
+    private var ready: InAppUpdate.Build?
+    private var relaunchAsked = false
     private weak var ui: InAppUpdateUI?
 
     init(log: ShellLog, info: [String: Any] = Bundle.main.infoDictionary ?? [:],
@@ -79,9 +83,7 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
 
     // MARK: - for the user driver
 
-    fileprivate func installsAtTheQuit(_ build: InAppUpdate.Build) {
-        if waitingToInstall?.build != build { waitingToInstall = .init(build: build, relaunches: false) }
-    }
+    fileprivate func installsAtTheQuit(_ build: InAppUpdate.Build) { ready = build }
 
     fileprivate func show(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
         sheetShown = true
@@ -214,18 +216,20 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     }
 
     // Install and Relaunch: Sparkle told its installer to reopen the app once it has replaced it, at whatever quit.
-    func updaterWillRelaunchApplication(_ updater: SPUUpdater) { waitingToInstall?.relaunches = true }
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) { relaunchAsked = true }
 
+    // Ready to Install, as Sparkle tells it when it downloaded on its own (off in this build; showReady otherwise).
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                  immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
         log.info("in-app update: \(Self.build(item)) is downloaded and will be installed when LoonInspect quits")
+        installsAtTheQuit(Self.build(item))
         return false
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         let error = error as NSError
         guard error.code != InAppUpdate.SparkleCode.noUpdate else { return }
-        waitingToInstall = nil
+        (ready, relaunchAsked) = (nil, false)
         ui?.updateAttemptEnded()
         // Sparkle shows nothing when its permission prompt is cancelled; the person still reads why.
         if error.code == InAppUpdate.SparkleCode.installationCanceled, !sheetShown, let driver {
@@ -291,13 +295,13 @@ private final class UserDriver: NSObject, SPUUserDriver {
     func showDownloadDidReceiveData(ofLength length: UInt64) { standard.showDownloadDidReceiveData(ofLength: length) }
 
     func showDownloadDidStartExtractingUpdate() {
-        if let found { stage = .unpacking(found); owner.installsAtTheQuit(found) }
+        if let found { stage = .unpacking(found) }
         standard.showDownloadDidStartExtractingUpdate()
     }
 
     func showExtractionReceivedProgress(_ progress: Double) { standard.showExtractionReceivedProgress(progress) }
 
-    // From Install Update on, the update goes in at the next quit whether or not Install and Relaunch is pressed,
+    // From Ready to Install on, the update goes in at the next quit whether or not Install and Relaunch is pressed,
     // and Sparkle's Ready to Install window cannot be closed (walked for #1087). LoonInspect's window says so, and
     // Sparkle's window, with its Install and Relaunch, is brought back in front of it.
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {

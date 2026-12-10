@@ -72,13 +72,17 @@ final class Supervisor: @unchecked Sendable {
     var appEnvironment: [String: String] { carriedAcrossUpdate.merging(environment) { $1 } }
 
     // What the server says about collection runs in progress, set by a test: no server is asked (#1089).
-    private var answer = InAppUpdate.RunsAnswer.runs([]), asked = 0
+    private var answer = InAppUpdate.RunsAnswer.runs([]), asked = 0, queued: [InAppUpdate.RunsAnswer] = []
     var runsAnswer: InAppUpdate.RunsAnswer {
         get { locked { answer } }
         set { locked { answer = newValue } }
     }
     var runsAsked: Int { locked { asked } }
-    func collectionRunsInProgress(timeout: TimeInterval) -> InAppUpdate.RunsAnswer { locked { asked += 1; return answer } }
+    /// Answers given once each, in order, before `runsAnswer` again.
+    func queueRunsAnswers(_ answers: [InAppUpdate.RunsAnswer]) { locked { queued += answers } }
+    func collectionRunsInProgress(timeout: TimeInterval) -> InAppUpdate.RunsAnswer {
+        locked { asked += 1; return queued.isEmpty ? answer : queued.removeFirst() }
+    }
 }
 
 /// Stands where SparkleUpdater stands in the app, so the harness never links Sparkle. It reads no feed:

@@ -699,6 +699,18 @@ class WindowOrderTests(unittest.TestCase):
             self.assertNotIn(asking, item)
         self.assertEqual(source.count("collectionRunsInProgress("), 2, "asked at the quit and by After This Run's wait")
 
+    def test_the_quit_asks_from_ready_to_install_and_not_from_the_unpacking(self):
+        # Sparkle 2.10.1's installer exits, installing nothing, when the app goes away before it has unpacked and checked
+        # the download (Autoupdate/AppInstaller.m, _willCompleteInstallation). So a quit installs from Ready to Install:
+        # showReady, or willInstallUpdateOnQuit when Sparkle downloaded on its own. The window harness fakes the updater.
+        source = (MACOS / "shell/Sources/LoonInspect/SparkleUpdater.swift").read_text()
+        def body(head):
+            return source.split(head)[1].split("\n    }\n")[0]
+        self.assertIn("installsAtTheQuit(found)", body("func showReady(toInstallAndRelaunch"))
+        self.assertIn("installsAtTheQuit(Self.build(item))", body("willInstallUpdateOnQuit item: SUAppcastItem"))
+        self.assertNotIn("installsAtTheQuit", body("func showDownloadDidStartExtractingUpdate()"))
+        self.assertEqual(source.count("installsAtTheQuit("), 3, "declared once, and called at Ready to Install alone")
+
     def test_the_window_lets_go_of_its_page_before_the_server_stops(self):
         # macos/tests/window/run.py shows it in WebKit on a Mac with a window session; this holds the
         # order where there is none. A page left loaded keeps asking the port, which is free once the

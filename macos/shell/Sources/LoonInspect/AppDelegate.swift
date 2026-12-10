@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var quitSignal: String?
     /// How often After This Run asks again; the window harness shortens it.
     var afterThisRunPoll = InAppUpdate.waitPollSeconds
+    /// After This Run's asks in a row that got no answer.
+    private var unanswered = 0
 
     init(supervisor: Supervisor, updater: InAppUpdating) {
         self.supervisor = supervisor
@@ -336,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 let since = Date()
                 self.supervisor.log.info(InAppUpdate.choseAfterThisRun(waiting, runs: runs, since: since, every: self.afterThisRunPoll))
                 self.runQuestion = .waiting(since, waiting, runs.map(\.jobId))
+                self.unanswered = 0
                 self.askAgainAfterThisRun()
             default:
                 break
@@ -344,7 +347,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     /// After This Run holds the update until no collection run is in progress, whichever runs those are, for as
-    /// long as that takes: a limit would install over the run the person chose to keep. A quit ends the wait.
+    /// long as that takes: a limit would install over the run the person chose to keep. A quit ends the wait, and so do
+    /// `InAppUpdate.waitUnansweredLimit` asks in a row that get no answer.
     private func askAgainAfterThisRun() {
         DispatchQueue.main.asyncAfter(deadline: .now() + afterThisRunPoll) { [weak self] in
             guard let self, case .waiting(let since, _, _) = self.runQuestion, !self.quitting else { return }
@@ -367,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard case .waiting(let since, let waiting, let seen) = runQuestion, !quitting else { return }
         switch answer {
         case .runs(let runs) where !runs.isEmpty:
+            unanswered = 0
             let started = runs.filter { !seen.contains($0.jobId) }
             if !started.isEmpty { supervisor.log.info(InAppUpdate.stillWaiting(since: since, started: started)) }
             runQuestion = .waiting(since, waiting, seen + started.map(\.jobId))
@@ -374,10 +379,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case .runs:
             supervisor.log.info(InAppUpdate.waitEnded(since: since, at: Date(), "no collection run is in progress. Now, as "
                 + "\(InAppUpdate.afterThisRunButton) said: \(InAppUpdate.promise(waiting))"))
+        // A server busy with the run the person chose to keep can miss an ask; that does not install over the run.
+        case .noAnswer(let why) where unanswered + 1 < InAppUpdate.waitUnansweredLimit:
+            unanswered += 1
+            supervisor.log.info(InAppUpdate.waitUnanswered(since: since, why, inARow: unanswered))
+            return askAgainAfterThisRun()
         case .noAnswer(let why):
-            supervisor.log.info(InAppUpdate.waitEnded(since: since, at: Date(), "without an answer (\(why)), so "
-                + "\(waiting.build) goes in now, as at a quit the server does not answer, and a run still in progress ends "
-                + "interrupted (docs/runs.md §2)"))
+            supervisor.log.info(InAppUpdate.waitEnded(since: since, at: Date(), "without an answer "
+                + "\(InAppUpdate.waitUnansweredLimit) times in a row (the last: \(why)), so \(waiting.build) goes in now, as at a "
+                + "quit the server does not answer, and a run still in progress ends interrupted (docs/runs.md §2)"))
         }
         runQuestion = .none
         installGoesAhead = true

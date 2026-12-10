@@ -185,7 +185,7 @@ on Jamf included, as *interrupted* ([`runs.md`](runs.md) §2): what the run had 
 its log's last line reads *interrupted: LoonInspect quit while this run was waiting on Jamf; it
 runs again on its schedule*, and Sync now after the next launch starts a run at once. A quit
 asks nothing first, except one that installs an update while a collection run is in progress
-([Updates](#updates), *Taking an update*). Before
+([Updates](#updates), *An update asks first while a collection run is in progress*). Before
 [#1089](https://github.com/LoonSecIO/LoonInspect/issues/1089) such a sweep held the backend
 until the SIGKILL. The page goes first on a restart and after a failure too: it keeps running behind the
 status view, its own timers ask the server for data with its sign-in, and once the backend lets go
@@ -429,7 +429,7 @@ other identity, and every build says which values it stamped.
 
 **Taking an update, in the app.** Sparkle's standard windows carry the path that works: the
 update found (**Install Update**, **Skip This Version**), the download and its check, then
-**Ready to Install** with **Install and Relaunch**. From **Install Update** on, the update goes in
+**Ready to Install** with **Install and Relaunch**. From **Ready to Install** on, the update goes in
 when LoonInspect quits: at once with **Install and Relaunch**, or at the next quit, and
 LoonInspect's window says so. The stop is the quit's: Sparkle's installer sends an ordinary quit
 and waits, the window empties its page, the backend stops, then PostgreSQL, and only then is the
@@ -450,10 +450,15 @@ alert, which would hold a quit until it was answered; each says what failed and 
 **An update asks first while a collection run is in progress.** The moment is the quit that
 installs it, since Sparkle replaces the bundle only once the app has exited, and the exit waits on
 the app's answer to the quit: **Install and Relaunch** sends the app a quit event, and otherwise the
-update goes in at the next quit (any quit from the moment Sparkle unpacks the download, when its
-installer starts). Asking at **Install Update** would be too early (a run can start before the
-quit), and Sparkle's postpone hook is not called for the next quit. So the quit asks the
-backend which collection runs it is performing. None: nothing is shown and the update goes in.
+update goes in at the next quit. The quit asks from **Ready to Install** on, the first moment the app
+is told that a quit installs the update. Before it a quit asks nothing: while Sparkle still unpacks
+and checks the download, it installs nothing, since Sparkle's installer exits when the app goes
+away that early, and the next launch says so (*…set out to replace…*). In the moments after those
+checks and before Ready to Install, while Sparkle prepares the new copy (which can include macOS's
+Gatekeeper scan of it), a quit installs it unasked, with no `in-app update:` line at the quit.
+Asking at **Install Update** would be too early (a run can start before the quit), and Sparkle's
+postpone hook is not called for the next quit. So the quit asks the backend which collection runs
+it is performing. None: nothing is shown and the update goes in.
 One: a sheet on the window says *A collection run is in progress on `<connection>`. Updating now
 stops it. What it has already written is kept, and it runs again on its schedule.* More than one:
 *N collection runs are in progress on A and B…*, the plural of the same sentence, with up to three
@@ -469,7 +474,8 @@ person's Quit.
   are in progress, with no limit of its own: a limit would install over the run the person chose to
   keep. A run that starts while it waits is waited for too, and named in `shell.log`. When none is
   in progress the app does what the sheet said. A quit while it waits goes ahead at once: the update
-  goes in at it, and the run ends interrupted.
+  goes in at it, and the run ends interrupted. An ask the backend misses is said in `shell.log` and
+  the wait goes on; three in a row end it as a quit the backend does not answer: the update goes in.
 - **A quit while the sheet is up** still quits, and installs. The sheet is LoonInspect's, never an
   app-modal alert.
 - **Not asked**: a quit by SIGTERM, SIGINT or SIGHUP, or for a logout, a restart or a shutdown,

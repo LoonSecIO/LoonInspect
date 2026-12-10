@@ -16,8 +16,9 @@ protocol InAppUpdating: AnyObject {
     func start(ui: InAppUpdateUI)
     /// A person chose LoonInspect › Check for Updates…: the one thing that reads the feed.
     func checkForUpdates()
-    /// The update that goes in when this app quits, from the unpacking of its archive (Sparkle's installer is then
-    /// running) until the attempt ends; nil when a quit installs nothing. The quit reads it, and asks first (#1089).
+    /// The update that goes in when this app quits, from Ready to Install until the attempt ends. Nil before it: a quit
+    /// then installs nothing, or, in the moments Sparkle prepares the checked copy, installs it with nothing telling this
+    /// app it will. The quit reads it, and asks first (#1089).
     var waitingToInstall: InAppUpdate.Waiting? { get }
 }
 
@@ -27,7 +28,7 @@ protocol InAppUpdateUI: AnyObject {
     /// One of LoonInspect's own sheets: a failure, nothing to install, or an update that goes in at the quit.
     /// A sheet on the window and never an app-modal alert, which would hold a quit until it was answered.
     func showUpdateSheet(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void)
-    /// The person answered Install for `asked`: from here the update goes in at the next quit.
+    /// The person answered Install for `asked`: Sparkle downloads it, and from Ready to Install it goes in at the next quit.
     func personAnsweredInstall(_ asked: InAppUpdate.Build)
     /// The attempt ended with nothing installed, and the app is still running to say so.
     func updateAttemptEnded()
@@ -261,7 +262,7 @@ enum InAppUpdate {
         return Sheet(title: "No update to install", message: message, failure: false)
     }
 
-    /// After Install Update, the update goes in at the next quit whether or not Install and Relaunch is pressed.
+    /// From Ready to Install, the update goes in at the next quit whether or not Install and Relaunch is pressed.
     static func installsAtQuit(_ asked: Build) -> Sheet {
         Sheet(title: "The update is ready", message: "\(asked) is downloaded and will be installed when LoonInspect quits: now, "
             + "with Install and Relaunch, or at the next quit.", failure: false)
@@ -297,6 +298,8 @@ enum InAppUpdate {
     static let updateNowButton = "Update Now", afterThisRunButton = "After This Run"
     /// How often After This Run asks again while it waits.
     static let waitPollSeconds: TimeInterval = 15
+    /// After This Run's asks in a row that get no answer before its wait ends without one, as a quit does at the first.
+    static let waitUnansweredLimit = 3
 
     static func runsAnswer(status: Int?, body: Data?, failure: String?) -> RunsAnswer {
         let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
@@ -383,6 +386,11 @@ enum InAppUpdate {
     static func stillWaiting(since: Date, started: [RunInProgress]) -> String {
         "in-app update: still waiting (since \(stamp(since))): another collection run started meanwhile, "
             + started.map(\.described).joined(separator: "; ")
+    }
+
+    static func waitUnanswered(since: Date, _ why: String, inARow: Int) -> String {
+        "in-app update: still waiting (since \(stamp(since))): no answer (\(why)), \(inARow) in a row; the wait ends without "
+            + "an answer at \(waitUnansweredLimit)"
     }
 
     /// The end of a wait: when it began, when it ended, and how.

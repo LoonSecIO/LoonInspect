@@ -279,6 +279,14 @@ extension HarnessRunner {
         supervisor.runsAnswer = .runs([catalog])
         try await Task.sleep(for: .milliseconds(200))
         try check(quitsAsked == quits, "After This Run went on while a run that started meanwhile was in progress")
+        // An ask the server misses is not a server that stopped: two in a row, an answer, two more, and the wait goes on.
+        let missed = InAppUpdate.RunsAnswer.noAnswer("the local server did not answer (The request timed out.)")
+        supervisor.queueRunsAnswers([missed, missed, .runs([catalog]), missed, missed])
+        try await eventually("the asks the server missed are said, and the wait goes on") {
+            supervisor.log.lines.filter { $0.hasPrefix("in-app update: still waiting (since ") && $0.hasSuffix("no answer (the local server "
+                + "did not answer (The request timed out.)), 2 in a row; the wait ends without an answer at 3") }.count == 2
+        }
+        try check(quitsAsked == quits, "After This Run went on after the server missed fewer than 3 asks in a row")
         supervisor.runsAnswer = .runs([])
         try await eventually("the wait ends once no run is in progress, and LoonInspect quits") { self.quitsAsked == quits + 1 }
         try check(supervisor.log.lines.contains { $0.hasPrefix("in-app update: the wait that began at ") && $0.hasSuffix(
@@ -287,7 +295,18 @@ extension HarnessRunner {
         try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == questions,
                   "After This Run's quit asked again")
         try await eventually("After This Run's quit stops the server") { supervisor.stopCount == 1 }
-        print("PASS: After This Run holds the update while any collection run is in progress, names one that starts meanwhile, then quits as its sheet promised, and shell.log says when the wait began and ended")
+        // Three asks in a row without an answer end the wait, as a quit the server does not answer: the update goes in.
+        (delegate, supervisor, window) = try await waiting(.runs([sweep]))
+        _ = delegate.applicationShouldTerminate(NSApp)
+        try await eventually("the question is on the window") { window.attachedSheet != nil }
+        supervisor.runsAnswer = missed
+        quits = quitsAsked
+        try choose("After This Run", on: window)
+        try await eventually("three asks without an answer end the wait, and LoonInspect quits") { self.quitsAsked == quits + 1 }
+        try check(supervisor.runsAsked == 4 && supervisor.log.lines.contains { $0.hasPrefix("in-app update: the wait that began at ")
+                  && $0.contains(": without an answer 3 times in a row (the last: the local server did not answer (The request timed out.)), "
+                  + "so 9.8.8 (90808.1.1) goes in now") }, "Three asks without an answer did not end the wait: \(supervisor.log.lines.suffix(3))")
+        print("PASS: After This Run holds the update while any collection run is in progress, names one that starts meanwhile, goes on through asks the server misses, then quits as its sheet promised; three misses in a row end it; shell.log says when the wait began and ended")
 
         // A Quit while the question is up still quits; so does one while After This Run waits.
         (delegate, supervisor, window) = try await waiting(.runs([sweep]))
