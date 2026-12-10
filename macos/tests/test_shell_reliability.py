@@ -607,6 +607,19 @@ class WindowOrderTests(unittest.TestCase):
 
 
 FEED = "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"
+class SaidBeforeSentTests(unittest.TestCase):
+    def test_the_readme_and_the_help_guide_say_what_check_for_updates_sends(self):
+        # #819's rule: a request is described before it is sent. The frontend's UpdatesBlock test holds Settings › Support.
+        for name, text in [("README.md", (MACOS.parent / "README.md").read_text()),
+                           ("the Help guide", (MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift").read_text())]:
+            with self.subTest(surface=name):
+                said = " ".join(text.split())
+                for words in ["github.com", "release-assets.githubusercontent.com",
+                              "User-Agent: LoonInspect/<version> Sparkle/<version>", "Accept-Language", "Check for Updates Daily"]:
+                    self.assertIn(words, said)
+                self.assertRegex(said, r"(only a person sends|Only your choice sends it)")
+
+
 THIS_INSTANCE = "6F0D2A4E-8B1C-4D3E-9A7F-2C5B8E1D4A60"
 EARLIER_INSTANCE = "0B9E3C7A-5D2F-4E1A-8C6B-7F4A1D2E3B95"
 # loon_mcp.read_runtime's check of a descriptor's instance_id.

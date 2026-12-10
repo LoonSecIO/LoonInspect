@@ -16,9 +16,10 @@ it will not open or start, [docs/troubleshooting.md](../docs/troubleshooting.md)
 | `scripts/make-appcast.sh` | Makes `appcast.xml`, the signed update feed, for one tag from the stapled zip, with the `generate_appcast` and `sign_update` of the pinned Sparkle release. The signing key arrives on standard input and is written nowhere. |
 | `scripts/update_feed.py` | Checks a feed with the public key alone: its signature, the archive's, that it describes its release, and that its build number is higher than the release before. The draft and the publication check both use it; it never signs. |
 | `update-feed.conf` | Where an installed app asks for updates (`SUFeedURL`) and the public key an update must be signed with (`SUPublicEDKey`, empty until the key exists). The release scripts read it through `scripts/update-feed-conf.sh`. |
+| `scripts/stamp-update-feed.sh` | Stamps both values of `update-feed.conf` into the bundle's `Info.plist`, or neither while the key is empty, with Sparkle's schedule off and the three settings that leave the signature the only say over what is installed. Another feed and key (`UPDATE_FEED_CONFIG`) only into an ad-hoc build. `build-app.sh` runs it before it builds. |
 | `scripts/sign-identity.sh` | The identity the scripts sign with: `$SIGN_IDENTITY`, else the one Developer ID Application identity in the keychain, else ad-hoc. |
 | `scripts/make-icon.swift` | Renders `LoonInspect.icns` from `frontend/public/brand/loon-mark-reversed.svg` at build time; no binary icon is committed. |
-| `shell/` | The Swift shell (SwiftPM, no Xcode project): the window, the menu, and the supervisor that starts and stops Postgres and the backend. `Info.plist` holds the app's version. `Package.swift` and the committed `Package.resolved` pin its one dependency, [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.1, which is embedded and not started ([#1074](https://github.com/LoonSecIO/LoonInspect/issues/1074)). |
+| `shell/` | The Swift shell (SwiftPM, no Xcode project): the window, the menu, and the supervisor that starts and stops Postgres and the backend. `Info.plist` holds the app's version. `Package.swift` and the committed `Package.resolved` pin its one dependency, [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.1, which **LoonInspect › Check for Updates…** starts in a build that carries the update key ([#1087](https://github.com/LoonSecIO/LoonInspect/issues/1087)). |
 | `launcher/loon_backend.py` | The backend's entry in the bundle: `app.serve` plus a watchdog that stops it, and Postgres, if the shell dies. |
 | `launcher/loon_mcp.py` | The bundled stdio MCP adapter: attaches a paired client to this app's authenticated local backend. |
 
@@ -96,6 +97,11 @@ run**, on the Mac that built it or any other: under the hardened runtime a proce
 its own team's libraries, an ad-hoc signature has no team, and the app quits as it opens
 ([docs/macos-app.md](../docs/macos-app.md#version-signature-release), *The signature*). The two
 commands above that open the app need a build signed with a Developer ID.
+
+`build-app.sh` stamps the update feed's address and key from `update-feed.conf`, and says which.
+`UPDATE_FEED_CONFIG=<file>` gives a build another feed and a throwaway key, for walking an update
+([docs/macos-app.md](../docs/macos-app.md#updates)); it is refused unless the build is ad-hoc
+(`SIGN_IDENTITY=-`), so no signed build carries a feed or key that is not committed.
 
 ## Release
 
@@ -274,8 +280,11 @@ troubleshooting §25 has them, under **Maintainer: the update feed**.
 The feed's address is `https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml`,
 the `SUFeedURL=` line of the same file: GitHub answers it with the `appcast.xml` of the latest
 release that is not a prerelease. A release publishes its update by carrying that file, and a
-candidate's feed is on the candidate only. Nothing stamps either line into a build yet; that, and
-the menu item, are [#1087](https://github.com/LoonSecIO/LoonInspect/issues/1087).
+candidate's feed is on the candidate only, read by an app whose environment names it
+(`UPDATE_FEED_URL`). `build-app.sh` stamps both lines into every build's `Info.plist`
+(`scripts/stamp-update-feed.sh`); while the key line is empty it stamps neither, and the app has
+no **Check for Updates…** ([#1087](https://github.com/LoonSecIO/LoonInspect/issues/1087)). So the
+merge that commits the public key is also the one from which builds update themselves.
 
 **Setting it up, once.** These are the maintainer's steps, on the maintainer's own Mac, in this
 order. The public key is committed last: from that merge every run with a tag needs the
@@ -334,10 +343,14 @@ Updates Daily and of the app's own environment, using temporary files and mocked
 checks the wait for the server's health against a listener of its own on a free loopback port: a
 200 without this start's identity is refused at once with the sentence that names the port, this
 start's identity from a server that has exited is refused, and from a running one accepted. It
-also holds what `shell.log` says about in-app update for each state of the bundle's two keys,
-that only `SparkleUpdater.swift` imports Sparkle and that it starts no updater, and
-(`macos/tests/test_build_number.py`) the order of the build number across a patch, a minor, a
-major, the candidates of one version and a run that is run again.
+also holds in-app update (#1087): what `shell.log` says for each state of the bundle's two keys;
+the feed the shell answers Sparkle with, with and without `UPDATE_FEED_URL` and with a `SUFeedURL`
+planted in the preferences; that every check but a person's is refused; the sheet for each of
+Sparkle's failures; `UPDATE_CHECK` and `UPDATE_CHECK_URL` carried across the relaunch once; that
+only `SparkleUpdater.swift` imports Sparkle; and (`macos/tests/test_update_feed_stamp.py`) what
+`build-app.sh` stamps for each state of `update-feed.conf`, another feed refused for a signed
+build. `macos/tests/test_build_number.py` holds the order of the build number across a patch, a
+minor, a major, the candidates of one version and a run that is run again.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling
@@ -351,7 +364,12 @@ callbacks, that Check for Updates Daily restarts the server once and reloads the
 the window has emptied its page by the time the server is stopped or restarted, without accessing
 an existing installation's data. A fake stands where the Sparkle-backed updater
 stands in the app, so the harness never links Sparkle; each launch checks that the updater was
-told once and that the app menu has no item for it. Find checks use synthetic content to exercise
+told once, and the app menu has **Check for Updates…** only when the fake says the build can
+update itself. It holds that item's state (while the server starts, with the daily check off or
+`UPDATE_CHECK` set, after a failure, dimmed while the updater is busy), each failure sheet and
+nothing to install as a sheet on the window with no app-modal session, the line and the page's
+`window.looninspectLastUpdate` a launch after an update writes, and, last, AppKit's own quit
+with a sheet up, which ends the harness's process. Find checks use synthetic content to exercise
 next/previous/wrap, case matching, Unicode and inline text, hidden/password exclusion, offscreen
 matches, rapid edits, selection and focus, explicit page/AI handoffs without submission, changing
 content and routes, and minimum-window layout. The actual frontend tests also hold AI target
@@ -401,7 +419,7 @@ unsafe paths/ownership, changed preview identities and shutdown failures. Only m
 user-owned bundles at `/Applications/LoonInspect.app` and `~/Applications/LoonInspect.app`
 are removed. Custom locations and shared bundles owned by another user are retained.
 The removal allowlist covers the local database, unfinished database, logs, audit/cache/cert
-runtime directories, run files, preferred port, WebKit state/cache, HTTP storage/cookies,
+runtime directories, run files, preferred port, an update's attempt record, WebKit state/cache, HTTP storage/cookies,
 saved window state and preferences (including this bundle’s ByHost files). Unknown sibling files, including backups, remain. Login Keychain deletion names
 only the app's three database/encryption accounts under service `LoonInspect` and all profiles
 under `io.loonsec.LoonInspect.mcp`; other services and other keychains are retained.

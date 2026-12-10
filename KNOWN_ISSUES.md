@@ -402,8 +402,10 @@ pause until the Mac wakes (the shell asks macOS not to nap it, and sleep still w
 catches up a missed sweep except the next scheduled one. The container has none of this,
 because nothing closes it. In the app the update check asks only on the days it is open, and
 nothing wakes it to check: an app seldom opened learns of a release late. Taking a release is by
-hand: the notice and Settings › Support › Updates print the app's steps and link the release's
-disk image, and nothing downloads or installs it.
+hand in a build without LoonSec's update key, which is every build until the key is committed:
+the notice and Settings › Support › Updates print the app's steps and link the release's disk
+image. A build that carries the key installs a release when a person chooses LoonInspect › Check
+for Updates…, and never on its own ([docs/macos-app.md](docs/macos-app.md#updates)).
 
 **Backups.** The bundle carries `initdb`, `pg_ctl` and `postgres`, and no `pg_dump`, `psql`
 or `pg_isready` (the upstream build ships none), so [docs/operations.md](docs/operations.md)
@@ -429,8 +431,7 @@ a backup and copy `pgdata` by hand.
 
 **What retires it.** A login-item or LaunchAgent mode (`SMAppService`), which reopens what
 **Quit** means; `pg_dump` in the bundle, from EnterpriseDB's client binaries, with a Back Up
-command in the app menu; log rotation while running; an updater (Sparkle 2, or a Homebrew cask).
-None is built.
+command in the app menu; log rotation while running. None is built.
 
 ## Checked, and not an issue
 

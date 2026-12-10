@@ -46,9 +46,12 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
         updater.automaticallyChecksForUpdates = false
         updater.automaticallyDownloadsUpdates = false
         updater.sendsSystemProfile = false
+        // The delegate's answer is in place before Sparkle asks for it, which it does while it starts.
+        (self.driver, self.feed) = (driver, feed)
         do {
             try updater.start()
         } catch {
+            (self.driver, self.feed) = (nil, nil)
             return log.error("in-app update: off. Sparkle refused to start with this build's settings: \(Self.words(error as NSError)) "
                 + "Take an update by hand from the release's disk image (Help › Using LoonInspect on This Mac), and report "
                 + "this line with LoonInspect › About LoonInspect's version and build.")
@@ -57,7 +60,7 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
             log.info("in-app update: this app's preferences named another feed (SUFeedURL \(planted.absoluteString)); "
                 + "it was removed, and it was never read")
         }
-        (self.updater, self.driver, self.feed) = (updater, driver, feed)
+        self.updater = updater
         log.info(InAppUpdate.readyLine(feed: feed, sparkle: sparkle))
     }
 
