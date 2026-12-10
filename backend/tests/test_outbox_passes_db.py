@@ -1142,6 +1142,46 @@ async def test_the_ceiling_takes_the_most_overdue_delivery_not_the_oldest_row(db
     assert json.loads(seen[1].content)["index"] == 1
 
 
+async def test_unused_slots_go_to_the_next_eligible_deliveries(db, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.core import outbox
+
+    first, second, ready = (_destination(name) for name in ("first", "second", "ready"))
+    db.add_all([first, second, ready])
+    await db.flush()
+    for destination in (first, second, ready):
+        for index in range(5):
+            await outbox.enqueue_event(db, EVENT_TYPE, {"index": index}, only_destination_id=destination.id)
+    await db.commit()
+    await outbox.fan_out_pending(db)
+    _lower_the_ceiling(monkeypatch, 4)
+
+    elapsed = 0.0
+    delivered = []
+
+    async def deliver(client, destination, event):
+        nonlocal elapsed
+        if destination.id != ready.id:
+            elapsed += outbox._DESTINATION_PASS_SECONDS
+        delivered.append((destination.name, event.payload["index"]))
+        return True, None
+
+    monkeypatch.setattr(outbox, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(outbox, "_attempt_delivery", deliver)
+    before = {row.id: row.next_attempt_at for row in await _deliveries(db)}
+    await outbox.deliver_pending(db)
+    assert delivered == [("first", 0), ("second", 0), ("ready", 0), ("ready", 1)]
+    for row in await _deliveries(db):
+        if row.status == "pending":
+            assert row.attempt_count == 0
+            assert row.next_attempt_at == before[row.id]
+
+    delivered.clear()
+    await outbox.deliver_pending(db)
+    assert delivered == [("first", 1), ("second", 1), ("ready", 2), ("ready", 3)]
+
+
 async def test_a_delivery_backlog_under_the_ceiling_is_drained_in_one_tick(db, monkeypatch) -> None:
     """The no-change assertion. Below the ceiling the pass must behave exactly as it did
     before it had one: every due row attempted in a single tick, none held back."""
