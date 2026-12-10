@@ -387,15 +387,19 @@ Updates…**, under **About LoonInspect**. Choosing it reads the app's update fe
 answers with the feed of the latest release that is not a prerelease, handed over from
 `release-assets.githubusercontent.com`. The feed, and the archive when a person takes the update,
 are requests to those two hosts, each carrying `User-Agent: LoonInspect/<version> Sparkle/<version>`,
-`Accept`, `Accept-Encoding` and `Accept-Language`, with no query string, no cookie and no
-identifier, from this Mac's address. Only a person's click sends them. Sparkle's own schedule is
-off in the bundle's `Info.plist`, reset in the preferences at every start and refused by the
-shell, so an idle app sends GitHub nothing and the check above stays the app's one automatic
-request about updates. The item works with Check for Updates Daily off and with
-`UPDATE_CHECK=false`, while the server starts and after it has failed: the updater starts before
-the services, so a release whose server will not start can still be replaced. Every step is an
-`in-app update:` line in `shell.log`, and each launch's first one says *ready* and the feed's
-address, or *off* and why.
+`Accept`, `Accept-Encoding` and `Accept-Language` from this Mac's address, and no identifier of
+LoonInspect's. Only a person's click sends them. GitHub adds its own: `github.com` answers with
+cookies (`_gh_sess`, and `_octo` and `logged_in`, which last a year) that the app keeps
+(`~/Library/HTTPStorages/io.loonsec.looninspect.binarycookies`, which the uninstaller removes) and
+sends back with each later request to `github.com`, the next check's included, and the
+`release-assets.githubusercontent.com` address it hands over carries GitHub's signed query
+string. Sparkle's own schedule is off in the bundle's `Info.plist`, reset in the preferences at
+every start and refused by the shell, so an idle app sends GitHub nothing and the check above
+stays the app's one automatic request about updates. The item works with Check for Updates
+Daily off and with `UPDATE_CHECK=false`, while the server starts and after it has failed: the
+updater starts before the services, so a release whose server will not start can still be
+replaced. Every step is an `in-app update:` line in `shell.log`, and each launch's first one
+says *ready* and the feed's address, or *off* and why.
 
 **What decides what is installed.** The feed's address and the public half of LoonSec's EdDSA
 update key are stamped into the bundle's `Info.plist` from `macos/update-feed.conf`

@@ -638,6 +638,20 @@ class SaidBeforeSentTests(unittest.TestCase):
                     self.assertIn(words, said)
                 self.assertRegex(said, r"(only a person sends|Only your choice sends it)")
 
+    def test_each_says_github_sets_its_own_cookies(self):
+        # The feed's first answer from github.com sets _gh_sess, and _octo and logged_in for a year, and Sparkle's
+        # downloader (URLSession's default configuration) keeps them and sends them back with each later request.
+        for name, path, words in [
+            ("README.md", MACOS.parent / "README.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
+            ("docs/macos-app.md", MACOS.parent / "docs/macos-app.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
+            ("the Help guide", MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift",
+             "github.com sets cookies of its own, two of them for a year"),
+        ]:
+            with self.subTest(surface=name):
+                said = " ".join(path.read_text().split())
+                self.assertIn(words, said)
+                self.assertNotRegex(said, r"no query string, no cookie|no cookie (and|or) (no )?identifier")
+
 
 THIS_INSTANCE = "6F0D2A4E-8B1C-4D3E-9A7F-2C5B8E1D4A60"
 EARLIER_INSTANCE = "0B9E3C7A-5D2F-4E1A-8C6B-7F4A1D2E3B95"

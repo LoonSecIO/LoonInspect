@@ -648,10 +648,13 @@ separate request that only a person sends: choosing **LoonInspect › Check for 
 the app's signed update feed, and taking the update downloads it. Both are requests to
 `github.com`, which hands the files over from `release-assets.githubusercontent.com`, each
 carrying `User-Agent: LoonInspect/<version> Sparkle/<version>`, `Accept`, `Accept-Encoding` and
-`Accept-Language`, with no query string, no cookie and no identifier. Nothing in the app sends
-them on its own, with Check for Updates Daily on or off, and LoonSec's update service is not
-asked. What it installs is what LoonSec's EdDSA update key, sealed in the app, verifies
-([docs/macos-app.md](docs/macos-app.md#updates)).
+`Accept-Language`, and no identifier of LoonInspect's. Nothing in the app sends them on its
+own, with Check for Updates Daily on or off, and LoonSec's update service is not asked. GitHub
+adds its own: `github.com` answers with cookies (`_gh_sess`, and `_octo` and `logged_in`, which
+last a year) that the app keeps and sends back with each later request to `github.com`, the next
+Check for Updates… included, and the `release-assets.githubusercontent.com` address it hands
+over carries GitHub's signed query string. What it installs is what LoonSec's EdDSA update key,
+sealed in the app, verifies ([docs/macos-app.md](docs/macos-app.md#updates)).
 
 **Behind an egress allowlist**, the update check needs `api.next.loonsec.io` on port 443, or
 the host `UPDATE_CHECK_URL` names; LoonInspect.app's Check for Updates… needs `github.com` and
