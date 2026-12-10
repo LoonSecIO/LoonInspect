@@ -433,6 +433,48 @@ a backup and copy `pgdata` by hand.
 **Quit** means; `pg_dump` in the bundle, from EnterpriseDB's client binaries, with a Back Up
 command in the app menu; log rotation while running. None is built.
 
+## 11. A regex filter's pattern is refused by a count, and the count is a model
+
+**The limit.** The devices list's *OS version matches regex* and a device filter's EA regex
+rules hand the caller's pattern to Postgres, which compiles it before it matches anything. The
+five-second statement limit does not bound the memory a compile takes: `((.?){40}){40}` took
+145 MB in one backend inside the limit, sixteen requests at once took a 768 MiB Postgres down
+repeatedly, and each connection keeps up to 32 compiled patterns. So `app/core/regex_cost.py`
+counts a pattern from its text and refuses one over 8,192 before Postgres sees it
+([docs/troubleshooting.md](docs/troubleshooting.md) §41, step 4). Measured 2026-12-09 on
+Postgres 17.12 capped at 768 MiB, on `main` at `935e4c9` with the count added: 329 patterns
+from 166 hostile shapes, each grown to the largest the count accepts and compiled on a fresh
+connection, with and without case folding. The costliest took 2.6 MB and 7.1 ms to compile and
+left 292 kB in its connection; the slowest to match took 0.11 ms a row. Sixteen requests in
+flight for 45 s, each with a different pattern at the limit, were all answered (some 9,000 of
+them) and raised the database's memory by about 165 MiB over the same flood with every pattern
+refused.
+
+**What the count does not do.**
+
+- It is a model of Postgres's compiler, not the compiler. It refuses some patterns that would
+  have been harmless (`(\ya?){8}` compiles in 0.4 MB), and a pattern it misjudges the other way
+  is not ruled out: each one found was found by measuring. So patterns also compile one at a
+  time in each app process. With the count switched off, sixteen requests in flight with
+  `((.?){40}){40}` raised the database's memory by about 180 MiB with nothing killed, and
+  `/api/health` answered throughout, the slowest in under a second. A second app container
+  against the same database compiles alongside the first.
+- A connection keeps what it compiled. At 292 kB each that is 9 MB for a connection's 32
+  patterns and 140 MB for the pool's 15 connections (arithmetic); the 165 MiB above is that
+  flood measured. A search of some 2,000 more accepted patterns, generated at random and then
+  bred from the costliest, found none that kept more than 320 kB (`([\w\W]{255})+`, which
+  counts 1,024). Thirty-two of the costliest it found kept 8.3 MB in one connection, and
+  on 15 connections at once raised the database's memory by about 150 MiB with nothing killed.
+- It bounds memory, not matching time. An EA regex rule is matched for every row, in every
+  statement that reads the filter, each under the five-second limit. A device export filtered
+  by an EA regex reads the filter twice, and a limit reached in the second pass ends the
+  download early where the list answers 408. At 0.11 ms a row that is a fleet of some 45,000
+  Macs and the slowest accepted pattern (arithmetic). The OS version pattern is matched once a
+  request, over the distinct versions reported, and has no such second pass.
+
+**What retires it.** A memory limit on regex compilation in Postgres, which has none short of
+its fixed 160 MB allowance; or matching EA values once a request, as the OS version is.
+
 ## Checked, and not an issue
 
 Recorded because "we looked" is worth more on an inspection day than silence, and

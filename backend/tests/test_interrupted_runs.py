@@ -1,0 +1,169 @@
+"""A run this process holds ends as interrupted when it stops (#1089): the parts that need no database.
+
+The sentences, each true of the instance that writes it; the server's order, which ends the runs before uvicorn
+drains the requests holding them; and the stop's cancellation, which ends the task holding a run quietly and leaves
+anybody else's cancellation to escape. The row, its log and the next acquisition are `test_interrupted_runs_db.py`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+import uvicorn
+
+from app import serve
+from app.core import runs
+from app.core.config import settings
+
+
+@pytest.fixture(autouse=True)
+def lifted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever a test did, the process accepts runs again after it, as after the application's own shutdown."""
+    monkeypatch.setattr(runs, "_stopping", False)
+    monkeypatch.setattr(runs, "_ending", {})
+
+
+def test_the_mac_app_says_the_issues_sentence_and_the_container_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "instance_kind", "mac-app")
+    assert runs.interrupted_error(runs.LOCK_DEVICE_SWEEP) == (
+        "interrupted: LoonInspect quit while this run was waiting on Jamf; it runs again on its schedule"
+    )
+    monkeypatch.setattr(settings, "instance_kind", "container")
+    assert runs.interrupted_error(runs.LOCK_CATALOG) == (
+        "interrupted: the LoonInspect container stopped while this run was waiting on Jamf; it runs again on its schedule"
+    )
+
+
+@pytest.mark.parametrize(
+    ("lock_class", "ending"),
+    [
+        (runs.LOCK_WEBHOOK, "while this run was waiting on Jamf; the next sweep reads this computer again"),
+        (runs.LOCK_DEVICE_REFRESH, "while this run was waiting on Jamf; the next sweep reads this computer again"),
+        (runs.LOCK_RE_EMIT, "while this re-emit was in progress; start it again from Settings › Connections"),
+    ],
+)
+def test_a_run_with_no_schedule_of_its_own_says_what_happens_instead(
+    monkeypatch: pytest.MonkeyPatch, lock_class: str, ending: str
+) -> None:
+    """A webhook and a device update read one computer, and a re-emit asks Jamf nothing and has no schedule:
+    "it runs again on its schedule" would be false of all three."""
+    monkeypatch.setattr(settings, "instance_kind", "mac-app")
+    assert runs.interrupted_error(lock_class) == f"interrupted: LoonInspect quit {ending}"
+
+
+def test_a_reclaim_on_the_mac_app_names_its_log_and_no_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    stale = f"reclaimed: no heartbeat within {settings.run_stale_after_seconds}s — progress was not observed."
+    monkeypatch.setattr(settings, "instance_kind", "mac-app")
+    assert runs.reclaim_error() == (
+        f"{stale} LoonInspect stopped without closing the run, or this Mac slept while it ran; "
+        "shell.log and backend.log (LoonInspect › Show Logs in Finder) say which."
+    )
+    monkeypatch.setattr(settings, "instance_kind", "container")
+    assert runs.reclaim_error() == f"{stale} Check the container log and database connectivity before retrying the run."
+
+
+async def test_the_server_ends_the_runs_it_holds_before_uvicorn_drains(monkeypatch: pytest.MonkeyPatch) -> None:
+    """uvicorn's drain waits on every request, a Sync now's background sweep included; ended after it, a sweep
+    waiting on Jamf would still hold the process until the Mac shell's kill."""
+    order: list[str] = []
+
+    async def stop(*, last: bool = False) -> int:
+        order.append("runs")
+        return 0
+
+    async def drain(self, sockets=None) -> None:
+        order.append("uvicorn")
+
+    monkeypatch.setattr(runs, "stop_held_runs", stop)
+    monkeypatch.setattr(uvicorn.Server, "shutdown", drain)
+    await serve.Server(uvicorn.Config("app.main:app")).shutdown()
+    assert order == ["runs", "uvicorn"]
+
+
+async def test_a_stop_that_fails_still_lets_the_server_shut_down(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    drained: list[bool] = []
+
+    async def stop(*, last: bool = False) -> int:
+        raise RuntimeError("the database went first")
+
+    async def drain(self, sockets=None) -> None:
+        drained.append(True)
+
+    monkeypatch.setattr(runs, "stop_held_runs", stop)
+    monkeypatch.setattr(uvicorn.Server, "shutdown", drain)
+    caplog.set_level(logging.ERROR, logger="app.serve")
+    await serve.Server(uvicorn.Config("app.main:app")).shutdown()
+    assert drained == [True]
+    assert [record.getMessage() for record in caplog.records] == [
+        "stopping: the runs this process holds could not all be ended; shutting down regardless"
+    ]
+
+
+def _run() -> SimpleNamespace:
+    """A run as `entered` reads one. No tenant, so the stop has no row to close and needs no database."""
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        tenant_id=None,
+        mdm_connection_id=1,
+        collection_id=None,
+        trigger=runs.TRIGGER_MANUAL,
+        comparison=runs.COMPARISON_DELTA,
+        lock_class=runs.LOCK_DEVICE_SWEEP,
+        window_start=datetime.now(UTC),
+    )
+
+
+async def test_the_stop_ends_a_task_waiting_inside_a_run_and_the_task_reports_nothing() -> None:
+    reached = asyncio.Event()
+
+    @runs.ends_at_stop
+    async def sweep() -> None:
+        async with runs.entered(_run()):
+            reached.set()
+            await asyncio.Event().wait()  # Jamf, holding the inventory page
+
+    sweeping = asyncio.create_task(sweep())
+    await reached.wait()
+    await runs.stop_held_runs()
+    assert sweeping.done() and not sweeping.cancelled() and sweeping.exception() is None
+    assert runs._held == {}
+
+
+async def test_a_cancellation_that_is_not_the_stops_still_escapes() -> None:
+    reached = asyncio.Event()
+
+    @runs.ends_at_stop
+    async def sweep() -> None:
+        async with runs.entered(_run()):
+            reached.set()
+            await asyncio.Event().wait()
+
+    sweeping = asyncio.create_task(sweep())
+    await reached.wait()
+    sweeping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await sweeping
+
+
+async def test_a_run_entered_while_the_process_stops_ends_before_its_work() -> None:
+    """A Sync now the server answered a moment before it was told to stop enters its run afterwards; it must not
+    start a sweep the drain would then wait on."""
+    worked: list[bool] = []
+    await runs.stop_held_runs()
+
+    @runs.ends_at_stop
+    async def sweep() -> None:
+        async with runs.entered(_run()):
+            await asyncio.sleep(0)
+            worked.append(True)
+
+    entering = asyncio.create_task(sweep())
+    await asyncio.wait_for(entering, 5)
+    assert worked == [] and entering.exception() is None

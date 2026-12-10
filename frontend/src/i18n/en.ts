@@ -1040,7 +1040,8 @@ export const en = {
       triggerWebhook: "Webhook",
       statusRunning: "Running",
       statusSucceeded: "Finished",
-      statusFailed: "Failed"
+      statusFailed: "Failed",
+      statusInterrupted: "Interrupted"
     },
     laggards: {
       title: "Patch laggards",
@@ -2282,6 +2283,7 @@ export const en = {
     runLogEmpty: "Waiting for the first line…",
     runSucceeded: "Finished",
     runFailed: "Failed",
+    runInterrupted: "Interrupted",
     runSummary: (devices: number, groups: number) =>
       `${devices} device${devices === 1 ? "" : "s"}, ${groups} group${groups === 1 ? "" : "s"}`,
     runDevicesFailed: (n: number) => `${n} failed`,

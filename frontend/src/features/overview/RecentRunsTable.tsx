@@ -30,7 +30,8 @@ export function RecentRunsTable({ runs }: { runs: Run[] }) {
   const statusLabel: Record<Run["status"], string> = {
     running: tr.statusRunning,
     succeeded: tr.statusSucceeded,
-    failed: tr.statusFailed
+    failed: tr.statusFailed,
+    interrupted: tr.statusInterrupted
   };
 
   return (
@@ -76,7 +77,7 @@ export function RecentRunsTable({ runs }: { runs: Run[] }) {
                       {formatUtcClock(run.windowStart)}
                       {run.windowEnd ? ` – ${formatUtcClock(run.windowEnd)}` : ""}
                     </td>
-                    <td className="px-4 py-2">{run.deviceCount}</td>
+                    <td className="px-4 py-2">{run.status === "interrupted" ? "—" : run.deviceCount}</td>
                     <td className="px-4 py-2 text-muted-foreground">{runDuration(run)}</td>
                     <td className="px-4 py-2 text-muted-foreground">{run.actorLabel ?? "—"}</td>
                   </tr>

@@ -18086,14 +18086,14 @@
             }
           },
           {
-            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408.",
+            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422), so is one the database would need too much memory to prepare, and one that runs past the database's time limit answers 408.",
             "in": "query",
             "name": "osVersionOperator",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/VersionOperator",
               "default": "eq",
-              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408."
+              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422), so is one the database would need too much memory to prepare, and one that runs past the database's time limit answers 408."
             }
           },
           {
@@ -18478,14 +18478,14 @@
             }
           },
           {
-            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408.",
+            "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422), so is one the database would need too much memory to prepare, and one that runs past the database's time limit answers 408.",
             "in": "query",
             "name": "osVersionOperator",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/VersionOperator",
               "default": "eq",
-              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422) and one that runs past the database's time limit answers 408."
+              "description": "How `osVersion` is compared. `regex` reads it as a PostgreSQL regular expression, case-sensitive; an invalid one is refused (422), so is one the database would need too much memory to prepare, and one that runs past the database's time limit answers 408."
             }
           },
           {
