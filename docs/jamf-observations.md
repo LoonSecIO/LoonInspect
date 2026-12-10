@@ -161,7 +161,7 @@ Two clocks, never conflated:
 
 | Column | Meaning | Source |
 | --- | --- | --- |
-| `observed_at` | the device's own inventory time | Jamf `general.reportDate`; for a computer read without it, the report time already on record; our clock for subjects without one (groups) |
+| `observed_at` | the device's own inventory time | Jamf `general.reportDate`; for a computer read without it, the report time already on record, or our clock when a section it read has changed since that report; our clock for subjects without one (groups) |
 | `collected_at` | when we read it | our clock |
 
 A span is a run of consecutive observations with the same head digest and group membership coverage,
@@ -187,10 +187,20 @@ General out — an hourly applications-only sweep beside the daily full one, a s
 choice in the section picker — reads no device time at all. Such a read is filed under the
 latest device time the Mac's current span already holds, carried forward: Jamf's copy is at
 least that new, so the read is never `stale`, it never advances `last_observed_at`, and on
-an unchanged head it is a `repeat`. It can still open a span — a new scope, or a section
-that changed — and that span starts at the carried time with `report_at` null, the honest
-answer to "when did the Mac report this". The run log of such a sweep says so in one line
+an unchanged head it is a `repeat`. The run log of such a sweep says so in one line
 after *aperture captured*, so a run of `repeat` outcomes is not mistaken for a quiet fleet.
+It can still open a span. For a new scope whose sections read as the current span has
+them, that span starts at the carried time with `report_at` null: the report on record
+said this much. When a section it read has changed, that report did not say it, so the
+span is filed on our clock instead, at the instant it was read: one instant in both clocks
+with no report time behind them, a first sighting's mark (below). It stays that instant —
+the same read again is a `repeat` — and the next read with General opens a span at the
+Mac's report time. Filed under the carried time, a Mac that reported with its firewall
+off, went silent for a month and reported with it on, read first by such a sweep, was
+recorded as on from the first report: the evidence report printed the silent month as met,
+and a window that had closed inside it gained the state afterwards. Until the read with
+General arrives, the interval query holds the span to the Mac's last device time, so the
+new state prints at that instant with no duration and no day is credited to it.
 With no device time on record yet, the instant we first read the Mac is the only clock
 there is; that span's two clocks are one instant with no report time behind them
 (`ledger.clock_is_ours`), and a span on our clock refuses no report however old. Earlier

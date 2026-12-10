@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 import uuid as uuidlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ import httpx
 import pyotp
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 
 from app.core.database import session_for_tenant, unscoped_session
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -325,6 +326,68 @@ async def test_a_second_step_begun_before_a_reset_does_not_finish_after_it(peopl
         finished = await owner.post("/api/auth/login/mfa", json={"challenge": stepped.json()["challenge"], "code": code})
         assert finished.status_code == 200, finished.text
         assert (await owner.get("/api/auth/me")).status_code == 200
+
+
+async def _wait_for_the_reset_to_reach_the_second_step_rows() -> None:
+    """Until a DELETE of lockout rows is waiting on a lock: the reset's own statement, behind the
+    held sign-in. Read from a session of its own, each time from a fresh activity snapshot."""
+    blocked = text(
+        "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname = current_database()"
+        " AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM login_attempts%')"
+    )
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db, asyncio.timeout(10):
+        while True:
+            await db.execute(text("SELECT pg_stat_clear_snapshot()"))
+            if await db.scalar(blocked):
+                return
+            await asyncio.sleep(0.01)
+
+
+async def test_a_second_step_finishing_as_a_reset_commits_is_not_deadlocked_with_it(people, hold):
+    """A reset drops the account's second-step counts (docs/auth-design.md §4.6), and so does a
+    sign-in through the second step, which then still owes the account row a write. Held between
+    the two, the sign-in keeps those rows from the reset; a reset still holding the account row
+    would deadlock with it. Both finish, and the session ends with the old password."""
+    from app.api import auth as auth_module
+    from app.models.schema import AuthIdentity
+
+    secret = pyotp.random_base32()
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        db.add(
+            AuthIdentity(
+                account_id=people.owner_id,
+                provider="totp",
+                subject=people.owner_id,
+                secret_encrypted=secret,
+                confirmed_at=datetime.now(UTC),
+            )
+        )
+        await db.commit()
+    totp = pyotp.TOTP(secret)
+    async with _client() as other:
+        stepped = await _sign_in(other, people.owner)
+        assert stepped.status_code == 202, stepped.text
+        gate = hold(auth_module, "create_session")
+        finishing = asyncio.create_task(
+            other.post("/api/auth/login/mfa", json={"challenge": stepped.json()["challenge"], "code": totp.now()})
+        )
+        await asyncio.wait_for(gate.reached.wait(), 10)
+        resetting = asyncio.create_task(_contain("reset", people))
+        try:
+            await _wait_for_the_reset_to_reach_the_second_step_rows()
+        finally:
+            # Whatever the wait saw: a sign-in left held would keep its rows from the cleanup too.
+            gate.release.set()
+            await asyncio.wait([finishing, resetting])
+        assert finishing.result().status_code == 200  # written, but under the generation the reset left
+        assert resetting.result() == 204
+        assert (await other.get("/api/auth/me")).status_code == 401
+    async with _client() as owner:
+        stepped = await _sign_in(owner, people.owner, NEW)
+        assert stepped.status_code == 202, stepped.text
+        code = totp.at(int(time.time()) + 30)  # the next step's: the held sign-in spent this one
+        finished = await owner.post("/api/auth/login/mfa", json={"challenge": stepped.json()["challenge"], "code": code})
+        assert finished.status_code == 200, finished.text
 
 
 async def test_a_password_change_keeps_its_own_session_and_the_tokens_it_had(people, hold_context):

@@ -257,11 +257,11 @@ async def test_an_older_report_is_stale_and_ignored(db, connection_id, aperture_
 async def test_a_read_without_device_time_keeps_the_last_report_time_and_refuses_no_newer_report(
     db, connection_id, aperture_digest
 ) -> None:
-    """A sweep that does not ask for `general` reads no reportDate. Its read is filed under the report time the
-    ledger already holds for the Mac, never under the instant it was read, so it never advances that time and an
-    unchanged head is a repeat. The Mac's next report is then taken however long before the narrow read it was
-    made — the narrow read was collected months after T0 — and the guard still refuses a report older than the
-    one on record."""
+    """A sweep that does not ask for `general` reads no reportDate. A read that says nothing new is filed under the
+    report time the ledger already holds for the Mac, never under the instant it was read, so it never advances that
+    time and an unchanged head is a repeat. The Mac's next report is then taken however long before the narrow read
+    it was made — the narrow read was collected months after T0 — and the guard still refuses a report older than
+    the one on record."""
     subject = _subject()
     narrow = await _narrow_aperture(db, connection_id)
     await _record(db, connection_id, aperture_digest, _raw(subject_id=subject))
@@ -283,6 +283,43 @@ async def test_a_read_without_device_time_keeps_the_last_report_time_and_refuses
     newer = await _record(db, connection_id, aperture_digest, _raw(subject_id=subject, report_at=T0 + timedelta(hours=1)))
     assert newer.outcome == "changed" and newer.previous_span_id == first.span_id
     assert (await _span(db, newer.span_id)).last_observed_at == T0 + timedelta(hours=1)
+
+
+async def test_a_changed_read_without_device_time_is_filed_at_the_instant_it_was_read(db, connection_id, aperture_digest) -> None:
+    """A read without device time that finds a section changed has no report time to be filed under: the one on
+    record is the Mac's last report, and that report did not say this. Its span is on our clock, one instant in both
+    clocks with no report time behind them, and the same read again is a repeat that moves neither. A span on our
+    clock refuses no report, so the report that carried the change is taken although it was made months before our
+    read of it, and it finds the section as the narrow read left it."""
+    subject = _subject()
+    narrow = await _narrow_aperture(db, connection_id)
+    full = await _record(db, connection_id, aperture_digest, _raw(subject_id=subject))
+
+    installed = {
+        "name": "Ledger Test.app",
+        "path": "/Applications/Ledger Test.app",
+        "version": "1.0",
+        "bundleId": f"io.loon.{subject}",
+    }
+    page = _undated(subject)
+    page["applications"].append(installed)
+    read = await _record(db, connection_id, narrow, page, sections=NARROW)
+    assert (read.outcome, read.changed_sections, read.previous_span_id) == ("changed", ("applications",), full.span_id)
+    span = await _span(db, read.span_id)
+    filed = span.first_observed_at
+    assert span.report_at is None and filed == span.first_collected_at and filed > T0 + timedelta(days=30)
+    assert span.last_observed_at == span.last_collected_at == filed
+
+    again = await _record(db, connection_id, narrow, page, sections=NARROW)
+    assert again.outcome == "repeat" and again.span_id == read.span_id
+    span = await _span(db, read.span_id)
+    assert (span.last_observed_at, span.last_collected_at, span.observation_count) == (filed, filed, 1)
+
+    report = _raw(subject_id=subject, report_at=T0 + timedelta(hours=1))
+    report["applications"].append(installed)
+    taken = await _record(db, connection_id, aperture_digest, report)
+    assert taken.outcome == "changed" and "applications" not in taken.changed_sections
+    assert (await _span(db, taken.span_id)).first_observed_at == T0 + timedelta(hours=1)
 
 
 async def test_a_mac_first_read_without_device_time_is_on_our_clock_and_refuses_no_report(

@@ -324,8 +324,9 @@ def _devices_html(report: dict[str, Any]) -> str:
 #: limit reads as "no gap" unless the page says the limit is where measuring stops.
 EVERY_INTERVAL = (
     "One row per Mac, rule and stretch of device time. Observations is how many reads stand behind an observed "
-    "stretch. Longest gap is the widest part of it with no read behind it, where the state last seen was carried "
-    "forward rather than seen again; on a stretch with no observation it is the whole stretch. Reads less than "
+    "stretch, those made before the window opened included. Longest gap is the widest part of it inside the window "
+    "with no read behind it, where the state last seen was carried forward rather than seen again; on a stretch "
+    "with no observation it is the whole stretch. Reads less than "
     + LIMIT_SAID
     + " apart that say the same thing are kept together and the time between them is not measured, so a dash, or a "
     "gap under " + LIMIT_SAID + ", means no gap wider than " + LIMIT_SAID + " — except across a stretch an earlier "

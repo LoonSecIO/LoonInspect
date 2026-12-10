@@ -3,7 +3,8 @@
 A span keeps its first and last read and a count, nothing between, so the ledger opens a new span on the same head
 when an unchanged read comes more than `ledger.SPAN_GAP_LIMIT` after the last one. The interval query then measures
 the silence as the hole between two spans with one digest, the report carries it as `longestGap`, and the page prints
-it beside the interval. A window already closed reads the same after the Mac is heard from again, and one closed
+it beside the interval. The figure on a row is the longest silence inside the window: one that ended before the
+window opened is not on it. A window already closed reads the same after the Mac is heard from again, and one closed
 inside a span's run of reads cites no read made after its `asOf`.
 
 Written through the ledger's own write path (`record_observation`, the device's report time and our collection time
@@ -96,17 +97,27 @@ async def _spans(db, ledger, subject: str) -> list:
     return spans
 
 
-async def _report(db, ledger, *, to: float) -> dict:
-    """The window day 0 to day `to`, as of day `to`, carrying its own caveats as every rendering of it does."""
+async def _report(db, ledger, *, to: float, opens: float = 0) -> dict:
+    """The window day `opens` to day `to`, as of day `to`, carrying its own caveats as every rendering of it does."""
     from app.baseline.page import with_read_this_first
     from app.baseline.report import evidence_report
 
-    report = await evidence_report(db, connection=ledger[0], window_from=BASE, as_of=_at(to))
+    report = await evidence_report(db, connection=ledger[0], window_from=_at(opens), as_of=_at(to))
     return with_read_this_first(report, heartbeat=_at(to), now=NOW)
 
 
 def _rows(report: dict, subject: str) -> list[dict]:
     return [row for row in report["rows"] if row["deviceID"] == subject and row["ruleID"] == FIREWALL]
+
+
+def _stretches(report: dict, subject: str) -> list[tuple]:
+    """The Mac's firewall rows as (state, the day it opens, the day it closes, `longestGap` in days), in days off
+    BASE. The gap is None where the row carries no `longestGap`, which is how the report prints none."""
+
+    def day(stamp: str) -> float:
+        return (datetime.fromisoformat(stamp) - BASE) / DAY
+
+    return [(r["state"], day(r["from"]), day(r["to"]), r.get("longestGap", {}).get("days")) for r in _rows(report, subject)]
 
 
 async def test_daily_reads_of_the_same_record_stay_one_span(db, ledger) -> None:
@@ -174,6 +185,71 @@ async def test_a_window_read_during_the_silence_reads_the_same_after_the_return(
     assert (await _reports(db, ledger, subject, 60)).outcome == "unchanged"
     after = await _report(db, ledger, to=30)
     assert after == during
+
+
+async def _away_and_back(db, ledger) -> str:
+    """A Mac that reports on days 0 to 3, says nothing for fifty-seven days, and reports the same record daily from
+    day 60 to day 100."""
+    subject = f"back-{uuidlib.uuid4().hex[:8]}"
+    for day in (0, 1, 2, 3, *range(60, 101)):
+        await _reports(db, ledger, subject, day)
+    return subject
+
+
+async def test_the_longest_gap_is_the_longest_silence_inside_the_window(db, ledger) -> None:
+    """The stretch is one row on every window that reaches it, and its gap is the part of the silence the window
+    holds: all fifty-seven days, the thirty left where the window opens inside it, and none where the window opens
+    once it has ended. The widest gap in the stretch's whole history, held only to the row's length, printed 39 days
+    for day 61 to day 100: forty daily reports and no silence among them."""
+    subject = await _away_and_back(db, ledger)
+
+    assert _stretches(await _report(db, ledger, to=100), subject) == [("met", 0, 100, 57)]
+    assert _stretches(await _report(db, ledger, opens=30, to=100), subject) == [("met", 30, 100, 30)]
+    assert _stretches(await _report(db, ledger, opens=59.5, to=100), subject) == [("met", 59.5, 100, 0.5)]
+    for opens in (60, 61):  # at the read that ended the silence, and the day after it
+        assert _stretches(await _report(db, ledger, opens=opens, to=100), subject) == [("met", opens, 100, None)]
+
+
+async def test_a_window_closed_inside_a_silence_prints_it_as_no_observation(db, ledger) -> None:
+    """A window that closes during the silence holds no read after it to carry the state to, so the silence is the
+    not-observed tail on a row of its own, and the reads before it are a row with no gap. Where the window opens
+    inside the silence as well, the one row is what the window holds of it. The Mac's return, after the window
+    closed, is in neither."""
+    subject = await _away_and_back(db, ledger)
+
+    assert _stretches(await _report(db, ledger, to=30), subject) == [("met", 0, 3, None), ("noObservation", 3, 30, 27)]
+    assert _stretches(await _report(db, ledger, opens=10, to=30), subject) == [("noObservation", 10, 30, 20)]
+
+
+async def test_a_silence_before_the_window_does_not_stand_in_for_a_shorter_one_inside_it(db, ledger) -> None:
+    """Two silences in one stretch, fifty-seven days and then ten. Each is cut to the window before the widest is
+    taken, so a window that opens between them prints the ten, one that opens inside the second prints what is left
+    of it, and one that closes inside the second carries the first only as far back as the window reaches."""
+    subject = f"twice-{uuidlib.uuid4().hex[:8]}"
+    for day in (0, 1, 2, 3, *range(60, 71), *range(80, 101)):
+        await _reports(db, ledger, subject, day)
+
+    assert _stretches(await _report(db, ledger, to=100), subject) == [("met", 0, 100, 57)]
+    assert _stretches(await _report(db, ledger, opens=65, to=100), subject) == [("met", 65, 100, 10)]
+    assert _stretches(await _report(db, ledger, opens=75, to=100), subject) == [("met", 75, 100, 5)]
+    assert _stretches(await _report(db, ledger, opens=81, to=100), subject) == [("met", 81, 100, None)]
+    closed = await _report(db, ledger, opens=30, to=75)
+    assert _stretches(closed, subject) == [("met", 30, 70, 30), ("noObservation", 70, 75, 5)]
+
+
+async def test_a_mac_that_reports_every_day_prints_no_gap_and_every_read_of_its_stretch(db, ledger) -> None:
+    """Forty-one daily reports are one span, and a window over the last ten days of them has no gap to print. Its
+    `observations` is 41 all the same, and `collectedFrom` is day 0's: the count is every read behind the row's
+    state, not the reads inside the window. A span keeps a count and not each read, so how many of them a window
+    that opens inside it holds is not on record, and the report prints the count it has rather than a guess."""
+    subject = f"daily-{uuidlib.uuid4().hex[:8]}"
+    for day in range(41):
+        await _reports(db, ledger, subject, day)
+
+    report = await _report(db, ledger, opens=30, to=40)
+    assert _stretches(report, subject) == [("met", 30, 40, None)]
+    (row,) = _rows(report, subject)
+    assert (row["observations"], row["collectedFrom"]) == (41, (_at(0) + LAG).isoformat())
 
 
 async def test_a_window_closed_inside_a_run_of_reads_cites_no_read_made_after_it(db, ledger) -> None:
@@ -268,3 +344,42 @@ async def test_a_span_the_limit_does_not_bound_is_held_to_its_first_read(db, led
     )
     expected = [(OBSERVED, _at(0), _at(0), 1, _at(0)), (NOT_OBSERVED, _at(0), _at(close), 0, None)]
     assert cover(groups, group.subject_id) == expected
+
+
+async def test_a_first_span_that_never_carried_the_section_measures_no_gap_back_to_the_opening(db, ledger) -> None:
+    """A subject's first span has no read before it to measure a silence from. One that never carried the section
+    reads to the query as continuing a stretch with no digest, and on a subject with no device time nothing else
+    holds it back, so it must not take the days since the window opened for a gap inside its own stretch: they are
+    the not-observed head, a row of their own."""
+    from app.baseline.intervals import NOT_OBSERVED, OBSERVED, section_intervals
+    from app.models.schema import ObservationSpan
+
+    connection, aperture_digest = ledger
+    subject = f"unread-{uuidlib.uuid4().hex[:8]}"
+    db.add(
+        ObservationSpan(
+            mdm_connection_id=connection.id,
+            subject_kind="computer",
+            subject_id=subject,
+            contract_version="v0",
+            aperture_digest=aperture_digest,
+            head_digest=f"v0:head-{uuidlib.uuid4().hex[:12]}",
+            section_digests={"applications": "v0:app-steady"},
+            first_observed_at=_at(10),
+            last_observed_at=_at(12),
+            first_collected_at=_at(10),
+            last_collected_at=_at(12),
+            observation_count=3,
+            last_trigger="sweep",
+            is_current=True,
+        )
+    )
+    await db.commit()
+
+    result = await section_intervals(db, connection_id=connection.id, section="security", window_from=BASE, as_of=_at(20))
+    (cover,) = [s.intervals for s in result.subjects if s.subject_id == subject]
+    assert [(i.state, i.starts_at, i.ends_at, i.longest_gap) for i in cover] == [
+        (NOT_OBSERVED, _at(0), _at(10), 10 * DAY),
+        (OBSERVED, _at(10), _at(12), timedelta(0)),
+        (NOT_OBSERVED, _at(12), _at(20), 8 * DAY),
+    ]

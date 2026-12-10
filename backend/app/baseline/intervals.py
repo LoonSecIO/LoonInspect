@@ -22,7 +22,9 @@ which for a Mac that came back under a new one is the retired id, still gone (#4
 **Nothing is observed past the subject's last device time.** Earlier builds filed each read of a sweep that did not
 read `general` under the instant it was collected, so a Mac that had stopped reporting to Jamf kept a span advancing
 to today, and its island ran to the last sweep rather than to its last report. The ledger no longer writes that
-(`ledger.observed_clock`), but those spans are history and history has no purge path. So every instant an island
+(`ledger.observed_clock`), but those spans are history and history has no purge path. One span it does still put
+on our clock after a Mac has device time: a read without `general` that finds a section changed since the report on
+record, filed at the instant it was read and never extended. So every instant an island
 is built from is held to the latest one the subject's spans carry in device time (`ledger.clock_is_ours` is the
 mark, read here in SQL): past it is the not-observed tail. A subject with no device time anywhere — a Mac only ever
 read without `general`, a group — has only our clock, and keeps it.
@@ -34,6 +36,10 @@ fifty days that comes back saying the same thing is two spans with one digest: o
 the silence as the design is, and the silence is the island's `inner_gap`, printed as `longestGap`. A gap shorter
 than the limit stays inside a span and is not measured. The split is only for a computer span on device time, so a
 span on our clock, a group's or a definition's may bridge a longer one, and so may a span an earlier build wrote.
+Each hole is cut to the window before the widest is taken, so the figure is the longest silence inside the printed
+stretch: one that ended before the window opened is not on it, and one the window opens inside counts from the
+opening. Taking the widest first and cutting it to the printed length afterwards put a silence that had ended
+before the window opened on every later window, at up to that window's whole length.
 
 **A window closed before a span's last read gets only what is provably its own.** A span is admitted when its first
 read is at or before `as_of`, and one still open past `as_of` cannot say how many of its reads came before that
@@ -46,9 +52,10 @@ depends on whether the limit bounds the span:
   it, or a first read filed under a carried report time — is split by the ledger rather than let two of its reads
   sit further apart than the limit (`ledger.after_silence`), so its last read at or before `as_of` is no earlier than
   `as_of - SPAN_GAP_LIMIT`. It is held there, or to its first read if that is later.
-- Any other span bridges silences of any length: one on our clock (a Mac only ever read without `general`, or a
-  read an earlier build filed under the instant it was collected), and every span of a kind without device time (a
-  group, a definition). Only its first read is provably at or before `as_of`, and it is held there.
+- Any other span bridges silences of any length: one on our clock (a Mac only ever read without `general`, a
+  change read without `general` since the Mac's last report, or a read an earlier build filed under the instant it
+  was collected), and every span of a kind without device time (a group, a definition). Only its first read is
+  provably at or before `as_of`, and it is held there.
 
 Spans an earlier build wrote may bridge a longer silence and cannot be told apart from this build's; for those the
 first rule is a bound the report states rather than one it can prove, and still no later than earlier builds printed.
@@ -125,9 +132,16 @@ WITH admitted AS (
     WINDOW w AS (PARTITION BY subject_id ORDER BY first_observed_at, first_collected_at, id)
 ), marked AS (
     -- Only a span continuing its island measures a gap inside it; the first span of one would
-    -- otherwise measure the distance back to the island before it.
+    -- otherwise measure the distance back to the island before it. The gap is cut to the window
+    -- here, before the island takes its widest: what lies before :window_from is not counted, and
+    -- a gap that closed before it comes out negative, which _cover reads as none. No gap reaches
+    -- past :as_of, since a span opening after it is not admitted. A subject's first span has no
+    -- prior_last and is still `same` when it carries no digest; `greatest` skips a NULL, so
+    -- without the second test that span would measure back to :window_from.
     SELECT *, sum(CASE WHEN same THEN 0 ELSE 1 END) OVER w AS island,
-              CASE WHEN same THEN least(first_observed_at, reported) - least(prior_last, reported) END AS inner_gap
+              CASE WHEN same AND prior_last IS NOT NULL
+                   THEN least(first_observed_at, reported)
+                        - greatest(least(prior_last, reported), CAST(:window_from AS timestamptz)) END AS inner_gap
       FROM ordered WINDOW w AS (PARTITION BY subject_id ORDER BY first_observed_at, first_collected_at, id
                                 ROWS UNBOUNDED PRECEDING)
 )
@@ -147,11 +161,15 @@ class Interval:
     "both, always" — `None` on an unobserved stretch, never borrowed, and naming the observations themselves, so
     an interval clipped to the window's opening still cites the read it came from. `longest_gap` is the longest
     run inside it over which the state was *assumed* rather than witnessed: the widest hole between the island's
-    spans, or the carry-forward to the next observation. Reads of one computer span on device time sit no more than
+    spans, or the carry-forward to the next observation, each cut to the window before the widest is taken, so a
+    silence that ended before the window opened is not in it. Reads of one computer span on device time sit no more than
     `ledger.SPAN_GAP_LIMIT` apart and the holes between them are not measured, so a `longest_gap` under the limit,
     or none, says no hole was wider than the limit — for computer spans this build wrote on device time; a span on
     our clock, a group's or a definition's, or one an earlier build wrote may hide a wider one.
-    `observation_count` and `last_collected_at` never reach past `as_of` (the module docstring's rule)."""
+    `observation_count` and `last_collected_at` never reach past `as_of` (the module docstring's rule). The count is
+    not cut at the window's opening, though: it is every read of the island at or before `as_of`, the ones before
+    the window included, as `first_collected_at` cites the first of them. A span keeps a count and not each read, so
+    it cannot say how many fell inside a window that opens within it."""
 
     state: IntervalState
     digest: str | None
@@ -227,9 +245,12 @@ def _tail(start: datetime, end: datetime, gone: tuple[_Window, ...]) -> list[Int
 
 def _cover(islands: list, *, gone: tuple[_Window, ...], window_from: datetime, as_of: datetime) -> tuple[Interval, ...]:
     """One subject's islands as a contiguous cover of `[window_from, as_of]`, clipped at the window's opening:
-    what closed before it is not printed, and the one straddling it starts there, with its gap held to what the
-    printed stretch can contain. The head before the first observation is plainly not observed — a subject needs
-    a current span to be departed at all, so nothing can have departed before it — and only the tail is relabelled."""
+    what closed before it is not printed, and the one straddling it starts there, with only the gap inside the
+    window. The holes between an island's spans arrive already cut to it (`_ISLANDS`). The gap an interval ends on —
+    the carry-forward, or all of an unobserved one — runs to the interval's end, so holding it to the printed length
+    is cutting it to the window, which `clip` does. The head before the first observation is plainly not observed —
+    a subject needs a current span to be departed at all, so nothing can have departed before it — and only the tail
+    is relabelled."""
     out: list[Interval] = []
     if window_from < islands[0].starts_at:
         out.append(_gap(NOT_OBSERVED, window_from, islands[0].starts_at))
@@ -278,7 +299,7 @@ async def section_intervals(
     identity the artefact prints (met + unmet + not observed = the window) only holds if nothing is lost here."""
     at = as_of or await ledger_heartbeat(db, connection_id=connection_id) or window_from
     bound = {"connection_id": connection_id, "subject_kind": subject_kind, "section": section, "as_of": at}
-    bound |= {"held_to": at - SPAN_GAP_LIMIT, "gap_bounded": subject_kind in SPAN_GAP_KINDS}
+    bound |= {"held_to": at - SPAN_GAP_LIMIT, "gap_bounded": subject_kind in SPAN_GAP_KINDS, "window_from": window_from}
     rows = (await db.execute(_ISLANDS, bound)).all()
     gone = await departure_windows(db, connection_id=connection_id, subject_kind=subject_kind)
     subjects = tuple(
