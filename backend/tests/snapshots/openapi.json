@@ -15457,7 +15457,7 @@
     },
     "/api/accounts/{account_id}/reset-password": {
       "post": {
-        "description": "Administrative password reset \u2014 the only account recovery path, since there is\nno mail transport to send a reset link through.",
+        "description": "Administrative password reset \u2014 the only account recovery path, since there is\nno mail transport to send a reset link through. It ends every session and API token\nthe account holds and removes its passkeys: what a reset after a break-in has to end.",
         "operationId": "reset_password_api_accounts__account_id__reset_password_post",
         "parameters": [
           {
