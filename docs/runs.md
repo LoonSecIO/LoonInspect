@@ -113,8 +113,8 @@ the last line of its log: *interrupted: LoonInspect quit while this run was wait
 runs again on its schedule*, *the LoonInspect container stopped* on the container. A webhook
 run or a device update says *the next sweep reads this computer again*, and a re-emit, which
 has no schedule, *start it again from Settings › Connections*. Measured with a sweep held on
-Jamf: the image's container exits 0.42 seconds after its SIGTERM, where it had waited until
-killed.
+Jamf: the image's container exits 0.3 to 0.4 seconds after its SIGTERM, where it had waited
+until killed.
 
 What the run had committed stays: every device ingested before the stop, the catalog, the
 log. The row is finished rather than stale, so the next acquisition starts at once, and Sync
