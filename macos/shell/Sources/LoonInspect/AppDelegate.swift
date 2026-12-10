@@ -210,7 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         serviceFailed = true
         port = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
-        show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect.", spinner: false)
+        // The updater started before the server and does not need it (#1087).
+        let newer = updater.isAvailable ? ", or choose LoonInspect › Check for Updates… for a newer release" : ""
+        show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect\(newer).", spinner: false)
         stopServices {}  // replaces the page first; after a crash the port is free already
     }
 

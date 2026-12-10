@@ -56,6 +56,9 @@ extension HarnessRunner {
         // A release whose server stopped can still be replaced: the updater does not need it.
         supervisor.onUnexpectedExit?("Fixture service stopped.")
         try await eventually("the service failure is shown") { supervisor.stopCount == 1 && !status.isHidden }
+        let failure = views(status).compactMap { ($0 as? NSTextView)?.string ?? ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        try check(failure.contains("quit and reopen LoonInspect, or choose LoonInspect › Check for Updates… for a newer release."),
+                  "The failure does not point at Check for Updates…: \(failure)")
         try check(delegate.validateMenuItem(item), "Check for Updates… is dimmed after the local service stopped")
         NSApp.sendAction(item.action!, to: delegate, from: item)
         try check(updater.checks == 3, "Check for Updates… did not ask after the local service stopped")

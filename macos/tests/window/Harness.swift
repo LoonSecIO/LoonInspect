@@ -148,6 +148,9 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
                   "The window still held the local page when the service was stopped: \(atStop.value ?? "never stopped")")
         try NavigationHarness.assertDisabled(delegate: delegate, web: web, reason: "service failure")
         try check(heading(status) == "The local service stopped", "Runtime failure used a startup heading")
+        try check(!views(status).compactMap { ($0 as? NSTextView)?.string ?? ($0 as? NSTextField)?.stringValue }.joined()
+                    .contains("Check for Updates…") && views(status).contains { ($0 as? NSTextView)?.string.contains("quit and reopen") == true },
+                  "A build that cannot update itself points its failure at Check for Updates…")
         try check(!delegate.validateMenuItem(menuItem("reload")), "Reload enabled after service stopped")
         try check(!delegate.validateMenuItem(menuItem("openInBrowser")), "Browser enabled after service stopped")
         supervisor.onUnexpectedExit?("Duplicate fixture exit.")
