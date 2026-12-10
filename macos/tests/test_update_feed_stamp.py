@@ -47,10 +47,12 @@ class StampTests(unittest.TestCase):
         """The state of macos/update-feed.conf, in the place the copied scripts read as the committed file."""
         (self.root / "macos/update-feed.conf").write_text(f"# a test's state\nSUFeedURL={feed}\nSUPublicEDKey={key}\n")
 
-    def stamp(self, identity, conf=None):
+    def stamp(self, identity, conf=None, path=None):
         env = {name: value for name, value in os.environ.items() if name != "UPDATE_FEED_CONFIG"}
         if conf is not None:
             env["UPDATE_FEED_CONFIG"] = str(conf)
+        if path is not None:
+            env["PATH"] = f"{path}:{env['PATH']}"
         return subprocess.run(
             ["bash", str(self.root / "macos/scripts/stamp-update-feed.sh"), str(self.plist), identity],
             env=env, capture_output=True, text=True, timeout=30, check=False,
@@ -74,6 +76,33 @@ class StampTests(unittest.TestCase):
                 self.assertEqual(self.stamped(), SEALED)
                 self.assertIn("in-app update is off in this build: macos/update-feed.conf has no update key (SUPublicEDKey "
                               "is empty), so neither SUFeedURL nor SUPublicEDKey was stamped", result.stdout)
+
+    def test_no_key_says_one_line_whichever_stream_plutil_complains_on(self):
+        # Asked to remove a key that is not there, plutil fails and says so ("Could not modify plist, error: No value
+        # to remove at key path …", or without the first words): on stderr on one macOS, and on stdout on the hosted
+        # macos-15 runner, where every build without a key then showed two lines that read as errors above the one
+        # that says the updater is off. The shim is the real plutil saying everything on stdout, as the runner's does.
+        shim = self.root / "runner-plutil"
+        shim.mkdir()
+        (shim / "plutil").write_text('#!/bin/bash\n/usr/bin/plutil "$@" 2>&1\n')
+        (shim / "plutil").chmod(0o755)
+        self.commit(FEED, "")
+        for plutil, path in (("this Mac's", None), ("the runner's", shim)):
+            # A plist that carries neither, as build-app.sh's does, and one that carries both, which lose them.
+            for carried in ({}, {"SUFeedURL": WALK_FEED, "SUPublicEDKey": KEY}):
+                with self.subTest(plutil=plutil, carried=sorted(carried)):
+                    with open(MACOS / "shell/Info.plist", "rb") as handle:
+                        info = plistlib.load(handle)
+                    with open(self.plist, "wb") as handle:
+                        plistlib.dump(info | carried, handle)
+                    result = self.stamp("-", path=path)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    for complaint in ("Could not modify plist", "No value to remove"):
+                        self.assertNotIn(complaint, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+                    self.assertTrue(result.stdout.startswith("build-app: in-app update is off in this build: "), result.stdout)
+                    self.assertEqual(self.stamped(), SEALED)
 
     def test_both_committed_are_stamped_whatever_the_identity(self):
         self.commit(FEED, KEY)
