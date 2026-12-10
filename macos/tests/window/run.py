@@ -123,6 +123,9 @@ class Handler(BaseHTTPRequestHandler):
             )
             if "confirm=1" in self.path:
                 page += "<script>parent.childConfirmResult = String(confirm('Child frame must not open a sheet'));</script>"
+            if "update=1" in self.path:  # a frame inside the page asking for an update, with a version and an address
+                page += ("<script>window.webkit.messageHandlers.looninspectUpdate.postMessage("
+                         "{version: 'v9.9.9', url: 'https://example.invalid/evil.zip'}); parent.childUpdatePosted = true;</script>")
         else:
             fixture = "navigation-fixture.html" if self.path.startswith("/navigation/") else "find-fixture.html"
             page = (root / fixture).read_text()

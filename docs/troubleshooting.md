@@ -5959,7 +5959,8 @@ lines, two `ollama ps` outputs a minute apart, `ollama --version`, the model's t
 ## 51. "The Mac app will not update itself, or quit to update and did not come back"
 
 A LoonInspect.app built with LoonSec's update key has **LoonInspect › Check for Updates…**
-([`macos-app.md`](macos-app.md#updates)). Only a person choosing it reads the app's signed
+([`macos-app.md`](macos-app.md#updates)). Only a person choosing it, from the menu or from the
+page in the app's own window (step 8), reads the app's signed
 update feed: the address the app carries, on `github.com`, which hands the file over from
 `release-assets.githubusercontent.com`. Check for Updates Daily and `UPDATE_CHECK` do not
 change that, and nothing else in the app asks it. Sparkle's windows carry an update that
@@ -5999,7 +6000,8 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      aside. Copy LoonInspect to the Applications folder, open it from there, and ask again.
    - *No update to install* → nothing is wrong: the signed feed offers nothing newer. When
      **Settings › Support › Updates** names a newer release anyway, that release's feed is not
-     published yet; the feed, not that notice, decides what the app installs.
+     published yet; the feed, not that notice, decides what the app installs (step 8 quotes what
+     the page then says).
    - *refused a check …; only a person's request, LoonInspect › Check for Updates…, reads the
      feed. Nothing was sent.* → nothing is wrong. Sparkle wanted to ask on its own and was
      turned away.
@@ -6087,3 +6089,28 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    - The row still reads `running` once the app is back → the backend was killed before it could
      close the run: §1 step 7 (*reclaimed: no heartbeat within 300s*, which on the Mac app names
      shell.log and backend.log).
+8. **From the page, in the app's own window** ([`macos-app.md`](macos-app.md#updates), *From the
+   page*). The circular arrow beside the version, the update notice's **Check for Updates…** and
+   the one in **Settings › Support › Updates** ask the app as the menu item does. At each start
+   `shell.log` says what the page was told: *in-app update: the window's page is told it can
+   install updates*, or *…it cannot install updates …, because this build's updater is off*, after
+   step 1's *off* line.
+   - No arrow, and the notice prints the steps by hand → the page was told it cannot (step 1), or
+     it is open in a browser, where **Settings › Support › Updates** says *Updates are installed
+     from LoonInspect's own window*: use **Window › Show LoonInspect**. The arrow shows only to an
+     account that sees **Settings › Support › Updates**, and only while it names a newer release.
+   - Pressed, and no window or sheet came → `shell.log`'s *the window's page asked …* line. *It
+     does what LoonInspect › Check for Updates… does* → read the lines after it (step 2). *Nothing
+     more was asked: …* says why: a check, a download or an install already under way, or
+     LoonInspect quitting. No such line → the press did not reach the app: **View › Reload
+     Window**, and press it again.
+   - **Settings › Support › Updates** says *LoonSec's update service names `<tag>`, and the signed
+     feed does not offer it for the Mac app yet, so there is nothing to install from here. The feed
+     decides what this app installs.* → nothing is wrong on this Mac. The check found nothing in
+     the signed feed newer than this version (its sheet said *No update to install*, and
+     `shell.log` *the window's page is told the feed offers nothing newer*): that release's feed is
+     not published yet. Step 3's `curl` reads what the feed offers now. Ask again once it is, or
+     take the release's disk image by hand.
+   - *refused a request to check for updates from a frame inside the window's page …* or *…from a
+     page …* → something other than the window's own page asked, and nothing was asked. LoonInspect's
+     own page never sends one from there: note what the window showed, and report the line (§8).

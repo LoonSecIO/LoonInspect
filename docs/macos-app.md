@@ -362,7 +362,9 @@ kind (`mac-app`, from the `INSTANCE_KIND` the shell sets), how far setup has got
 `claimed`, `connected` or `collecting`) and the day number LoonSec gave its last answered check,
 once there is one. No instance identifier, no inventory. The banner and **Settings › Support › Updates** say when a
 newer release exists, and from the app (`kind` `mac-app`) they print its own steps, the three
-below, with a link to the release's page, where the disk image is: never a compose command. The
+below, with a link to the release's page, where the disk image is: never a compose command (in
+the app's own window, where its updater started, they offer **Check for Updates…** too: *From the
+page*, below). The
 block's sentences are the app's where the container's would be false: *Checking is off* names
 the menu item below, the backup is the copy of `pgdata` in [Backup](#backup), and the step back is
 the one below. It asks only while the app is open and the Mac awake, so on the days the app is used;
@@ -440,12 +442,47 @@ this is <version>, the version the update of <time> asked for*, or *…set out t
 with <to>, and this is <now>*, and hands the same to the window's page: a read-only, frozen
 `window.looninspectLastUpdate`, `{at, from, fromBuild, asked, askedBuild, now, nowBuild, installed}`
 (the time, the three versions and their build numbers, and whether this is the build asked for),
-defined at document start on the app's own origin, in that launch's session only. Nothing in the
-page reads it yet; [#1088](https://github.com/LoonSecIO/LoonInspect/issues/1088) shows it. An `UPDATE_CHECK` or `UPDATE_CHECK_URL` the app was started with is carried across
+defined at document start on the app's own origin, in that launch's session only, which
+**Settings › Support › Updates** shows (*From the page*, below). An `UPDATE_CHECK` or `UPDATE_CHECK_URL` the app was started with is carried across
 that one relaunch, which Launch Services makes without the `open --env` it was started with. A
 failure, or nothing to install, is a sheet on LoonInspect's window and never Sparkle's app-modal
 alert, which would hold a quit until it was answered; each says what failed and what to check
 ([`troubleshooting.md`](troubleshooting.md) §51).
+
+**From the page, in the app's own window** ([#1088](https://github.com/LoonSecIO/LoonInspect/issues/1088)).
+At each start of the backend the shell tells the window's page what it can do, as it hands the
+setup claim token: a read-only `window.looninspectCanUpdate`, defined at document start, in the
+main frame, on the app's own origin only. `true` where the updater started; `false` where it did
+not, as in every build while the committed key is empty; and `shell.log` says which (*in-app
+update: the window's page is told it can install updates…*, or *…it cannot…, because this build's
+updater is off…*). A browser opened with **Open in Browser** gets no value, and an older app never
+shows this page: its window shows the page its own bundle carries. Where it is `true` and the
+backend's update status says a newer release exists, a circular-arrow button sits beside the
+version at the foot of the navigation, in the collapsed sidebar and a narrow window's drawer too,
+named and titled *LoonInspect `<tag>` is available: Check for Updates…*. The update notice's
+steps become **Check for Updates…**, and **Settings › Support › Updates** has the same button. All
+three post one message to the shell, `window.webkit.messageHandlers.looninspectUpdate`, in the
+page's own world, carrying nothing: no version, no address. The shell reads who sent it as WebKit
+reports the frame, this window's main frame on the app's own origin, never what it carries, and
+then calls what **LoonInspect › Check for Updates…** calls: the same windows, the same sheets and
+the same question about a run in progress follow, and what installs is what the signed feed
+offers. A message from a frame inside the page, or from a page on another origin, is refused with
+an *in-app update: refused a request to check for updates from …* line. Where the value is `false`
+or absent, the page keeps the three steps of *By hand*, below, with a sentence saying why: *This
+version cannot install updates itself…*, or *Updates are installed from LoonInspect's own window.
+Open the app, or follow the steps below.*
+
+The block also shows the app's version and build, the release the service names with a link to its
+page, and what the last update did, from `window.looninspectLastUpdate`: *The update of `<time>`
+installed `<version>` in place of `<version>`*, or *…set out to replace … with …, and this is …: it
+was not installed*, or, in any launch that did not follow one, *This launch did not follow an
+update*. The shell is the only one that reads the feed, so the page learns what it offered from
+the shell: when a person's check, from the menu or the page, finds nothing in the feed newer than
+this build, the shell dispatches an event on the page, and another when a check begins. With the
+service naming a newer release, the block then says *LoonSec's update service names `<tag>`, and
+the signed feed does not offer it for the Mac app yet, so there is nothing to install from here.
+The feed decides what this app installs.* The page polls nothing, sends no address, and can make
+the shell fetch nothing; it knows this until the next check begins or the page is loaded again.
 
 **An update asks first while a collection run is in progress.** The moment is the quit that
 installs it, since Sparkle replaces the bundle only once the app has exited, and the exit waits on

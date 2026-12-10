@@ -153,6 +153,9 @@ enum InAppUpdate {
         let title: String
         let message: String
         let failure: Bool
+        /// A person's check found nothing in the feed newer than this build. The window's page is told (#1088), so
+        /// Settings › Support › Updates can say the feed does not offer a release LoonSec's update service names.
+        var feedOffersNothingNewer = false
         var logLine: String { "in-app update: \(title). \(message)" }
     }
 
@@ -259,7 +262,9 @@ enum InAppUpdate {
         case (5, let latest?): message = "The newest version \(offers) offers, \(latest), needs an Apple silicon Mac, so there is nothing to install here. \(this) stays installed."
         default: message = "\(offers.prefix(1).uppercased() + offers.dropFirst()) offers nothing newer than \(this), so there is nothing to install."
         }
-        return Sheet(title: "No update to install", message: message, failure: false)
+        // 3 to 5 with a version named: the feed offers a newer one, which this Mac cannot run.
+        return Sheet(title: "No update to install", message: message, failure: false,
+                     feedOffersNothingNewer: !((3...5).contains(reason) && latest != nil))
     }
 
     /// From Ready to Install, the update goes in at the next quit whether or not Install and Relaunch is pressed.
@@ -507,4 +512,61 @@ enum InAppUpdate {
             }
             """
     }
+
+    // MARK: - the window's page asks (#1088)
+
+    /// The one message the window's page posts, in its own world: a person asked. Its body is never read.
+    static let pageMessage = "looninspectUpdate"
+    /// What this window can do, for its page: true, this build's updater started; false, it did not. A browser has none.
+    static let pageCapability = "looninspectCanUpdate"
+    /// Events on the page's window: a person's check began; one found nothing in the feed newer than this build.
+    static let pageAskedEvent = "looninspectupdateasked", pageNotOfferedEvent = "looninspectupdatenotoffered"
+
+    /// Read-only, defined at document start, in the main frame (the user script's own setting) on this origin only.
+    static func capabilityScript(canUpdate: Bool, port: Int) -> String {
+        """
+        if (location.origin === "http://127.0.0.1:\(port)") {
+          Object.defineProperty(window, "\(pageCapability)", { value: \(canUpdate) });
+        }
+        """
+    }
+
+    /// The line `shell.log` gets each time the value is handed to the window: which answer, and why for false.
+    static func capabilityLine(canUpdate: Bool) -> String {
+        canUpdate
+            ? "in-app update: the window's page is told it can install updates (\(pageCapability) true): its update icon, "
+                + "the update notice and Settings › Support › Updates ask as LoonInspect › Check for Updates… does"
+            : "in-app update: the window's page is told it cannot install updates (\(pageCapability) false), because this "
+                + "build's updater is off, as the in-app update: off line at this launch says; the page shows the steps by "
+                + "hand, with the release's disk image"
+    }
+
+    /// Who may ask: this window's main frame on this instance's origin, as WebKit reports the frame, whatever the message
+    /// says. Nil when it may; otherwise the line `shell.log` gets, which names who was refused and never what it sent.
+    static func pageRefusal(mainFrame: Bool, scheme: String, host: String, port: Int, instancePort: Int?) -> String? {
+        let origin = host.isEmpty ? "a page with no address of its own (\(scheme.isEmpty ? "an opaque origin" : "\(scheme):"))"
+            : "\(scheme)://\(host)\(port > 0 ? ":\(port)" : "")"
+        let ours = instancePort.map { "http://127.0.0.1:\($0)" }
+        let from: String
+        if !mainFrame {
+            from = "a frame inside the window's page, on \(origin)"
+        } else if "\(scheme)://\(host):\(port)" != ours {
+            from = host.isEmpty ? origin : "a page on \(origin)"
+        } else {
+            return nil
+        }
+        return "in-app update: refused a request to check for updates from \(printable(from)): only the window's own page, "
+            + "in its main frame on \(ours ?? "this instance's address while its server runs"), may ask, and what a request "
+            + "carries is never read. Nothing was asked. LoonInspect's own page sends none from there; if this repeats, note "
+            + "what the window showed and report this line (docs/troubleshooting.md §51 step 8)"
+    }
+
+    /// The line for a request the shell took from the window's page; when nothing more was asked, why.
+    static func pageAsked(notPassedOn why: String?) -> String {
+        "in-app update: the window's page asked (its update icon, the update notice or Settings › Support › Updates); what "
+            + "it sent is not read. " + (why.map { "Nothing more was asked: \($0)" } ?? "It does what LoonInspect › Check for Updates… does")
+    }
+
+    static let notOfferedLine = "in-app update: the window's page is told the feed offers nothing newer than this build, so "
+        + "Settings › Support › Updates says the signed feed does not offer a newer release LoonSec's update service names"
 }

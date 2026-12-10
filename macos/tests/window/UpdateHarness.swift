@@ -20,7 +20,121 @@ extension HarnessRunner {
         try await exerciseCheckForUpdatesItem()
         try await exerciseUpdateSheets()
         try await exerciseLaunchAfterAnUpdate()
+        try await exercisePageAsks()
         try await exerciseUpdateAsksFirst()
+    }
+
+    /// The window's page asks (#1088): what the shell tells it this window can do, who may ask, and that a message is a
+    /// person asking and nothing more. The page here is the harness's fixture; the frontend's side is its component tests.
+    private func exercisePageAsks() async throws {
+        let capability = """
+            (() => { const d = Object.getOwnPropertyDescriptor(window, "\(InAppUpdate.pageCapability)");
+                     return d ? JSON.stringify([d.value, d.writable, d.configurable]) : "not defined"; })()
+            """
+        func read(_ web: WKWebView, _ script: String) async throws -> String { try await web.evaluateJavaScript(script) as? String ?? "?" }
+        func ask(_ web: WKWebView, _ body: String) async throws {
+            _ = try await web.evaluateJavaScript("window.webkit.messageHandlers.\(InAppUpdate.pageMessage).postMessage(\(body)); true")
+        }
+        func loaded(_ web: WKWebView, _ status: StatusView) async throws {
+            try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+        }
+        let forged = "{version: 'v9.9.9', url: 'https://example.invalid/evil.zip'}"
+
+        // A build whose updater is off, as every build with update-feed.conf's empty key: false, and nothing to post to.
+        let off = Supervisor(port: port, directory: directory)
+        var (delegate, web, status) = try launch(off)
+        try await loaded(web, status)
+        var said = try await read(web, capability)
+        try check(said == "[false,false,false]", "A build whose updater is off told its page \(said)")
+        said = try await read(web, "typeof window.webkit?.messageHandlers?.\(InAppUpdate.pageMessage)")
+        try check(said == "undefined", "The page of a build whose updater is off has something to post to: \(said)")
+        try check(off.log.lines.contains(InAppUpdate.capabilityLine(canUpdate: false)), "shell.log did not say the page was told false, and why")
+
+        // One that updates itself: true and read-only; a message from its main frame is Check for Updates…, the same entry.
+        let supervisor = Supervisor(port: port, directory: directory)
+        let updater = available()
+        (delegate, web, status) = try launch(supervisor, updater: updater)
+        try await loaded(web, status)
+        said = try await read(web, capability)
+        try check(said == "[true,false,false]", "A build that updates itself told its page \(said)")
+        try check(supervisor.log.lines.contains(InAppUpdate.capabilityLine(canUpdate: true)), "shell.log did not say the page was told true")
+        try await ask(web, "null")
+        try await eventually("the page's message reaches Check for Updates…") { updater.checks == 1 }
+        // A version and an address in it change nothing: the same line, one more check, and neither is printed.
+        try await ask(web, forged)
+        try await eventually("a message with a version and an address in it is a person asking") { updater.checks == 2 }
+        try check(supervisor.log.lines.filter { $0 == InAppUpdate.pageAsked(notPassedOn: nil) }.count == 2, "shell.log did not say twice that the page asked")
+        // Behind the menu item's own test: while the updater is busy, as when the item is dimmed, nothing more is asked.
+        updater.canCheck = false
+        try await ask(web, "null")
+        let busy = InAppUpdate.pageAsked(notPassedOn: "a check, a download or an install is already under way, as when "
+            + "LoonInspect › Check for Updates… is dimmed")
+        try await eventually("a message while the updater is busy is said") { supervisor.log.lines.contains(busy) }
+        try check(updater.checks == 2, "A message while the updater was busy asked it")
+        updater.canCheck = true
+        print("PASS: the page is told false where the updater is off and true where it started, read-only; a message from its main frame is Check for Updates…, the same entry and the same test, whatever it carries")
+
+        // A frame inside the page: not given the value, and refused with its line.
+        let base = web.url!, fixture = URL(string: "/navigation/one", relativeTo: web.url!)!.absoluteURL
+        web.load(URLRequest(url: fixture))
+        try await eventually("the fixture with a frame loads") { web.url == fixture && !web.isLoading }
+        _ = try await web.evaluateJavaScript("window.childUpdatePosted = false; "
+            + "document.getElementById('child-theme').src = '/navigation/frame?update=1'; true")
+        let deadline = Date().addingTimeInterval(8)
+        while try await read(web, "String(window.childUpdatePosted)") != "true" {
+            if Date() > deadline { throw HarnessFailure.failed("The frame inside the page did not post its message") }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let fromFrame = InAppUpdate.pageRefusal(mainFrame: false, scheme: "http", host: "127.0.0.1", port: port, instancePort: port)!
+        try await eventually("the frame's message is refused") { supervisor.log.lines.contains(fromFrame) }
+        said = try await read(web, "String(document.getElementById('child-theme').contentWindow.\(InAppUpdate.pageCapability))")
+        try check(said == "undefined" && updater.checks == 2, "A frame inside the page was told \(said), or asked (\(updater.checks))")
+
+        // Another origin. The window opens no other http page (Open in Browser's job), so a page with none of its own.
+        web.loadHTMLString("<!doctype html><title>Not the instance</title><body>elsewhere</body>", baseURL: nil)
+        try await eventually("the page off the instance's origin loads") { web.url?.absoluteString == "about:blank" && !web.isLoading }
+        said = try await read(web, InAppUpdate.capabilityScript(canUpdate: true, port: port) + "; typeof window.\(InAppUpdate.pageCapability)")
+        try check(said == "undefined", "The value was defined off the instance's origin: \(said)")
+        try await ask(web, forged)
+        try await eventually("a message from another origin is refused") {
+            supervisor.log.lines.contains { $0.hasPrefix("in-app update: refused a request to check for updates from a page ") }
+        }
+        try check(updater.checks == 2 && !supervisor.log.lines.contains { $0.contains("9.9.9") || $0.contains("example.invalid") },
+                  "A message from another origin asked, or what a message carried was printed")
+        // Another host, port or scheme is refused alike, and the main frame of this instance's own page is not.
+        try check(InAppUpdate.pageRefusal(mainFrame: true, scheme: "http", host: "localhost", port: port, instancePort: port)?
+                    .contains("from a page on http://localhost:\(port): only the window's own page, in its main frame on http://127.0.0.1:\(port), may ask") == true
+                  && InAppUpdate.pageRefusal(mainFrame: true, scheme: "http", host: "127.0.0.1", port: port + 1, instancePort: port) != nil
+                  && InAppUpdate.pageRefusal(mainFrame: true, scheme: "https", host: "127.0.0.1", port: port, instancePort: port) != nil
+                  && InAppUpdate.pageRefusal(mainFrame: true, scheme: "http", host: "127.0.0.1", port: port, instancePort: nil) != nil
+                  && InAppUpdate.pageRefusal(mainFrame: true, scheme: "http", host: "127.0.0.1", port: port, instancePort: port) == nil,
+                  "Another host, port or scheme is not told from this instance's own page")
+        print("PASS: a frame inside the page and a page off the instance's origin get no value, and their messages are refused, each with its line and never what it carried")
+
+        // What a check found, told to the page: nothing newer in the feed; a newer one this Mac cannot run is not that.
+        web.load(URLRequest(url: base))
+        try await eventually("the page loads again") { web.url == base && !web.isLoading }
+        _ = try await web.evaluateJavaScript("window.told = []; for (const e of [\"\(InAppUpdate.pageAskedEvent)\", "
+            + "\"\(InAppUpdate.pageNotOfferedEvent)\"]) addEventListener(e, () => told.push(e)); true")
+        guard let ui = updater.ui, let window = web.window else { throw HarnessFailure.failed("The updater was not handed the window") }
+        let this = InAppUpdate.Build.of(Bundle.main.infoDictionary ?? [:]), newer = InAppUpdate.Build(version: "9.9.0", build: "90900.1.1")
+        for (reason, latest) in [(1, this), (3, newer)] {
+            ui.showUpdateSheet(InAppUpdate.nothingToInstall(reason: reason, latest: latest, this: this, feed: nil)) {}
+            try await eventually("the sheet is on the window") { window.attachedSheet != nil }
+            views(window.attachedSheet!.contentView!).compactMap { $0 as? NSButton }.first { $0.title == "OK" }?.performClick(nil)
+            try await eventually("the sheet closes") { window.attachedSheet == nil }
+        }
+        let item = try menuItem(titled: "Check for Updates…")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        let both = "[\"\(InAppUpdate.pageNotOfferedEvent)\",\"\(InAppUpdate.pageAskedEvent)\"]"
+        let told = Date().addingTimeInterval(8)
+        while case let events = try await read(web, "JSON.stringify(told)"), events != both {
+            if Date() > told { throw HarnessFailure.failed("The page was told \(events), not \(both)") }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try check(supervisor.log.lines.filter { $0 == InAppUpdate.notOfferedLine }.count == 1 && updater.checks == 3,
+                  "shell.log did not say once that the page was told the feed offers nothing newer")
+        print("PASS: the page is told when a person's check finds nothing newer in the feed, not when the newer one cannot run here, and when a check begins; shell.log says it")
     }
 
     private func exerciseCheckForUpdatesItem() async throws {
@@ -352,7 +466,8 @@ extension HarnessRunner {
         print("PASS: a quit while the question is up, or while After This Run waits, goes ahead and installs; a quit by signal, logout, restart or shutdown is not asked, and shell.log says why")
     }
 
-    /// A launch on `support`: its first `in-app update:` line, what its page was told, and what it carried.
+    /// A launch on `support`: its first `in-app update:` line but the one saying what its page can do (#1088), what its
+    /// page was told, and what it carried.
     private func launchAfter(_ support: URL) async throws -> (line: String?, page: [String: Any]?, readOnly: Bool, carried: [String: String]) {
         let supervisor = Supervisor(port: port, directory: support)
         let (_, web, status) = try launch(supervisor)
@@ -363,7 +478,9 @@ extension HarnessRunner {
             (() => { const d = Object.getOwnPropertyDescriptor(window, "looninspectLastUpdate");
                      return !!d && d.writable === false && Object.isFrozen(d.value); })()
             """) as? Bool ?? false
-        return (supervisor.log.lines.first { $0.hasPrefix("in-app update:") }, page, readOnly, supervisor.carriedAcrossUpdate)
+        let capability = [false, true].map(InAppUpdate.capabilityLine)
+        return (supervisor.log.lines.first { $0.hasPrefix("in-app update:") && !capability.contains($0) }, page, readOnly,
+                supervisor.carriedAcrossUpdate)
     }
 
     /// Last, because it ends this process: AppKit's own quit, with an update's sheet on the window, answers the

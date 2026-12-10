@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { ExternalLink } from "@/components/ui/external-link";
 import { SUPPORT_LINKS } from "@/features/support/links";
-import { getUpdateStatus, type UpdateReason, type UpdateStatusResponse } from "@/features/system/api";
+import { getUpdateStatus, type UpdateReason, type UpdateStatusResponse, type VersionResponse } from "@/features/system/api";
+import { askToUpdate, lastUpdate, updateHere, useFeedOffersNothingNewer } from "@/features/system/inAppUpdate";
 import { type BodyView, describeSends, describeUpdate, shellSafeTag, type Unsent, UPDATES_ANCHOR, upgradeCommands } from "@/features/system/updateStatus";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -40,11 +42,17 @@ function BodySlot({ label, view, none }: { label: string; view: BodyView; none: 
  *
  * Rendered only for readers who hold SYSTEM_READ, like the banner: whether an instance is
  * behind is the sensitive half of the version question (`backend/app/api/system.py`).
+ *
+ * In LoonInspect.app (#1088) it says what this page can do about an update, as the shell tells it: in the app's own
+ * window, where its updater started, Check for Updates… (the action the icon beside the version and the banner share),
+ * what the last update did, and the finding's sentence when the signed feed does not offer the release the update
+ * service names; otherwise why the steps by hand are the way. `installed`: the app's version, from Support's read.
  */
-export function UpdatesBlock() {
+export function UpdatesBlock({ installed = null }: { installed?: VersionResponse | null }) {
   const { t } = useLocale();
   const tu = t.support.updates;
   const [loaded, setLoaded] = useState<Loaded>(null);
+  const notOffered = useFeedOffersNothingNewer();
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +77,17 @@ export function UpdatesBlock() {
   const own: Partial<Record<UpdateReason, string>> = app ? ta.reasons : {};
   const ts = app ? { ...tu.sends, ...ta.sends, none: { ...tu.sends.none, ...ta.sends.none } } : tu.sends;
   const tag = view?.tag ?? null;
+  const here = updateHere();
+  const last = lastUpdate();
+  const named = (version: string, build: string) => `${version} (${build})`;
+  const attempt = !last
+    ? ta.lastUpdate.none
+    : last.installed
+      ? ta.lastUpdate.installed(formatInstant(last.at) ?? last.at, named(last.asked, last.askedBuild), named(last.from, last.fromBuild))
+      : ta.lastUpdate.notInstalled(formatInstant(last.at) ?? last.at, named(last.from, last.fromBuild), named(last.asked, last.askedBuild),
+          named(last.now, last.nowBuild));
+  const appVersion = app && installed?.appVersion?.trim();
+  const thisBuild = appVersion ? `${appVersion}${installed?.appBuild?.trim() ? ` (${installed.appBuild.trim()})` : ""}` : status?.currentVersion;
 
   return (
     <div id={UPDATES_ANCHOR} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+0.5rem)] space-y-3 rounded-lg border bg-card p-4">
@@ -83,7 +102,7 @@ export function UpdatesBlock() {
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
             <div>
               <dt className="text-xs text-muted-foreground">{tu.thisBuild}</dt>
-              <dd className="font-mono text-xs">{status.currentVersion}</dd>
+              <dd className="font-mono text-xs">{thisBuild}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">{tu.latestRelease}</dt>
@@ -115,6 +134,20 @@ export function UpdatesBlock() {
                   ? (own[view.reason] ?? tu.reasons[view.reason])
                   : tu.unknownNoReason}
           </p>
+
+          {/* What this page can do about it, as the shell says (#1088); the steps by hand stay below, as before. */}
+          {app && (
+            <div className="max-w-3xl space-y-2 text-sm">
+              <p className="text-muted-foreground">{ta.here[here]}</p>
+              {here === "can" && view.kind === "available" && notOffered && <p className="font-medium">{ta.notOffered(tag)}</p>}
+              {here === "can" && (
+                <Button size="sm" onClick={askToUpdate}>
+                  {t.system.checkForUpdates}
+                </Button>
+              )}
+              {(here === "can" || last) && <p className="text-muted-foreground">{attempt}</p>}
+            </div>
+          )}
         </>
       )}
 

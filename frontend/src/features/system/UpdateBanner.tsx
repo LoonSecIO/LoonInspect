@@ -6,6 +6,7 @@ import { PERMISSIONS } from "@/features/auth/types";
 import { useHasPermission } from "@/features/auth/store";
 import { SUPPORT_LINKS } from "@/features/support/links";
 import { getUpdateStatus } from "@/features/system/api";
+import { askToUpdate, updateHere } from "@/features/system/inAppUpdate";
 import { bannerRelease, UPDATES_HREF } from "@/features/system/updateStatus";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -19,7 +20,9 @@ const DISMISSED_KEY = "looninspect.update-banner-dismissed";
  *  the Updates block on Settings › Support is where the reason is read. The bare command
  *  it used to print skipped the dump; the steps now live in the block, dump first.
  *  LoonInspect.app (#820) is updated with a disk image, not a command: its banner links the
- *  release's page, where the image is, and prints the app's own steps, which are short. */
+ *  release's page, where the image is, and prints the app's own steps, which are short. In the app's own
+ *  window, where its updater started (#1088), Check for Updates… stands in for those steps: the action the
+ *  icon beside the version and Settings › Support › Updates share. */
 export function UpdateBanner() {
   const { t } = useLocale();
   const canSee = useHasPermission(PERMISSIONS.SYSTEM_READ);
@@ -61,7 +64,13 @@ export function UpdateBanner() {
               {release.releaseUrl ? t.system.updateAppRelease : t.support.updates.releasesPage}
             </ExternalLink>
             <span aria-hidden="true">·</span>
-            <span>{t.system.updateAppSteps}</span>
+            {updateHere() === "can" ? (
+              <button type="button" onClick={askToUpdate} className="font-medium text-primary underline underline-offset-4 hover:no-underline">
+                {t.system.checkForUpdates}
+              </button>
+            ) : (
+              <span>{t.system.updateAppSteps}</span>
+            )}
             <span aria-hidden="true">·</span>
           </>
         ) : (
