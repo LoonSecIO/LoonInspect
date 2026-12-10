@@ -492,9 +492,13 @@ account's `credential_generation`, read while it holds the account row's lock, a
 whose generation the account has left, as for every other. Disabling the account, an administrator's password
 reset and a password change move the generation and revoke the account's sessions, so they end passkey sessions
 as they end password ones; one being written at that moment holds the lock, and the containment waits for it and
-then ends it. None of them removes a passkey: each signs in afresh afterwards, under the new generation. A
-containment against someone who held the password is therefore followed by a look at the account's passkeys, and
-the administrator's removal below if one is not its owner's. The factor-change and tenant-switch lock
+then ends it. An administrator's password reset also removes every passkey of the account (ruled 2026-12-09), in
+the same transaction and under the same lock: a passkey signs in by itself, so one added by whoever held the
+password would outlive a reset that left it, and a sign-in arriving meanwhile waits and then finds no passkey.
+`auth.passkey.removed` records the count with `reason: password_reset`, and the owner adds theirs again. Disabling
+the account and a password change leave the passkeys (a disabled account's is refused until it is enabled); after
+either one for a break-in, the account's passkeys are checked, and a reset or the removal below takes them away.
+The factor-change and tenant-switch lock
 (`lock_active_session`) refuses a session the account's generation has left, and the switch carries the generation
 it reread there. Adding and removing a passkey are `require_session` writes (§4.3).
 
@@ -516,7 +520,8 @@ A person who lost their only factor needs another administrator to reset it.
 **Removal.** On My Account a person removes one passkey, and every session it signed in ends, this one included
 if it did: a passkey removed for a lost device takes that device's sessions with it. An administrator removes
 every passkey of another account at once from Accounts, the way its second factor goes (§9): an audit record with
-both people, and every session of the account revoked. After an administrator resets the last factor, the
+both people, and every session of the account revoked; a password reset removes them too (above). After an
+administrator resets the last factor, the
 owner can sign in with their password and enrol a new first factor. Audit: `auth.passkey.added`, `auth.passkey.removed` and
 `auth.passkey.refused` (with the refusal's reason), beside `auth.login.succeeded` with `auth_method: passkey`.
 

@@ -823,6 +823,10 @@ export const de: Translations = {
     errorRemovingPasskeys: "Die Passkeys konnten nicht entfernt werden.",
     removePasskeysConfirm: (email: string) =>
       `Alle Passkeys von ${email} entfernen? Jede Sitzung dieses Kontos wird abgemeldet, und es meldet sich mit seinem Passwort an.`,
+    resetRemovesPasskeys: (count: number) =>
+      count === 1
+        ? "Das Zurücksetzen entfernt auch den Passkey dieses Kontos. Der Inhaber fügt ihn unter „Mein Konto“ erneut hinzu."
+        : `Das Zurücksetzen entfernt auch die ${count} Passkeys dieses Kontos. Der Inhaber fügt sie unter „Mein Konto“ erneut hinzu.`,
     mfaPolicy: {
       title: "Richtlinie für die Anmeldung in zwei Schritten", loading: "Richtlinie wird gelesen…", failed: "Die Richtlinie konnte nicht geändert werden.",
       description: "Wer sich mit einem Passkey anmelden oder nach dem Passwort einen sechsstelligen Code aus einer Authenticator-App eingeben muss. Notfallzugänge werden nie gefragt.",

@@ -772,7 +772,9 @@ policy. A passkey works only at the host it was added at, over HTTPS or at `loca
 an instance reached at an IP address, or over plain HTTP at any other name, offers none,
 and My Account says why. The password keeps working on every account, and an
 administrator removes another account's passkeys from **Accounts**, which signs out
-every session it has ([docs/auth-design.md](docs/auth-design.md) §4.10,
+every session it has. Resetting an account's password removes its passkeys too, so one
+added by whoever held the password stops working; the owner adds theirs again
+([docs/auth-design.md](docs/auth-design.md) §4.10,
 [docs/troubleshooting.md](docs/troubleshooting.md) §51).
 
 ## Browser smoke tests

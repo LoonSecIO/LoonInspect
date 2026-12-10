@@ -460,6 +460,11 @@ export function AccountsPage() {
                             </Button>
                           </form>
                         )}
+                        {resetFor === account.id && account.passkeys > 0 && (
+                          <p className="max-w-md text-right text-xs text-muted-foreground">
+                            {t.accounts.resetRemovesPasskeys(account.passkeys)}
+                          </p>
+                        )}
                       </div>
                     )}
                   </td>

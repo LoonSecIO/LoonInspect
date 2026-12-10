@@ -5649,8 +5649,10 @@ password.***
    account resets it, or the owner changes it under **My Account › Change password** once the
    lock has ended. Read this account's `auth.login.succeeded` records for a sign-in nobody
    recognises. An owner who holds a passkey can sign in with it meanwhile: the lock holds codes,
-   and a passkey's answer is not one (§51 step 17). A reset leaves passkeys in place, so look at the
-   account's passkey count on **Settings › Accounts** too, for one its owner did not add.
+   and a passkey's answer is not one (§51 step 17). A reset removes the account's passkeys as well,
+   the owner's included, so one added by whoever held the password stops working; after it the owner
+   waits for `locked_until` too, signs in with the new password and the code, and adds theirs again
+   (§51 step 18).
 4. **`addresses` is 1, and every caller shows as `127.0.0.1` or as the reverse proxy's address.**
    The app sees one address for everyone, so the address lockout is shared too, and one person's
    wrong codes can refuse everyone at that address. A container behind a proxy needs
@@ -5725,8 +5727,9 @@ step below is one of them; outside the minute of a change to the account, none o
    a password step taken before it (§20 step 2). Start again with the current password.
 5. **A browser signed in with a passkey is back at the sign-in page** after a password change, a reset or
    a disable: those end passkey sessions as they end password ones, a passkey sign-in finishing at that
-   moment included. The passkey itself is not ended: sign in with it again, unless the account is
-   disabled (§51 step 7). When the reset was because someone else held the password, §51 step 18.
+   moment included. A password change or a disable leaves the passkey: sign in with it again, unless the
+   account is disabled (§51 step 7). An administrator's reset removes the account's passkeys as well: sign in
+   with the new password and add yours again under My Account › *Passkeys* (§51 step 18).
 
 ## 47. "LoonInspect.app says another program answered on its port"
 
@@ -5960,9 +5963,10 @@ check the reason in `docker compose logs app --since 30m`.
    which accounts and passkeys exist, so check them in turn:
    - sign in with the password. Refused as well: the account is disabled or its password is wrong, which Accounts
      shows an administrator;
-   - My Account › *Passkeys* lists none at this host: it was removed, by you or by an administrator
-     (`auth.passkey.removed` in the audit log names who), or it was added to an install that has since been set up
-     again. The password manager still holds it: delete it there, and **Add a passkey** again;
+   - My Account › *Passkeys* lists none at this host: it was removed, by you or by an administrator, or by an
+     administrator's password reset (`auth.passkey.removed` in the audit log names who; `reason: password_reset`
+     for a reset, step 18), or it was added to an install that has since been set up again. The password manager
+     still holds it: delete it there, and **Add a passkey** again;
    - it is listed, at this host, on an active account, and still refused: reportable **AG**.
 8. ***Your device did not verify you for this passkey (a fingerprint, a face or the device's own password), and
    LoonInspect asks for that every time. …*** Finish the check the device asks for. A security key with no PIN set
@@ -6019,7 +6023,8 @@ check the reason in `docker compose logs app --since 30m`.
     found*** is one already removed, in another tab. An administrator's Accounts › **Remove passkey** (or *Remove N
     passkeys*) removes every passkey of another account and signs out every session it has; it answers ***You
     cannot remove your own passkeys here. Remove them under My Account › Passkeys.*** for your own, and ***That
-    account has no passkeys to remove.*** when there are none left. From an API token it answers §37's
+    account has no passkeys to remove.*** when there are none left. An administrator's **Reset password** removes
+    them as well (step 18). From an API token it answers §37's
     ***Account changes require a signed-in browser session…***: sign in to a browser and use **Settings ›
     Accounts**.
 16. ***Your passkeys could not be read, which is not the same as having none. Reload the page.*** The page's own,
@@ -6034,14 +6039,23 @@ check the reason in `docker compose logs app --since 30m`.
     the password (§44), and the account holds a passkey: sign in with the passkey. The second step's lock and its
     counts are about codes; a passkey sign-in neither waits on them nor clears them, so whoever is sending the
     codes gets no fresh count from the owner signing in. The address lockout (§20 step 4) does not hold a passkey
-    sign-in either, but it does hold **Add a passkey**, which starts with the current password.
+    sign-in either, but it does hold **Add a passkey**, which starts with the current password. An administrator's
+    password reset since the lock began removed the passkeys too (step 18): then wait for the lock to end.
 18. **A passkey session ended by a password change, a reset or a disable** (§46 step 5). Those end every session
     the account has, passkey ones included, and a passkey sign-in finishing at that moment too: the containment
-    waits for it, then ends it. They do not remove the passkeys: each still signs in afterwards. When the reset or
-    disable was because someone else held the password, list the account's passkeys (**Settings › Accounts**
-    shows how many; the owner sees each under *Passkeys* with *Added …*), and if one is not the owner's, an
-    administrator removes them all with **Remove passkey** (*Remove N passkeys* when there are several) and
-    the owner adds theirs again.
+    waits for it, then ends it.
+    - **An administrator's password reset also removes every passkey of the account**, in the same step: a passkey
+      signs in by itself, so one added by whoever held the password would otherwise outlive the reset. A passkey
+      sign-in that arrives while the reset is being written waits for it, then is refused as in step 7. The audit
+      file has `auth.passkey.removed` with `removed` (how many), `by_administrator: true` and
+      `reason: password_reset`, beside `account.password.reset`; the container log's `password reset by
+      administrator` line carries `passkeys_removed`. The owner signs in with the new password, adds theirs again
+      under *Passkeys*, and deletes the old one in the password manager, which otherwise keeps offering it.
+    - **A disable or a password change leaves the passkeys**: each signs in again afterwards (a disabled
+      account's is refused until it is enabled, step 7). When either was because someone else held the password,
+      list the account's passkeys (**Settings › Accounts** shows how many; the owner sees each under *Passkeys*
+      with *Added …*). If one is not the owner's, reset the password, which removes them all, or remove them with
+      **Remove passkey** (*Remove N passkeys* when there are several).
 
 **AG.** A passkey is not offered where *Passkeys* offers **Add a passkey** (step 1), or one listed at this host on
 an active account is refused as not accepted (step 7). Report the browser and its version, the address in the

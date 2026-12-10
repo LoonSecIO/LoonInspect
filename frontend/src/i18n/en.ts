@@ -712,6 +712,11 @@ export const en = {
     errorRemovingPasskeys: "Could not remove the passkeys.",
     removePasskeysConfirm: (email: string) =>
       `Remove every passkey of ${email}? Every session of that account is signed out, and it signs in with its password.`,
+    // A reset removes them too (ruled 2026-12-09): said beside the new password, before Confirm.
+    resetRemovesPasskeys: (count: number) =>
+      count === 1
+        ? "Resetting also removes this account's passkey. Its owner adds it again under My Account."
+        : `Resetting also removes this account's ${count} passkeys. Its owner adds them again under My Account.`,
     mfaPolicy: {
       title: "Two-step sign-in policy", loading: "Reading the policy…", failed: "Could not change the policy.",
       description: "Who must sign in with a passkey, or type a six-digit code from an authenticator app after the password. Break-glass accounts are never asked.",
