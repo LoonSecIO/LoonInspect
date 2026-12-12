@@ -5,7 +5,7 @@ condition per Kyle's instruction of 2026-09-27; the v1.1.0 gate ruled 2026-11-15
 v1.2.0 gate ruled 2026-11-19 (#813); v1.3.0 gate recorded 2026-11-23 (#867); `patch_policy`
 promoted and removed between gates, 2026-11-24; the v1.4.0 gate ruled 2026-11-27 (#946);
 Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30. The v1.5.1 and v1.5.2 patches carry those verdicts forward;
-Kyle ruled to keep all 21 for v1.6.0 on 2026-12-10**.
+Kyle ruled to keep all 21 for v1.6.0 on 2026-12-10, and for v1.6.1 on 2026-12-12**.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -214,6 +214,17 @@ in-app update (#1074) is on in a build exactly when `macos/update-feed.conf` car
 which a build decides and an operator does not. All 21 keep the defaults, reasons and retirement
 decisions in [the v1.5.0 table](#the-v150-gate). No default flipped.
 
+## The v1.6.1 gate
+
+Status: **ruled** (2026-12-12). Kyle ruled every row in the release conversation ("Keep all 21
+flags") while the 1.6.1 fixes were landing. The inventory, checked against `v1.6.0` (`8373a300`)
+and the three fixes (#1106, #1107, #1120), is the same 21: thirteen boolean environment settings
+(`grep -c ': bool = ' backend/app/core/config.py` reads 13), `DATABASE_MODE`, five registry keys
+(`backend/app/core/feature_flags.py` and `config.py` are unchanged since v1.6.0), `INSTANCE_KIND`
+and the Mac app's update preference. No control was added, removed or re-defaulted, and none of
+the fixes reads a flag. All 21 keep the defaults, reasons and retirement decisions in
+[the v1.5.0 table](#the-v150-gate). No default flipped.
+
 ## Explain (#984)
 
 Generating a model answer requires the organization's `ai_features` flag, AI-inference consent,
@@ -258,3 +269,4 @@ release flag inventory, like other stored customer controls.
 | 2026-11-28 | Explain (#984) is registered behind `ai_features`, AI-inference consent and a setting of its own (#985, default off). The registration adds no switch and changes no default. |
 | 2026-11-30 | Kyle confirmed the final v1.5.0 release verdict in the release conversation. Keep the existing defaults for all 21 controls. |
 | 2026-12-10 | The v1.6.0 gate as ruled in the release conversation ("Keep all 21 flags", #1112): the inventory is unchanged since v1.5.1, `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` is a number and in-app update is decided by the build, so neither is a switch. All 21 keep their defaults. No default flipped. |
+| 2026-12-12 | The v1.6.1 gate as ruled in the release conversation ("Keep all 21 flags"): the inventory is unchanged since v1.6.0, and the three fixes (#1106, #1107, #1120) read no flag. All 21 keep their defaults. No default flipped. |

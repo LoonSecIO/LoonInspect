@@ -6,11 +6,16 @@ and its verified_on says on which day. A pull request that sets RELEASE in backe
 vMAJOR.MINOR.PATCH tag prepares a release, and fails while an entry was read on or before the day of that tag's commit,
 or on a day still to come: the release would ship numbers nobody has read since the last one. Any other pull request
 passes and says why. Read with ast, as check_migration_contract.py reads the models, and with its tag lookup.
+
+A maintainer may rule that a release ships without the re-read. The ruling is a paragraph of the release's notes,
+docs/releases/<RELEASE>.md, beginning with SKIPPED, so the published body says which reading the release ships; this
+check then passes the entries read on or before the tag's day, each as a warning, and still refuses a day to come.
 """
 
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 from datetime import date
 
@@ -18,6 +23,8 @@ from check_migration_contract import _called, _git, _key, _target, previous_rele
 
 VERSION = "backend/app/core/version.py"
 CATALOGUE = "backend/app/mdm/patch/policy_presets.py"
+NOTES = "docs/releases/{release}.md"
+SKIPPED = "Requirement re-read skipped by ruling"
 
 
 def _written(node: ast.expr | None) -> object:
@@ -62,6 +69,22 @@ def refusal(entry_id: object, url: object, read: object, release: str, tag: str,
             "(docs/jamf-patch-matching.md §8c).")
 
 
+def skip_of(notes: str) -> str | None:
+    """The paragraph of a release's notes that records a ruling to ship without the re-read, on one line, or None."""
+    for paragraph in notes.split("\n\n"):
+        if paragraph.lstrip().startswith(SKIPPED):
+            return " ".join(paragraph.split())
+    return None
+
+
+def _notes(release: str) -> str:
+    """The release's notes at HEAD, or nothing when it has none yet."""
+    try:
+        return _git("show", f"HEAD:{NOTES.format(release=release)}")
+    except subprocess.CalledProcessError:
+        return ""
+
+
 def main() -> int:
     tag = previous_release("HEAD")
     if tag is None:
@@ -80,12 +103,20 @@ def main() -> int:
         return 0
     tag_day, today = date.fromisoformat(_git("log", "-1", "--format=%cs", tag).strip()), date.today()
     found = entries(_git("show", f"HEAD:{CATALOGUE}"))
-    refused = [(line, why) for line, *entry in found if (why := refusal(*entry, release, tag, tag_day, today))]
-    for line, why in refused:
+    refused = [(line, read, why) for line, *entry, read in found
+               if (why := refusal(*entry, read, release, tag, tag_day, today))]
+    skip, notes = skip_of(_notes(release)), NOTES.format(release=release)
+    unread = [(line, why) for line, read, why in refused if skip and isinstance(read, date) and read <= tag_day]
+    for line, why in unread:
+        print(f"::warning file={CATALOGUE},line={line}::{why.split(': read the publisher')[0]}; {release} ships it so by "
+              f"the ruling {notes} records: {skip}")
+    errors = [(line, why) for line, _, why in refused if (line, why) not in unread]
+    for line, why in errors:
         print(f"::error file={CATALOGUE},line={line}::{why}")
     print(f"RELEASE is {release}, past {tag}, whose commit is of {tag_day}: {len(found) - len(refused)} of the "
-          f"{len(found)} published requirement(s) were read after that day and not after today.")
-    return 1 if refused else 0
+          f"{len(found)} published requirement(s) were read after that day and not after today"
+          + (f", and {len(unread)} ship(s) unread by the ruling {notes} records." if unread else "."))
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
