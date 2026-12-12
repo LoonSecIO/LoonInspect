@@ -420,7 +420,7 @@ archive is verified before it is unpacked) and `SUSignedFeedFailureExpirationInt
 that fails its signature is never taken in a reduced form, however long it has failed). The feed
 is the shell's own answer to Sparkle, never a `SUFeedURL` in the app's preferences, which the
 shell removes unread. So whoever serves the feed can refuse to answer, and cannot offer anything
-the key did not sign. While the committed key is empty, as it is until the key exists, a build
+the key did not sign. While the committed key is empty, as it was before 1.6.0, a build
 carries neither line, has no menu item, and says so: *in-app update: off. This build carries no
 update feed address (SUFeedURL) and no update signing key (SUPublicEDKey)…*. A release candidate
 is read only when `UPDATE_FEED_URL` in the app's own environment names its feed, as

@@ -3712,9 +3712,11 @@ end with nothing uploaded and no draft made, so the way out is to correct the ca
 which takes no more files: the way out is the next version, from a draft the workflow makes.
 
 - The feed job is **skipped**, the draft holds three files and its notice says *No update key is
-  committed … so this release owes no update feed and carries none* → not a failure. That is the
-  state before the key exists, and every release so far. To start signing feeds, follow the
-  steps in `macos/README.md`; the public key is committed last.
+  committed … so this release owes no update feed and carries none* → expected for every release
+  before 1.6.0, which had no key. From 1.6.0 a key is committed, so this notice means the commit
+  built has an empty `SUPublicEDKey=` line in `macos/update-feed.conf`: do not publish; compare
+  that file with the last release that carried a feed, and restore the line by pull request
+  (`macos/README.md`, *The update feed's key*).
 - The feed job **waits** and runs no step → its environment, `macos-update-feed`, asks for a
   reviewer. Approve it on the run's page. If it cannot be approved, check that the environment
   allows branch `main`.

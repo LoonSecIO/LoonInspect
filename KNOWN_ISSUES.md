@@ -402,7 +402,7 @@ pause until the Mac wakes (the shell asks macOS not to nap it, and sleep still w
 catches up a missed sweep except the next scheduled one. The container has none of this,
 because nothing closes it. In the app the update check asks only on the days it is open, and
 nothing wakes it to check: an app seldom opened learns of a release late. Taking a release is by
-hand in a build without LoonSec's update key, which is every build until the key is committed:
+hand in a build without LoonSec's update key, which is 1.5.1 and every build before it:
 the notice and Settings › Support › Updates print the app's steps and link the release's disk
 image. A build that carries the key installs a release when a person chooses LoonInspect › Check
 for Updates…, and never on its own ([docs/macos-app.md](docs/macos-app.md#updates)).

@@ -15,7 +15,7 @@ it will not open or start, [docs/troubleshooting.md](../docs/troubleshooting.md)
 | `scripts/release-assets.sh` | Puts the files on a draft release and, after publication, checks the release carries them. Once an update key is committed, the signed update feed is one of them. |
 | `scripts/make-appcast.sh` | Makes `appcast.xml`, the signed update feed, for one tag from the stapled zip, with the `generate_appcast` and `sign_update` of the pinned Sparkle release. The signing key arrives on standard input and is written nowhere. |
 | `scripts/update_feed.py` | Checks a feed with the public key alone: its signature, the archive's, that it describes its release, and that its build number is higher than the release before. The draft and the publication check both use it; it never signs. |
-| `update-feed.conf` | Where an installed app asks for updates (`SUFeedURL`) and the public key an update must be signed with (`SUPublicEDKey`, empty until the key exists). The release scripts read it through `scripts/update-feed-conf.sh`. |
+| `update-feed.conf` | Where an installed app asks for updates (`SUFeedURL`) and the public key an update must be signed with (`SUPublicEDKey`, committed for 1.6.0). The release scripts read it through `scripts/update-feed-conf.sh`. |
 | `scripts/stamp-update-feed.sh` | Stamps both values of `update-feed.conf` into the bundle's `Info.plist`, or neither while the key is empty, with Sparkle's schedule off and the three settings that leave the signature the only say over what is installed. Another feed and key (`UPDATE_FEED_CONFIG`) only into an ad-hoc build. `build-app.sh` runs it before it builds. |
 | `scripts/sign-identity.sh` | The identity the scripts sign with: `$SIGN_IDENTITY`, else the one Developer ID Application identity in the keychain, else ad-hoc. |
 | `scripts/make-icon.swift` | Renders `LoonInspect.icns` from `frontend/public/brand/loon-mark-reversed.svg` at build time; no binary icon is committed. |
@@ -243,12 +243,12 @@ places and no others: the secret `MACOS_UPDATE_FEED_PRIVATE_KEY` of the GitHub e
 **macos-update-feed**, and the maintainer's own keychain with its offline copy. It is never in a
 commit, a log, a workflow artifact or a chat, and no agent session handles it.
 
-**Until a public key is committed**, which is the state now, nothing is different. A run with a
+**Without a committed public key**, as for every release before 1.6.0, nothing is different. A run with a
 tag skips the job *Make and sign the update feed*, the draft holds three files, its notice says
 *No update key is committed … so this release owes no update feed and carries none*, and the
 publication check asks for no feed. The environment and the secret do not need to exist.
 
-**Once a public key is committed**, a run with a tag makes the feed in that job, between the
+**With a public key committed**, as it is from 1.6.0, a run with a tag makes the feed in that job, between the
 notarize job and the draft job:
 
 - The job runs on `macos-15` in the environment `macos-update-feed`, holds that one secret and a
@@ -288,7 +288,8 @@ merge that commits the public key is also the one from which builds update thems
 
 **Setting it up, once.** These are the maintainer's steps, on the maintainer's own Mac, in this
 order. The public key is committed last: from that merge every run with a tag needs the
-environment and the secret to be there.
+environment and the secret to be there. They were followed for 1.6.0 on 2026-12-12, and stay
+here for a replaced key.
 
 1. Make the key, with the pinned Sparkle release's own tool:
 
