@@ -124,10 +124,10 @@ async def regenerate_recovery_codes(
     db: AsyncSession = Depends(get_db),
 ) -> MfaConfirmOut:
     """Ten new recovery codes in place of every old one, for a fresh code from the phone, so a
-    session left open cannot mint itself a way back in. Wrong codes share the sign-in second
-    step's counts: the address lockout, and the account's budget from every address together
-    (api/auth.py), so a session sending its guesses from many addresses meets the same limit
-    a sign-in does, and a locked second step refuses this too."""
+    session left open cannot mint itself a way back in. Wrong codes count as the sign-in second
+    step's do, per address and per account from every address together, so a session sending
+    its guesses from many addresses meets the same limit a sign-in does, and while the account's
+    second step is locked this is refused too."""
     _session_only(principal)
     account = principal.account
     identity = mfa.confirmed(account)

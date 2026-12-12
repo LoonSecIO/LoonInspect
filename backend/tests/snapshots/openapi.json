@@ -16780,7 +16780,7 @@
     },
     "/api/auth/mfa/recovery-codes": {
       "post": {
-        "description": "Ten new recovery codes in place of every old one, for a fresh code from the phone, so a\nsession left open cannot mint itself a way back in. Wrong codes share the sign-in lockout.",
+        "description": "Ten new recovery codes in place of every old one, for a fresh code from the phone, so a\nsession left open cannot mint itself a way back in. Wrong codes count as the sign-in second\nstep's do, per address and per account from every address together, so a session sending\nits guesses from many addresses meets the same limit a sign-in does, and while the account's\nsecond step is locked this is refused too.",
         "operationId": "regenerate_recovery_codes_api_auth_mfa_recovery_codes_post",
         "requestBody": {
           "content": {
