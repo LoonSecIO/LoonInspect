@@ -534,11 +534,13 @@ it, and where the two part ways.
   still offered, and what its *Drawn from* line then says, is filed when a re-read first
   finds one. CI fails a pull request that sets `RELEASE` past the newest release tag while an
   entry was read on or before the day of that tag's commit, or on a day still to come
-  (`.github/scripts/check_requirement_rereads.py`).
+  (`.github/scripts/check_requirement_rereads.py`), unless the release's notes record a
+  maintainer's ruling to ship it unread ([`BRANCHING.md`](BRANCHING.md) §1.1).
 - **The catalogue today** is one entry. *Cyber Essentials: Requirements for IT
   Infrastructure* v3.3 (NCSC, April 2026), Security update management, read 2026-10-03 and
   again 2026-11-18 for v1.2.0, 2026-11-23 for v1.3.0, 2026-11-27 for v1.4.0 and
-  2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC and for v1.5.2 on 2026-12-05 with the same result:
+  2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC and for v1.5.2 on 2026-12-05 with the same result
+  (v1.6.0 shipped that reading; v1.6.1 shipped it unread, by ruling of 2026-12-12):
   14 days from release for updates that fix critical or high-risk vulnerabilities, score 7
   or above on CVSS v3, or whose severity the vendor does not state. Mapped to
   `maxDaysBehind: 14`, not to the severe limit: a rule cannot tell an update of unstated

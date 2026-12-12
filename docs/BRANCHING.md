@@ -141,7 +141,11 @@ moves to that day, and the release notes say which entries were re-read and when
 it in the backend job (`.github/scripts/check_requirement_rereads.py`, with the migration
 contract's tag lookup): a pull request that sets `RELEASE` past the newest
 `vMAJOR.MINOR.PATCH` tag fails while an entry was read on or before the day of that tag's
-commit, or on a day still to come, and any other pull request passes.
+commit, or on a day still to come, and any other pull request passes. A maintainer may rule
+that a release ships without the re-read: the ruling is a paragraph of the release's notes
+beginning **Requirement re-read skipped by ruling**, saying which reading the release ships, and
+CI then passes those entries with a warning each (a day still to come stays refused). v1.6.1
+was the first, ruled 2026-12-12.
 
 The [v2.0.0 milestone](https://github.com/LoonSecIO/LoonInspect/milestone/1) tracks
 contribute-or-pay vulnerability access, bounded MFA, supported external PostgreSQL,
@@ -929,3 +933,4 @@ Appended 2026-09-05, immediately before the flip to public:
 | v1.20 | 2026-09-27 | §1.1: publishing a release also copies its commit's two images to `ghcr.io/loonsecio` under the tag, never as `latest` (#655). |
 | v1.21 | 2026-11-15 | §1.1: v1.1.0 is cut from `main` before v2.0.0, so it is the first release whose image reads the schema's release record and the first with published images: "from v2.0.0 on" reads "from v1.1.0 on", and the flag gate runs at v1.1.0 on the verdicts #652 ruled. |
 | v1.22 | 2026-11-16 | §1.1: a release is cut from a draft. The repository's releases are immutable, so the Mac app's files go onto a draft that `macOS release` makes from `main`, and publishing the draft creates the tag; and a release commit that changed nothing an image is built from needs `Publish images` run from `main` first. Both found by `v1.1.0-rc.1`. |
+| v1.23 | 2026-12-12 | §1.1: a release may ship without the requirement re-read (#809) by a maintainer's ruling that its notes record; CI passes the entries it ships unread with a warning each. First used by v1.6.1. |

@@ -95,3 +95,30 @@ def test_the_script_holds_a_release_to_the_reread_and_passes_any_other_pull_requ
     assert "1 of the 1 published requirement(s) were read after that day" in moved.stdout
     future = commit_and_check("v1.1.0", "2999, 1, 1")
     assert future.returncode == 1 and "says it was read on 2999-01-01, a day still to come" in future.stdout
+
+    notes = tmp_path / "docs" / "releases" / "v1.1.0.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text("# v1.1.0\n\nNo ruling here mentions the requirement re-read skipped by ruling.\n")
+    unruled = commit_and_check("v1.1.0", "2025, 12, 1")
+    assert unruled.returncode == 1 and "::error file=" in unruled.stdout
+    notes.write_text("# v1.1.0\n\nRequirement re-read skipped by ruling of 2026-01-01: ce-1 ships as read\non 2025-12-01.\n")
+    skipped = commit_and_check("v1.1.0", "2025, 12, 1")
+    assert skipped.returncode == 0, skipped.stdout
+    assert "::error" not in skipped.stdout
+    assert (
+        f"::warning file={reread.CATALOGUE},line=1::ce-1 ({URL}) was read on 2025-12-01, on or before 2026-01-01, the day "
+        "of v1.0.0's commit, so v1.1.0 would ship it unread since v1.0.0; v1.1.0 ships it so by the ruling "
+        "docs/releases/v1.1.0.md records: Requirement re-read skipped by ruling of 2026-01-01: ce-1 ships as read on "
+        "2025-12-01."
+    ) in skipped.stdout
+    assert "and 1 ship(s) unread by the ruling docs/releases/v1.1.0.md records." in skipped.stdout
+    ruled_future = commit_and_check("v1.1.0", "2999, 1, 1")  # a ruling skips a read; it never vouches for one to come
+    assert ruled_future.returncode == 1 and "says it was read on 2999-01-01, a day still to come" in ruled_future.stdout
+
+
+def test_a_ruling_to_skip_the_reread_is_a_paragraph_of_the_notes_that_begins_with_it():
+    assert reread.skip_of("# v1\n\nRequirement re-read skipped by ruling of 2026-12-12: as read\n  on 2026-12-05.\n") == (
+        "Requirement re-read skipped by ruling of 2026-12-12: as read on 2026-12-05."
+    )
+    assert reread.skip_of("# v1\n\nWe never wrote Requirement re-read skipped by ruling here.\n") is None
+    assert reread.skip_of("") is None
