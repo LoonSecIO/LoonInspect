@@ -25,8 +25,8 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import httpx
+from sqlalchemy import Select, select, text, tuple_
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select, text
 from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -897,6 +897,46 @@ async def _attempt_delivery(client: httpx.AsyncClient, destination: Destination,
     return answer.failure is None, answer.failure
 
 
+async def _delivery_rows(
+    db: AsyncSession,
+    base_query: Select,
+    due: Sequence[OutboxDelivery],
+    passed_over: dict[int, int],
+    destinations: dict[int, Destination],
+) -> AsyncIterator[tuple[OutboxDelivery, EventOutbox | None]]:
+    """Load due rows in bounded windows, reclaiming slots left by destinations whose turn ended."""
+    slots = _TICK_LIMIT
+    while due:
+        # Save the cursor before the caller can reschedule the last delivery.
+        last_due, last_id = due[-1].next_attempt_at, due[-1].id
+        events = {}
+        for batch in _in_batches({row.outbox_event_id for row in due}):
+            result = await db.scalars(select(EventOutbox).where(EventOutbox.id.in_(batch)))
+            events.update({event.id: event for event in result})
+
+        missing = {row.destination_id for row in due} - destinations.keys()
+        if missing:
+            result = await db.scalars(select(Destination).where(Destination.id.in_(missing)))
+            destinations.update({dest.id: dest for dest in result})
+
+        skipped_before = sum(passed_over.values())
+        for row in due:
+            yield row, events.get(row.outbox_event_id)
+
+        if len(due) < slots:
+            return
+        slots = sum(passed_over.values()) - skipped_before
+        if not slots:
+            return
+        # Refill only unused slots, beyond this window and outside every
+        # exhausted destination. Neither its retry state nor its due time moves.
+        query = base_query.where(
+            OutboxDelivery.destination_id.not_in(passed_over),
+            tuple_(OutboxDelivery.next_attempt_at, OutboxDelivery.id) > (last_due, last_id),
+        )
+        due = (await db.scalars(query.limit(slots))).all()
+
+
 async def deliver_pending(db: AsyncSession) -> None:
     """Attempt the deliveries that are due, oldest first, at most _TICK_LIMIT of them.
     Runs on its own scheduler tick, decoupled from whatever produced the event — a
@@ -911,15 +951,15 @@ async def deliver_pending(db: AsyncSession) -> None:
     # ix_outbox_deliveries_next_attempt_at already orders this; `id` is only the
     # tiebreak that makes the order total.
     #
-    # Rows past the ceiling are never read, and attempt_count / next_attempt_at are
-    # only ever written inside the loop below — so a delivery this tick did not reach
+    # Each window fits the remaining attempt budget. Retry count and due time are
+    # only ever written by the delivery loop — so a delivery this tick did not reach
     # is untouched, not attempted-and-failed. Getting that backwards would spend the
     # retry budget of a perfectly healthy destination on the worker being busy, which
     # is a worse failure than the unbounded load this ceiling replaces.
     #
     # THE TRAP: no `FOR UPDATE SKIP LOCKED` on this select, and adding one would be
     # wrong now although it was right when it was first proposed (#114, #467). A row
-    # lock ends with its transaction, and #91 moved the commit *inside* the loop below
+    # lock ends with its transaction, and #91 moved the commit *inside* the delivery loop
     # to shrink the at-least-once duplicate window from a whole tick of up to
     # _TICK_LIMIT accepted POSTs down to one. So the first per-delivery commit would
     # release the lock on every one of the rows still waiting in `due`, and a second
@@ -928,41 +968,16 @@ async def deliver_pending(db: AsyncSession) -> None:
     # suite the whole way and looking correct in review. Undoing that commit to make
     # the claim work would trade a shipped fix for a lock. What guards this pass is
     # `outbox_tick_lock` around the whole tick instead.
-    result = await db.execute(
+    base_query = (
         select(OutboxDelivery)
         .where(OutboxDelivery.status == "pending", OutboxDelivery.next_attempt_at <= now)
         .order_by(OutboxDelivery.next_attempt_at, OutboxDelivery.id)
-        .limit(_TICK_LIMIT)
     )
-    due = result.scalars().all()
+    due = (await db.scalars(base_query.limit(_TICK_LIMIT))).all()
     if not due:
         return
-
-    # Batched for the same reason the purge is. `due` is now capped at _TICK_LIMIT, so
-    # this is one statement in practice — kept because the two bounds are independent:
-    # the tick ceiling is a memory and tick-length judgement that may be tuned, while
-    # the batch size is asyncpg's hard bind-parameter cap. Raising the former must not
-    # quietly reintroduce the crash the latter exists to prevent.
-    # `destination_ids` below is bounded by the destination count and needs no batching.
-    event_ids = {row.outbox_event_id for row in due}
-    events: dict = {}
-    for batch in _in_batches(event_ids):
-        result = await db.execute(select(EventOutbox).where(EventOutbox.id.in_(batch)))
-        events.update({e.id: e for e in result.scalars().all()})
-    destination_ids = {row.destination_id for row in due}
-    destinations = {
-        d.id: d for d in (await db.execute(select(Destination).where(Destination.id.in_(destination_ids)))).scalars().all()
-    }
-
-    # One resolver pass per destination per tick, not per delivery: a sweep of forty
-    # thousand devices is forty thousand deliveries to the same handful of URLs, and the
-    # answer for a destination cannot change between two rows of the same tick.
-    blocked: dict[int, str] = {}
-    for destination in destinations.values():
-        reason = await blocked_delivery_reason(destination)
-        if reason is not None:
-            blocked[destination.id] = reason
-
+    destinations: dict[int, Destination] = {}
+    blocked: dict[int, str | None] = {}
     # Each dialled destination's turn in this pass (`_DESTINATION_PASS_SECONDS`): the seconds
     # it has had, and, once its turn is over, how many of its due deliveries were left for the
     # next pass. A blocked destination is never dialled and costs the pass nothing.
@@ -970,9 +985,8 @@ async def deliver_pending(db: AsyncSession) -> None:
     passed_over: dict[int, int] = {}
 
     async with httpx.AsyncClient() as client:
-        for delivery in due:
+        async for delivery, event in _delivery_rows(db, base_query, due, passed_over, destinations):
             destination = destinations.get(delivery.destination_id)
-            event = events.get(delivery.outbox_event_id)
 
             if destination is None or event is None:
                 # Destination was deleted (event should not be possible, but the row
@@ -994,7 +1008,9 @@ async def deliver_pending(db: AsyncSession) -> None:
                 passed_over[destination.id] += 1
                 continue
 
-            if destination.id in blocked:
+            if destination.id not in blocked:
+                blocked[destination.id] = await blocked_delivery_reason(destination)
+            if blocked[destination.id] is not None:
                 # Counted as a failed attempt, with the reason on the row the
                 # Destinations page reads, and never dialled: it backs off and
                 # dead-letters like any other refusal, and the fix is the URL or the
