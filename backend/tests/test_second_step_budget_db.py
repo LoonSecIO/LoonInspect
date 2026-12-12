@@ -214,3 +214,54 @@ async def test_a_password_step_between_wrong_codes_does_not_reset_the_addresss_c
     challenge = await _challenge("198.51.100.5")
     assert (await _answer(challenge, _wrong(totp), "198.51.100.5")).status_code == 401
     assert (await _answer(challenge, _right(totp), "198.51.100.5")).status_code == 429
+
+
+async def _signed_in(totp: pyotp.TOTP, address: str = "192.0.2.50") -> httpx.Cookies:
+    """A session through the second step, as its cookies; the sign-in clears every count."""
+    async with _client(address) as caller:
+        answer = await caller.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
+        signed = await caller.post("/api/auth/login/mfa", json={"challenge": answer.json()["challenge"], "code": _right(totp)})
+        assert signed.status_code == 200, signed.text
+        return caller.cookies
+
+
+async def _new_codes(cookies: httpx.Cookies, code: str, address: str) -> httpx.Response:
+    """New recovery codes asked for by that session, from `address`."""
+    async with _client(address) as caller:
+        caller.cookies.update(cookies)
+        caller.headers["X-CSRF-Token"] = cookies.get("loon_csrf", "")
+        return await caller.post("/api/auth/mfa/recovery-codes", json={"code": code})
+
+
+async def test_wrong_codes_for_new_recovery_codes_count_against_the_account_from_every_address(enrolled, audited, caplog):
+    """One signed-in session asking for new recovery codes, each wrong code from an address of
+    its own, meets the account's budget as a sign-in does: the tenth locks the second step,
+    for new codes and for signing in, the right code included."""
+    account_id, totp = enrolled
+    cookies = await _signed_in(totp)
+    assert await _second_step_rows() == {}
+    answers = [await _new_codes(cookies, _wrong(totp), f"203.0.113.{host}") for host in range(20, 30)]
+    assert [a.status_code for a in answers] == [401] * 10, [a.text for a in answers]
+
+    later = totp.at(int(time.time()) + 30)  # right, and not the step the sign-in spent
+    locked = await _new_codes(cookies, later, "198.51.100.120")
+    assert locked.status_code == 429 and LOCKED in locked.json()["detail"], locked.text
+    # The same lock holds the sign-in's second step.
+    refused = await _answer(await _challenge("198.51.100.121"), later, "198.51.100.121")
+    assert refused.status_code == 429 and LOCKED in refused.json()["detail"], refused.text
+
+    (event,) = [record for record in audited if record["action"] == "auth.mfa.locked"]
+    assert (event["target_id"], event["metadata"]["refused"], event["metadata"]["addresses"]) == (account_id, 10, 10)
+    (line,) = [record for record in caplog.records if record.getMessage().startswith("second step locked for an hour")]
+    assert line.at == "recovery codes" and "one of its signed-in sessions" in line.getMessage()
+
+
+async def test_a_right_code_for_new_recovery_codes_clears_the_accounts_count(enrolled):
+    _, totp = enrolled
+    cookies = await _signed_in(totp)
+    for host in range(40, 43):
+        assert (await _new_codes(cookies, _wrong(totp), f"203.0.113.{host}")).status_code == 401
+    assert await _second_step_rows() == {"second step, every address": 3}
+    fresh = await _new_codes(cookies, totp.at(int(time.time()) + 30), "203.0.113.43")
+    assert fresh.status_code == 200 and len(fresh.json()["recoveryCodes"]) == 10, fresh.text
+    assert await _second_step_rows() == {}
