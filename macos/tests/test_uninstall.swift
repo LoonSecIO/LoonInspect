@@ -75,6 +75,36 @@ final class FakeActions: UninstallActions {
             try executeUninstall(plan(home, socket), actions: FakeActions()) { _ in }
             passed += 1
         }
+        // The record an in-app update leaves beside the data (InAppUpdate.attemptFileName, #1087), where the app
+        // writes it and as it writes it: it goes by its own name, and the rest is removed and retained as before.
+        do {
+            let (home, support, socket) = try fixture("update-attempt")
+            let record = support + "/update-attempt.json"
+            try write(record, #"{"asked":{"build":"10601.80.1","version":"1.6.1"},"at":"2026-12-09T00:00:00Z","#
+                + #""carried":{"UPDATE_CHECK":"false"},"from":{"build":"10600.72.1","version":"1.6.0"}}"#)
+            check(chmod(record, 0o600) == 0, "Test record mode failed")
+            try write(support + "/pgdata/PG_VERSION", "17"); try write(support + "/logs/shell.log")
+            try app(home + "/Applications/LoonInspect.app")
+            // Not the record: a copy beside it, the name one folder down, and the backup and exports of the first scenario.
+            let beside = [support + "/update-attempt.json.bak", support + "/data/update-attempt.json", support + "/data/export.pdf"]
+            let kept = beside + [support + "/backup/PG_VERSION", home + "/Documents/evidence.pdf"]
+            for path in kept { try write(path) }
+            let preview = try plan(home, socket)
+            check(preview.removals.map { $0.path } == [support + "/pgdata", support + "/logs", record, home + "/Applications/LoonInspect.app"],
+                  "Preview did not name the update record with the rest")
+            check(Set(preview.retained) == Set(beside + [support + "/backup"]), "Preview retained other than what is beside the record")
+            check(fm.fileExists(atPath: record), "Preview removed the update record")
+            let actions = FakeActions(); var said: [String] = []
+            try executeUninstall(preview, actions: actions) { said.append($0) }
+            // The record goes with the data, before the keys; the app after them.
+            check(actions.calls == ["identity", "prepare", "stop", "preferences", "remove", "remove", "remove", "keys", "remove"], "Unsafe operation order")
+            check(!fm.fileExists(atPath: record) && said.contains("Removed " + record), "Update record retained")
+            check(!fm.fileExists(atPath: support + "/pgdata") && !fm.fileExists(atPath: support + "/logs"), "Runtime data retained")
+            check(!fm.fileExists(atPath: home + "/Applications/LoonInspect.app"), "Verified app retained")
+            for path in kept { check(fm.fileExists(atPath: path), "A file that is not the update record was removed") }
+            try executeUninstall(plan(home, socket), actions: FakeActions()) { _ in }
+            passed += 1
+        }
         do {
             let (home, _, socket) = try fixture("preferences-domain-boundary")
             let preferences = home + "/Library/Preferences/"

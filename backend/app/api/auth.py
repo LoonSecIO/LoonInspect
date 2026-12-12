@@ -2,7 +2,10 @@
 
 The password step and the second step (#653) share one lockout per address and client. The
 second step also counts refused codes per account, from every address together, and per
-challenge (docs/auth-design.md §4.6).
+challenge (docs/auth-design.md §4.6). A passkey's sign-in (#955) is app.api.passkeys, which uses
+the helpers here and neither counts toward, waits on nor clears any of them: a signature over a
+fresh challenge is not a guess, and clearing the second step's count would hand whoever is
+guessing codes a fresh budget each time the owner signs in.
 """
 
 from __future__ import annotations
@@ -26,11 +29,11 @@ from app.core.auth import (
     SESSION_COOKIE,
     Principal,
     account_for_session,
-    act_as_tenant,
     as_utc,
     clear_session_cookies,
     create_session,
     current_principal,
+    lock_active_session,
     membership_roles,
     memberships_for,
     next_credential_generation,
@@ -488,7 +491,8 @@ async def login(
 
     await _clear_failures(db, email, ip)
     roles = sorted({row.role for row in account.roles})
-    enrolment_required = await mfa.enrolment_required(db, account, roles, account.tenant_id)
+    # A password session: a passkey the account holds answers the policy only when it signs a session in (#955).
+    enrolment_required = await mfa.enrolment_required(db, account, roles, account.tenant_id, "password")
     if account.is_break_glass and await mfa.policy_asks(db, roles, account.tenant_id):
         logger.info("break-glass sign-in without a second factor: the policy exempts it", extra={"account_id": account.id})
 
@@ -651,6 +655,7 @@ async def login_mfa(
         account,
         identity_id=identity.id,
         auth_method=method,
+        factor_verified_at=now,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
         credential_generation=generation,
@@ -842,7 +847,7 @@ async def switch_tenant(
     """
     if principal.session is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a signed-in session can switch tenants")
-    account = principal.account
+    account, source = await lock_active_session(db, principal)
     target = payload.tenant_id
     roles = await membership_roles(db, account, target)
     if roles is None:
@@ -851,19 +856,20 @@ async def switch_tenant(
 
     # The session row and the account live at home; the new row goes there too, and
     # the index says which tenant it acts for.
-    await act_as_tenant(db, account.tenant_id)
-    await revoke_session(db, principal.session)
+    await revoke_session(db, source)
     session, raw_token = await create_session(
         db,
         account,
-        identity_id=principal.session.identity_id,
-        auth_method=principal.session.auth_method,
+        identity_id=source.identity_id,
+        auth_method=source.auth_method,
+        factor_verified_at=source.factor_verified_at,
         ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
         acting_tenant_id=target,
-        # The replaced session's own: a disable or a password reset that commits while this
-        # switch runs revokes the old row and has moved the account past the new one.
-        credential_generation=principal.session.credential_generation,
+        # The replaced session's own, reread under the account lock (lock_active_session, which
+        # refuses one the account has moved past): a disable or a password reset waits on that
+        # lock, then revokes the new row and moves the account past it.
+        credential_generation=source.credential_generation,
     )
     await db.commit()
     set_session_cookies(response, raw_token, session.csrf_token)
@@ -879,5 +885,6 @@ async def switch_tenant(
             roles=roles,
         )
     logger.info("tenant switched", extra={"account_id": account.id, "from_tenant": str(left), "to_tenant": str(target)})
-    memberships, owed = await memberships_for(db, account), await mfa.enrolment_required(db, account, roles, target)
+    memberships = await memberships_for(db, account)
+    owed = await mfa.enrolment_required(db, account, roles, target, session.auth_method)
     return _account_out(account, roles=roles, acting=target, memberships=memberships, mfa_enrolment_required=owed)

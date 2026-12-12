@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatUtc,
   formatUtcClock,
+  heroHolds,
   runDuration,
   takesTheHero
 } from "@/features/overview/heroRun";
@@ -102,5 +103,23 @@ describe("the clocks — UTC by ruling, because the Splunk search runs on UTC", 
     const running = run({ status: "running", finishedAt: null });
     const now = Date.parse("2026-09-08T01:00:38Z");
     expect(runDuration(running, now)).toBe("38s");
+  });
+});
+
+describe("heroHolds — when the hero hands the page back", () => {
+  const watching = run({ status: "running", finishedAt: null });
+
+  it("holds it while the run is in flight, and keeps it for a failure", () => {
+    expect(heroHolds(watching, null)).toBe(watching);
+    expect(heroHolds(watching, run({ status: "failed" }))).toBe(watching);
+  });
+
+  it("hands it back for a success, and for a run its process stopped (#1089)", () => {
+    expect(heroHolds(watching, run({ status: "succeeded" }))).toBeNull();
+    expect(heroHolds(watching, run({ status: "interrupted", error: "interrupted: LoonInspect quit while this run was waiting on Jamf" }))).toBeNull();
+  });
+
+  it("holds nothing when no run is watched", () => {
+    expect(heroHolds(null, run({ status: "failed" }))).toBeNull();
   });
 });

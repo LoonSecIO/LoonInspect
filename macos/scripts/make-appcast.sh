@@ -20,8 +20,9 @@
 # ID, and Sparkle would then accept that signature in place of the EdDSA one (docs/spikes/macos-in-app-update.md).
 #
 # generate_appcast signs the archive only when the app in it carries SUPublicEDKey, and the feed
-# only when it carries SURequireSignedFeed. No build carries either until #1087, and a mismatched
-# key gets a warning and no signature. So this script signs both itself, whatever the bundle says.
+# only when it carries SURequireSignedFeed. A build carries the key only once one is committed
+# (#1087), and a mismatched key gets a warning and no signature. So this script signs both itself,
+# whatever the bundle says.
 #
 # Environment: TAG and GITHUB_REPOSITORY; ASSETS, the directory holding the zip and SHA256SUMS,
 # where appcast.xml is written (default macos/build); SPARKLE_BIN, a directory holding the two

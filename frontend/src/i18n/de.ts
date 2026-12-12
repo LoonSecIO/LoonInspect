@@ -134,6 +134,9 @@ export const de: Translations = {
     updateHowTo: "so aktualisieren Sie",
     updateAppRelease: "Disk-Image und Änderungen",
     updateAppSteps: "LoonInspect beenden, das neuere Disk-Image öffnen, LoonInspect auf Applications ziehen und dann öffnen",
+    checkForUpdates: "Nach Updates suchen …",
+    updateIcon: (tag: string | null) =>
+      `${tag ? `LoonInspect ${tag} ist verfügbar` : "Ein neueres Release von LoonInspect ist verfügbar"}: Nach Updates suchen …`,
     dismissUpdate: "Update-Hinweis ausblenden",
     sharing: {
       pageDescription:
@@ -326,6 +329,23 @@ export const de: Translations = {
     useRecoveryCode: "Stattdessen einen Wiederherstellungscode verwenden",
     useAuthenticatorCode: "Stattdessen die Authenticator-App verwenden",
     startOver: "Von vorn beginnen",
+    passkeys: {
+      or: "oder",
+      signIn: "Mit einem Passkey anmelden",
+      waiting: "Warten auf Ihren Passkey…",
+      cancelledSignIn:
+        "Die Passkey-Anfrage wurde abgebrochen oder ist abgelaufen, oder dieser Browser hat keinen Passkey für diese Adresse. Wählen Sie „Mit einem Passkey anmelden“, um es erneut zu versuchen, oder verwenden Sie Ihr Passwort.",
+      cancelledAdd: "Es wurde kein Passkey erstellt: Die Anfrage wurde abgebrochen oder ist abgelaufen. Wählen Sie „Passkey hinzufügen“, um es erneut zu versuchen.",
+      alreadyOnDevice:
+        "Dieses Gerät oder dieser Passwortmanager hat für dieses Konto an dieser Adresse bereits einen Passkey. Verwenden Sie diesen, oder fügen Sie einen Passkey von einem anderen Gerät hinzu.",
+      refusedHere: (origin: string) =>
+        `Dieser Browser hat einen Passkey unter ${origin} abgelehnt. Bei HTTPS ist die übliche Ursache ein Zertifikat, dem dieser Browser nicht vertraut, etwa das von TLS_MODE=self-signed erzeugte: Öffnen Sie LoonInspect unter einer Adresse, deren Zertifikat er vertraut.`,
+      unsupported: "Dieser Browser hat hier keinen Passkey und keinen Sicherheitsschlüssel, den er verwenden kann. Verwenden Sie Ihr Passwort oder einen aktuellen Browser.",
+      browserFailed:
+        "Die Passkey-Anfrage ist in diesem Browser fehlgeschlagen, bevor LoonInspect eine Antwort erhielt. Laden Sie die Seite neu und versuchen Sie es erneut, oder verwenden Sie Ihr Passwort.",
+      lockedOut: "Zu viele Fehlversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+      unreachable: "Die Antwort von LoonInspect kam nicht an oder war nicht lesbar. Laden Sie die Seite neu und versuchen Sie es erneut."
+    },
     setupTitle: "LoonInspect einrichten",
     setupDescription: "Erstellen Sie das erste Administratorkonto für diese Instanz.",
     claimToken: "Freischaltcode",
@@ -802,9 +822,17 @@ export const de: Translations = {
     errorResetting: "Das Passwort konnte nicht zurückgesetzt werden.",
     removeFactor: "Zweiten Faktor entfernen", errorRemovingFactor: "Der zweite Faktor konnte nicht entfernt werden.",
     removeFactorConfirm: (email: string) => `Den zweiten Faktor von ${email} entfernen? Jede Sitzung dieses Kontos wird abgemeldet.`,
+    removePasskeys: (count: number) => (count === 1 ? "Passkey entfernen" : `${count} Passkeys entfernen`),
+    errorRemovingPasskeys: "Die Passkeys konnten nicht entfernt werden.",
+    removePasskeysConfirm: (email: string) =>
+      `Alle Passkeys von ${email} entfernen? Jede Sitzung dieses Kontos wird abgemeldet, und es meldet sich mit seinem Passwort an.`,
+    resetRemovesPasskeys: (count: number) =>
+      count === 1
+        ? "Das Zurücksetzen entfernt auch den Passkey dieses Kontos. Der Inhaber fügt ihn unter „Mein Konto“ erneut hinzu."
+        : `Das Zurücksetzen entfernt auch die ${count} Passkeys dieses Kontos. Der Inhaber fügt sie unter „Mein Konto“ erneut hinzu.`,
     mfaPolicy: {
       title: "Richtlinie für die Anmeldung in zwei Schritten", loading: "Richtlinie wird gelesen…", failed: "Die Richtlinie konnte nicht geändert werden.",
-      description: "Wer nach dem Passwort einen sechsstelligen Code aus einer Authenticator-App eingeben muss. Notfallzugänge werden nie gefragt.",
+      description: "Wer sich mit einem Passkey anmelden oder nach dem Passwort einen sechsstelligen Code aus einer Authenticator-App eingeben muss. Notfallzugänge werden nie gefragt.",
       unreadable: "Die Richtlinie konnte nicht gelesen werden – und unbekannt ist nicht dasselbe wie aus. Laden Sie die Seite neu.",
       names: { off: "Aus", admins: "Administratoren", everyone: "Alle" },
       confirm: {
@@ -816,7 +844,7 @@ export const de: Translations = {
   },
   myAccount: {
     title: "Mein Konto",
-    description: "Ihr Profil, Ihr Passwort und die Anmeldung in zwei Schritten.",
+    description: "Ihr Profil, Ihr Passwort, die Anmeldung in zwei Schritten und Ihre Passkeys.",
     name: "Name",
     email: "E-Mail",
     roles: "Rollen",
@@ -832,7 +860,7 @@ export const de: Translations = {
     errorChanging: "Das Passwort konnte nicht geändert werden.",
     sessionsHint:
       "Beim Ändern des Passworts werden Ihre anderen Sitzungen abgemeldet. API-Token bleiben gültig – widerrufen Sie diese bei Bedarf separat.",
-    held: "Ihr Administrator verlangt für dieses Konto die Anmeldung in zwei Schritten. Richten Sie sie unter „Mein Konto“ ein; bis dahin öffnet sich nichts anderes.",
+    held: "Ihr Administrator verlangt für dieses Konto die Anmeldung in zwei Schritten. Melden Sie sich mit Ihrem vorhandenen Faktor erneut an. Falls dies Ihr erster Faktor ist, richten Sie ihn hier ein.",
     twoStep: {
       title: "Anmeldung in zwei Schritten",
       loading: "Anmeldung in zwei Schritten wird geprüft…",
@@ -853,6 +881,38 @@ export const de: Translations = {
       copyRefused: "Dieser Browser hat das Kopieren verweigert. Markieren Sie die Codes oben und kopieren Sie sie selbst.",
       renew: "Neue Wiederherstellungscodes", renewSubmit: "Meine Codes ersetzen",
       renewLabel: "Zehn neue Codes ersetzen alle bisherigen, benutzt oder nicht. Geben Sie den sechsstelligen Code ein, den Ihre Authenticator-App gerade anzeigt"
+    },
+    passkeys: {
+      title: "Passkeys",
+      description:
+        "Ein Passkey meldet Sie allein an, mit Ihrem Fingerabdruck, Ihrem Gesicht oder dem Gerätepasswort, wo Sie sonst das Passwort eingeben. Er funktioniert nur an dem Host, an dem er hinzugefügt wurde. Ihr Passwort funktioniert weiter.",
+      loading: "Ihre Passkeys werden gelesen…",
+      unreadable: "Ihre Passkeys konnten nicht gelesen werden – und unbekannt ist nicht dasselbe wie keine. Laden Sie die Seite neu.",
+      none: "Noch keine Passkeys.",
+      worksAt: (host: string) => `Funktioniert unter ${host}`,
+      notHere: (host: string) => `An dieser Adresse nicht angeboten: Er funktioniert nur unter ${host}.`,
+      added: (date: string) => `Hinzugefügt am ${date}`,
+      lastUsed: (date: string) => `Zuletzt angemeldet am ${date}`,
+      neverUsed: "Noch nicht zur Anmeldung verwendet",
+      add: "Passkey hinzufügen",
+      adding: "Warten auf Ihr Gerät…",
+      cancel: "Abbrechen",
+      nameLabel: "Name",
+      nameHelp: "Damit Sie sie unterscheiden können, etwa das Gerät oder den Passwortmanager, in dem er liegt.",
+      passwordLabel: "Aktuelles Passwort",
+      addedNotice: (name: string) => `${name} ist hinzugefügt. Wählen Sie ihn beim nächsten Mal auf der Anmeldeseite.`,
+      remove: "Entfernen",
+      removeConfirm: (name: string) =>
+        `${name} entfernen? Jede Sitzung, die er angemeldet hat, endet, diese eingeschlossen, wenn er sie angemeldet hat. Ihr Passwort funktioniert weiter.`,
+      ipAddress: (origin: string, localhost: string) =>
+        `Unter ${origin} lässt sich kein Passkey hinzufügen oder verwenden: Das ist eine IP-Adresse, und ein Passkey ist an einen Hostnamen gebunden. Öffnen Sie LoonInspect unter seinem Hostnamen über HTTPS, mit einem Zertifikat, dem dieser Browser vertraut, oder unter ${localhost} auf dem Rechner, auf dem es läuft.`,
+      plainHttp: (origin: string, localhost: string) =>
+        `Unter ${origin} lässt sich kein Passkey hinzufügen oder verwenden: Browser bieten Passkeys nur über HTTPS an, oder über einfaches HTTP unter localhost. Stellen Sie LoonInspect unter diesem Hostnamen über HTTPS bereit, mit einem Zertifikat, dem dieser Browser vertraut, oder öffnen Sie ${localhost} auf dem Rechner, auf dem es läuft.`,
+      browser:
+        "Diesem Browser fehlen die benötigten WebAuthn-Funktionen. Aktualisieren Sie den Browser oder melden Sie sich mit Ihrem Passwort an.",
+      heldExisting: "Melden Sie sich ab und mit Ihrem vorhandenen Passkey wieder an. Wenn Sie ihn verloren haben, bitten Sie einen anderen Administrator, Ihre Passkeys zurückzusetzen.",
+      held: "Wenn Sie bereits einen Authenticator-Code verwenden, melden Sie sich ab und mit dem Code wieder an. Andernfalls können Sie hier Ihren ersten Passkey hinzufügen.",
+      failed: "Die Antwort von LoonInspect kam nicht an oder war nicht lesbar. Laden Sie die Seite neu, um Ihre Passkeys zu sehen, und versuchen Sie es dann erneut."
     }
   },
   support: {
@@ -962,7 +1022,20 @@ export const de: Translations = {
       rollbackLink: "Rollback, Schritt für Schritt",
       selfHostedOnly: "Diese Schritte gelten für eine Installation, die Sie selbst mit Docker Compose betreiben.",
       app: {
-        help: "Etwa einmal am Tag fragt diese Instanz den Update-Dienst von LoonSec, ob es ein neueres Release gibt. Die Anfrage trägt die unten gezeigten Schlüssel, höchstens fünf, und sonst nichts: keine Kennung der Instanz und kein Inventar. LoonSec führt Zählungen nach release, kind und stage, ohne Aufzeichnung einer einzelnen Prüfung und ohne Adresse. LoonInspect › Check for Updates Daily schaltet die Prüfung aus, und die App fragt nur, solange sie geöffnet und dieser Mac wach ist. Aktualisiert wird von Hand, mit dem Disk-Image des Releases; hier wird nichts ausgeführt.",
+        help: "Etwa einmal am Tag fragt diese Instanz den Update-Dienst von LoonSec, ob es ein neueres Release gibt. Die Anfrage trägt die unten gezeigten Schlüssel, höchstens fünf, und sonst nichts: keine Kennung der Instanz und kein Inventar. LoonSec führt Zählungen nach release, kind und stage, ohne Aufzeichnung einer einzelnen Prüfung und ohne Adresse. LoonInspect › Check for Updates Daily schaltet die Prüfung aus, und die App fragt nur, solange sie geöffnet und dieser Mac wach ist.",
+        here: {
+          can: "In diesem Fenster fragt Nach Updates suchen … unten die App, wie LoonInspect › Check for Updates… es tut, und schickt ihr keine Version und keine Adresse: Die App liest ihren signierten Update-Feed, und was dieser Feed anbietet, ist, was installiert werden kann.",
+          cannot: "Diese Version kann Updates nicht selbst installieren: Ihr Updater ist aus, und logs/shell.log sagt in der Zeile in-app update: off, warum. Das neuere Disk-Image von Hand nehmen, mit den Schritten unten; eine Version, deren Menü LoonInspect den Eintrag Check for Updates… hat, installiert spätere Releases aus ihrem eigenen Fenster.",
+          browser: "Updates werden aus dem eigenen Fenster von LoonInspect installiert. Öffnen Sie die App, oder folgen Sie den Schritten unten."
+        },
+        notOffered: (tag: string | null) =>
+          `Der Update-Dienst von LoonSec nennt ${tag ?? "ein neueres Release"}, und der signierte Feed bietet es für die Mac-App noch nicht an, also gibt es von hier aus nichts zu installieren. Der Feed entscheidet, was diese App installiert.`,
+        lastUpdate: {
+          installed: (at: string, asked: string, from: string) => `Das Update vom ${at} hat ${asked} anstelle von ${from} installiert.`,
+          notInstalled: (at: string, from: string, asked: string, now: string) =>
+            `Das Update vom ${at} sollte ${from} durch ${asked} ersetzen, und dies ist ${now}: Es wurde nicht installiert. logs/shell.log sagt in seinen Zeilen in-app update:, warum (troubleshooting.md §51).`,
+          none: "Dieser Start folgte keinem Update. LoonInspect sagt dieser Seite einmal, was ein Update getan hat, im Start danach; logs/shell.log behält jede Zeile in-app update:."
+        },
         reasons: {
           disabled:
             "Die Prüfung ist aus: LoonInspect › Check for Updates Daily hat kein Häkchen, oder UPDATE_CHECK ist in der Umgebung der App gesetzt, also wird nichts gefragt und kein Hinweis erscheint. Zum Einschalten im Menü LoonInspect den Eintrag Check for Updates Daily wählen; ist der Eintrag abgeblendet, entscheidet die Umgebung. logs/shell.log sagt bei jedem Start, was gilt (troubleshooting.md §25 Schritt 9).",
@@ -986,10 +1059,12 @@ export const de: Translations = {
           "Die App öffnen. Ihr erster Start führt die Migrationen des neueren Releases aus, bevor das Fenster lädt."
         ],
         releasePage: "Die Seite des Releases, mit seinem Disk-Image",
+        inApp:
+          "In einer Version, deren Menü LoonInspect den Eintrag Check for Updates… hat, liest dessen Wahl den signierten Update-Feed der App, und Installieren lädt das Update: Anfragen an github.com, das die Dateien von release-assets.githubusercontent.com ausliefert, jede mit User-Agent: LoonInspect/<version> Sparkle/<version> und Accept-Language, ohne Kennung von LoonInspect. Nur wer Check for Updates… wählt, sendet sie, im Menü LoonInspect oder auf dieser Seite im eigenen Fenster der App (Nach Updates suchen …), auch wenn Check for Updates Daily aus ist; nichts in der App sendet sie von selbst. github.com setzt eigene Cookies, zwei davon für ein Jahr, und die App schickt sie mit jeder späteren Anfrage an github.com zurück; die Adresse, an die github.com weiterleitet, trägt GitHubs signierten Query-String. Installiert wird nur, was der Update-Schlüssel von LoonSec bestätigt, und erst, wenn LoonInspect beendet wird.",
         rollback:
           "Der Weg zurück sind dieselben Schritte mit dem älteren Disk-Image. Eine ältere App, die eine von einer neueren migrierte Datenbank findet, startet, wenn das neuere Release festgehalten hat, dass die ältere sie lesen kann, und verweigert sonst den Start und nennt beide Releases: dann die neuere App zurücklegen oder die Kopie von pgdata wiederherstellen.",
         rollbackLink: "Updates und der Weg zurück, im Leitfaden der App",
-        selfHostedOnly: "Diese Schritte gelten für LoonInspect.app auf diesem Mac, die sich nicht von selbst aktualisiert. Die App zu ersetzen behält ihre Daten, ihre Schlüsselbund-Einträge und ihre Einstellungen, die alle außerhalb von ihr liegen."
+        selfHostedOnly: "Diese Schritte gelten für LoonInspect.app auf diesem Mac, für jede ihrer Versionen. Die App zu ersetzen behält ihre Daten, ihre Schlüsselbund-Einträge und ihre Einstellungen, die alle außerhalb von ihr liegen."
       }
     },
     storage: {
@@ -2355,7 +2430,12 @@ export const de: Translations = {
       turnOff: "Ausschalten",
       turnOnMakesSecret: "Beim Einschalten entsteht auch ein Geheimnis, und sein Header wird einmal angezeigt.",
       lastRun: (when: string, outcome: string) => `Letzter Webhook-Lauf: ${when}, ${outcome}.`,
-      runOutcomes: { running: "läuft", succeeded: "erfolgreich", failed: "fehlgeschlagen" } as Record<string, string>,
+      runOutcomes: {
+        running: "läuft",
+        succeeded: "erfolgreich",
+        failed: "fehlgeschlagen",
+        interrupted: "unterbrochen"
+      } as Record<string, string>,
       noRun: "Kein Webhook-Lauf in den letzten 30 Tagen. Ein abgewiesener Webhook hinterlässt keinen: sein Grund steht im Container-Log.",
       lastRunUnreadable: "Der letzte Webhook-Lauf konnte nicht gelesen werden.",
       addressLabel: "1. Die Adresse, an die Jamf Pro sendet",

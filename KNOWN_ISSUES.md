@@ -22,8 +22,8 @@ lines after 30 (`run_retention_days`), the closed alert latches that ride that s
 setting, the audit log by daily file rotation keeping `audit_retention_days` files, the
 share log of what left the box after 90 days, terminal inventory summary jobs and cached
 prose after 8 days (including while summaries are disabled), summary metric counters (25 hours), AI usage aggregates and lifecycle metadata (90 UTC days), the URL, text and
-contact written on a coverage request or match report 90 days after its case closes, and expired or revoked sessions a day after
-they die. The change log is not one of them by default: nothing deletes a
+contact written on a coverage request or match report 90 days after its case closes, expired or revoked sessions a day after
+they die, and the passkey challenges nobody answered once their five minutes are up, as the next is handed out. The change log is not one of them by default: nothing deletes a
 `device_changes` row while `CHANGE_LOG_RETENTION_DAYS` is `0`, which it is unless you set
 it. Set to a number of days (#785), rows observed longer ago than that are deleted
 nightly at 02:50, in batches of 10,000, and the table holds a steady window from then on.
@@ -402,8 +402,10 @@ pause until the Mac wakes (the shell asks macOS not to nap it, and sleep still w
 catches up a missed sweep except the next scheduled one. The container has none of this,
 because nothing closes it. In the app the update check asks only on the days it is open, and
 nothing wakes it to check: an app seldom opened learns of a release late. Taking a release is by
-hand: the notice and Settings › Support › Updates print the app's steps and link the release's
-disk image, and nothing downloads or installs it.
+hand in a build without LoonSec's update key, which is 1.5.1 and every build before it:
+the notice and Settings › Support › Updates print the app's steps and link the release's disk
+image. A build that carries the key installs a release when a person chooses LoonInspect › Check
+for Updates…, and never on its own ([docs/macos-app.md](docs/macos-app.md#updates)).
 
 **Backups.** The bundle carries `initdb`, `pg_ctl` and `postgres`, and no `pg_dump`, `psql`
 or `pg_isready` (the upstream build ships none), so [docs/operations.md](docs/operations.md)
@@ -429,8 +431,7 @@ a backup and copy `pgdata` by hand.
 
 **What retires it.** A login-item or LaunchAgent mode (`SMAppService`), which reopens what
 **Quit** means; `pg_dump` in the bundle, from EnterpriseDB's client binaries, with a Back Up
-command in the app menu; log rotation while running; an updater (Sparkle 2, or a Homebrew cask).
-None is built.
+command in the app menu; log rotation while running. None is built.
 
 ## 11. A regex filter's pattern is refused by a count, and the count is a model
 
