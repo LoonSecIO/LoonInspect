@@ -231,8 +231,9 @@ thrown away inside each test: the feed checker alone, `make-appcast.sh` against 
 Sparkle's tools, and, on a Mac where a build has fetched them, against Sparkle's own
 `generate_appcast` and `sign_update`, with CryptoKit as a third verifier. Without those tools the
 last part is skipped and says so; `LOONINSPECT_REQUIRE_SPARKLE=1` makes that a failure, and
-`LOONINSPECT_BUILT_APP=macos/build/LoonInspect.app` also makes a feed from that build's zip. The
-pull request check sets both after its ad-hoc build.
+`LOONINSPECT_BUILT_APP=macos/build/LoonInspect.app` also holds that build to its key: it must carry
+the committed key and is refused a feed signed with the test's throwaway one. The pull request
+check sets both after its ad-hoc build.
 
 ### The update feed's key
 
