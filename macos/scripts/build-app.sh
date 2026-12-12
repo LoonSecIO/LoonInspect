@@ -184,6 +184,8 @@ swift_build=(swift build -c release --package-path "$shell_source" --scratch-pat
 bin=$("${swift_build[@]}" --show-bin-path)
 [ -x "$bin/LoonInspect" ] || die "swift build produced no $bin/LoonInspect"
 cp "$bin/LoonInspect" "$app/Contents/MacOS/LoonInspect"
+ctl="$app/Contents/MacOS/looninspectctl"
+swiftc -O -target arm64-apple-macosx13.0 "$shell_source/Sources/LoonInspect/InventorySocket.swift" "$shell_source/cli/main.swift" -o "$ctl"
 cp "$info_plist" "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 
@@ -279,6 +281,7 @@ for nested in "$framework/Versions/B/Autoupdate" "$framework/Versions/B/Updater.
   fi
 done
 echo "build-app: signed Sparkle.framework, its Autoupdate and its Updater.app"
+"${sign[@]}" "$ctl"
 "${sign[@]}" "$app"
 codesign --verify --strict --deep "$app" ||
   die "the sealed bundle does not verify. codesign's lines above say why, and \"In subcomponent\" names the part of the bundle whose signature does not hold (docs/troubleshooting.md, section 25)"
@@ -287,7 +290,7 @@ while IFS= read -r -d '' f; do
   is_mach_o "$f" || continue
   codesign --verify --strict "$f" 2>/dev/null || { echo "build-app: signature does not verify: $f" >&2; unsigned=$((unsigned + 1)); }
   codesign -d --verbose=1 "$f" 2>&1 | grep 'flags=.*runtime' >/dev/null || { echo "build-app: no hardened runtime: $f" >&2; unsigned=$((unsigned + 1)); }
-done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/*' -o -name LoonInspect-Uninstall \) ! -name '*.py' -print0; printf '%s\0' "${sparkle_code[@]}")
+done < <(find "$res" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/bin/*' -o -name LoonInspect-Uninstall \) ! -name '*.py' -print0; printf '%s\0' "${sparkle_code[@]}" "$ctl")
 [ "$unsigned" = 0 ] || die "$unsigned Mach-O file(s) in the bundle do not verify with the hardened runtime"
 echo "build-app: Sparkle's three executables verify with the hardened runtime: ${sparkle_code[*]##*/}"
 codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|Signature)=' | head -6

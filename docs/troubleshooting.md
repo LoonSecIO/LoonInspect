@@ -5979,6 +5979,19 @@ lines, two `ollama ps` outputs a minute apart, `ollama --version`, the model's t
 (§8). Until it is answered, restarting Ollama returns the memory, and a model whose RUNNER is not
 `mlx` does not grow.
 
+<a id="mac-cli-status"></a>
+### The Mac CLI returns unknown or an inventory value is missing
+
+Confirm the management policy runs the tool from the intended administrator-owned app
+bundle. Run `--version` to check the installed build. An absent binary can mean the app is
+missing or predates the tool. The sample extension attribute reports that as `unavailable`.
+
+A `running` value of `true` can coexist with `busy` returning `unknown`. An instance may still
+be starting, another session may run an older app, or the local server did not answer in
+time. Retry after startup. Exit 77 on `--busy` means access was denied. Run inventory as
+the app owner or through the managed root policy. If the problem persists, check the Mac
+app’s shell log and reopen it after saving work. Never interpret a missing result as idle.
+
 ## 51. "The Mac app will not update itself, or quit to update and did not come back"
 
 A LoonInspect.app built with LoonSec's update key has **LoonInspect › Check for Updates…**

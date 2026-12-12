@@ -65,6 +65,47 @@ retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
 
+## Read-only status for MDM providers and patching services
+
+The signed tool lives at `/Applications/LoonInspect.app/Contents/MacOS/looninspectctl`.
+Use an administrator-controlled installation for management scripts that run as root.
+The tool never opens a window, starts the backend, installs an update or changes a setting.
+
+- `--version` prints `version (build)` from this app bundle, including when the app is closed.
+- `--busy` prints one token. Exit 0 means `idle`, 1 means `busy`, 2 means `stopped` and 3 means
+  `unknown`. An explicit permission refusal returns `unknown` with exit 77. Invalid syntax
+  exits 64 with usage on stderr. Check stdout before interpreting a generic command failure.
+- `--ea FIELD` prints one [Jamf extension attribute](https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Extension_Attribute_Input_Types_macOS)
+  and exits 0 for a well-formed result, including `unknown`. Use a String attribute per field.
+
+| FIELD | Result inside the XML element |
+| --- | --- |
+| `version`, `build` | Release or build number from the installed bundle |
+| `running` | Whether the Mac has a LoonInspect process, including a closed window |
+| `busy` | The four collection states above |
+| `device-sweep` | Whether any device sweep is active, including recent-activity sweeps |
+| `catalog-refresh` | Whether any catalog refresh is active |
+
+Boolean fields return `true`, `false` or `unknown`. A Jamf inventory example follows.
+Replace `busy` with the desired field and save the script as a separate attribute.
+
+```sh
+#!/bin/sh
+ctl=/Applications/LoonInspect.app/Contents/MacOS/looninspectctl
+if [ -x "$ctl" ]; then
+    exec "$ctl" --ea busy
+fi
+printf '%s\n' '<result>unavailable</result>'
+```
+
+The running app answers its owner and root over a local socket. Only collection flags leave
+the process. The CLI checks the peer and combines sessions within a shared two-second wait.
+Confirmed activity wins. An unreachable instance, an older client or incomplete coverage
+prevents an idle answer. A closed app has no active collections.
+`idle` covers sweeps and catalog refreshes only. It cannot certify that AI work, exports,
+unsaved edits or other operations are finished. Never authorize replacement from an
+inventory reading. See [status troubleshooting](../docs/troubleshooting.md#mac-cli-status).
+
 ## Build and run
 
 Apple silicon; needs Xcode's `swift`, Node 22 (`node`/`npm`), native **uv 0.9.30**, and the

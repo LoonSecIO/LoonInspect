@@ -9,6 +9,19 @@ let supervisor = Supervisor()
 // A closed stderr pipe must not kill the shell and orphan its children; the write just fails.
 signal(SIGPIPE, SIG_IGN)
 
+// Start only in an app session. The CLI reads an activity summary, never the shell token or run list.
+let inventoryListener = InventorySocket.serve {
+    switch supervisor.collectionRunsInProgress(timeout: 1.2) {
+    case .runs(let runs): return .reply(for: runs.map(\.lockClass))
+    case .noAnswer: return .unknown
+    }
+}
+if inventoryListener == nil {
+    supervisor.log.error("Collection status is unavailable to looninspectctl. Quit and reopen the app to retry.")
+} else {
+    atexit { unlink(InventorySocket.path(getpid())) }
+}
+
 if CommandLine.arguments.contains("--headless") {
     var signalSources: [DispatchSourceSignal] = []
     for sig in [SIGTERM, SIGINT, SIGHUP] {
