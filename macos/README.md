@@ -68,32 +68,44 @@ automatically. The adapter accepts the bundled server's stateless JSON responses
 ## Read-only status for MDM providers and patching services
 
 The signed tool lives at `/Applications/LoonInspect.app/Contents/MacOS/looninspectctl`.
-Use an administrator-controlled installation for management scripts that run as root.
-The tool never opens a window, starts the backend, installs an update or changes a setting.
+Use an administrator-controlled installation for scripts that run as root.
+The tool never opens the app, starts the backend, installs an update or changes a setting.
 
-- `--version` prints `version (build)` from this app bundle, including when the app is closed.
-- `--busy` prints one token. Exit 0 means `idle`, 1 means `busy`, 2 means `stopped` and 3 means
-  `unknown`. An explicit permission refusal returns `unknown` with exit 77. Invalid syntax
-  exits 64 with usage on stderr. Check stdout before interpreting a generic command failure.
-- `--ea FIELD` prints one [Jamf extension attribute](https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Extension_Attribute_Input_Types_macOS)
-  and exits 0 for a well-formed result, including `unknown`. Use a String attribute per field.
+```sh
+ctl=/Applications/LoonInspect.app/Contents/MacOS/looninspectctl
+"$ctl" version
+"$ctl" busy
+"$ctl" busy --ea
+"$ctl" busy --json
+```
 
-| FIELD | Result inside the XML element |
+Use one query and at most one output flag. The flag may come before or after the query.
+Use `--help` for usage and `--version` for the version of **looninspectctl itself**.
+
+| Query | Plain output |
 | --- | --- |
-| `version`, `build` | Release or build number from the installed bundle |
-| `running` | Whether the Mac has a LoonInspect process, including a closed window |
-| `busy` | The four collection states above |
+| `version` | Installed application release, even when closed |
+| `build` | Installed application build number |
+| `running` | Whether a LoonInspect process is present, including a closed window |
+| `busy` | `idle` (exit 0), `busy` (1), `stopped` (2) or `unknown` (3) |
 | `device-sweep` | Whether any device sweep is active, including recent-activity sweeps |
 | `catalog-refresh` | Whether any catalog refresh is active |
 
-Boolean fields return `true`, `false` or `unknown`. A Jamf inventory example follows.
-Replace `busy` with the desired field and save the script as a separate attribute.
+Boolean answers `true` and `false` both exit 0. A missing reading returns `unknown` (3).
+A permission refusal exits 77. Invalid arguments exit 64 with usage on stderr.
+
+- `--json` preserves these exit codes. The object has one key, the query name. For example,
+  `{"busy":"idle"}` or `{"running":true}`. Application versions and builds are strings.
+  An unavailable value is JSON null except for `busy`, which keeps its `"unknown"` state.
+- `--ea` prints a single [Jamf extension attribute](https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Extension_Attribute_Input_Types_macOS)
+  such as `<result>idle</result>`. A valid inventory response exits 0 even for
+  `<result>unknown</result>`. Use one String attribute per query.
 
 ```sh
 #!/bin/sh
 ctl=/Applications/LoonInspect.app/Contents/MacOS/looninspectctl
 if [ -x "$ctl" ]; then
-    exec "$ctl" --ea busy
+    exec "$ctl" busy --ea
 fi
 printf '%s\n' '<result>unavailable</result>'
 ```

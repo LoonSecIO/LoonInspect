@@ -5983,14 +5983,19 @@ lines, two `ollama ps` outputs a minute apart, `ollama --version`, the model's t
 ### The Mac CLI returns unknown or an inventory value is missing
 
 Confirm the management policy runs the tool from the intended administrator-owned app
-bundle. Run `--version` to check the installed build. An absent binary can mean the app is
+bundle. Use `version` and `build` for application inventory. The separate `--version` flag
+identifies the CLI. An absent binary can mean the app is
 missing or predates the tool. The sample extension attribute reports that as `unavailable`.
 
 A `running` value of `true` can coexist with `busy` returning `unknown`. An instance may still
 be starting, another session may run an older app, or the local server did not answer in
-time. Retry after startup. Exit 77 on `--busy` means access was denied. Run inventory as
+time. Retry after startup. Exit 77 on `busy` means access was denied. Run inventory as
 the app owner or through the managed root policy. If the problem persists, check the Mac
 app’s shell log and reopen it after saving work. Never interpret a missing result as idle.
+
+For exit 64, run `looninspectctl --help`. Use a query such as `busy` without leading dashes
+and choose just one format, for example `busy --ea` or `busy --json`. Exit 70 means the
+result could not be encoded as JSON. Retry the plain query and record the CLI version.
 
 ## 51. "The Mac app will not update itself, or quit to update and did not come back"
 

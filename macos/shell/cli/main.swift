@@ -8,9 +8,46 @@ private enum Field: String {
     case catalog = "catalog-refresh"
 }
 
+private enum Format: String {
+    case ea = "--ea", json = "--json"
+}
+
+private let help = """
+Usage: looninspectctl <query> [--ea | --json]
+       looninspectctl --help | --version
+
+  version          Application release number
+  build            Application build number
+  running          Is a LoonInspect process running?
+  busy             Collection activity: idle (0), busy (1), stopped (2), unknown (3)
+  device-sweep     Is a device sweep active, including recent activity?
+  catalog-refresh  Is a catalog refresh active?
+
+  --ea             Jamf <result> value, exit 0 on any inventory answer
+  --json           Single-key JSON object with the plain query's exit code
+  --version        Version of looninspectctl itself
+
+Use one format before or after the query. Access denied exits 77 outside EA mode.
+Collection activity alone cannot authorize an update.
+"""
+
 private func usage() -> Never {
-    fputs("Usage: looninspectctl --version | --busy | --ea version|build|running|busy|device-sweep|catalog-refresh\n", stderr)
+    fputs(help + "\n", stderr)
     exit(64)
+}
+
+private func parse(_ arguments: [String]) -> (Field, Format?) {
+    if arguments == ["--help"] { print(help); exit(0) }
+    if arguments == ["--version"] { print("looninspectctl 0.1.0"); exit(0) }
+    var query: Field?
+    var format: Format?
+    for arg in arguments {
+        if let key = Field(rawValue: arg), query == nil { query = key }
+        else if let option = Format(rawValue: arg), format == nil { format = option }
+        else { usage() }
+    }
+    guard let query else { usage() }
+    return (query, format)
 }
 
 private struct Instance: Hashable {
@@ -63,40 +100,51 @@ private func query(_ process: Instance) -> Reading {
     return .state(reply)
 }
 
-private let arguments = Array(CommandLine.arguments.dropFirst())
-private let ea = arguments.first == "--ea"
-private let field: Field
-if arguments == ["--busy"] { field = .busy }
-else if arguments == ["--version"] { field = .version }
-else if ea, arguments.count == 2, let key = Field(rawValue: arguments[1]) { field = key }
-else { usage() }
+private let (field, format) = parse(Array(CommandLine.arguments.dropFirst()))
 
 private func finish(_ value: String, code: Int32 = 0) -> Never {
-    // All values are fixed tokens or numeric bundle versions. A valid EA result is inventory,
-    // even when the result is unknown. Keep the status exit codes for the native interface.
-    print(ea ? "<result>\(value)</result>" : value)
-    exit(ea ? 0 : code)
+    // Only busy uses exit status to distinguish activity. True and false are both valid readings.
+    switch format {
+    case .ea:
+        // The value is a fixed token or a numeric bundle version. Jamf needs a successful script
+        // even for an inconclusive reading so it can replace a previously cached answer.
+        print("<result>\(value)</result>")
+        exit(0)
+    case .json:
+        let result: Any
+        switch field {
+        case .busy: result = value
+        case .version, .build: result = value == "unknown" ? NSNull() : value as Any
+        case .running, .sweep, .catalog: result = Bool(value).map { $0 as Any } ?? NSNull()
+        }
+        do {
+            let data = try JSONSerialization.data(withJSONObject: [field.rawValue: result])
+            print(String(decoding: data, as: UTF8.self))
+        } catch {
+            fputs("Cannot encode the inventory result. Retry without --json.\n", stderr)
+            exit(70)
+        }
+    case nil:
+        print(value)
+    }
+    exit(code)
 }
 
 if field == .version || field == .build {
     guard let binary = Bundle.main.executableURL?.resolvingSymlinksInPath() else { finish("unknown", code: 3) }
     let app = binary.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    func version(_ key: String) -> String {
-        guard let text = Bundle(url: app)?.object(forInfoDictionaryKey: key) as? String,
-              text.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil else {
-            finish("unknown", code: 3)
-        }
-        return text
+    let key = field == .version ? "CFBundleShortVersionString" : "CFBundleVersion"
+    guard let value = Bundle(url: app)?.object(forInfoDictionaryKey: key) as? String,
+          value.range(of: #"^[0-9]+(\.[0-9]+)*\z"#, options: .regularExpression) != nil else {
+        finish("unknown", code: 3)
     }
-    let release = version("CFBundleShortVersionString")
-    let build = version("CFBundleVersion")
-    finish(ea ? (field == .version ? release : build) : "\(release) (\(build))")
+    finish(value)
 }
 
 private let unknown = "unknown"
 guard let initial = instances() else { finish(unknown, code: errno == EPERM || errno == EACCES ? 77 : 3) }
 if field == .running { finish(initial.isEmpty ? "false" : "true") }
-if initial.isEmpty { finish(field == .busy ? "stopped" : "false", code: 2) }
+if initial.isEmpty { finish(field == .busy ? "stopped" : "false", code: field == .busy ? 2 : 0) }
 
 // One wall-clock budget across all sessions, including an unresponsive peer or a full accept queue.
 private let group = DispatchGroup()
@@ -119,7 +167,7 @@ for reading in readings {
     case .denied: denied = true
     case .state(.unknown): missing = true
     case .state(let state):
-        if state.rawValue & mask != 0 { finish(field == .busy ? "busy" : "true", code: 1) }
+        if state.rawValue & mask != 0 { finish(field == .busy ? "busy" : "true", code: field == .busy ? 1 : 0) }
     }
 }
 if denied { finish(unknown, code: 77) }

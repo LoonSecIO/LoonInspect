@@ -1,5 +1,6 @@
 """Exercise the CLI with disposable instances, even while the real app is running."""
 
+import json
 import os
 import plistlib
 import subprocess
@@ -56,35 +57,51 @@ unlink(InventorySocket.path(getpid()))
         assert (result.stdout, result.returncode) == (expected + "\n", status), (args, result)
         assert not result.stderr, result.stderr
 
-    check("--version", "1.7.0 (10700.1.2)")
-    check("--ea version", "<result>1.7.0</result>")
-    check("--ea build", "<result>10700.1.2</result>")
-    check("--busy", "stopped", 2)
-    check("--ea running", "<result>false</result>")
-    for invalid in ("--ea", "--ea invalid", "--prepare-update", "--busy extra"):
+    def query(key, value, status=0):
+        check(key, value, status)
+        check(f"{key} --ea", f"<result>{value}</result>")
+        check(f"--ea {key}", f"<result>{value}</result>")
+        typed = {"true": True, "false": False}.get(value, value)
+        if value == "unknown" and key != "busy":
+            typed = None
+        expected = json.dumps({key: typed}, separators=(",", ":"))
+        check(f"{key} --json", expected, status)
+        check(f"--json {key}", expected, status)
+
+    check("--version", "looninspectctl 0.1.0")
+    help_text = subprocess.run([binary, "--help"], capture_output=True, text=True, check=True)
+    assert help_text.stdout.startswith("Usage:") and not help_text.stderr
+    for flag in ("--ea", "--json", "busy", "version", "build", "device-sweep", "catalog-refresh"):
+        assert flag in help_text.stdout
+    for invalid in ("", "--ea", "--ea invalid", "--prepare-update", "--busy", "--busy --ea",
+                    "--version --ea", "--json --version", "--ea busy --json", "busy --ea --ea",
+                    "busy --json --json", "busy running", "busy --bad", "busy extra", "busy busy"):
         result = subprocess.run([binary, *invalid.split()], capture_output=True)
-        assert result.returncode == 64 and not result.stdout and result.stderr.startswith(b"Usage:")
+        assert result.returncode == 64 and not result.stdout and result.stderr.startswith(b"Usage:"), invalid
+    query("version", "1.7.0")
+    query("build", "10700.1.2")
+    query("busy", "stopped", 2)
+    query("running", "false")
+    query("device-sweep", "false")
     with app():
-        check("--busy", "idle")
-        check("--ea running", "<result>true</result>")
-        check("--ea busy", "<result>idle</result>")
+        query("busy", "idle")
+        query("running", "true")
         with app("catalog"):
-            check("--busy", "busy", 1)
-            check("--ea busy", "<result>busy</result>")
-            check("--ea device-sweep", "<result>false</result>")
-            check("--ea catalog-refresh", "<result>true</result>")
+            query("busy", "busy", 1)
+            query("device-sweep", "false")
+            query("catalog-refresh", "true")
         with app("incompatible"):
-            check("--busy", "unknown", 3)
-            check("--ea busy", "<result>unknown</result>")
+            query("busy", "unknown", 3)
+            query("device-sweep", "unknown", 3)
             with app("device_sweep", "catalog"):
-                check("--busy", "busy", 1)
-                check("--ea device-sweep", "<result>true</result>")
+                query("busy", "busy", 1)
+                query("device-sweep", "true")
     with app("stall"), app("stall"):
         started = time.monotonic()
-        check("--busy", "unknown", 3)
+        check("busy", "unknown", 3)
         assert time.monotonic() - started < 3
-    check("--busy", "stopped", 2)
-    print("PASS: version, build, Jamf XML, invalid flags, overlapping sessions, inconclusive status, deadline and quit")
+    check("busy", "stopped", 2)
+    print("PASS: queries, CLI version, help, Jamf XML, JSON, invalid flags, sessions, timeout and quit")
 
 
 if __name__ == "__main__":
