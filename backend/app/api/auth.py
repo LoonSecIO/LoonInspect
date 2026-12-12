@@ -89,6 +89,13 @@ _SECOND_STEP_CHALLENGE_BUDGET = 5
 _SECOND_STEP_ROWS = "second step, "
 _EVERY_ADDRESS = _SECOND_STEP_ROWS + "every address"
 _ONE_CHALLENGE = _SECOND_STEP_ROWS + "challenge "
+# What a locked second step answers, at sign-in and wherever else a code is asked for
+# (api/mfa.py's new recovery codes): one sentence, so a script and §44 of troubleshooting.md
+# read the same words from both.
+_SECOND_STEP_LOCKED = (
+    "Too many failed attempts for this account. Its second step is locked for an hour, from every address;"
+    " if you did not enter those codes, ask an administrator to reset your password."
+)
 
 
 def _client_ip(request: Request) -> str:
@@ -247,9 +254,11 @@ async def _count_challenge_answer(db: AsyncSession, identifier: str, challenge: 
     return await _count_answer(db, identifier, _ONE_CHALLENGE + hashlib.sha256(challenge.encode()).hexdigest()[:32], now)
 
 
-async def _lock_second_step(db: AsyncSession, account: Account, ip: str, now: datetime) -> None:
+async def _lock_second_step(db: AsyncSession, account: Account, ip: str, now: datetime, *, at: str = "sign-in") -> None:
     """Lock the account's second step for an hour, from every address, and say so once: answers
-    past the budget together find it locked already and add nothing to the log or the trail."""
+    past the budget together find it locked already and add nothing to the log or the trail.
+    `at` is the step whose answer used the budget up, for the log line: `sign-in`, or
+    `recovery codes` when a signed-in session asked for new ones (api/mfa.py)."""
     key = _canonical_identifier(account.email)
     until = now + timedelta(seconds=_SECOND_STEP_LOCK_SECONDS)
     refused = (
@@ -281,9 +290,11 @@ async def _lock_second_step(db: AsyncSession, account: Account, ip: str, now: da
         return
     logger.warning(
         "second step locked for an hour: this account's codes were refused too often, from every address"
-        " together. If its owner did not send them, someone else holds its password: another administrator resets"
-        " it on Settings › Accounts, which ends the lock as well. Left alone, the lock ends on its own",
+        " together. If its owner did not send them, someone else holds its password, or one of its signed-in"
+        " sessions when `at` is recovery codes: another administrator resets it on Settings › Accounts, which ends"
+        " the lock and its sessions as well. Left alone, the lock ends on its own",
         extra={
+            "at": at,
             "account_id": account.id,
             "email": account.email,
             "refused": refused,
@@ -311,9 +322,10 @@ async def _clear_second_step(db: AsyncSession, identifier: str) -> None:
     """Drop the account's second-step rows: its count from every address, the lock that count
     set, and its challenges' counts. The address lockout's rows stay. The caller commits.
 
-    A sign-in through the second step does this, and so do the two acts by which another
-    administrator ends what was being counted (api/accounts.py): a password reset and removing
-    the factor. Disabling the account does not, since its password and factor come back as they
+    A sign-in through the second step does this, and so does a right code for new recovery codes
+    (api/mfa.py), which proves the same factor from a signed-in session; and so do the two acts by
+    which another administrator ends what was being counted (api/accounts.py): a password reset
+    and removing the factor. Disabling the account does not, since its password and factor come back as they
     were. Nor does the owner's own password change: it takes a session and the current password,
     and whoever holds both would get ten more answers with each change.
     """
@@ -552,13 +564,7 @@ async def login_mfa(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="The sign-in challenge has expired or is not valid. Start again from the password step.",
     )
-    account_locked = HTTPException(
-        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail=(
-            "Too many failed attempts for this account. Its second step is locked for an hour, from every address;"
-            " if you did not enter those codes, ask an administrator to reset your password."
-        ),
-    )
+    account_locked = HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=_SECOND_STEP_LOCKED)
     challenge = mfa.read_challenge(payload.challenge, now=now)
     account_id, generation = challenge if challenge is not None else (None, None)
     account = await db.get(Account, account_id) if account_id else None

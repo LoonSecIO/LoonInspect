@@ -5693,7 +5693,9 @@ what the other wrote. Nothing your Save carried was written.
 
 The second step counts refused codes against the account as well as the address (§20 step 4):
 the tenth within an hour of the one before, from any mix of addresses and sign-in challenges,
-locks that account's second step for an hour, the right code and recovery codes included. The
+locks that account's second step for an hour, the right code and recovery codes included. Wrong
+codes sent for new recovery codes (**My Account**, from a signed-in session) count toward the same
+ten, and while the lock lasts new recovery codes are refused with the same sentence. The
 password step still answers; the code after it is refused again. The sign-in page reads *Too many
 failed attempts. Wait a few minutes and try again.* The server's own sentence, which a script
 sees, is ***Too many failed attempts for this account. Its second step is locked for an hour,
@@ -5706,6 +5708,11 @@ password.***
    (`locked_until`). The account's tenant audit file has `auth.mfa.locked` with the same; each
    refused code before it is an `auth.mfa.challenge.failed` in the `system` audit file, with the
    address it came from. No such line: it is the address lockout of §20 step 4. Wait it out.
+   The line's `at` says which step used the budget up. `recovery codes` means a **signed-in
+   session** sent the wrong codes while asking for new recovery codes: those refusals are
+   `auth.mfa.challenge.failed` records in the account's own tenant audit file, under the account,
+   each with its address, and step 3 applies whether or not the password is known, since a
+   password reset also ends every session.
 2. **Did the account's owner send them?** Ask. A phone whose clock drifted refuses every code
    (§20 step 9's clocks): set it right and wait for `locked_until`. A restart does not end the
    lock, since it is kept in the database; another administrator's password reset does (step 3).
