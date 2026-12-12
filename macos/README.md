@@ -65,6 +65,15 @@ retrying. Requests are never retried
 automatically. The adapter accepts the bundled server's stateless JSON responses, with a
 256 KiB request limit and 512 KiB response limit.
 
+## Window privacy
+
+Switching apps, closing or minimizing the workspace, display sleep and user switching cover
+the workspace. On return the app checks the WebKit session with the local service. A live
+session keeps its page. If sign-in is required, the app replaces the old page under cover.
+The window also follows the sliding session cookie deadline while open. This is a presentation
+guard. The server still controls access and session lifetime. The native cover applies only
+to the Mac workspace window. A separate browser and its tabs have their own lifecycle.
+
 ## Build and run
 
 Apple silicon; needs Xcode's `swift`, Node 22 (`node`/`npm`), native **uv 0.9.30**, and the

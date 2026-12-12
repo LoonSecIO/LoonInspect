@@ -39,6 +39,7 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
             do {
+                try await exercisePrivacy()
                 try await exerciseWindowRecovery()
                 try await exerciseLateStartup()
                 try await exerciseUpdateCheckSwitch()
@@ -113,6 +114,49 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
     private func pageError(_ url: URL, code: Int = NSURLErrorCannotConnectToHost) -> NSError {
         NSError(domain: NSURLErrorDomain, code: code,
                 userInfo: [NSURLErrorFailingURLErrorKey: url, NSLocalizedDescriptionKey: "Isolated test navigation error"])
+    }
+
+    private func exercisePrivacy() async throws {
+        let supervisor = Supervisor(port: port, directory: directory)
+        let (delegate, web, status) = try launch(supervisor)
+        try await eventually("privacy fixture loaded") { web.url != nil && !web.isLoading && !web.isHidden }
+        let first = try await requestMarker(web)
+        let loss = Notification(name: NSApplication.willResignActiveNotification)
+        let gain = Notification(name: NSApplication.didBecomeActiveNotification)
+        delegate.applicationWillResignActive(loss)
+        try check(web.isHidden && !status.isHidden, "The workspace was not synchronously covered")
+        delegate.applicationDidBecomeActive(gain)
+        try check(web.isHidden, "Workspace exposed before validation")
+        NotificationCenter.default.post(name: NSWindow.willMiniaturizeNotification, object: web.window)
+        try await Task.sleep(for: .milliseconds(200))
+        try check(web.isHidden, "Stale response revealed a minimized page")
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: web.window)
+        try await eventually("valid workspace restored") { !web.isHidden }
+        let restored = try await requestMarker(web)
+        try check(restored == first, "A valid session lost its work")
+        _ = try await web.evaluateJavaScript("document.cookie='probe=failed; path=/'")
+        delegate.applicationWillResignActive(loss)
+        delegate.applicationDidBecomeActive(gain)
+        try await eventually("unavailable session remains covered") { self.heading(status) == "Session check failed" }
+        try check(web.isHidden, "A failed check revealed data")
+        _ = try await web.evaluateJavaScript("document.cookie='probe=expired; path=/'")
+        let button = views(status).compactMap { $0 as? NSButton }.first { $0.title == "Reload Window" }
+        button?.performClick(nil)
+        try await eventually("manual recovery reload") { !web.isHidden && !web.isLoading }
+        let beforeExpiry = try await requestMarker(web)
+        delegate.applicationWillResignActive(loss)
+        delegate.applicationDidBecomeActive(gain)
+        try check(web.isHidden, "An expired session flashed on return")
+        try await eventually("expired session reloads without input") { !web.isHidden && !web.isLoading }
+        let refreshed = try await requestMarker(web)
+        try check(refreshed != beforeExpiry, "The expired document survived")
+        // Use a disposable cookie in the nonpersistent test store to exercise the visible-window timer.
+        _ = try await web.evaluateJavaScript("document.cookie='loon_session=fixture; Max-Age=2; path=/'")
+        try await Task.sleep(for: .seconds(3))
+        try await eventually("visible expiry settles") { !web.isHidden && !web.isLoading }
+        let afterTimer = try await requestMarker(web)
+        try check(afterTimer != refreshed, "An idle visible window retained expired content")
+        print("PASS: privacy cover, validation, minimized race, unavailable and expired without input")
     }
 
     private func exerciseWindowRecovery() async throws {

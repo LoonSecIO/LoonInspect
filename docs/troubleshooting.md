@@ -6138,6 +6138,14 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      page …* → something other than the window's own page asked, and nothing was asked. LoonInspect's
      own page never sends one from there: note what the window showed, and report the line (§8).
 
+### The Mac window says “Workspace hidden” or “Session check failed”
+
+The workspace stays covered while the Mac app checks its session after returning. A valid
+session returns to the same page. An expired session requires sign-in again. If the check
+fails, confirm the local service is available using **Show Logs in Finder**, then choose
+**Reload Window** to reconnect. Reloading replaces the current page and may discard unsaved
+form fields. If the service stopped, follow the local startup checks in section 47.
+
 ## 52. "My passkey is not offered, or it is refused"
 
 A passkey (#955) signs a person in by itself, in a browser, at the host it was added at: from the email field's

@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private let supervisor: Supervisor
     private let updater: InAppUpdating
     private var window: NSWindow!
+    private var privacy: WorkspacePrivacy!
     private var webView: WKWebView!
     private var statusView: StatusView!
     private var pageFind: PageFindController!
@@ -536,8 +537,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.isReleasedWhenClosed = false
         window.center()
         window.setFrameAutosaveName("LoonInspectMain")
+        privacy = WorkspacePrivacy(webView: webView, window: window)
+        privacy.cover = { [weak self] in
+            self?.show("Workspace hidden", "Checking your session before showing this workspace.", spinner: true)
+        }
+        privacy.reveal = { [weak self] in self?.presentWorkspace() }
+        privacy.expired = { [weak self] in self?.reload() }
+        privacy.failed = { [weak self] in
+            self?.show("Session check failed", "Your workspace stays hidden. Check the local service, then choose Reload Window.",
+                       spinner: false, canReload: true)
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationWillResignActive(_ notification: Notification) { privacy?.hide(.inactive) }
+    func applicationDidBecomeActive(_ notification: Notification) { privacy?.resume(.inactive) }
+
+    private func presentWorkspace() {
+        guard !quitting, !serviceFailed, !restarting, let url = webView.url, isOurs(url) else { return }
+        webView.isHidden = false
+        statusView.isHidden = true
+        windowNavigation.setAvailable(true)
     }
 
     private func buildMenu() {
@@ -658,6 +679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func closeFind() { pageFind.close() }
 
     private func show(_ title: String, _ body: String, spinner: Bool, canReload: Bool = false) {
+        privacy?.cancelCheck()
         pageFind?.suspend()
         windowNavigation?.setAvailable(false)
         webView.isHidden = true
@@ -823,9 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let blanking, navigation === blanking { return finishBlanking() }
         guard !quitting, !serviceFailed, !restarting, let url = webView.url, isOurs(url) else { return }
-        webView.isHidden = false
-        statusView.isHidden = true
-        windowNavigation.setAvailable(true)
+        privacy.pageLoaded()
         guard !reportedFirstPage else { return }
         reportedFirstPage = true
         // What the window shows, in the log: proof for a --headless-less test that the SPA rendered.

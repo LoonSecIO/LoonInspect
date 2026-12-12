@@ -187,9 +187,13 @@ enum FindHarness {
         let oldPage = try await web.evaluateJavaScript("document.body.dataset.request") as? String
         let update = NSApp.mainMenu!.items.first!.submenu!.items.first { $0.title == "Check for Updates Daily" }!
         NSApp.sendAction(update.action!, to: delegate, from: update)
-        try await wait("service restart finishes") { !web.isHidden && !web.isLoading }
-        let deadline = Date().addingTimeInterval(8)
-        while (try? await web.evaluateJavaScript("document.body.dataset.request") as? String) == oldPage {
+        // About:blank is also a different document. Wait for the new fixture and the delegate's
+        // didFinish before invoking a menu action that requires a usable workspace.
+        let deadline = Date().addingTimeInterval(12)
+        while true {
+            if !web.isHidden, !web.isLoading,
+               let marker = try? await web.evaluateJavaScript("document.body.dataset.request") as? String,
+               marker != oldPage, !web.isHidden, !web.isLoading { break }
             if Date() > deadline { throw HarnessFailure.failed("Restart did not reload the fixture") }
             try await Task.sleep(for: .milliseconds(25))
         }
