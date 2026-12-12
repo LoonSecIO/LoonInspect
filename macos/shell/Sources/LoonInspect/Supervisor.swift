@@ -50,6 +50,7 @@ final class Supervisor: @unchecked Sendable {
     private var backendLogStart: UInt64 = 0
     private let launched = Date()
     private var secrets: Secrets?  // for restartBackend
+    private var shellToken: String?  // this start's, for the one question the shell asks its backend (#1089)
     private var backendUpdateCheck: [String: String] = [:]  // what the running backend was told (updateCheckChanged)
     private var choiceObservation: NSKeyValueObservation?
 
@@ -394,7 +395,8 @@ final class Supervisor: @unchecked Sendable {
     /// 127.0.0.1, and WebKit's handling of Secure cookies over http://127.0.0.1 is not one to
     /// lean on), and the update check as updateCheck says. All but the watchdog's LOON_SHELL_* names.
     static func backendEnvironment(inherited: [String: String], resources: URL, port: Int, socketDir: URL,
-                                   secrets: Secrets, checksDaily: Bool, instanceID: String? = nil) -> [String: String] {
+                                   secrets: Secrets, checksDaily: Bool, instanceID: String? = nil,
+                                   shellToken: String? = nil) -> [String: String] {
         var env = baseEnvironment(inherited)
         env["PYTHONPATH"] = resources.appendingPathComponent("backend").path
         env["PYTHONNOUSERSITE"] = "1"
@@ -412,6 +414,9 @@ final class Supervisor: @unchecked Sendable {
         // account's processes and none of their environment, and sysctl KERN_PROCARGS2 on another
         // account's process fails with EINVAL; both return this account's own environment.
         if let instanceID { env["LOONINSPECT_INSTANCE_ID"] = instanceID }
+        // The same channel, for a secret where that identity is public: the shell sends it back in one header to ask
+        // whether a collection run is in progress before an update is installed, and nothing echoes it (#1089).
+        if let shellToken { env["LOONINSPECT_SHELL_TOKEN"] = shellToken }
         return env.merging(updateCheck(checksDaily: checksDaily, inherited: inherited)) { $1 }
     }
 
@@ -430,21 +435,29 @@ final class Supervisor: @unchecked Sendable {
         randomBytes(16).withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }.uuidString
     }
 
+    /// The proof only this shell can give its backend, minted for each start (#1089): 32 bytes from the system's
+    /// CSPRNG, in hex. In the backend's environment and this process's memory; in no argument, file or log line.
+    static func newShellToken() -> String { randomBytes(32).map { String(format: "%02x", $0) }.joined() }
+
     private func startBackend(port: Int, secrets: Secrets) throws -> BackendStart {
         let logURL = logDir.appendingPathComponent("backend.log")
         let handle = try appendHandle(logURL)
         backendLogStart = (try? handle.seekToEnd()) ?? 0
-        let inherited = ProcessInfo.processInfo.environment, checksDaily = checksForUpdatesDaily
-        let instanceID = Self.newInstanceID()
+        let inherited = appEnvironment, checksDaily = checksForUpdatesDaily
+        let instanceID = Self.newInstanceID(), shellToken = Self.newShellToken()
         var env = Self.backendEnvironment(inherited: inherited, resources: resources, port: port, socketDir: socketDir,
-                                          secrets: secrets, checksDaily: checksDaily, instanceID: instanceID)
-        let from = inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily" : "the app's environment, over Check for Updates Daily"
+                                          secrets: secrets, checksDaily: checksDaily, instanceID: instanceID,
+                                          shellToken: shellToken)
+        let carried = { (name: String) in ProcessInfo.processInfo.environment[name] == nil ? " (carried across the update it was reopened from)" : "" }
+        let from = inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily"
+            : "the app's environment\(carried("UPDATE_CHECK")), over Check for Updates Daily"
         log.info("update check: the backend is told INSTANCE_KIND=mac-app and UPDATE_CHECK=\(env["UPDATE_CHECK"] ?? ""), from \(from)"
-            + (inherited["UPDATE_CHECK_URL"] == nil ? "" : "; UPDATE_CHECK_URL is passed from the app's environment"))
+            + (inherited["UPDATE_CHECK_URL"] == nil ? "" : "; UPDATE_CHECK_URL is passed from the app's environment\(carried("UPDATE_CHECK_URL"))"))
         // Not settings: what the launcher's watchdog needs to stop this Postgres if the shell dies.
         lock.lock()
         let postgresPID = postgres?.processIdentifier
         self.secrets = secrets
+        self.shellToken = shellToken
         backendUpdateCheck = Self.updateCheck(checksDaily: checksDaily, inherited: inherited)
         lock.unlock()
         env["LOON_SHELL_PGDATA"] = pgdata.path
@@ -546,6 +559,28 @@ final class Supervisor: @unchecked Sendable {
 
     private static let probe = URLSession(configuration: .ephemeral)
 
+    /// Whether the backend this shell started is performing a collection run that a quit would stop, and on which
+    /// connection (#1089): asked before an update is installed, with this start's token. Blocks for about `timeout`
+    /// at most. The answer and its failures name no token.
+    func collectionRunsInProgress(timeout: TimeInterval) -> InAppUpdate.RunsAnswer {
+        lock.lock()
+        let port = self.port, token = shellToken, running = backend?.isRunning == true
+        lock.unlock()
+        guard let port, let token, running else { return .noAnswer("the local server is not running") }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(InAppUpdate.runsPath)")!,
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.setValue(token, forHTTPHeaderField: InAppUpdate.shellTokenHeader)
+        let done = DispatchSemaphore(value: 0)
+        var answer = InAppUpdate.RunsAnswer.noAnswer("the local server did not answer")
+        Self.probe.dataTask(with: request) { data, response, error in
+            answer = InAppUpdate.runsAnswer(status: (response as? HTTPURLResponse)?.statusCode, body: data,
+                                            failure: error?.localizedDescription)
+            done.signal()
+        }.resume()
+        done.wait()
+        return answer
+    }
+
     private static func fetchHealth(_ url: URL) -> (status: Int?, body: Data?) {
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         let done = DispatchSemaphore(value: 0)
@@ -601,12 +636,24 @@ final class Supervisor: @unchecked Sendable {
         return env
     }
 
+    /// UPDATE_CHECK and UPDATE_CHECK_URL carried across an in-app update (#1087): what the app's environment held
+    /// when a person answered Install, read back at the launch after it. Sparkle reopens the app through Launch
+    /// Services, which drops `open --env`. Set before start(); the environment this launch has wins.
+    var carriedAcrossUpdate: [String: String] = [:]
+
+    /// The app's own environment as the update check reads it: this launch's, over what an update carried.
+    var appEnvironment: [String: String] { Self.appEnvironment(ProcessInfo.processInfo.environment, carried: carriedAcrossUpdate) }
+
+    static func appEnvironment(_ own: [String: String], carried: [String: String]) -> [String: String] {
+        carried.filter { InAppUpdate.carriedNames.contains($0.key) }.merging(own) { $1 }
+    }
+
     /// The app's own environment decides, and the menu item cannot change what the backend is told.
-    var updateCheckSetByEnvironment: Bool { ProcessInfo.processInfo.environment["UPDATE_CHECK"] != nil }
+    var updateCheckSetByEnvironment: Bool { appEnvironment["UPDATE_CHECK"] != nil }
 
     /// The running backend was told otherwise than it would be now: restartBackend applies the choice.
     var updateCheckChanged: Bool {
-        let now = Self.updateCheck(checksDaily: checksForUpdatesDaily, inherited: ProcessInfo.processInfo.environment)
+        let now = Self.updateCheck(checksDaily: checksForUpdatesDaily, inherited: appEnvironment)
         lock.lock(); defer { lock.unlock() }
         return backend != nil && now != backendUpdateCheck
     }

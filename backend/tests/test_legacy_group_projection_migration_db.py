@@ -3,6 +3,7 @@
 from contextlib import aclosing
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -13,13 +14,15 @@ from app.mdm.jamf.contract import canonicalize_static_group
 from app.mdm.service import ingest_computer
 from app.models.schema import Device, DeviceGroupMembership, MdmConnection, ObservationSpan
 from tests.test_explain_change_db import record
-from tests.test_migration_round_trip_db import _alembic, _database, pytestmark  # noqa: F401
+from tests.test_migration_round_trip_db import _alembic, _database, archived_passkey_scripts, pytestmark  # noqa: F401
 from tests.test_patching_policy_db import ADMIN, _signed_in
 
 
-async def test_legacy_group_projection_upgrade(monkeypatch):
+@pytest.mark.parametrize("cleared", [False, True], ids=["published-main", "cleared-passkeys"])
+async def test_legacy_group_projection_upgrade(monkeypatch, tmp_path, cleared):
     async with _database() as (url, engine):
-        await _alembic(url, "upgrade", "c1044a7e1b20")
+        scripts = archived_passkey_scripts(tmp_path, "cleared") if cleared else None
+        await _alembic(url, "upgrade", "f958d63e1b20" if cleared else "c1044a7e1b20", scripts)
         monkeypatch.setattr(database, "_session_factory", async_sessionmaker(engine, expire_on_commit=False))
         async with database.unscoped_session() as db:
             await bootstrap_tenants(db)

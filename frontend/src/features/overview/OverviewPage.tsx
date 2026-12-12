@@ -19,7 +19,7 @@ import { RecentRunsTable } from "@/features/overview/RecentRunsTable";
 import { SetupStepper } from "@/features/overview/SetupStepper";
 import { StatusStrip } from "@/features/overview/StatusStrip";
 import { buildConnectionStatuses } from "@/features/overview/connectionStatus";
-import { findBaselineRun, findRunningHeroRun, formatUtc, runDuration } from "@/features/overview/heroRun";
+import { findBaselineRun, findRunningHeroRun, formatUtc, heroHolds, runDuration } from "@/features/overview/heroRun";
 import { planOverview } from "@/features/overview/overviewPlan";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -233,12 +233,8 @@ function OverviewContent() {
     [refresh]
   );
 
-  // Whether the hero currently owns the page. A succeeded run hands the page to the
-  // settled line; a failed one keeps it, so the failure is not silently swallowed. An
-  // interrupted one (#1089) hands it back too: a stop is not a failure, and the recent-runs
-  // table names it.
-  const heroRun =
-    watching && outcome?.status !== "succeeded" && outcome?.status !== "interrupted" ? watching : null;
+  // Whether the hero currently owns the page (heroHolds).
+  const heroRun = heroHolds(watching, outcome);
 
   // While no run is being watched, this page is the only thing that would notice a
   // scheduled sweep starting. One small request every fifteen seconds, and none at all

@@ -21,7 +21,9 @@ ends (feed_fixtures.ThrowawayKey). No key is in this file or beside it, and none
 Run with python3 macos/tests/test_make_appcast.py. Without Sparkle's tools or swiftc the last two
 layers are skipped and say so; LOONINSPECT_REQUIRE_SPARKLE=1 makes that a failure instead (the
 pull request check sets it after its build). LOONINSPECT_BUILT_APP=<path to a built
-LoonInspect.app> also makes a feed from that build's zip. Nothing here launches an app.
+LoonInspect.app> also holds that build to its key: one that carries the committed key (every build
+from 1.6.0) must carry exactly it and is refused a feed signed with any other; one with no key gets a
+feed from its zip. Nothing here launches an app.
 """
 
 import atexit
@@ -182,6 +184,12 @@ def cryptokit():
             else:
                 _cryptokit["problem"] = "swiftc could not build the CryptoKit helper:\n" + built.stdout[-3000:]
     return _cryptokit.get("tool"), _cryptokit.get("problem")
+
+
+def committed(name):
+    """A value of the committed macos/update-feed.conf, read the way the release scripts read it."""
+    return subprocess.run(["bash", str(SCRIPTS / "update-feed-conf.sh"), name], stdout=subprocess.PIPE, text=True,
+                          check=True, env={k: v for k, v in os.environ.items() if k != "UPDATE_FEED_CONFIG"}).stdout.strip()
 
 
 def unavailable(problem):
@@ -551,16 +559,14 @@ class MakeAppcastTest(unittest.TestCase):
                             "follow macos/README.md, The update feed's key; the public key is committed last")
         self.assertEqual(self.calls(), [])
 
-    def test_the_committed_settings_name_no_key_yet_and_the_ruled_address(self):
-        def value(name):
-            return subprocess.run(["bash", str(SCRIPTS / "update-feed-conf.sh"), name], stdout=subprocess.PIPE, text=True,
-                                  check=True, env={k: v for k, v in os.environ.items() if k != "UPDATE_FEED_CONFIG"}).stdout.strip()
-
-        self.assertEqual(value("SUFeedURL"), "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml")
-        key = value("SUPublicEDKey")
-        if key:  # once the maintainer commits it: a public key, and nothing else
-            self.assertEqual(len(base64.b64decode(key, validate=True)), 32)
-            self.assertIsNotNone(update_feed.point_decode(base64.b64decode(key)))
+    def test_the_committed_settings_name_a_public_key_and_the_ruled_address(self):
+        self.assertEqual(committed("SUFeedURL"), "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml")
+        key = committed("SUPublicEDKey")
+        # Committed for 1.6.0. Emptied, every later build would lose Check for Updates… and no release would owe a feed,
+        # so installed apps would stop being offered updates without anything failing.
+        self.assertTrue(key, "macos/update-feed.conf has an empty SUPublicEDKey= line: restore the key (macos/README.md, The update feed's key)")
+        self.assertEqual(len(base64.b64decode(key, validate=True)), 32, "a public key, and nothing else")
+        self.assertIsNotNone(update_feed.point_decode(base64.b64decode(key)), "a point on Ed25519's curve")
 
     def test_settings_that_are_missing_are_a_fault_and_say_what_to_restore(self):
         result = self.make(UPDATE_FEED_CONFIG=str(self.root / "no-such.conf"))
@@ -855,7 +861,7 @@ class RealSparkleTest(unittest.TestCase):
         self.assertNotIn(other.private_line, result.stdout)
 
     @unittest.skipUnless(BUILT_APP, "LOONINSPECT_BUILT_APP names no built LoonInspect.app")
-    def test_the_app_a_build_just_made_gets_a_feed_from_its_zip(self):
+    def test_the_app_a_build_just_made_is_held_to_the_key_it_carries(self):
         app = Path(BUILT_APP) if Path(BUILT_APP).is_absolute() else MACOS.parent / BUILT_APP
         self.assertTrue((app / "Contents/Info.plist").is_file(), f"LOONINSPECT_BUILT_APP names {app}, and no app is there")
         with open(app / "Contents/Info.plist", "rb") as handle:
@@ -863,8 +869,21 @@ class RealSparkleTest(unittest.TestCase):
         version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
         assets = self.assets_for(app, version)
         tag = f"v{version}-rc.1"
-        # No SPARKLE_BIN: the script brings the pinned tools itself, as the workflow's feed job does.
-        self.assert_made(self.make(assets, tag, pinned=False), assets, tag, build)
+        carried = info.get("SUPublicEDKey", "")
+        if not carried:
+            # A build from a commit with no key (before 1.6.0): a feed signed with a throwaway key is made from its zip.
+            # No SPARKLE_BIN: the script brings the pinned tools itself, as the workflow's feed job does.
+            self.assert_made(self.make(assets, tag, pinned=False), assets, tag, build)
+            return
+        # From 1.6.0 a build carries the committed key, whose private half only the release's feed job holds. So here the
+        # build must carry exactly the committed values, and a feed signed with any other key must be refused for it,
+        # after the script has brought the pinned tools itself. A candidate's run proves the feed the real key signs.
+        self.assertEqual(carried, committed("SUPublicEDKey"),
+                         f"{app} carries an update key that is not the committed one: was it built with UPDATE_FEED_CONFIG set?")
+        self.assertEqual(info.get("SUFeedURL"), committed("SUFeedURL"))
+        self.assertIs(info.get("SURequireSignedFeed"), True)
+        self.assert_refused(self.make(assets, tag, pinned=False), assets, "Warning: SUPublicEDKey in the app",
+                            "carries an update key (SUPublicEDKey in its Info.plist) that is not the public half of the key this feed is signed with")
 
 
 if __name__ == "__main__":

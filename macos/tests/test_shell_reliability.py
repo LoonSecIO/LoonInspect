@@ -9,6 +9,7 @@ all files live in a temporary directory, and Supervisor is never instantiated.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -77,17 +78,91 @@ case "backend-env":
         inherited: inherited, resources: URL(fileURLWithPath: "/Resources"), port: 49152,
         socketDir: URL(fileURLWithPath: "/socket"),
         secrets: Supervisor.Secrets(encryptionKey: "key", appPassword: "password", superuserPassword: ""),
-        checksDaily: Supervisor.checksForUpdatesDaily(in: defaults), instanceID: "shell-generated-instance")
+        checksDaily: Supervisor.checksForUpdatesDaily(in: defaults), instanceID: "shell-generated-instance",
+        shellToken: "shell-generated-token")
     print(String(decoding: try JSONSerialization.data(withJSONObject: env, options: .sortedKeys), as: UTF8.self))
 case "in-app-update-off":
     // Each argument is KEY=value, an entry of a bundle's Info.plist; the last names the embedded Sparkle.
     let entries = CommandLine.arguments.dropFirst(3).map { $0.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init) }
-    print(InAppUpdate.offLine(Dictionary(uniqueKeysWithValues: entries.map { ($0[0], $0[1]) }), sparkle: CommandLine.arguments[2]))
+    print(InAppUpdate.offLine(Dictionary(uniqueKeysWithValues: entries.map { ($0[0], $0[1]) }), sparkle: CommandLine.arguments[2]) ?? "on")
+case "feed-answer":
+    // Arguments: the bundle's SUFeedURL, UPDATE_FEED_URL in the app's environment, and a SUFeedURL planted in this
+    // process's preferences, each "-" for none. The plant goes in the registration domain, in this process only.
+    let given = CommandLine.arguments.dropFirst(2).map { $0 == "-" ? nil : $0 }
+    if let planted = given[2] { UserDefaults.standard.register(defaults: [InAppUpdate.feedKey: planted]) }
+    let feed = InAppUpdate.feed(info: given[0].map { [InAppUpdate.feedKey: $0] } ?? [:],
+                                environment: given[1].map { [InAppUpdate.feedVariable: $0] } ?? [:])
+    print(UserDefaults.standard.string(forKey: InAppUpdate.feedKey) ?? "no preference")
+    print(feed?.address ?? "no feed")
+    print(feed?.channels.sorted().joined(separator: ",") ?? "")
+    print(feed?.from ?? "")
+case "may-check":
+    for (check, name) in [(InAppUpdate.Check.updates, "updates"), (.inBackground, "inBackground"), (.information, "information")] {
+        for personAsked in [true, false] {
+            print("\(name) \(personAsked): \(InAppUpdate.refusal(check, personAsked: personAsked) ?? "allowed")")
+        }
+    }
+case "failure":
+    // Arguments: Sparkle's code, the stage, what was said under Sparkle's sentence, stable|candidate|walk, folder|another.
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    let asked = InAppUpdate.Build(version: "1.6.1", build: "10601.80.1")
+    let stage: InAppUpdate.Stage = ["downloading": .downloading(asked), "unpacking": .unpacking(asked), "installing": .installing(asked)][args[1]] ?? .checking
+    let named = ["candidate": "https://github.com/LoonSecIO/LoonInspect/releases/download/v1.6.1-rc.2/appcast.xml",
+                 "walk": "http://127.0.0.1:8765/appcast.xml"][args[3]]
+    let feed = InAppUpdate.feed(info: [InAppUpdate.feedKey: "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"],
+                                environment: named.map { [InAppUpdate.feedVariable: $0] } ?? [:])
+    let sheet = InAppUpdate.failure(code: Int(args[0])!, stage: stage, said: args[2], sparkleSaid: "Sparkle's own sentence.", feed: feed,
+                                    this: InAppUpdate.Build(version: "1.6.0", build: "10600.72.1"),
+                                    approval: args[4] == "another" ? .anotherAccount : .folder("/Applications"))
+    print(sheet.title)
+    print(sheet.message)
+case "nothing":
+    let this = InAppUpdate.Build(version: "1.6.0", build: "10600.72.1"), latest = InAppUpdate.Build(version: "1.5.9", build: "10509.70.1")
+    print(InAppUpdate.nothingToInstall(reason: Int(CommandLine.arguments[2])!, latest: latest, this: this, feed: nil).message)
+case "carry":
+    // Arguments: a directory, the app's environment when Install was answered (KEY=value), "--", and the environment
+    // of the launch after it. Prints what was carried, what the backend is then told, whether it is carried twice, and
+    // what shell.log is told was left out.
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2])
+    let rest = Array(CommandLine.arguments.dropFirst(3)), split = rest.firstIndex(of: "--")!
+    func pairs(_ items: ArraySlice<String>) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: items.map { let p = $0.split(separator: "=", maxSplits: 1).map(String.init); return (p[0], p[1]) })
+    }
+    try InAppUpdate.recordAttempt(asked: InAppUpdate.Build(version: "1.6.1", build: "10601.80.1"),
+                                  from: InAppUpdate.Build(version: "1.6.0", build: "10600.72.1"), environment: pairs(rest[..<split]), in: dir)
+    guard case .attempt(let attempt)? = InAppUpdate.takeAttempt(in: dir) else { fatalError("the attempt was not taken") }
+    let told = Supervisor.backendEnvironment(
+        inherited: Supervisor.appEnvironment(pairs(rest[(split + 1)...]), carried: attempt.carried),
+        resources: URL(fileURLWithPath: "/Resources"), port: 49152, socketDir: URL(fileURLWithPath: "/socket"),
+        secrets: Supervisor.Secrets(encryptionKey: "key", appPassword: "password", superuserPassword: ""), checksDaily: true)
+    let answer: [String: Any] = ["carried": attempt.carried, "told": told.filter { $0.key.hasPrefix("UPDATE_CHECK") },
+                                 "again": InAppUpdate.takeAttempt(in: dir) == nil ? "none" : "taken twice",
+                                 "said": InAppUpdate.notCarriedLines(pairs(rest[..<split]))]
+    print(String(decoding: try JSONSerialization.data(withJSONObject: answer, options: .sortedKeys), as: UTF8.self))
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
     print(MCPCommand.validToken(CommandLine.arguments[3]))
 case "instance-ids":
     for _ in 0..<3 { print(Supervisor.newInstanceID()) }
+case "shell-tokens":
+    for _ in 0..<3 { print(Supervisor.newShellToken()) }
+case "runs-answer":
+    // Arguments: the status ("-" for no answer at all), the body, and what the system said.
+    let status = Int(CommandLine.arguments[2]), body = Data(CommandLine.arguments[3].utf8)
+    switch InAppUpdate.runsAnswer(status: status, body: body, failure: CommandLine.arguments[4]) {
+    case .runs(let runs): runs.forEach { print("run: \($0.described)") }; if runs.isEmpty { print("none") }
+    case .noAnswer(let why): print("no answer: \(why)")
+    }
+case "run-question":
+    // Arguments: relaunches (true|false), then each run as connection=lockClass.
+    let runs = CommandLine.arguments.dropFirst(3).enumerated().map { index, run in
+        let parts = run.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        return InAppUpdate.RunInProgress(jobId: "job-\(index)", connection: parts[0], lockClass: parts[1], startedAt: "t\(index)")
+    }
+    let sheet = InAppUpdate.runQuestion(runs, waiting: .init(build: InAppUpdate.Build(version: "1.6.1", build: "10601.80.1"),
+                                                              relaunches: CommandLine.arguments[2] == "true"))
+    print(sheet.title)
+    print(sheet.message)
 case "health-wait":
     // Arguments: port, the start's identity, live|exited, seconds, a backend.log path. A child of this
     // harness stands where the backend stands: /bin/sleep while it runs, /usr/bin/true once it has exited.
@@ -256,7 +331,7 @@ class ShellReliabilityTests(unittest.TestCase):
             (
                 "off",
                 ["INSTANCE_KIND=container", "DATABASE_URL=elsewhere", "PYTHONPATH=/x", "PGDATA=/x", "HOME=/Users/t",
-                 "LOONINSPECT_INSTANCE_ID=untrusted-inherited-instance"],
+                 "LOONINSPECT_INSTANCE_ID=untrusted-inherited-instance", "LOONINSPECT_SHELL_TOKEN=untrusted-inherited-token"],
                 {"UPDATE_CHECK": "false", "HOME": "/Users/t"},
             ),
         ]
@@ -290,36 +365,221 @@ class ShellReliabilityTests(unittest.TestCase):
             ([feed], "This build's Info.plist carries SUFeedURL and not SUPublicEDKey, and the updater needs both, so it was "
                      "not started. That is a fault in how this app was built, not a setting on this Mac"),
             ([key], "This build's Info.plist carries SUPublicEDKey and not SUFeedURL, and the updater needs both"),
-            ([feed, key], "and this version of LoonInspect has no way to ask the feed, so the updater was not started."),
         ]
         for info, why in cases:
             with self.subTest(info=info):
-                result = subprocess.run(
-                    [str(self.executable), "in-app-update-off", "2.10.1", *info],
-                    check=False, capture_output=True, text=True, timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                line = result.stdout.strip()
+                line = self.run_harness("in-app-update-off", "2.10.1", *info)[0]
                 self.assertTrue(line.startswith("in-app update: off. This build"), line)
                 self.assertIn(why, line)
                 self.assertIn(by_hand, line)
                 self.assertTrue(line.endswith("Sparkle 2.10.1 is in the bundle and is not running."), line)
+        # With both keys the updater starts, and the line is the ready one (SparkleUpdater.start).
+        self.assertEqual(self.run_harness("in-app-update-off", "2.10.1", feed, key), ["on"])
 
-    def test_this_version_embeds_sparkle_and_never_starts_it(self):
+    def run_harness(self, *arguments):
+        result = subprocess.run([str(self.executable), *arguments], check=False, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_the_feed_is_the_bundles_unless_the_apps_environment_names_another(self):
+        # Sparkle reads SUFeedURL from the app's preferences before its Info.plist; the delegate's answer never does.
+        bundle, candidate = FEED, "https://github.com/LoonSecIO/LoonInspect/releases/download/v1.6.1-rc.2/appcast.xml"
+        planted = "https://planted.invalid/appcast.xml"
+        for given, said in [
+            ((bundle, "-", "-"), ["no preference", bundle, "", "from this build's Info.plist"]),
+            ((bundle, "-", planted), [planted, bundle, "", "from this build's Info.plist"]),
+            ((bundle, candidate, planted), [planted, candidate, "candidate", "named by UPDATE_FEED_URL in the app's environment"]),
+            ((bundle, "  ", "-"), ["no preference", bundle, "", "from this build's Info.plist"]),
+            ((bundle, "not an address", "-"), ["no preference", bundle, "", "from this build's Info.plist, because "
+                                               "UPDATE_FEED_URL in the app's environment is not an address (not an address)"]),
+            ((bundle, "file:///etc/appcast.xml", "-"), ["no preference", bundle, "", "from this build's Info.plist, because "
+                                                        "UPDATE_FEED_URL in the app's environment is not an address (file:///etc/appcast.xml)"]),
+            (("-", "-", planted), [planted, "no feed", "", ""]),
+        ]:
+            with self.subTest(given=given):
+                self.assertEqual(self.run_harness("feed-answer", *given), said)
+
+    def test_only_a_persons_request_reads_the_feed(self):
+        lines = dict(line.split(": ", 1) for line in self.run_harness("may-check"))
+        self.assertEqual(lines.pop("updates true"), "allowed")
+        for check, words in [("updates false", "refused a check that no Check for Updates… started"),
+                             ("inBackground true", "refused a check Sparkle's own schedule wanted, which is off in this build"),
+                             ("inBackground false", "refused a check Sparkle's own schedule wanted"),
+                             ("information true", "refused a check for update information nobody asked for"),
+                             ("information false", "refused a check for update information nobody asked for")]:
+            with self.subTest(check=check):
+                refusal = lines.pop(check)
+                self.assertTrue(refusal.startswith("in-app update: " + words), refusal)
+                self.assertTrue(refusal.endswith("only a person's request, LoonInspect › Check for Updates…, reads the feed. "
+                                                 "Nothing was sent."), refusal)
+        self.assertEqual(lines, {})
+
+    def test_each_failure_gets_the_findings_sentence(self):
+        hosts = "github.com and release-assets.githubusercontent.com are allowed"
+        for (code, stage, said, feed, approval), (title, words) in [
+            (("1002", "checking", "Could not connect to the server.", "stable", "folder"),
+             ("LoonInspect could not read its update feed", "LoonInspect could not read its update feed at github.com (Could not "
+              f"connect to the server). Nothing was changed. Check this Mac's connection and that {hosts}, then choose Check "
+              "for Updates… again, or take the disk image from the release page.")),
+            (("1002", "checking", "The resource could not be loaded.", "candidate", "folder"),
+             ("LoonInspect could not read its update feed", f"Check this Mac's connection and that {hosts}")),
+            (("1002", "checking", "Could not connect to the server.", "walk", "folder"),
+             ("LoonInspect could not read its update feed", "at 127.0.0.1 (Could not connect to the server). Nothing was changed. "
+              "Check this Mac's connection and that 127.0.0.1 is allowed")),
+            # A feed that answers 404, or nothing that answers: Sparkle's download error, while the feed is read.
+            (("2001", "checking", "Could not connect to the server.", "stable", "folder"),
+             ("LoonInspect could not read its update feed", "at github.com (Could not connect to the server). Nothing was changed.")),
+            (("1000", "checking", "-", "stable", "folder"), ("LoonInspect could not read its update feed", hosts)),
+            (("3001", "checking", "-", "stable", "folder"),
+             ("The update feed was refused", "The update feed did not carry LoonSec's signature, so LoonInspect did not read it. "
+              "Nothing was downloaded. Do not install this release from anywhere else until the release page says why; report it "
+              "privately (Settings › Support, Report a vulnerability privately).")),
+            (("3002", "checking", "-", "stable", "folder"), ("The update feed was refused", "did not carry LoonSec's signature")),
+            (("3001", "unpacking", "-", "stable", "folder"),
+             ("The download was refused", "The download of 1.6.1 (10601.80.1) did not match LoonSec's signature and was thrown "
+              "away before it was unpacked. 1.6.0 (10600.72.1) is still installed and running. A damaged download and a changed "
+              "one look the same from here: ask again, and if it repeats, report it privately")),
+            (("3002", "downloading", "-", "stable", "folder"), ("The download was refused", "did not match LoonSec's signature")),
+            (("2001", "downloading", "The network connection was lost.", "stable", "folder"),
+             ("The download stopped", "The download of 1.6.1 (10601.80.1) stopped: The network connection was lost. Nothing was "
+              "changed. Ask again with Check for Updates…; it starts over.")),
+            (("4007", "unpacking", "-", "stable", "folder"),
+             ("The update was not installed", "The update was not installed: macOS's permission prompt was cancelled. An "
+              "administrator has to approve it because this account cannot change the folder it is in (/Applications). Ask "
+              "again, or move LoonInspect to the Applications folder in your home folder, where no approval is needed.")),
+            (("4007", "unpacking", "-", "stable", "another"), ("The update was not installed", "because the app belongs to another account.")),
+            (("4005", "installing", "Operation not permitted", "stable", "folder"),
+             ("The update was not installed", "macOS did not let LoonInspect start its installer (Operation not permitted). "
+              "Nothing was changed. An administrator can install the disk image from the release page by hand.")),
+            (("4010", "installing", "x", "stable", "folder"), ("The update was not installed", "did not let LoonInspect start its installer")),
+            (("1003", "checking", "-", "stable", "folder"), ("LoonInspect cannot update itself from here", "Sparkle's own sentence.")),
+            (("4006", "installing", "-", "stable", "folder"),
+             ("The update was not installed", "Check for Updates… stopped (Sparkle error 4006): Sparkle's own sentence. Nothing "
+              "was changed: 1.6.0 (10600.72.1) is still installed and running.")),
+        ]:
+            with self.subTest(code=code, stage=stage, feed=feed):
+                shown_title, message = self.run_harness("failure", code, stage, said, feed, approval)
+                self.assertEqual(shown_title, title)
+                self.assertIn(words, message)
+                self.assertNotIn("..", message)
+
+    def test_nothing_to_install_says_why_in_the_apps_words(self):
+        for reason, words in [
+            ("1", "1.6.0 (10600.72.1) is the newest version LoonInspect's signed update feed offers, so there is nothing to install."),
+            ("2", "This is 1.6.0 (10600.72.1), newer than 1.5.9 (10509.70.1), the newest version LoonInspect's signed update feed offers"),
+            ("3", "The newest version LoonInspect's signed update feed offers, 1.5.9 (10509.70.1), needs a newer macOS than this Mac has"),
+            ("4", "The newest version LoonInspect's signed update feed offers, 1.5.9 (10509.70.1), does not run on a macOS as new as this Mac's"),
+            ("5", "The newest version LoonInspect's signed update feed offers, 1.5.9 (10509.70.1), needs an Apple silicon Mac"),
+            ("0", "LoonInspect's signed update feed offers nothing newer than 1.6.0 (10600.72.1), so there is nothing to install."),
+        ]:
+            with self.subTest(reason=reason):
+                message = self.run_harness("nothing", reason)[0]
+                self.assertTrue(message.startswith(words), message)
+                self.assertTrue(message.endswith("nothing to install." if reason in "012" else "1.6.0 (10600.72.1) stays installed."), message)
+
+    def test_update_check_is_carried_across_the_relaunch_once(self):
+        # Sparkle reopens the app through Launch Services, which drops `open --env`: what the app was started with is
+        # written beside the data when Install is answered, and the launch after it tells the backend the same.
+        url = "http://127.0.0.1:9/v1/update"
+        for asking, next_launch, carried, told in [
+            (["UPDATE_CHECK=false", f"UPDATE_CHECK_URL={url}", "PATH=/x", "UPDATE_FEED_URL=https://x.invalid/a.xml"], [],
+             {"UPDATE_CHECK": "false", "UPDATE_CHECK_URL": url}, {"UPDATE_CHECK": "false", "UPDATE_CHECK_URL": url}),
+            # The environment of the launch itself wins over what was carried.
+            (["UPDATE_CHECK=false"], ["UPDATE_CHECK=true"], {"UPDATE_CHECK": "false"}, {"UPDATE_CHECK": "true"}),
+            # Nothing in the environment: nothing carried, and the menu item's choice decides.
+            ([], [], {}, {"UPDATE_CHECK": "true"}),
+        ]:
+            with self.subTest(asking=asking, next_launch=next_launch), tempfile.TemporaryDirectory(prefix="looninspect-carry-") as dir:
+                answer = json.loads(self.run_harness("carry", dir, *asking, "--", *next_launch)[0])
+                self.assertEqual(answer, {"carried": carried, "told": told, "again": "none", "said": []})
+                self.assertEqual(os.listdir(dir), [], "the record, taken, is gone")
+
+    def test_a_value_is_carried_whole_to_its_bound_and_shell_log_says_when_one_is_left_out(self):
+        # The bound is 2048 bytes, judged over the whole value. A value past 200 characters used to be left out with no
+        # line in shell.log, and the launch after the update then told the backend no UPDATE_CHECK_URL (the second
+        # review of pull request 1105, #1087).
+        start = "http://127.0.0.1:9/v1/update?walk="
+
+        def address(length, end=""):
+            return start + "x" * (length - len(start) - len(end)) + end
+
+        def left_out(name, why):
+            return (f"in-app update: {name} from this app's environment is not carried across the relaunch: {why}. The "
+                    f"launch after the update gets no {name} from this one, and its \"update check: the backend is told\" line "
+                    f"here says what the backend was told then. To have {name} again, quit that launch and open the app with "
+                    "it in its environment (docs/troubleshooting.md §51).")
+
+        too_long = "its value is {} bytes long, and at most 2048 are carried"
+        not_printing = "its value has a character in it that does not print, such as a line break, a tab or a zero-width space"
+        for case, asking, said in [
+            ("201 characters", {"UPDATE_CHECK_URL": address(201)}, []),
+            ("2048 characters", {"UPDATE_CHECK_URL": address(2048)}, []),
+            ("2049 characters", {"UPDATE_CHECK_URL": address(2049)}, [("UPDATE_CHECK_URL", too_long.format(2049))]),
+            # Fewer characters than the bound and more bytes: the record is bounded in bytes.
+            ("1058 characters, 2082 bytes", {"UPDATE_CHECK_URL": start + "é" * 1024}, [("UPDATE_CHECK_URL", too_long.format(2082))]),
+            ("a line break", {"UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/update\n"}, [("UPDATE_CHECK_URL", not_printing)]),
+            ("a zero-width space", {"UPDATE_CHECK_URL": "http://127.0.0.1:9/v1/" + chr(0x200B) + "update"}, [("UPDATE_CHECK_URL", not_printing)]),
+            ("a control character past the first 200", {"UPDATE_CHECK_URL": address(300, end="\x07")},
+             [("UPDATE_CHECK_URL", not_printing)]),
+            ("neither", {"UPDATE_CHECK": "false\t", "UPDATE_CHECK_URL": address(2049)},
+             [("UPDATE_CHECK", not_printing), ("UPDATE_CHECK_URL", too_long.format(2049))]),
+            # Both at the bound, of the character the record spends two bytes on: what is written is still read.
+            ("both at the bound", {"UPDATE_CHECK": "/" * 2048, "UPDATE_CHECK_URL": "http:" + "/" * 2043}, []),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix="looninspect-carry-") as dir:
+                asking = {"UPDATE_CHECK": "false"} | asking
+                carried = {name: value for name, value in asking.items() if name not in dict(said)}
+                answer = json.loads(self.run_harness("carry", dir, *[f"{name}={value}" for name, value in asking.items()], "--")[0])
+                self.assertEqual(answer["carried"], carried)
+                self.assertEqual(answer["told"], {"UPDATE_CHECK": "true"} | carried)
+                self.assertEqual(answer["again"], "none")
+                # One line for each left out, which names it and the next check and never prints the value.
+                self.assertEqual(answer["said"], [left_out(name, why) for name, why in said])
+        # The line reaches shell.log where the Install line does.
+        install = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text().split("func personAnsweredInstall(")[1]
+        self.assertIn("InAppUpdate.notCarriedLines(supervisor.appEnvironment).forEach { supervisor.log.error($0) }",
+                      install.split("\n    }\n")[0])
+
+    def test_sparkle_stays_behind_in_app_updating(self):
         sources = MACOS / "shell/Sources/LoonInspect"
         importers = sorted(path.name for path in sources.glob("*.swift") if "import Sparkle" in path.read_text())
         self.assertEqual(importers, ["SparkleUpdater.swift"], "only SparkleUpdater.swift imports Sparkle")
-        updater = (sources / "SparkleUpdater.swift").read_text()
-        code = "\n".join(line for line in updater.splitlines() if not line.strip().startswith("//"))
-        # The updater is off until the menu flow is built (#1087): nothing here may make one.
-        for starts_sparkle in ["SPUUpdater(", "SPUStandardUpdaterController(", "SPUStandardUserDriver(", ".start()"]:
-            self.assertNotIn(starts_sparkle, code)
-        self.assertIn("log.info(InAppUpdate.offLine(", code)
-        # Nothing stamps a feed or a key into the bundle either, in the plist or at build time.
-        for stamped in ["shell/Info.plist", "scripts/build-app.sh"]:
-            text = (MACOS / stamped).read_text()
-            self.assertNotIn("SUFeedURL", text, stamped)
-            self.assertNotIn("SUPublicEDKey", text, stamped)
+        code = "\n".join(line for line in (sources / "SparkleUpdater.swift").read_text().splitlines()
+                         if not line.strip().startswith("//"))
+        # The feed, its channels and the refusal are InAppUpdate's answers, which the tests above read.
+        self.assertIn("func feedURLString(for updater: SPUUpdater) -> String? { feed?.address }", code)
+        self.assertIn("func allowedChannels(for updater: SPUUpdater) -> Set<String> { feed?.channels ?? [] }", code)
+        self.assertIn("guard let feed = InAppUpdate.feed(info: info, environment: environment)", code)
+        self.assertIn("InAppUpdate.refusal(check, personAsked: personAsked)", code)
+        self.assertIn("func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool { false }", code)
+        # The menu item, and the failed start's pointer at it, only for an updater Sparkle started.
+        self.assertIn("var isAvailable: Bool { updater != nil }", code)
+        # Sparkle's schedule is reset in the preferences before Sparkle reads them.
+        start = code.split("func start(ui: InAppUpdateUI) {")[1].split("\n    }\n")[0]
+        self.assertLess(start.index("updater.automaticallyChecksForUpdates = false"), start.index("try updater.start()"))
+        # The stop is the quit's: nothing stops the services before the installer is told to go on.
+        self.assertNotIn("shouldPostponeRelaunchForUpdate", code)
+        # LoonInspect's own sheets for a failure and for nothing to install; the standard driver's windows for the rest.
+        driver = code.split("private final class UserDriver")[1]
+        for own in ["func showUpdaterError(", "func showUpdateNotFoundWithError("]:
+            body = driver.split(own)[1].split("\n    }\n")[0]
+            self.assertIn("owner.show(", body, own)
+            self.assertNotIn("standard.show", body, own)
+
+    def test_every_end_with_nothing_installed_removes_the_attempt(self):
+        # The record Install writes must go whenever Sparkle 2.10.1 ends that attempt with nothing installed, or the next
+        # ordinary launch says an update failed and carries the old environment. A failure reaches didAbortWithError and
+        # Skip reaches userDidMake; the Cancel of Sparkle's download window reaches only userDidCancelDownload, and the
+        # request then ends with no error (SPUUIBasedUpdateDriver's cancellation; SPUUpdater calls didAbortWithError
+        # only for an error).
+        code = "\n".join(line for line in (MACOS / "shell/Sources/LoonInspect/SparkleUpdater.swift").read_text().splitlines()
+                         if not line.strip().startswith("//"))
+        for callback in ["func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {",
+                         "func userDidCancelDownload(_ updater: SPUUpdater) {"]:
+            self.assertIn(callback, code)
+            self.assertIn("ui?.updateAttemptEnded()", code.split(callback)[1].split("\n    }\n")[0], callback)
+        self.assertIn("case .skip: ui?.updateAttemptEnded()", code)
+        self.assertEqual(code.count("ui?.personAnsweredInstall("), 1, "only Install writes the record")
 
     def test_mcp_profile_and_token_validation_without_keychain_access(self):
         token = "loon_pat_" + "a" * 32 + "_fake_credential"
@@ -417,8 +677,88 @@ class ShellReliabilityTests(unittest.TestCase):
                 caller,
             )
 
+    def test_each_backend_start_gets_its_own_shell_token_and_no_log_line_carries_it(self):
+        # The proof that the question about runs comes from this shell (#1089): per start, secret, never written down.
+        tokens = self.run_harness("shell-tokens")
+        self.assertEqual(len(set(tokens)), 3, tokens)
+        for token in tokens:
+            self.assertRegex(token, r"^[0-9a-f]{64}$")
+        sources = MACOS / "shell/Sources/LoonInspect"
+        supervisor = (sources / "Supervisor.swift").read_text()
+        self.assertIn("let instanceID = Self.newInstanceID(), shellToken = Self.newShellToken()",
+                      supervisor.split("func startBackend(")[1].split("\n    }\n")[0])
+        self.assertEqual(supervisor.count("newShellToken()"), 2, "minted only in startBackend")
+        for line in supervisor.splitlines():
+            if "shellToken" in line:
+                self.assertNotRegex(line, r"log\.|print\(|\.write\(|arguments", line.strip())
+        others = [path.name for path in sources.glob("*.swift") if re.search(r"\bshellToken\b", path.read_text())]
+        self.assertEqual(others, ["Supervisor.swift"], "only the supervisor holds it")
+
+    def test_the_servers_answer_about_runs_is_read_and_each_failure_named(self):
+        run = {"jobId": "0193", "connectionName": "Jamf Production", "lockClass": "device_sweep", "startedAt": "2026-12-10T04:00:00Z"}
+        catalog = run | {"jobId": "0194", "connectionName": "", "lockClass": "catalog"}
+        for status, body, said in [
+            ("200", {"runs": [run, catalog]}, ["run: the device sweep on Jamf Production (job 0193, since 2026-12-10T04:00:00Z)",
+                                               "run: the catalog refresh (job 0194, since 2026-12-10T04:00:00Z)"]),
+            ("200", {"runs": []}, ["none"]),
+            ("403", {"detail": "Only LoonInspect.app's own shell asks this."},
+             ["no answer: the local server answered 403: Only LoonInspect.app's own shell asks this.; backend.log says why"]),
+            ("-", "", ["no answer: the local server did not answer (The request timed out.)"]),
+            ("200", "<html>a page</html>", ["no answer: the local server's answer is not the list of runs this version of the shell reads"]),
+            ("200", {"runs": [run | {"jobId": None}]}, ["no answer: the local server's answer is not the list of runs this version of the shell reads"]),
+        ]:
+            with self.subTest(status=status, body=body):
+                text = body if isinstance(body, str) else json.dumps(body)
+                self.assertEqual(self.run_harness("runs-answer", status, text, "The request timed out."), said)
+
+    def test_the_question_says_the_findings_sentence_and_what_after_this_run_does(self):
+        ruled = ("A collection run is in progress on Jamf Production. Updating now stops it. What it has already written is "
+                 "kept, and it runs again on its schedule.")
+        reopens = " After This Run waits until no collection run is in progress; then LoonInspect installs 1.6.1 (10601.80.1) and reopens."
+        quits = (" After This Run waits until no collection run is in progress; then LoonInspect quits, and 1.6.1 (10601.80.1) "
+                 "is installed as it quits.")
+        plural = "Updating now stops them. What they have already written is kept, and they run again on their schedules."
+        for relaunches, runs, said in [
+            ("true", ["Jamf Production=device_sweep"], ["A collection run is in progress", ruled + reopens]),
+            ("false", ["Jamf Production=catalog"], ["A collection run is in progress", ruled + quits]),
+            ("true", ["Jamf Production=device_sweep", "Jamf Production=catalog"],
+             ["2 collection runs are in progress", f"2 collection runs are in progress on Jamf Production. {plural}{reopens}"]),
+            ("true", ["A=device_sweep", "B=catalog"], ["2 collection runs are in progress", f"2 collection runs are in progress on A and B. {plural}{reopens}"]),
+            ("true", [f"{name}=device_sweep" for name in "ABCDE"],
+             ["5 collection runs are in progress", f"5 collection runs are in progress on A, B, C and 2 more. {plural}{reopens}"]),
+            # A name the server could not give: the sentence without its "on".
+            ("true", ["=device_sweep"], ["A collection run is in progress", "A collection run is in progress. Updating now stops it. "
+                                         "What it has already written is kept, and it runs again on its schedule." + reopens]),
+        ]:
+            with self.subTest(runs=runs):
+                self.assertEqual(self.run_harness("run-question", relaunches, *runs), said)
+
 
 class WindowOrderTests(unittest.TestCase):
+    def test_an_update_asks_at_the_quit_and_not_at_the_menu_item(self):
+        # One path (#1089): every route to an install passes the quit, and the page's action (issue 1088) will open the
+        # same flow as the menu item, so the question is in applicationShouldTerminate, before the stop, and never in
+        # the item's handler. macos/tests/window/run.py holds what it shows and what each answer does.
+        source = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text()
+        quit = source.split("func applicationShouldTerminate(")[1].split("\n    }\n")[0]
+        self.assertLess(quit.index("if asksBeforeInstalling() { return .terminateCancel }"), quit.index("quitting = true"))
+        item = source.split("@objc private func checkForUpdates() {")[1].split("\n    }\n")[0]
+        for asking in ["asksBeforeInstalling", "collectionRunsInProgress", "waitingToInstall"]:
+            self.assertNotIn(asking, item)
+        self.assertEqual(source.count("collectionRunsInProgress("), 2, "asked at the quit and by After This Run's wait")
+
+    def test_the_quit_asks_from_ready_to_install_and_not_from_the_unpacking(self):
+        # Sparkle 2.10.1's installer exits, installing nothing, when the app goes away before it has unpacked and checked
+        # the download (Autoupdate/AppInstaller.m, _willCompleteInstallation). So a quit installs from Ready to Install:
+        # showReady, or willInstallUpdateOnQuit when Sparkle downloaded on its own. The window harness fakes the updater.
+        source = (MACOS / "shell/Sources/LoonInspect/SparkleUpdater.swift").read_text()
+        def body(head):
+            return source.split(head)[1].split("\n    }\n")[0]
+        self.assertIn("installsAtTheQuit(found)", body("func showReady(toInstallAndRelaunch"))
+        self.assertIn("installsAtTheQuit(Self.build(item))", body("willInstallUpdateOnQuit item: SUAppcastItem"))
+        self.assertNotIn("installsAtTheQuit", body("func showDownloadDidStartExtractingUpdate()"))
+        self.assertEqual(source.count("installsAtTheQuit("), 3, "declared once, and called at Ready to Install alone")
+
     def test_the_window_lets_go_of_its_page_before_the_server_stops(self):
         # macos/tests/window/run.py shows it in WebKit on a Mac with a window session; this holds the
         # order where there is none. A page left loaded keeps asking the port, which is free once the
@@ -432,6 +772,34 @@ class WindowOrderTests(unittest.TestCase):
                 body = source.split(caller)[1].split("\n    }\n")[0]
                 self.assertIn("blankWindow {", body)
                 self.assertLess(body.index("blankWindow {"), body.index(call))
+
+
+FEED = "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"
+class SaidBeforeSentTests(unittest.TestCase):
+    def test_the_readme_and_the_help_guide_say_what_check_for_updates_sends(self):
+        # #819's rule: a request is described before it is sent. The frontend's UpdatesBlock test holds Settings › Support.
+        for name, text in [("README.md", (MACOS.parent / "README.md").read_text()),
+                           ("the Help guide", (MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift").read_text())]:
+            with self.subTest(surface=name):
+                said = " ".join(text.split())
+                for words in ["github.com", "release-assets.githubusercontent.com",
+                              "User-Agent: LoonInspect/<version> Sparkle/<version>", "Accept-Language", "Check for Updates Daily"]:
+                    self.assertIn(words, said)
+                self.assertRegex(said, r"(only a person sends|Only your choice sends it)")
+
+    def test_each_says_github_sets_its_own_cookies(self):
+        # The feed's first answer from github.com sets _gh_sess, and _octo and logged_in for a year, and Sparkle's
+        # downloader (URLSession's default configuration) keeps them and sends them back with each later request.
+        for name, path, words in [
+            ("README.md", MACOS.parent / "README.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
+            ("docs/macos-app.md", MACOS.parent / "docs/macos-app.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
+            ("the Help guide", MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift",
+             "github.com sets cookies of its own, two of them for a year"),
+        ]:
+            with self.subTest(surface=name):
+                said = " ".join(path.read_text().split())
+                self.assertIn(words, said)
+                self.assertNotRegex(said, r"no query string, no cookie|no cookie (and|or) (no )?identifier")
 
 
 THIS_INSTANCE = "6F0D2A4E-8B1C-4D3E-9A7F-2C5B8E1D4A60"
@@ -479,6 +847,7 @@ class HealthListener:
 # What the backend is told with the choice on, for the harness's port, paths and secrets.
 BACKEND_ENVIRONMENT = {
     "LOONINSPECT_INSTANCE_ID": "shell-generated-instance",
+    "LOONINSPECT_SHELL_TOKEN": "shell-generated-token",
     "DATABASE_MODE": "bundled",
     "DATABASE_URL": "postgresql+asyncpg://looninspect_app:password@/looninspect?host=/socket",
     "ENCRYPTION_KEY": "key",

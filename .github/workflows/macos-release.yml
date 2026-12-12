@@ -75,8 +75,9 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           macos/scripts/build-app.sh
       # The build above fetched Sparkle's pinned tools. With them, and a key made and thrown away
-      # inside the test, a feed is made from a small app and from the app just built, signed, and
-      # checked with Sparkle's own sign_update and with the public key alone. No secret is used.
+      # inside the test, a feed is made from a small app, signed, and checked with Sparkle's own
+      # sign_update and with the public key alone; the app just built must carry the committed key
+      # and is refused a feed signed with the throwaway one. No secret is used.
       - name: Prove the update feed with Sparkle's own tools and a throwaway key
         if: github.event_name == 'pull_request'
         env:

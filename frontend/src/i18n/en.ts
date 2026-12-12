@@ -7,6 +7,7 @@ import { aiActivityEnglish } from "@/features/ai/activityCopy";
 import { fleetPlanningEnglish } from "@/features/fleetCatalog/planningCopy";
 import { fleetDetailEnglish } from "@/features/fleetCatalog/detailCopy";
 import type { UpdateReason } from "@/features/system/api";
+import type { UpdateHere } from "@/features/system/inAppUpdate";
 import type { Unsent } from "@/features/system/updateStatus";
 export const en = {
   scopeBar: {
@@ -138,6 +139,11 @@ export const en = {
     // #820: LoonInspect.app's own steps (docs/macos-app.md › Updates) and its release page, where the disk image is.
     updateAppRelease: "disk image and what changed",
     updateAppSteps: "quit LoonInspect, open the newer disk image, drag LoonInspect onto Applications, then open it",
+    // #1088: in the app's own window, the icon beside the version, the notice and Settings › Support › Updates ask the
+    // app as LoonInspect › Check for Updates… does, and are named for what they open.
+    checkForUpdates: "Check for Updates…",
+    updateIcon: (tag: string | null) =>
+      `${tag ? `LoonInspect ${tag} is available` : "A newer release of LoonInspect is available"}: Check for Updates…`,
     dismissUpdate: "Dismiss update notice",
     sharing: {
       // Sharing describes uploads; paid intelligence is a separate opt-in surface (#622).
@@ -349,6 +355,25 @@ export const en = {
     useRecoveryCode: "Use a recovery code instead",
     useAuthenticatorCode: "Use the authenticator app instead",
     startOver: "Start over",
+    // Passkeys (#955), on the sign-in page and My Account. A refusal the server words is shown as it came; these are
+    // the page's own, for what the browser ends before an answer reaches LoonInspect (docs/troubleshooting.md §52).
+    passkeys: {
+      or: "or",
+      signIn: "Sign in with a passkey",
+      waiting: "Waiting for your passkey…",
+      cancelledSignIn:
+        "The passkey request was cancelled or timed out, or this browser holds no passkey for this address. Choose Sign in with a passkey to try again, or use your password.",
+      cancelledAdd: "No passkey was made: the request was cancelled or timed out. Choose Add a passkey to try again.",
+      alreadyOnDevice:
+        "This device or password manager already holds a passkey for this account at this address. Use that one, or add a passkey from another device.",
+      refusedHere: (origin: string) =>
+        `This browser refused a passkey at ${origin}. Over HTTPS, the usual cause is a certificate this browser does not trust, such as the one TLS_MODE=self-signed makes: open LoonInspect at an address whose certificate it trusts.`,
+      unsupported: "This browser has no passkey or security key it can use here. Use your password, or a current browser.",
+      browserFailed:
+        "The passkey request failed in this browser before LoonInspect saw an answer. Reload the page and try again, or use your password.",
+      lockedOut: "Too many failed attempts. Wait a few minutes and try again.",
+      unreachable: "LoonInspect's answer did not arrive or could not be read. Reload the page and try again."
+    },
     setupTitle: "Set up LoonInspect",
     setupDescription: "Create the first administrator account for this instance.",
     claimToken: "Claim token",
@@ -688,9 +713,19 @@ export const en = {
     errorResetting: "Could not reset the password.",
     removeFactor: "Remove second factor", errorRemovingFactor: "Could not remove the second factor.",
     removeFactorConfirm: (email: string) => `Remove the second factor of ${email}? Every session of that account is signed out.`,
+    // Every passkey of another account at once (#955), the way its second factor goes.
+    removePasskeys: (count: number) => (count === 1 ? "Remove passkey" : `Remove ${count} passkeys`),
+    errorRemovingPasskeys: "Could not remove the passkeys.",
+    removePasskeysConfirm: (email: string) =>
+      `Remove every passkey of ${email}? Every session of that account is signed out, and it signs in with its password.`,
+    // A reset removes them too (ruled 2026-12-09): said beside the new password, before Confirm.
+    resetRemovesPasskeys: (count: number) =>
+      count === 1
+        ? "Resetting also removes this account's passkey. Its owner adds it again under My Account."
+        : `Resetting also removes this account's ${count} passkeys. Its owner adds them again under My Account.`,
     mfaPolicy: {
       title: "Two-step sign-in policy", loading: "Reading the policy…", failed: "Could not change the policy.",
-      description: "Who must type a six-digit code from an authenticator app after the password. Break-glass accounts are never asked.",
+      description: "Who must sign in with a passkey, or type a six-digit code from an authenticator app after the password. Break-glass accounts are never asked.",
       unreadable: "The policy could not be read, which is not the same as off. Reload the page.",
       names: { off: "Off", admins: "Administrators", everyone: "Everyone" },
       confirm: {
@@ -702,7 +737,7 @@ export const en = {
   },
   myAccount: {
     title: "My Account",
-    description: "Your profile, password and two-step sign-in.",
+    description: "Your profile, password, two-step sign-in and passkeys.",
     name: "Name",
     email: "Email",
     roles: "Roles",
@@ -719,7 +754,7 @@ export const en = {
     sessionsHint:
       "Changing your password signs out your other sessions. API tokens keep working — revoke those separately if you need to.",
     // The enrolment gate's own sentence (#653), word for word, as docs/troubleshooting.md §20 step 5 quotes it.
-    held: "Your administrator requires two-step sign-in for this account. Set it up on My Account; nothing else opens until then.",
+    held: "Your administrator requires two-step sign-in for this account. Sign in again with your existing factor, or set one up here if this is your first.",
     // Two-step sign-in (#653). A refusal shows the server's sentence; `failed` is for an answer that never came.
     twoStep: {
       title: "Two-step sign-in",
@@ -741,6 +776,39 @@ export const en = {
       copyRefused: "This browser refused to copy. Select the codes above and copy them yourself.",
       renew: "New recovery codes", renewSubmit: "Replace my codes",
       renewLabel: "Ten new codes replace every earlier one, used or not. Type the six-digit code your authenticator app shows now"
+    },
+    // Passkeys (#955). A refusal the server words is shown as it came; the browser's own endings are auth.passkeys'.
+    passkeys: {
+      title: "Passkeys",
+      description:
+        "A passkey signs you in by itself, with your fingerprint, face or device password, where you would type the password. It works only at the host it was made at. Your password keeps working.",
+      loading: "Reading your passkeys…",
+      unreadable: "Your passkeys could not be read, which is not the same as having none. Reload the page.",
+      none: "No passkeys yet.",
+      worksAt: (host: string) => `Works at ${host}`,
+      notHere: (host: string) => `Not offered at this address: it works only at ${host}.`,
+      added: (date: string) => `Added ${date}`,
+      lastUsed: (date: string) => `Last signed in ${date}`,
+      neverUsed: "Not used to sign in yet",
+      add: "Add a passkey",
+      adding: "Waiting for your device…",
+      cancel: "Cancel",
+      nameLabel: "Name",
+      nameHelp: "For you to tell them apart, such as the device or password manager that holds it.",
+      passwordLabel: "Current password",
+      addedNotice: (name: string) => `${name} is added. Next time, choose it on the sign-in page.`,
+      remove: "Remove",
+      removeConfirm: (name: string) =>
+        `Remove ${name}? Every session it signed in ends, this one included if it did. Your password keeps working.`,
+      ipAddress: (origin: string, localhost: string) =>
+        `No passkey can be added or used at ${origin}: it is an IP address, and a passkey is bound to a host name. Open LoonInspect at its host name over HTTPS, with a certificate this browser trusts, or at ${localhost} on the machine it runs on.`,
+      plainHttp: (origin: string, localhost: string) =>
+        `No passkey can be added or used at ${origin}: browsers offer passkeys only over HTTPS, or over plain HTTP at localhost. Serve LoonInspect over HTTPS at this host name, with a certificate this browser trusts, or open ${localhost} on the machine it runs on.`,
+      browser:
+        "This browser lacks the WebAuthn methods needed here. Update the browser or sign in with your password.",
+      heldExisting: "Sign out and sign in with your existing passkey. If you lost it, ask another administrator to reset your passkeys.",
+      held: "If you already use an authenticator code, sign out and sign in with it. Otherwise, you can add your first passkey here.",
+      failed: "LoonInspect's answer did not arrive or could not be read. Reload the page to see your passkeys, then try again."
     }
   },
   support: {
@@ -856,7 +924,22 @@ export const en = {
       // LoonInspect.app, whose `kind` is mac-app (#820): its own steps, docs/macos-app.md › Updates, and its own words
       // wherever the container's above are false for it ("this container", .env, docker compose). The rest hold as they are.
       app: {
-        help: "About once a day this instance asks LoonSec's update service whether a newer release exists. The request carries the keys shown below, five at most, and nothing else: no instance identifier and no inventory. LoonSec keeps tallies by release, kind and stage, with no record of a single check and no address. LoonInspect › Check for Updates Daily turns it off, and the app asks only while it is open and this Mac is awake. Updating is by hand, with the release's disk image; nothing here runs anything.",
+        help: "About once a day this instance asks LoonSec's update service whether a newer release exists. The request carries the keys shown below, five at most, and nothing else: no instance identifier and no inventory. LoonSec keeps tallies by release, kind and stage, with no record of a single check and no address. LoonInspect › Check for Updates Daily turns it off, and the app asks only while it is open and this Mac is awake.",
+        // #1088: what this page can do about an update, as the shell says it (window.looninspectCanUpdate).
+        here: {
+          can: "In this window, Check for Updates… below asks the app as LoonInspect › Check for Updates… does, and sends it no version and no address: the app reads its signed update feed, and what that feed offers is what can be installed.",
+          cannot: "This version cannot install updates itself: its updater is off, and logs/shell.log says why in its in-app update: off line. Take the newer disk image by hand, with the steps below; a version whose LoonInspect menu has Check for Updates… installs later releases from its own window.",
+          browser: "Updates are installed from LoonInspect's own window. Open the app, or follow the steps below."
+        } satisfies Record<UpdateHere, string>,
+        // The finding's sentence (docs/spikes/macos-in-app-update.md), once the app says its check found nothing newer.
+        notOffered: (tag: string | null) =>
+          `LoonSec's update service names ${tag ?? "a newer release"}, and the signed feed does not offer it for the Mac app yet, so there is nothing to install from here. The feed decides what this app installs.`,
+        lastUpdate: {
+          installed: (at: string, asked: string, from: string) => `The update of ${at} installed ${asked} in place of ${from}.`,
+          notInstalled: (at: string, from: string, asked: string, now: string) =>
+            `The update of ${at} set out to replace ${from} with ${asked}, and this is ${now}: it was not installed. logs/shell.log says why in its in-app update: lines (troubleshooting.md §51).`,
+          none: "This launch did not follow an update. LoonInspect tells this page what an update did once, in the launch after it; logs/shell.log keeps every in-app update: line."
+        },
         reasons: {
           disabled:
             "Checking is off: LoonInspect › Check for Updates Daily has no check mark, or UPDATE_CHECK is set in the app's environment, so nothing is asked and no notice appears. To turn it on, choose Check for Updates Daily in the LoonInspect menu; while it is dimmed, the environment decides. logs/shell.log says which at every start (troubleshooting.md §25 step 9).",
@@ -880,10 +963,13 @@ export const en = {
           "Open it. Its first launch runs the newer release's migrations before the window loads."
         ],
         releasePage: "The release's page, with its disk image",
+        // What LoonInspect › Check for Updates… sends, and to whom, said before it is sent (#819's rule, #1087).
+        inApp:
+          "In a version whose LoonInspect menu has Check for Updates…, choosing it reads the app's signed update feed, and installing downloads the update: requests to github.com, which hands the files over from release-assets.githubusercontent.com, each carrying User-Agent: LoonInspect/<version> Sparkle/<version> and Accept-Language, and no identifier of LoonInspect's. Only a person choosing Check for Updates… sends them, from the LoonInspect menu or from this page in the app's own window, with Check for Updates Daily off too; nothing in the app sends them on its own. github.com sets cookies of its own, two of them for a year, and the app sends them back with each later request to github.com; the address it hands over carries GitHub's signed query string. What is installed is what LoonSec's update key verifies, and it goes in when LoonInspect quits.",
         rollback:
           "Stepping back is the same steps with the older disk image. An older app that finds a database a newer one migrated starts when the newer release recorded that the older can read it, and otherwise refuses, naming both releases: then put the newer app back, or restore the copy of pgdata.",
         rollbackLink: "Updates and stepping back, in the app's guide",
-        selfHostedOnly: "These steps are for LoonInspect.app on this Mac, which does not update itself. Replacing the app keeps its data, its keychain items and its settings, which live outside it."
+        selfHostedOnly: "These steps are for LoonInspect.app on this Mac, and work for every version of it. Replacing the app keeps its data, its keychain items and its settings, which live outside it."
       }
     },
     storage: {
@@ -2377,7 +2463,10 @@ export const en = {
       turnOff: "Turn off",
       turnOnMakesSecret: "Turning it on makes a secret too, and shows its header once.",
       lastRun: (when: string, outcome: string) => `Last webhook run: ${when}, ${outcome}.`,
-      runOutcomes: { running: "running", succeeded: "succeeded", failed: "failed" } as Record<string, string>,
+      runOutcomes: { running: "running", succeeded: "succeeded", failed: "failed", interrupted: "interrupted" } as Record<
+        string,
+        string
+      >,
       noRun: "No webhook run in the last 30 days. A refused webhook leaves none: its reason is in the container log.",
       lastRunUnreadable: "The last webhook run could not be read.",
       addressLabel: "1. The address Jamf Pro posts to",
