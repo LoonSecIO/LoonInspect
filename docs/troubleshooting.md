@@ -2616,23 +2616,17 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 
 ## 18. "Posture is not in my sidebar, or Vulnerabilities lists nothing"
 
-**Posture › Vulnerabilities follows the corpus.** The entry is listed once a vulnerability
-corpus is answering for your organization, and hidden until then — the data decides, not a
-switch. The **address is open either way**: `/posture/vulnerabilities` needs only the
-inventory permission every role holds, and with nothing answering it shows the corpus
-banner and its *How to get vulnerability assessments* block, which is the same explanation the
-Catalog tab carries. So a link somebody sent you works even while the entry is hidden.
+**Posture › Vulnerabilities** opens **Patch policy** for readers with `app:read` (§22 and §33).
+The **Current findings** tab requires `vuln:read`. It appears when a vulnerability corpus
+is available to the organization or an administrator enables the listing override.
 
-1. **The entry is not there.** That is § 5 steps 1 and 2, unchanged and in that order: is
-   this organization's data-sharing tier **off** (Settings › Data Sharing), and is a
-   library installed (the banner, then the loader's log line)? Open
-   `/posture/vulnerabilities` directly — the banner on that page answers both questions in
-   words. Nothing is broken while it says so; it is what every container reads before its
-   first epoch.
-2. **You want it listed anyway — a lab, a demo, a first look.** Turn on the
-   **Posture › Vulnerabilities** flag on Settings › Feature Flags, which needs an
-   administrator. It lists the entry whether or not a corpus is answering; it does not make
-   anything answer, so the page still shows the banner and its *why* block until one does.
+1. **Current findings is missing.** Open `/posture/vulnerabilities/findings` directly.
+   With no assessment available, expand **How to get vulnerability assessments**. Follow §5
+   steps 1 and 2 to check the sharing tier and whether a corpus is installed. Existing
+   finding ID links and saved filter links still open the findings workflow.
+2. **You want the tab visible before data arrives.** An administrator can enable
+   **Posture › Vulnerabilities** in Settings › Feature Flags. This lists the tab.
+   The banner remains until an assessment is available.
 3. **Someone turned that flag on and your session still hides it.** Each session reads the
    flags and the corpus once, when it signs in. A change made in another browser, another
    tab or by another person reaches yours at the next reload — ⌘R. Deliberate, and not a
@@ -3293,29 +3287,22 @@ that log, then repeat the act.
 
 ## 22. "Patch policy is not in my sidebar, an app cannot be picked, or its file was refused"
 
-Posture › Patch policy (#614, first slice) is a **reference analysis**: one hypothetical Mac that
-runs one app, replayed against public CVE records under each stop of a patch-policy slider. It is
-not this organization's exposure. It reads no inventory, sends nothing, and stores nothing. The page
-is at `/posture/patch-policy` and needs **app:read**, which every role holds. The slider has eight
-stops: 0, 1, 3, 7, 14, 30 and 60 days, and Never. A stop's label is the days it waits (ruled
-2026-11-27, "0 = same day"): the 0-day stop installs each release on the date its release record
-gives it, the 1-day stop the day after, and so on; the sentence under the slider says the same.
-The built-in policy definitions beside the slider (*Patch on a KEV* and the others; #954) are
-offered on the day-walk only, never over the replays (step 11).
+Open **Posture › Vulnerabilities › Patch policy** at `/posture/vulnerabilities` with
+`app:read`. Existing `/posture/patch-policy` bookmarks preserve their release source,
+including the former Public default. Each simulation follows one hypothetical Mac.
+The slider offers 0, 1, 3, 7, 14, 30 and 60 days, and Never. Day 0 is the release date
+on the selected timeline. Day 1 is the following day.
+Choose **Reference** on a day-by-day simulation to load a built-in policy definition
+such as *Patch on a KEV* (§33 step 13).
 
-The page has two modes. Once LoonSec's patch-policy data (§32) is held for this organization, it
-walks that data day by day, with a source toggle (Public, Jamf, Fleet) and a day graph: that page is
-§33. Until then it draws the **reference replays**: files that ship inside the build, the same for
-every organization, each naming the public release record its dates come from. This path is about
-the replays, and step 11 about how the page chooses between the two.
+The day-by-day comparison uses LoonSec's patch-policy data (§32 and §33). When the data
+is unavailable the page offers **reference replays** bundled with the build. Their bars
+count CVEs encountered over the entire replay at each delay. These files provide no daily
+severity breakdown, complete-data filter, inventory projection or link to plan a policy.
 
-1. **The entry is not in the sidebar.** It is listed under Posture, last, for every account that
-   holds **app:read**, with nothing to switch on. An administrator checks Settings › Feature Flags:
-   if it still lists **Posture › Patch policy (reference)**, the instance runs an older build that
-   lists the entry only while that flag is on, so turn it on and reload (§18 step 3), or update the
-   instance. If the flag is not listed, a missing entry means the account lacks app:read:
-   `GET /api/auth/me` lists the account's permissions. The address opens either way for an
-   account that holds it, so a link somebody sent still works.
+1. **The entry is not in the sidebar.** Look for **Vulnerabilities** under **Posture**,
+   then select **Patch policy**. If the tab is missing, check `app:read` in the account's
+   permissions. The tab can open even before a vulnerability corpus is available.
 2. **The title is in Jamf’s catalog but has no analysis.** Search the app picker. *Available to
    analyze* lists titles with a bundled replay in example mode, or with a dated track in the
    installed LoonSec feed. Choose any bundled example to compare patch delays. Feed-backed titles
@@ -4797,11 +4784,11 @@ stored, and nothing is deleted to make room for one.
    day's exchange, that is reportable state **AA**, below.
 4. ***This build reads patch_walk/2; LoonSec's last exchange named only …*** The exchange named
    the document only for another way of reading it than this build's, so nothing was downloaded.
-   This build reads `patch_walk/2`, the walk of Posture › Patch policy's eight stops (0, 1, 3, 7,
+   This build reads `patch_walk/2`, the walk of the eight patch policy stops (0, 1, 3, 7,
    14, 30 and 60 days, and Never), each labelled by the days it waits (ruled 2026-11-27);
    `patch_walk/1`, the six stops on the old count, is never published, and only an older build
    reads it. A copy already held keeps answering either way (the sentence then ends *Showing the
-   copy dated …*); with none, Posture › Patch policy draws the reference replays that ship with the
+   copy dated …*); with none, the Patch policy tab draws the reference replays that ship with the
    build, under this sentence (§22 step 11). The sentence goes on in one of two ways:
    - ***…, which older builds read. Nothing on this instance needs updating…*** → the exchange
      named only an older way, so updating changes nothing. Once, it is usually a passing gap at
@@ -4940,14 +4927,11 @@ or logs it.
 
 ## 33. "A patch-policy walk is refused, or Jamf or Fleet cannot date it"
 
-A patch-policy walk (#614) takes one app's track from LoonSec's patch-policy data (§32) and one
-timeline of release dates, and replays a Mac that installs each release a set number of days
-after it is dated, under every stop of the slider, for a window of two or three years. The eight
-stops are 0, 1, 3, 7, 14, 30 and 60 days, and Never, and a stop's label is the days it waits
-(ruled 2026-11-27, "0 = same day"): the 0-day stop installs a release on the day the timeline dates
-it, the 1-day stop the day after. Each stop's `install_delay_days` in the walk is its label's number,
-and `definitions.install` states the rule. It is a reference analysis: it reads no device, and its
-result is neither stored nor sent anywhere. The timeline is one of three, the **source**:
+The model follows one hypothetical Mac on a release track for two or three years. Choose
+0, 1, 3, 7, 14, 30 or 60 days of delay, or **Never**. Day 0 is the day the selected source
+dates the release. The daily comparison enforces the update at the end of the deadline day
+in UTC, so the next day is the first full day on the new version. A seven-day delay from
+June 1 includes June 8 and shows the new version on June 9.
 
 - **Public**: the release dates LoonSec publishes with its data, from the public release records
   each timeline names (`sources.timelines`): a vendor's own feed (Google's VersionHistory,
@@ -4959,12 +4943,13 @@ result is neither stored nor sent anywhere. The timeline is one of three, the **
   version, read while this organization's **Fleet catalog (maintained apps)** flag is on (§27).
   Every Fleet view says it: these are Fleet's dates, not the vendor's, some hours after Homebrew.
 
-Where to read it: **Posture › Patch policy**, once LoonSec's data is held for this organization
-(until then the page draws the reference replays, §22 step 11). The page lists the apps the data
-references first (*In LoonSec's data*) and every other Jamf Patch title after them (*No reference
-yet*, never a count of zero), then a track, the source toggle (**Public**, **Jamf**, **Fleet**;
-Public by default), the window (2 or 3 years) and *Compare sources on the days they all cover*
-(`align=common`). A source that cannot date the track is drawn disabled, and its sentence is printed
+Open **Posture › Vulnerabilities › Patch policy**. Choose an app and release track.
+Without a saved source, the page prefers Jamf, then Fleet when available for that track.
+Public provides a reference timeline. A saved source stays selected even when unavailable.
+Choose two or three years and use *Compare sources on the days they all cover* (`align=common`)
+to compare the same dates. For bundled examples, see §22.
+
+A source that cannot date the track is drawn disabled, and its sentence is printed
 under the toggle in the page's language, with the instance's own English sentence beneath it as
 *This instance's words: …*: that second sentence is the one to report. A walk the instance refuses is
 printed the same way where the walk would be, and Evidence marks each sentence it prints from the
@@ -4972,18 +4957,45 @@ instance (the timeline's note, each cut of the window, a source left out, the ch
 same way. So does the list of excluded CVEs, for the one detail the walk words itself (a branch
 ambiguity, which LoonSec's data never excludes for); every other detail there is LoonSec's own
 words, in English in every language, and the German column heading says so (*Detail (Wortlaut von
-LoonSec, englisch)*). Under the slider the day graph draws the CVEs open
+LoonSec, englisch)*).
+
+**Reference** keeps the original calculation and the built-in definitions (step 13).
+It uses the first detectable day where supplied, otherwise publication. The release-date
+source is a separate choice. In this view the day graph draws the CVEs open
 on each day at the selected stop, with the days CVEs opened and the days an install resolved them
 marked in a strip beneath; *The days the count moved, as a table* lists every one of those days.
 
-Beside the slider, under *Or load a policy definition*, the day-walk lists the built-in policy
+**Reading the daily comparison.** The chart includes both endpoints. Each bar counts open
+CVEs by severity for that UTC day, including the day an update is due. A CVE can count
+from its publication day. The optional **Verified record** filter starts each CVE on the later
+of publication and the first verified `detectable_at` day with affected configuration,
+impact data and a non-rejected status. Check the unverified count beside the filter.
+A CVE without that evidence remains outside the filtered series.
+
+Point to a bar or focus the plot and use the arrow keys. **Peak by delay** compares the highest
+daily totals over those same visible dates. Select a delay to inspect it. To compare a longer
+period, choose **All dates**.
+
+**The graph still shows one Mac.** With `app:read` and `device:read`, turn on **Scale to my
+environment**, apply the device filter and choose one installed app if prompted. The projection
+multiplies each daily count by the current number of distinct Macs running any version of
+the chosen app in Jamf inventory, including when Fleet supplies the release dates. The chart shows projected CVE–device pairs. Each Mac follows the same
+modeled history. A missing bundle ID, no matching Macs or an incomplete inventory read
+leaves the chart at one Mac. Check the filter and retry the count.
+For a Jamf or Fleet delay, see [Review in Patch Plans](application-patch-plans.md#from-a-patch-policy).
+
+In **Reference**, under *Or load a policy definition*, the day-walk lists the built-in policy
 definitions ([patch-policy.md › Policy definitions](patch-policy.md#policy-definitions)): *Patch on
 a KEV*, *Patch only on a critical* and *30 days, same day on a KEV*. A loaded one is drawn as a stop
 is, under its id (`?policy=kev-only`), and is held to LoonSec's published totals as a stop is
 (step 7). One the walk cannot run on the data held is drawn disabled with its sentence, and every
 stop still walks (steps 7 and 8). Step 13 says what a definition installs and why.
 
-The same answers, read directly: `GET /api/patch-policy/apps` (**app:read**) lists, for each app, each source and
+For the daily comparison, request `calendar=published` or `calendar=complete` on the walk
+endpoint. Omit `calendar` for the original reference calculation with named definitions.
+The API keeps Public as its default release source when `source` is omitted.
+
+`GET /api/patch-policy/apps` (**app:read**) lists, for each app, each source and
 each track, `available`, a `state` word and, when it is not available, the sentence that says why;
 `GET /api/patch-policy/walk?app=…&track=…&source=public|jamf|fleet&years=2|3` answers the walk,
 or a `409` whose `detail` is the sentence, `reason` the word, `source` the timeline it concerns

@@ -104,24 +104,31 @@ async def patch_policy_walk(
     align: Literal["common"] | None = Query(
         default=None, description="`common` cuts the window to the days every source that can date the track covers."
     ),
+    calendar: Literal["published", "complete"] | None = Query(
+        default=None,
+        description="End-of-day delay comparison from publication or verified configuration, impact and "
+        "non-rejected status. Omit for the reference walk with named policies.",
+    ),
     stop: Stop | None = Query(
         default=None,
         description="The stop or built-in policy definition whose day intervals each CVE row carries; none when absent.",
     ),
     page: int = Query(default=1, ge=1, le=10_000, description=f"The page of `cves`, {patch_policy_views.PAGE_SIZE} rows each."),
 ):
-    """One app track walked day by day over one timeline, under every stop of the patch-policy
-    slider, for a window of two or three years: what a Mac that installed each release that many
-    days after it was dated would have run, and which CVEs it ran affected, from the first day
-    each was detectable. A reference analysis: it reads no device, and its result is neither stored
-    nor sent anywhere.
+    """Model one Mac on an app release track over two or three years. Each stop compares
+    the installed version and published CVE history day by day. The walk reads no devices.
 
-    Beside the stops, each built-in policy definition (#954: `kev-only`, `critical-only`,
-    `30d-or-kev`) is walked under its id the same way, with its definition as data
+    The optional `calendar` query requests end-of-day planning for the eight fixed stops.
+    Each `series.by_severity` covers the full window, independently of CVE pagination.
+    Publication is the baseline. The complete calendar additionally requires the feed's
+    first verified date. Missing dates are counted in `counts.without_clock`.
+
+    Omitting the calendar preserves the original rules and includes the built-in policies
+    (`kev-only`, `critical-only`, `30d-or-kev`). Each policy carries its own definition
     (`policy_definitions`); one the walk cannot run on LoonSec's data is named in `policy_refusals`
     with its sentence, and every stop is still walked.
 
-    `source` picks the dates releases install on: `public` (LoonSec's published release dates),
+    `source` selects release dates from `public` (LoonSec's published release dates),
     `jamf` (this instance's copy of Jamf's public patch catalog) or `fleet` (this instance's copy of
     Fleet's history, while this organization's Fleet catalog flag is on). The walk is held to
     LoonSec's published totals for the app: a window whose own walk disagrees refuses every source
@@ -136,7 +143,7 @@ async def patch_policy_walk(
     """
     try:
         return await patch_policy_views.walk_view(
-            db, app=app, track=track, source=source, years=years, align=align, stop=stop, page=page
+            db, app=app, track=track, source=source, years=years, align=align, stop=stop, page=page, calendar=calendar
         )
     except patch_policy_views.Refused as refused:
         body = PatchPolicyRefusalOut(detail=refused.sentence, reason=refused.reason, source=refused.source, facts=refused.facts)

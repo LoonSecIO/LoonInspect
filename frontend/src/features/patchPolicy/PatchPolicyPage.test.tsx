@@ -8,8 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
+import { LegacyPolicyLink } from "./VulnerabilitiesLayout";
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
-import { CHECK_DETAIL, DEFINITIONS_FIXTURE, FLAG_OFF_SENTENCE, NO_TITLE_SENTENCE, appFixture, appsFixture, openApp, walkFixture } from "@/features/patchPolicy/testing/walkFixtures";
+import { planningFixture, CHECK_DETAIL, DEFINITIONS_FIXTURE, FLAG_OFF_SENTENCE, NO_TITLE_SENTENCE, appFixture, appsFixture, openApp, walkFixture } from "@/features/patchPolicy/testing/walkFixtures";
 import type { PatchPolicyWalk, WalkAnswer, WalkSource } from "@/features/patchPolicy/walk";
 import { patchPolicyEnglish, patchPolicyGerman } from "@/features/patchPolicy/copy";
 import { POLICY_DEFINITION_IDS } from "@/features/patchPolicy/definitions";
@@ -37,11 +38,12 @@ function Address() {
   return <output data-testid="address">{useLocation().search}</output>;
 }
 
-async function open(search = "") {
+async function open(search = "", path = "/posture/patch-policy") {
   render(
-    <MemoryRouter initialEntries={[`/posture/patch-policy${search}`]}>
+    <MemoryRouter initialEntries={[`${path}${search}`]}>
       <Routes>
-        <Route path="/posture/patch-policy" element={<><PatchPolicyPage /><Address /></>} />
+        <Route path="/posture/patch-policy" element={<LegacyPolicyLink />} />
+        <Route path="/posture/vulnerabilities" element={<><PatchPolicyPage /><Address /></>} />
       </Routes>
     </MemoryRouter>
   );
@@ -379,7 +381,7 @@ describe("with LoonSec's data, the page walks it", () => {
     // And the next choice builds on both.
     fireEvent.click(button("3 years"));
     await settle();
-    expect(Object.fromEntries(address())).toEqual({ app: "other", source: "fleet", years: "3" });
+    expect(Object.fromEntries(address())).toEqual({ app: "other", source: "fleet", years: "3", calendar: "reference" });
   });
 
   it("says a window LoonSec has no check for is shown because another matched", async () => {
@@ -911,7 +913,7 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
     expect(text()).toContain(
       "No release is installed except one that fixes a critical CVE, on the day it is out or the day LoonSec's data says it first scored critical, whichever is later; where LoonSec's data states no first-scored day, the CVE's clock day stands in, with today's severity (1 of the listed CVEs)."
     );
-    const row = Array.from(document.querySelectorAll("table")[2].querySelectorAll("tbody tr")).find((each) => each.firstElementChild!.textContent === "CVE-2099-0003")!;
+    const row = Array.from(document.querySelectorAll("table")[2].querySelectorAll("tbody tr")).find((each) => each.firstElementChild!.textContent?.startsWith("CVE-2099-0003"))!;
     expect(row.children[4].textContent).toBe("Critical" + "today's severity; its clock day stands in");
     expect(text()).toContain("for CVE-2099-0003, critical today, its clock day 2024-12-20 standing in");
     // Under a definition that reads no severity, and under a stop, the severity stands alone.
@@ -982,7 +984,7 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
     walk.cves[0].severity = { score: 9 };
     walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
     await open("?policy=kev-only");
-    const row = screen.getByRole("cell", { name: walk.cves[0].cve_id }).closest("tr")!;
+    const row = screen.getByRole("cell", { name: name => name.startsWith(walk.cves[0].cve_id) }).closest("tr")!;
     expect(row.children[4].textContent).toBe(language === "en" ? "Unrecognized severity" : "Schweregrad nicht lesbar");
     expect(text()).toContain(sentence);
     expect(definitionButton(words.definitionNames["kev-only"], words).getAttribute("aria-pressed")).toBe("true");
@@ -998,7 +1000,7 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
     walk.cves[0].kev_date_unreadable = true;
     walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
     await open("?policy=7d");
-    const row = screen.getByRole("cell", { name: walk.cves[0].cve_id }).closest("tr")!;
+    const row = screen.getByRole("cell", { name: name => name.startsWith(walk.cves[0].cve_id) }).closest("tr")!;
     expect(row.children[5].textContent).toBe(language === "en" ? "KEV date unreadable" : "KEV-Datum nicht lesbar");
     expect(text()).toContain(refusal.sentence);
   });
@@ -1020,7 +1022,7 @@ describe("a built-in policy definition, loaded on the day-walk (#954, ruled 2026
     expect(text()).toContain(language === "en"
       ? "The Mac started the window on 4.4.2 because of CVE-2099-0003, first rated critical on 2025-01-01."
       : "Zu Beginn des Zeitfensters lief Version 4.4.2 auf dem Mac. Auslöser war CVE-2099-0003 (am 2025-01-01 erstmals als kritisch eingestuft).");
-    const severity = screen.getByRole("cell", { name: row.cve_id }).closest("tr")!.children[4];
+    const severity = screen.getByRole("cell", { name: name => name.startsWith(row.cve_id) }).closest("tr")!.children[4];
     expect(severity.textContent).toBe(language === "en" ? "Mediumfirst critical 2025-01-01" : "Mittelzuerst kritisch 2025-01-01");
   });
 
@@ -1287,5 +1289,69 @@ describe("the walk's tables and dates, as a reader at 1280 px sees them", () => 
       expect(details).toEqual(["no configuration names this CPE pair", words.serverSaid("the range is ambiguous on '4.2', which the path visits")]);
       cleanup();
     }
+  });
+});
+
+describe("planning on the Vulnerabilities tab", () => {
+  const path = "/posture/vulnerabilities";
+  beforeEach(() => {
+    feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture([openApp()]));
+    walkApi.getPatchPolicyWalk.mockImplementation(async (key: string) => {
+      const params = new URLSearchParams(key);
+      const source = params.get("source") as WalkSource;
+      const calendar = params.get("calendar");
+      return { walk: calendar ? planningFixture(source, calendar === "complete" ? "complete" : "published") : walkFixture({ source }) };
+    });
+  });
+
+  it("opens on Jamf and publication, reuses all eight series and preserves the delay across feeds", async () => {
+    await open("?policy=1d&page=2", path);
+    expect(asked()[0].get("source")).toBe("jamf");
+    expect(asked()[0].get("calendar")).toBe("published");
+    expect(text()).toContain(walkEnglish.cutoff(1));
+    expect(screen.getByRole("slider", { name: "Open by severity" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "60 days" })[0]);
+    expect(asked()).toHaveLength(1);
+    expect(text()).toContain(walkEnglish.cutoff(60));
+    fireEvent.click(button("Fleet Patch"));
+    await settle();
+    expect(asked()[1].get("source")).toBe("fleet");
+    expect(address().get("policy")).toBe("60d");
+    expect(asked()[1].has("page")).toBe(false);
+    fireEvent.change(screen.getByRole("combobox", { name: walkEnglish.calendar }), { target: { value: "complete" } });
+    await settle();
+    expect(asked()[2].get("calendar")).toBe("complete");
+    expect(text()).toContain("CVE-2099-0001 Published (NVD) 2025-01-04");
+    expect(text()).toContain("CVE-2099-0009 Published (NVD) 2025-01-07");
+    expect(text()).toContain(walkEnglish.coverage(3, 1, 2));
+    fireEvent.change(screen.getByRole("combobox", { name: walkEnglish.calendar }), { target: { value: "reference" } });
+    await settle();
+    expect(asked()[3].has("calendar")).toBe(false);
+    expect(text()).toContain(walkEnglish.clockLine);
+  });
+
+  it("starts on a covered title and keeps it when the release source changes", async () => {
+    feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture([{ ...appFixture(), app: "only-public", name: "Another app" }, openApp()]));
+    await open("", path);
+    expect(asked()[0].get("app")).toBe("example");
+    fireEvent.click(button(/^Public/));
+    await settle();
+    expect(asked()[1].get("app")).toBe("example");
+    expect(asked()[1].get("source")).toBe("public");
+  });
+
+  it("prefers Fleet when Jamf is unavailable and distinguishes missing coverage from zero", async () => {
+    const app = openApp();
+    app.sources!.jamf = appFixture().sources!.jamf;
+    feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture([app]));
+    const walk = planningFixture("fleet", "complete");
+    walk.counts.replayed = walk.counts.before_window = 0;
+    walk.counts.without_clock = 4;
+    walk.cves = [];
+    walkApi.getPatchPolicyWalk.mockResolvedValue({ walk });
+    await open("?calendar=complete", path);
+    expect(asked()[0].get("source")).toBe("fleet");
+    expect(text()).toContain(walkEnglish.noDates);
+    expect(screen.queryByRole("slider", { name: "Open by severity" })).toBeNull();
   });
 });

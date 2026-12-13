@@ -1187,3 +1187,22 @@ async def test_the_same_input_is_walked_once() -> None:
     first = await views._walked(doc, app="firefox", track="firefox/release", timeline=timeline, years=2)
     again = await views._walked(doc, app="firefox", track="firefox/release", timeline=timeline, years=2)
     assert again is first and len(views._walks) == 1
+
+
+async def test_planning_dates_use_separate_cache_entries_and_all_rows_on_each_page(monkeypatch) -> None:
+    doc = mozilla_document()
+    timeline = timelines.public(doc, "firefox", "firefox/release")
+    monkeypatch.setattr(views, "PAGE_SIZE", 1)
+    keys = set()
+    for calendar in (None, "published", "complete"):
+        result = await views._walked(doc, app="firefox", track="firefox/release", timeline=timeline, years=2, calendar=calendar)
+        keys.add(result["input_id"])
+        assert result["inputs"].get("calendar") == calendar
+        first = views.served(result, timeline, check=result["check"], stop=None, page=1)
+        second = views.served(result, timeline, check=result["check"], stop=None, page=2)
+        assert first["policies"] == second["policies"] == result["policies"]
+        assert ("by_severity" in first["policies"]["1d"]["series"]) == bool(calendar)
+        if calendar == "published":
+            assert len(first["cves"]) == len(second["cves"]) == 1
+            assert first["cves"] != second["cves"]
+    assert len(keys) == 3

@@ -61,6 +61,13 @@ export interface NavItem {
   children?: NavItem[];
 }
 
+const vulnerabilities: NavItem = {
+  labelKey: "vulnerabilities",
+  icon: ShieldAlert,
+  to: "/posture/vulnerabilities",
+  end: false
+};
+
 export const navigationItems: NavItem[] = [
   { labelKey: "overview", icon: Home, to: "/", end: true },
   {
@@ -84,21 +91,10 @@ export const navigationItems: NavItem[] = [
   {
     labelKey: "posture",
     icon: ShieldHalf,
-    to: "/posture/vulnerabilities",
+    to: vulnerabilities.to,
     end: false,
     children: [
-      {
-        labelKey: "vulnerabilities",
-        icon: ShieldAlert,
-        to: "/posture/vulnerabilities",
-        end: false,
-        permission: PERMISSIONS.VULN_READ,
-        // The data decides, and the flag overrides it. Not a second switch beside
-        // data-sharing consent: consent is what earns the corpus, and a switch nobody
-        // knows to flip is a step 3.
-        requires: "corpus",
-        flag: "vulnerabilities"
-      },
+      { ...vulnerabilities, permission: PERMISSIONS.VULN_READ, requires: "corpus", flag: "vulnerabilities" },
       // No `requires` and no flag (#536): the report reads this tenant's own observation ledger, so there is
       // no corpus to wait on. `audit:read` is the endpoint's own permission and the route's gate (#301).
       {
@@ -109,17 +105,6 @@ export const navigationItems: NavItem[] = [
         permission: PERMISSIONS.AUDIT_READ
       },
       { labelKey: "osPosture", icon: ShieldHalf, to: "/posture/macos", end: true, permission: PERMISSIONS.DEVICE_READ },
-      // No flag (#614, first slice; the `patch_policy` switch was promoted and removed on
-      // 2026-11-24): a reference replay of a hypothetical Mac, listed for every reader of it. The
-      // page says at its top that it is not this organization's posture, so the listing does not
-      // have to. `app:read` is the route's own gate (#301).
-      {
-        labelKey: "patchPolicy",
-        icon: SlidersHorizontal,
-        to: "/posture/patch-policy",
-        end: false,
-        permission: PERMISSIONS.APP_READ
-      }
     ]
   },
   {
@@ -265,14 +250,17 @@ export function visibleNavigation(
     if (!item.children) return [item];
 
     const children = item.children.filter(allowed);
-    // A section whose every child is hidden has nothing left to show.
-    if (children.length === 0) return [];
-
     // The parent's own target may itself be one of the hidden children (Settings
     // points at Connections). Re-point it rather than linking somewhere this
     // account will just be refused.
     const ownTargetHidden = item.children.some((child) => child.to === item.to && !allowed(child));
 
+    // With no findings tab, keep the old Posture landing page (Compliance or macOS).
+    // The reference policy remains available at its previous position under the shared label.
+    if (item.labelKey === "posture" && ownTargetHidden && granted.has(PERMISSIONS.APP_READ)) {
+      children.push({ ...vulnerabilities, permission: PERMISSIONS.APP_READ });
+    }
+    if (children.length === 0) return [];
     return [{ ...item, children, to: ownTargetHidden ? children[0].to : item.to }];
   });
 }

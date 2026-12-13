@@ -3441,3 +3441,68 @@ if __name__ == "__main__":
     except FrozenRefused as refused:
         raise SystemExit(str(refused)) from None
     print(f"wrote {', '.join(tracks)} in {written_to}" if tracks else f"nothing to write: every check in {written_to} is there")
+
+
+def test_planning_calendar_enforces_at_day_end_and_stacks_full_history() -> None:
+    # One release on June 1, one day to enforce. The June 2 publication is still visible.
+    track = {
+        "track": "demo/stable",
+        "label": "Demo",
+        "path": {"kind": "latest"},
+        "timeline": "vendor",
+        "versions": [version("1", "2026-01-01"), version("2", "2026-06-01")],
+        "cves": [
+            cve(
+                f"CVE-2026-{i:04d}",
+                published=f"2026-06-{day:02d}",
+                detectable=ready,
+                severity=severity,
+                affected=[[0, 0]],
+                fixes=[fix(1)],
+            )
+            for i, (day, ready, severity) in enumerate(
+                [
+                    (1, "2026-06-02", "critical"),
+                    (2, "2026-05-31", "High"),
+                    (3, "2026-06-03", "low"),
+                    (2, None, "medium"),
+                    (2, None, None),
+                ],
+                start=1,
+            )
+        ],
+    }
+    doc = document([track])
+    dates = timeline([{"version": "1", "date": "2026-01-01"}, {"version": "2", "date": "2026-06-01"}], source="jamf")
+    args: dict[str, Any] = {"app": "demo", "track": "demo/stable", "timeline": dates}
+    reference = walk(doc, **args)
+    published = walk(doc, **args, calendar="published")
+    complete = walk(doc, **args, calendar="complete")
+    assert reference == walk(doc, **args)
+    assert len({view["input_id"] for view in (reference, published, complete)}) == 3
+    assert "calendar" not in reference["inputs"]
+    for result in (published, complete):
+        calendar = result["inputs"]["calendar"]
+        assert result["input_id"] == input_id(doc, **args, calendar=calendar)
+        assert result["window"] == window_for(doc, **args, calendar=calendar)
+        assert list(result["policies"]) == list(STOPS)
+        assert not invariant_failures(result)
+    june = (dt.date(2026, 6, 1) - dt.date.fromisoformat(published["window"]["since"])).days
+    series = published["policies"]["1d"]["series"]
+    assert series["open"][june : june + 3] == [1, 4, 0]
+    assert {key: values[june + 1] for key, values in series["by_severity"].items()} == {
+        "low": 0,
+        "medium": 1,
+        "high": 1,
+        "critical": 1,
+        "unknown": 1,
+    }
+    assert published["policies"]["0d"]["series"]["open"][june : june + 3] == [1, 0, 0]
+    assert published["policies"]["60d"]["series"]["open"][june : june + 3] == [1, 4, 5]
+    assert complete["policies"]["1d"]["series"]["open"][june : june + 3] == [0, 2, 0]
+    assert complete["counts"]["without_clock"] == 2
+    assert complete["cves"][0]["published"] == "2026-06-01"
+    assert complete["cves"][0]["clock_date"] == "2026-06-02"
+    assert complete["cves"][1]["clock_date"] == "2026-06-02"
+    with pytest.raises(WalkRefused):
+        walk(doc, **args, calendar="complete", stops=["kev-only"])

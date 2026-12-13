@@ -89,9 +89,12 @@ const IDS_SHOWN = 3;
 export function AssessmentCell({
   vuln,
   t,
-  row
+  row,
+  separateColumns = false
 }: {
   vuln: AppVulnerability;
+  /** In Current findings, KEV and publication age each have their own column. */
+  separateColumns?: boolean;
   t: Translations;
   /** The row this cell is about, when the surface wants the update line too (#482). Legal
    *  only where each row is one build at `key_full` grain — the device page's apps and the
@@ -150,9 +153,9 @@ export function AssessmentCell({
         <div className="space-y-0.5">
           <Label color={CRITICAL}>
             {copy.findings(counts.total)}
-            {counts.kev > 0 ? <span className="text-xs font-medium">· {copy.kev(counts.kev)}</span> : null}
+            {!separateColumns && counts.kev > 0 ? <span className="text-xs font-medium">· {copy.kev(counts.kev)}</span> : null}
           </Label>
-          {daysOldestPublished.total === null ? null : (
+          {separateColumns || daysOldestPublished.total === null ? null : (
             <span className="block text-xs text-muted-foreground">
               {copy.oldestPublished(daysOldestPublished.total)}
             </span>
@@ -187,11 +190,25 @@ export function AssessmentCell({
  * A missing date does not identify which access path or delivery step is responsible.
  * The intelligence store holds the server's preview status for readers with SYSTEM_READ.
  */
-export function CorpusBanner({ corpusAsOf, t }: { corpusAsOf: string | null; t: Translations }) {
+export function CorpusBanner({ corpusAsOf, t, cutoff }: { corpusAsOf: string | null; t: Translations; cutoff?: string }) {
   const copy = t.vulnerabilities;
   const canReadSettings = useHasPermission(PERMISSIONS.SYSTEM_READ);
   const paidPreview = useIntelligenceStore(state => state.enabled);
   const dated = corpusAsOf === null ? null : formatCorpusDate(corpusAsOf);
+
+  // Keep the date and its limit visible on dense findings lists. A missing
+  // assessment always gets the full banner and its permission-aware guidance.
+  if (dated && cutoff) {
+    return (
+      <details className="space-y-1 rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">
+        <summary className="cursor-pointer">
+          <span className="font-medium text-foreground">{copy.corpusHeading(dated)}</span> · {cutoff}
+        </summary>
+        <p>{copy.corpusBody(dated)}</p>
+        <p>{copy.edge(dated)}</p>
+      </details>
+    );
+  }
 
   return (
     <div className="rounded-lg border bg-card p-3">

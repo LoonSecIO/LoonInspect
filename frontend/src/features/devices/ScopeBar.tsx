@@ -28,7 +28,10 @@ export function ScopeBar({ filter, total }: { filter: ReturnType<typeof useDevic
       else {
         const value = node.field === "managed" || node.field === "supervised" ? (node.value === "true" ? words.yes : words.no) : node.value;
         const key = node.field === "group" ? words.connection(node.key) : node.key;
-        const label = [words.fields[node.field], key, words.ops[node.operator], node.operator !== "unknown" && value].filter(Boolean).join(" ");
+        const comparison = node.operator === "within" || node.operator === "older"
+          ? words.dayComparison(node.operator, Number(value))
+          : [words.ops[node.operator], node.operator !== "unknown" && value].filter(Boolean).join(" ");
+        const label = [words.fields[node.field], key, comparison].filter(Boolean).join(" ");
         chip = <button type="button" className="rounded-full border px-2 py-1" aria-label={words.removeCondition(label)} onClick={() => remove(child)}>
           {label} <span aria-hidden="true">×</span></button>;
       }

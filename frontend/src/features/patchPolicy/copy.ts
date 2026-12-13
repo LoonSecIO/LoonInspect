@@ -32,7 +32,7 @@ export const patchPolicyEnglish = {
   feedCoverage: (n: number) => `LoonSec data covers ${n} ${plural(n, "title", "titles")} with release dates for analysis.`,
   exampleCoverage: (n: number) => `${n} bundled ${plural(n, "example", "examples")}. Choose one to compare patch delays.`,
   feedStatus: "Check LoonSec patch-policy data in Settings › Support",
-  appSearch: "Search Jamf's patch catalog",
+  appSearch: "Search apps",
   appHasReplay: "Reference replay",
   appNoReplay: "No reference replay yet",
   appNoMatches: "No app in the list matches that search.",
@@ -75,6 +75,16 @@ export const patchPolicyEnglish = {
   refusedCheck:
     "The file ships inside this build and none of this organization's data is involved. Reload once. If it reads the same, report this message with the build from Settings › Support (troubleshooting.md §22).",
 
+  dateUnavailable: "Date unavailable",
+  replayDetails: "How to read this replay",
+  replayMetrics: "About these results",
+  replayCoverage: (replayed: number, total: number, excluded: number) =>
+    `${replayed.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${plural(total, "CVE", "CVEs")} replayed · ${excluded.toLocaleString("en-US")} excluded`,
+  replayChart: "Exposed CVEs by patch delay",
+  replayReleaseOnly: "Release channel only · ESR excluded",
+  replayWindowCut: "Shortened window",
+  replayPromotion: "Waits for stable release",
+  replayRangeWarning: "Gaps in NVD version ranges can hide exposure.",
   referenceTitle: "A reference analysis, not this organization's exposure",
   reference: (app: string, line: string | null, since: string, until: string) =>
     `One hypothetical Mac that runs ${app}${line ? `, held on its ${line} release line` : ""}, replayed from ${since} to ${until} against public CVE records. No inventory from this instance is read to draw it, nothing is sent anywhere, and no number here is stored as a measure of this fleet.`,
@@ -157,7 +167,7 @@ export const patchPolicyEnglish = {
   colNeverSeen: "Never seen",
   colOutside: "of which never in range",
 
-  ledgerHeading: "Each replayed CVE",
+  ledgerHeading: "Replayed CVEs",
   filterAll: "All",
   filterNeverSeen: "Never seen",
   filterExposed: "Exposed",
@@ -207,7 +217,7 @@ export const patchPolicyEnglish = {
   excludedList: (excluded: number) => `The ${excluded} excluded ${plural(excluded, "CVE", "CVEs")}`,
   colStatus: "NVD status when the file was made",
 
-  definitionsHeading: "Definitions and clocks, in the file's own words",
+  definitionsHeading: "Definitions and date sources",
   definitions: "Definitions",
   clocks: "Clocks",
   supersededHeading: "Not on the slider",
@@ -253,7 +263,7 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   feedCoverage: (n: number) => `LoonSec-Daten enthalten ${n} Titel mit Veröffentlichungsdaten für die Analyse.`,
   exampleCoverage: (n: number) => `${n} ${plural(n, "mitgeliefertes Beispiel", "mitgelieferte Beispiele")}. Wählen Sie eines aus, um Patchfristen zu vergleichen.`,
   feedStatus: "LoonSec-Patchrichtliniendaten unter Einstellungen › Support prüfen",
-  appSearch: "Jamfs Patch-Katalog durchsuchen",
+  appSearch: "Apps suchen",
   appHasReplay: "Referenz-Replay",
   appNoReplay: "Noch kein Referenz-Replay",
   appNoMatches: "Keine App in der Liste passt zu dieser Suche.",
@@ -296,6 +306,16 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   refusedCheck:
     "Die Datei wird mit diesem Build ausgeliefert, und keine Daten dieser Organisation sind beteiligt. Laden Sie einmal neu. Lautet die Meldung gleich, melden Sie sie mit dem Build aus Einstellungen › Support (troubleshooting.md §22).",
 
+  dateUnavailable: "Datum nicht verfügbar",
+  replayDetails: "Hinweise zum Replay",
+  replayMetrics: "Hinweise zu den Ergebnissen",
+  replayCoverage: (replayed: number, total: number, excluded: number) =>
+    `${replayed.toLocaleString("de-DE")} von ${total.toLocaleString("de-DE")} ${mehrzahl(total, "CVE", "CVEs")} nachgespielt · ${excluded.toLocaleString("de-DE")} ausgeschlossen`,
+  replayChart: "Exponierte CVEs nach Patchfrist",
+  replayReleaseOnly: "Nur Release-Kanal · ESR ausgeschlossen",
+  replayWindowCut: "Verkürztes Zeitfenster",
+  replayPromotion: "Wartet auf die stabile Version",
+  replayRangeWarning: "Lücken in den Versionsbereichen der NVD können die Exposition verdecken.",
   referenceTitle: "Eine Referenzanalyse, nicht die Exposition dieser Organisation",
   reference: (app: string, line: string | null, since: string, until: string) =>
     `Ein hypothetischer Mac, auf dem ${app} läuft${line ? `, gehalten auf der Release-Linie ${line}` : ""}, nachgespielt von ${since} bis ${until} gegen öffentliche CVE-Einträge. Dafür wird kein Inventar dieser Instanz gelesen, nichts wird irgendwohin gesendet, und keine Zahl hier wird als Messwert dieser Flotte gespeichert.`,
@@ -364,7 +384,7 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   colNeverSeen: "Nie gesehen",
   colOutside: "davon nie im betroffenen Bereich",
 
-  ledgerHeading: "Jede nachgespielte CVE",
+  ledgerHeading: "Nachgespielte CVEs",
   filterAll: "Alle",
   filterNeverSeen: "Nie gesehen",
   filterExposed: "Exponiert",
@@ -411,7 +431,7 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   excludedList: (excluded: number) => `${mehrzahl(excluded, "Die eine ausgeschlossene CVE", `Die ${excluded} ausgeschlossenen CVEs`)}`,
   colStatus: "NVD-Status bei Erstellung der Datei",
 
-  definitionsHeading: "Definitionen und Uhren, im Wortlaut der Datei",
+  definitionsHeading: "Definitionen und Datumsquellen",
   definitions: "Definitionen",
   clocks: "Uhren",
   supersededHeading: "Nicht auf dem Regler",

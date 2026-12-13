@@ -11,6 +11,7 @@ import type { UpdateHere } from "@/features/system/inAppUpdate";
 import type { Unsent } from "@/features/system/updateStatus";
 export const en = {
   scopeBar: {
+    dayComparison: (op: "within" | "older", n: number) => `${op === "within" ? "within" : "older than"} ${n} ${n === 1 ? "day" : "days"}`,
     title: "Device scope", add: "Add condition", clear: "Clear device scope", apply: "Apply condition", cancel: "Cancel",
     invalid: "The device filter is invalid. Check each condition or clear the filter and try again.",
     departedHelp: "A device scope includes current Macs only. Clear the scope to use Show departed.",

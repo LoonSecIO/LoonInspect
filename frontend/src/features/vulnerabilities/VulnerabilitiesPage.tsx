@@ -13,6 +13,7 @@ import { leverParams, type VulnPromptFilters } from "@/features/vulnerabilities/
 import { SearchBox } from "@/features/vulnerabilities/SearchBox";
 import type { AppChip, NumbersRead, PostureRow } from "@/features/vulnerabilities/pageBands";
 import { NUMBER_KEYS, VULN_KEYS, agedList, emptySays, exploreByApp, listQuery, payoffList, planNumbers, readNumbers } from "@/features/vulnerabilities/pageBands";
+import { findingsCopy } from "./findingsCopy";
 import { pageView, type Load } from "@/features/vulnerabilities/pageView";
 import { ReportMatch, RequestCoverage } from "@/features/submissions/SubmissionDialog";
 import { useIntelligenceStore } from "@/features/system/intelligenceStore";
@@ -101,7 +102,7 @@ function ExposedRow({ entry, t, canWrite, enabled, release }: { entry: CatalogEn
       <td className="px-4 py-2">
         {/* The ONE rendering of the three states here, handed the row so #482's update line
             prints beside the count it is about. */}
-        <AssessmentCell vuln={entry.vuln} row={entry} t={t} />
+        <AssessmentCell vuln={entry.vuln} row={entry} t={t} separateColumns />
         <Bands entry={entry} t={t} />
         <RequestCoverage entry={entry} canWrite={canWrite} enabled={enabled} t={t} />
         <ReportMatch entry={entry} canWrite={canWrite} enabled={enabled} release={release} t={t} /></td>
@@ -159,7 +160,8 @@ export function ListRows({ list, ranked, t }: { list: CatalogListResponse; ranke
 }
 
 export function VulnerabilitiesPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const short = findingsCopy[locale];
   const copy = t.vulnerabilities;
   // A plain text box over the catalog's own `q` (name, bundle id, version). An id-shaped
   // query is routed to the by-id page by #533 and the AI lever is #534 — said here rather
@@ -256,6 +258,8 @@ export function VulnerabilitiesPage() {
   }, [plansNumbers]);
 
   const shown = pageView(load, answer);
+  const emptyKey = emptySays(vuln, band, jamf, search);
+  const emptyMessage = emptyKey === "easilyPatchableNone" || emptyKey === "noFixPathNone" ? short[emptyKey] : copy[emptyKey];
   const rows = shown.rows && answer !== null ? answer.items : [];
   const total = answer?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -270,7 +274,7 @@ export function VulnerabilitiesPage() {
   const patchableTotal = patchable?.total ?? 0;
   // The same three answers told apart for the ranked band, and the empty one is a statement:
   // nothing here has an update that closes more than it opens (§18 says what to check).
-  const patchableSays = load === "loading" ? copy.loading : patchableFailed ? copy.easilyPatchableFailed : patchable === null ? copy.loading : patchableTotal === 0 ? copy.easilyPatchableNone : null;
+  const patchableSays = load === "loading" ? copy.loading : patchableFailed ? copy.easilyPatchableFailed : patchable === null ? copy.loading : patchableTotal === 0 ? short.easilyPatchableNone : null;
   // Parallel to `NUMBER_KEYS`, a fixed tuple in the order the foot prints.
   const labels = [copy.numAppsAffected, copy.numAppsKev, copy.numAppsUnknown, copy.numDevicesAffected, copy.numFindingsOpen, copy.numFindingsNew, copy.numFindingsResolved];
 
@@ -298,17 +302,14 @@ export function VulnerabilitiesPage() {
   }
 
   return (
-    <section className="space-y-4">
-      <p className="text-xs uppercase tracking-wide text-muted-foreground">{copy.eyebrow}</p>
-      <h1 className="text-2xl font-semibold">{copy.pageTitle}</h1>
-      <p className="text-sm text-muted-foreground">{copy.pageDescription}</p>
+    <section className="space-y-3">
 
       {/* One date governs the page; `silent` has none to give, and until a read comes back
           there is none to claim either — a banner drawn on `null` says *nothing is answering
           for this organization*, which is not what a request in flight knows. */}
-      {shown.banner && <CorpusBanner corpusAsOf={load === "silent" ? null : (answer?.corpusAsOf ?? null)} t={t} />}
+      {shown.banner && <CorpusBanner cutoff={short.cutoff} corpusAsOf={load === "silent" ? null : (answer?.corpusAsOf ?? null)} t={t} />}
 
-      {shown.notJudged && <p className="text-sm text-muted-foreground">{copy.notYetJudged}</p>}
+      {shown.notJudged && <p role="status" className="text-sm text-muted-foreground">{short.pending}</p>}
       {/* Before `shown.controls`, this is always the page's first read, never a refetch —
           pageView.ts's `controls` only turns on once an answer has arrived. So this is the
           one spot on this page that draws the beating loon (#720); the table body's own
@@ -326,30 +327,40 @@ export function VulnerabilitiesPage() {
           {/* Heading and chips stand or fall together: no bordered empty row where a band was.
               Hidden while the box holds a question: a chip sets the search, and the search is
               then the answer's, so pressing one would light a chip and filter nothing. */}
-          {chips.length > 0 && !asks && <><h2 className="text-lg font-medium">{copy.exploreByApp}</h2>
-            <div className="flex flex-wrap gap-2">{chips.map(({ name }) => <button key={name} type="button" className={chip(term === name)} onClick={() => { setTerm(term === name ? "" : name); setPage(1); }}>{name}</button>)}</div></>}
+          {chips.length > 0 && !asks && (
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-medium text-muted-foreground">{copy.exploreByApp}</h2>
+              {chips.map(({ name }) => (
+                <button key={name} type="button" aria-pressed={term === name} className={chip(term === name)}
+                  onClick={() => { setTerm(term === name ? "" : name); setPage(1); }}>{name}</button>
+              ))}
+            </div>
+          )}
 
-          <h2 className="text-lg font-medium">{copy.popularFilters}</h2>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-medium text-muted-foreground">{copy.popularFilters}</h2>
             {POPULAR.map((filter) => {
               // All three dimensions, so *findings* and *findings with no fix path* are two
               // chips and pressing one never lights the other.
               const on = filter.vuln === vuln && filter.band === band && filter.jamf === jamf;
-              return <button key={filter.label} type="button" className={chip(on)} onClick={() => filterTo(on ? null : filter.vuln, on ? null : filter.band, on ? null : filter.jamf)}>{copy[filter.label]}</button>;
+              return <button key={filter.label} type="button" aria-pressed={on} className={chip(on)} onClick={() => filterTo(on ? null : filter.vuln, on ? null : filter.band, on ? null : filter.jamf)}>{copy[filter.label]}</button>;
             })}
           </div>
 
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-lg font-medium">{byPayoff ? copy.easilyPatchable : byAge ? copy.longestExposed : copy.mostExposed}</h2>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
+            <h2 className="text-lg font-medium">{byPayoff ? copy.easilyPatchable : byAge ? copy.longestExposed
+              : vuln === "clean" ? short.clean : vuln === "unknown_app" ? copy.numAppsUnknown : copy.mostExposed}</h2>
+            {vuln !== "clean" && vuln !== "unknown_app" && (
+              <p className="text-sm text-muted-foreground">{byPayoff ? short.patchable : byAge ? short.oldest : copy.mostExposedHint}</p>
+            )}
             {/* Offered off a settled count only: mid-read the total belongs to the term
                 before this one, and a button is no place to print it. */}
             {!expanded && shown.rows && total > rows.length && (
-              <button type="button" className="text-sm underline underline-offset-4" onClick={() => setExpanded(true)}>
+              <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => setExpanded(true)}>
                 {copy.seeAll(total)}
               </button>
             )}
           </div>
-          <p className="text-sm text-muted-foreground">{byPayoff ? copy.easilyPatchableHint : byAge ? copy.longestExposedHint : copy.mostExposedHint}</p>
 
           <div className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">
@@ -383,7 +394,7 @@ export function VulnerabilitiesPage() {
                           `band` alone: the list that speaks for the fleet is the unnarrowed one.
                           `search` and never `term` — `listQuery` says why, and `AppliedSearch`
                           is why the box's own string no longer typechecks here. */}
-                      {copy[emptySays(vuln, band, jamf, search)]}
+                      {emptyMessage}
                     </td>
                   </tr>
                 )}
@@ -419,9 +430,10 @@ export function VulnerabilitiesPage() {
               {/* Hidden while the chip above IS this list: the same ten rows under one heading twice
                   reads as a fault. */}
               {!byPayoff && (<>
-              <div className="flex items-baseline justify-between"><h2 className="text-lg font-medium">{copy.easilyPatchable}</h2>
-                {patchableSays === null && patchableTotal > TOP && <button type="button" className="text-sm underline underline-offset-4" onClick={() => { filterTo("patchable", null); setExpanded(true); }}>{copy.seeAll(patchableTotal)}</button>}</div>
-              <p className="text-sm text-muted-foreground">{copy.easilyPatchableHint}</p>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
+                <h2 className="text-lg font-medium">{copy.easilyPatchable}</h2>
+                <p className="text-sm text-muted-foreground">{short.patchable}</p>
+                {patchableSays === null && patchableTotal > TOP && <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => { filterTo("patchable", null); setExpanded(true); }}>{copy.seeAll(patchableTotal)}</button>}</div>
               <div className="overflow-x-auto rounded-lg border bg-card">
                 <table className="w-full text-sm">
                   <thead className="border-b bg-muted/30 text-left text-muted-foreground"><tr>
@@ -435,9 +447,10 @@ export function VulnerabilitiesPage() {
                 </table>
               </div></>)}
 
-              <div className="flex items-baseline justify-between"><h2 className="text-lg font-medium">{copy.longestExposed}</h2>
-                {oldestSays === null && oldestTotal > TOP && <button type="button" className="text-sm underline underline-offset-4" onClick={() => { filterTo(null, null); setOrder("age"); setExpanded(true); }}>{copy.seeAll(oldestTotal)}</button>}</div>
-              <p className="text-sm text-muted-foreground">{copy.longestExposedHint}</p>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
+                <h2 className="text-lg font-medium">{copy.longestExposed}</h2>
+                <p className="text-sm text-muted-foreground">{short.oldestList}</p>
+                {oldestSays === null && oldestTotal > TOP && <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => { filterTo(null, null); setOrder("age"); setExpanded(true); }}>{copy.seeAll(oldestTotal)}</button>}</div>
               <ul className="divide-y rounded-lg border bg-card text-sm">
                 {oldestSays !== null && <li className="px-4 py-4 text-muted-foreground">{oldestSays}</li>}
                 {(oldestSays === null ? (oldest?.items ?? []) : []).map((entry) => (

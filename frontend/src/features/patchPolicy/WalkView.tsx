@@ -1,9 +1,12 @@
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { severityLabel, type PatchPolicyCopy } from "@/features/patchPolicy/copy";
 import { DayGraph } from "@/features/patchPolicy/DayGraph";
 import { DefinitionPicker } from "@/features/patchPolicy/DefinitionPicker";
 import { SEVERITY_KINDS, isDefinitionId, readsSeverity, type InstallCause, type PolicyDefinition } from "@/features/patchPolicy/definitions";
 import { KeepDates } from "@/features/patchPolicy/KeepDates";
+import { PolicyCharts } from "./PolicyCharts";
+import { PolicyScope } from "./PolicyScope";
+import type { PatchPolicyApp } from "@/features/support/patchPolicyFeed";
 import { PolicySlider } from "@/features/patchPolicy/PolicySlider";
 import { SLIDER_STOPS, isSliderStop, type SliderStop } from "@/features/patchPolicy/replay";
 import {
@@ -11,6 +14,7 @@ import {
   fixBelowNamedBuild,
   offeredDefinitions,
   type PatchPolicyWalk,
+  type SeveritySeries,
   type WalkFixDating,
   type WalkOutcome,
   type WalkSource
@@ -32,6 +36,7 @@ import { reasonWords, type WalkCopy } from "@/features/patchPolicy/walkCopy";
  */
 export interface WalkViewProps {
   walk: PatchPolicyWalk;
+  selectedApp?: PatchPolicyApp;
   /** A stop's id or a definition's, as the address names it. */
   stop: string;
   onStop: (stop: string) => void;
@@ -94,8 +99,18 @@ function installedWords(by: InstallCause | undefined, definition: PolicyDefiniti
   return words.installedFor(words.causeWords(by));
 }
 
-export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: WalkViewProps) {
+export function WalkView({ walk, selectedApp, stop: asked, onStop, onPage, copy, words }: WalkViewProps) {
   const { inputs, window, counts } = walk;
+  const calendar = inputs.calendar;
+  const showClock = calendar !== "published";
+  const severity = useMemo(() => {
+    const result: Record<string, SeveritySeries> = {};
+    for (const id of SLIDER_STOPS) {
+      const bands = walk.policies[id].series.by_severity;
+      if (bands) result[id] = bands;
+    }
+    return result;
+  }, [walk.policies]);
   // The built-in definitions the walk offers, each run or refused on this data (#954). A policy the
   // walk does not offer opens the first stop, and the sentence under the slider's heading says why.
   const offered = offeredDefinitions(walk);
@@ -147,7 +162,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
   const pastEnd = page.page > page.pages;
   // The one check an app's views share is the public walk of the window asked for, unaligned: only
   // that view is the walk that was checked, and every other view says it was not checked itself.
-  const checkedHere = timeline.source === "public" && !aligned;
+  const checkedHere = timeline.source === "public" && !aligned && !calendar;
   const checkWords = walk.check.state === "matched" && !checkedHere ? words.checkedByPublic : (words.checks[walk.check.state] ?? walk.check.state);
   const pager = page.pages > 1 && !pastEnd && (
     <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -159,14 +174,20 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="space-y-1 rounded-lg border border-foreground/30 p-3 text-sm">
-        <b className="block">{copy.referenceTitle}</b>
-        <span className="block"><KeepDates text={words.reference(inputs.label, line, window.since, window.until)} /></span>
+      <details className="space-y-1 text-sm">
+        <summary className="cursor-pointer font-medium">
+          {inputs.label} · {words.sources[timeline.source]} · <KeepDates text={`${window.since} – ${window.until}`} />
+        </summary>
+        {calendar ? <p>{words.plannedRange}</p> : <>
+          <b className="block">{copy.referenceTitle}</b>
+          <span className="block"><KeepDates text={words.reference(inputs.label, line, window.since, window.until)} /></span>
+        </>}
         <span className="block">{words.dates(timeline.name)}</span>
         {timeline.source !== "public" && <span className="block text-muted-foreground">{words.readHere}</span>}
         {timeline.source === "fleet" && <span className="block">{words.fleetNote}</span>}
-        <span className="block">{words.clockLine}</span>
-        {shortened.length > 0 && (
+        {!calendar && <span className="block">{words.clockLine}</span>}
+        {calendar && shortened.length > 0 && <p>{words.history}</p>}
+        {!calendar && shortened.length > 0 && (
           <span className="block">
             <KeepDates text={words.shortened(window.requested.years, window.since, window.until, shortenedReasons.map((reason) => words.windowReasons[reason] ?? reason))} />
           </span>
@@ -182,125 +203,144 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
           </span>
         )}
         {walk.check.state === "unchecked_window" && <span className="block">{words.uncheckedWindow(window.requested.years, app)}</span>}
-      </div>
+      </details>
+      {calendar && (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {words.coverage(counts.replayed, counts.excluded, counts.without_clock + counts.not_detectable)}
+        </p>
+      )}
 
       {addressNote && <p className="text-sm">{addressNote}</p>}
       <PolicySlider
         stop={definition ? otherwiseStop(definition) : (stop as SliderStop)}
         onStop={onStop}
         copy={copy}
+        timing={calendar && stop !== "never" ? words.cutoff(Number.parseInt(stop, 10)) : undefined}
         loaded={definition ? { name, said: words.definitionSaid(definition, standIns) } : undefined}
-        control={<DefinitionPicker offered={offered} selected={definition ? stop : null} onSelect={onStop} words={words} context={context(timeline.source)} />}
+        control={!calendar && <DefinitionPicker offered={offered} selected={definition ? stop : null} onSelect={onStop} words={words} context={context(timeline.source)} />}
       >
         {inputs.path.waits_for_promotion && stop !== "never" && <p className="pt-1 text-sm text-muted-foreground">{copy.waitsForPromotion}</p>}
       </PolicySlider>
 
-      <div className={`${card} space-y-2`}>
-        <h2 className={heading}>{words.graphHeading(name)}</h2>
-        <DayGraph policy={policy} since={window.since} until={window.until} stopName={name} words={words} num={copy.num} />
-      </div>
-
-      <div className={card}>
-        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-5xl font-bold sm:text-6xl">{copy.num(policy.never_seen)}</span>
-          <span className="text-xl text-muted-foreground tabular-nums">{copy.of} {copy.num(counts.replayed)}</span>
-          <span className="text-xl font-semibold">{copy.neverSeenLabel}</span>
-        </p>
-        {/* The never stop's device keeps its first version, so its never-seen count is split by why:
-            already fixed in that version, or outside every range NVD names, which can be a line NVD
-            stopped listing at its end of life. */}
-        <p className="pt-3 text-sm">
-          {stop === "never"
-            ? copy.neverStays(policy.initial_version, policy.never_seen, policy.never_seen_outside_affected_range)
-            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, name)}
-        </p>
-        <p className="pt-1 text-sm">{words.denominators(counts.replayed, counts.in_window, counts.excluded)}</p>
-        {counts.before_window > 0 && (
-          <p className="pt-1 text-sm">
-            {words.apart(policy.carried_in, policy.exposure_days_carried_in, policy.entered_after_start, policy.exposure_days_entered_after_start, policy.pre_window_closed)}
-          </p>
-        )}
-        {(counts.after_window > 0 || counts.not_detectable > 0) && <p className="pt-1 text-sm text-muted-foreground">{words.notCounted(counts.after_window, counts.not_detectable)}</p>}
-        <p className="pt-1 text-sm text-muted-foreground">{words.neverSeenSaid}</p>
-      </div>
-
-      {/* Four abreast only from 1280 px: beside the app list at 1024 px a tile is narrower than a
-          six-digit German figure ("134.587"), which then ran under the next tile. */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {tiles.map(([label, value, hint]) => (
-          <div key={label} className="min-w-0 rounded-lg border bg-card p-3">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <p className="break-words text-2xl font-semibold tabular-nums">{copy.num(value)}</p>
-            <p className="text-xs text-muted-foreground">{hint}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="space-y-1 text-sm text-muted-foreground">
-        {policy.initial_version && policy.final_version && <p>{copy.versions(policy.initial_version, policy.final_version)}</p>}
-        {/* A definition's trigger can set the version installed by the first day (`definition_opening`). */}
-        {definition && policy.initial_version && policy.opening_by && policy.opening_by.rule !== "otherwise" && (
-          <p><KeepDates text={words.openedBy(policy.initial_version, words.causeWords(policy.opening_by))} /></p>
-        )}
-        {policy.installs.length > 0 && (
-          <details>
-            <summary className="cursor-pointer">{copy.installs(policy.installs.length)}</summary>
-            {/* As many columns as fit one update a line ("152.0.7977.100 · 2026-09-01": two beside the
-                app list at 1024 px, three at 1280), and a date never wraps at its hyphens. Under a
-                definition each update says what installed it, so a line holds one update. */}
-            <ul className={`grid gap-x-3 pt-1 font-mono text-xs ${definition ? "grid-cols-1" : "grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]"}`}>
-              {policy.installs.map((install) => {
-                const why = definition ? installedWords(install.by, definition, words) : null;
-                return (
-                  <li key={`${install.version} ${install.date}`}>
-                    {install.version ?? "—"} · <span className="whitespace-nowrap">{install.date}</span>
-                    {why && <span className="font-sans"> · <KeepDates text={why} /></span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
-        )}
-      </div>
-
-      <div className="space-y-1">
-        <h2 className={heading}>{ran.length > 0 ? words.compareHeading : copy.compareHeading}</h2>
-        {/* 38rem, not more: beside the app list at a 1280 px window the view is about 41rem wide, and a
-            floor above that clipped the last column (Carried in) behind a sideways scroll. The headings
-            are smaller than the cells and the padding tighter, so each German heading's longest word
-            fits whole and the headings wrap at their spaces, never mid-word ("Richtli-nie"). */}
-        <div className="overflow-x-auto rounded-lg border bg-card">
-          <table className="w-full min-w-[38rem] text-sm">
-            <thead className="border-b bg-muted/30 text-left text-muted-foreground">
-              <tr>
-                {[copy.colPolicy, copy.colNeverSeen, copy.colOutside, copy.exposed, copy.exposureDays, copy.updateEvents, copy.openAtEnd, words.colCarried].map((label) => (
-                  <th key={label} className={`${tight} ${head}`}>{label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {/* The stops, then each definition the walk ran (#954). A stop's label stays whole on its
-                  line; a definition's name wraps at its spaces, never inside a word, so the column stays
-                  as narrow as the stops make it and the row still fits at 1280 px in either language. */}
-              {[...SLIDER_STOPS, ...ran].map((each) => {
-                const totals = walk.policies[each];
-                if (!totals) return null;
-                const isStop = isSliderStop(each);
-                return (
-                  <tr key={each} aria-current={each === stop || undefined} className={`border-b last:border-0 ${each === stop ? "bg-muted font-medium" : ""}`}>
-                    <td className={`${tight} ${isStop ? "whitespace-nowrap" : "hyphens-manual"}`}>
-                      <button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => onStop(each)}>{nameOf(each)}</button>
-                    </td>
-                    {[totals.never_seen, totals.never_seen_outside_affected_range, totals.exposed, totals.exposure_days, totals.update_events, openAtEnd(totals.open_at_window_end), totals.carried_in].map(
-                      (value, index) => <td key={index} className={`${tight} tabular-nums`}>{copy.num(value)}</td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      {calendar && selectedApp ? (
+        counts.replayed === 0 && counts.before_window === 0
+          ? <p role="status" className={card}>{words.noDates}</p>
+          : <PolicyScope app={selectedApp} source={timeline.source} track={inputs.track} stop={stop} calendar={calendar}>
+              {(multiplier, scaled) => <PolicyCharts series={severity} since={window.since} stop={stop} onStop={onStop} multiplier={multiplier} scaled={scaled} />}
+            </PolicyScope>
+      ) : (
+        <div className={`${card} space-y-2`}>
+          <h2 className={heading}>{words.graphHeading(name)}</h2>
+          <DayGraph policy={policy} since={window.since} until={window.until} stopName={name} words={words} num={copy.num} />
         </div>
-      </div>
+      )}
+
+      <details className="space-y-3">
+        <summary className="cursor-pointer text-sm font-medium">{words.totals}</summary>
+
+        <div className={card}>
+          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-5xl font-bold sm:text-6xl">{copy.num(policy.never_seen)}</span>
+            <span className="text-xl text-muted-foreground tabular-nums">{copy.of} {copy.num(counts.replayed)}</span>
+            <span className="text-xl font-semibold">{copy.neverSeenLabel}</span>
+          </p>
+          {/* The never stop's device keeps its first version, so its never-seen count is split by why:
+              already fixed in that version, or outside every range NVD names, which can be a line NVD
+              stopped listing at its end of life. */}
+          <p className="pt-3 text-sm">
+            {stop === "never"
+              ? copy.neverStays(policy.initial_version, policy.never_seen, policy.never_seen_outside_affected_range)
+              : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, name)}
+          </p>
+          <p className="pt-1 text-sm">{words.denominators(counts.replayed, counts.in_window, counts.excluded)}</p>
+          {counts.before_window > 0 && (
+            <p className="pt-1 text-sm">
+              {words.apart(policy.carried_in, policy.exposure_days_carried_in, policy.entered_after_start, policy.exposure_days_entered_after_start, policy.pre_window_closed)}
+            </p>
+          )}
+          {(counts.after_window > 0 || counts.not_detectable > 0) && <p className="pt-1 text-sm text-muted-foreground">{words.notCounted(counts.after_window, counts.not_detectable)}</p>}
+          <p className="pt-1 text-sm text-muted-foreground">{words.neverSeenSaid}</p>
+        </div>
+
+        {/* Four abreast only from 1280 px: beside the app list at 1024 px a tile is narrower than a
+            six-digit German figure ("134.587"), which then ran under the next tile. */}
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {tiles.map(([label, value, hint]) => (
+            <div key={label} className="min-w-0 rounded-lg border bg-card p-3">
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <p className="break-words text-2xl font-semibold tabular-nums">{copy.num(value)}</p>
+              <p className="text-xs text-muted-foreground">{hint}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="space-y-1 text-sm text-muted-foreground">
+          {policy.initial_version && policy.final_version && <p>{copy.versions(policy.initial_version, policy.final_version)}</p>}
+          {/* A definition's trigger can set the version installed by the first day (`definition_opening`). */}
+          {definition && policy.initial_version && policy.opening_by && policy.opening_by.rule !== "otherwise" && (
+            <p><KeepDates text={words.openedBy(policy.initial_version, words.causeWords(policy.opening_by))} /></p>
+          )}
+          {policy.installs.length > 0 && (
+            <details>
+              <summary className="cursor-pointer">{copy.installs(policy.installs.length)}</summary>
+              {/* As many columns as fit one update a line ("152.0.7977.100 · 2026-09-01": two beside the
+                  app list at 1024 px, three at 1280), and a date never wraps at its hyphens. Under a
+                  definition each update says what installed it, so a line holds one update. */}
+              <ul className={`grid gap-x-3 pt-1 font-mono text-xs ${definition ? "grid-cols-1" : "grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]"}`}>
+                {policy.installs.map((install) => {
+                  const why = definition ? installedWords(install.by, definition, words) : null;
+                  return (
+                    <li key={`${install.version} ${install.date}`}>
+                      {install.version ?? "—"} · <span className="whitespace-nowrap">{install.date}</span>
+                      {why && <span className="font-sans"> · <KeepDates text={why} /></span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
+          )}
+        </div>
+
+        <div className="space-y-1">
+          <h2 className={heading}>{ran.length > 0 ? words.compareHeading : copy.compareHeading}</h2>
+          {/* 38rem, not more: beside the app list at a 1280 px window the view is about 41rem wide, and a
+              floor above that clipped the last column (Carried in) behind a sideways scroll. The headings
+              are smaller than the cells and the padding tighter, so each German heading's longest word
+              fits whole and the headings wrap at their spaces, never mid-word ("Richtli-nie"). */}
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <table className="w-full min-w-[38rem] text-sm">
+              <thead className="border-b bg-muted/30 text-left text-muted-foreground">
+                <tr>
+                  {[copy.colPolicy, copy.colNeverSeen, copy.colOutside, copy.exposed, copy.exposureDays, copy.updateEvents, copy.openAtEnd, words.colCarried].map((label) => (
+                    <th key={label} className={`${tight} ${head}`}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {/* The stops, then each definition the walk ran (#954). A stop's label stays whole on its
+                    line; a definition's name wraps at its spaces, never inside a word, so the column stays
+                    as narrow as the stops make it and the row still fits at 1280 px in either language. */}
+                {[...SLIDER_STOPS, ...ran].map((each) => {
+                  const totals = walk.policies[each];
+                  if (!totals) return null;
+                  const isStop = isSliderStop(each);
+                  return (
+                    <tr key={each} aria-current={each === stop || undefined} className={`border-b last:border-0 ${each === stop ? "bg-muted font-medium" : ""}`}>
+                      <td className={`${tight} ${isStop ? "whitespace-nowrap" : "hyphens-manual"}`}>
+                        <button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => onStop(each)}>{nameOf(each)}</button>
+                      </td>
+                      {[totals.never_seen, totals.never_seen_outside_affected_range, totals.exposed, totals.exposure_days, totals.update_events, openAtEnd(totals.open_at_window_end), totals.carried_in].map(
+                        (value, index) => <td key={index} className={`${tight} tabular-nums`}>{copy.num(value)}</td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </details>
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -323,7 +363,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
             <table className="w-full min-w-[38rem] text-sm">
               <thead className="sticky top-0 border-b bg-card text-left text-muted-foreground">
                 <tr>
-                  {[copy.colCve, copy.colOutcome(name), words.colFrom, words.colClock, copy.colSeverity, words.colKev].map((label, index) => (
+                  {[copy.colCve, copy.colOutcome(name), words.colFrom, ...(showClock ? [calendar ? words.counted : words.colClock] : []), copy.colSeverity, words.colKev].map((label, index) => (
                     <th key={label} className={`${ledger} ${head} ${index === 1 ? "" : fit}`}>{label}</th>
                   ))}
                 </tr>
@@ -335,13 +375,17 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
                   return (
                     <Fragment key={row.cve_id}>
                       <tr className={`align-top ${fixes.length > 0 ? "" : "border-b last:border-0"}`}>
-                        <td className={`${ledger} whitespace-nowrap font-mono text-xs`}>{row.cve_id}</td>
+                        <td className={`${ledger} whitespace-nowrap font-mono text-xs`}>
+                          {row.cve_id}
+                          <span className="block font-sans text-muted-foreground">{copy.colPublished}</span>
+                          {row.published ? <span className="whitespace-nowrap">{row.published}</span> : copy.dateUnavailable}
+                        </td>
                         <td className={ledger}><KeepDates text={outcomeWords(outcome, copy, words)} /></td>
                         <td className={ledger}>{words.classes[outcome?.class ?? row.class] ?? outcome?.class ?? row.class}</td>
-                        <td className={`${ledger} tabular-nums`}>
+                        {showClock && <td className={`${ledger} tabular-nums`}>
                           <span className="whitespace-nowrap">{row.clock_date ?? "—"}</span>
-                          {row.clock && <span className="block text-xs text-muted-foreground">{words.clocked[row.clock] ?? row.clock}</span>}
-                        </td>
+                          {!calendar && row.clock && <span className="block text-xs text-muted-foreground">{words.clocked[row.clock] ?? row.clock}</span>}
+                        </td>}
                         <td className={ledger}>
                           {severityLabel(row.severity, copy)}
                           {/* Under a definition that reads severity, the day that counted and its basis: where
@@ -355,26 +399,28 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
                       </tr>
                       {fixes.length > 0 && (
                         <tr className="border-b last:border-0">
-                          <td colSpan={6} className="px-1.5 pb-2">
-                            <span className="block text-xs text-muted-foreground">{words.fixDatedLead(row.cve_id, fixes.length)}</span>
-                            {/* One item per entry: two entries at one version (the fix, then a bound of NVD's
-                                that lands there, with `named`) are two fixes, not a repeated line. */}
-                            <ul className="list-disc space-y-0.5 pl-5">
-                              {fixes.map((entry, index) => (
-                                <li key={index}>
-                                  <KeepDates text={fixDatedWords(entry, copy, words)} />
-                                  {/* NVD's own version where it differs; where LoonSec's fix is an earlier build of
-                                      the release NVD names, why: the Mac's build, corrected from the release post. */}
-                                  {entry.named && (
-                                    <span className="text-muted-foreground"> ({fixBelowNamedBuild(entry) ? words.nvdNamedMacBuild(entry.named) : words.nvdNamed(entry.named)})</span>
-                                  )}
-                                  {/* Dated by the first version the source dates at all: the fix is older than the source's history. */}
-                                  {entry.how === "next_dated" && entry.on !== null && entry.on === timeline.first && (
-                                    <span className="block text-xs text-muted-foreground">{words.historyBegins[timeline.source]}</span>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
+                          <td colSpan={showClock ? 6 : 5} className="px-1.5 pb-2">
+                            <details>
+                              <summary className="cursor-pointer text-xs text-muted-foreground">{words.fixDatedLead(row.cve_id, fixes.length)}</summary>
+                              {/* One item per entry: two entries at one version (the fix, then a bound of NVD's
+                                  that lands there, with `named`) are two fixes, not a repeated line. */}
+                              <ul className="list-disc space-y-0.5 pl-5">
+                                {fixes.map((entry, index) => (
+                                  <li key={index}>
+                                    <KeepDates text={fixDatedWords(entry, copy, words)} />
+                                    {/* NVD's own version where it differs; where LoonSec's fix is an earlier build of
+                                        the release NVD names, why: the Mac's build, corrected from the release post. */}
+                                    {entry.named && (
+                                      <span className="text-muted-foreground"> ({fixBelowNamedBuild(entry) ? words.nvdNamedMacBuild(entry.named) : words.nvdNamed(entry.named)})</span>
+                                    )}
+                                    {/* Dated by the first version the source dates at all: the fix is older than the source's history. */}
+                                    {entry.how === "next_dated" && entry.on !== null && entry.on === timeline.first && (
+                                      <span className="block text-xs text-muted-foreground">{words.historyBegins[timeline.source]}</span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
                           </td>
                         </tr>
                       )}
@@ -388,8 +434,8 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
         {pager}
       </div>
 
-      <div className="space-y-1">
-        <h2 className={heading}>{copy.exclusionsHeading(counts.excluded)}</h2>
+      <details className="space-y-1">
+        <summary className="cursor-pointer text-sm font-medium">{copy.exclusionsHeading(counts.excluded)}</summary>
         <p className="text-sm text-muted-foreground">{words.exclusionsSaid}</p>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
@@ -421,7 +467,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
                 <thead className="border-b bg-muted/30 text-left text-muted-foreground">
                   <tr>
                     {/* The CVE id shrinks to fit; the clock's word wraps under its whole date. */}
-                    {[copy.colCve, words.colClock, copy.colReason, copy.colDetail].map((label, index) => (
+                    {[copy.colCve, ...(showClock ? [calendar ? words.counted : words.colClock] : []), copy.colReason, copy.colDetail].map((label, index) => (
                       <th key={label} className={`${cell} ${head} ${index === 0 ? fit : ""}`}>{label}</th>
                     ))}
                   </tr>
@@ -429,11 +475,15 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
                 <tbody>
                   {walk.exclusions.cves.map((row) => (
                     <tr key={row.cve_id} className="border-b align-top last:border-0">
-                      <td className={`${cell} whitespace-nowrap font-mono text-xs`}>{row.cve_id}</td>
-                      <td className={`${cell} tabular-nums`}>
-                        <span className="whitespace-nowrap">{row.clock_date ?? "—"}</span>
-                        {row.clock && <span className="block text-xs text-muted-foreground">{words.clocked[row.clock] ?? row.clock}</span>}
+                      <td className={`${cell} whitespace-nowrap font-mono text-xs`}>
+                        {row.cve_id}
+                        <span className="block font-sans text-muted-foreground">{copy.colPublished}</span>
+                        {row.published ? <span className="whitespace-nowrap">{row.published}</span> : copy.dateUnavailable}
                       </td>
+                      {showClock && <td className={`${cell} tabular-nums`}>
+                        <span className="whitespace-nowrap">{row.clock_date ?? "—"}</span>
+                        {!calendar && row.clock && <span className="block text-xs text-muted-foreground">{words.clocked[row.clock] ?? row.clock}</span>}
+                      </td>}
                       <td className={cell}><KeepDates text={words.exclusionReasons[row.reason] ?? copy.reasons[row.reason] ?? row.reason} /></td>
                       {/* LoonSec's own words (the header says so in German), except a branch ambiguity: the
                           walk's own reason (LoonSec's data never excludes for it), worded on this instance. */}
@@ -447,7 +497,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
             </div>
           </details>
         )}
-      </div>
+      </details>
 
       <details className="text-sm">
         <summary className="cursor-pointer text-muted-foreground">{words.definitionsHeading}</summary>
@@ -471,8 +521,8 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
         </div>
       </details>
 
-      <div className={`${card} space-y-2 text-sm`}>
-        <h2 className={heading}>{copy.evidenceHeading}</h2>
+      <details className="space-y-2 text-sm">
+        <summary className="cursor-pointer text-muted-foreground">{copy.evidenceHeading}</summary>
         <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted-foreground">{words.evidenceDocument}</dt>
           <dd>
@@ -524,8 +574,10 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
           </dd>
           <dt className="text-muted-foreground">{copy.evidenceClock}</dt>
           <dd className="space-y-0.5">
-            <span className="block">{words.clockTotals(counts.replayed_by_clock.detectable_at, counts.replayed_by_clock.published)}</span>
-            <span className="block text-muted-foreground">{words.placedTotals(counts.placed_by_clock.detectable_at, counts.placed_by_clock.published)}</span>
+            {calendar ? <span>{calendar === "published" ? words.published : words.criteria}</span> : <>
+              <span className="block">{words.clockTotals(counts.replayed_by_clock.detectable_at, counts.replayed_by_clock.published)}</span>
+              <span className="block text-muted-foreground">{words.placedTotals(counts.placed_by_clock.detectable_at, counts.placed_by_clock.published)}</span>
+            </>}
             {counts.uncertain_over_1d > 0 && <span className="block text-muted-foreground">{words.uncertain(counts.uncertain_over_1d)}</span>}
           </dd>
           {counts.fix_dating && (
@@ -544,7 +596,7 @@ export function WalkView({ walk, stop: asked, onStop, onPage, copy, words }: Wal
           <dt className="text-muted-foreground">{words.evidenceRun}</dt>
           <dd className="break-all font-mono text-xs">{walk.run_id}</dd>
         </dl>
-      </div>
+      </details>
     </div>
   );
 }

@@ -21,6 +21,7 @@ export function PolicySlider({
   stop,
   onStop,
   copy,
+  timing,
   loaded,
   control,
   children
@@ -28,6 +29,7 @@ export function PolicySlider({
   stop: SliderStop;
   onStop: (stop: SliderStop) => void;
   copy: PatchPolicyCopy;
+  timing?: string;
   loaded?: { name: string; said: string };
   control?: ReactNode;
   children?: ReactNode;
@@ -66,7 +68,7 @@ export function PolicySlider({
         })}
       </div>
       {control}
-      <p className="pt-2 text-sm text-muted-foreground">{loaded ? loaded.said : copy.policySaid(stop)}</p>
+      <p className="pt-2 text-sm text-muted-foreground">{loaded ? loaded.said : timing ?? copy.policySaid(stop)}</p>
       {children}
     </div>
   );

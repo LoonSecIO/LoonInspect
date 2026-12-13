@@ -18,8 +18,10 @@ export const WALK_KIND = "patch_policy_walk";
 export const WALK_SCHEMA = 1;
 
 export type WalkSource = "public" | "jamf" | "fleet";
-/** The toggle's order, and Public first: it is the default (R12). */
-export const WALK_SOURCES: readonly WalkSource[] = ["public", "jamf", "fleet"];
+export type WalkCalendar = "published" | "complete";
+export const SEVERITIES = ["low", "medium", "high", "critical", "unknown"] as const;
+export type SeveritySeries = Record<(typeof SEVERITIES)[number], number[]>;
+export const WALK_SOURCES: readonly WalkSource[] = ["jamf", "fleet", "public"];
 export const isWalkSource = (value: string | null): value is WalkSource => WALK_SOURCES.includes(value as WalkSource);
 
 export type WalkYears = 2 | 3;
@@ -27,6 +29,7 @@ export const WALK_YEARS: readonly WalkYears[] = [2, 3];
 export const isWalkYears = (value: number): value is WalkYears => WALK_YEARS.includes(value as WalkYears);
 
 export interface WalkSeries {
+  by_severity?: SeveritySeries;
   /** CVEs open on the window's first day from before it, counted apart from `new`. */
   opening: number;
   open: number[];
@@ -167,6 +170,7 @@ export interface PatchPolicyWalk {
   input_id: string;
   run_id: string;
   inputs: {
+    calendar?: WalkCalendar;
     doc_id: string;
     doc_as_of: string;
     app: string;
@@ -238,6 +242,7 @@ export type WalkAnswer =
   | { failed: { status: number | null; unreadable?: string }; walk?: undefined; refusal?: undefined };
 
 export interface WalkRequest {
+  calendar?: WalkCalendar;
   app: string;
   track: string;
   source: WalkSource;
@@ -256,6 +261,7 @@ export function walkQuery(request: WalkRequest): string {
     source: request.source,
     years: String(request.years)
   });
+  if (request.calendar) query.set("calendar", request.calendar);
   if (request.align) query.set("align", "common");
   if (request.page > 1) query.set("page", String(request.page));
   return query.toString();
@@ -273,6 +279,8 @@ export function unreadable(body: unknown): string | null {
   if (!isObject(window) || typeof window.days !== "number" || typeof window.since !== "string") return "window";
   const policies = body.policies;
   if (!isObject(policies)) return "policies";
+  const calendar = isObject(body.inputs) ? body.inputs.calendar : undefined;
+  if (calendar !== undefined && calendar !== "published" && calendar !== "complete") return "inputs.calendar";
   // Every stop, and every definition the walk ran: the page draws each one's series.
   for (const stop of [...SLIDER_STOPS, ...Object.keys(policies).filter((key) => !(SLIDER_STOPS as readonly string[]).includes(key))]) {
     const policy = policies[stop];
@@ -281,6 +289,21 @@ export function unreadable(body: unknown): string | null {
     for (const key of ["open", "new", "resolved"] as const) {
       const values = series[key];
       if (!Array.isArray(values) || values.length !== window.days) return `policies.${stop}.series.${key}`;
+    }
+    if (calendar) {
+      const path = `policies.${stop}.series.by_severity`;
+      const bands = series.by_severity;
+      if (!isObject(bands) || !Array.isArray(series.open)) return path;
+      const totals = series.open.map(() => 0);
+      for (const key of SEVERITIES) {
+        const values = bands[key];
+        if (!Array.isArray(values) || values.length !== window.days) return path;
+        for (let i = 0; i < values.length; i++) {
+          if (!Number.isSafeInteger(values[i]) || values[i] < 0) return path;
+          totals[i] += values[i];
+        }
+      }
+      if (series.open.some((count, i) => count !== totals[i])) return path;
     }
   }
   if (!Array.isArray(body.cves) || !isObject(body.cves_page) || !isObject(body.inputs) || !isObject(body.counts)) return "cves";
@@ -355,7 +378,9 @@ function refusalOf(body: unknown): WalkRefusal | null {
 export function getPatchPolicyWalk(query: string): Promise<WalkAnswer> {
   return apiRequest<unknown>(`/patch-policy/walk?${query}`).then(
     (body): WalkAnswer => {
-      const wrong = unreadable(body);
+      const expected = new URLSearchParams(query).get("calendar");
+      const actual = isObject(body) && isObject(body.inputs) ? body.inputs.calendar ?? null : null;
+      const wrong = unreadable(body) ?? (actual !== expected ? "inputs.calendar" : null);
       return wrong ? { failed: { status: 200, unreadable: wrong } } : { walk: body as PatchPolicyWalk };
     },
     (caught: unknown): WalkAnswer => {

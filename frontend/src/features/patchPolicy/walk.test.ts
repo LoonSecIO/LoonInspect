@@ -1,3 +1,4 @@
+import { planningFixture } from "./testing/walkFixtures";
 /** The day-walk's reader and the few decisions the page makes about its answer (#614): what is asked,
  *  which answers are a walk, a refusal or a failed read, which source can date which track, and what
  *  the day graph reads off a stop's series. Node lane: `fetch` is stubbed, nothing is drawn. */
@@ -392,4 +393,16 @@ describe("the never stop's words", () => {
       "Unter „Patchen bei KEV“ blieb der Mac bei 1 CVE außerhalb des betroffenen Versionsbereichs (insgesamt 5 nie gesehen)."
     );
   });
+});
+
+it("rejects a reference answer for a planning request and checks every daily stack", async () => {
+  reply(200, walkFixture());
+  expect((await getPatchPolicyWalk("calendar=published")).failed?.unreadable).toBe("inputs.calendar");
+  const walk = planningFixture("jamf", "published");
+  expect(unreadable(walk)).toBeNull();
+  const bands = walk.policies["60d"].series.by_severity!;
+  bands.low[0]++;
+  expect(unreadable(walk)).toBe("policies.60d.series.by_severity");
+  bands.medium[0] = -1;
+  expect(unreadable(walk)).toBe("policies.60d.series.by_severity");
 });

@@ -8,50 +8,56 @@ as ruling R10 asked; where a term's reach is not verified, this document says so
 
 ## What the page is
 
-Posture › Patch policy is a **reference analysis**: one hypothetical Mac that runs one app, walked
-day by day under each stop of a patch-policy slider (install each release 0, 1, 3, 7, 14, 30 or 60
-days after it is dated, or never), and on the day-walk under each built-in policy definition beside
-it ([Policy definitions](#policy-definitions)), against public CVE records. It is not this
-organization's exposure. It reads no inventory, and nothing it computes is stored, queued or sent
-anywhere.
+Open **Posture › Vulnerabilities › Patch policy** to compare how one hypothetical Mac
+would fare under different update schedules. Use **Current findings** to review the
+assessments of actual installed builds. [Troubleshooting §18](troubleshooting.md) covers
+missing assessments.
 
-**A stop's label is the days it waits** (ruled 2026-11-27, "0 = same day"): the 0-day stop installs
-a release on the day its source dates it, the 1-day stop the day after, the 3-day stop three days
-after. The slider opens on its first stop, 0 days, and an address that names a stop (`?policy=7d`)
-keeps naming it, so a link saved before the ruling opens the same stop, now seven days waited.
-The rule replaced the 2026-10-02 one, under which a stop of D days waited D − 1 days: 0 days is the
-device the 1-day stop was then, and every other stop installs a day later than its label did.
+For an app and release track with LoonSec data, choose a source of release dates and a
+two- or three-year window. These choices are independent of how CVEs are counted.
 
-The walk that counts this way is `patch_walk/2`, and LoonSec publishes its data, and the totals each
-instance holds its own walk to, under that name; `patch_walk/1`, the six stops on the old count, is
-never published (ruled 2026-11-27). An instance the exchange offers only another way of reading the
-data says so, in a sentence that says whether updating helps, and draws the reference replays below
-([troubleshooting.md](troubleshooting.md) §32 step 4).
+- **Daily comparison.** Each bar shows open CVEs by severity for one UTC day.
+  The window includes both endpoints. Enforcement takes place at the end of the
+  deadline day, so the chart shows the updated version from the following day.
+  By default, a CVE can count from the day NVD published it. With the **Verified record**
+  filter, it can count from the later of publication and the first verified
+  `detectable_at` date with affected configuration, impact data
+  and non-rejected status. The unverified count remains visible even though those CVEs
+  are excluded from the filtered chart.
+- **Reference.** This option keeps the original calculation, using the first detectable
+  date when available and the publication date otherwise. Choose it to load a
+  [built-in policy definition](#policy-definitions). **Public** selects release dates
+  independently of this option.
 
-It has two modes:
+**Peak by delay** compares each delay's largest daily total over the dates visible in
+the chart. Select a delay to see its daily counts. **Scale to my environment** projects
+CVE–device pairs using the current count of distinct Macs running the selected app in
+scope in Jamf inventory, even when Fleet supplies release dates. It assumes the same modeled update history for every Mac. See
+[From a patch policy](application-patch-plans.md#from-a-patch-policy) to review the app and
+scope in Patch Plans.
 
-- **The day-walk**, once LoonSec's patch-policy data is held for this organization (it rides the
-  data-sharing exchange, [data-sharing.md](data-sharing.md); §32). The instance walks the data
-  (`backend/app/core/patch_policy_walk.py`) and the page draws the answer: a day graph of the CVEs
-  open each day at the selected stop, the totals at every stop, each CVE with the clock that placed
-  it, the exclusions, and Evidence (the data's id and date, the release timeline's name, digest and
-  read date, how its versions joined the data's, every cut of the window, and how many CVEs count
-  from the first day they were detectable against how many count from NVD publication).
-- **The reference replays**, otherwise: files that ship inside the build, each naming its public
-  release record and counting each CVE from NVD publication
-  ([`frontend/src/features/patchPolicy/replays/README.md`](../frontend/src/features/patchPolicy/replays/README.md)).
-  They stay as this fallback until LoonSec's data is live in production, so the page is never blank
-  between a release and the data reaching an instance (ruled 2026-11-24). The page reads replays of
-  schema 3, which count the days waited and state each day row's wait (`install_delay_days`). A
-  schema-2 replay counts the old way, its N-day row being N − 1 days waited, so it is refused whole,
-  in words, rather than drawn a day early or relabelled here: LoonSec writes the replays, and the
-  page computes nothing in them ([troubleshooting.md](troubleshooting.md) §22 step 4).
+The slider offers 0, 1, 3, 7, 14, 30 or 60 days, plus **Never**. The source dates
+the release on day 0. A seven-day delay (`?policy=7d`) from June 1 means enforcement
+by the end of June 8 UTC. June 9 is the first full day on the new version. In
+**Reference**, the original calculation uses June 8 as the installation day.
+
+LoonSec publishes the data and expected totals for the reference walk as `patch_walk/2`.
+The former six-stop `patch_walk/1` is retired (ruled 2026-11-27). For incompatible data,
+see [troubleshooting.md](troubleshooting.md) §32 step 4.
+
+**Bundled examples.** If the instance has no usable patch-policy data, the page offers
+[reference replays](../frontend/src/features/patchPolicy/replays/README.md) shipped with
+the build. The bars compare CVEs encountered during the entire replay at each delay.
+Each file supplies its public release dates and uses NVD publication. These files lack
+daily severity counts and complete-data dates. The bundled view offers no scaling,
+policy definitions or planning link. Schema 3 records each delay in `install_delay_days`.
+Schema 2 used a different day count and is refused ([troubleshooting.md](troubleshooting.md) §22 step 4).
 
 ## Policy definitions
 
 Status: **built**, 2026-11-28 (#954), on the day-walk only, as ruled that day. A policy people hold
 is often not one number of days: "patch when it is on the KEV list", "patch only for a critical".
-Beside the slider, the day-walk can load a **built-in policy definition** and walk it in place of a
+Beside the slider, the **Reference** view can load a **built-in policy definition** and walk it in place of a
 stop.
 
 **A definition is data**, `{id, name, otherwise, when[]}`, in a small closed vocabulary:
@@ -180,8 +186,9 @@ The replay reader also accepts older files of the supported schema that carry th
 
 ## The three sources of release dates
 
-A walk installs each release on the day a **source** dates it. The page's toggle picks one; Public
-is the default.
+The selected source provides day 0 for each release. Without an explicit source,
+the page prefers Jamf, then Fleet when available for the track. Public provides a
+reference timeline. A saved link retains its selected source.
 
 | Toggle | What is read | Where | What leaves the instance |
 | --- | --- | --- | --- |

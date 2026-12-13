@@ -132,23 +132,43 @@ async def _walked(
     timeline: timelines.Timeline,
     years: int,
     common: Sequence[str] | None = None,
+    calendar: str | None = None,
 ) -> dict[str, Any]:
     """`patch_policy_walk.walk`, memoised by its `input_id`."""
     data = timeline.walk_input()
-    key = walk.input_id(document, app=app, track=track, timeline=data, years=years, common=common)
+    key = walk.input_id(document, app=app, track=track, timeline=data, years=years, common=common, calendar=calendar)
     return await _memoised(
-        _walks, _WALKS_KEPT, key, walk.walk, document, app=app, track=track, timeline=data, years=years, common=common
+        _walks,
+        _WALKS_KEPT,
+        key,
+        walk.walk,
+        document,
+        app=app,
+        track=track,
+        timeline=data,
+        years=years,
+        common=common,
+        calendar=calendar,
     )
 
 
 async def _window(
-    document: Mapping[str, Any], *, app: str, track: str, timeline: timelines.Timeline, years: int
+    document: Mapping[str, Any], *, app: str, track: str, timeline: timelines.Timeline, years: int, calendar: str | None = None
 ) -> dict[str, Any]:
     """`patch_policy_walk.window_for`, memoised: the window one timeline allows, without walking."""
     data = timeline.walk_input()
-    key = walk.input_id(document, app=app, track=track, timeline=data, years=years)
+    key = walk.input_id(document, app=app, track=track, timeline=data, years=years, calendar=calendar)
     return await _memoised(
-        _windows, _WINDOWS_KEPT, key, walk.window_for, document, app=app, track=track, timeline=data, years=years
+        _windows,
+        _WINDOWS_KEPT,
+        key,
+        walk.window_for,
+        document,
+        app=app,
+        track=track,
+        timeline=data,
+        years=years,
+        calendar=calendar,
     )
 
 
@@ -384,8 +404,11 @@ async def walk_view(
     align: str | None = None,
     stop: str | None = None,
     page: int = 1,
+    calendar: str | None = None,
 ) -> dict[str, Any]:
     """One walk, as the route serves it, or `Refused` with the sentence that says why not."""
+    if calendar and stop and stop not in walk.STOPS:
+        raise Refused(walk.REFUSED_REQUEST, "Named policy definitions require the reference calendar.", source=source)
     _, document = await held_document(db)
     try:
         app_row, track_row = walk.track_of(document, app, track)
@@ -406,8 +429,10 @@ async def walk_view(
         timeline = _timeline(document, app, track_id, source, catalogs)
         common, aligned = None, None
         if align == ALIGN_COMMON:
-            common, aligned = await _common(document, app, track_id, years, catalogs)
-        result = await _walked(document, app=app, track=track_id, timeline=timeline, years=years, common=common)
+            common, aligned = await _common(document, app, track_id, years, catalogs, calendar)
+        result = await _walked(
+            document, app=app, track=track_id, timeline=timeline, years=years, common=common, calendar=calendar
+        )
     except timelines.Unavailable as unavailable:
         raise Refused(unavailable.state, unavailable.sentence, source=source) from None
     except walk.WalkRefused as refused:
@@ -417,11 +442,13 @@ async def walk_view(
             # sentence is read against it: those versions were never counted as unmatched.
             facts["other_channels"] = timeline.other_channel_facts()
         raise Refused(refused.reason, refused.sentence, source=source, facts=facts) from None
+    if calendar:
+        check = {**check, "detail": check["detail"] + " The end-of-day projection is outside that check."}
     return served(result, timeline, check=check, stop=stop, page=page, aligned=aligned)
 
 
 async def _common(
-    document: Mapping[str, Any], app: str, track: str, years: int, catalogs: _Catalogs
+    document: Mapping[str, Any], app: str, track: str, years: int, catalogs: _Catalogs, calendar: str | None = None
 ) -> tuple[tuple[str, str], dict[str, Any]]:
     """The days every source that can date the track covers: the latest first day and the
     earliest last day of their windows. A source that cannot is left out and named."""
@@ -430,7 +457,7 @@ async def _common(
     for source in timelines.SOURCES:
         try:
             timeline = _timeline(document, app, track, source, catalogs)
-            windows[source] = await _window(document, app=app, track=track, timeline=timeline, years=years)
+            windows[source] = await _window(document, app=app, track=track, timeline=timeline, years=years, calendar=calendar)
         except timelines.Unavailable as unavailable:
             left_out.append({"source": source, "reason": unavailable.state, "sentence": unavailable.sentence})
         except walk.WalkRefused as refused:
