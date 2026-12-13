@@ -67,8 +67,9 @@ automatically. The adapter accepts the bundled server's stateless JSON responses
 
 ## Window privacy
 
-Switching apps, closing or minimizing the workspace, display sleep and user switching cover
-the workspace. On return the app checks the WebKit session with the local service. A live
+Closing or minimizing the workspace, sleep, display sleep and user switching cover the
+workspace. Switching to another app does not: the window stays visible beside it. On return
+the app checks the WebKit session with the local service. A live
 session keeps its page. If sign-in is required, the app replaces the old page under cover.
 The window also follows the sliding session cookie deadline while open. This is a presentation
 guard. The server still controls access and session lifetime. The native cover applies only

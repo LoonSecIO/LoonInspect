@@ -3,9 +3,11 @@ import CryptoKit
 import WebKit
 
 /// The native cover is synchronous. A suspended web page cannot reliably paint its own lock screen.
+/// Switching to another app does not cover the workspace: the window is still on screen beside that app,
+/// and a cover there would blank it for as long as LoonInspect is not frontmost (ruled 2026-12-13, PR #1123).
 @MainActor
 final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
-    enum Reason { case inactive, minimized, closed, sleeping, switched, display }
+    enum Reason { case minimized, closed, sleeping, switched, display }
     var cover: () -> Void = {}
     var reveal: () -> Void = {}
     var expired: () -> Void = {}
@@ -71,12 +73,12 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
         covered = true
     }
 
-    func hide(_ reason: Reason) {
+    private func hide(_ reason: Reason) {
         reasons.insert(reason)
         if covered || webView?.isHidden == false { shield() }
     }
 
-    func resume(_ reason: Reason) {
+    private func resume(_ reason: Reason) {
         guard reasons.remove(reason) != nil else { return }
         validate()
     }

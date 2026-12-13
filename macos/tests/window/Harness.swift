@@ -121,11 +121,16 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         let (delegate, web, status) = try launch(supervisor)
         try await eventually("privacy fixture loaded") { web.url != nil && !web.isLoading && !web.isHidden }
         let first = try await requestMarker(web)
-        let loss = Notification(name: NSApplication.willResignActiveNotification)
-        let gain = Notification(name: NSApplication.didBecomeActiveNotification)
-        delegate.applicationWillResignActive(loss)
+        // Another app in front leaves the workspace visible beside it (ruled 2026-12-13, PR #1123).
+        let loss = Notification(name: NSApplication.willResignActiveNotification, object: NSApp)
+        (delegate as NSApplicationDelegate).applicationWillResignActive?(loss)
+        NotificationCenter.default.post(loss)
+        try check(!web.isHidden && status.isHidden, "Switching to another app covered the workspace")
+        // Display sleep stands in for every cover the Mac's own events start; user switching is below.
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         try check(web.isHidden && !status.isHidden, "The workspace was not synchronously covered")
-        delegate.applicationDidBecomeActive(gain)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         try check(web.isHidden, "Workspace exposed before validation")
         NotificationCenter.default.post(name: NSWindow.willMiniaturizeNotification, object: web.window)
         try await Task.sleep(for: .milliseconds(200))
@@ -135,8 +140,8 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         let restored = try await requestMarker(web)
         try check(restored == first, "A valid session lost its work")
         _ = try await web.evaluateJavaScript("document.cookie='probe=failed; path=/'")
-        delegate.applicationWillResignActive(loss)
-        delegate.applicationDidBecomeActive(gain)
+        workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        workspace.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         try await eventually("unavailable session remains covered") { self.heading(status) == "Session check failed" }
         try check(web.isHidden, "A failed check revealed data")
         _ = try await web.evaluateJavaScript("document.cookie='probe=expired; path=/'")
@@ -144,8 +149,8 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         button?.performClick(nil)
         try await eventually("manual recovery reload") { !web.isHidden && !web.isLoading }
         let beforeExpiry = try await requestMarker(web)
-        delegate.applicationWillResignActive(loss)
-        delegate.applicationDidBecomeActive(gain)
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         try check(web.isHidden, "An expired session flashed on return")
         try await eventually("expired session reloads without input") { !web.isHidden && !web.isLoading }
         let refreshed = try await requestMarker(web)
@@ -156,7 +161,7 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try await eventually("visible expiry settles") { !web.isHidden && !web.isLoading }
         let afterTimer = try await requestMarker(web)
         try check(afterTimer != refreshed, "An idle visible window retained expired content")
-        print("PASS: privacy cover, validation, minimized race, unavailable and expired without input")
+        print("PASS: privacy cover (not on app switch), validation, minimized race, unavailable and expired without input")
     }
 
     private func exerciseWindowRecovery() async throws {

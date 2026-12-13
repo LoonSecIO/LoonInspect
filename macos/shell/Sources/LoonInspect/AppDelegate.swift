@@ -551,9 +551,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func applicationWillResignActive(_ notification: Notification) { privacy?.hide(.inactive) }
-    func applicationDidBecomeActive(_ notification: Notification) { privacy?.resume(.inactive) }
-
     private func presentWorkspace() {
         guard !quitting, !serviceFailed, !restarting, let url = webView.url, isOurs(url) else { return }
         webView.isHidden = false
