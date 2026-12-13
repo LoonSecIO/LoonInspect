@@ -48,7 +48,7 @@ it("keeps saved-plan selection in browser history and on a fresh page load", asy
 it("shows the proposed Jamf timing only while the policy app is selected", () => {
   page(policyPlanHref("app", '{"rules":[]}', { source: "jamf", stop: "1d", calendar: "complete", name: "Example & Co", track: "Stable" }));
   expect(screen.getByRole("heading", { name: "Proposed patch policy · Example & Co" })).toBeTruthy();
-  expect(screen.getByText("Stable · Jamf · Late enforcement · 1 day")).toBeTruthy();
+  expect(screen.getByText("Stable · Jamf · Enforcement delay · 1 day")).toBeTruthy();
   expect(screen.getByText(/end of June 2\./)).toBeTruthy();
   expect(screen.getByText(/affected configuration, CVSS score and non-rejected status/)).toBeTruthy();
   expect(screen.getByLabelText("Selected apps").textContent).toBe("app");
@@ -70,9 +70,21 @@ it("uses the German Fleet review copy for same-day enforcement", () => {
   localStorage.setItem("locale", "de");
   try {
     page(policyPlanHref("app", "{}", { source: "fleet", stop: "0d", calendar: "published", name: "Example", track: "Stable" }));
-    expect(screen.getByText("Stable · Fleet · Späte Durchsetzung · 0 Tage")).toBeTruthy();
+    expect(screen.getByText("Stable · Fleet · Wartezeit bis zur Durchsetzung · 0 Tage")).toBeTruthy();
     expect(screen.getByText(/am 1. Juni zum Tagesende/)).toBeTruthy();
     expect(screen.getByText(/Veröffentlichungsdatum jeder CVE/)).toBeTruthy();
     expect(screen.getByText(/Prüfen Sie in Fleet/)).toBeTruthy();
   } finally { localStorage.removeItem("locale"); }
+});
+
+it("shows the applied scope as read-only conditions before the user builds", () => {
+  const scope = { connectionId: 3, rules: [
+    { match: "any", rules: [{ field: "site", operator: "is", value: "HQ" }, { field: "managed", value: "true" }] },
+    { field: "contact", operator: "within", value: "7" }
+  ] };
+  page(policyPlanHref("app", JSON.stringify(scope), { source: "jamf", stop: "1d", calendar: "published", name: "Example", track: "Stable" }));
+  const summary = screen.getByText("Current Macs with this app").parentElement!;
+  expect(summary.textContent).toContain("connection 3");
+  expect(summary.textContent).toContain("(Site is HQ OR Managed is Yes) AND Last contact within 7 days");
+  expect(summary.querySelector("button")).toBeNull();
 });

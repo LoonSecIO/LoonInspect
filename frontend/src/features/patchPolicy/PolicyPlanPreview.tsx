@@ -1,12 +1,14 @@
 import { useLocale } from "@/i18n/LocaleContext";
 import { stopDays } from "./replay";
-import type { PolicyDraft } from "./policyDraft";
+import { ScopeConditions } from "@/features/devices/ScopeBar";
+import type { PolicyReview } from "./policyDraft";
 
 const copy = {
   en: {
     invalid: "This policy link is incomplete. Return to the policy and check the app and device filter.",
     title: "Proposed patch policy",
-    enforcement: "Late enforcement",
+    enforcement: "Enforcement delay",
+    population: "Current Macs with this app",
     published: "The model uses the publication date for each CVE.",
     complete: "The model uses only dates when the source confirms the affected configuration, CVSS score and non-rejected status.",
     timing: (source: string, due: string) => `Count the release date in ${source} as day 0. For a June 1 release, enforce by the end of ${due}.`,
@@ -17,7 +19,8 @@ const copy = {
   de: {
     invalid: "Dieser Richtlinienlink ist unvollständig. Prüfen Sie die App und den Gerätefilter in der Richtlinienansicht.",
     title: "Vorgeschlagene Patch-Richtlinie",
-    enforcement: "Späte Durchsetzung",
+    enforcement: "Wartezeit bis zur Durchsetzung",
+    population: "Aktuelle Macs mit dieser App",
     published: "Das Modell verwendet das Veröffentlichungsdatum jeder CVE.",
     complete: "Das Modell verwendet nur Daten, an denen die Quelle die betroffene Konfiguration, den CVSS-Wert und den Status „nicht abgelehnt“ bestätigt.",
     timing: (source: string, due: string) => `Der Veröffentlichungstag in ${source} zählt als Tag 0. Bei einer Veröffentlichung am 1. Juni endet die Frist am ${due} zum Tagesende.`,
@@ -27,7 +30,7 @@ const copy = {
   }
 };
 
-export function PolicyPlanPreview({ draft }: { draft: PolicyDraft | null }) {
+export function PolicyPlanPreview({ draft }: { draft: PolicyReview | null }) {
   const { locale, t } = useLocale();
   const words = copy[locale];
   if (!draft) return <p role="alert" className="text-sm text-destructive">{words.invalid}</p>;
@@ -37,6 +40,10 @@ export function PolicyPlanPreview({ draft }: { draft: PolicyDraft | null }) {
   return <section className="space-y-1 rounded-lg border bg-card p-4 text-sm">
     <h2 className="font-semibold">{words.title} · {draft.name}</h2>
     <p>{draft.track} · {source} · {words.enforcement} · {t.patchPolicy.stops[draft.stop]}</p>
+    <div className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground [overflow-wrap:anywhere]">
+      <strong className="font-medium text-foreground">{words.population}</strong>
+      <ScopeConditions scope={draft.scope} />
+    </div>
     <p>{words[draft.calendar]}</p>
     <p>{words.timing(source, due)}</p>
     <p>{words[draft.source]}</p>

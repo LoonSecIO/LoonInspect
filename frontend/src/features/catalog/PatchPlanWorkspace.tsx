@@ -113,7 +113,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
     </div>
     <div className="flex flex-wrap items-center gap-2">
       {canWrite && <><input aria-label="Patch plan title" className={`${input} min-w-64`} value={title} maxLength={160} onChange={e => setTitle(e.target.value)} />
-        <Button disabled={!selected.length || !!busy || !title.trim()} onClick={() => void build(selected)}>Build plan for {selected.length} selected apps</Button>
+        <Button disabled={!selected.length || !!busy || !title.trim()} onClick={() => void build(selected)}>Build plan for {selected.length} selected {selected.length === 1 ? "app" : "apps"}</Button>
         {selected.length > 0 && <Button variant="ghost" onClick={onClear}>Clear selection</Button>}</>}
       <select aria-label="Saved patch plans" className={`${input} max-w-full`} value={planId ?? ""} onChange={e => onOpen(e.target.value)}>
         <option value="">Open a saved patch plan</option>{plans.map(p => <option key={p.id} value={p.id}>{p.title} · {p.applications.length} apps · {stamp(p.createdAt)}</option>)}
