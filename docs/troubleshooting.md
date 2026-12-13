@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§52, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§53, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -99,6 +99,7 @@ they were written — §9 ends by saying the paths continue at §10.
   back"](#51-the-mac-app-will-not-update-itself-or-quit-to-update-and-did-not-come-back)
 - **§52** ["My passkey is not offered, or it is
   refused"](#52-my-passkey-is-not-offered-or-it-is-refused)
+- **§53** [Mac installation, inventory or managed removal fails](#mac-mgmt)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -6327,3 +6328,29 @@ Behind a reverse proxy, check the forwarded scheme and Host.
 a recovery code or a passkey. Each session proves its own factor. An administrative factor reset ends
 existing sessions. After a downgrade across the passkey migration, sign in with the remaining method
 and register the key again on the upgraded instance.
+
+<a id="mac-mgmt"></a>
+## 53. Mac installation, inventory or managed removal fails
+
+1. **Check the installation type.** The [managed package](../macos/mgmt/README.md) uses
+   `/Library/LoonInspect/bin`. Run `pkgutil --pkg-info io.loonsec.looninspect.managed`.
+   A personal copy or an older DMG can have no receipt and no tools. An extension attribute
+   then returns `unavailable`. Never point the policy at a tool inside a user's app.
+2. **Check the reason for refusal.** For an unsupported system (69), verify Apple silicon and
+   macOS 26 or 27. For permission denied (77), verify the managed policy account. For usage
+   (64), review the tool's `--help`. For an unknown inventory result, retry after startup and
+   check for an older or unresponsive session. For JSON encoding failure (70), retry plain output.
+3. **Running or maintenance in progress (75).** Save work and quit in every login session.
+   Closing a window leaves services running. Wait for any active installer and retry. If the
+   workspace still says it cannot open during maintenance, ask IT to inspect
+   `/var/log/install.log` for the package identifier. An interrupted install between scripts can
+   leave the maintenance reservation behind. After confirming the install has stopped, restart
+   the Mac and verify the receipt and app. If still blocked, report the installer result under §8.
+4. **Wrong build, unmanaged path or failed verification (65).** Check the installed app and
+   both helper paths against the package receipt. Move a closed personal copy aside with its
+   owner's approval. Keep its database and Keychain. Check the expected signing team, package
+   signature, notarization and checksum before retrying. Never force a downgrade.
+5. **Partial removal or I/O failure (74).** Review the named path and free space. If the
+   receipt and managed tool remain, preview again and retry managed removal. If verification
+   still fails, record the package build, tool output and installer error for §8. Preserve
+   the user's files. The interactive clean reset permanently deletes data and cannot repair a PKG.

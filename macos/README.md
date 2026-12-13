@@ -23,6 +23,12 @@ it will not open or start, [docs/troubleshooting.md](../docs/troubleshooting.md)
 | `launcher/loon_backend.py` | The backend's entry in the bundle: `app.serve` plus a watchdog that stops it, and Postgres, if the shell dies. |
 | `launcher/loon_mcp.py` | The bundled stdio MCP adapter: attaches a paired client to this app's authenticated local backend. |
 
+## Managed deployment candidate
+
+[Managed Mac deployment](mgmt/README.md) covers the separate PKG build,
+`looninspect-mgmt`, the read-only `looninspectctl` and managed removal that preserves
+per-user data. Test packages are excluded from published releases.
+
 ## Install and use
 
 For an already-built release, open the DMG and drag **LoonInspect** to **Applications**.
