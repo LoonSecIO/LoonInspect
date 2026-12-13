@@ -99,7 +99,7 @@ they were written — §9 ends by saying the paths continue at §10.
   back"](#51-the-mac-app-will-not-update-itself-or-quit-to-update-and-did-not-come-back)
 - **§52** ["My passkey is not offered, or it is
   refused"](#52-my-passkey-is-not-offered-or-it-is-refused)
-- **§53** [Mac installation, inventory or managed removal fails](#mac-mgmt)
+- **§53** [Mac installation, inventory or managed removal fails](#53-mac-installation-inventory-or-managed-removal-fails)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
