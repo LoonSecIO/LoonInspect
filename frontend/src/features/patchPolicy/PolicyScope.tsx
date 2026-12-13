@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { useAuthStore, useHasPermission } from "@/features/auth/store";
@@ -9,6 +9,7 @@ import { ScopeBar } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import type { PatchPolicyApp } from "@/features/support/patchPolicyFeed";
 import { useLocale } from "@/i18n/LocaleContext";
+import { useKeptState } from "./useKeptState";
 import { policyPlanHref } from "./policyDraft";
 import { isSliderStop } from "./replay";
 import { sourceTrack, type WalkSource } from "./walk";
@@ -103,9 +104,11 @@ export function PolicyScope({ app, source, track, stop, calendar = "published", 
     else next.delete("scale");
     setParams(next, { replace: true });
   }
-  const [planning, setPlanning] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [read, setRead] = useState<{ key: string; apps: Application[] | null; selected?: string }>();
+  // Kept above the walk: a new date rule, window or CVE page redraws the walk, never this panel's
+  // choices. A count already read for the same app and filter is not asked for again.
+  const [planning, setPlanning] = useKeptState("scope.planning", false);
+  const [attempt, setAttempt] = useKeptState("scope.attempt", 0);
+  const [read, setRead] = useKeptState<{ key: string; apps: Application[] | null; selected?: string } | undefined>("scope.read", undefined);
 
   const trackName = app.tracks.find(each => each.track === track)?.label;
   const proposal = canWrite && source !== "public" && isSliderStop(stop) && stop !== "never"
@@ -119,19 +122,20 @@ export function PolicyScope({ app, source, track, stop, calendar = "published", 
   const bundles = JSON.stringify([...new Set(app.bundleIds.map(id => id.trim().toLowerCase()).filter(Boolean))]);
   const key = open && !invalid && bundles !== "[]"
     ? JSON.stringify([user?.tenant?.id, user?.id, app.app, bundles, scope, attempt]) : null;
-  if (read && read.key !== key) setRead(undefined);
+  // A read for another key is never drawn (`apps` below), and is replaced when this key's read lands.
+  const held = read?.key === key;
 
   useEffect(() => {
-    if (!key) return;
+    if (!key || held) return;
     let cancelled = false;
     installedApps(JSON.parse(bundles), scope, () => cancelled)
       .then(apps => { if (!cancelled) setRead({ key, apps }); })
       .catch(() => { if (!cancelled) setRead({ key, apps: null }); });
     return () => { cancelled = true; };
-  }, [key, bundles, scope]);
+  }, [key, held, bundles, scope, setRead]);
 
   if (!canReadApps || !canReadDevices) return children(1, false);
-  const apps = read?.key === key ? read?.apps : undefined;
+  const apps = held ? read?.apps : undefined;
   const selected = apps?.length === 1 ? apps[0] : apps?.find(item => item.appHash === read?.selected);
   const scaled = scale && !!selected;
   const hasRecent = filter.scope?.match === "all" && filter.scope.rules.some(rule =>
