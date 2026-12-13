@@ -9,6 +9,7 @@ import type { Translations } from "@/i18n/en";
 
 export const de: Translations = {
   scopeBar: {
+    dayComparison: (op: "within" | "older", n: number) => op === "within" ? `innerhalb von ${n} ${n === 1 ? "Tag" : "Tagen"}` : `älter als ${n} ${n === 1 ? "Tag" : "Tage"}`,
     title: "Gerätefilter", add: "Bedingung hinzufügen", clear: "Gerätefilter löschen", apply: "Bedingung anwenden", cancel: "Abbrechen",
     invalid: "Der Gerätefilter ist ungültig. Prüfen Sie jede Bedingung oder löschen Sie den Filter und versuchen Sie es erneut.",
     departedHelp: "Ein Gerätefilter umfasst nur aktuelle Macs. Löschen Sie den Gerätefilter, um „Ausgeschiedene anzeigen“ zu verwenden.",

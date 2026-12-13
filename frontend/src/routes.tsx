@@ -1,7 +1,7 @@
 import { GroupDetailPage } from "@/features/smartGroups/GroupDetailPage";
 import { AttributeDetail } from "@/features/attributes/AttributeDetail";
 import { AttributesPage } from "@/features/attributes/AttributesPage";
-import { Navigate, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import { App } from "@/App";
 import { AccountsPage } from "@/features/accounts/AccountsPage";
 import { MyAccountPage } from "@/features/accounts/MyAccountPage";
@@ -40,6 +40,7 @@ import { CatalogPage } from "@/features/catalog/CatalogPage";
 import { VulnerabilitiesPage } from "@/features/vulnerabilities/VulnerabilitiesPage";
 import { VulnerabilityLookupPage } from "@/features/vulnerabilities/VulnerabilityLookupPage";
 import { CompliancePage } from "@/features/compliance/CompliancePage";
+import { LegacyFindingsLink, LegacyPolicyLink, VulnerabilitiesLayout } from "@/features/patchPolicy/VulnerabilitiesLayout";
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
 import { SupportPage } from "@/features/support/SupportPage";
 import { NotFoundPage } from "@/features/errors/NotFoundPage";
@@ -191,38 +192,27 @@ export function AppRoutes() {
           <Route path="posture/macos" element={<OsPosturePage />} />
           <Route path="settings/support" element={<SupportPage />} />
         </Route>
-        {/* The slot #95 reserved and #251 declined to fill, filled (#529). What it waited
-            for was never the per-finding lifecycle records but something the Catalog tab
-            cannot show, and this is it: a fleet ranking the Catalog can only sort over the
-            page in hand. The Catalog's own column stays where it is.
-
-            VULN_READ and NO RequireFlag, deliberately. The flag decides what is LISTED;
-            hidden from the nav means hidden, not refused, so a shared link opens for anyone
-            who may read inventory and renders the corpus banner and its *why* block when
-            nothing answers. Settings › AI above is the other shape — there the flag owns the
-            whole area and the route says so; here a route gate would refuse the very reader
-            the banner exists to explain things to. */}
+        {/* The reference policy uses the app catalog even when no vulnerability corpus is available.
+            Findings retain their own read permission, including shared links when the tab is unlisted. */}
+        <Route path="posture/vulnerabilities" element={<VulnerabilitiesLayout />}>
+          <Route element={<RequirePermission permission={PERMISSIONS.APP_READ} />}>
+            <Route index element={<PatchPolicyPage />} />
+          </Route>
+          <Route element={<RequirePermission permission={PERMISSIONS.VULN_READ} />}>
+            <Route path="findings" element={<VulnerabilitiesPage />} />
+          </Route>
+        </Route>
         <Route element={<RequirePermission permission={PERMISSIONS.VULN_READ} />}>
-          <Route path="posture/vulnerabilities" element={<VulnerabilitiesPage />} />
-          {/* One finding id, and the builds whose answer names it (#533). Same permission, still
-              no flag: an id is a link somebody sends, and the page refuses the shape or names
-              why nothing answers rather than 404ing the reader who followed it. */}
           <Route path="posture/vulnerabilities/:vulnID" element={<VulnerabilityLookupPage />} />
-          {/* The address #95 reserved keeps working, now that /posture is the prefix. */}
-          <Route path="vulnerabilities" element={<Navigate to="/posture/vulnerabilities" replace />} />
+          <Route path="vulnerabilities" element={<LegacyFindingsLink />} />
+        </Route>
+        <Route element={<RequirePermission permission={PERMISSIONS.APP_READ} />}>
+          <Route path="posture/patch-policy" element={<LegacyPolicyLink />} />
         </Route>
         {/* AUDIT_READ, the endpoint's own permission and the sidebar entry's (#536), whole-page per
             docs/data-access-grain.md. No flag: nothing here waits on a corpus. */}
         <Route element={<RequirePermission permission={PERMISSIONS.AUDIT_READ} />}>
           <Route path="posture/compliance" element={<CompliancePage />} />
-        </Route>
-        {/* The first slice of the Patch Policy Lab (#614): a reference replay of a hypothetical Mac,
-            drawn from a file that ships with the build. APP_READ because the picker reads Jamf's
-            patch catalog, which is gated app:read; every role holds it, and the row still shows a
-            gate (#301). No flag: the `patch_policy` switch that once decided whether it was listed
-            was promoted and removed on 2026-11-24, and the address never needed it. */}
-        <Route element={<RequirePermission permission={PERMISSIONS.APP_READ} />}>
-          <Route path="posture/patch-policy" element={<PatchPolicyPage />} />
         </Route>
         {/* Last child on purpose, and inside the shell rather than beside /login: a
             signed-out visitor keeps getting the same sign-in redirect for a typo as

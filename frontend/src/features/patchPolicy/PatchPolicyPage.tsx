@@ -19,6 +19,7 @@ import {
   sourceTrack,
   walkQuery,
   type WalkAnswer,
+  type WalkCalendar,
   type WalkRefusal,
   type WalkSource,
   type WalkYears
@@ -112,9 +113,7 @@ function RefusedWalk({
  * fallback until LoonSec's data is live in production (ruled 2026-11-24), so the page is never blank
  * between a merge and a deploy.
  *
- * It is a reference analysis of a hypothetical Mac. Nothing here reads this organization's
- * inventory: the catalog read takes title names and bundle IDs and ignores the device counts that
- * ride with them, and a walk reads no device.
+ * The walk models one hypothetical Mac. Only the optional scope controls request inventory counts.
  */
 export function PatchPolicyPage() {
   const { t } = useLocale();
@@ -164,12 +163,19 @@ export function PatchPolicyPage() {
   const listed = apps ?? [];
 
   // --- the walk mode's choices, from the address ---
-  const appId: string | null = params.get("app") ?? (walking ? listed.at(0)?.app : REPLAY_INDEX.at(0)?.id) ?? null;
+  const askedSource = params.get("source");
+  const firstAvailable = params.get("calendar") === "reference" ? undefined : (isWalkSource(askedSource) ? [askedSource] : WALK_SOURCES)
+    .map(source => listed.find(item => sourceTrack(item, source, defaultTrack(item) ?? "")?.available))
+    .find(Boolean);
+  const appId = params.get("app") ?? (walking ? (firstAvailable ?? listed.at(0))?.app : REPLAY_INDEX.at(0)?.id) ?? null;
   const app = listed.find((each) => each.app === appId) ?? null;
   const track = app ? (params.get("track") ?? defaultTrack(app)) : null;
   const trackKnown = app !== null && app.tracks.some((each) => each.track === track);
-  const askedSource = params.get("source");
-  const source: WalkSource = isWalkSource(askedSource) ? askedSource : "public";
+  const preferred = app && track ? WALK_SOURCES.find(each => sourceTrack(app, each, track)?.available) : undefined;
+  const source: WalkSource = isWalkSource(askedSource) ? askedSource : preferred ?? "public";
+  const choice = params.get("calendar");
+  const calendar: WalkCalendar | undefined = choice === "reference" || isDefinitionId(asked)
+    ? undefined : choice === "complete" ? "complete" : "published";
   const askedYears = Number(params.get("years"));
   const years: WalkYears = isWalkYears(askedYears) ? askedYears : 2;
   const align = params.get("align") === "common";
@@ -177,7 +183,7 @@ export function PatchPolicyPage() {
   const usable = app !== null && track !== null && trackKnown && sourceTrack(app, source, track)?.available === true;
   // The request as its query string: the one value the walk's effect depends on, so the same
   // choices never ask twice.
-  const key = usable && app && track ? walkQuery({ app: app.app, track, source, years, align, page }) : null;
+  const key = usable && app && track ? walkQuery({ app: app.app, track, source, years, align, page, calendar }) : null;
   // Keyed by the request it answers, so a walk is never drawn under another choice while the next
   // one loads, and the effect has nothing to reset (#15, #479).
   const [walked, setWalked] = useState<{ key: string; answer: WalkAnswer } | null>(null);
@@ -216,8 +222,12 @@ export function PatchPolicyPage() {
       if (value === null) next.delete(name);
       else next.set(name, value);
     }
-    if (Object.keys(changes).some((name) => ["app", "track", "source", "years", "align"].includes(name))) next.delete("page");
+    if (Object.keys(changes).some((name) => ["app", "track", "source", "years", "align", "calendar"].includes(name))) next.delete("page");
     if ("app" in changes) next.delete("track");
+    // An implicit app stays selected when the available feed or date rule changes.
+    if (app && !next.has("app") && ("source" in changes || "calendar" in changes || "track" in changes)) {
+      next.set("app", app.app);
+    }
     latest.current = next;
     setParams(next, { replace: true });
   };
@@ -226,12 +236,7 @@ export function PatchPolicyPage() {
   const trackLabel = app?.tracks.find((each) => each.track === track)?.label ?? track ?? "";
 
   return (
-    <section className="space-y-6">
-      <div>
-        <p className="text-sm font-medium text-muted-foreground">{copy.eyebrow}</p>
-        <h1 className="text-3xl font-bold tracking-tight">{copy.title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{copy.description}</p>
-      </div>
+    <section className="space-y-4">
       {appsRead === null && <p className="text-sm text-muted-foreground">{words.appsLoading}</p>}
       {appsRead?.failed && <p className="max-w-3xl text-sm text-destructive">{words.appsFailed(appsRead.failed.status)}</p>}
       {feed && !walking && <p className="max-w-3xl text-sm">{words.fallback(describeFeed(feed, t.support.patchPolicyFeed))}</p>}
@@ -240,8 +245,24 @@ export function PatchPolicyPage() {
           {describeFeed(feed, t.support.patchPolicyFeed)}
         </p>
       )}
+      {app && (
+        <WalkControls
+          app={app}
+          track={track ?? ""}
+          source={source}
+          years={years}
+          align={align}
+          calendar={calendar}
+          onCalendar={next => set({ calendar: next, ...(isDefinitionId(asked) ? { policy: null } : {}) })}
+          onTrack={next => set({ track: next })}
+          onSource={next => set({ source: next })}
+          onYears={next => set({ years: next === 2 ? null : String(next) })}
+          onAlign={next => set({ align: next ? "common" : null })}
+          words={words}
+        />
+      )}
       {appsRead !== null && (
-        <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <div className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
           {/* Stays beside the walk on a wide screen, under the navbar, while the tables scroll. */}
           <div className="space-y-2 lg:sticky lg:top-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] lg:self-start">
             <AppPicker
@@ -264,18 +285,6 @@ export function PatchPolicyPage() {
               {app && (
                 <>
                   {esrFoldedIn(app, titles ?? []) && <p className="text-sm text-muted-foreground">{words.esrNotInData(app.name)}</p>}
-                  <WalkControls
-                    app={app}
-                    track={track ?? ""}
-                    source={source}
-                    years={years}
-                    align={align}
-                    onTrack={(next) => set({ track: next })}
-                    onSource={(next) => set({ source: next === "public" ? null : next })}
-                    onYears={(next) => set({ years: next === 2 ? null : String(next) })}
-                    onAlign={(next) => set({ align: next ? "common" : null })}
-                    words={words}
-                  />
                   {!trackKnown && (
                     <p className="text-sm">{words.unknownTrack(app.name, track ?? "", app.tracks.map((each) => each.label).join(", "))}</p>
                   )}
@@ -291,9 +300,10 @@ export function PatchPolicyPage() {
                   )}
                   {answer?.walk && (
                     <WalkView
+                      selectedApp={app}
                       walk={answer.walk}
                       stop={asked ?? SLIDER_STOPS[0]}
-                      onStop={(next) => set({ policy: next })}
+                      onStop={next => set({ policy: next, ...(!calendar ? { calendar: "reference" } : {}) })}
                       onPage={(next) => set({ page: next > 1 ? String(next) : null })}
                       copy={copy}
                       words={words}

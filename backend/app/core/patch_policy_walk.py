@@ -875,6 +875,12 @@ class _Prepared:
     # (CVE, line, fix).
     dated_on_line: dict[str, list[int]]
     effective_fixes: dict[tuple[str, str, int], tuple[int | None, str]]
+    end_of_day: bool = False
+
+    @property
+    def opening_history(self) -> int:
+        # After enforcement at the close of day 60, day 61 is the first full updated day.
+        return LONGEST_WAIT + int(self.end_of_day)
 
 
 def _source_words(timeline: _Timeline) -> str:
@@ -1116,9 +1122,10 @@ def _window(prepared: _Prepared, years: int, until: Any, common: Sequence[Any] |
         starts.append(
             (
                 TIMELINE_COVERAGE,
-                first_day + dt.timedelta(days=LONGEST_WAIT),
+                first_day + dt.timedelta(days=prepared.opening_history),
                 f"The first {label} release the timeline from {timeline.name} makes available is "
-                f"{prepared.versions[first_index].v} on {first_day}, and the 60-day stop needs {LONGEST_WAIT} days of it.",
+                f"{prepared.versions[first_index].v} on {first_day}, and the 60-day stop needs "
+                f"{prepared.opening_history} days of it.",
             )
         )
         if prepared.ceiling_line is not None:
@@ -1135,9 +1142,9 @@ def _window(prepared: _Prepared, years: int, until: Any, common: Sequence[Any] |
             starts.append(
                 (
                     LINE_START,
-                    line_day + dt.timedelta(days=LONGEST_WAIT),
+                    line_day + dt.timedelta(days=prepared.opening_history),
                     f"{label} begins with {prepared.versions[line_index].v} on {line_day}, and the 60-day stop needs "
-                    f"{LONGEST_WAIT} days of it.",
+                    f"{prepared.opening_history} days of it.",
                 )
             )
         try:
@@ -1149,8 +1156,9 @@ def _window(prepared: _Prepared, years: int, until: Any, common: Sequence[Any] |
             starts.append(
                 (
                     CHANNEL_START,
-                    channel_start + dt.timedelta(days=LONGEST_WAIT),
-                    f"The {channel} channel begins on {channel_start}, and the 60-day stop needs {LONGEST_WAIT} days of it.",
+                    channel_start + dt.timedelta(days=prepared.opening_history),
+                    f"The {channel} channel begins on {channel_start}, and the 60-day stop needs "
+                    f"{prepared.opening_history} days of it.",
                 )
             )
         ends.append(
@@ -1221,13 +1229,12 @@ def _promotion_runs(prepared: _Prepared) -> list[tuple[int, int, dt.date]]:
 def _reach(prepared: _Prepared, since: dt.date, until: dt.date) -> dict[str, Any]:
     """The versions a device in this view could install, and how many of them the document lists.
 
-    A device installs a release at most 60 days after it becomes available, so every release a
-    stop installs inside [since, until] became available in [since - 60, until]. (The release a
+    Look back through the longest delay, including the last enforcement day for a planning view. (The release a
     slow device opens the window on can be older, and counts only when it falls in that span.) A
     matched version counts once (by its place in the list), only on the track's path, on the day
     it becomes available; an unmatched one counts on the earliest day the timeline gives it, and
     always, because nothing places it on a line. Refused above `UNMATCHED_LIMIT` (plan 4.4)."""
-    first = since - dt.timedelta(days=LONGEST_WAIT)
+    first = since - dt.timedelta(days=prepared.opening_history)
     matched = sorted({index for index, day in prepared.available if first <= day <= until})
     unmatched = sorted(key for key, day in prepared.join.unmatched_dates.items() if day is not None and first <= day <= until)
     total = len(matched) + len(unmatched)
@@ -1270,9 +1277,11 @@ def window_for(
     years: int = DEFAULT_YEARS,
     until: Any = None,
     common: Sequence[Any] | None = None,
+    calendar: str | None = None,
 ) -> dict[str, Any]:
     """The window one timeline allows, without walking it: for aligning several views (`common`)."""
     prepared = _prepare(document, app, track, timeline, compat_v1=False)
+    prepared.end_of_day = calendar is not None
     return _checked_window(prepared, years, until, common)[2]
 
 
@@ -1697,6 +1706,19 @@ def _asked(stops: Sequence[str] | None, compat_v1: bool) -> tuple[str, ...]:
     return tuple(stop for stop in known if stop in stops)
 
 
+def _planning_dates(prepared: _Prepared, calendar: str) -> None:
+    """Choose a reporting date for this run only. Missing readiness dates stay missing."""
+    prepared.end_of_day = True
+    for row in prepared.rows:
+        if calendar == "published" or row.exclusion:
+            row.clock_day = row.published
+            row.clock = CLOCK_PUBLISHED if row.published else None
+        else:
+            # The feed's first verified configuration, impact and non-rejected status.
+            row.clock_day = max(row.published, row.detectable) if row.published and row.detectable else None
+            row.clock = CLOCK_DETECTABLE if row.clock_day else None
+
+
 def walk(
     document: Any,
     *,
@@ -1708,6 +1730,7 @@ def walk(
     until: Any = None,
     common: Sequence[Any] | None = None,
     compat_v1: bool = False,
+    calendar: str | None = None,
 ) -> dict[str, Any]:
     """Walk one app track over one timeline, for each stop and built-in policy definition in `stops`
     (every one of `POLICIES` when it is None; conformance mode walks the stops only). A pure function
@@ -1721,12 +1744,21 @@ def walk(
     run on this data is the one exception: it is named in `policy_refusals` with its sentence, and
     every stop is walked as without it.
     """
+    if calendar is not None:
+        if calendar not in ("published", "complete") or compat_v1 or (stops and set(stops) - set(STOPS)):
+            raise WalkRefused(REFUSED_REQUEST, "End-of-day planning requires a published or complete calendar and fixed stops.")
+        if stops is None:
+            stops = STOPS
     stops = _asked(stops, compat_v1)
     prepared = _prepare(document, app, track, timeline, compat_v1)
+    if calendar is not None:
+        _planning_dates(prepared, calendar)
     since, until_day, window, reach = _checked_window(prepared, years, until, common)
     judge = _Judge(prepared)
 
-    every = {stop: _steps(stop, prepared.available, since, until_day) for stop in STOPS}
+    # Keep actual availability, release and CVE dates intact. Only the installed state moves.
+    effective = [(i, day + _DAY) for i, day in prepared.available] if prepared.end_of_day else prepared.available
+    every = {stop: _steps(stop, effective, since, until_day) for stop in STOPS}
     visited = {prepared.versions[index].line for steps in every.values() for _, index in steps if index is not None}
 
     placed: dict[str, list[_Row]] = {"before": [], "in": [], "after": [], "unclocked": []}
@@ -1876,12 +1908,33 @@ def walk(
             "release_date": prepared.timeline.clock or f"The date the timeline from {prepared.timeline.name} gives each release.",
         },
     }
+    if calendar is not None:
+        result["inputs"]["calendar"] = calendar
+        rule = (
+            "Start on the publication day."
+            if calendar == "published"
+            else "Start on the later of publication and the first verified configuration, impact and non-rejected status. "
+            "Undated records are counted separately. Explicit exclusions remain listed by publication."
+        )
+        result["clocks"]["cve"] = rule
+        result["definitions"].update(
+            cve_clock=rule,
+            join=DEFINITIONS["join"].replace("60 days before", f"{prepared.opening_history} days before"),
+            window=DEFINITIONS["window"].replace("60 days after", f"{prepared.opening_history} days after"),
+            series="Open counts every listed class on its selected calendar. New includes reaching the selected CVE "
+            "date or entering an affected range. Resolved counts the first full day after enforcement.",
+            input_id=DEFINITIONS["input_id"] + " Includes the selected planning calendar.",
+            install="Enforce at the end of UTC day D after availability. Install dates show the first full updated day (D+1).",
+            steady_state="Open on the latest release effective by the first day. Never holds its opening version.",
+            by_severity="Each day's open records by reported severity. Unknown includes every other or missing rating.",
+        )
     result["input_id"] = input_id(
         document,
         app=app,
         track=track,
         timeline=prepared.timeline,
         stops=stops,
+        calendar=calendar,
         years=years,
         until=until,
         common=common,
@@ -1952,6 +2005,7 @@ def _run_stop(
     starts = {start for start, _ in steps}
     days = (until - since).days + 1
     open_delta = [0] * (days + 1)
+    bands = {key: [0] * (days + 1) for key in ("low", "medium", "high", "critical", "unknown")} if prepared.end_of_day else {}
     new = [0] * days
     resolved = [0] * days
     reasons = {BECAME_DETECTABLE: [0] * days, ENTERED_RANGE: [0] * days}
@@ -2014,7 +2068,13 @@ def _run_stop(
         for at, (first, last) in enumerate(found):
             offset = (first - since).days
             open_delta[offset] += 1
-            open_delta[(last - since).days + 1] -= 1
+            end = (last - since).days + 1
+            open_delta[end] -= 1
+            if bands:
+                severity = str(row.raw.get("severity")).lower()
+                band = bands.get(severity, bands["unknown"])
+                band[offset] += 1
+                band[end] -= 1
             if klass == CARRIED_IN and at == 0:
                 opening += 1
             else:
@@ -2026,6 +2086,9 @@ def _run_stop(
     series_open, running = [], 0
     for offset in range(days):
         running += open_delta[offset]
+        if offset:
+            for band in bands.values():
+                band[offset] += band[offset - 1]
         series_open.append(running)
     resolution_days = sorted(since + dt.timedelta(days=offset) for offset in range(days) if resolved[offset])
     if any(day not in starts for day in resolution_days):
@@ -2055,6 +2118,7 @@ def _run_stop(
         "series": {
             "opening": opening,
             "open": series_open,
+            **({"by_severity": {key: values[:-1] for key, values in bands.items()}} if bands else {}),
             "new": new,
             "resolved": resolved,
             "new_by_reason": reasons,
@@ -2124,12 +2188,13 @@ def input_id(
     until: Any = None,
     common: Sequence[Any] | None = None,
     compat_v1: bool = False,
+    calendar: str | None = None,
 ) -> str:
     """The memo key: the digest of what the walk reads. The observations enter as their digest,
     which is order-free, so a timeline listed in another order is the same input. `stops` is the
     stops and definitions asked for, every one of them when it is None, as `walk` reads it."""
     read = timeline if isinstance(timeline, _Timeline) else _timeline(timeline)
-    known = STOPS if compat_v1 else POLICIES
+    known = STOPS if compat_v1 or calendar is not None else POLICIES
     asked = known if stops is None else stops
     return digest(
         {
@@ -2146,6 +2211,7 @@ def input_id(
                 "digest": read.digest,
             },
             "stops": [stop for stop in known if stop in asked],
+            **({"calendar": calendar} if calendar is not None else {}),
             "window": {
                 "years": years,
                 "until": _iso(day_of(until)),
@@ -2201,6 +2267,8 @@ def _parity(prepared: _Prepared, result: dict[str, Any], years: int, until: Any,
     """Plan 4.7: the public walk at the unaligned default window must equal the document's check, for
     every stop and built-in definition walked: a definition is held to its entry exactly as a stop is,
     and one the check lacks is refused as a missing stop's entry is, never drawn unchecked."""
+    if result["inputs"].get("calendar"):
+        return {"state": CHECK_NOT_APPLICABLE, "detail": "The published check covers the reference calendar only."}
     if prepared.compat_v1 or prepared.timeline.source != PUBLIC or until is not None or common:
         return {"state": CHECK_NOT_APPLICABLE, "detail": "Parity is held on LoonSec's published dates at the default window."}
     entry = (prepared.track.get("check") or {}).get(f"{years}y")
@@ -2297,6 +2365,11 @@ def invariant_failures(result: Mapping[str, Any]) -> list[str]:
         )
         series = policy["series"]
         open_, new, resolved = series["open"], series["new"], series["resolved"]
+        if result["inputs"].get("calendar"):
+            expect(
+                [sum(day) for day in zip(*series["by_severity"].values(), strict=True)] == open_,
+                f"{prefix}.series: severity totals do not sum to open",
+            )
         expect(len(open_) == result["window"]["days"], f"{prefix}.series covers {len(open_)} days, not the window's")
         expect(
             bool(open_) and open_[0] == series["opening"] + new[0] - resolved[0],

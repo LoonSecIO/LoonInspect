@@ -32,7 +32,7 @@ export interface ReplayViewProps {
 
 type Shown = "all" | "never_seen" | "exposed";
 
-const card = "rounded-lg border bg-card p-4";
+const summary = "cursor-pointer py-1 text-sm font-medium hover:text-primary";
 const heading = "text-xs font-medium uppercase tracking-wide text-muted-foreground";
 const cell = "px-3 py-2";
 // Every stop side by side: tighter, as on the walk view, so the German headings fit whole.
@@ -69,6 +69,37 @@ function fixWords(fix: NamedFix, copy: PatchPolicyCopy, withRange: boolean): str
   return range ? `${said}, ${copy.affected(range)}` : said;
 }
 
+/** Keep publication dates as calendar days, independent of browser time zone. */
+function published(value: unknown) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
+
+/** The eight bars line up with the eight buttons above. The file supplies one total per policy. */
+function ReplayComparison({ replay, stop, copy }: Pick<ReplayViewProps, "replay" | "stop" | "copy">) {
+  const total = replay.counts.cves_replayed;
+  return (
+    <figure className="mt-2">
+      <div className="grid grid-cols-8 border-b text-center text-xs tabular-nums">
+        {SLIDER_STOPS.map(each => {
+          const count = replay.policies[each].exposed;
+          const selected = stop === each;
+          return (
+            <div key={each} aria-current={selected || undefined}
+              className={selected ? "font-bold text-primary" : "text-muted-foreground"}>
+              <span className="sr-only">{copy.stops[each]} · </span>{copy.num(count)}
+              <div aria-hidden="true" className="mt-1 flex h-14 items-end justify-center">
+                <div className={`w-2/3 max-w-12 rounded-t-sm ${selected ? "bg-primary" : "bg-muted-foreground/50"}`}
+                  style={{ height: `${total ? 100 * count / total : 0}%` }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <figcaption className="pt-1 text-center text-xs text-muted-foreground">{copy.replayChart}</figcaption>
+    </figure>
+  );
+}
+
 export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewProps) {
   const [shown, setShown] = useState<Shown>("all");
   const policy = replay.policies[stop];
@@ -85,8 +116,8 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
     (each: unknown) => typeof each === "object" && each !== null && (each as { reason?: unknown }).reason === "promotion_table"
   );
   const behind = replay.early_stable_choice?.promotion_table_behind_timeline === true && !cutAtPromotionTable;
-  // NVD's status per CVE, for the excluded list: the exclusion rows do not carry it, their ledger rows do.
-  const statusOf = new Map(replay.ledger.map((row) => [row.cve_id, typeof row.status === "string" && row.status !== "" ? row.status : null]));
+  // The ledger carries the excluded rows' status and can also supply a missing publication date.
+  const ledgerById = new Map(replay.ledger.map(row => [row.cve_id, row]));
   const rows = replayedRows(replay).filter((row) => shown === "all" || row.outcomes?.[stop]?.outcome === shown);
   const filters: [Shown, string, number][] = [
     ["all", copy.filterAll, replayed],
@@ -102,69 +133,77 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
   const superseded = replay.definitions[SUPERSEDED_POLICY];
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="rounded-lg border border-foreground/30 p-3 text-sm">
-        <b className="block">{copy.referenceTitle}</b>
-        <KeepDates text={copy.reference(appName, line, replay.window.since, replay.window.until)} />
-        <span className="block pt-1">{copy.sources(timeline.name)}</span>
-        {timeline.edition === "release" && <span className="block pt-1">{copy.releaseChannelOnly(appName)}</span>}
-        {cut && <span className="block pt-1"><KeepDates text={copy.shortened(replay.window.until, cut.requested)} /></span>}
+    <div className="min-w-0 space-y-3">
+      <div className="space-y-1 text-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-1">
+          <strong>{appName} {line}</strong>
+          <span className="tabular-nums"><KeepDates text={`${replay.window.since} → ${replay.window.until}`} /></span>
+        </div>
+        <p>{copy.referenceTitle}</p>
+        <p className="text-xs text-muted-foreground">{timeline.name} · {copy.cveClock}</p>
+        {timeline.edition === "release" && <p>{copy.replayReleaseOnly}</p>}
+        {cut && <p>{copy.replayWindowCut}{cut.requested && <> · <KeepDates text={copy.asked(cut.requested)} /></>}</p>}
+        {waits && stop !== "never" && <p>{copy.replayPromotion}</p>}
+        {waits && behind && <p>{copy.promotionTableBehind}</p>}
+        <details className="space-y-1 text-muted-foreground">
+          <summary className={summary}>{copy.replayDetails}</summary>
+          <p><KeepDates text={copy.reference(appName, line, replay.window.since, replay.window.until)} /></p>
+          <p>{copy.sources(timeline.name)}</p>
+          {timeline.edition === "release" && <p>{copy.releaseChannelOnly(appName)}</p>}
+          {cut && <p><KeepDates text={copy.shortened(replay.window.until, cut.requested)} /></p>}
+          {waits && stop !== "never" && <p>{copy.waitsForPromotion}</p>}
+        </details>
       </div>
 
-      <PolicySlider stop={stop} onStop={onStop} copy={copy}>
-        {waits && stop !== "never" && <p className="pt-1 text-sm text-muted-foreground">{copy.waitsForPromotion}</p>}
-        {waits && behind && <p className="pt-1 text-sm text-muted-foreground">{copy.promotionTableBehind}</p>}
-      </PolicySlider>
+      <PolicySlider stop={stop} onStop={onStop} copy={copy}
+        control={<ReplayComparison replay={replay} stop={stop} copy={copy} />} />
 
-      <div className={card}>
-        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-5xl font-bold tabular-nums sm:text-6xl">{copy.num(policy.never_seen)}</span>
-          <span className="text-xl text-muted-foreground tabular-nums">{copy.of} {copy.num(replayed)}</span>
-          <span className="text-xl font-semibold">{copy.neverSeenLabel}</span>
+      <div className="@container space-y-2 rounded-lg border bg-card p-4">
+        <p className="flex flex-wrap items-baseline gap-x-2 font-semibold" aria-live="polite">
+          <span className="text-3xl tabular-nums">{copy.num(policy.never_seen)}</span>
+          <span className="text-muted-foreground tabular-nums">{copy.of} {copy.num(replayed)}</span>
+          <span>{copy.neverSeenLabel}</span>
         </p>
-        {/* As on the walk view: the never stop's device keeps its first version, so its never seen is split
-            by why, already fixed in that version or outside every range NVD names. */}
-        <p className="pt-3 text-sm">
-          {stop === "never"
+        <p className="text-sm text-muted-foreground">{copy.replayCoverage(replayed, inWindow, excluded)}</p>
+        {stop === "never" && policy.never_seen_outside_affected_range > 0 && <p className="text-sm">{copy.replayRangeWarning}</p>}
+        <div className="grid grid-cols-2 gap-3 border-t pt-3 @xl:grid-cols-4">
+          {tiles.map(([label, value, hint]) => (
+            <details key={label} className="min-w-0 text-xs text-muted-foreground">
+              <summary className="cursor-pointer">
+                <span className="inline-block min-h-8 max-w-[calc(100%_-_1rem)] align-top">{label}</span>
+                <span className="block break-words text-xl font-semibold text-foreground tabular-nums">{copy.num(value)}</span>
+              </summary>
+              {hint}
+            </details>
+          ))}
+        </div>
+        <details className="space-y-1 border-t pt-1 text-sm text-muted-foreground">
+          <summary className={summary}>{copy.replayMetrics}</summary>
+          <p>{copy.neverSeenSaid}</p>
+          <p>{stop === "never"
             ? copy.neverStays(policy.initial_version, policy.never_seen, policy.never_seen_outside_affected_range)
-            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, copy.stops[stop])}
-        </p>
-        <p className="pt-1 text-sm">{copy.denominators(replayed, inWindow, excluded)}</p>
-        <p className="pt-1 text-sm text-muted-foreground">{copy.neverSeenSaid}</p>
+            : copy.outside(policy.never_seen_outside_affected_range, policy.never_seen, copy.stops[stop])}</p>
+          <p>{copy.denominators(replayed, inWindow, excluded)}</p>
+          <p>{copy.versions(policy.initial_version, policy.final_version)}</p>
+          {changed !== undefined && <p>{copy.branchChoice(changed)}</p>}
+        </details>
       </div>
 
-      {/* Four abreast only from 1280 px: beside the app list at 1024 px a tile is narrower than a
-          six-digit German figure ("134.587"), which then ran under the next tile. */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {tiles.map(([label, value, hint]) => (
-          <div key={label} className="min-w-0 rounded-lg border bg-card p-3">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            <p className="break-words text-2xl font-semibold tabular-nums">{copy.num(value)}</p>
-            <p className="text-xs text-muted-foreground">{hint}</p>
-          </div>
-        ))}
-      </div>
+      {policy.installs.length > 0 && (
+        <details>
+          <summary className={summary}>{copy.installs(policy.installs.length)}</summary>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-x-3 pt-1 font-mono text-xs">
+            {policy.installs.map((install) => (
+              <li key={`${install.version} ${install.date}`}>
+                {install.version} · <span className="whitespace-nowrap">{install.date}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
-      <div className="space-y-1 text-sm text-muted-foreground">
-        <p>{copy.versions(policy.initial_version, policy.final_version)}</p>
-        {changed !== undefined && <p>{copy.branchChoice(changed)}</p>}
-        {policy.installs.length > 0 && (
-          <details>
-            <summary className="cursor-pointer">{copy.installs(policy.installs.length)}</summary>
-            {/* As many columns as fit one update a line, and a date never wraps at its hyphens. */}
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-x-3 pt-1 font-mono text-xs">
-              {policy.installs.map((install) => (
-                <li key={`${install.version} ${install.date}`}>
-                  {install.version} · <span className="whitespace-nowrap">{install.date}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </div>
-
-      <div className="space-y-1">
-        <h2 className={heading}>{copy.compareHeading}</h2>
+      <details>
+        <summary className={summary}>{copy.compareHeading}</summary>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full min-w-[38rem] text-sm">
             <thead className="border-b bg-muted/30 text-left text-muted-foreground">
@@ -191,34 +230,32 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
             </tbody>
           </table>
         </div>
-      </div>
+      </details>
 
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className={heading}>{copy.ledgerHeading}</h2>
-          <div className="flex gap-1">
-            {filters.map(([key, label, count]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={key === shown}
-                onClick={() => setShown(key)}
-                className={`rounded-md border px-2 py-1 text-xs ${key === shown ? "border-foreground font-semibold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                {label} ({copy.num(count)})
-              </button>
-            ))}
-          </div>
+      <details className="space-y-2">
+        <summary className={summary}>{copy.ledgerHeading} ({copy.num(replayed)})</summary>
+        <div className="flex flex-wrap gap-1">
+          {filters.map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={key === shown}
+              onClick={() => setShown(key)}
+              className={`rounded-md border px-2 py-1 text-xs ${key === shown ? "border-foreground font-semibold" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {label} ({copy.num(count)})
+            </button>
+          ))}
         </div>
         {/* A floor on the width: a phone scrolls the table inside its box and no cell folds to a letter a line.
             Words wrap at their spaces, never inside a word ("(inclu-ding)"), and a date stays whole. */}
         <div className="max-h-[32rem] overflow-auto rounded-lg border bg-card">
           <table className="w-full min-w-[38rem] text-sm">
-            <thead className="sticky top-0 border-b text-left text-muted-foreground">
+            <thead className="sticky top-0 border-b bg-card text-left text-muted-foreground">
               <tr>
-                {/* The outcome sits beside the CVE, so it is the column a phone shows before any sideways scroll. */}
-                {[copy.colCve, copy.colOutcome(copy.stops[stop]), copy.colPublished, copy.colSeverity, copy.colFix(line)].map((label, index) => (
-                  <th key={label} className={`${ledger} ${head} ${index === 0 || index === 2 || index === 3 ? fit : ""}`}>{label}</th>
+                {/* Both lists put publication beside the ID so the date stays in view on a phone. */}
+                {[copy.colCve, copy.colPublished, copy.colOutcome(copy.stops[stop]), copy.colSeverity, copy.colFix(line)].map((label, index) => (
+                  <th key={label} className={`${ledger} ${head} ${index === 0 || index === 1 || index === 3 ? fit : ""}`}>{label}</th>
                 ))}
               </tr>
             </thead>
@@ -228,8 +265,8 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
                 return (
                   <tr key={row.cve_id} className="border-b align-top last:border-0">
                     <td className={`${ledger} whitespace-nowrap font-mono text-xs`}>{row.cve_id}</td>
+                    <td className={`${ledger} whitespace-nowrap tabular-nums`}>{published(row.published) ?? copy.dateUnavailable}</td>
                     <td className={ledger}><KeepDates text={outcomeWords(row.outcomes?.[stop], copy)} /></td>
-                    <td className={`${ledger} whitespace-nowrap tabular-nums`}>{row.published ?? "—"}</td>
                     <td className={ledger}>{severityLabel(row.severity, copy)}</td>
                     <td className={`${ledger} tabular-nums`}>
                       {fixes.length === 0 ? (
@@ -246,10 +283,10 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
             </tbody>
           </table>
         </div>
-      </div>
+      </details>
 
-      <div className="space-y-1">
-        <h2 className={heading}>{copy.exclusionsHeading(excluded)}</h2>
+      <details className="space-y-2">
+        <summary className={summary}>{copy.exclusionsHeading(excluded)}</summary>
         <p className="text-sm text-muted-foreground">{copy.exclusionsSaid}</p>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
@@ -274,38 +311,40 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
           </table>
         </div>
         {replay.exclusions.cves.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer text-muted-foreground">{copy.excludedList(excluded)}</summary>
-            <div className="mt-1 overflow-x-auto rounded-lg border bg-card">
-              {/* Words wrap at their spaces: hyphenated, the reasons squeezed to syllables beside the detail. */}
-              <table className="w-full min-w-[36rem] text-sm">
-                <thead className="border-b bg-muted/30 text-left text-muted-foreground">
-                  <tr>
-                    {/* The CVE id, the day and NVD's status shrink to fit; the reason and the detail take the room. */}
-                    {[copy.colCve, copy.colPublished, copy.colReason, copy.colStatus, copy.colDetail].map((label, index) => (
-                      <th key={label} className={`${cell} ${head} ${index === 2 || index === 4 ? "" : fit}`}>{label}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {replay.exclusions.cves.map((row) => (
+          <div className="max-h-[32rem] overflow-auto rounded-lg border bg-card">
+            {/* Words wrap at their spaces: hyphenated, the reasons squeezed to syllables beside the detail. */}
+            <table className="w-full min-w-[36rem] text-sm">
+              <caption className="sr-only">{copy.excludedList(excluded)}</caption>
+              <thead className="sticky top-0 border-b bg-card text-left text-muted-foreground">
+                <tr>
+                  {/* The CVE id, the day and NVD's status shrink to fit; the reason and the detail take the room. */}
+                  {[copy.colCve, copy.colPublished, copy.colReason, copy.colStatus, copy.colDetail].map((label, index) => (
+                    <th key={label} className={`${cell} ${head} ${index === 2 || index === 4 ? "" : fit}`}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {replay.exclusions.cves.map(row => {
+                  const source = ledgerById.get(row.cve_id);
+                  const day = published(row.published) ?? published(source?.published);
+                  return (
                     <tr key={row.cve_id} className="border-b align-top last:border-0">
                       <td className={`${cell} whitespace-nowrap font-mono text-xs`}>{row.cve_id}</td>
-                      <td className={`${cell} whitespace-nowrap tabular-nums`}>{row.published ?? "—"}</td>
+                      <td className={`${cell} whitespace-nowrap tabular-nums`}>{day ?? copy.dateUnavailable}</td>
                       <td className={cell}>{row.reason ? (copy.reasons[row.reason] ?? row.reason) : "—"}</td>
-                      <td className={`${cell} whitespace-nowrap`}>{statusOf.get(row.cve_id) ?? "—"}</td>
+                      <td className={`${cell} whitespace-nowrap`}>{typeof source?.status === "string" && source.status ? source.status : "—"}</td>
                       <td className={`${cell} text-muted-foreground [overflow-wrap:anywhere]`}>{row.detail ? <KeepDates text={row.detail} /> : "—"}</td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-      </div>
+      </details>
 
       <details className="text-sm">
-        <summary className="cursor-pointer text-muted-foreground">{copy.definitionsHeading}</summary>
+        <summary className={summary}>{copy.definitionsHeading}</summary>
         <div className="space-y-3 pt-2">
           {([[copy.definitions, replay.definitions], [copy.clocks, replay.clocks]] as const).map(([label, entries]) => (
             <div key={label} className="space-y-1">
@@ -337,8 +376,8 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
         </div>
       </details>
 
-      <div className={`${card} space-y-2 text-sm`}>
-        <h2 className={heading}>{copy.evidenceHeading}</h2>
+      <details className="space-y-2 text-sm">
+        <summary className={summary}>{copy.evidenceHeading}</summary>
         <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted-foreground">{copy.evidenceWindow}</dt>
           <dd className="space-y-0.5">
@@ -372,7 +411,7 @@ export function ReplayView({ replay, appName, stop, onStop, copy }: ReplayViewPr
           <dd className="break-all font-mono text-xs">{replay.run_id}</dd>
         </dl>
         <p className="text-muted-foreground">{copy.releaseDatesSaid}</p>
-      </div>
+      </details>
     </div>
   );
 }

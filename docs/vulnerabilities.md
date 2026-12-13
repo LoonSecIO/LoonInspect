@@ -15,6 +15,13 @@ delivery of the corpus re-ruled 2026-09-10 (§2) · Wire keys obey the frozen vo
 > preview implements retained selections and evidence; its concurrency behavior and
 > remaining activation gate are recorded in [the validation record](vulnerability-scale-validation.md).
 
+**Posture › Vulnerabilities** opens [Patch policy](patch-policy.md) for readers with
+`app:read`. Use it to compare update schedules for a reference Mac. **Current findings**
+(`vuln:read`) shows the installed builds assessed against the organization's corpus.
+The two tabs use separate data. A policy projection cannot establish which CVEs are open
+on a particular Mac. For a missing tab or a corpus awaiting assessment, see
+[troubleshooting.md](troubleshooting.md) §18.
+
 This document exists because the vulnerability design lived in a session record and two
 issue comments, and a contract that lives only in a session record is one that gets
 re-argued by whoever builds it. Everything below is a decision with an argument.
@@ -330,7 +337,7 @@ retry-stability, which is what the clause above exists for.
 *never*; only the basis differs.
 
 **The reserved sibling now exists — on the page, not on the wire** (#591, over #590's ledger).
-*Seen here* sits beside *Oldest published* on Posture › Vulnerabilities and reads days since the oldest
+*Seen here* sits beside *Oldest published* in **Current findings** and reads days since the oldest
 **open** `device_findings` row on that build; the Lookup page reads the same store per id, as first and
 last detected. `published` is the world's clock, `seen here` **this pod's first observation of the
 finding on a Mac**, bounded by the tenant's own history — which is the point: a tenant thirty days old
@@ -369,7 +376,7 @@ most-recently-published first, and a finding the corpus carries with no severity
 sorts after `low` — counted in `total`, never dropped.
 
 **And the list is searchable in the product** (#533). `GET /api/vulnerabilities/{vulnID}` and
-Posture › Vulnerabilities answer *is CVE-X on my fleet* from these same lists — the tenant's
+Posture › Vulnerabilities › Current findings answer *is CVE-X on my fleet* from these same lists — the tenant's
 served rows a Mac carries whose `vulnIDs` contains the id, one row per build — so the question
 the summary tier answers in Splunk is answerable in-app too. **The cap is what bounds that
 answer**: an id past a row's cap is counted in `counts.total` and named nowhere, where no lookup
@@ -590,7 +597,7 @@ checking in. Every other key is the same value in both.
 | Devices › *hostname* (the device page, #300) | A **LoonInspect** column per installed app, and the same banner above it; #526 prints an update line per named title inside that column, #535 the rollup line beside the banner — this Mac in apps, the same three numbers the list's column prints, over the rows the page already holds |
 | Devices › Applications › *appHash* (the application record, #299) | A **Vulnerabilities** column per carried build — legal there because each row is one build at `key_full` grain — and the banner; #526's per-title update lines likewise |
 | Devices › Applications › Jamf Patch › *title* | A **Vulnerability** column in the version table (#730, 2026-10-03), one cell per listed version, each that build's own answer in the same three words. #298 deleted a stub here because a title's version row carried no `key_full`; since #385 a title has the app name a Mac reports, and `app_catalog_versions` holds the key for every listed version, so `app/core/vuln_versions.py` asks the library per version — one of the two readers that ask the library and not the tenant's catalog, because most of a title's versions are on no Mac; the other is `GET /api/fleet-catalog/migration`'s target version, above. A version with no row reads *outside the corpus*, dated (R-D). With nothing answering there is no column at all, and one sentence under the table says so, which keeps #298's ruling: no column of *not assessed* |
-| **Posture › Vulnerabilities** (#529, #538) | The fleet ranking: one row per build, most exposed first, with the corpus banner above it, a plain search over the catalog's `q`, and the same `AssessmentCell` — one rendering of the three states, handed the row so #482's update line prints. Its own two states before any row: nothing answering (the banner and its *why* block alone) and `vulnJudged` false (one sentence, no list). Eight bands (#538, #532): the banner · the search box · **Explore by app**, chips grouped client-side from the rows in hand · **Popular filters**, `vuln`, `band` and `jamf` carried in the address · **Most exposed** · **Easily patchable** (`vuln=patchable`, which carries its own `order=payoff`) · **Longest exposed** (`order=age`) · **By the numbers**, the tape's four `vuln.*` rows, planned against `audit:read` |
+| **Posture › Vulnerabilities › Current findings** (#529, #538) | The fleet ranking: one row per build, most exposed first, with the corpus banner above it, a plain search over the catalog's `q`, and the same `AssessmentCell` — one rendering of the three states, handed the row so #482's update line prints. Its own two states before any row: nothing answering (the banner and its *why* block alone) and `vulnJudged` false (one sentence, no list). Eight bands (#538, #532): the banner · the search box · **Explore by app**, chips grouped client-side from the rows in hand · **Popular filters**, `vuln`, `band` and `jamf` carried in the address · **Most exposed** · **Easily patchable** (`vuln=patchable`, which carries its own `order=payoff`) · **Longest exposed** (`order=age`) · **By the numbers**, the tape's four `vuln.*` rows, planned against `audit:read` |
 
 **An empty list names the narrowing that emptied it (2026-09-17).** §4a's rule one row out:
 where a count of nought would be a lie about apps nobody assessed, a *no rows* sentence is a lie

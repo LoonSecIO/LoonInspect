@@ -93,102 +93,49 @@ describe("visibleNavigation", () => {
     expect(settingsChildren(visibleNavigation(VIEWER, AI_ON))).not.toContain("aiConnections");
   });
 
-  describe("Posture \u203a Vulnerabilities follows the corpus, with the flag as the override", () => {
-    // The four combinations of the two inputs, and the failed read beside them. The entry is
-    // listed when the data answers OR the flag overrides it — never only when both.
+  describe("Posture › Vulnerabilities", () => {
     it.each([
       ["neither", NO_FLAGS, SILENT, false],
       ["the corpus alone", NO_FLAGS, ANSWERING, true],
       ["the flag alone", VULN_ON, SILENT, true],
       ["both", VULN_ON, ANSWERING, true]
-    ])("%s", (_name, flags, answering, listed) => {
-      const items = visibleNavigation(VIEWER, flags, answering);
-      expect(paths(items).includes("/posture/vulnerabilities")).toBe(listed);
-      // A section follows its children: with the one child hidden, Posture goes with it.
-      expect(posture(items)?.children?.map((child) => child.labelKey) ?? []).toEqual(
-        listed ? ["vulnerabilities", "osPosture", "patchPolicy"] : ["osPosture", "patchPolicy"]
+    ])("lists the shared destination once with %s", (_name, flags, answering, findings) => {
+      const section = posture(visibleNavigation(VIEWER, flags, answering));
+      expect(section?.to).toBe(findings ? "/posture/vulnerabilities" : "/posture/macos");
+      expect(section?.children?.map(child => child.labelKey)).toEqual(
+        findings ? ["vulnerabilities", "osPosture"] : ["osPosture", "vulnerabilities"]
       );
+      const findingsOnly = posture(visibleNavigation([PERMISSIONS.VULN_READ], flags, answering));
+      expect(findingsOnly?.to).toBe(findings ? "/posture/vulnerabilities" : undefined);
     });
 
-    it("a read that failed hides it, and is not the corpus being off", () => {
-      // `corpusStore` answers the empty set for a read that failed AND for a corpus that is
-      // genuinely silent — the entry is hidden either way, and this tree is handed no way to
-      // tell them apart, so nothing drawn from it can report one as the other (#150).
-      expect(paths(visibleNavigation(VIEWER, NO_FLAGS, SILENT))).not.toContain("/posture/vulnerabilities");
-      // The default third argument is that same empty set: a session whose read has not
-      // landed yet sees exactly what a silent one does, rather than a flash of the entry.
-      expect(paths(visibleNavigation(VIEWER, NO_FLAGS))).not.toContain("/posture/vulnerabilities");
-    });
-
-    it("the permission still holds, and the section points at its one child", () => {
-      // VULN_READ is the floor every role holds, so the case that proves the gate is an
-      // account without it — which is no authenticated role today, and is the grant a new
-      // role would have to be given deliberately.
-      expect(paths(visibleNavigation([PERMISSIONS.DEVICE_READ], VULN_ON, ANSWERING))).not.toContain(
-        "/posture/vulnerabilities"
-      );
-      expect(posture(visibleNavigation(EVERYTHING, NO_FLAGS, ANSWERING))?.to).toBe("/posture/vulnerabilities");
-    });
-
-    it("sits between Devices and Settings", () => {
-      expect(visibleNavigation(EVERYTHING, NO_FLAGS, ANSWERING).map((item) => item.labelKey)).toEqual([
-        "overview",
-        "devices",
-        "patchPlans",
-        "posture",
-        "settings"
-      ]);
-    });
-  });
-
-  describe("Posture \u203a Patch policy (#614, first slice)", () => {
-    /** The registry key that listed it until 2026-11-24, when it was promoted and removed. */
-    const RETIRED_FLAG: ReadonlySet<string> = new Set(["patch_policy"]);
-
-    it("is listed last for every role, with no flag on and no corpus answering", () => {
-      for (const permissions of [VIEWER, AUDITOR, EVERYTHING]) {
-        const children = posture(visibleNavigation(permissions, NO_FLAGS, SILENT))?.children?.map((child) => child.labelKey) ?? [];
-        expect(children.at(-1)).toBe("patchPolicy");
+    it("lists the policy for an app reader even without corpus status or any other grants", () => {
+      for (const flags of [NO_FLAGS, VULN_ON]) {
+        expect(posture(visibleNavigation([PERMISSIONS.APP_READ], flags))?.to).toBe("/posture/vulnerabilities");
+        expect(posture(visibleNavigation([PERMISSIONS.DEVICE_READ], flags, ANSWERING))?.children?.map(child => child.labelKey))
+          .toEqual(["osPosture"]);
       }
-      expect(posture(visibleNavigation(EVERYTHING, NO_FLAGS, ANSWERING))?.children?.map((child) => child.labelKey)).toEqual([
-        "vulnerabilities",
-        "compliance",
-        "osPosture",
-        "patchPolicy"
-      ]);
     });
 
-    it("a viewer with no corpus sees it beside macOS versions, and the section points at the first", () => {
-      const section = posture(visibleNavigation(VIEWER, NO_FLAGS, SILENT));
-      expect(section?.children?.map((child) => child.labelKey)).toEqual(["osPosture", "patchPolicy"]);
-      expect(section?.to).toBe("/posture/macos");
+    it("keeps Compliance first for auditors until findings can be listed", () => {
+      const section = posture(visibleNavigation(AUDITOR, NO_FLAGS, SILENT));
+      expect(section?.children?.map(child => child.labelKey)).toEqual(["compliance", "osPosture", "vulnerabilities"]);
+      expect(section?.to).toBe("/posture/compliance");
+      expect(posture(visibleNavigation(EVERYTHING, NO_FLAGS, ANSWERING))?.children?.map(child => child.labelKey))
+        .toEqual(["vulnerabilities", "compliance", "osPosture"]);
     });
 
-    it("needs app:read like its route", () => {
-      const section = posture(visibleNavigation([PERMISSIONS.DEVICE_READ], NO_FLAGS));
-      expect(section?.children?.map((child) => child.labelKey)).toEqual(["osPosture"]);
-      expect(section?.to).toBe("/posture/macos");
-    });
-
-    it("the retired flag lists nothing: a stored patch_policy row changes no account's tree", () => {
+    it("the retired patch_policy flag changes no account's tree", () => {
       for (const permissions of [[], [PERMISSIONS.DEVICE_READ], VIEWER, AUDITOR, EVERYTHING]) {
-        expect(visibleNavigation(permissions, RETIRED_FLAG, SILENT)).toEqual(visibleNavigation(permissions, NO_FLAGS, SILENT));
+        expect(visibleNavigation(permissions, new Set(["patch_policy"]), SILENT)).toEqual(visibleNavigation(permissions, NO_FLAGS, SILENT));
       }
     });
-  });
 
-  it("an auditor on a tenant with no corpus sees Posture \u203a Compliance alone", () => {
-    // The case #536 is for: nothing answering and the flag off, so Vulnerabilities is hidden and the section
-    // is not — it follows its children, and Compliance needs no corpus to answer for it.
-    const section = posture(visibleNavigation(AUDITOR, NO_FLAGS, SILENT));
-
-    expect(section?.children?.map((child) => child.labelKey)).toEqual(["compliance", "osPosture", "patchPolicy"]);
-    // And re-pointed at it: the section's declared target is the child that went (#301).
-    expect(section?.to).toBe("/posture/compliance");
-    // `audit:read` is the gate, not the corpus: a viewer with both the flag and the data still lacks it.
-    expect(paths(visibleNavigation(VIEWER, VULN_ON, ANSWERING))).not.toContain("/posture/compliance");
-    const both = posture(visibleNavigation(EVERYTHING, NO_FLAGS, ANSWERING));
-    expect(both?.children?.map((child) => child.labelKey)).toEqual(["vulnerabilities", "compliance", "osPosture", "patchPolicy"]);
+    it("sits between Patch Plans and Settings", () => {
+      expect(visibleNavigation(EVERYTHING, NO_FLAGS, ANSWERING).map(item => item.labelKey)).toEqual([
+        "overview", "devices", "patchPlans", "posture", "settings"
+      ]);
+    });
   });
 
   describe("Settings › Intelligence Access (#622, #706)", () => {

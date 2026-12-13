@@ -332,3 +332,16 @@ export function feedFixture(overrides: Partial<PatchPolicyFeed> = {}): PatchPoli
 export function appsFixture(apps: PatchPolicyApp[] | null = [appFixture()], feed: Partial<PatchPolicyFeed> = {}): PatchPolicyAppsResponse {
   return { feed: feedFixture(feed), apps };
 }
+
+export function planningFixture(source: WalkSource, calendar: "published" | "complete"): PatchPolicyWalk {
+  const walk = walkFixture({ source });
+  walk.inputs.calendar = calendar;
+  walk.policy_definitions = [];
+  for (const id of POLICY_DEFINITION_IDS) delete walk.policies[id];
+  for (const id of SLIDER_STOPS) {
+    const series = walk.policies[id].series;
+    const zeros = () => series.open.map(() => 0);
+    series.by_severity = { low: zeros(), medium: zeros(), high: series.open.slice(), critical: zeros(), unknown: zeros() };
+  }
+  return walk;
+}

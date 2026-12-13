@@ -21,6 +21,24 @@ you need, then discard the draft. Browser storage failures retain an in-memory d
 show a warning to save before closing the tab; closing/reloading asks before losing notes.
 Fleet's feature flag controls Fleet evidence only; planning works while Fleet is off.
 
+## From a patch policy
+
+In **Posture › Vulnerabilities › Patch policy**, choose a Jamf or Fleet timeline and a delay
+from 0 to 60 days. Select **Plan this policy**, or use the scope already open under **Scale to
+my environment**. Apply the device filter and choose one installed app if several match.
+**Review in Patch Plans** requires `app:read`, `device:read` and `patch:plan-write`. Public
+dates, bundled examples, **Reference** and **Never** have no deployment proposal.
+
+The preview shows the app, applied device conditions, release track, source, delay and CVE date rule. Count the release
+day as day 0. A seven-day delay from June 1 ends on June 8 UTC. June 9 is the first full
+day on the new version in the model. Check the title, target version, scope and deployment
+time zone in your management service.
+
+Opening the link creates nothing. Building a plan uses the selected app and applied device
+filter. The suggested policy stays in the preview. LoonInspect does not set a deadline in
+Jamf or Fleet. If the link is incomplete, return to **Patch policy**, check the app and filter,
+and open **Review in Patch Plans** again.
+
 ## Device scope
 
 The shared server predicate selects current Jamf macOS inventory before counting apps,

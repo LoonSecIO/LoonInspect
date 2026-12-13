@@ -783,3 +783,26 @@ async def test_the_route_sends_the_cause_this_instance_judged_so_the_page_names_
     await _hold(db, held)
     body = (await viewer.get("/api/patch-policy/apps")).json()
     assert body["feed"]["builtAt"] is None and body["feed"]["publisherRunning"] is None
+
+
+async def test_calendar_query_preserves_reference_and_aligns_planning_views(db, held, jamf, fleet, viewer) -> None:  # noqa: F811
+    await _flag(db, True)
+    args = {"app": "wireshark", "track": "wireshark/newest", "align": "common"}
+    reference = await _walk(viewer, **args)
+    assert "calendar" not in reference["inputs"]
+    for source in ("jamf", "fleet"):
+        for calendar in ("published", "complete"):
+            body = await _walk(viewer, **args, source=source, calendar=calendar)
+            assert body["inputs"]["calendar"] == calendar
+            assert body["inputs"]["timeline"]["source"] == source
+            # The shortest timeline starts Oct 9. The 60-day deadline ends Dec 8.
+            assert body["window"]["aligned"]["since"] == body["window"]["since"] == "2025-12-09"
+            assert "outside that check" in body["check"]["detail"]
+            assert list(body["policies"]) == list(walk.STOPS)
+            for policy in body["policies"].values():
+                series = policy["series"]
+                assert [sum(day) for day in zip(*series["by_severity"].values(), strict=True)] == series["open"]
+    assert reference == await _walk(viewer, **args)
+    refused = await _walk(viewer, 409, **args, calendar="published", stop="critical-only")
+    assert refused["reason"] == walk.REFUSED_REQUEST
+    await _walk(viewer, 422, **args, calendar="other")

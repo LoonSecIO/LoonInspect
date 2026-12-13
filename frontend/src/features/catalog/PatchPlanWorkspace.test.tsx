@@ -58,7 +58,7 @@ describe("Installed Applications patch plans", () => {
 
   it("explains an invalid device scope from a direct planning link without creating a plan", async () => {
     render(<MemoryRouter><PatchPlanWorkspace scope="invalid-json" selected={[appHash]} planId={null} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole("button", { name: "Build plan for 1 selected apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Build plan for 1 selected app" }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("device scope is invalid"));
     expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   });

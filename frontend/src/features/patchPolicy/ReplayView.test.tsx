@@ -29,7 +29,7 @@ const text = (markup: string) =>
 const markupOf = (stop: SliderStop, words = copy, replay = held, appName = "Example App") =>
   renderToStaticMarkup(<ReplayView replay={replay} appName={appName} stop={stop} onStop={() => {}} copy={words} />);
 const drawn = (stop: SliderStop, words = copy, replay = held, appName = "Example App") => text(markupOf(stop, words, replay, appName));
-/** One CVE's row in the per-CVE table, as its cells read: the CVE, the outcome, published, severity,
+/** One CVE's row in the per-CVE table, as its cells read: the CVE, published, the outcome, severity,
  *  and each fix in the Fix column as its own line. */
 function ledgerRow(markup: string, cve: string): { outcome: string; fixes: string[] } {
   const table = markup.split("<tbody>")[2];
@@ -37,10 +37,31 @@ function ledgerRow(markup: string, cve: string): { outcome: string; fixes: strin
   expect(row, `${cve} has no row in the per-CVE table`).toBeDefined();
   const cells = row!.split("<td").slice(1);
   const fixes = cells[4].split('<span class="block">').slice(1).map((each) => text(each).trim());
-  return { outcome: text(`<td${cells[1]}`).trim(), fixes };
+  return { outcome: text(`<td${cells[2]}`).trim(), fixes };
 }
 
 describe("ReplayView on an app held on one release line", () => {
+  it("draws the file's exposed counts in stop order with the selected policy marked", () => {
+    const figure = markupOf("7d").split("<figure")[1].split("</figure>")[0];
+    expect(figure).toContain(copy.replayChart);
+    const counts = [...figure.matchAll(/<span class="sr-only">([^<]+) · <\/span>([\d,]+)/g)];
+    expect(counts.map(match => match.slice(1))).toEqual(SLIDER_STOPS.map(stop => [copy.stops[stop], copy.num(held.policies[stop].exposed)]));
+    expect(figure.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(figure.split('aria-current="true"')[1].split("</span>")[0]).toContain(copy.stops["7d"]);
+  });
+
+  it.each([patchPolicyEnglish, patchPolicyGerman])("uses the ledger for missing exclusion dates and labels unavailable dates", words => {
+    const replay = structuredClone(held);
+    const excluded = replay.ledger.find(row => row.exclusion)!;
+    delete replay.exclusions.cves[0].published;
+    delete replay.ledger[0].published;
+    const page = drawn("0d", words, replay);
+    expect(page).toContain(`${excluded.cve_id} ${excluded.published}`);
+    expect(page.split(words.dateUnavailable)).toHaveLength(2);
+    delete excluded.published;
+    expect(drawn("0d", words, replay).split(words.dateUnavailable)).toHaveLength(3);
+  });
+
   it.each([patchPolicyEnglish, patchPolicyGerman])("renders an object-valued ledger severity as unreadable", (words) => {
     const replay = structuredClone(held);
     replay.ledger[0].severity = { score: 9 };
@@ -125,7 +146,7 @@ describe("ReplayView on an app held on one release line", () => {
     const heads = markup.split("<table").slice(1).map((table) => [...table.matchAll(/<th class="([^"]*)"/g)].map((match) => match[1].split(" ").filter(Boolean)));
     for (const head of heads.flat()) expect(head).toEqual(expect.arrayContaining(["text-xs", "hyphens-manual"]));
     expect(heads[0].every((head) => head.includes("px-2"))).toBe(true);
-    expect(heads[1].map((head) => head.includes("w-[1%]"))).toEqual([true, false, true, true, false]);
+    expect(heads[1].map((head) => head.includes("w-[1%]"))).toEqual([true, true, false, true, false]);
     expect(heads[3].map((head) => head.includes("w-[1%]"))).toEqual([true, true, false, true, false]);
     const exclusions = markup.split("<table").at(-1)!;
     const lastCells = [...exclusions.matchAll(/<tr[^>]*>(?:<td[^>]*>.*?<\/td>)*?<td class="([^"]*)">[^<]*<\/td><\/tr>/g)].map((match) => match[1]);
@@ -362,6 +383,17 @@ describe("ReplayView and the shipped replays", () => {
         if (!loaded.replay) throw new Error(`Could not read ${entry.file}`);
         replay = loaded.replay;
       }, 20000);
+
+      it("shows the publication day from this file for every replayed and excluded CVE", () => {
+        const markup = markupOf("0d", copy, replay, entry.name);
+        const bodies = markup.split("<tbody>").slice(1).map(body => body.split("</tbody>")[0]);
+        const days = (body: string) => body.split("<tr").slice(1).map(row => {
+          return row.split("<td").slice(1, 3).map(cell => text("<td" + cell).trim());
+        });
+        const rendered = [...days(bodies[1]), ...days(bodies[3])];
+        expect(rendered.every(([, day]) => /^\d{4}-\d{2}-\d{2}$/.test(day))).toBe(true);
+        expect(rendered.sort()).toEqual(replay.ledger.map(row => [row.cve_id, row.published]).sort());
+      });
 
       for (const [locale, words] of [["en", copy], ["de", patchPolicyGerman]] as const) {
         it.each(["0d", "never"] as const)(`${locale} at %s names the release-date source and CVE clock`, (stop) => {
