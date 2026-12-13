@@ -5,6 +5,8 @@ macos=$(cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/looninspect-native-tests.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 python3 "$macos/tests/test_shell_reliability.py"
+python3 "$macos/tests/test_inventory_cli.py"
+python3 "$macos/tests/test_mgmt.py"
 # The order of the app's build number, which Sparkle orders releases by (#1074).
 python3 "$macos/tests/test_build_number.py"
 # What build-app.sh stamps into Info.plist for each state of macos/update-feed.conf (#1087).
