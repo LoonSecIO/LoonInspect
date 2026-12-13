@@ -63,6 +63,7 @@ else:
 </dict></plist>""")
     production_names = [
         "AppDelegate.swift",
+        "WorkspacePrivacy.swift",
         "InAppUpdating.swift",
         "StatusView.swift",
         "MacGuideWindow.swift",
@@ -116,6 +117,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         type(self).sequence += 1
+        if self.path == "/api/auth/status":
+            cookie = self.headers.get("Cookie", "")
+            body = json.dumps({"authenticated": "probe=expired" not in cookie}).encode()
+            self.send_response(503 if "probe=failed" in cookie else 200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith("/navigation/frame"):
             page = (
                 '<!doctype html><html data-loon-theme="light"><body>Child frame theme</body>'
