@@ -1,4 +1,5 @@
 import { inventoryCopy } from "./inventoryCopy";
+import { useStickyOpen } from "@/hooks/useStickyOpen";
 import type { DeviceFilters, VersionOperator } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -37,6 +38,7 @@ function fromTriState(value: string): boolean | undefined {
 export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
   const { t, locale } = useLocale();
   const more = [filters.osVersion, filters.site, filters.building, filters.department, filters.managed, filters.supervised].filter(v => v !== undefined).length;
+  const disclosure = useStickyOpen(more > 0);
 
   function update(patch: Partial<DeviceFilters>) {
     onChange({ ...filters, ...patch, page: 1 });
@@ -68,7 +70,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
         {filters.deviceScope && <span id="departed-scope-help" className="text-sm text-muted-foreground">{t.scopeBar.departedHelp}</span>}
       </div>
 
-      <details open={more > 0 || undefined}>
+      <details open={disclosure.open} onToggle={disclosure.onToggle}>
         <summary className="cursor-pointer font-medium text-primary">{inventoryCopy[locale].filters}{more > 0 && ` (${more})`}</summary>
         <div className="mt-3 flex flex-wrap gap-3">
           {/* The operator and its value stay a pair, but the pair wraps too: on a phone

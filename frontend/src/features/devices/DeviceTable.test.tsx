@@ -198,3 +198,28 @@ it("keeps missing inventory distinct from a last read and an earlier check-in", 
   expect(screen.getByText(new Date(check).toLocaleString("en")).closest("td")).not.toBe(inventory);
   expect(record.closest("td")?.textContent).toContain(second.serialNumber);
 });
+
+it("keeps the pressed page button focused, and busy, while the next page loads", async () => {
+  vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
+  const onPageChange = vi.fn();
+  const view = render(table({ page: 1 }, { onPageChange }));
+  await screen.findByRole("link", { name: device.hostname });
+  const next = button(words.next);
+  next.focus();
+  fireEvent.click(next);
+  expect(onPageChange).toHaveBeenLastCalledWith(2);
+  view.rerender(table({ page: 2 }, { onPageChange }));
+  // Asking: the last page's rows, count and page number are gone, and the button that was
+  // pressed is still the one holding the focus — it says it is busy instead of unmounting.
+  expect(screen.queryByRole("link", { name: device.hostname })).toBeNull();
+  expect(screen.queryByText(words.total(120))).toBeNull();
+  expect(next.isConnected).toBe(true);
+  expect(document.activeElement).toBe(next);
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(next);
+  expect(onPageChange).toHaveBeenCalledTimes(1);
+  await screen.findByRole("link", { name: device.hostname });
+  expect(document.activeElement).toBe(next);
+  expect(next.hasAttribute("aria-disabled")).toBe(false);
+  expect(screen.getByText(words.pageOf(2, 3))).toBeTruthy();
+});

@@ -3,6 +3,7 @@ import { inventoryCopy } from "../devices/inventoryCopy";
 import { resultsHref } from "../devices/inventoryNavigation";
 import { ExplainRow } from "@/features/explain/ExplainMark";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useStickyOpen } from "@/hooks/useStickyOpen";
 import { InventoryLink } from "../devices/InventoryLink";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
@@ -229,6 +230,9 @@ export function ChangesPage() {
   }
 
   const canClear = filterDraftDirty || hasSomethingToClear(filters, { q: draftQuery, artifact: draftArtifact }, promptUsed);
+  const historyFilters = useStickyOpen(!!(filters.field || filters.changedTo !== undefined || filters.since || filters.until ||
+    (filters.connectionId && !filters.subjectId) || filters.model || filters.osVersion || filters.site || filters.department ||
+    filters.fileVault || filters.managed || filters.user || policyError));
 
   // One chip per filter with no control of its own, in the order they were added to the page.
   // `since` keeps the table's own time format; a dimension is shown as the value it matched,
@@ -399,9 +403,7 @@ export function ChangesPage() {
           )}
         </form>
 
-        <details className="space-y-3" open={!!(filters.field || filters.changedTo !== undefined || filters.since || filters.until ||
-          (filters.connectionId && !filters.subjectId) || filters.model || filters.osVersion || filters.site || filters.department ||
-          filters.fileVault || filters.managed || filters.user || policyError) || undefined}>
+        <details className="space-y-3" open={historyFilters.open} onToggle={historyFilters.onToggle}>
           <summary className="cursor-pointer font-medium text-primary">{c.historyFilters}</summary>
           <HistoricalFilters key={`${promptSession}:${historyVisit}`} filters={filters} policy={policy}
             policyError={policyError} userFilter={userFilter} onApply={update} onDirtyChange={setFilterDraftDirty}

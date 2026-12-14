@@ -378,23 +378,33 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
           reading printed as a number, on the screen built to prevent it — and after a load
           that worked it would print the previous question's total instead, which is worse
           for being plausible. The pager goes with it: `totalPages` counts the same absent
-          answer, and there are no rows to page through. */}
-      {!loading && !error && (
+          answer, and there are no rows to page through.
+
+          While a page loads the buttons stay mounted, so the one just pressed keeps the
+          keyboard focus (#1135): unmounted, focus fell back to the top of the document on
+          every press. They say they are busy rather than going `disabled`, which a browser
+          may answer by taking the focus away all the same, and the count and the page
+          number wait for the answer, which they would otherwise print from the last one. */}
+      {!error && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
           {/* The count says which population it counts (#232): v0's devices are
               computers, full stop, so the total is named next to what it is a total
               of rather than left for someone to notice a Mac-sized number against an
               iPad-sized fleet. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span>{t.devices.total(total)}</span>
-            <span className="text-xs">{t.common.computersOnlyScope}</span>
+            {!loading && <>
+              <span>{t.devices.total(total)}</span>
+              <span className="text-xs">{t.common.computersOnlyScope}</span>
+            </>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+            <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={loading || undefined}
+              disabled={!loading && page <= 1} onClick={() => { if (!loading) onPageChange(page - 1); }}>
               {t.devices.previous}
             </Button>
-            <span className="self-center">{t.devices.pageOf(page, totalPages)}</span>
-            <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)}>
+            <span className="self-center">{!loading && t.devices.pageOf(page, totalPages)}</span>
+            <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={loading || undefined}
+              disabled={!loading && page >= totalPages} onClick={() => { if (!loading) onPageChange(page + 1); }}>
               {t.devices.next}
             </Button>
           </div>

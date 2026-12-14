@@ -348,3 +348,13 @@ it.each([
   await waitFor(() => expect(request().subjectId).toBeUndefined());
   expect(request()).toMatchObject({ connectionId: kept, subjectKind: undefined, changedTo: "27.2.1" });
 });
+
+it("keeps the history filters open while their last applied value is cleared", async () => {
+  open("?department=870");
+  const details = screen.getByText(inventoryCopy.en.historyFilters).closest("details")!;
+  expect(details.open).toBe(true);
+  fireEvent.change(screen.getByLabelText("Department ID"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply field, time and device filters" }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].department).toBeUndefined());
+  expect(details.open).toBe(true);
+});

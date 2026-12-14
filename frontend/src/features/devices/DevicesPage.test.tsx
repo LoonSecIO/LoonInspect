@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
@@ -21,6 +21,25 @@ function open(search: string, state: unknown = null) {
   </MemoryRouter>);
 }
 const query = () => new URLSearchParams(screen.getByTestId("query").textContent!);
+
+it("keeps More filters open while the operator clears the last value in it", async () => {
+  open("?site=North");
+  const details = screen.getByText(c.filters, { exact: false }).closest("details")!;
+  expect(details.open).toBe(true);
+  fireEvent.change(screen.getByPlaceholderText(en.devices.sitePlaceholder), { target: { value: "" } });
+  await waitFor(() => expect(query().has("site")).toBe(false));
+  expect(details.open).toBe(true);
+  // Closed by hand, it stays closed; a value arriving from elsewhere opens it again.
+  fireEvent.click(screen.getByText(c.filters, { exact: false }));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  expect(details.open).toBe(false);
+  fireEvent.change(screen.getByLabelText(en.devices.searchPlaceholder), { target: { value: "Mac" } });
+  await waitFor(() => expect(query().get("q")).toBe("Mac"));
+  expect(details.open).toBe(false);
+  fireEvent.change(screen.getByPlaceholderText(en.devices.departmentPlaceholder), { target: { value: "Studio" } });
+  await waitFor(() => expect(query().get("department")).toBe("Studio"));
+  expect(details.open).toBe(true);
+});
 
 it("keeps Back to results through the filter bar and both chips", async () => {
   const results = { pathname: "/devices/applications", search: "?q=Editor" };
