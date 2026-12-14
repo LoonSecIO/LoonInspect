@@ -46,7 +46,7 @@ pilot**, **Verify identity**, **Find target**, **Compare builds**, **Find a fix*
 build is at or above the target and findings remain), **Review coverage** (at or above the
 target, assessment incomplete) or **No update needed** (at or above the target, fully
 assessed, no known findings). [Troubleshooting](troubleshooting.md) §30 says what to check
-for each.
+when a row needs review.
 
 The list is a view of the saved revision. The PDF keeps the original report order, without
 ranks or next actions, and the page says so beside **Export plan as PDF**.

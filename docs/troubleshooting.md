@@ -4559,6 +4559,10 @@ Start in **Settings → AI connections**, with the intended organization selecte
 - **An application disappeared while building:** the selected app no longer has devices
   in the applied scope. Refresh the list and select the current application identities.
   Existing saved plans retain the inventory snapshot from when they were built.
+- **A row's next action is *Review pilot*:** a catalog source matches the proposed target
+  and at least one installed build is below it. Work through the row's **Open review items
+  at plan creation** and **Proposed Jamf rollout**, then record the pilot Macs and what
+  counts as success under **Pilot scope and success criteria**.
 - **A row's next action is *Find target* or *Verify identity*** (in the PDF, the plan
   status *investigation required* or an *identity review* option): expand the row and
   inspect each source, its read date and the **Open review items at plan creation**. A
