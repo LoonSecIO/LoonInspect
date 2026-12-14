@@ -1,5 +1,20 @@
 import AppKit
 
+// The installer places this gate before checking every session. A new process either
+// sees the gate here or is already visible to the check. Never start services under it.
+var maintenance = stat()
+if lstat("/private/var/run/io.loonsec.looninspect.maintenance", &maintenance) == 0 || errno != ENOENT {
+    let message = "LoonInspect is waiting for Mac maintenance to finish. Retry after installation or removal. If this persists, ask IT to check the installer log."
+    if CommandLine.arguments.count == 1 {
+        let alert = NSAlert()
+        alert.messageText = "LoonInspect cannot open during maintenance"
+        alert.informativeText = message
+        alert.runModal()
+    }
+    fputs(message + "\n", stderr)
+    exit(75)
+}
+
 // MCP attaches to an existing app; this must run before constructing its supervisor.
 MCPCommand.handleIfRequested()
 
@@ -8,6 +23,19 @@ MCPCommand.handleIfRequested()
 let supervisor = Supervisor()
 // A closed stderr pipe must not kill the shell and orphan its children; the write just fails.
 signal(SIGPIPE, SIG_IGN)
+
+// Start only in an app session. The CLI reads an activity summary, never the shell token or run list.
+let inventoryListener = InventorySocket.serve {
+    switch supervisor.collectionRunsInProgress(timeout: 1.2) {
+    case .runs(let runs): return .reply(for: runs.map(\.lockClass))
+    case .noAnswer: return .unknown
+    }
+}
+if inventoryListener == nil {
+    supervisor.log.error("Collection status is unavailable to looninspectctl. Quit and reopen the app to retry.")
+} else {
+    atexit { unlink(InventorySocket.path(getpid())) }
+}
 
 if CommandLine.arguments.contains("--headless") {
     var signalSources: [DispatchSourceSignal] = []
