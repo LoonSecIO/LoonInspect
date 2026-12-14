@@ -5,6 +5,7 @@ import { listJamfPatchTitles } from "@/features/jamfPatch/api";
 import { AppPicker } from "@/features/patchPolicy/AppPicker";
 import { pickerApps, type CatalogTitle } from "@/features/patchPolicy/apps";
 import { isDefinitionId } from "@/features/patchPolicy/definitions";
+import { KeptState } from "@/features/patchPolicy/KeptState";
 import { SLIDER_STOPS, isSliderStop, type ReadResult, type SliderStop } from "@/features/patchPolicy/replay";
 import { REPLAY_INDEX, loadReplay } from "@/features/patchPolicy/replayIndex";
 import { ReplayView } from "@/features/patchPolicy/ReplayView";
@@ -35,6 +36,18 @@ type AppsRead = { ok: PatchPolicyAppsResponse; failed?: undefined } | { failed: 
 
 /** The feed states that are a failed attempt rather than an answer: their sentence is drawn in the warning colour. */
 const FEED_FAILED = new Set(["not_published", "algorithm_unknown", "download_failed", "invalid"]);
+
+/** The date rule an address asks the walk for: none (the reference walk) for "reference" or a named
+ *  policy definition, which only the reference walk carries; otherwise end-of-day planning on
+ *  publication dates, or on the complete clock when asked. */
+function planningCalendar(address: URLSearchParams): WalkCalendar | undefined {
+  const choice = address.get("calendar");
+  if (choice === "reference" || isDefinitionId(address.get("policy"))) return undefined;
+  return choice === "complete" ? "complete" : "published";
+}
+
+/** The choices that name another walk, the CVE page aside. The date rule is compared as the walk reads it. */
+const WALK_CHOICES = ["app", "track", "source", "years", "align"];
 
 /** The facts beside a refusal a reader can act on: the versions that matched nothing. */
 function unmatchedOf(facts: Record<string, unknown>): string[] {
@@ -173,9 +186,7 @@ export function PatchPolicyPage() {
   const trackKnown = app !== null && app.tracks.some((each) => each.track === track);
   const preferred = app && track ? WALK_SOURCES.find(each => sourceTrack(app, each, track)?.available) : undefined;
   const source: WalkSource = isWalkSource(askedSource) ? askedSource : preferred ?? "public";
-  const choice = params.get("calendar");
-  const calendar: WalkCalendar | undefined = choice === "reference" || isDefinitionId(asked)
-    ? undefined : choice === "complete" ? "complete" : "published";
+  const calendar = planningCalendar(params);
   const askedYears = Number(params.get("years"));
   const years: WalkYears = isWalkYears(askedYears) ? askedYears : 2;
   const align = params.get("align") === "common";
@@ -214,17 +225,23 @@ export function PatchPolicyPage() {
     !item.tracks.some(track => WALK_SOURCES.some(source => sourceTrack(item, source, track.track)?.available))
   ).map(item => item.app)), [apps]);
   const pickable = useMemo(() => pickerApps(titles ?? [], indexed), [titles, indexed]);
-  // Replaced, not pushed: a drag across the slider is one visit, not six. A new app, track, source
-  // or window starts the CVE list on its first page, and a new app on its own default track.
+  // Replaced, not pushed: a drag across the slider is one visit, not six. A choice that names another
+  // walk (a new app, track, source, window or date rule) starts the CVE list on its first page, and a
+  // new app on its own default track. A stop is the same walk, so the reader stays on the page they
+  // were reading, as they do when a choice is made again or a stop moves off a named definition.
   const set = (changes: Record<string, string | null>) => {
-    const next = new URLSearchParams(latest.current);
+    const before = latest.current;
+    const next = new URLSearchParams(before);
     for (const [name, value] of Object.entries(changes)) {
       if (value === null) next.delete(name);
       else next.set(name, value);
     }
-    if (Object.keys(changes).some((name) => ["app", "track", "source", "years", "align", "calendar"].includes(name))) next.delete("page");
     if ("app" in changes) next.delete("track");
-    // An implicit app stays selected when the available feed or date rule changes.
+    const anotherWalk = WALK_CHOICES.some((name) => next.get(name) !== before.get(name))
+      || planningCalendar(next) !== planningCalendar(before);
+    if (anotherWalk) next.delete("page");
+    // An implicit app stays selected when the available feed or date rule changes: the same app, so
+    // never a reason on its own to leave the page.
     if (app && !next.has("app") && ("source" in changes || "calendar" in changes || "track" in changes)) {
       next.set("app", app.app);
     }
@@ -283,7 +300,8 @@ export function PatchPolicyPage() {
             <div className="min-w-0 space-y-4">
               {!app && <p className="text-sm">{appId === null ? words.noApps : words.unknownApp(appId)}</p>}
               {app && (
-                <>
+                // One store per app for what the planning views keep while the walk reloads (useKeptState.ts).
+                <KeptState key={app.app}>
                   {esrFoldedIn(app, titles ?? []) && <p className="text-sm text-muted-foreground">{words.esrNotInData(app.name)}</p>}
                   {!trackKnown && (
                     <p className="text-sm">{words.unknownTrack(app.name, track ?? "", app.tracks.map((each) => each.label).join(", "))}</p>
@@ -309,7 +327,7 @@ export function PatchPolicyPage() {
                       words={words}
                     />
                   )}
-                </>
+                </KeptState>
               )}
             </div>
           ) : (
