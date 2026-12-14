@@ -47,6 +47,7 @@ it("names why an app has no counts and keeps its coverage, never reading missing
   expect(row("Maps").detail).toContain("No installed build was in the corpus. 0/3 Macs assessed · 2 unknown builds");
   expect(row("Legacy").summary).toMatch(/Findings at plan creationNot recorded/);
   expect(row("Legacy").detail).toContain("This plan revision has no vulnerability evidence.");
+  expect(row("Legacy").detail).not.toMatch(/Macs? assessed|unknown builds?/);
   expect(row("Partial").summary).toMatch(/Findings at plan creation0 known findingsPartial coverage/);
   expect(row("Partial").detail).toContain("2/4 Macs assessed · 1 unknown build · Average per assessed Mac 0");
   for (const name of ["Notes", "Maps", "Legacy"]) expect(row(name).item.textContent).not.toMatch(/\b0 known|Average per assessed/);
@@ -65,6 +66,7 @@ it("names the same states in German", () => {
   expect(row("Notes").detail).toContain("Bei Planerstellung antwortete kein Schwachstellen-Korpus. 0/2 Macs bewertet · 1 unbekannter Build");
   expect(row("Maps").summary).toMatch(/Funde bei PlanerstellungAußerhalb des Korpus/);
   expect(row("Legacy").summary).toMatch(/Funde bei PlanerstellungNicht erfasst/);
+  expect(row("Legacy").detail).not.toMatch(/Macs? bewertet|unbekannte[rs]? Build/);
   expect(row("Partial").summary).toMatch(/0 bekannte FundeTeilweise bewertet/);
   expect(row("Partial").detail).toContain("1/2 Macs bewertet · 1 unbekannter Build · Durchschnitt je bewerteten Mac 0");
   expect(screen.getByText(/^Die Zahlen gelten je bewerteten Mac und Build, nicht je CVE: /)).toBeTruthy();

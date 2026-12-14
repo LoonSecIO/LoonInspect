@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
 import { PatchPlanWorkspace, type PatchPlanActions } from "./PatchPlanWorkspace";
+import { planCopy } from "./planCopy";
 import { forgetReviewDraft, forgetSubmittedReviewDraft, readReviewDraft, rememberReviewDraft } from "./patchPlanDraft";
 import type { PatchPlan } from "./patchPlanTypes";
 
@@ -234,6 +235,9 @@ it("ranks the saved evidence, keeps ambiguous and unassessed apps in view and ne
   expect(rows[1].textContent).toContain("Verify identity");
   expect(rows[2].textContent).toMatch(/Notes.*Findings at plan creationNot assessed.*Find target/);
   expect(rows[2].textContent).not.toContain("0 known");
+  // Viewer and Auditor export too, so they read what the PDF leaves out.
+  expect(screen.getByRole("button", { name: "Export plan as PDF" })).toBeTruthy();
+  expect(screen.getByText("The PDF lists apps in report order, without ranks or next actions.")).toBeTruthy();
   expect(screen.queryByText("Save review notes")).toBeNull();
   expect(screen.queryByText("Investigate patch methods")).toBeNull();
   expect(screen.queryByLabelText("Include AI review priorities")).toBeNull();
@@ -314,6 +318,34 @@ it("words statuses, the AI reason and the discard question in German", async () 
   fireEvent.click(screen.getByRole("button", { name: "Entwurf verwerfen" }));
   expect(ask).toHaveBeenCalledWith("Ungespeicherte Notizen verwerfen?");
   expect((screen.getByLabelText("Verantwortlich") as HTMLTextAreaElement).value).toBe("Ops");
+});
+
+it.each([["not_started", "Nicht gestartet"], ["running", "Läuft im Hintergrund"], ["completed", "Abgeschlossen"],
+  ["failed", "Fehlgeschlagen"], ["interrupted", "Unterbrochen"]])("announces the investigation status %s in German", async (researchStatus, words) => {
+  localStorage.setItem("locale", "de");
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((path, options) => path === "/application-patch-plans/saved-plan" && !options?.method
+    ? Promise.resolve({ ...plan, researchStatus }) : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  expect((await screen.findByText(words)).getAttribute("role")).toBe("status");
+});
+
+it.each([["flag_off", "Die KI-Funktionen sind ausgeschaltet."], ["consent_off", "KI-Inferenz ist unter Datenfreigabe ausgeschaltet."],
+  ["no_provider", "Es ist kein KI-Anbieter gespeichert."], ["unreachable", "KI-Verfügbarkeit konnte nicht geprüft werden."],
+  ["rate_limited", "KI nicht verfügbar · rate limited"]])("says in German why AI is unavailable: %s", async (reason, words) => {
+  localStorage.setItem("locale", "de");
+  const original = request.getMockImplementation()!;
+  // The page words an unanswered status check as unreachable itself; the server names the rest.
+  request.mockImplementation((path, options) => !path.endsWith("ai-status") ? original(path, options)
+    : reason === "unreachable" ? Promise.reject(new Error("offline")) : Promise.resolve({ available: false, reason, providers: [] }));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  expect(await screen.findByText(words)).toBeTruthy();
+});
+
+it("gives every English plan string a German counterpart", () => {
+  const keys = (copy: object, path = ""): string[] => Object.entries(copy).flatMap(([key, value]) =>
+    typeof value === "object" ? keys(value, `${path}${key}.`) : [`${path}${key}`]).sort();
+  expect(keys(planCopy.de)).toEqual(keys(planCopy.en));
 });
 
 it("exports the saved revision it shows", async () => {
