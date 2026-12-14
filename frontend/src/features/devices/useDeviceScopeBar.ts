@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { defaultScope, readScope, scopeJson, type DeviceScope, type ScopeRule } from "@/features/catalog/deviceScope";
 
 export function scopeFromSearchParams(params: URLSearchParams) {
@@ -21,9 +21,10 @@ export function intersectRules(scope: DeviceScope, added: ScopeRule[]) {
 }
 
 export function useDeviceScopeBar() {
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const scope = scopeFromSearchParams(params);
-  const setScope = (next?: DeviceScope) => setParams(searchParamsFromScope(params, next));
+  const setScope = (next?: DeviceScope) => setParams(searchParamsFromScope(params, next), { state: location.state });
   function withRule(rule: ScopeRule, intersect = false) {
     if (scope === null) return null;
     const current = scope ?? defaultScope;

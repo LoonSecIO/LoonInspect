@@ -186,3 +186,15 @@ it("renders the caller's column under its header, sends the whole query, and pag
   await waitFor(() => expect(requests()).toHaveLength(3));
   expect([button(words.previous).disabled, button(words.next).disabled]).toEqual([true, false]);
 });
+
+it("keeps missing inventory distinct from a last read and an earlier check-in", async () => {
+  const read = "2026-12-12T12:00:00Z", check = "2026-12-01T12:00:00Z";
+  vi.mocked(apiRequest).mockResolvedValue(answer([{ ...second, lastSeenAt: read, lastCheckIn: check }]));
+  render(table({}));
+  const record = await screen.findByRole("link", { name: second.hostname });
+  const inventory = screen.getByText("Not reported").closest("td")!;
+  expect(inventory.textContent).toContain(new Date(read).toLocaleString("en"));
+  expect(inventory.querySelector("time")).toBeNull();
+  expect(screen.getByText(new Date(check).toLocaleString("en")).closest("td")).not.toBe(inventory);
+  expect(record.closest("td")?.textContent).toContain(second.serialNumber);
+});

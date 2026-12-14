@@ -289,3 +289,17 @@ it("opens a Change from the keyboard using the recorded row ID", async () => {
   fireEvent.click(screen.getByRole("menuitem"));
   expect(ask).toHaveBeenCalledWith({ kind: "change", subject: { changeId: 870 } }, opener);
 });
+
+it("narrows a scoped change to its external subject on the same connection and restores the page", async () => {
+  const deviceScope = JSON.stringify({ match: "all", connectionId: 7, rules: [] });
+  const query = new URLSearchParams({ deviceScope, changedTo: "27.2.1", page: "2" });
+  open("?" + query);
+  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Mac" }));
+  const selected = { connectionId: 7, subjectKind: "computer", subjectId: "42", deviceScope, changedTo: "27.2.1", page: 1 };
+  const request = () => vi.mocked(listChanges).mock.calls.at(-1)![0];
+  await waitFor(() => expect(request()).toMatchObject(selected));
+  fireEvent.click(screen.getByText("Back"));
+  await waitFor(() => expect(request()).toMatchObject({ deviceScope, page: 2, subjectId: undefined }));
+  fireEvent.click(screen.getByText("Forward"));
+  await waitFor(() => expect(request()).toMatchObject(selected));
+});

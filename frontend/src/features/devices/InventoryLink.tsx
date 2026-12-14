@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { resultsState } from "./inventoryNavigation";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { defaultScope, readScope, scopeJson } from "@/features/catalog/deviceScope";
 import { intersectRules } from "./useDeviceScopeBar";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -7,6 +8,7 @@ import type { InventoryTarget } from "@/features/changes/render";
 
 export function InventoryLink({ target, values, children }: { target: InventoryTarget | null; values?: string[]; children: ReactNode }) {
   const [params] = useSearchParams();
+  const location = useLocation();
   const words = useLocale().t.devices.inventoryLinks;
   if (!target || !Number.isInteger(target.connection) || target.connection === null || target.connection < 1 || target.connection > 2147483647) return children;
   const id = typeof target.id === "number" && Number.isSafeInteger(target.id) ? String(target.id) : target.id;
@@ -21,5 +23,5 @@ export function InventoryLink({ target, values, children }: { target: InventoryT
   const exact = rules.length ? intersectRules(scope, rules) : null;
   const query = new URLSearchParams({ deviceScope: exact ? scopeJson(exact) : raw });
   const title = group ? words.group : !values ? words.attribute : !exact ? words.base : rules.length === 1 ? words.single : words.match;
-  return <Link className="underline" title={title} to={path + "?" + query}>{children}</Link>;
+  return <Link state={resultsState(location)} className="underline" title={title} to={path + "?" + query}>{children}</Link>;
 }

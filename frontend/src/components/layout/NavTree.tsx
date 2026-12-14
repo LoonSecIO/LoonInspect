@@ -1,4 +1,5 @@
-import { NavLink } from "react-router";
+import { inventoryHref } from "@/features/devices/inventoryNavigation";
+import { NavLink, useLocation } from "react-router";
 import type { NavItem } from "@/components/layout/navigation";
 import { useAttentionStore } from "@/features/overview/attentionStore";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -19,6 +20,7 @@ interface NavTreeProps {
 /** The tree as links. One rendering for both surfaces (#141), so the sidebar and the
  *  drawer cannot drift apart in what they list or how they mark the current page. */
 export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) {
+  const location = useLocation();
   const { t } = useLocale();
   // The Needs Attention count (#106), read from the store the panel on "/" fills rather
   // than counted here. That is the ruling: the composition has exactly one
@@ -43,7 +45,7 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
         return (
           <div className="app-nav-group" key={item.labelKey}>
             <NavLink
-              to={item.to}
+              to={inventoryHref(item.to, location)}
               end={item.end}
               title={collapsed ? t.nav[item.labelKey] : undefined}
               aria-label={collapsed
@@ -79,7 +81,7 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
                   return (
                     <NavLink
                       key={child.labelKey}
-                      to={child.to}
+                      to={inventoryHref(child.to, location)}
                       end={child.end}
                       onClick={onNavigate}
                       className={linkClasses}

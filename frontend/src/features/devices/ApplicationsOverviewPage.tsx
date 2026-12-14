@@ -1,9 +1,12 @@
+import { AppliedScope, InventoryPanel } from "./InventoryPanel";
+import { inventoryCopy } from "./inventoryCopy";
+import { resultsState } from "./inventoryNavigation";
 import { useEffect, useMemo, useState } from "react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { useHasPermission } from "@/features/auth/store";
 import { DeviceScopeBuilder } from "@/features/catalog/DeviceScopeBuilder";
-import { patchPlanHref } from "@/features/catalog/patchPlanNavigation";
+import { applicationFilters, patchPlanHref } from "@/features/catalog/patchPlanNavigation";
 import { defaultScope } from "@/features/catalog/patchPlanTypes";
 import { ApiError } from "@/config/api";
 import { ApplicationRiskCells } from "./ApplicationRiskCells";
@@ -43,10 +46,17 @@ export function ApplicationsOverviewPage() {
 function InstalledApplications({ deviceScope }: { deviceScope: string }) {
   const canPlan = useHasPermission("patch:plan-write");
   const [selected, setSelected] = useState<string[]>([]);
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const c = inventoryCopy[locale];
+  const location = useLocation();
+  const canReadDevices = useHasPermission("device:read");
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const q = useMemo(() => searchParams.get("q") ?? "", [searchParams]);
+  const record = (hash: string) => ({
+    pathname: "/devices/applications/" + encodeURIComponent(hash),
+    search: applicationFilters(searchParams).toString()
+  });
+  const q = searchParams.get("q") ?? "";
 
   const bands = ["critical", "high", "medium", "low"] as const;
   const severityKey = bands.filter(band => searchParams.getAll("severity").includes(band)).join(",");
@@ -113,49 +123,54 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
 
   return (
     <section className="space-y-4">
-      <DeviceScopeBuilder value={deviceScope} onChange={value => {
-        const next = new URLSearchParams(searchParams); next.set("deviceScope", value); next.delete("plan"); next.delete("page"); setSearchParams(next);
-      }} />
-      <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Application scope">
-        <div><h2 className="font-semibold">Application scope</h2><p className="text-sm text-muted-foreground">Narrow the apps found on the devices above. Severity choices match any selected band; KEV adds another condition.</p></div>
+      <details className="space-y-2">
+        <summary className="cursor-pointer text-sm font-medium text-primary">{c.edit}</summary>
+        <DeviceScopeBuilder value={deviceScope} onChange={value => {
+          const next = new URLSearchParams(searchParams); next.set("deviceScope", value); next.delete("plan"); next.delete("page"); setSearchParams(next);
+        }} />
+      </details>
+      <InventoryPanel title={current ? t.applications.total(current.response.total) : c.appFilters}
+        hint={current && (current.response.corpusAsOf
+          ? [c.evidence, current.response.corpusAsOf, current.response.corpusRelease].filter(Boolean).join(" · ") : c.noData)}
+        actions={<details className="text-sm"><summary className="cursor-pointer text-primary">{c.definition}</summary>
+          <p className="mt-2 max-w-prose">{c.riskHelp}</p></details>}>
+        <AppliedScope />
         <div className="flex flex-wrap items-end gap-3">
-          <Input aria-label="Application name or bundle ID" maxLength={255} data-page-search="" placeholder={t.applications.searchPlaceholder} value={draft} onChange={event => setDraft(event.target.value)} className="max-w-sm" />
-          <fieldset className="flex flex-wrap gap-2"><legend className="mb-1 text-xs text-muted-foreground">Has severity</legend>
+          <Input aria-label={c.name} maxLength={255} data-page-search="" placeholder={t.applications.searchPlaceholder} value={draft} onChange={event => setDraft(event.target.value)} className="max-w-sm" />
+          <fieldset className="flex flex-wrap gap-2"><legend className="mb-1 text-xs text-muted-foreground">{c.severity}</legend>
             {bands.map(band => <label key={band} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm capitalize">
               <input type="checkbox" checked={applicationScope.severities.includes(band)} onChange={event => { const checked = event.currentTarget.checked; changeRisk(next => {
                 const values = next.getAll("severity").filter(value => value !== band); if (checked) values.push(band);
                 next.delete("severity"); values.forEach(value => next.append("severity", value));
-              }); }} />{band}</label>)}
+              }); }} />{c.levels[band]}</label>)}
           </fieldset>
           <label className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"><input type="checkbox" checked={hasKev} onChange={event => { const checked = event.currentTarget.checked; changeRisk(next => {
             if (checked) next.set("hasKev", "true"); else next.delete("hasKev");
-          }); }} />Has KEV</label>
-          <Button variant="ghost" onClick={() => { setDraft(""); changeRisk(next => { next.delete("q"); next.delete("severity"); next.delete("hasKev"); }); }}>Clear app filters</Button>
+          }); }} />{c.kev}</label>
+          <Button variant="ghost" onClick={() => { setDraft(""); changeRisk(next => { next.delete("q"); next.delete("severity"); next.delete("hasKev"); }); }}>{c.clear}</Button>
         </div>
-        <p className="text-xs text-muted-foreground">Known findings are the uncapped totals across assessed installed builds, counted once per device/build. The same CVE can appear in multiple builds. Average = known findings ÷ assessed devices; unknown builds are excluded.</p>
-        {current && <p className="text-xs text-muted-foreground">{current.response.corpusAsOf ? `Vulnerability source dated ${current.response.corpusAsOf} · release ${current.response.corpusRelease}` : "Vulnerability assessment is unavailable. Check data sharing and the vulnerability source; unknown coverage is shown as a dash."}</p>}
-      </section>
+      </InventoryPanel>
       {canPlan && <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={!selected.length || selected.length > 50} onClick={() => navigate(patchPlanHref(searchParams, selected))}>Plan for {selected.length} selected apps</Button>
-        {selected.length > 0 && <Button variant="ghost" onClick={() => setSelected([])}>Clear selection</Button>}
-        {selected.length > 50 && <p role="status" className="text-sm">Select up to 50 applications per report.</p>}
+        <Button className="h-auto min-h-10 whitespace-normal" disabled={!selected.length || selected.length > 50} onClick={() => navigate(patchPlanHref(searchParams, selected))}>{c.selection(selected.length)}</Button>
+        {selected.length > 0 && <Button variant="ghost" onClick={() => setSelected([])}>{c.clearSelection}</Button>}
+        {selected.length > 50 && <p role="status" className="text-sm">{c.limit}</p>}
       </div>}
 
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-      <div className="overflow-x-auto rounded-lg border bg-card">
+      <div className="overflow-x-auto rounded-lg border bg-card" role="region" tabIndex={0} aria-label={t.applications.title}>
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/30 text-left text-muted-foreground">
             <tr>
-              {canPlan && <th className="px-4 py-2 font-medium">Patch plan</th>}
+              {canPlan && <th className="px-4 py-2 font-medium">{t.nav.patchPlans}</th>}
               <th className="px-4 py-2 font-medium">{t.applications.tableName}</th>
               <th className="px-4 py-2 font-medium">{t.applications.tableBundleId}</th>
               <th className="px-4 py-2 font-medium">{t.applications.tableVersions}</th>
               <th className="px-4 py-2 font-medium">{t.applications.tablePatch}</th>
               <th className="px-4 py-2 text-right font-medium">{t.applications.tableDevices}</th>
-              <th className="px-4 py-2 font-medium">Vulnerability coverage</th>
-              <th className="px-4 py-2 text-right font-medium">Known findings</th>
-              <th className="px-4 py-2 text-right font-medium">Avg / assessed device</th>
+              <th className="px-4 py-2 font-medium">{c.coverage}</th>
+              <th className="px-4 py-2 text-right font-medium">{c.findings}</th>
+              <th className="px-4 py-2 text-right font-medium">{c.average}</th>
             </tr>
           </thead>
           <tbody>
@@ -169,7 +184,7 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
             {current && current.response.items.length === 0 && (
               <tr>
                 <td className="px-4 py-4 text-muted-foreground" colSpan={canPlan ? 9 : 8}>
-                  {severityKey || hasKev || deviceScope !== JSON.stringify(defaultScope) ? "No applications match this combination of device and application filters." : current.statuses === null && !q
+                  {severityKey || hasKev || deviceScope !== JSON.stringify(defaultScope) ? c.empty : current.statuses === null && !q
                     ? t.applications.empty
                     : t.applications.emptyStates[emptyReason(q, current.statuses ?? [])]}
                 </td>
@@ -179,15 +194,15 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
               <tr
                 key={app.appHash}
                 className="cursor-pointer border-b last:border-0 hover:bg-accent/40"
-                onClick={() => navigate(`/devices/applications/${app.appHash}`)}
+                onClick={() => navigate(record(app.appHash), { state: resultsState(location) })}
               >
                 {canPlan && <td className="px-4 py-2" onClick={e => e.stopPropagation()}><div className="flex items-center gap-2">
-                  <input type="checkbox" aria-label={`Select ${app.name} for a patch plan`} checked={selected.includes(app.appHash)}
+                  <input type="checkbox" aria-label={c.select(app.name)} checked={selected.includes(app.appHash)}
                     onChange={e => setSelected(current => e.target.checked ? [...current, app.appHash] : current.filter(hash => hash !== app.appHash))} />
-                  <Button variant="outline" size="sm" onClick={() => navigate(patchPlanHref(searchParams, [app.appHash]))}>Plan application</Button>
+                  <Button variant="outline" size="sm" onClick={() => navigate(patchPlanHref(searchParams, [app.appHash]))}>{c.plan}</Button>
                 </div></td>}
                 <td className="px-4 py-2 font-medium">
-                  <Link to={`/devices/applications/${app.appHash}`} className="hover:underline" onClick={(event) => event.stopPropagation()}>
+                  <Link to={record(app.appHash)} state={resultsState(location)} className="hover:underline" onClick={(event) => event.stopPropagation()}>
                     {app.name}
                   </Link>
                 </td>
@@ -196,8 +211,12 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
                 <td className="px-4 py-2">
                   <PatchSummary app={app} t={t} />
                 </td>
-                <td className="px-4 py-2 text-right font-medium tabular-nums">{app.deviceCount}</td>
-                <ApplicationRiskCells app={app} />
+                <td className="px-4 py-2 text-right font-medium tabular-nums">
+                  {canReadDevices && app.deviceCount > 0 ? <Link className="text-primary underline" title={c.counted}
+                    onClick={event => event.stopPropagation()} state={resultsState(location)}
+                    to={"/devices?" + new URLSearchParams({ appHash: app.appHash, deviceScope })}>{app.deviceCount}</Link> : app.deviceCount}
+                </td>
+                <ApplicationRiskCells app={app} locale={locale} />
               </tr>
             ))}
           </tbody>
@@ -205,9 +224,9 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
       </div>
 
       {current && <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">{t.applications.total(current.response.total)} · page {page}</p>
-        <div className="flex gap-2"><Button variant="outline" disabled={page <= 1} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("page", String(page - 1)); return next; })}>Previous</Button>
-          <Button variant="outline" disabled={page * current.response.pageSize >= current.response.total} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("page", String(page + 1)); return next; })}>Next</Button></div>
+        <p className="text-sm text-muted-foreground">{c.page} {page}</p>
+        <div className="flex gap-2"><Button variant="outline" disabled={page <= 1} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("page", String(page - 1)); return next; })}>{t.devices.previous}</Button>
+          <Button variant="outline" disabled={page * current.response.pageSize >= current.response.total} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("page", String(page + 1)); return next; })}>{t.devices.next}</Button></div>
       </div>}
     </section>
   );

@@ -1,7 +1,10 @@
+import { AppliedScope } from "./InventoryPanel";
+import { inventoryCopy } from "./inventoryCopy";
+import { resultsHref, resultsState } from "./inventoryNavigation";
 import { catalogTarget, deviceTarget } from "@/features/explain/useExplainable";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { ExternalLink } from "@/components/ui/external-link";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
@@ -36,10 +39,6 @@ const PATCH_ORDER: Record<string, number> = { behind: 0, ahead: 1, unknown: 2, l
 
 type Result<T> = { state: "ready"; value: T } | { state: "failed"; notFound: boolean };
 
-function formatInstant(value: string | null): string | null {
-  return value ? new Date(value).toLocaleString() : null;
-}
-
 /**
  * One device, with current inventory, history and a targeted refresh from Jamf.
  *
@@ -55,13 +54,18 @@ export function DevicePage() {
 }
 
 function DevicePageContent() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const formatInstant = (value: string | null) => value ? new Date(value).toLocaleString(locale) : null;
+  const c = inventoryCopy[locale];
+  const location = useLocation();
+  const back = resultsHref(location, "/devices");
   const [params] = useSearchParams();
   const deviceScope = params.get("deviceScope");
   const td = t.devices.detail;
   const tc = t.changes;
   const { deviceId } = useParams<{ deviceId: string }>();
 
+  const canReadApps = useHasPermission(PERMISSIONS.APP_READ);
   const canSync = useHasPermission(PERMISSIONS.DEVICE_SYNC);
   const [revision, setRevision] = useState(0);
   const [updating, setUpdating] = useState(false);
@@ -186,7 +190,7 @@ function DevicePageContent() {
     return (
       <section className="space-y-3">
         <p className="text-sm text-destructive">{current.state === "failed" && current.notFound ? td.notFound : td.errorLoading}</p>
-        <Link to="/devices" className="text-sm underline underline-offset-4">
+        <Link to={back} className="text-sm underline underline-offset-4">
           {td.back}
         </Link>
       </section>
@@ -204,7 +208,7 @@ function DevicePageContent() {
     changesKey === null
       ? null
       : `/devices/changes?${new URLSearchParams({
-          ...(deviceScope ? { deviceScope } : {}),
+          ...(deviceScope !== null ? { deviceScope } : {}),
           connectionId: String(connectionId),
           subjectKind: SUBJECT_KIND,
           subjectId: externalId ?? ""
@@ -214,11 +218,11 @@ function DevicePageContent() {
     <section className="space-y-6">
       <div>
         <p className="text-sm font-medium text-muted-foreground">
-          <Link to="/devices" className="hover:underline">
-            {t.devices.title}
+          <Link to={back} className="hover:underline">
+            {location.state?.inventoryResults ? c.results : t.devices.title}
           </Link>
         </p>
-        <h1 className="text-3xl font-bold tracking-tight">{device.hostname}</h1>
+        <h1 className="break-all text-3xl font-bold tracking-tight">{device.hostname}</h1>
         <p className="mt-1 font-mono text-sm text-muted-foreground">
           {device.serialNumber} ·{" "}
           {device.jamfUrl ? (
@@ -258,6 +262,7 @@ function DevicePageContent() {
           )}
       </div>
 
+      <AppliedScope />
       <DepartureNote departedAt={device.departedAt} td={td} />
 
       {/* Four clocks, each labelled with whose clock it is. Stale data misread as current
@@ -270,26 +275,38 @@ function DevicePageContent() {
         <Clock label={td.clocks.findings} value={formatInstant(device.findingsReconciledAt)} none={td.clocks.findingsNone} />
       </div>
 
-      {/* "Recorded", not "changed": the policy filters at write time, so a digest can move
-          with no row behind it, and the page must not claim a precision it does not have.
-          Dated by when it was recorded (#645): the Mac's report clock does not move when
-          Jamf's record changes without a new inventory report. */}
-      <p className="text-sm text-muted-foreground" title={td.recordedNote}>
-        {changes === null && changesKey !== null
-          ? td.changes.loading
-          : changes?.state === "failed"
-            ? td.changes.errorLoading
-            : latestChange
-              ? td.lastRecordedChange(new Date(latestChange.collectedAt).toLocaleString(), tc.levels[latestChange.level] ?? latestChange.level)
+      <nav aria-label={c.record} className="grid gap-3 sm:grid-cols-2">
+        <a href="#device-apps" className="rounded-lg border bg-card p-4 hover:border-primary">
+          <span className="text-sm font-semibold text-primary underline">{td.apps.heading} · {td.apps.count(device.apps.length)}</span>
+          <span className="mt-2 block text-sm">{vulnApps
+            ? td.apps.vulnRollup(vulnApps.withFindings, vulnApps.onKev, vulnApps.outsideCorpus)
+            : device.apps.length ? c.noData : t.devices.noAppsRead}</span>
+        </a>
+        <a href="#device-changes" className="rounded-lg border bg-card p-4 hover:border-primary">
+          <span className="text-sm font-semibold text-primary underline">{td.changes.heading}</span>
+          <span className="mt-2 block text-sm" title={td.recordedNote}>
+            {changesKey === null ? td.changes.noConnection
+              : changes === null ? td.changes.loading
+              : changes?.state === "failed" ? td.changes.errorLoading
+              : latestChange ? td.lastRecordedChange(new Date(latestChange.collectedAt).toLocaleString(locale),
+                tc.levels[latestChange.level] ?? latestChange.level)
               : td.noRecordedChange}
-      </p>
-
-      <DeviceHistoryCard key={revision} deviceId={device.id} />
+          </span>
+        </a>
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-primary underline sm:col-span-2">
+          <a href="#device-history">{c.history}</a>
+          <a href="#device-attributes">{td.eas.heading} · {td.eas.count(device.extensionAttributes.length)}</a>
+          <a href="#device-ledger">{t.nav.groups} · {t.deviceHistory.latestInventory}</a>
+        </div>
+      </nav>
+      <div id="device-history" className="scroll-mt-28" tabIndex={-1}>
+        <DeviceHistoryCard key={revision} deviceId={device.id} />
+      </div>
 
       <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{t.deviceHistory.latestInventory}</p>
       <Placement device={device} td={td} t={t} />
 
-      <section className="space-y-3">
+      <section id="device-apps" tabIndex={-1} className="scroll-mt-28 space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-lg font-semibold">
             {td.apps.heading} <span className="text-sm font-normal text-muted-foreground">{td.apps.count(device.apps.length)}</span>
@@ -300,14 +317,6 @@ function DevicePageContent() {
           </label>
         </div>
         <CorpusBanner corpusAsOf={device.corpusAsOf} t={t} />
-        {/* Beside the banner, because one date governs both: the Mac's own line, in apps.
-            Nothing at all under `off` — the banner has just said there is no corpus and no
-            date, and three zeros beneath it would be arguing with it. */}
-        {vulnApps && (
-          <p className="text-sm text-muted-foreground">
-            {td.apps.vulnRollup(vulnApps.withFindings, vulnApps.onKev, vulnApps.outsideCorpus)}
-          </p>
-        )}
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
             <thead className="border-b bg-muted/30 text-left text-muted-foreground">
@@ -329,7 +338,11 @@ function DevicePageContent() {
               )}
               {apps.map((app) => (
                 <tr key={app.id} className="border-b align-top last:border-0">
-                  <td className="px-4 py-2 font-medium">{app.name}</td>
+                  <td className="px-4 py-2 font-medium">{canReadApps && app.appHash
+                    ? <Link className="underline" state={resultsState(location)}
+                        to={{ pathname: "/devices/applications/" + encodeURIComponent(app.appHash),
+                          search: deviceScope !== null ? new URLSearchParams({ deviceScope }).toString() : "" }}>{app.name}</Link>
+                    : app.name}</td>
                   <td className="px-4 py-2 tabular-nums">
                     {app.version}
                     {app.shortVersion && app.shortVersion !== app.version ? (
@@ -354,7 +367,7 @@ function DevicePageContent() {
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section id="device-attributes" tabIndex={-1} className="scroll-mt-28 space-y-3">
         <h2 className="text-lg font-semibold">
           {td.eas.heading}{" "}
           <span className="text-sm font-normal text-muted-foreground">{td.eas.count(device.extensionAttributes.length)}</span>
@@ -401,11 +414,11 @@ function DevicePageContent() {
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section id="device-changes" tabIndex={-1} className="scroll-mt-28 space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-lg font-semibold">{td.changes.heading}</h2>
           {allChangesHref && (
-            <Link to={allChangesHref} className="text-sm underline decoration-dotted underline-offset-4 hover:decoration-solid">
+            <Link state={resultsState(location)} to={allChangesHref} className="text-sm underline decoration-dotted underline-offset-4 hover:decoration-solid">
               {td.changes.all}
             </Link>
           )}
@@ -456,9 +469,9 @@ function DevicePageContent() {
                     <ExplainRow target={{ kind: "change", subject: { changeId: row.id } }} key={row.id} className="border-b align-top last:border-0">{ask => <>
                       <td
                         className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground"
-                        title={td.changes.observedTitle(new Date(row.observedAt).toLocaleString())}
+                        title={td.changes.observedTitle(new Date(row.observedAt).toLocaleString(locale))}
                       >
-                        {new Date(row.collectedAt).toLocaleString()}
+                        {new Date(row.collectedAt).toLocaleString(locale)}
                       {ask}</td>
                       <td className="px-4 py-2">
                         <div className="text-xs text-muted-foreground">{what.head}</div>
@@ -488,7 +501,9 @@ function DevicePageContent() {
       </section>
 
       {/* What the ledger holds, section by section, lazily (#368). */}
-      <ObservationBlock key={`observation-${revision}`} device={device} />
+      <div id="device-ledger" tabIndex={-1} className="scroll-mt-28">
+        <ObservationBlock key={`observation-${revision}`} device={device} />
+      </div>
 
       {/* Named from the wire's own registry (`ledgerSections.ts` mirrors `SECTION_WRAPPERS`,
           pinned by a backend test), so this list and the Splunk event enumerate identically.

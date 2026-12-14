@@ -18,6 +18,25 @@ busy response and can be retried. It neither advances the last full-sweep stamp 
 marks other devices departed. The normal monotonic guard retains newer saved inventory
 if Jamf supplies an older observation.
 
+## Follow a filtered list through Devices
+
+Open a Mac from the list to review its inventory, check-in, last read and findings
+dates separately. Use **Back to results** to return to the search and page you
+opened. The sidebar carries the shared device filter between Devices sections.
+Section-specific searches, sort order and page stay with the original results.
+
+- In Installed Apps, choose a device count to see Macs running that app. Open the
+  application name for individual builds. Device counts use the filter, while
+  first and last seen dates describe the catalog across the organization.
+- In Attributes, open a definition to see values for the filtered devices. A
+  bucket without an exact filter shows its count and explains the limitation.
+- In Groups, select a membership count to restrict the device table and CSV to
+  that connection and membership state. Unknown membership has its own count.
+  The cost ranking covers all groups.
+- In Changes, select the computer name to narrow the feed to that computer on
+  that connection. The feed includes matching historical devices. Its observation
+  time can differ from the time LoonInspect recorded a change on the Mac's page.
+
 ## Selection and policy
 
 “Customize” saves up to 20 ordered values per **acting tenant and account ID**. The layout

@@ -1,5 +1,8 @@
+import { useHasPermission } from "@/features/auth/store";
+import { resultsHref, resultsState } from "./inventoryNavigation";
+import { inventoryCopy } from "./inventoryCopy";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { listCatalog } from "@/features/catalog/api";
 import { LatestCell, PatchAnswerCell } from "@/features/catalog/PatchAnswerCell";
 import type { CatalogListResponse } from "@/features/catalog/types";
@@ -33,30 +36,36 @@ function formatInstant(value: string | null): string {
  * the Devices page is built, URL-stated and paginated, and inherits every filter it has.
  */
 export function ApplicationRecordPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const location = useLocation();
+  const back = resultsHref(location, "/devices/applications");
   const tr = t.applications.record;
+  const c = inventoryCopy[locale];
+  const canReadDevices = useHasPermission("device:read");
+  const deviceScope = new URLSearchParams(location.search).get("deviceScope") ?? undefined;
   const { appHash } = useParams<{ appHash: string }>();
 
+  const requestKey = JSON.stringify([appHash, deviceScope]);
   const [loaded, setLoaded] = useState<{ key: string; result: Result<CatalogListResponse> } | null>(null);
   const [titles, setTitles] = useState<{ key: string; items: JamfPatchTitleDetail[] } | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!appHash) return;
+    if (!appHash || deviceScope === "") return;
     let cancelled = false;
-    listCatalog({ appHash, installedOnly: false, pageSize: RECORD_PAGE_SIZE })
+    listCatalog({ appHash, deviceScope, installedOnly: false, pageSize: RECORD_PAGE_SIZE })
       .then((response) => {
-        if (!cancelled) setLoaded({ key: appHash, result: { state: "ready", value: response } });
+        if (!cancelled) setLoaded({ key: requestKey, result: { state: "ready", value: response } });
       })
       .catch(() => {
-        if (!cancelled) setLoaded({ key: appHash, result: { state: "failed" } });
+        if (!cancelled) setLoaded({ key: requestKey, result: { state: "failed" } });
       });
     return () => {
       cancelled = true;
     };
-  }, [appHash]);
+  }, [appHash, deviceScope, requestKey]);
 
-  const current = loaded && loaded.key === appHash ? loaded.result : null;
+  const current = loaded && loaded.key === requestKey ? loaded.result : null;
   const rows = useMemo(() => (current?.state === "ready" ? current.value.items : []), [current]);
   const titleIds = useMemo(() => [...new Set(rows.flatMap((row) => row.jamfTitleIds ?? []))].sort(), [rows]);
   const titlesKey = titleIds.join(",");
@@ -78,18 +87,26 @@ export function ApplicationRecordPage() {
   }, [titlesKey]);
 
   if (!appHash) return null;
+  if (deviceScope === "") return <p role="alert">{t.scopeBar.invalid}</p>;
   if (current === null) return <p className="text-sm text-muted-foreground">{tr.loading}</p>;
   if (current.state === "failed" || rows.length === 0) {
     return (
       <section className="space-y-3">
         <p className={`text-sm ${current.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
-          {current.state === "failed" ? tr.errorLoading : tr.notFound}
+          {current.state === "failed" ? tr.errorLoading : deviceScope ? c.noBuild : tr.notFound}
         </p>
-        <Link to="/devices/applications" className="text-sm underline underline-offset-4">
-          {tr.back}
+        <Link to={back} className="text-sm underline underline-offset-4">
+          {location.state?.inventoryResults ? inventoryCopy[locale].results : tr.back}
         </Link>
       </section>
     );
+  }
+
+  function carrierHref(versionHash?: string) {
+    const query = new URLSearchParams({ appHash: rows[0].appHash });
+    if (versionHash) query.set("versionHash", versionHash);
+    if (deviceScope) query.set("deviceScope", deviceScope);
+    return "/devices?" + query;
   }
 
   const identity = rows[0];
@@ -110,11 +127,11 @@ export function ApplicationRecordPage() {
   }
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-6 [overflow-wrap:anywhere]">
       <div>
         <p className="text-sm font-medium text-muted-foreground">
-          <Link to="/devices/applications" className="hover:underline">
-            {tr.back}
+          <Link to={back} className="hover:underline">
+            {location.state?.inventoryResults ? inventoryCopy[locale].results : tr.back}
           </Link>
         </p>
         <h2 className="text-2xl font-bold tracking-tight">{identity.name}</h2>
@@ -132,10 +149,10 @@ export function ApplicationRecordPage() {
 
       <p className="text-sm">
         {carried.length === 0 ? tr.answerNone : tr.answer(carried.length, installs, patchable, formatInstant(lastReported))}
-        {carried.length > 0 && (
+        {canReadDevices && carried.length > 0 && (
           <>
             {" · "}
-            <Link to={`/devices?appHash=${appHash}`} className="underline decoration-dotted underline-offset-4 hover:decoration-solid">
+            <Link state={resultsState(location)} to={carrierHref()} className="underline decoration-dotted underline-offset-4 hover:decoration-solid">
               {tr.allCarriers}
             </Link>
           </>
@@ -196,12 +213,12 @@ export function ApplicationRecordPage() {
                     {row.evaluatedAt ? formatInstant(row.evaluatedAt) : tr.notJudged}
                   </td>
                   <td className="px-4 py-2">
-                    <Link
-                      to={`/devices?appHash=${appHash}&versionHash=${row.versionHash}`}
+                    {canReadDevices && <Link state={resultsState(location)}
+                      to={carrierHref(row.versionHash)}
                       className="whitespace-nowrap underline decoration-dotted underline-offset-4 hover:decoration-solid"
                     >
                       {tr.carriers}
-                    </Link>
+                    </Link>}
                   </td>
                 </tr>
               ))}
@@ -214,7 +231,7 @@ export function ApplicationRecordPage() {
           carrier (no zero printed), and what Jamf lists that nobody here runs (no Devices
           column at all, so the zero has nowhere to be printed). */}
       {remembered.length > 0 && (
-        <section className="rounded-lg border bg-card p-4 text-sm">
+        <section className="overflow-x-auto rounded-lg border bg-card p-4 text-sm">
           <p className="font-medium">{tr.rememberedHeading}</p>
           <ul className="mt-1 space-y-0.5 text-muted-foreground">
             {remembered.map((row) => (
@@ -227,11 +244,13 @@ export function ApplicationRecordPage() {
       )}
 
       <section className="rounded-lg border bg-card p-4 text-sm">
-        <p className="font-medium">{tr.unlistedHeading}</p>
+        <p className="font-medium">{deviceScope ? c.unlisted : tr.unlistedHeading}</p>
         {titleIds.length === 0 ? (
           <p className="mt-1 text-muted-foreground">{tr.unlistedNone}</p>
         ) : jamfTitles === null ? (
           <p className="mt-1 text-muted-foreground">{tr.unlistedTitleLoading}</p>
+        ) : jamfTitles.length !== titleIds.length ? (
+          <p className="mt-1 text-muted-foreground">{c.unavailable}</p>
         ) : unlisted.length === 0 ? (
           <p className="mt-1 text-muted-foreground">{tr.unlistedAllCarried(jamfTitles.length)}</p>
         ) : (
@@ -248,7 +267,8 @@ export function ApplicationRecordPage() {
                 <tr key={`${title.id}:${patch.version}`}>
                   <td className="pr-6 tabular-nums">{patch.version}</td>
                   <td className="pr-6">
-                    <Link to={`/devices/applications/jamf-patch/${title.id}`} className="hover:underline">
+                    <Link to={{ pathname: `/devices/applications/jamf-patch/${title.id}`,
+                      search: deviceScope ? new URLSearchParams({ deviceScope }).toString() : "" }} className="hover:underline">
                       {title.name}
                     </Link>
                   </td>

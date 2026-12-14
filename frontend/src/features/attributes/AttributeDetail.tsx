@@ -1,6 +1,9 @@
+import { InventoryPanel } from "../devices/InventoryPanel";
+import { resultsHref } from "../devices/inventoryNavigation";
+import { inventoryCopy } from "../devices/inventoryCopy";
 import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
-import { Navigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
 import { defaultScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
 import { DeviceTable } from "@/features/devices/DevicesPage";
@@ -72,6 +75,8 @@ function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string
 }
 
 export function AttributeDetail() {
+  const { t, locale } = useLocale();
+  const location = useLocation();
   const { key = "" } = useParams();
   const [params] = useSearchParams();
   const filter = useDeviceScopeBar();
@@ -81,14 +86,18 @@ export function AttributeDetail() {
     next.set("deviceScope", scopeJson(defaultScope));
     return <Navigate replace to={{ search: next.toString() }} />;
   }
-  return <>
-    <ScopeBar key={raw} filter={filter} total={null} />
+  return <div className="space-y-4">
+    <InventoryPanel title={t.nav.attributes}
+      actions={<Link className="underline" to={resultsHref(location, "/devices/attributes")}>{inventoryCopy[locale].results}</Link>}>
+      <ScopeBar key={raw} filter={filter} total={null} />
+    </InventoryPanel>
     {filter.scope !== null && <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} />}
-  </>;
+  </div>;
 }
 
 function Selection({ attribute, raw, filter }: { attribute: string; raw: string; filter: Filter }) {
   const { t } = useLocale();
+  const location = useLocation();
   const w = t.attributeDetail;
   const [params, setParams] = useSearchParams();
   const [entry, setEntry] = useState<Attribute>();
@@ -118,13 +127,14 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
   const mdmConnectionId = entry?.origin === "jamf_group" ? Number(attribute.split(":")[1]) : undefined;
   const query = { deviceScope: raw, withAttribute: attribute, mdmConnectionId, page: Number(params.get("page") ?? 1) };
   return <section className="space-y-4">
-    <h1 className="text-3xl font-bold">{title}</h1>
+    <h1 className="text-3xl font-bold [overflow-wrap:anywhere]">{title}</h1>
+    {data && <p className="text-sm font-medium">{t.scopeBar.matchingDevices(data.total)}</p>}
     {entry && (attribute.startsWith("field:") || attribute.startsWith("ea:")) && <DefinitionPanel attribute={attribute} raw={raw} />}
     {entry?.departed && <p>{w.departed}</p>}
     {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} /> : <p>{t.auth.loading}</p>}
     {data && <AttributeHistory attribute={attribute} scope={raw} currentValues={data.rows.flatMap(row => "value" in row ? [row.value] : [])} />}
     {(data || error === "off") && <DeviceTable query={query} onPageChange={page => {
-      const next = new URLSearchParams(params); next.set("page", String(page)); setParams(next);
+      const next = new URLSearchParams(params); next.set("page", String(page)); setParams(next, { state: location.state });
     }} extraColumn={{ header: title, cell: device => device.attributeValues?.length ? device.attributeValues.map(String).join(", ") :
       device.attributeValues && attribute.startsWith("ea:") ? w.noValue : w.notReported }}
       actions={({ total }, filters) => <DeviceExport query={deviceFilterParams(filters).toString()} total={total} />} />}

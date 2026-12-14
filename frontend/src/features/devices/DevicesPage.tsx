@@ -1,8 +1,11 @@
+import { InventoryPanel } from "./InventoryPanel";
+import { inventoryCopy } from "./inventoryCopy";
+import { resultsHref, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
 import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
@@ -81,7 +84,9 @@ function searchParamsFromFilters(filters: DeviceFilters): URLSearchParams {
 }
 
 export function DevicesPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const c = inventoryCopy[locale];
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = useDeviceScopeBar();
   const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
@@ -90,14 +95,19 @@ export function DevicesPage() {
 
   function renderActions({ corpusAsOf, total }: DeviceTableAnswer, tableQuery: DeviceFilters) {
     const exportQuery = deviceFilterParams(tableQuery).toString();
-    return <>
-      <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={total} />
+    return <InventoryPanel title={total === null ? t.devices.title :
+      <span role="status">{filter.scope ? t.scopeBar.matches(total) : t.scopeBar.matchingDevices(total)}</span>}
+      hint={<>{total !== null && <span>{corpusAsOf ? c.evidence + " · " + corpusAsOf.slice(0, 10) : c.noData} · </span>}{c.scoped}</>}
+      actions={<div className="flex flex-wrap items-center gap-3">
+        {location.state?.inventoryResults && <Link className="underline" to={resultsHref(location, "/devices/applications")}>{c.results}</Link>}
+        {canExport && <DeviceExport key={exportQuery} query={exportQuery} total={total} />}
+      </div>}>
+      <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={null} />
       <FilterBar
         filters={filters}
         corpusAsOf={corpusAsOf}
         onChange={(next) => setSearchParams(searchParamsFromFilters(next), { replace: true })}
       />
-      {canExport && <DeviceExport key={exportQuery} query={exportQuery} total={total} />}
       {/* A saved search the filter bar has no control for (#109's stale tile) shows as a
           removable chip, so a filter the page applies is never one the page hides. */}
       {filters.lastCheckInBefore && (
@@ -126,7 +136,7 @@ export function DevicesPage() {
           }
         />
       )}
-    </>;
+    </InventoryPanel>;
   }
 
   return (
@@ -139,7 +149,7 @@ export function DevicesPage() {
       {filter.scope === null ? <ScopeBar filter={filter} total={null} /> : <DeviceTable
         query={filter.scope ? { ...filters, includeDeparted: undefined } : filters}
         actions={renderActions}
-        onPageChange={(page) => setSearchParams(searchParamsFromFilters({ ...filters, page }))}
+        onPageChange={(page) => setSearchParams(searchParamsFromFilters({ ...filters, page }), { state: location.state })}
       />}
     </section>
   );
@@ -180,7 +190,9 @@ function refusalSentence(caught: unknown): string | null {
 }
 
 export function DeviceTable({ query, onPageChange, extraColumn, groupKey, actions }: DeviceTableProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const c = inventoryCopy[locale];
+  const location = useLocation();
   // A page builds `query` as it renders, or memoises it on something that moves for other
   // reasons (the whole URL, as the Devices page does). Compared by identity, each such
   // render was a new question: "Loading" again and one more request, and a parent that
@@ -260,20 +272,20 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
     <>
       {actions?.({ corpusAsOf, total: loading || error ? null : total }, filters)}
 
-      <div className="overflow-x-auto rounded-lg border bg-card">
+      <div className="overflow-x-auto rounded-lg border bg-card" tabIndex={0} role="region" aria-label={t.devices.title}>
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/30 text-left text-muted-foreground">
             <tr>
               <th className="px-4 py-2 font-medium">{t.devices.tableHostname}</th>
-              <th className="px-4 py-2 font-medium">{t.devices.tableSerial}</th>
+              <th className="px-4 py-2 font-medium">{c.inventory}</th>
+              {/* No corpus, no column (#535): there is nothing to put in it, and a `0` per
+                  row would be a clean bill nobody looked for. */}
+              {corpusAsOf !== null && <th className="px-4 py-2 font-medium">{t.devices.tableAppsWithFindings}</th>}
               <th className="px-4 py-2 font-medium">{t.devices.tableOsVersion}</th>
               <th className="px-4 py-2 font-medium">{t.devices.tableSite}</th>
               <th className="px-4 py-2 font-medium">{t.devices.tableDepartment}</th>
               <th className="px-4 py-2 font-medium">{t.devices.tableManaged}</th>
               <th className="px-4 py-2 font-medium">{t.devices.tableSupervised}</th>
-              {/* No corpus, no column (#535): there is nothing to put in it, and a `0` per
-                  row would be a clean bill nobody looked for. */}
-              {corpusAsOf !== null && <th className="px-4 py-2 font-medium">{t.devices.tableAppsWithFindings}</th>}
               <th className="px-4 py-2 font-medium">{t.devices.tableLastCheckIn}</th>
               {extraColumn && <th className="px-4 py-2 font-medium">{extraColumn.header}</th>}
             </tr>
@@ -303,10 +315,10 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
             {/* Not under a refusal (#535). A `vuln` filter nothing can answer is a 409, and
                 the last page's Macs left standing beneath that sentence would read as the
                 answer to the question the server just declined to answer. */}
-            {!error && devices.map((device) => (
+            {!loading && !error && devices.map((device) => (
               <ExplainRow key={device.id} className="border-b last:border-0" target={markTarget(device, groupKey)}>{ask => <>
                 <td className="px-4 py-2">
-                  <Link to={`/devices/${device.id}` + (filters.deviceScope ? "?" + new URLSearchParams({ deviceScope: scopeJson(filters.deviceScope) }) : "")} className="font-medium hover:underline">
+                  <Link state={resultsState(location)} to={`/devices/${device.id}` + (filters.deviceScope ? "?" + new URLSearchParams({ deviceScope: scopeJson(filters.deviceScope) }) : "")} className="font-medium hover:underline">
                     {device.hostname}
                   </Link>
                   {ask}
@@ -315,16 +327,12 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
                       {departureState(device.departedAt, new Date()) === "left" ? t.devices.leftChip : t.devices.tailChip}
                     </span>
                   )}
+                  <span className="block font-mono text-xs text-muted-foreground">{device.serialNumber}</span>
                 </td>
-                <td className="px-4 py-2">{device.serialNumber}</td>
-                <td className="px-4 py-2">{device.osVersion ?? "—"}</td>
-                <td className="px-4 py-2">{device.site ?? "—"}</td>
-                <td className="px-4 py-2">{device.department ?? "—"}</td>
-                <td className="px-4 py-2">
-                  {device.managed === null ? "—" : device.managed ? t.devices.yes : t.devices.no}
-                </td>
-                <td className="px-4 py-2">
-                  {device.supervised === null ? "—" : device.supervised ? t.devices.yes : t.devices.no}
+                <td className="px-4 py-2 tabular-nums">
+                  {device.lastInventoryAt ? <time dateTime={device.lastInventoryAt}>{new Date(device.lastInventoryAt).toLocaleString(locale)}</time>
+                    : <span className="font-medium text-[var(--loon-warning)]">{c.missing}</span>}
+                  <span className="block text-xs text-muted-foreground">{c.read} · {device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString(locale) : c.missing}</span>
                 </td>
                 {corpusAsOf !== null && (
                   <td className="px-4 py-2 whitespace-nowrap">
@@ -333,7 +341,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
                         {/* The unknowns are printed beside the count, always: a Mac whose
                             apps are all outside the corpus reads "0 · 12 outside", which is
                             not a clean bill and does not look like one (§4a). */}
-                        <span className="tabular-nums">
+                        <span className={device.vulnApps.onKev ? "font-semibold text-destructive" : "tabular-nums"}>
                           {t.devices.appsWithFindings(device.vulnApps.withFindings, device.vulnApps.onKev)}
                         </span>{" "}
                         <span className="text-xs text-muted-foreground">
@@ -345,8 +353,17 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
                     )}
                   </td>
                 )}
+                <td className="px-4 py-2">{device.osVersion ?? "—"}</td>
+                <td className="px-4 py-2">{device.site ?? "—"}</td>
+                <td className="px-4 py-2">{device.department ?? "—"}</td>
                 <td className="px-4 py-2">
-                  {device.lastCheckIn ? new Date(device.lastCheckIn).toLocaleString() : "—"}
+                  {device.managed === null ? "—" : device.managed ? t.devices.yes : t.devices.no}
+                </td>
+                <td className="px-4 py-2">
+                  {device.supervised === null ? "—" : device.supervised ? t.devices.yes : t.devices.no}
+                </td>
+                <td className="px-4 py-2">
+                  {device.lastCheckIn ? new Date(device.lastCheckIn).toLocaleString(locale) : c.missing}
                 </td>
                 {extraColumn && <td className="px-4 py-2"><ExplainValue target={markTarget(device, filters.withAttribute)}>{extraColumn.cell(device)}</ExplainValue></td>}
               </>}</ExplainRow>
@@ -362,8 +379,8 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
           that worked it would print the previous question's total instead, which is worse
           for being plausible. The pager goes with it: `totalPages` counts the same absent
           answer, and there are no rows to page through. */}
-      {!error && (
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
+      {!loading && !error && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
           {/* The count says which population it counts (#232): v0's devices are
               computers, full stop, so the total is named next to what it is a total
               of rather than left for someone to notice a Mac-sized number against an
@@ -372,7 +389,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
             <span>{t.devices.total(total)}</span>
             <span className="text-xs">{t.common.computersOnlyScope}</span>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
               {t.devices.previous}
             </Button>

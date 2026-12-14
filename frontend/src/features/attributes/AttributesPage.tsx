@@ -1,6 +1,9 @@
+import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
+import { inventoryCopy } from "../devices/inventoryCopy";
+import { resultsState } from "../devices/inventoryNavigation";
 import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/config/api";
 import { useHasPermission } from "@/features/auth/store";
@@ -24,7 +27,8 @@ const selectStyle = "block h-10 rounded-md border border-input bg-background px-
 const cell = "px-4 py-2";
 
 export function AttributesPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const location = useLocation();
   const words = t.attributes;
   const canConfigure = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const canReadPolicy = useHasPermission(PERMISSIONS.CONNECTION_READ);
@@ -81,20 +85,23 @@ export function AttributesPage() {
 
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold tracking-tight">{t.nav.attributes}</h1>
-    <div className="flex flex-wrap items-end gap-4 text-sm">
-      <label>{words.search}<Input type="search" value={search} onChange={e => filter("q", e.target.value)} /></label>
-      <label>{words.origin}<select className={selectStyle} value={origin} onChange={e => filter("origin", e.target.value)}>
-        <option value="">{words.allOrigins}</option>
-        {origin && !Object.hasOwn(words.origins, origin) && <option value={origin}>{origin}</option>}
-        {Object.entries(words.origins).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-      </select></label>
-      <label>{words.section}<select className={selectStyle} value={section} onChange={e => filter("section", e.target.value)}>
-        <option value="">{words.allSections}</option>
-        {[...sections].map(key => <option key={key} value={key}>{sectionLabel(key)}</option>)}
-      </select></label>
-      <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={trackedOnly}
-        onChange={e => filter("tracked", e.target.checked ? "1" : "")} />{words.trackedOnly}</label>
-    </div>
+    <InventoryPanel title={!loadFailed && rows ? `${t.nav.attributes} · ${rows.length.toLocaleString(locale)}` : t.nav.attributes}>
+      <AppliedScope note={inventoryCopy[locale].attributeNote} />
+      <div className="flex flex-wrap items-end gap-4 text-sm">
+        <label>{words.search}<Input type="search" value={search} onChange={e => filter("q", e.target.value)} /></label>
+        <label>{words.origin}<select className={selectStyle} value={origin} onChange={e => filter("origin", e.target.value)}>
+          <option value="">{words.allOrigins}</option>
+          {origin && !Object.hasOwn(words.origins, origin) && <option value={origin}>{origin}</option>}
+          {Object.entries(words.origins).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+        </select></label>
+        <label>{words.section}<select className={selectStyle} value={section} onChange={e => filter("section", e.target.value)}>
+          <option value="">{words.allSections}</option>
+          {[...sections].map(key => <option key={key} value={key}>{sectionLabel(key)}</option>)}
+        </select></label>
+        <label className="flex items-center gap-2 py-2"><input type="checkbox" checked={trackedOnly}
+          onChange={e => filter("tracked", e.target.checked ? "1" : "")} />{words.trackedOnly}</label>
+      </div>
+    </InventoryPanel>
     {saveError && <p role="alert">{words.saveError(saveError)}</p>}
     {loadFailed ? <p role="alert">{words.loadError}</p> : !rows ? <p>{t.auth.loading}</p> : !rows.length ? <p>{words.empty}</p> :
       <div className="overflow-x-auto rounded-lg border bg-card">
@@ -106,7 +113,7 @@ export function AttributesPage() {
             {canConfigure && <th className={cell}>{words.allowCharts}</th>}
           </tr></thead>
           <tbody className="divide-y">{rows.map(row => <tr key={row.key}>
-            <th scope="row" className={cell}><Link className="underline" to={{ pathname: "/devices/attributes/" + encodeURIComponent(row.key),
+            <th scope="row" className={cell}><Link className="underline" state={resultsState(location)} to={{ pathname: "/devices/attributes/" + encodeURIComponent(row.key),
                 search: new URLSearchParams({ deviceScope: params.get("deviceScope") ?? "{}" }).toString() }}>{label(row)}</Link>
               {row.origin !== "jamf_inventory" && <small className="block font-normal text-muted-foreground">{row.key}</small>}
               {row.departed && <small className="block">{words.departed}</small>}

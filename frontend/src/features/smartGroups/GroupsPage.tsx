@@ -1,3 +1,6 @@
+import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
+import { inventoryCopy } from "../devices/inventoryCopy";
+import { inventoryHref, resultsHref, resultsState } from "../devices/inventoryNavigation";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
@@ -13,16 +16,25 @@ interface Group {
 }
 
 export function GroupsPage() {
-  const { t } = useLocale();
-  const { search } = useLocation();
+  const { t, locale } = useLocale();
+  const location = useLocation();
+  const { search, pathname } = location;
+  const isCost = pathname === "/devices/groups/cost";
+  const detail = !isCost && pathname !== "/devices/groups";
+  const fromList = location.state?.inventoryResults?.pathname === "/devices/groups";
+  const listHref = !detail ? "/devices/groups" + search : fromList ? resultsHref(location, "/devices/groups") :
+    inventoryHref("/devices/groups", location);
   const tab = ({ isActive }: { isActive: boolean }) => "border-b-2 px-1 pb-2 text-sm font-medium " +
     (isActive ? "border-primary text-foreground" : "border-transparent text-muted-foreground");
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold">{t.nav.groups}</h1>
     <nav aria-label={t.nav.groups} className="flex gap-4 border-b">
-      <NavLink end to={"/devices/groups" + search} className={tab}>{t.groupList.list}</NavLink>
+      <NavLink end to={listHref} className={tab}>{t.groupList.list}</NavLink>
       <NavLink to={"/devices/groups/cost" + search} className={tab}>{t.nav.smartGroupCost}</NavLink>
     </nav>
+    {detail && !fromList && location.state?.inventoryResults &&
+      <Link className="text-sm underline" to={resultsHref(location, "/devices/groups")}>{inventoryCopy[locale].results}</Link>}
+    {isCost && <AppliedScope note={inventoryCopy[locale].noGroupFilter} />}
     <Outlet />
   </section>;
 }
@@ -40,6 +52,12 @@ export function GroupList() {
 function Census({ scope }: { scope: string | null }) {
   const { t, locale } = useLocale();
   const w = t.groupList;
+  const location = useLocation();
+  function groupHref(row: Group, membership?: string) {
+    const query = new URLSearchParams({ deviceScope: scope ?? scopeJson(defaultScope) });
+    if (membership) query.set("membership", membership);
+    return row.mdmConnectionId + "/" + encodeURIComponent(row.id) + "?" + query;
+  }
   const [params, setParams] = useSearchParams();
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,26 +95,36 @@ function Census({ scope }: { scope: string | null }) {
   });
   const control = "block rounded border bg-background px-3 py-2";
   return <>
-    <div className="flex flex-wrap items-end gap-4 text-sm">
-      <label>{w.search}<input className={control} type="search" value={search} onChange={e => update("q", e.target.value)} /></label>
-      <label>{w.kind}<select className={control} value={kind} onChange={e => update("kind", e.target.value)}>
-        <option value="">{w.all}</option><option value="smart">{w.smart}</option><option value="static">{w.static}</option>
-      </select></label>
-      <label>{w.site}<select className={control} value={site} onChange={e => update("site", e.target.value)}>
-        <option value="">{w.all}</option>{sites.map(id => <option key={id}>{id}</option>)}
-      </select></label>
-      <label>{w.sort}<select className={control} value={sort} onChange={e => update("sort", e.target.value)}>
-        {(["name", "members", "rank", "changed"] as const).map(key => <option key={key} value={key}>{w[key]}</option>)}
-      </select></label>
-      <label><input type="checkbox" checked={empty} onChange={e => update("empty", e.target.checked ? "1" : "")} /> {w.emptyOnly}</label>
-    </div>
+    <InventoryPanel title={error === null && rows ? `${t.nav.groups} · ${rows.length.toLocaleString(locale)}` : t.nav.groups}
+      hint={inventoryCopy[locale].groupNote}>
+      <div className="flex flex-wrap items-end gap-4 text-sm">
+        <label>{w.search}<input className={control} type="search" value={search} onChange={e => update("q", e.target.value)} /></label>
+        <label>{w.kind}<select className={control} value={kind} onChange={e => update("kind", e.target.value)}>
+          <option value="">{w.all}</option><option value="smart">{w.smart}</option><option value="static">{w.static}</option>
+        </select></label>
+        <label>{w.site}<select className={control} value={site} onChange={e => update("site", e.target.value)}>
+          <option value="">{w.all}</option>{sites.map(id => <option key={id}>{id}</option>)}
+        </select></label>
+        <label>{w.sort}<select className={control} value={sort} onChange={e => update("sort", e.target.value)}>
+          {(["name", "members", "rank", "changed"] as const).map(key => <option key={key} value={key}>{w[key]}</option>)}
+        </select></label>
+        <label><input type="checkbox" checked={empty} onChange={e => update("empty", e.target.checked ? "1" : "")} /> {w.emptyOnly}</label>
+      </div>
+    </InventoryPanel>
     {error !== null ? <p role="alert">{error || w.loadError}</p> : !rows ? <p>{t.auth.loading}</p> :
       !rows.length ? <p>{w.noRows}</p> : <div className="overflow-x-auto"><table className="w-full text-left text-sm">
         <thead><tr>{[w.name, w.kind, w.site, w.members, w.notMembers, w.unknown, w.criteria, w.changed, w.rank].map(text =>
           <th key={text} className="px-3 py-2">{text}</th>)}</tr></thead>
         <tbody>{rows.map(row => <tr key={JSON.stringify([row.mdmConnectionId, row.id])} className="border-t">
-          <th scope="row" className="px-3 py-2"><Link className="underline" to={row.mdmConnectionId + "/" + encodeURIComponent(row.id) + "?" + new URLSearchParams({ deviceScope: scope ?? scopeJson(defaultScope) })}>{row.name ?? row.id}</Link>{row.departedAt && <small className="block">{w.departed}</small>}</th>
-          {[row.smartGroup ? w.smart : w.static, row.siteId, row.members, row.notMembers, row.unknown, row.criteriaCount,
+          <th scope="row" className="px-3 py-2"><Link className="underline" state={resultsState(location)} to={groupHref(row)}>{row.name ?? row.id}</Link>{row.departedAt && <small className="block">{w.departed}</small>}</th>
+          <td className="px-3 py-2">{row.smartGroup ? w.smart : w.static}</td>
+          <td className="px-3 py-2">{row.siteId ?? "—"}</td>
+          {([["in", w.members, row.members], ["not_in", w.notMembers, row.notMembers], ["unknown", w.unknown, row.unknown]] as const)
+            .map(([state, label, count]) => <td key={state} className="px-3 py-2 tabular-nums">
+              {count ? <Link className="underline" state={resultsState(location)} to={groupHref(row, state)}
+                aria-label={`${row.name ?? row.id} · ${label} (${count})`}>{count}</Link> : count}
+            </td>)}
+          {[row.criteriaCount,
             row.lastDefinitionChange && new Date(row.lastDefinitionChange).toLocaleString(locale), row.costRank].map((v, i) =>
             <td key={i} className="px-3 py-2">{v ?? "—"}</td>)}
         </tr>)}</tbody>

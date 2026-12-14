@@ -1,7 +1,10 @@
+import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
+import { inventoryCopy } from "../devices/inventoryCopy";
+import { resultsHref } from "../devices/inventoryNavigation";
 import { ExplainRow } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState } from "react";
 import { InventoryLink } from "../devices/InventoryLink";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { HistoricalFilters } from "@/features/changes/HistoricalFilters";
 import { FILTER_TEXT_MAX, asChange, filtersFromParams, paramsFromFilters } from "@/features/changes/filters";
@@ -36,7 +39,9 @@ const inputClasses =
   "rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function ChangesPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const location = useLocation();
+  const c = inventoryCopy[locale];
   const tc = t.changes;
   const [searchParams, setSearchParams] = useSearchParams();
   const filters = useMemo(() => filtersFromParams(searchParams), [searchParams]);
@@ -165,7 +170,7 @@ export function ChangesPage() {
   }
 
   function update(next: Partial<ChangeFilters>) {
-    setSearchParams(nextParams(next));
+    setSearchParams(nextParams(next), { state: location.state });
     setChangeReset(null);
   }
 
@@ -264,159 +269,174 @@ export function ChangesPage() {
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.nav.devices}</p>
         <h1 className="text-3xl font-bold tracking-tight">{tc.title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{tc.description}</p>
       </div>
 
-      <form
-        className="flex flex-wrap items-start gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          update({ q: draftQuery.trim() || undefined, artifact: draftArtifact.trim() || undefined });
-        }}
-      >
-        <label className="space-y-1 text-sm">
-          <span className="block text-muted-foreground">{tc.search}</span>
-          <input data-page-search="" className={inputClasses} maxLength={FILTER_TEXT_MAX} value={draftQuery} onChange={(e) => setDraftQuery(e.target.value)} placeholder={tc.searchPlaceholder} />
-        </label>
-        {/* Deliberately its own box rather than a mode switch on the one above: the two
-            compose, and the pair "this fleet" + "this app" is the whole investigation.
-            The hint names what it refuses, because the API refuses those on purpose and
-            a reasonable guess would otherwise be answered with an empty feed. */}
-        <label className="space-y-1 text-sm">
-          <span className="block text-muted-foreground">{tc.artifact}</span>
-          <span className="relative block">
-            <input
-              className={`${inputClasses} pr-8`}
-              maxLength={FILTER_TEXT_MAX}
-              value={draftArtifact}
-              onChange={(e) => setDraftArtifact(e.target.value)}
-              placeholder={tc.artifactPlaceholder}
-            />
-            {filters.artifact && (
-              <button
-                type="button"
-                className="absolute inset-y-0 right-0 px-2 text-muted-foreground hover:text-foreground"
-                onClick={() => update({ artifact: undefined })}
-                aria-label={tc.clearFilter}
-              >
-                ✕
-              </button>
-            )}
-          </span>
-          <span className="block max-w-xs text-xs text-muted-foreground">{tc.artifactHint}</span>
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="block text-muted-foreground">{tc.level}</span>
-          <select
-            className={inputClasses}
-            value={filters.level ?? ""}
-            onChange={(e) => update({ level: (e.target.value || undefined) as ChangeLevel | undefined })}
-          >
-            <option value="">{tc.anyLevel}</option>
-            <option value="high">{tc.levels.high}</option>
-            <option value="normal">{tc.levels.normal}</option>
-            <option value="low">{tc.levels.low}</option>
-          </select>
-        </label>
-        {/* Added, removed, updated or changed, labelled as the Change column labels a row.
-            "New application installs" is Applications and Added; without this the pair
-            was every application change there is, updates included. A kind the chosen
-            section never records is greyed out rather than offered to match nothing
-            (#437); with Any section, all four are there. */}
-        <label className="space-y-1 text-sm">
-          <span className="block text-muted-foreground">{tc.change}</span>
-          <select
-            className={inputClasses}
-            value={filters.change ?? ""}
-            onChange={(e) => update({ change: asChange(e.target.value) })}
-          >
-            <option value="">{tc.anyChange}</option>
-            {CHANGE_KINDS.map((kind) => (
-              <option key={kind} value={kind} disabled={!recorded.includes(kind)}>
-                {tc.changeKinds[kind] ?? kind}
-              </option>
-            ))}
-          </select>
-        </label>
-        {/* A closed vocabulary of fifteen snake_case names, so it is picked and not typed.
-            As a text box this was the one route to a whole entry kind — a certificate
-            carries no label and is reachable by section alone — behind a control whose
-            only hint was the word "security", where a near miss returned an empty feed. */}
-        <label className="space-y-1 text-sm">
-          <span className="block text-muted-foreground">{tc.section}</span>
-          <select
-            className={inputClasses}
-            value={filters.section ?? ""}
-            onChange={(e) => chooseSection(e.target.value || undefined)}
-          >
-            <option value="">{tc.anySection}</option>
-            {SECTION_ORDER.map((name) => (
-              <option key={name} value={name}>
-                {tc.sections[name] ?? name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button type="submit" variant="outline" size="sm" className="mt-6">
-          {tc.apply}
-        </Button>
-        {/* Quieter than Apply, which it undoes. Disabled with nothing to clear
-            (`hasSomethingToClear`), so the page never offers a press that does nothing. */}
-        <Button type="button" variant="ghost" size="sm" className="mt-6" disabled={!canClear} title={tc.clearAllTitle} onClick={clearAll}>
-          {tc.clearAll}
-        </Button>
-        {/* Under the controls, on a row of its own: the Change filter the operator set
-            just went back to Any change, and this is the only place that says so. */}
-        {resetLine && (
-          <p className="basis-full text-sm text-muted-foreground" role="status">
-            {resetLine}
-          </p>
-        )}
-      </form>
-
-      <HistoricalFilters key={`${promptSession}:${historyVisit}`} filters={filters} policy={policy}
-        policyError={policyError} userFilter={userFilter} onApply={update} onDirtyChange={setFilterDraftDirty}
-        onRetry={() => setPolicyRetry(value => value + 1)} />
-      <p className="text-sm text-muted-foreground">{tc.historical.observationHint}</p>
-      <PromptBar filters={filters} onApply={applyPrompt} onUse={setPromptUsed} session={promptSession} />
-
-      {/* Every filter this page has no control for, named while it is applied and removable:
-          the window the Overview's feed links here with (#107, #443), and the ten dimensions a
-          link, a click on a row or the Prompt bar can set (#447). Before them, such a filter
-          narrowed the table with nothing on screen to say so. */}
-      {hiddenChips.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {hiddenChips.map((chip) => (
-            <button
-              key={chip.key}
-              type="button"
-              className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-              onClick={() => update({ [chip.key]: undefined })}
-            >
-              {chip.label}
-              <span aria-hidden="true">×</span>
-              <span className="sr-only">{tc.clearFilter}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* A subject the form has no control for (the device page's "all changes on this
-          Mac" link, #300) shows as a removable chip, so a filter the page applies is never
-          one the page hides. Named by the rows' own label when there is one. */}
-      {filters.subjectId && (
-        <button
-          type="button"
-          className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-          onClick={() => update({ subjectId: undefined, subjectKind: undefined, connectionId: undefined })}
+      <InventoryPanel
+        title={<span role="status">{loading ? tc.loading : error ? "—" : tc.matching(total, devicesTotal)}</span>}
+        hint={!loading && !error && rows[0]?.observedAt && c.newest + " · " + new Date(rows[0].observedAt).toLocaleString(locale)}
+        actions={location.state?.inventoryResults &&
+          <Link className="underline" to={resultsHref(location, "/devices")}>{c.results}</Link>}>
+        <AppliedScope note={c.changeNote} />
+        <form
+          className="flex flex-wrap items-start gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            update({ q: draftQuery.trim() || undefined, artifact: draftArtifact.trim() || undefined });
+          }}
         >
-          {tc.subjectChip(rows[0]?.subjectLabel ?? filters.subjectId)}
-          <span aria-hidden="true">×</span>
-          <span className="sr-only">{tc.clearFilter}</span>
-        </button>
-      )}
+          <label className="space-y-1 text-sm">
+            <span className="block text-muted-foreground">{tc.search}</span>
+            <input data-page-search="" className={inputClasses} maxLength={FILTER_TEXT_MAX} value={draftQuery} onChange={(e) => setDraftQuery(e.target.value)} placeholder={tc.searchPlaceholder} />
+          </label>
+          {/* Deliberately its own box rather than a mode switch on the one above: the two
+              compose, and the pair "this fleet" + "this app" is the whole investigation.
+              The hint names what it refuses, because the API refuses those on purpose and
+              a reasonable guess would otherwise be answered with an empty feed. */}
+          <label className="space-y-1 text-sm">
+            <span className="block text-muted-foreground">{tc.artifact}</span>
+            <span className="relative block">
+              <input
+                className={`${inputClasses} pr-8`}
+                maxLength={FILTER_TEXT_MAX}
+                value={draftArtifact}
+                onChange={(e) => setDraftArtifact(e.target.value)}
+                placeholder={tc.artifactPlaceholder}
+              />
+              {filters.artifact && (
+                <button
+                  type="button"
+                  className="absolute inset-y-0 right-0 px-2 text-muted-foreground hover:text-foreground"
+                  onClick={() => update({ artifact: undefined })}
+                  aria-label={tc.clearFilter}
+                >
+                  ✕
+                </button>
+              )}
+            </span>
+            <span className="block max-w-xs text-xs text-muted-foreground">{tc.artifactHint}</span>
+          </label>
+          <label className="space-y-1 text-sm">
+            <span className="block text-muted-foreground">{tc.level}</span>
+            <select
+              className={inputClasses}
+              value={filters.level ?? ""}
+              onChange={(e) => update({ level: (e.target.value || undefined) as ChangeLevel | undefined })}
+            >
+              <option value="">{tc.anyLevel}</option>
+              <option value="high">{tc.levels.high}</option>
+              <option value="normal">{tc.levels.normal}</option>
+              <option value="low">{tc.levels.low}</option>
+            </select>
+          </label>
+          {/* Added, removed, updated or changed, labelled as the Change column labels a row.
+              "New application installs" is Applications and Added; without this the pair
+              was every application change there is, updates included. A kind the chosen
+              section never records is greyed out rather than offered to match nothing
+              (#437); with Any section, all four are there. */}
+          <label className="space-y-1 text-sm">
+            <span className="block text-muted-foreground">{tc.change}</span>
+            <select
+              className={inputClasses}
+              value={filters.change ?? ""}
+              onChange={(e) => update({ change: asChange(e.target.value) })}
+            >
+              <option value="">{tc.anyChange}</option>
+              {CHANGE_KINDS.map((kind) => (
+                <option key={kind} value={kind} disabled={!recorded.includes(kind)}>
+                  {tc.changeKinds[kind] ?? kind}
+                </option>
+              ))}
+            </select>
+          </label>
+          {/* A closed vocabulary of fifteen snake_case names, so it is picked and not typed.
+              As a text box this was the one route to a whole entry kind — a certificate
+              carries no label and is reachable by section alone — behind a control whose
+              only hint was the word "security", where a near miss returned an empty feed. */}
+          <label className="space-y-1 text-sm">
+            <span className="block text-muted-foreground">{tc.section}</span>
+            <select
+              className={inputClasses}
+              value={filters.section ?? ""}
+              onChange={(e) => chooseSection(e.target.value || undefined)}
+            >
+              <option value="">{tc.anySection}</option>
+              {SECTION_ORDER.map((name) => (
+                <option key={name} value={name}>
+                  {tc.sections[name] ?? name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button type="submit" variant="outline" size="sm" className="mt-6">
+            {tc.apply}
+          </Button>
+          {/* Quieter than Apply, which it undoes. Disabled with nothing to clear
+              (`hasSomethingToClear`), so the page never offers a press that does nothing. */}
+          <Button type="button" variant="ghost" size="sm" className="mt-6" disabled={!canClear} title={tc.clearAllTitle} onClick={clearAll}>
+            {tc.clearAll}
+          </Button>
+          {/* Under the controls, on a row of its own: the Change filter the operator set
+              just went back to Any change, and this is the only place that says so. */}
+          {resetLine && (
+            <p className="basis-full text-sm text-muted-foreground" role="status">
+              {resetLine}
+            </p>
+          )}
+        </form>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+        <details className="space-y-3" open={!!(filters.field || filters.changedTo !== undefined || filters.since || filters.until ||
+          (filters.connectionId && !filters.subjectId) || filters.model || filters.osVersion || filters.site || filters.department ||
+          filters.fileVault || filters.managed || filters.user || policyError) || undefined}>
+          <summary className="cursor-pointer font-medium text-primary">{c.historyFilters}</summary>
+          <HistoricalFilters key={`${promptSession}:${historyVisit}`} filters={filters} policy={policy}
+            policyError={policyError} userFilter={userFilter} onApply={update} onDirtyChange={setFilterDraftDirty}
+            onRetry={() => setPolicyRetry(value => value + 1)} />
+        </details>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer text-sm text-primary">{c.details}</summary>
+          <p className="mt-2">{tc.description}</p>
+          <p>{tc.historical.observationHint}</p>
+        </details>
+        <PromptBar filters={filters} onApply={applyPrompt} onUse={setPromptUsed} session={promptSession} />
+
+        {/* Every filter this page has no control for, named while it is applied and removable:
+            the window the Overview's feed links here with (#107, #443), and the ten dimensions a
+            link, a click on a row or the Prompt bar can set (#447). Before them, such a filter
+            narrowed the table with nothing on screen to say so. */}
+        {hiddenChips.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {hiddenChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
+                onClick={() => update({ [chip.key]: undefined })}
+              >
+                {chip.label}
+                <span aria-hidden="true">×</span>
+                <span className="sr-only">{tc.clearFilter}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* A subject the form has no control for (the device page's "all changes on this
+            Mac" link, #300) shows as a removable chip, so a filter the page applies is never
+            one the page hides. Named by the rows' own label when there is one. */}
+        {filters.subjectId && (
+          <button
+            type="button"
+            className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
+            onClick={() => update({ subjectId: undefined, subjectKind: undefined, connectionId: undefined })}
+          >
+            {tc.subjectChip(rows[0]?.subjectLabel ?? filters.subjectId)}
+            <span aria-hidden="true">×</span>
+            <span className="sr-only">{tc.clearFilter}</span>
+          </button>
+        )}
+      </InventoryPanel>
+
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       <div className="overflow-x-auto rounded-lg border bg-card">
         <table className="w-full text-sm">
@@ -463,9 +483,14 @@ export function ChangesPage() {
               );
               return (
                 <ExplainRow target={{ kind: "change", subject: { changeId: row.id } }} key={row.id} className="border-b align-top last:border-0">{ask => <>
-                  <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}{ask}</td>
+                  <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString(locale)}{ask}</td>
                   <td className="px-4 py-2">
-                    <div>{row.subjectLabel ?? row.subjectId}</div>
+                    {row.subjectKind === "computer" && !filters.subjectId && row.subjectId && row.subjectId.length <= FILTER_TEXT_MAX
+                      ? <button type="button" className="text-left underline" title={c.oneDevice}
+                          onClick={() => update({ connectionId: row.mdmConnectionId, subjectKind: row.subjectKind, subjectId: row.subjectId })}>
+                          {row.subjectLabel ?? row.subjectId}
+                        </button>
+                      : <div>{row.subjectLabel ?? row.subjectId}</div>}
                     <div className="text-xs text-muted-foreground">{row.serialNumber ?? row.subjectKind}</div>
                     {/* The one stamped dimension the row shows (#447), and it is shown because it
                         is how the rest are discovered: a filter nobody can find is a filter
@@ -515,9 +540,8 @@ export function ChangesPage() {
         </table>
       </div>
 
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
-        <span role="status">{loading ? tc.loading : error ? "—" : tc.matching(total, devicesTotal)}</span>
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-end text-sm text-muted-foreground">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" disabled={loading || !!error || page <= 1} onClick={() => update({ page: page - 1 })}>
             {tc.previous}
           </Button>

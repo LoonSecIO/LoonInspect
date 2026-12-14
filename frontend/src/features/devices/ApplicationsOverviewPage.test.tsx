@@ -31,3 +31,18 @@ it("composes severity/KEV with name and nested device scope, resets pagination, 
   fireEvent.click(screen.getByRole("button", { name: "Clear app filters" }));
   await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, q: undefined, severities: [], hasKev: false, deviceScope: scope })));
 });
+
+it("opens the exact app population and hands the scoped app selection to Patch Plans", async () => {
+  const deviceScope = JSON.stringify({ match: "all", connectionId: 7, rules: [] });
+  const query = new URLSearchParams({ deviceScope, q: "GitHub", severity: "high", hasKev: "true", page: "2" });
+  render(<MemoryRouter initialEntries={["/devices/applications?" + query]}>
+    <LocaleProvider><ApplicationsOverviewPage /><Location /></LocaleProvider>
+  </MemoryRouter>);
+  const count = await screen.findByRole("link", { name: "10" });
+  expect(count.getAttribute("href")).toBe("/devices?" + new URLSearchParams({ appHash: "a", deviceScope }));
+  const detail = screen.getByRole("link", { name: "GitHub Desktop.app" });
+  expect(new URL((detail as HTMLAnchorElement).href).searchParams.get("deviceScope")).toBe(deviceScope);
+  fireEvent.click(screen.getByRole("button", { name: "Plan application" }));
+  const plan = new URLSearchParams(screen.getByLabelText("Location").textContent!);
+  expect(Object.fromEntries(plan)).toEqual({ deviceScope, q: "GitHub", severity: "high", hasKev: "true", appHash: "a" });
+});

@@ -1,3 +1,4 @@
+import { inventoryCopy } from "./inventoryCopy";
 import type { DeviceFilters, VersionOperator } from "@/features/devices/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -34,97 +35,25 @@ function fromTriState(value: string): boolean | undefined {
 }
 
 export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const more = [filters.osVersion, filters.site, filters.building, filters.department, filters.managed, filters.supervised].filter(v => v !== undefined).length;
 
   function update(patch: Partial<DeviceFilters>) {
     onChange({ ...filters, ...patch, page: 1 });
   }
 
   return (
-    <div className="space-y-3 rounded-lg border bg-card p-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap gap-3">
         <input
           className={`${inputClasses} min-w-[200px] flex-1`}
+          aria-label={t.devices.searchPlaceholder}
           placeholder={t.devices.searchPlaceholder}
           data-page-search=""
           maxLength={FILTER_TEXT_MAX}
           value={filters.q ?? ""}
           onChange={(e) => update({ q: e.target.value || undefined })}
         />
-      </div>
-
-      <div className="flex flex-wrap gap-3">
-        {/* The operator and its value stay a pair, but the pair wraps too: on a phone
-            the two together are wider than the screen, and an unwrappable row is the
-            one thing left that can push the page past the viewport (#349). */}
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            className={inputClasses}
-            value={filters.osVersionOperator ?? "eq"}
-            onChange={(e) => update({ osVersionOperator: e.target.value as VersionOperator })}
-          >
-            {(Object.keys(t.devices.osVersionOperators) as VersionOperator[]).map((operator) => (
-              <option key={operator} value={operator}>
-                {t.devices.osVersionPrefix} {t.devices.osVersionOperators[operator]}
-              </option>
-            ))}
-          </select>
-          <input
-            className={inputClasses}
-            placeholder={filters.osVersionOperator === "regex" ? t.devices.osVersionRegexPlaceholder : t.devices.osVersionPlaceholder}
-            maxLength={FILTER_TEXT_MAX}
-            value={filters.osVersion ?? ""}
-            onChange={(e) => update({ osVersion: e.target.value || undefined })}
-          />
-        </div>
-        <input
-          className={inputClasses}
-          placeholder={t.devices.sitePlaceholder}
-          maxLength={FILTER_TEXT_MAX}
-          value={filters.site ?? ""}
-          onChange={(e) => update({ site: e.target.value || undefined })}
-        />
-        <input
-          className={inputClasses}
-          placeholder={t.devices.buildingPlaceholder}
-          maxLength={FILTER_TEXT_MAX}
-          value={filters.building ?? ""}
-          onChange={(e) => update({ building: e.target.value || undefined })}
-        />
-        <input
-          className={inputClasses}
-          placeholder={t.devices.departmentPlaceholder}
-          maxLength={FILTER_TEXT_MAX}
-          value={filters.department ?? ""}
-          onChange={(e) => update({ department: e.target.value || undefined })}
-        />
-
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          {t.devices.managed}
-          <select
-            className={inputClasses}
-            value={triState(filters.managed)}
-            onChange={(e) => update({ managed: fromTriState(e.target.value) })}
-          >
-            <option value="any">{t.devices.any}</option>
-            <option value="true">{t.devices.yes}</option>
-            <option value="false">{t.devices.no}</option>
-          </select>
-        </label>
-
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          {t.devices.supervised}
-          <select
-            className={inputClasses}
-            value={triState(filters.supervised)}
-            onChange={(e) => update({ supervised: fromTriState(e.target.value) })}
-          >
-            <option value="any">{t.devices.any}</option>
-            <option value="true">{t.devices.yes}</option>
-            <option value="false">{t.devices.no}</option>
-          </select>
-        </label>
-
         {/* The one control over `?includeDeparted=true` (#475): off by default, and visible. */}
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           <input
@@ -138,6 +67,82 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
         </label>
         {filters.deviceScope && <span id="departed-scope-help" className="text-sm text-muted-foreground">{t.scopeBar.departedHelp}</span>}
       </div>
+
+      <details open={more > 0 || undefined}>
+        <summary className="cursor-pointer font-medium text-primary">{inventoryCopy[locale].filters}{more > 0 && ` (${more})`}</summary>
+        <div className="mt-3 flex flex-wrap gap-3">
+          {/* The operator and its value stay a pair, but the pair wraps too: on a phone
+              the two together are wider than the screen, and an unwrappable row is the
+              one thing left that can push the page past the viewport (#349). */}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <select
+              className={inputClasses}
+              value={filters.osVersionOperator ?? "eq"}
+              onChange={(e) => update({ osVersionOperator: e.target.value as VersionOperator })}
+            >
+              {(Object.keys(t.devices.osVersionOperators) as VersionOperator[]).map((operator) => (
+                <option key={operator} value={operator}>
+                  {t.devices.osVersionPrefix} {t.devices.osVersionOperators[operator]}
+                </option>
+              ))}
+            </select>
+            <input
+              className={inputClasses}
+              placeholder={filters.osVersionOperator === "regex" ? t.devices.osVersionRegexPlaceholder : t.devices.osVersionPlaceholder}
+              maxLength={FILTER_TEXT_MAX}
+              value={filters.osVersion ?? ""}
+              onChange={(e) => update({ osVersion: e.target.value || undefined })}
+            />
+          </div>
+          <input
+            className={inputClasses}
+            placeholder={t.devices.sitePlaceholder}
+            maxLength={FILTER_TEXT_MAX}
+            value={filters.site ?? ""}
+            onChange={(e) => update({ site: e.target.value || undefined })}
+          />
+          <input
+            className={inputClasses}
+            placeholder={t.devices.buildingPlaceholder}
+            maxLength={FILTER_TEXT_MAX}
+            value={filters.building ?? ""}
+            onChange={(e) => update({ building: e.target.value || undefined })}
+          />
+          <input
+            className={inputClasses}
+            placeholder={t.devices.departmentPlaceholder}
+            maxLength={FILTER_TEXT_MAX}
+            value={filters.department ?? ""}
+            onChange={(e) => update({ department: e.target.value || undefined })}
+          />
+
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            {t.devices.managed}
+            <select
+              className={inputClasses}
+              value={triState(filters.managed)}
+              onChange={(e) => update({ managed: fromTriState(e.target.value) })}
+            >
+              <option value="any">{t.devices.any}</option>
+              <option value="true">{t.devices.yes}</option>
+              <option value="false">{t.devices.no}</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            {t.devices.supervised}
+            <select
+              className={inputClasses}
+              value={triState(filters.supervised)}
+              onChange={(e) => update({ supervised: fromTriState(e.target.value) })}
+            >
+              <option value="any">{t.devices.any}</option>
+              <option value="true">{t.devices.yes}</option>
+              <option value="false">{t.devices.no}</option>
+            </select>
+          </label>
+        </div>
+      </details>
 
       {/* URL-carried like every control above, so a shared link asks the same question and
           page 2 of it is still that question. Clicking the chip that is on clears it.

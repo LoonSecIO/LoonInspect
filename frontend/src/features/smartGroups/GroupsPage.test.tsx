@@ -28,7 +28,7 @@ function open(query = "") {
   vi.stubGlobal("fetch", fetch);
   render(<LocaleProvider><MemoryRouter initialEntries={["/devices/groups?" + query]}>
     <History /><Routes><Route path="devices/groups" element={<GroupsPage />}>
-      <Route index element={<GroupList />} /><Route path="cost" element={<SmartGroupCostPage />} />
+      <Route index element={<GroupList />} /><Route path=":connectionId/:groupId" element={<div>Record</div>} /><Route path="cost" element={<SmartGroupCostPage />} />
     </Route></Routes></MemoryRouter></LocaleProvider>);
   return fetch;
 }
@@ -73,4 +73,21 @@ it("withholds the list for an invalid bookmarked scope", () => {
   const fetch = open("deviceScope=invalid");
   expect(screen.getByRole("alert").textContent).toBe(en.scopeBar.invalid);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("opens the counted membership on its connection and restores a sorted search", async () => {
+  const query = new URLSearchParams({ deviceScope: scope, q: "Alp", sort: "rank" });
+  open(query.toString());
+  const row = (await screen.findByRole("rowheader", { name: "Alpha" })).closest("tr")!;
+  const links = within(row).getAllByRole("link");
+  expect(links.map(link => link.getAttribute("href"))).toEqual([
+    "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope }),
+    "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope, membership: "not_in" }),
+    "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope, membership: "unknown" })
+  ]);
+  fireEvent.click(links[2]);
+  await screen.findByText("Record");
+  fireEvent.click(screen.getByRole("link", { name: w.list }));
+  await screen.findByText("Alpha");
+  expect(screen.getByTestId("url").textContent).toBe("?" + query);
 });
