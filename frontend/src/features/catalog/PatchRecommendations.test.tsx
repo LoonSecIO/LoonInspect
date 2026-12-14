@@ -114,8 +114,10 @@ it("labels each build, source and investigation in the expanded evidence", () =>
   ], { detail: "Background investigation completed; review its findings before deployment.", applications: [
     { appHash: "viewer", status: "needs_review", detail: "A similarly named Installomator label exists.", checkedAt: read,
       url: "https://raw.githubusercontent.com/Installomator/Installomator/abc123/fragments/labels/viewer.sh", revision: "abc123", signingTeam: "ABCDE12345" },
-    { appHash: "orphan", status: "not_found", detail: "No label at the derived name.", checkedAt: read, revision: "abc123" },
+    { appHash: "orphan", status: "not_found", detail: "No label at the derived name.", checkedAt: read, revision: "abc123",
+      url: "https://raw.githubusercontent.com/Installomator/Installomator/abc123/fragments/labels/orphan.sh" },
   ], ai: { status: "completed", provider: "openai_compatible", detail: "AI selected review priorities.", priorities: { viewer: [2], orphan: [3] } } });
+  const links = (name: string) => [...row(name).item.querySelectorAll("a")].map(a => `${a.textContent} → ${a.getAttribute("href")}`);
   const viewer = row("Viewer");
   const builds = [...viewer.item.querySelectorAll("details > div ul.divide-y > li")].map(li => li.textContent);
   expect(builds).toEqual(["1 · 3 MacsBelow target", "3 · 2 MacsAbove target"]);
@@ -125,7 +127,10 @@ it("labels each build, source and investigation in the expanded evidence", () =>
   expect(options[1]).toContain("Read date unknown · revision r1");
   expect(options[2]).toContain("Installomator · Needs review");
   expect(options[2]).toContain(`Checked ${new Date(read).toLocaleString("en")} · signing team ABCDE12345 · commit abc123`);
-  expect(screen.getByText("View Installomator label").closest("a")!.getAttribute("href")).toContain("/abc123/");
+  expect(links("Viewer")).toEqual(["View source → https://jamf.example/title",
+    "View Installomator label → https://raw.githubusercontent.com/Installomator/Installomator/abc123/fragments/labels/viewer.sh"]);
+  // A 404 keeps the derived path as evidence of what was checked; it is not a label.
+  expect(links("Orphan")).toEqual(["View checked path → https://raw.githubusercontent.com/Installomator/Installomator/abc123/fragments/labels/orphan.sh"]);
   const steps = (name: string) => [...row(name).item.querySelectorAll("details > div ol > li")].map(li => li.textContent);
   expect(steps("Viewer")).toEqual(["Verify identity", "PilotAI review priority", "Recover"]);
   expect(steps("Orphan")).toEqual(["Verify identity", "Pilot", "RecoverAI review priority"]);
@@ -135,6 +140,21 @@ it("labels each build, source and investigation in the expanded evidence", () =>
   expect(orphan.detail).not.toContain("No confirmed target.");
   expect(orphan.detail).toContain("Installomator · No label found");
   expect(orphan.detail).toContain("Open review items at plan creation");
+});
+
+it("words each Installomator result in German and names its link by whether a label exists", () => {
+  localStorage.setItem("locale", "de");
+  const cases = [["Alpha", "candidate", "Label-Kandidat", "Installomator-Label öffnen"],
+    ["Bravo", "needs_review", "Prüfung nötig", "Installomator-Label öffnen"],
+    ["Charlie", "not_found", "Kein Label gefunden", "Geprüften Pfad öffnen"],
+    ["Delta", "unavailable", "Nicht verfügbar", "Geprüften Pfad öffnen"]];
+  show(cases.map(([name]) => app(name)), { detail: "", applications: cases.map(([name, status]) => ({ appHash: name.toLowerCase(), status,
+    detail: "Detail.", checkedAt: "2026-12-01T12:00:00Z", revision: "abc123", url: `https://example.test/abc123/${name}.sh` })) });
+  for (const [name, , status, link] of cases) {
+    const articles = row(name).item.querySelectorAll("article");
+    const research = articles[articles.length - 1];
+    expect([research.querySelector("strong")!.textContent, research.querySelector("a")!.textContent]).toEqual([`Installomator · ${status}`, link]);
+  }
 });
 
 it("opens the evidence of a single-app plan and keeps a longer list collapsed", () => {

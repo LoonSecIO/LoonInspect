@@ -81,7 +81,8 @@ export function PatchRecommendations({ plan }: { plan: PatchPlan }) {
                 </article>)}
                 {research && <article className="space-y-1 rounded-md border p-3">
                   <strong>Installomator · {word(c.installomator, research.status)}</strong>
-                  <p>{research.detail}</p>{research.url && <a className="underline" href={research.url} target="_blank" rel="noreferrer">{c.installomatorSource}</a>}
+                  <p>{research.detail}</p>{research.url && <a className="underline" href={research.url} target="_blank" rel="noreferrer">
+                    {["candidate", "needs_review"].includes(research.status) ? c.installomatorSource : c.checkedPath}</a>}
                   <p className="break-all text-xs text-muted-foreground">{[c.checked(stamp(research.checkedAt)), research.signingTeam && c.signingTeam(research.signingTeam),
                     research.revision && c.commit(research.revision)].filter(Boolean).join(" · ")}</p>
                 </article>}
