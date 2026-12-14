@@ -60,3 +60,42 @@ it("distinguishes a scoped empty answer from a failed read", async () => {
   expect(await screen.findByText(en.applications.record.errorLoading)).toBeTruthy();
   expect(screen.queryByText(/No builds.*matching Macs/)).toBeNull();
 });
+
+function serve(answer: (url: URL) => Response, search = new URLSearchParams({ deviceScope })) {
+  vi.mocked(useHasPermission).mockReturnValue(true);
+  const fetch = vi.fn(async (input: string) => answer(new URL(input, location.origin)));
+  vi.stubGlobal("fetch", fetch);
+  render(<MemoryRouter initialEntries={["/devices/applications/editor?" + search]}>
+    <LocaleProvider><Routes><Route path="/devices/applications/:appHash" element={<ApplicationRecordPage />} /></Routes></LocaleProvider>
+  </MemoryRouter>);
+  return fetch;
+}
+const title = (id: string, name: string, versions: string[]) => ({
+  id, name, publisher: null, appName: null, appNameSource: null, bundleId: null, currentVersion: versions[0],
+  lastModified: "2026-12-01T00:00:00Z", syncedAt: "2026-12-01T00:00:00Z", deviceCount: 0, devicesOnLatest: 0, devicesBehind: 0,
+  patches: versions.map(version => ({ version, releaseDate: "2026-12-01" })), requirements: [],
+  versionDeviceCounts: {}, versionVulns: {}, corpusAsOf: null, policy: null
+});
+
+it("compares the Jamf titles it read and names, with the next check, each one it could not", async () => {
+  const matched = { ...build, jamfTitleIds: ["41", "42"], jamfTitles: [{ id: "41", name: "Editor" }, { id: "42", name: "Editor Beta" }] };
+  serve(url => url.pathname.endsWith("/catalog") ? Response.json({ items: [matched], corpusAsOf: null })
+    : url.pathname.endsWith("/jamf-patch/titles/41") ? Response.json(title("41", "Editor", ["3.2", "3.1"]))
+    : Response.json({ detail: "Synthetic failure" }, { status: 500 }));
+  const words = en.applications.record;
+  expect(await screen.findByText(words.titlesUnread(1), { exact: false })).toBeTruthy();
+  const scoped = "?" + new URLSearchParams({ deviceScope });
+  expect(screen.getByRole("link", { name: "Editor Beta (42)" }).getAttribute("href")).toBe("/devices/applications/jamf-patch/42" + scoped);
+  expect(screen.getByText(words.titlesUnreadCheck)).toBeTruthy();
+  // The title that was read is still compared: Jamf lists 3.2, and no matching Mac runs it.
+  expect(screen.getByRole("cell", { name: "3.2" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Editor" }).getAttribute("href")).toBe("/devices/applications/jamf-patch/41" + scoped);
+});
+
+it("names an unread title by its ID when the catalog has no name for it, and claims nothing about the rest", async () => {
+  serve(url => url.pathname.endsWith("/catalog") ? Response.json({ items: [{ ...build, jamfTitleIds: ["42"], jamfTitles: [] }], corpusAsOf: null })
+    : Response.json({ detail: "Patch title not found" }, { status: 404 }));
+  expect(await screen.findByRole("link", { name: "42" })).toBeTruthy();
+  expect(screen.getByText(en.applications.record.titlesUnread(1), { exact: false })).toBeTruthy();
+  expect(screen.queryByText(/Every version Jamf lists/)).toBeNull();
+});

@@ -87,3 +87,20 @@ it("leaves a modified click on a section link to the browser", async () => {
   }
   expect(prevented).toEqual([false, true]);
 });
+
+it("words the section cards for a Mac nothing assesses and no connection scopes", async () => {
+  const editor = { id: 5, name: "Editor.app", bundleId: "com.example.editor", version: "3.1", shortVersion: null, appHash: "editor",
+    versionHash: "build", isCompliant: null, patchAvailable: null, patchAvailableSince: null, lastPatchCheckAt: null, jamfTitleIds: null,
+    patchState: null, thisVersionSeen: null, latestVersion: null, latestReleasedAt: null, releasesMissed: null, jamfTitles: [],
+    eaAssumed: null, referenceTitleId: null, sentenceTitleId: null, daysSincePatchAvailable: null, vuln: { assessment: "off" }, vulnUpdate: null };
+  vi.mocked(apiRequest).mockImplementation(async (path: string) => path === "/devices/1"
+    ? { ...mac, mdmConnectionId: null, corpusAsOf: null, apps: [editor], extensionAttributes: [] }
+    : { sections: [], entries: [] });
+  window.history.replaceState(null, "", "/devices/1");
+  app();
+  const cards = within(await screen.findByRole("navigation", { name: c.record }));
+  // The not-assessed state by the name the banner and the runbook use, with where to look.
+  expect(cards.getByText(`${en.vulnerabilities.corpusHeadingNone}. ${c.corpusCheck}`)).toBeTruthy();
+  expect(cards.getByText(en.devices.detail.changes.noConnection)).toBeTruthy();
+  expect(cards.queryByText(en.devices.detail.changes.loading)).toBeNull();
+});

@@ -6,6 +6,7 @@ import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { AttributesPage } from "./AttributesPage";
+import { inventoryCopy } from "../devices/inventoryCopy";
 
 vi.mock("@/features/auth/store", () => ({ useHasPermission: vi.fn() }));
 const builtIn = { key: "field:hardware.serialNumber", label: "Serial number", origin: "jamf_inventory", section: "hardware",
@@ -113,4 +114,11 @@ it("searches translated inventory labels and preserves the source label of custo
   expect(screen.getByRole("heading", { name: "Attribute" })).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "rollout" } });
   expect(screen.getAllByText("Rollout")).toHaveLength(2);
+});
+
+it.each([["en", "3 definitions"], ["de", "3 Definitionen"]])("titles the directory panel by its count alone in %s", async (locale, title) => {
+  open("", false, locale);
+  expect(await screen.findByText(title)).toBeTruthy();
+  expect(inventoryCopy[locale as "en" | "de"].definitions(3)).toBe(title);
+  expect(screen.queryByText(/ · 3$/)).toBeNull();
 });

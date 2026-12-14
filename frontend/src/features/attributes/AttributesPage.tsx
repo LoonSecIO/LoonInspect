@@ -85,7 +85,7 @@ export function AttributesPage() {
 
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold tracking-tight">{t.nav.attributes}</h1>
-    <InventoryPanel title={!loadFailed && rows ? `${t.nav.attributes} · ${rows.length.toLocaleString(locale)}` : t.nav.attributes}>
+    <InventoryPanel title={!loadFailed && rows ? inventoryCopy[locale].definitions(rows.length) : "—"}>
       <AppliedScope note={inventoryCopy[locale].attributeNote} />
       <div className="flex flex-wrap items-end gap-4 text-sm">
         <label>{words.search}<Input type="search" value={search} onChange={e => filter("q", e.target.value)} /></label>

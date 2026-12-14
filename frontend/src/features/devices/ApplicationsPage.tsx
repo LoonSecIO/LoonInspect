@@ -101,9 +101,11 @@ export function ApplicationsPage() {
         )}
       </div>
 
-      {pathname !== "/devices/applications" && !pathname.startsWith("/devices/applications/fleet-catalog") &&
+      {/* Not on the Catalog, whose own filter editor already shows the device filter (#1072). */}
+      {pathname !== "/devices/applications" && pathname !== "/devices/applications/catalog" &&
+        !pathname.startsWith("/devices/applications/fleet-catalog") &&
         <AppliedScope note={pathname.startsWith("/devices/applications/jamf-patch") ? inventoryCopy[locale].whole :
-          pathname.endsWith("/catalog") ? undefined : inventoryCopy[locale].recordScope} />}
+          inventoryCopy[locale].recordScope} />}
       <Outlet />
     </section>
   );

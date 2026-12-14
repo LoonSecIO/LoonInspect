@@ -6,6 +6,7 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { en } from "@/i18n/en";
 import { GroupsPage, GroupList } from "./GroupsPage";
 import { SmartGroupCostPage } from "./SmartGroupCostPage";
+import { inventoryCopy } from "../devices/inventoryCopy";
 
 const w = en.groupList;
 const alpha = { mdmConnectionId: 7, id: "41", name: "Alpha", smartGroup: true, siteId: "4",
@@ -90,4 +91,10 @@ it("opens the counted membership on its connection and restores a sorted search"
   fireEvent.click(screen.getByRole("link", { name: w.list }));
   await screen.findByText("Alpha");
   expect(screen.getByTestId("url").textContent).toBe("?" + query);
+});
+
+it("titles the census panel by its count, not by the heading above it again", async () => {
+  open();
+  expect(await screen.findByText(inventoryCopy.en.groups(2))).toBeTruthy();
+  expect(screen.queryByText(/^Groups · /)).toBeNull();
 });

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useLocale } from "@/i18n/LocaleContext";
 import { ScopeConditions } from "./ScopeBar";
-import { scopeFromSearchParams } from "./useDeviceScopeBar";
+import { scopeFromSearchParams, scopeIsShown } from "./useDeviceScopeBar";
 
 export function InventoryPanel({ title, hint, actions, children }: {
   title: ReactNode; hint?: ReactNode; actions?: ReactNode; children?: ReactNode;
@@ -19,16 +19,20 @@ export function InventoryPanel({ title, hint, actions, children }: {
   </div>;
 }
 
-export function AppliedScope({ note }: { note?: string }) {
+/** The device filter a page applies, read-only. `onClear` adds the one control a page with no
+ *  scope bar of its own needs: taking the filter off. */
+export function AppliedScope({ note, onClear }: { note?: string; onClear?: () => void }) {
   const [params] = useSearchParams();
   const { t } = useLocale();
   const scope = scopeFromSearchParams(params);
-  if (scope === undefined) return null;
-  if (scope === null) return <p className="text-destructive">{t.scopeBar.invalid}</p>;
-  if (!scope.rules.length && !scope.connectionId && scope.mode !== "smart_group") return null;
+  if (!scopeIsShown(params)) return null;
+  const clear = onClear && <button type="button" className="rounded px-1 text-muted-foreground hover:text-foreground"
+    aria-label={t.scopeBar.clear} title={t.scopeBar.clear} onClick={onClear}>×</button>;
+  if (!scope) return <p className="text-destructive">{t.scopeBar.invalid} {clear}</p>;
   return <div className="flex flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]">
     <span className="font-medium">{t.scopeBar.title}</span>
     <ScopeConditions scope={scope} />
+    {clear}
     {note && <span className="text-muted-foreground">{note}</span>}
   </div>;
 }

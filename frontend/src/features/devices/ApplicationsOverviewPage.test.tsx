@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ApplicationsOverviewPage } from "./ApplicationsOverviewPage";
 import { listApplications } from "./applicationsApi";
+import { inventoryCopy } from "./inventoryCopy";
+import { en } from "@/i18n/en";
+import { formatCorpusDate } from "@/features/vulnerabilities/types";
 vi.mock("./applicationsApi", () => ({ listApplications: vi.fn() }));
 vi.mock("@/features/mdm/api", () => ({ listSyncStatus: vi.fn(async () => []) }));
 vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
@@ -46,4 +49,19 @@ it("opens the exact app population and hands the scoped app selection to Patch P
   fireEvent.click(screen.getByRole("button", { name: "Plan for 1 selected app" }));
   const plan = new URLSearchParams(screen.getByLabelText("Location").textContent!);
   expect(Object.fromEntries(plan)).toEqual({ deviceScope, q: "GitHub", severity: "high", hasKev: "true", appHash: "a" });
+});
+
+it("dates the corpus in the banner's words, and names not assessed with where to look", async () => {
+  render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
+  expect(await screen.findByText(`${en.vulnerabilities.corpusHeading(formatCorpusDate("2026-11-23"))} · epoch`)).toBeTruthy();
+  cleanup();
+  list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100, corpusAsOf: null, corpusRelease: null });
+  render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
+  expect(await screen.findByText(`${en.vulnerabilities.corpusHeadingNone}. ${inventoryCopy.en.corpusCheck}`)).toBeTruthy();
+});
+
+it("says in its help that a CVE in several builds counts in each", () => {
+  render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
+  expect(screen.getByText(inventoryCopy.en.riskHelp).textContent).toContain("A CVE in several builds counts in each.");
+  expect(inventoryCopy.de.riskHelp).toContain("Eine CVE in mehreren Builds zählt für jeden Build.");
 });

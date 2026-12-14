@@ -1,5 +1,5 @@
 import { AppliedScope, InventoryPanel } from "./InventoryPanel";
-import { inventoryCopy } from "./inventoryCopy";
+import { corpusLine, inventoryCopy } from "./inventoryCopy";
 import { resultsState } from "./inventoryNavigation";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -130,8 +130,7 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
         }} />
       </details>
       <InventoryPanel title={current ? t.applications.total(current.response.total) : c.appFilters}
-        hint={current && (current.response.corpusAsOf
-          ? [c.evidence, current.response.corpusAsOf, current.response.corpusRelease].filter(Boolean).join(" · ") : c.noData)}
+        hint={current && corpusLine(t, locale, current.response.corpusAsOf, current.response.corpusRelease)}
         actions={<details className="text-sm"><summary className="cursor-pointer text-primary">{c.definition}</summary>
           <p className="mt-2 max-w-prose">{c.riskHelp}</p></details>}>
         <AppliedScope />

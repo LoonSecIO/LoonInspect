@@ -56,3 +56,18 @@ it("keeps Back to results through the filter bar and both chips", async () => {
   await waitFor(() => expect(query().has("appHash")).toBe(false));
   expect(back()).toBe("/devices/applications?q=Editor");
 });
+
+it("says not assessed, and where to look, rather than a second name for it", async () => {
+  open("");
+  expect(await screen.findByText(`${en.vulnerabilities.corpusHeadingNone}. ${c.corpusCheck}`)).toBeTruthy();
+});
+
+it("heads the inventory column Letzte Inventur in German", async () => {
+  localStorage.setItem("locale", "de");
+  try {
+    open("");
+    expect(await screen.findByRole("columnheader", { name: "Letzte Inventur" })).toBeTruthy();
+  } finally {
+    localStorage.removeItem("locale");
+  }
+});

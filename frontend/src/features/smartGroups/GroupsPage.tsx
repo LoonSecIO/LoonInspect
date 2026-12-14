@@ -95,7 +95,7 @@ function Census({ scope }: { scope: string | null }) {
   });
   const control = "block rounded border bg-background px-3 py-2";
   return <>
-    <InventoryPanel title={error === null && rows ? `${t.nav.groups} · ${rows.length.toLocaleString(locale)}` : t.nav.groups}
+    <InventoryPanel title={error === null && rows ? inventoryCopy[locale].groups(rows.length) : "—"}
       hint={inventoryCopy[locale].groupNote}>
       <div className="flex flex-wrap items-end gap-4 text-sm">
         <label>{w.search}<input className={control} type="search" value={search} onChange={e => update("q", e.target.value)} /></label>

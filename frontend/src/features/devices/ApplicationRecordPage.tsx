@@ -1,7 +1,7 @@
 import { useHasPermission } from "@/features/auth/store";
 import { resultsHref, resultsState } from "./inventoryNavigation";
 import { inventoryCopy } from "./inventoryCopy";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { listCatalog } from "@/features/catalog/api";
 import { LatestCell, PatchAnswerCell } from "@/features/catalog/PatchAnswerCell";
@@ -41,7 +41,7 @@ export function ApplicationRecordPage() {
 
   const requestKey = JSON.stringify([appHash, deviceScope]);
   const [loaded, setLoaded] = useState<{ key: string; result: Result<CatalogListResponse> } | null>(null);
-  const [titles, setTitles] = useState<{ key: string; items: JamfPatchTitleDetail[] } | null>(null);
+  const [titles, setTitles] = useState<{ key: string; items: JamfPatchTitleDetail[]; unread: string[] } | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -66,14 +66,16 @@ export function ApplicationRecordPage() {
 
   // Jamf's side of the record: each matched title's listed versions, read from the title
   // endpoint that already ships. A title that fails to load is left out rather than
-  // failing the page; the block says how many it read.
+  // failing the page: the titles that were read are still compared, and the block names
+  // each one that was not, with where to look next (troubleshooting §6 step 8).
   useEffect(() => {
     if (!titlesKey) return;
     let cancelled = false;
-    Promise.allSettled(titlesKey.split(",").map((id) => getJamfPatchTitle(id))).then((settled) => {
+    const ids = titlesKey.split(",");
+    Promise.allSettled(ids.map((id) => getJamfPatchTitle(id))).then((settled) => {
       if (cancelled) return;
       const items = settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-      setTitles({ key: titlesKey, items });
+      setTitles({ key: titlesKey, items, unread: ids.filter((_, index) => settled[index].status === "rejected") });
     });
     return () => {
       cancelled = true;
@@ -113,6 +115,9 @@ export function ApplicationRecordPage() {
   const lastReported = carried.map((row) => row.lastSeenAt).sort().at(-1) ?? null;
   const carriedVersions = new Set(rows.map((row) => row.version));
   const jamfTitles = titles && titles.key === titlesKey ? titles.items : null;
+  const unread = titles && titles.key === titlesKey ? titles.unread : [];
+  const titleNames = new Map(rows.flatMap((row) => row.jamfTitles ?? []).map((title) => [title.id, title.name]));
+  const titleSearch = deviceScope ? new URLSearchParams({ deviceScope }).toString() : "";
   const unlisted = (jamfTitles ?? []).flatMap((title) =>
     title.patches.filter((patch) => !carriedVersions.has(patch.version)).map((patch) => ({ title, patch }))
   );
@@ -246,34 +251,51 @@ export function ApplicationRecordPage() {
           <p className="mt-1 text-muted-foreground">{tr.unlistedNone}</p>
         ) : jamfTitles === null ? (
           <p className="mt-1 text-muted-foreground">{tr.unlistedTitleLoading}</p>
-        ) : jamfTitles.length !== titleIds.length ? (
-          <p className="mt-1 text-muted-foreground">{c.unavailable}</p>
-        ) : unlisted.length === 0 ? (
-          <p className="mt-1 text-muted-foreground">{tr.unlistedAllCarried(jamfTitles.length)}</p>
         ) : (
-          <table className="mt-2 text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="pr-6 font-medium">{tr.colVersion}</th>
-                <th className="pr-6 font-medium">{tr.colTitle}</th>
-                <th className="font-medium">{tr.colReleased}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {unlisted.map(({ title, patch }) => (
-                <tr key={`${title.id}:${patch.version}`}>
-                  <td className="pr-6 tabular-nums">{patch.version}</td>
-                  <td className="pr-6">
-                    <Link to={{ pathname: `/devices/applications/jamf-patch/${title.id}`,
-                      search: deviceScope ? new URLSearchParams({ deviceScope }).toString() : "" }} className="hover:underline">
-                      {title.name}
-                    </Link>
-                  </td>
-                  <td className="text-muted-foreground">{patch.releaseDate ? formatDay(patch.releaseDate) : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <>
+            {unread.length > 0 && (
+              <div className="mt-1 space-y-1 text-amber-700 dark:text-amber-300">
+                <p>
+                  {tr.titlesUnread(unread.length)}{" "}
+                  {unread.map((id, index) => (
+                    <Fragment key={id}>
+                      {index > 0 && ", "}
+                      <Link to={{ pathname: `/devices/applications/jamf-patch/${encodeURIComponent(id)}`, search: titleSearch }} className="underline">
+                        {titleNames.get(id) ? `${titleNames.get(id)} (${id})` : id}
+                      </Link>
+                    </Fragment>
+                  ))}
+                </p>
+                <p>{tr.titlesUnreadCheck}</p>
+              </div>
+            )}
+            {jamfTitles.length === 0 ? null : unlisted.length === 0 ? (
+              <p className="mt-1 text-muted-foreground">{tr.unlistedAllCarried(jamfTitles.length)}</p>
+            ) : (
+              <table className="mt-2 text-sm">
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="pr-6 font-medium">{tr.colVersion}</th>
+                    <th className="pr-6 font-medium">{tr.colTitle}</th>
+                    <th className="font-medium">{tr.colReleased}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {unlisted.map(({ title, patch }) => (
+                    <tr key={`${title.id}:${patch.version}`}>
+                      <td className="pr-6 tabular-nums">{patch.version}</td>
+                      <td className="pr-6">
+                        <Link to={{ pathname: `/devices/applications/jamf-patch/${title.id}`, search: titleSearch }} className="hover:underline">
+                          {title.name}
+                        </Link>
+                      </td>
+                      <td className="text-muted-foreground">{patch.releaseDate ? formatDay(patch.releaseDate) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
         )}
       </section>
     </section>

@@ -358,3 +358,14 @@ it("keeps the history filters open while their last applied value is cleared", a
   await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].department).toBeUndefined());
   expect(details.open).toBe(true);
 });
+
+it("shows the device filter once, and its × takes it off", async () => {
+  const deviceScope = JSON.stringify({ match: "all", rules: [{ field: "managed", value: "true" }] });
+  open("?" + new URLSearchParams({ deviceScope, changedTo: "27.2.1" }));
+  await screen.findByText("51 matching changes · 3 distinct devices");
+  expect(screen.getAllByText(en.scopeBar.title)).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: en.scopeBar.clear }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].deviceScope).toBeUndefined());
+  expect(screen.queryByText(en.scopeBar.title)).toBeNull();
+  expect(vi.mocked(listChanges).mock.calls.at(-1)![0].changedTo).toBe("27.2.1");
+});

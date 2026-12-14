@@ -6,6 +6,14 @@ export function scopeFromSearchParams(params: URLSearchParams) {
   return raw === null ? undefined : readScope(raw);
 }
 
+/** Whether `AppliedScope` has anything to show for these params: a filter that narrows, or
+ *  one that cannot be read. A page that also lists its filters as chips asks this, so the
+ *  device filter is shown once (#1072). */
+export function scopeIsShown(params: URLSearchParams) {
+  const scope = scopeFromSearchParams(params);
+  return scope === null || (scope !== undefined && (scope.rules.length > 0 || !!scope.connectionId || scope.mode === "smart_group"));
+}
+
 export function searchParamsFromScope(params: URLSearchParams, scope?: DeviceScope) {
   const next = new URLSearchParams(params);
   if (scope) next.set("deviceScope", scopeJson(scope));

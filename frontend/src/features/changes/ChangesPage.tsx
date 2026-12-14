@@ -1,6 +1,7 @@
 import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
 import { inventoryCopy } from "../devices/inventoryCopy";
 import { resultsHref } from "../devices/inventoryNavigation";
+import { scopeIsShown } from "../devices/useDeviceScopeBar";
 import { ExplainRow } from "@/features/explain/ExplainMark";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
@@ -234,6 +235,11 @@ export function ChangesPage() {
     (filters.connectionId && !filters.subjectId) || filters.model || filters.osVersion || filters.site || filters.department ||
     filters.fileVault || filters.managed || filters.user || policyError));
 
+  // The device filter is shown, and cleared, beside the panel's other words (`AppliedScope`);
+  // a chip for it as well would say it twice (#1072). A filter that narrows nothing still
+  // gets its chip, the one place it can be taken off.
+  const scopeInPanel = scopeIsShown(searchParams);
+
   // One chip per filter with no control of its own, in the order they were added to the page.
   // `since` keeps the table's own time format; a dimension is shown as the value it matched,
   // because that is what a reader has to compare against the rows (#447).
@@ -260,13 +266,13 @@ export function ChangesPage() {
     const chips: { key: keyof ChangeFilters; label: string }[] = [];
     for (const key of ["since", "until", ...HIDDEN_KEYS] as const) {
       const value = filters[key];
-      if (value) chips.push({ key, label: of[key]?.(value) ?? value });
+      if (value && !(key === "deviceScope" && scopeInPanel)) chips.push({ key, label: of[key]?.(value) ?? value });
     }
     if (filters.subjectKind && !filters.subjectId) {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, t, departmentNames, userFilter]);
+  }, [filters, tc, t, departmentNames, userFilter, scopeInPanel]);
 
   const sectionLabels = useMemo(
     () => ({
@@ -295,7 +301,7 @@ export function ChangesPage() {
         hint={!loading && !error && rows[0]?.observedAt && c.newest + " · " + new Date(rows[0].observedAt).toLocaleString(locale)}
         actions={location.state?.inventoryResults &&
           <Link className="underline" to={resultsHref(location, "/devices")}>{c.results}</Link>}>
-        <AppliedScope note={c.changeNote} />
+        <AppliedScope note={c.changeNote} onClear={() => update({ deviceScope: undefined })} />
         <form
           className="flex flex-wrap items-start gap-3"
           onSubmit={(event) => {

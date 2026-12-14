@@ -1,5 +1,5 @@
 import { AppliedScope } from "./InventoryPanel";
-import { inventoryCopy } from "./inventoryCopy";
+import { corpusLine, inventoryCopy } from "./inventoryCopy";
 import { resultsHref, resultsState } from "./inventoryNavigation";
 import { catalogTarget, deviceTarget } from "@/features/explain/useExplainable";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
@@ -297,7 +297,7 @@ function DevicePageContent() {
           <span className="text-sm font-semibold text-primary underline">{td.apps.heading} · {td.apps.count(device.apps.length)}</span>
           <span className="mt-2 block text-sm">{vulnApps
             ? td.apps.vulnRollup(vulnApps.withFindings, vulnApps.onKev, vulnApps.outsideCorpus)
-            : device.apps.length ? c.noData : t.devices.noAppsRead}</span>
+            : device.apps.length ? corpusLine(t, locale, null) : t.devices.noAppsRead}</span>
         </a>
         <a href="#device-changes" onClick={jumpToSection} className="rounded-lg border bg-card p-4 hover:border-primary">
           <span className="text-sm font-semibold text-primary underline">{td.changes.heading}</span>

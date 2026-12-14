@@ -1,5 +1,5 @@
 import { InventoryPanel } from "./InventoryPanel";
-import { inventoryCopy } from "./inventoryCopy";
+import { corpusLine, inventoryCopy } from "./inventoryCopy";
 import { resultsHref, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
@@ -97,7 +97,7 @@ export function DevicesPage() {
     const exportQuery = deviceFilterParams(tableQuery).toString();
     return <InventoryPanel title={total === null ? t.devices.title :
       <span role="status">{filter.scope ? t.scopeBar.matches(total) : t.scopeBar.matchingDevices(total)}</span>}
-      hint={<>{total !== null && <span>{corpusAsOf ? c.evidence + " · " + corpusAsOf.slice(0, 10) : c.noData} · </span>}{c.scoped}</>}
+      hint={<>{total !== null && <p>{corpusLine(t, locale, corpusAsOf)}</p>}<p>{c.scoped}</p></>}
       actions={<div className="flex flex-wrap items-center gap-3">
         {location.state?.inventoryResults && <Link className="underline" to={resultsHref(location, "/devices/applications")}>{c.results}</Link>}
         {canExport && <DeviceExport key={exportQuery} query={exportQuery} total={total} />}
