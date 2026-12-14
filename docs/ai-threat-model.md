@@ -117,7 +117,7 @@ mechanisms that make it hold against §1.
 - **P5. Model output crosses none of these lines:** the database (unless a ruling adds a
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
-  tests in §6, not by review.
+  tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -125,12 +125,12 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path.
+  outbox path. For an agent, see §9 (2026-12-14, #1136).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
-  over TLS or to a local address.
+  over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
-  asked.
+  asked. For an agent, see §9 (2026-12-14, #1136).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
 
 ## 6. The tests each slot ships with, and the ones that guard the whole layer
@@ -261,6 +261,54 @@ one door, so the unattended inventory-summary worker is held to it with every in
 slot. Containers are unchanged: their loopback is their own. This does not make a confirmed
 listener on-device execution; script text stays withheld as above.
 
+Kyle, 2026-12-14, for an agent (#1136). An agent answers a person's question by calling the
+product's own read tools over several steps, and later asks again on that person's standing
+order. These rulings amend P5, P7, P8, P9 and the rule above that a model never concludes, for
+the agent alone except where a ruling names another slot. No agent has shipped; the tool-call
+spike (#1138) is the first work they allow.
+
+- **P8, tool calls.** The model may call the tools marked read-only in `app/mcp/tools.py`,
+  through the same in-process dispatch, which keeps the API's permissions, validation and
+  row-level security for the person asking. Tool results enter the next prompt as a data block,
+  sanitised like any fleet value (P2, P3). Each model call is its own egress under P6: its
+  share-log row names the fields its tool results carry, taken from those tools' disclosure
+  lists. Tools that are not read-only, today `refresh_device`, `refresh_patch_catalog` and
+  `start_inventory_sync`, stay out until a later ruling designs a person's approval for them.
+- **P7, bounds.** One question may make several requests. In place of one request per human
+  action, a run is bounded by a step cap, a token cap and a wall-time cap, fixed in code and
+  set from the spike's measurements; every other P7 bound still holds for each request. A
+  standing order also has a minimum interval between its runs, and each tenant a daily token
+  budget for the agent, both fixed in code. Nothing runs on the sweep, webhook or outbox path.
+  An event may queue a run for a standing order that asked for it, and the agent's own worker
+  makes the calls, the way inventory summaries are queued (#594), so those paths never call or
+  wait on a model.
+- **P9, questions a person asked.** A person may ask once, as a standing order. Each later run
+  asks in that person's name, checks their grants again and stops when they no longer hold
+  them. Standing orders are off for each tenant until an administrator turns them on. Until the
+  always-on design settles who else sees a standing order's findings and whether an order
+  expires, its findings go to its author alone, apart from the advisory events P5 allows.
+- **"Never concludes."** A finding may name a likely cause, labelled as the model's, beneath
+  the facts code selected, and those facts stay the authority. The model chose which tools to
+  call, so every finding shows its trail, each tool called with its arguments, and a reader can
+  see what was not checked. A person may type a follow-up: it is that person's own question
+  (P9), and it counts against the run's caps. This also lifts ruling 5's "no typed follow-up"
+  for Explain's chat panel (#1060) once it is built, each follow-up one request as P7 has it;
+  until then Explain stays one click and one answer.
+- **P5, what output may cross.** Runs and findings get their own tables, each row carrying its
+  provenance (the provider, the model asked for and the tools called), which is the
+  provenance-flagged exception P5 already names. Code fills every number in a finding from a
+  tool result, and the model writes none; `checked_reply` (`app/summaries/evidence.py`)
+  already refuses a number the facts lack. A finding leaves the product only as an
+  `advisory: true` event, to a destination the tenant opts into, as the inventory summary's
+  sentence does (#594). The other lines stay shut: a finding never raises or changes an alert
+  and never enters the evidence chain or an evidence report, and the audit log records an
+  outcome word and a run id. The trail of tool calls lives in the run table, not the audit
+  log, because the model chose its arguments.
+
+What stays out: the tools that are not read-only, until their own ruling, and every principle
+not named here, which stands as written, P1, P4, P6 and P10 among them, with the existing limits
+on where fleet data may go.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -347,3 +395,67 @@ Render accepted text as text, keeping the guess separate from the summary. On re
 timeout or invalid output, the reader still has the facts. The answer cannot take an
 action or alter a record. AI Activity records the outcome. Neither the answer nor the
 evidence is exported to Splunk, and model output is never saved.
+
+## Patch plan research boundary (#859, v1.3.0)
+
+A person with `patch:plan-write` may ask for AI review priorities when investigating a saved
+plan (POST `/api/application-patch-plans/{plan_id}/research`, feature
+`application_patch_plan`, `app/core/patch_plan_research.py`). One call sends the plan's
+applications, at most 50, as they were saved: each one's app hash, name and bundle
+identifier, Mac count, installed builds with their version strings, Jamf Patch and Fleet
+catalog options, and seven rollout steps. Names, bundle identifiers and versions are
+device-chosen (P1). The steps are code-written but carry the app's name and any catalog
+target version. Catalog URLs leave without credentials, query or fragment, even from an older
+plan. Device names, serial numbers, users, extension attribute values, the device scope,
+vulnerability counts, review notes and Installomator findings stay behind.
+
+The facts go as one JSON data block apart from static instructions that call them untrusted
+evidence (P2). The builder applies none of P3: no strip of control or format characters or of
+model control tokens, no cap of its own on a field or on the block beyond the widths of the
+columns the values come from, and no budget against the endpoint's context.
+
+The reply must be a JSON object keyed by exactly the plan's app hashes, each mapped to one to
+four distinct integers from 1 to 7. Anything else is refused whole, a reply over 12,000
+characters included, and the result reads `unusable` with no priorities (P4). Each integer
+names one of the plan's seven steps, and code words it: the page marks those steps "AI review
+priority", and the PDF lists their numbers under "AI-assisted review priorities". The one
+endpoint-chosen string that reaches either is the reply's own model name, shown as text.
+Nothing the reply holds is executed or fetched (P8): Installomator's label is derived from the
+app name by code, and its script is read, never run.
+
+The codes are stored. `application_patch_plans.research` (JSONB) keeps them under
+`ai.priorities`, beside the provider, the model asked for, the model the reply named, the
+completion time and the SHA-256 of the instructions and prompt, and the write bumps the
+plan's revision. The plan's API body, its report checksum and the auditor PDF carry them. No
+outbox event, SIEM export or MCP tool reads `research`, and the audit log records that a run
+started and its provider, never the codes. P5 lets model output into the database only where
+a ruling adds a provenance-flagged column. Kyle, 2026-12-14, on storing the codes (#1142):
+"Keep storing the codes." Patch-plan research keeps storing its step codes in
+`application_patch_plans.research`, and that column is the provenance-flagged exception P5
+names. The ruling is about storage alone: the gaps below stay open.
+
+After checking the AI flag and inference consent, `require_ai` commits the share-log row
+before the call: the destination, the model asked for and seven field names (P6). The names
+are typed beside the builder rather than derived from it. They match the facts' seven keys
+today, and no test compares them.
+
+A person starts each investigation, which makes at most one model call and never runs on the
+sweep, webhook or outbox path (P7, P9). An organization runs at most two at a time. The
+investigation has five minutes and the call 120 seconds, with `max_tokens` 1,800 at
+temperature 0 and the adapter's 1 MiB reply cap. The call is marked background: it does not
+take the account's one turn, and Apple's serial lane lets interactive calls overtake it, but
+it still takes one of the process's two slots. A run still marked running after six minutes,
+as after a restart, reads as interrupted and can be retried.
+
+**What this does not do.** Of §6's per-slot tests only T2's reply corpus exists here: there is
+no injection corpus (T1), field comparison (T3), rendering test (T4) or budget (T5), and the
+page (`features/catalog/PatchPlanWorkspace.tsx`) is outside S4's text-only scan. No test takes
+an AI result through the database or reads its share-log row. The reply's model name is
+stored without the 200-character bound the test box and the inventory summary give it.
+
+The tests that hold the rest (P10): `tests/test_application_patch_plans.py` the reply corpus
+and Installomator's pinned revision; `tests/test_patch_plan_provenance.py` the gate before the
+call and redacted catalog URLs in the prompt, the PDF and the checksum;
+`tests/test_application_patch_plans_db.py` the route's permissions, the background run and an
+interrupted one, with Installomator alone; and `PatchPlanWorkspace.test.tsx` the explicit AI
+choice. S2 and S5 walk this module with the rest of `app/`.
