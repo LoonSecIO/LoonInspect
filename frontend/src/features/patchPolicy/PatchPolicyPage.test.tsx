@@ -8,6 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
+import { useAuthStore } from "@/features/auth/store";
+import { PERMISSIONS, type AuthUser } from "@/features/auth/types";
+import { listApplications, type Application } from "@/features/devices/applicationsApi";
 import { LegacyPolicyLink } from "./VulnerabilitiesLayout";
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
 import { planningFixture, CHECK_DETAIL, DEFINITIONS_FIXTURE, FLAG_OFF_SENTENCE, NO_TITLE_SENTENCE, appFixture, appsFixture, openApp, walkFixture } from "@/features/patchPolicy/testing/walkFixtures";
@@ -31,6 +34,8 @@ const walkApi = vi.hoisted(() => ({ getPatchPolicyWalk: vi.fn() }));
 vi.mock("@/features/patchPolicy/walk", async (actual) => ({ ...(await actual<object>()), ...walkApi }));
 const jamfApi = vi.hoisted(() => ({ listJamfPatchTitles: vi.fn() }));
 vi.mock("@/features/jamfPatch/api", () => jamfApi);
+// Inventory is read only by the planning panel, and only for a reader who may see devices and apps.
+vi.mock("@/features/devices/applicationsApi", () => ({ listApplications: vi.fn() }));
 // The shipped replays load as they are, unless a test hands the fallback a hand-made schema-3 file.
 
 
@@ -1353,5 +1358,106 @@ describe("planning on the Vulnerabilities tab", () => {
     expect(asked()[0].get("source")).toBe("fleet");
     expect(text()).toContain(walkEnglish.noDates);
     expect(screen.queryByRole("slider", { name: "Open by severity" })).toBeNull();
+  });
+});
+
+describe("what a reload of the walk keeps", () => {
+  const path = "/posture/vulnerabilities";
+  const planner: AuthUser = { id: "planner", email: "planner@example.test", displayName: "Planner", roles: ["admin"],
+    permissions: [PERMISSIONS.APP_READ, PERMISSIONS.DEVICE_READ, PERMISSIONS.PATCH_PLAN_WRITE],
+    tenant: { id: "org-a", name: "A", slug: "a" }, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false };
+  // Two installed identities of the app's one bundle ID, so the reader has to choose one.
+  const first: Application = { name: "Example", bundleId: "com.example.app", appHash: "first", deviceCount: 12,
+    versionCount: 4, matchedDeviceCount: 0, patchAvailableDeviceCount: 0 };
+  const second: Application = { ...first, name: "Example (second copy)", appHash: "second", deviceCount: 5 };
+  const list = vi.mocked(listApplications);
+  const picker = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Choose one installed app" });
+  const handoff = () => new URL(screen.getByRole("link", { name: "Review in Patch Plans" }).getAttribute("href")!, "https://example.test").searchParams;
+  const bars = () => screen.getByRole("slider", { name: "Open by severity" });
+  const signedOut = useAuthStore.getState();
+
+  beforeEach(() => {
+    const other = { ...openApp(), app: "other", name: "Other App", bundleIds: ["com.example.other"] };
+    feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture([openApp(), other]));
+    walkApi.getPatchPolicyWalk.mockImplementation(async (key: string) => {
+      const params = new URLSearchParams(key);
+      const calendar = params.get("calendar");
+      const walk = calendar ? planningFixture(params.get("source") as WalkSource, calendar === "complete" ? "complete" : "published") : walkFixture();
+      walk.cves_page = { ...walk.cves_page, page: Number(params.get("page") ?? 1), pages: 3, total: 450 };
+      return { walk } satisfies WalkAnswer;
+    });
+    list.mockResolvedValue({ items: [first, second], page: 1, pageSize: 500, total: 2, corpusAsOf: null, corpusRelease: null });
+  });
+  afterEach(() => useAuthStore.setState(signedOut, true));
+
+  it("keeps the planning panel, the chosen installed app and the inspected day across a new date rule and a new CVE page", async () => {
+    useAuthStore.setState({ status: "authenticated", user: planner });
+    await open("?app=example&policy=1d", path);
+    fireEvent.click(button("Plan this policy"));
+    await screen.findByRole("combobox", { name: "Choose one installed app" });
+    fireEvent.change(picker(), { target: { value: "second" } });
+    fireEvent.keyDown(bars(), { key: "Home" });
+    expect(bars().getAttribute("aria-valuenow")).toBe("1");
+
+    fireEvent.change(screen.getByRole("combobox", { name: walkEnglish.calendar }), { target: { value: "complete" } });
+    await settle();
+    expect(asked()).toHaveLength(2);
+    expect(button("Close planning").getAttribute("aria-expanded")).toBe("true");
+    expect(picker().value).toBe("second");
+    expect(handoff().get("appHash")).toBe("second");
+    expect(handoff().get("policyCalendar")).toBe("complete");
+    expect(bars().getAttribute("aria-valuenow")).toBe("1");
+
+    // Scaled to the chosen copy's five Macs, which the next CVE page keeps too.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Scale to my environment" }));
+    expect(screen.getByRole("region", { name: /5 Macs with this app/ })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: walkEnglish.next })[0]);
+    await settle();
+    expect(asked()).toHaveLength(3);
+    expect(asked()[2].get("page")).toBe("2");
+    expect(picker().value).toBe("second");
+    expect(screen.getByRole("region", { name: /5 Macs with this app/ })).toBeTruthy();
+    expect(bars().getAttribute("aria-valuenow")).toBe("1");
+    // The count for the same app and device filter was read once, not once per walk.
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts another app's planning afresh", async () => {
+    useAuthStore.setState({ status: "authenticated", user: planner });
+    await open("?app=example&policy=1d", path);
+    fireEvent.click(button("Plan this policy"));
+    await screen.findByRole("combobox", { name: "Choose one installed app" });
+    fireEvent.click(screen.getByRole("button", { name: /^Other App/ }));
+    await settle();
+    expect(address().get("app")).toBe("other");
+    expect(button("Plan this policy").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("combobox", { name: "Choose one installed app" })).toBeNull();
+  });
+
+  it("keeps the CVE page when only the stop moves, and starts another walk on its first page", async () => {
+    await open("?app=example&calendar=reference&policy=1d&page=2", path);
+    expect(asked()[0].get("page")).toBe("2");
+    fireEvent.click(screen.getAllByRole("button", { name: "60 days" })[0]);
+    await settle();
+    expect(address().get("policy")).toBe("60d");
+    expect(address().get("page")).toBe("2");
+    expect(asked()).toHaveLength(1);
+
+    // Off a named definition onto a stop: still the reference walk, so still the same page.
+    cleanup();
+    walkApi.getPatchPolicyWalk.mockClear();
+    await open(`?app=example&policy=${POLICY_DEFINITION_IDS[0]}&page=2`, path);
+    expect(asked()[0].has("calendar")).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: "60 days" })[0]);
+    await settle();
+    expect(Object.fromEntries(address())).toEqual({ app: "example", policy: "60d", calendar: "reference", page: "2" });
+    expect(asked()).toHaveLength(1);
+
+    // A new date rule is another walk: its CVE list opens on page 1.
+    fireEvent.change(screen.getByRole("combobox", { name: walkEnglish.calendar }), { target: { value: "published" } });
+    await settle();
+    expect(address().has("page")).toBe(false);
+    expect(asked()[1].get("calendar")).toBe("published");
+    expect(asked()[1].has("page")).toBe(false);
   });
 });
