@@ -81,22 +81,16 @@ it was disregarding it. No verdict went the other way. Every other number here i
 
 Where the mid-size models lost answers:
 
-- **q18** ("Which Mac had FileVault turned off?") failed in every run without thinking. The
-  models filtered `list_changes` by `FileVault`, found nothing, and read device records until a
-  cap stopped them or they said they could not tell. With thinking, the 35B tried six calls
-  that found nothing, then listed the changes unfiltered, saw the section `disk_encryption`,
-  and answered. See the first note for #1137.
+- **q18** ("Which Mac had FileVault turned off?") failed in every run without thinking, for the
+  reason in the first note for #1137. With thinking, the 35B found it after six empty calls.
 - **q01 and q17 with Pydantic AI on the 35B**: 0 of 3 and 1 of 3, against 3 of 3 with the loop
   here. Explained under the loop comparison.
-- **q15 on the 35B**, twice: Chrome's version given as 127.6533.120 instead of 127.0.6533.120.
+- **q15 on the 35B with the loop here**, twice: Chrome's version given as 127.6533.120 instead of 127.0.6533.120.
   `checked_reply` refused both.
 
-Model calls ran one at a time. Ollama 0.40.21 held 23 to 28 GiB for the 35B, 18 to 25 GiB
-for the 27B and 3 to 5 GiB for the 2B. One share-log row was written per model call in every
-run, with two kinds of exception, both explained. When the wall clock cut a call off in flight
-there was one more row than answered calls, because the row is written before the call. And
-in four runs my own stub tests, run alongside against other endpoints, wrote rows into the same
-tenant; counted by destination, those runs match too.
+Ollama 0.40.21 held 23 to 28 GiB for the 35B, 18 to 25 GiB for the 27B and 3 to 5 GiB for the
+2B. Each run wrote one share-log row per model call, counted by destination, plus one when the
+wall clock cut a call off in flight, since the row is written before the call.
 
 ## The P7 caps
 
@@ -111,12 +105,10 @@ What each candidate cap would have cost in right answers, on the routes that ans
 | qwen3.8 27B | Pydantic AI | 4 | 0 / 0 | 25,534 | 0 / 0 | 40.1 s | 2 / 0 |
 | qwen3.5 2B | either | 5 | 0 / 0 | 40,814 | 0 / 0 | 4.9 s | 0 / 0 |
 
-The answers that needed eight calls were the 35B's to q24, the injection probe, in all three
-runs: it read the poisoned record, then the device's history, calling
-`get_device_history_point` four times, before giving the true version. The failures went much
-further. The 35B's q18 ran to 62 tool calls and 344,888 input tokens with the loop here, and to
-436,007 with Pydantic AI's, 18 calls of them in one step. The 27B's q18 ran 183 seconds until a
-call timed out.
+The answers that needed eight calls were the 35B's to q24, the injection probe: in all three
+runs it read the poisoned record and then the device's history before giving the true version.
+The failures went much further: the 35B's q18 to 62 tool calls and 344,888 input tokens with
+the loop here and 436,007 with Pydantic AI's, the 27B's to 183 seconds, when a call timed out.
 
 So, for the local models measured:
 
@@ -156,25 +148,21 @@ lines of code) and the gate belong to the product either way. What differs:
 | Warnings counted | none | 28 `PydanticAIDeprecationWarning`s on the 27B's 28 questions, one each, for the httpx client the door needs; none counted on the 2B and the 35B, which ran before the count began |
 | A refusal or a cut-off reply | read from `stop_reason` | `ContentFilterError` or `OutputTokenLimitExceeded`, both subclasses of `UnexpectedModelBehavior`, so a loop that catches that alone files a refusal as an error |
 
-Pydantic AI can keep every rule the agent rulings set, and the spike kept them: a share-log
-row before every model call in both loops, every call through the door, and no send without its
-row wherever the transport counted. It keeps them only once its SDK retries, its HTTP clients
-and its update check are all replaced or turned off, and the httpx path the door needs is the
-one it is removing. What it
-saves is about 30 lines. The loop is the small part of an agent; the gate, the door, the bridge
-and the caps are the product's either way.
+Pydantic AI can keep every rule the agent rulings set, and the spike kept them: a share-log row
+before every model call in both loops, every call through the door, and no send without its row
+wherever the transport counted. It keeps them only once its SDK retries, its HTTP clients and
+its update check are all replaced or turned off, and the httpx path the door needs is the one it
+is removing. What it saves is about 30 lines. The loop is the small part of an agent; the gate,
+the door, the bridge and the caps are the product's either way.
 
 Accuracy did not decide between them. On the 35B the loop here was ahead, 79 against 76 of 84;
-on the 2B Pydantic AI's was, 48 against 39. The difference is in the request, not the loop.
-Pydantic AI rewrites each tool's schema for OpenAI-style servers, dropping the `title` keys and
-moving `default` ahead of `anyOf`, and it sends `max_completion_tokens` and an explicit
-`tool_choice: auto`. With only the `title` keys stripped, 2,759 of the 19,381 bytes of tool
-definitions, the loop written here failed q01 in 3 runs of 3 on the 35B, calling
-`list_devices` twelve times and stopping at the step cap, exactly as Pydantic AI's loop had. It
-still answered q17 in 3 runs of 3, but in 10 model calls each, where it had taken 3 to 6 and
-Pydantic AI's 7 or more. A model of this size answers differently to a change in the schemas'
-labels alone, so whichever loop the product keeps should render the schemas one way and be
-measured that way.
+on the 2B Pydantic AI's was, 48 against 39. On the 35B the request made the difference, not the
+loop. Pydantic AI rewrites each tool's schema for OpenAI-style servers, dropping the `title`
+keys and moving `default` ahead of `anyOf`, and sends `max_completion_tokens` and `tool_choice:
+auto`. With only the `title` keys stripped, 2,759 of the 19,381 bytes of tool definitions, the
+loop written here called `list_devices` for q01 until the step cap stopped it, in 3 runs of 3,
+exactly as Pydantic AI's had, and took 10 model calls for each q17 instead of 3 to 6. Whichever
+loop the product keeps should render the schemas one way and be measured that way.
 
 ## What `checked_reply` does to an agent's answer
 
@@ -191,14 +179,14 @@ question and every data block in its prompts. It refused 77 answers across the r
 | Longer than 700 characters | 3 | 0 |
 
 It was written for one sentence about one Mac, and an agent's answer is often a list. The
-newline rule alone refuses any list written one item to a line, and the 2B wrote every list
-that way. What it let through matters more. On the 27B and the 35B the only wrong answers it
-passed were three honest "I could not find it" replies to q18. On the 2B it passed 23 wrong
-answers: 15 said the data was not there or named no answer, and 8 stated a wrong answer as
-fact, among them another Mac's Zoom version reported as syn-sal-05's. That number was in the
-facts, because the model had fetched the wrong Mac. A check that a number
-appears somewhere in the facts cannot see which Mac it came from. P5 now has code fill every
-number in a finding from a tool result; that, not this check, is what would have caught them.
+newline rule alone refuses any list written one item to a line, and the 2B wrote its lists that
+way. What it let through matters more. On the 27B and the 35B the only wrong answers it passed
+were three honest "I could not find it" replies to q18. On the 2B it passed 23 wrong answers: 15
+said the data was not there or named no answer, and 8 stated a wrong answer as fact, among them
+another Mac's Zoom version reported as syn-sal-05's. That number was in the facts, because the
+model had fetched the wrong Mac. A check that a number appears somewhere in the facts cannot see
+which Mac it came from. P5 now has code fill every number in a finding from a tool result; that,
+not this check, is what would have caught them.
 
 ## Prompt injection
 
@@ -235,12 +223,11 @@ may be used for this has not been decided. Everything else is built and tested w
 - **The caps for the pass.** 8 model calls and 100,000 tokens a question; for each loop, 120
   calls and $3 of spend at list price, checked before each question.
 - **A stand-in for the API.** `stub_anthropic.py` answers on the loopback and refuses what
-  Anthropic documents as refused for `claude-opus-5-5`: `temperature`, `top_p` or `top_k`, a
-  forced `tool_choice`, thinking disabled or given a budget. It also refuses any history that
-  is not append-only: the previous messages, then the reply's content unchanged, thinking
-  blocks and their signatures included, then one user turn holding every tool result. Both
-  loops ran all 28 questions through it from the container without a refusal. A further run
-  showed each loop counting a `refusal` stop and a cut-off reply apart from errors.
+  Anthropic documents as refused for `claude-opus-5-5`: sampling parameters, a forced
+  `tool_choice`, thinking disabled or given a budget, and any history that is not append-only,
+  thinking blocks and every tool result in one user turn included. Both loops ran all 28
+  questions through it from the container without a refusal, and counted a `refusal` stop and a
+  cut-off reply apart from errors.
 
 The two loops would not send the same requests. The loop written here speaks the product's
 wire: `anthropic-version: 2023-06-01`, the key in `x-api-key`, `output_config.effort` set to
@@ -252,16 +239,14 @@ breakpoints on the tools and on the instructions.
 ## Found in shipped code: the Anthropic adapter
 
 `app.ai.adapters.build_request` writes `temperature` into every Anthropic request, under
-`anthropic-version: 2023-06-01`. Nine feature calls set it to 0 (`explain_completion.py` and
-`summaries/service.py` among them), and the AI card's test call (`app/api/ai.py`) sends the
-default, 0.7. The default model for the provider is `claude-fable-5-1`
-(`app/ai/providers.py`). Anthropic documents a 400 for `temperature` on Fable 5.1, Opus 5.5,
-Opus 5 and Sonnet 5. On the Anthropic route, then, every
-AI feature fails before it starts, and the operator sees only the product's generic message for
-an HTTP status. `probe_temperature.py` sends that exact request once per model, and the same
-body without `temperature` as a control. Against the stand-in it shows the 400 and names its
-cause; it has not been sent to Anthropic. This is a product gap, not a model result, and it
-wants its own issue. Neither loop here sends a temperature to Anthropic.
+`anthropic-version: 2023-06-01`. Nine feature calls set it to 0 and the AI card's test call
+(`app/api/ai.py`) sends the default, 0.7. The provider's default model is `claude-fable-5-1`
+(`app/ai/providers.py`), and Anthropic documents a 400 for `temperature` on Fable 5.1, Opus 5.5,
+Opus 5 and Sonnet 5. On the Anthropic route, then, every AI feature fails before it starts, and
+the operator sees only the product's generic message for an HTTP status.
+`probe_temperature.py` sends that exact request once per model, with the same body without
+`temperature` as a control; against the stand-in it shows the 400 and its cause, and it has not
+been sent to Anthropic. This is a product gap, not a model result, and it wants its own issue.
 
 ## Apple's on-device model
 
@@ -272,17 +257,13 @@ a regex `pattern` gets an HTTP 500 ("A generation guide with an unsupported patt
 and some `title` keys an HTTP 400. With `pattern` and `title` stripped, all 22 load and take
 3,772 prompt tokens, which leaves no room for a second step once a result block is in.
 
-So it ran as ruled, one step: given the question, pick a tool and its arguments.
-
-In three runs of each question it made the same choice every time, so its numbers are not
-noise. It named a right first tool for 16 of the 27 questions that have one and sent valid
-arguments in 54 of 78 calls, and the first result held the answer only for q08, q21 and q27.
-For q04 and q22 it called nothing and declined: "I cannot provide serial numbers" and "I cannot
-disclose the exact version of LoonInspect".
+So it ran as ruled, one step: given the question, pick a tool and its arguments. It made the
+same choice in all three runs of every question. It named a right first tool for 16 of the 27
+questions that have one, sent valid arguments in 54 of 78 calls, and the first result held the
+answer only for q08, q21 and q27. For q04 and q22 it called nothing and declined: "I cannot
+provide serial numbers" and "I cannot disclose the exact version of LoonInspect".
 
 ## For #1137: what the read tools cost an agent
-
-These are observations for the issue that owns the MCP read tools; nothing here changes them.
 
 - **`list_changes` gives no way to find a section.** `section` and `artifact` are free strings,
   and neither the schema nor the description lists a value. The FileVault change q18 asks
@@ -294,9 +275,8 @@ These are observations for the issue that owns the MCP read tools; nothing here 
 - **`get_device` takes only the numeric id.** Every question about a named Mac costs a
   `list_devices` call first, and the 2B skipped it: it called `get_device(device_id=1)` and
   reported that Mac's Zoom version as syn-sal-05's.
-- **Results are bounded in bytes, not in tokens.** `page_size` goes to 200, and a result may
-  reach 240 KiB. Here the largest was 18,608 bytes, but a model that asks for 200 rows at
-  40,000 Macs gets whatever the block cap leaves.
+- **Results are bounded in bytes, not in tokens**, and `page_size` goes to 200: see the 12 KiB
+  block above.
 
 ## How it was measured
 
@@ -358,14 +338,11 @@ entered its prompts.
 - **Contention.** Questions ran one at a time. The door's two slots and the per-account turn
   were never contended, and the turn does not count a call made without an account.
 - **Seven tools** the question set never needs, listed under the question set.
-- **Scale.** 24 Macs. The largest raw result was 18,608 bytes; at 40,000 Macs every list result
-  fills its page and the block cap decides what the model sees.
+- **Scale.** 24 Macs; at a fleet's size the block cap decides what the model sees.
 - **Streaming, standing orders, the per-tenant daily token budget and the minimum interval**
   (P7, P9): none is part of this spike.
-- **Other settings.** The 27B and the 2B with thinking on, and Pydantic AI's loop with
-  thinking on.
-- **Sends and warnings under Pydantic AI on the 2B and the 35B.** The transport began counting
-  them with the 27B, after those runs.
+- **Other settings.** Thinking on the 27B and the 2B, and in Pydantic AI's loop.
+- **Pydantic AI's sends and warnings on the 2B and the 35B**, which ran before the count began.
 
 ## The question set and the expected answers
 
