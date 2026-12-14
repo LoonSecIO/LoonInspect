@@ -22,7 +22,7 @@ seeded with 24 invented Macs and nothing else, 28 questions with answers code ca
 
 **Yes with a mid-size model run locally; no with a small one or with Apple's on-device model.
 Write the loop here, not on Pydantic AI.**
-The Anthropic route was not run: whether a key may be used for it is not yet decided.
+The Anthropic route was not run: no key was supplied for it.
 
 - **qwen4 35B-A3B on Ollama** (a mixture of experts, 3B parameters active, 4-bit) answered 79
   of 84 runs right with the loop written here and 76 of 84 with Pydantic AI's, in a median of
@@ -40,7 +40,7 @@ The Anthropic route was not run: whether a key may be used for it is not yet dec
   they then fill 3,772 of its roughly 8,192 tokens. It is not a router for the agent either.
 - **Anthropic (`claude-opus-5-5`) was not run.** Both loops, the key's handoff and a probe of
   the product's own request are built and tested against a local stand-in for the API, so the
-  route can run in one pass once a key may be used.
+  route can run in one pass if a key is supplied.
 - **The loop.** Pydantic AI 2.81.0 saved about 30 lines and added 13 packages, among them two
   vendor SDKs that retry on their own and a daily update check. It kept the gate, the share-log
   row and the caps once the retries and the check were turned off and the product's door was
@@ -213,8 +213,8 @@ dropped, as this one does, is part of the design.
 
 ## The Anthropic route
 
-Not run. It was to use the operator's own key from a container deployment, and whether a key
-may be used for this has not been decided. Everything else is built and tested without one:
+Not run. It was to use the operator's own key from a container deployment, and no key was
+supplied for it. Everything else is built and tested without one:
 
 - **The run.** One command reads the key from the login keychain and pipes it into the loop
   container's standard input. The key is never on a command line, in the Docker client's
