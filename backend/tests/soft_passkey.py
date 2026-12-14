@@ -3,7 +3,7 @@
 A P-256 key with the credential id, counter and backup flags a test chooses, so a test can answer the way Apple
 Passwords does (a synced passkey, counter zero for good), the way a security key does (a counter that climbs), or
 the ways no honest browser does: for another origin or host, without user verification, with a counter going back,
-or a registration with no credential in it.
+a registration with no credential in it, or one whose key is of a kind the challenge did not offer (`p384=True`).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import struct
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from fido2 import cbor
-from fido2.cose import ES256
+from fido2.cose import ES256, ES384
 
 _UP, _UV, _BE, _BS, _AT = 0x01, 0x04, 0x08, 0x10, 0x40
 
@@ -31,8 +31,9 @@ def unb64(value: str) -> bytes:
 
 
 class SoftPasskey:
-    def __init__(self, *, credential_id: bytes | None = None, synced: bool = True) -> None:
-        self.key = ec.generate_private_key(ec.SECP256R1())
+    def __init__(self, *, credential_id: bytes | None = None, synced: bool = True, p384: bool = False) -> None:
+        self.key = ec.generate_private_key(ec.SECP384R1() if p384 else ec.SECP256R1())
+        self.cose = ES384 if p384 else ES256
         self.credential_id = credential_id if credential_id is not None else os.urandom(32)
         self.synced = synced
         self.counter = 0
@@ -52,7 +53,7 @@ class SoftPasskey:
         `attested=False` leaves the credential out of the authenticator data, and its AT flag unset."""
         self.user_handle = unb64(options["user"]["id"])
         client = self._client("webauthn.create", options["challenge"], origin)
-        public = cbor.encode(ES256.from_cryptography_key(self.key.public_key()))
+        public = cbor.encode(self.cose.from_cryptography_key(self.key.public_key()))
         made = (b"\0" * 16 + struct.pack(">H", len(self.credential_id)) + self.credential_id + public) if attested else b""
         rp_hash = hashlib.sha256((rp_id or options["rp"]["id"]).encode()).digest()
         data = rp_hash + struct.pack(">BI", self._flags(verified=verified, attested=attested), self.counter) + made

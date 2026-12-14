@@ -274,6 +274,18 @@ async def test_a_registration_answer_with_no_credential_in_it_is_refused_in_word
         assert (await _add(client, SoftPasskey())).status_code == 201
 
 
+async def test_a_key_of_a_kind_the_challenge_did_not_offer_is_refused_in_its_own_words(people):
+    """A P-384 key (COSE -35) answering a challenge that offered ES256, EdDSA and RS256 only. Since fido2 2.3,
+    `register_complete` refuses such a key with a ValueError, so the app checks the algorithm before fido2 does,
+    or the answer would get the unreadable sentence instead of the unsupported-key one."""
+    async with _client() as client:
+        await _sign_in(client, ADMIN)
+        refused = await _add(client, SoftPasskey(p384=True))
+        assert (refused.status_code, refused.json()["detail"]) == (409, passkeys.UNSUPPORTED_KEY)
+        assert (await client.get(MINE)).json() == []
+        assert (await _add(client, SoftPasskey())).status_code == 201
+
+
 async def test_adding_a_passkey_wants_the_current_password_which_shares_the_lockout_a_passkey_does_not(people):
     key, _ = await _enrolled(ADMIN)
     async with _client() as client:

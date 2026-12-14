@@ -525,13 +525,15 @@ async def finish_registration(
     made = data.credential_data
     if made is None or made.credential_id != answer.raw_id:
         raise PasskeyRefused(400, UNREADABLE, "unreadable")
+    # COSE label 3 is the key's algorithm: one of the kinds the challenge offered, or the key is refused. Checked
+    # before fido2 too: since 2.3 `register_complete` raises a ValueError for a key it was not offered, which the
+    # except below would answer with the unreadable sentence instead of this one.
+    if made.public_key.get(3) not in ALGORITHMS:
+        raise PasskeyRefused(409, UNSUPPORTED_KEY, "unsupported_key")
     try:
         data = _server(row.rp_id, row.origin).register_complete(_state(client.challenge), answer)
     except (ValueError, TypeError, KeyError):
         raise PasskeyRefused(400, UNREADABLE, "unreadable") from None
-    # COSE label 3 is the key's algorithm: one of the kinds the challenge offered, or the key is refused.
-    if made.public_key.get(3) not in ALGORITHMS:
-        raise PasskeyRefused(409, UNSUPPORTED_KEY, "unsupported_key")
     if await _passkey_by_id(db, made.credential_id) is not None:
         raise PasskeyRefused(409, ALREADY_ADDED, "already_added")
     identity = AuthIdentity(
