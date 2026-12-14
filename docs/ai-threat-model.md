@@ -395,3 +395,66 @@ Render accepted text as text, keeping the guess separate from the summary. On re
 timeout or invalid output, the reader still has the facts. The answer cannot take an
 action or alter a record. AI Activity records the outcome. Neither the answer nor the
 evidence is exported to Splunk, and model output is never saved.
+
+## Patch plan research boundary (#859, v1.3.0)
+
+A person with `patch:plan-write` may ask for AI review priorities when investigating a saved
+plan (POST `/api/application-patch-plans/{plan_id}/research`, feature
+`application_patch_plan`, `app/core/patch_plan_research.py`). One call sends the plan's
+applications, at most 50, as they were saved: each one's app hash, name and bundle
+identifier, Mac count, installed builds with their version strings, Jamf Patch and Fleet
+catalog options, and seven rollout steps. Names, bundle identifiers and versions are
+device-chosen (P1). The steps are code-written but carry the app's name and any catalog
+target version. Catalog URLs leave without credentials, query or fragment, even from an older
+plan. Device names, serial numbers, users, extension attribute values, the device scope,
+vulnerability counts, review notes and Installomator findings stay behind.
+
+The facts go as one JSON data block apart from static instructions that call them untrusted
+evidence (P2). The builder applies none of P3: no strip of control or format characters or of
+model control tokens, no cap of its own on a field or on the block beyond the widths of the
+columns the values come from, and no budget against the endpoint's context.
+
+The reply must be a JSON object keyed by exactly the plan's app hashes, each mapped to one to
+four distinct integers from 1 to 7. Anything else is refused whole, a reply over 12,000
+characters included, and the result reads `unusable` with no priorities (P4). Each integer
+names one of the plan's seven steps, and code words it: the page marks those steps "AI review
+priority", and the PDF lists their numbers under "AI-assisted review priorities". The one
+endpoint-chosen string that reaches either is the reply's own model name, shown as text.
+Nothing the reply holds is executed or fetched (P8): Installomator's label is derived from the
+app name by code, and its script is read, never run.
+
+The codes are stored. `application_patch_plans.research` (JSONB) keeps them under
+`ai.priorities`, beside the provider, the model asked for, the model the reply named, the
+completion time and the SHA-256 of the instructions and prompt, and the write bumps the
+plan's revision. The plan's API body, its report checksum and the auditor PDF carry them. No
+outbox event, SIEM export or MCP tool reads `research`, and the audit log records that a run
+started and its provider, never the codes. P5 lets model output into the database only where
+a ruling adds a provenance-flagged column, and §9 records no such ruling for this slot, for
+the codes or for the reply's model name stored with them. Whether they may stay is left to a
+ruling.
+
+After checking the AI flag and inference consent, `require_ai` commits the share-log row
+before the call: the destination, the model asked for and seven field names (P6). The names
+are typed beside the builder rather than derived from it. They match the facts' seven keys
+today, and no test compares them.
+
+A person starts each investigation, which makes at most one model call and never runs on the
+sweep, webhook or outbox path (P7, P9). An organization runs at most two at a time. The
+investigation has five minutes and the call 120 seconds, with `max_tokens` 1,800 at
+temperature 0 and the adapter's 1 MiB reply cap. The call is marked background: it does not
+take the account's one turn, and Apple's serial lane lets interactive calls overtake it, but
+it still takes one of the process's two slots. A run still marked running after six minutes,
+as after a restart, reads as interrupted and can be retried.
+
+**What this does not do.** Of §6's per-slot tests only T2's reply corpus exists here: there is
+no injection corpus (T1), field comparison (T3), rendering test (T4) or budget (T5), and the
+page (`features/catalog/PatchPlanWorkspace.tsx`) is outside S4's text-only scan. No test takes
+an AI result through the database or reads its share-log row. The reply's model name is
+stored without the 200-character bound the test box and the inventory summary give it.
+
+The tests that hold the rest (P10): `tests/test_application_patch_plans.py` the reply corpus
+and Installomator's pinned revision; `tests/test_patch_plan_provenance.py` the gate before the
+call and redacted catalog URLs in the prompt, the PDF and the checksum;
+`tests/test_application_patch_plans_db.py` the route's permissions, the background run and an
+interrupted one, with Installomator alone; and `PatchPlanWorkspace.test.tsx` the explicit AI
+choice. S2 and S5 walk this module with the rest of `app/`.
