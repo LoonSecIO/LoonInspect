@@ -117,7 +117,7 @@ mechanisms that make it hold against §1.
 - **P5. Model output crosses none of these lines:** the database (unless a ruling adds a
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
-  tests in §6, not by review.
+  tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -125,12 +125,12 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path.
+  outbox path. For an agent, see §9 (2026-12-14, #1136).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
-  over TLS or to a local address.
+  over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
-  asked.
+  asked. For an agent, see §9 (2026-12-14, #1136).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
 
 ## 6. The tests each slot ships with, and the ones that guard the whole layer
@@ -260,6 +260,54 @@ listening there, dials only the address confirmed, and otherwise refuses as
 one door, so the unattended inventory-summary worker is held to it with every interactive
 slot. Containers are unchanged: their loopback is their own. This does not make a confirmed
 listener on-device execution; script text stays withheld as above.
+
+Kyle, 2026-12-14, for an agent (#1136). An agent answers a person's question by calling the
+product's own read tools over several steps, and later asks again on that person's standing
+order. These rulings amend P5, P7, P8, P9 and the rule above that a model never concludes, for
+the agent alone except where a ruling names another slot. No agent has shipped; the tool-call
+spike (#1138) is the first work they allow.
+
+- **P8, tool calls.** The model may call the tools marked read-only in `app/mcp/tools.py`,
+  through the same in-process dispatch, which keeps the API's permissions, validation and
+  row-level security for the person asking. Tool results enter the next prompt as a data block,
+  sanitised like any fleet value (P2, P3). Each model call is its own egress under P6: its
+  share-log row names the fields its tool results carry, taken from those tools' disclosure
+  lists. Tools that are not read-only, today `refresh_device`, `refresh_patch_catalog` and
+  `start_inventory_sync`, stay out until a later ruling designs a person's approval for them.
+- **P7, bounds.** One question may make several requests. In place of one request per human
+  action, a run is bounded by a step cap, a token cap and a wall-time cap, fixed in code and
+  set from the spike's measurements; every other P7 bound still holds for each request. A
+  standing order also has a minimum interval between its runs, and each tenant a daily token
+  budget for the agent, both fixed in code. Nothing runs on the sweep, webhook or outbox path.
+  An event may queue a run for a standing order that asked for it, and the agent's own worker
+  makes the calls, the way inventory summaries are queued (#594), so those paths never call or
+  wait on a model.
+- **P9, questions a person asked.** A person may ask once, as a standing order. Each later run
+  asks in that person's name, checks their grants again and stops when they no longer hold
+  them. Standing orders are off for each tenant until an administrator turns them on. Until the
+  always-on design settles who else sees a standing order's findings and whether an order
+  expires, its findings go to its author alone, apart from the advisory events P5 allows.
+- **"Never concludes."** A finding may name a likely cause, labelled as the model's, beneath
+  the facts code selected, and those facts stay the authority. The model chose which tools to
+  call, so every finding shows its trail, each tool called with its arguments, and a reader can
+  see what was not checked. A person may type a follow-up: it is that person's own question
+  (P9), and it counts against the run's caps. This also lifts ruling 5's "no typed follow-up"
+  for Explain's chat panel (#1060) once it is built, each follow-up one request as P7 has it;
+  until then Explain stays one click and one answer.
+- **P5, what output may cross.** Runs and findings get their own tables, each row carrying its
+  provenance (the provider, the model asked for and the tools called), which is the
+  provenance-flagged exception P5 already names. Code fills every number in a finding from a
+  tool result, and the model writes none; `checked_reply` (`app/summaries/evidence.py`)
+  already refuses a number the facts lack. A finding leaves the product only as an
+  `advisory: true` event, to a destination the tenant opts into, as the inventory summary's
+  sentence does (#594). The other lines stay shut: a finding never raises or changes an alert
+  and never enters the evidence chain or an evidence report, and the audit log records an
+  outcome word and a run id. The trail of tool calls lives in the run table, not the audit
+  log, because the model chose its arguments.
+
+What stays out: the tools that are not read-only, until their own ruling, and every principle
+not named here, which stands as written, P1, P4, P6 and P10 among them, with the existing limits
+on where fleet data may go.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
