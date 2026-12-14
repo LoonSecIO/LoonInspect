@@ -66,6 +66,8 @@ it("names the same states in German", () => {
   expect(row("Maps").summary).toMatch(/Funde bei PlanerstellungAußerhalb des Korpus/);
   expect(row("Legacy").summary).toMatch(/Funde bei PlanerstellungNicht erfasst/);
   expect(row("Partial").summary).toMatch(/0 bekannte FundeTeilweise bewertet/);
+  expect(row("Partial").detail).toContain("1/2 Macs bewertet · 1 unbekannter Build · Durchschnitt je bewerteten Mac 0");
+  expect(screen.getByText(/^Die Zahlen gelten je bewerteten Mac und Build, nicht je CVE: /)).toBeTruthy();
   expect(document.body.textContent).toContain("Offene Prüfpunkte bei Planerstellung");
   expect(document.body.textContent).toContain("Vorgeschlagener Rollout über Jamf");
 });
