@@ -1,6 +1,7 @@
-import { memo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useLocale } from "@/i18n/LocaleContext";
+import { useKeptState } from "./useKeptState";
 import { isSliderStop, SLIDER_STOPS } from "./replay";
 import { dayAfter, yTicks } from "./walk";
 
@@ -67,8 +68,9 @@ export function PolicyCharts({ series, stop, onStop, multiplier, scaled, since }
   const selected = series[stop];
   const days = selected?.critical?.length ?? 0;
   const factor = scaled ? multiplier : 1;
-  const [span, setSpan] = useState(90);
-  const [page, setPage] = useState(0);
+  // Kept across the walk's reloads (useKeptState.ts), as is the day inspected in each span.
+  const [span, setSpan] = useKeptState("chart.span", 90);
+  const [page, setPage] = useKeptState("chart.page", 0);
   if (!complete(selected, days) || !Number.isSafeInteger(factor) || factor < 1) {
     return <p className="text-sm text-muted-foreground">{text.unavailable}</p>;
   }
@@ -139,7 +141,7 @@ function DailyBars({ counts, since, start, end, factor }: {
   const { t, locale } = useLocale();
   const text = words[locale];
   const num = new Intl.NumberFormat(locale).format;
-  const [day, setDay] = useState(end - 1);
+  const [day, setDay] = useKeptState(`chart.day.${since}.${start}.${end}`, end - 1);
   const days = end - start;
   const date = dayAfter(since, day);
   const sum = num(total(counts, day) * factor);
