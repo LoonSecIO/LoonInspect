@@ -99,3 +99,19 @@ it("names an unread title by its ID when the catalog has no name for it, and cla
   expect(screen.getByText(en.applications.record.titlesUnread(1), { exact: false })).toBeTruthy();
   expect(screen.queryByText(/Every version Jamf lists/)).toBeNull();
 });
+
+it.each([
+  [[null], /Patch availability unknown/],
+  [[true, false, null], /1 of 2 checked builds have a patch/],
+  [[true, false], /1 with a patch available/]
+])("counts only the builds Jamf checked: %j", async (answers, sentence) => {
+  const rows = answers.map((patchAvailable, index) => ({ ...build, id: index + 1, version: `3.${index}`, versionHash: `b${index}`, patchAvailable }));
+  serve(() => Response.json({ items: rows, corpusAsOf: null }));
+  expect(await screen.findByText(sentence)).toBeTruthy();
+});
+
+it("refuses an empty device filter before reading anything", () => {
+  const fetch = serve(() => Response.json({ items: [build], corpusAsOf: null }), new URLSearchParams({ deviceScope: "" }));
+  expect(screen.getByRole("alert").textContent).toBe(en.scopeBar.invalid);
+  expect(fetch).not.toHaveBeenCalled();
+});

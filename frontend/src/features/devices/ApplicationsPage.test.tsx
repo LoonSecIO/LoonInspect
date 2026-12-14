@@ -24,6 +24,20 @@ function open(path: string) {
   </Routes></LocaleProvider></MemoryRouter>);
 }
 
+it("carries exactly the device filter to the Catalog and Jamf Patch tabs", async () => {
+  open("/devices/applications?" + new URLSearchParams({ deviceScope, q: "Editor", severity: "high", page: "2" }));
+  const scoped = "?" + new URLSearchParams({ deviceScope });
+  expect(screen.getByRole("link", { name: en.catalog.tabLabel }).getAttribute("href")).toBe("/devices/applications/catalog" + scoped);
+  expect((await screen.findByRole("link", { name: en.jamfPatch.tabLabel })).getAttribute("href")).toBe("/devices/applications/jamf-patch" + scoped);
+});
+
+it.each(["invalid", ""])("refuses an unreadable device filter (%j) before any tab or page", raw => {
+  open("/devices/applications/catalog?" + new URLSearchParams({ deviceScope: raw }));
+  expect(screen.getByRole("alert").textContent).toBe(en.scopeBar.invalid);
+  expect(screen.queryByText("catalog page")).toBeNull();
+  expect(screen.queryByRole("link", { name: en.catalog.tabLabel })).toBeNull();
+});
+
 it.each([
   ["/devices/applications/catalog", null],
   ["/devices/applications/jamf-patch", inventoryCopy.en.whole],

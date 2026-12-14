@@ -19,12 +19,12 @@ function History() {
   const navigate = useNavigate();
   return <><output data-testid="url">{search}</output><button onClick={() => navigate(-1)}>Back</button></>;
 }
-function open(query = "") {
+function open(query = "", scoped: typeof alpha = { ...alpha, members: 0, unknown: 1 }) {
   const fetch = vi.fn(async (input: string) => {
     const url = new URL(input, location.origin);
     if (url.pathname === "/api/smart-groups/cost") return Response.json({ items: [], total: 0, ranking: "", advisory: "" });
     if (url.pathname !== "/api/groups") throw new Error(url.pathname);
-    return Response.json({ items: [beta, url.searchParams.has("deviceScope") ? { ...alpha, members: 0, unknown: 1 } : alpha], total: 2 });
+    return Response.json({ items: [beta, url.searchParams.has("deviceScope") ? scoped : alpha], total: 2 });
   });
   vi.stubGlobal("fetch", fetch);
   render(<LocaleProvider><MemoryRouter initialEntries={["/devices/groups?" + query]}>
@@ -97,4 +97,17 @@ it("titles the census panel by its count, not by the heading above it again", as
   open();
   expect(await screen.findByText(inventoryCopy.en.groups(2))).toBeTruthy();
   expect(screen.queryByText(/^Groups · /)).toBeNull();
+});
+
+it("opens counted members on their own membership and leaves a zero unlinked", async () => {
+  open(new URLSearchParams({ deviceScope: scope }).toString(), { ...alpha, members: 2, notMembers: 0, unknown: 0 });
+  const row = (await screen.findByRole("rowheader", { name: "Alpha" })).closest("tr")!;
+  expect(within(row).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
+    "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope }),
+    "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope, membership: "in" })
+  ]);
+  expect(within(row).getByRole("link", { name: `Alpha · ${w.members} (2)` })).toBeTruthy();
+  const empty = screen.getByRole("rowheader", { name: "Beta" }).closest("tr")!;
+  expect(within(empty).getAllByRole("cell")[2].textContent).toBe("0");
+  expect(within(empty).queryByRole("link", { name: /Members/ })).toBeNull();
 });
