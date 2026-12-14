@@ -2,7 +2,7 @@ import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
 import { inventoryCopy } from "../devices/inventoryCopy";
 import { resultsHref } from "../devices/inventoryNavigation";
 import { ExplainRow } from "@/features/explain/ExplainMark";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { InventoryLink } from "../devices/InventoryLink";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
@@ -135,6 +135,11 @@ export function ChangesPage() {
     setError(null);
   }
 
+  // The rewrite keeps the entry's router state, "Back to results" with it, read when the
+  // answer lands rather than when the question was asked.
+  const replaceQuery = useEffectEvent((params: URLSearchParams) =>
+    setSearchParams(params, { replace: true, state: location.state }));
+
   useEffect(() => {
     let cancelled = false;
     listChanges({ ...filters, pageSize })
@@ -146,7 +151,7 @@ export function ChangesPage() {
         setUserFilter(response.userFilter ?? null);
         // A typed name that found one person leaves the address bar before anyone copies it.
         const rewritten = userTokenRewrite(filters.user, response.userFilter);
-        if (rewritten) setSearchParams(paramsFromFilters({ ...filters, user: rewritten }), { replace: true });
+        if (rewritten) replaceQuery(paramsFromFilters({ ...filters, user: rewritten }));
       })
       .catch((failure: unknown) => {
         if (!cancelled) setError(failure instanceof ApiError && failure.detail ? failure.detail : tc.errorLoading);
@@ -157,7 +162,7 @@ export function ChangesPage() {
     return () => {
       cancelled = true;
     };
-  }, [filters, reloadToken, tc.errorLoading, setSearchParams]);
+  }, [filters, reloadToken, tc.errorLoading]);
 
   function nextParams(next: Partial<ChangeFilters>): URLSearchParams {
     // Picking an exact level drops the range one. Arriving from the Overview feed puts
@@ -169,8 +174,9 @@ export function ChangesPage() {
     return paramsFromFilters({ ...filters, ...(replacesAttribute && { attributeKey: undefined }), ...next, ...cleared, page: next.page ?? 1 });
   }
 
-  function update(next: Partial<ChangeFilters>) {
-    setSearchParams(nextParams(next), { state: location.state });
+  // Every write keeps the entry's router state, which is where "Back to results" lives.
+  function update(next: Partial<ChangeFilters>, state: unknown = location.state) {
+    setSearchParams(nextParams(next), { state });
     setChangeReset(null);
   }
 
@@ -181,7 +187,7 @@ export function ChangesPage() {
   function chooseSection(section: string | undefined) {
     const reset = !canMatch(section, filters.change);
     const params = nextParams({ section, field: undefined, changedTo: undefined, ...(reset ? { change: undefined } : {}) });
-    setSearchParams(params);
+    setSearchParams(params, { state: location.state });
     setChangeReset(reset && section ? { section, at: params.toString() } : null);
   }
 
@@ -194,7 +200,7 @@ export function ChangesPage() {
   function applyPrompt(next: Partial<ChangeFilters>) {
     const params = nextParams(next);
     if (params.toString() === searchParams.toString()) setReloadToken((token) => token + 1);
-    else setSearchParams(params);
+    else setSearchParams(params, { state: location.state });
     setChangeReset(null);
   }
 
@@ -204,13 +210,22 @@ export function ChangesPage() {
   // a question still in flight dropped with the old session. A URL already empty is left
   // alone, so Clear adds no history entry then.
   function clearAll() {
-    if (searchParams.toString() !== "") setSearchParams(new URLSearchParams());
+    if (searchParams.toString() !== "") setSearchParams(new URLSearchParams(), { state: location.state });
     setDraftQuery("");
     setDraftArtifact("");
     setFilterDraftDirty(false);
     setPromptSession((session) => session + 1);
     setPromptUsed(false);
     setChangeReset(null);
+  }
+
+  // A subject is only unique on its connection, so choosing one sets the connection too, and
+  // the entry's state remembers whether a Connection filter was the operator's already.
+  // Clearing the chip keeps that one; otherwise — a connection the subject brought, the
+  // device page's "all changes on this Mac" link, a pasted URL — it goes with the subject.
+  function clearSubject() {
+    const { connectionWasSet, ...state } = location.state ?? {};
+    update({ subjectId: undefined, subjectKind: undefined, connectionId: connectionWasSet === true ? filters.connectionId : undefined }, state);
   }
 
   const canClear = filterDraftDirty || hasSomethingToClear(filters, { q: draftQuery, artifact: draftArtifact }, promptUsed);
@@ -427,7 +442,7 @@ export function ChangesPage() {
           <button
             type="button"
             className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
-            onClick={() => update({ subjectId: undefined, subjectKind: undefined, connectionId: undefined })}
+            onClick={clearSubject}
           >
             {tc.subjectChip(rows[0]?.subjectLabel ?? filters.subjectId)}
             <span aria-hidden="true">×</span>
@@ -487,7 +502,8 @@ export function ChangesPage() {
                   <td className="px-4 py-2">
                     {row.subjectKind === "computer" && !filters.subjectId && row.subjectId && row.subjectId.length <= FILTER_TEXT_MAX
                       ? <button type="button" className="text-left underline" title={c.oneDevice}
-                          onClick={() => update({ connectionId: row.mdmConnectionId, subjectKind: row.subjectKind, subjectId: row.subjectId })}>
+                          onClick={() => update({ connectionId: row.mdmConnectionId, subjectKind: row.subjectKind, subjectId: row.subjectId },
+                            { ...location.state, connectionWasSet: filters.connectionId !== undefined })}>
                           {row.subjectLabel ?? row.subjectId}
                         </button>
                       : <div>{row.subjectLabel ?? row.subjectId}</div>}

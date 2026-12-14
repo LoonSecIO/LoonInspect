@@ -9,7 +9,8 @@ import { ApiError } from "@/config/api";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ChangeTrackingPage } from "./ChangeTrackingPage";
 import { ChangesPage } from "./ChangesPage";
-import { getChangePolicy, getPromptStatus, listChanges } from "./api";
+import { inventoryCopy } from "../devices/inventoryCopy";
+import { askPrompt, getChangePolicy, getPromptStatus, listChanges } from "./api";
 import { localTime } from "./filters";
 import type { ChangeFilters, ChangePolicy, DeviceChange } from "./types";
 
@@ -302,4 +303,48 @@ it("narrows a scoped change to its external subject on the same connection and r
   await waitFor(() => expect(request()).toMatchObject({ deviceScope, page: 2, subjectId: undefined }));
   fireEvent.click(screen.getByText("Forward"));
   await waitFor(() => expect(request()).toMatchObject(selected));
+});
+
+it("keeps the way back to the opened results through a name rewrite, a section, an example, a prompt answer and Clear", async () => {
+  vi.mocked(getPromptStatus).mockResolvedValue({ available: true, reason: null, providers: [{ provider: "apple_fm", model: "system" }] });
+  vi.mocked(askPrompt).mockResolvedValue({ outcome: "applied", unsupported: null, repairs: [], widening: [], summary: null,
+    filters: { q: null, artifact: null, level: null, section: "applications", change: "added", model: null, osVersion: null,
+      department: null, managed: null, departmentName: null, since: null },
+    provider: "apple_fm", model: "system", destination: "http://host.docker.internal:1976", latencyMs: 412, error: null });
+  vi.mocked(listChanges).mockImplementation(async (filters: ChangeFilters) => ({ items: [], total: 0, devicesTotal: 0, page: 1, pageSize: 50,
+    userFilter: filters.user ? { token: "u_1111111111111111", display: "Synthetic Person" } : null }));
+  const results = { pathname: "/devices", search: "?q=Mac&page=2" };
+  render(<LocaleProvider><MemoryRouter initialEntries={[{ pathname: "/devices/changes", search: "?user=Synthetic", state: { inventoryResults: results } }]}>
+    <Navigation /><ChangesPage /></MemoryRouter></LocaleProvider>);
+  const back = () => screen.queryByRole("link", { name: inventoryCopy.en.results })?.getAttribute("href");
+  // The typed name resolves to one person, and the address bar takes the token in its place.
+  await waitFor(() => expect(screen.getByTestId("query").textContent).toBe("?user=u_1111111111111111"));
+  expect(back()).toBe("/devices?q=Mac&page=2");
+  fireEvent.change(screen.getByLabelText("Section"), { target: { value: "applications" } });
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].section).toBe("applications"));
+  expect(back()).toBe("/devices?q=Mac&page=2");
+  fireEvent.click(screen.getByRole("button", { name: "Example: OS changed to 27.2.1" }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0].changedTo).toBe("27.2.1"));
+  expect(back()).toBe("/devices?q=Mac&page=2");
+  // An answer from the prompt bar moves the filters the way a hand-set one does.
+  fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "List new application installs" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  await waitFor(() => expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ section: "applications", change: "added" }));
+  expect(back()).toBe("/devices?q=Mac&page=2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  await waitFor(() => expect(screen.getByTestId("query").textContent).toBe(""));
+  expect(back()).toBe("/devices?q=Mac&page=2");
+});
+
+it.each([
+  ["keeps a Connection filter the operator set before choosing a subject", "?connectionId=7&changedTo=27.2.1", 7],
+  ["takes away a connection the subject brought", "?changedTo=27.2.1", undefined]
+])("%s", async (_name, search, kept) => {
+  open(search);
+  const request = () => vi.mocked(listChanges).mock.calls.at(-1)![0];
+  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Mac" }));
+  await waitFor(() => expect(request()).toMatchObject({ connectionId: 7, subjectKind: "computer", subjectId: "42" }));
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp("^" + en.changes.subjectChip("Synthetic Mac")) }));
+  await waitFor(() => expect(request().subjectId).toBeUndefined());
+  expect(request()).toMatchObject({ connectionId: kept, subjectKind: undefined, changedTo: "27.2.1" });
 });

@@ -3,7 +3,7 @@ import { inventoryCopy } from "./inventoryCopy";
 import { resultsHref, resultsState } from "./inventoryNavigation";
 import { catalogTarget, deviceTarget } from "@/features/explain/useExplainable";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { ExternalLink } from "@/components/ui/external-link";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,23 @@ const SUBJECT_KIND = "computer";
 const PATCH_ORDER: Record<string, number> = { behind: 0, ahead: 1, unknown: 2, latest: 3 };
 
 type Result<T> = { state: "ready"; value: T } | { state: "failed"; notFound: boolean };
+
+/**
+ * A "Device sections" link, followed without a fragment navigation. Following the `href`
+ * pushes a history entry with no router state, and "Back to results" reads that state: one
+ * jump turned it into a link to the bare Devices list (#1135). So a plain click scrolls to
+ * the section and focuses it, adding no entry; a modified click is the browser's. A section
+ * that is itself a disclosure (the ledger) opens on arrival.
+ */
+function jumpToSection(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const target = document.getElementById(decodeURIComponent(event.currentTarget.hash.slice(1)));
+  if (!target) return;
+  event.preventDefault();
+  if (target.firstElementChild instanceof HTMLDetailsElement) target.firstElementChild.open = true;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "start" });
+}
 
 /**
  * One device, with current inventory, history and a targeted refresh from Jamf.
@@ -276,13 +293,13 @@ function DevicePageContent() {
       </div>
 
       <nav aria-label={c.record} className="grid gap-3 sm:grid-cols-2">
-        <a href="#device-apps" className="rounded-lg border bg-card p-4 hover:border-primary">
+        <a href="#device-apps" onClick={jumpToSection} className="rounded-lg border bg-card p-4 hover:border-primary">
           <span className="text-sm font-semibold text-primary underline">{td.apps.heading} · {td.apps.count(device.apps.length)}</span>
           <span className="mt-2 block text-sm">{vulnApps
             ? td.apps.vulnRollup(vulnApps.withFindings, vulnApps.onKev, vulnApps.outsideCorpus)
             : device.apps.length ? c.noData : t.devices.noAppsRead}</span>
         </a>
-        <a href="#device-changes" className="rounded-lg border bg-card p-4 hover:border-primary">
+        <a href="#device-changes" onClick={jumpToSection} className="rounded-lg border bg-card p-4 hover:border-primary">
           <span className="text-sm font-semibold text-primary underline">{td.changes.heading}</span>
           <span className="mt-2 block text-sm" title={td.recordedNote}>
             {changesKey === null ? td.changes.noConnection
@@ -294,9 +311,10 @@ function DevicePageContent() {
           </span>
         </a>
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-primary underline sm:col-span-2">
-          <a href="#device-history">{c.history}</a>
-          <a href="#device-attributes">{td.eas.heading} · {td.eas.count(device.extensionAttributes.length)}</a>
-          <a href="#device-ledger">{t.nav.groups} · {t.deviceHistory.latestInventory}</a>
+          <a href="#device-history" onClick={jumpToSection}>{c.history}</a>
+          <a href="#device-attributes" onClick={jumpToSection}>{td.eas.heading} · {td.eas.count(device.extensionAttributes.length)}</a>
+          {/* Named for the block it opens: the groups are a section of what the ledger holds. */}
+          <a href="#device-ledger" onClick={jumpToSection}>{td.observation.groupsHeading} · {td.observation.heading}</a>
         </div>
       </nav>
       <div id="device-history" className="scroll-mt-28" tabIndex={-1}>

@@ -106,7 +106,7 @@ export function DevicesPage() {
       <FilterBar
         filters={filters}
         corpusAsOf={corpusAsOf}
-        onChange={(next) => setSearchParams(searchParamsFromFilters(next), { replace: true })}
+        onChange={(next) => setSearchParams(searchParamsFromFilters(next), { replace: true, state: location.state })}
       />
       {/* A saved search the filter bar has no control for (#109's stale tile) shows as a
           removable chip, so a filter the page applies is never one the page hides. */}
@@ -116,7 +116,7 @@ export function DevicesPage() {
           className="inline-flex items-center gap-2 rounded-full border bg-muted px-3 py-1 text-xs"
           onClick={() =>
             setSearchParams(searchParamsFromFilters({ ...filters, lastCheckInBefore: undefined, page: 1 }), {
-              replace: true
+              replace: true, state: location.state
             })
           }
         >
@@ -131,7 +131,7 @@ export function DevicesPage() {
           versionHash={filters.versionHash}
           onClear={() =>
             setSearchParams(searchParamsFromFilters({ ...filters, appHash: undefined, versionHash: undefined, page: 1 }), {
-              replace: true
+              replace: true, state: location.state
             })
           }
         />
