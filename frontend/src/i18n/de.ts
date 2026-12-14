@@ -1629,11 +1629,16 @@ export const de: Translations = {
       unlistedTitleLoading: "Jamfs Liste wird gelesen…",
       unlistedAllCarried: (titles: number) =>
         `Jede Version, die Jamf für ${titles === 1 ? "diesen Titel" : `diese ${titles} Titel`} listet, läuft irgendwo in der Flotte.`,
+      unlistedOthersCarried: (titles: number) =>
+        `Jede Version, die Jamf für ${titles === 1 ? "den anderen Titel" : `die anderen ${titles} Titel`} listet, läuft irgendwo in der Flotte.`,
       titlesUnread: (n: number) =>
         n === 1
           ? "Dieser Jamf-Titel konnte nicht gelesen werden, daher fehlen seine Versionen in diesem Vergleich:"
           : `${n} Jamf-Titel konnten nicht gelesen werden, daher fehlen ihre Versionen in diesem Vergleich:`,
-      titlesUnreadCheck: "Öffnen Sie den Titel, um ihn erneut zu lesen. Schlägt das auch dort fehl, folgen Sie troubleshooting.md §6 Schritt 8."
+      titlesUnreadCheck: (n: number) =>
+        n === 1
+          ? "Öffnen Sie den Titel, um ihn erneut zu lesen. Schlägt das auch dort fehl, folgen Sie troubleshooting.md §6 Schritt 8."
+          : "Öffnen Sie jeden Titel, um ihn erneut zu lesen. Schlägt das auch dort fehl, folgen Sie troubleshooting.md §6 Schritt 8."
     }
   },
   catalog: {

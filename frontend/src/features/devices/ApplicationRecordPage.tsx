@@ -266,11 +266,13 @@ export function ApplicationRecordPage() {
                     </Fragment>
                   ))}
                 </p>
-                <p>{tr.titlesUnreadCheck}</p>
+                <p>{tr.titlesUnreadCheck(unread.length)}</p>
               </div>
             )}
             {jamfTitles.length === 0 ? null : unlisted.length === 0 ? (
-              <p className="mt-1 text-muted-foreground">{tr.unlistedAllCarried(jamfTitles.length)}</p>
+              <p className="mt-1 text-muted-foreground">
+                {unread.length > 0 ? tr.unlistedOthersCarried(jamfTitles.length) : tr.unlistedAllCarried(jamfTitles.length)}
+              </p>
             ) : (
               <table className="mt-2 text-sm">
                 <thead className="text-left text-xs text-muted-foreground">

@@ -3,12 +3,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/i18n/LocaleContext";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { useHasPermission } from "@/features/auth/store";
 import { ApplicationRecordPage } from "./ApplicationRecordPage";
 
 vi.mock("@/features/auth/store", () => ({ useHasPermission: vi.fn() }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.removeItem("locale"); });
 
 const deviceScope = JSON.stringify({ connectionId: 7, rules: [] });
 const build = {
@@ -86,10 +87,39 @@ it("compares the Jamf titles it read and names, with the next check, each one it
   expect(await screen.findByText(words.titlesUnread(1), { exact: false })).toBeTruthy();
   const scoped = "?" + new URLSearchParams({ deviceScope });
   expect(screen.getByRole("link", { name: "Editor Beta (42)" }).getAttribute("href")).toBe("/devices/applications/jamf-patch/42" + scoped);
-  expect(screen.getByText(words.titlesUnreadCheck)).toBeTruthy();
+  expect(screen.getByText(words.titlesUnreadCheck(1))).toBeTruthy();
   // The title that was read is still compared: Jamf lists 3.2, and no matching Mac runs it.
   expect(screen.getByRole("cell", { name: "3.2" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Editor" }).getAttribute("href")).toBe("/devices/applications/jamf-patch/41" + scoped);
+});
+
+it.each([
+  ["en", "Every version Jamf lists for the other title is running somewhere in the fleet.", en.applications.record.unlistedAllCarried(1)],
+  ["de", "Jede Version, die Jamf für den anderen Titel listet, läuft irgendwo in der Flotte.", de.applications.record.unlistedAllCarried(1)],
+])("says the title it read is all carried without calling it this title under one it could not read (%s)", async (locale, said, misread) => {
+  localStorage.setItem("locale", locale);
+  const matched = { ...build, jamfTitleIds: ["41", "42"], jamfTitles: [{ id: "41", name: "Editor" }, { id: "42", name: "Editor Beta" }] };
+  serve(url => url.pathname.endsWith("/catalog") ? Response.json({ items: [matched], corpusAsOf: null })
+    : url.pathname.endsWith("/jamf-patch/titles/41") ? Response.json(title("41", "Editor", ["3.1"]))
+    : Response.json({ detail: "Synthetic failure" }, { status: 500 }));
+  expect(await screen.findByRole("link", { name: "Editor Beta (42)" })).toBeTruthy();
+  expect(screen.getByText(said)).toBeTruthy();
+  expect(screen.queryByText(misread)).toBeNull();
+});
+
+it.each([
+  ["en", "2 Jamf titles could not be read", "Open each title to read it again. If that fails there too, follow troubleshooting.md §6 step 8."],
+  ["de", "2 Jamf-Titel konnten nicht gelesen werden",
+    "Öffnen Sie jeden Titel, um ihn erneut zu lesen. Schlägt das auch dort fehl, folgen Sie troubleshooting.md §6 Schritt 8."],
+])("asks for each title to be opened when several could not be read (%s)", async (locale, unread, check) => {
+  localStorage.setItem("locale", locale);
+  const matched = { ...build, jamfTitleIds: ["41", "42"], jamfTitles: [{ id: "41", name: "Editor" }, { id: "42", name: "Editor Beta" }] };
+  serve(url => url.pathname.endsWith("/catalog") ? Response.json({ items: [matched], corpusAsOf: null })
+    : Response.json({ detail: "Synthetic failure" }, { status: 500 }));
+  expect(await screen.findByRole("link", { name: "Editor Beta (42)" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Editor (41)" })).toBeTruthy();
+  expect(screen.getByText(unread, { exact: false })).toBeTruthy();
+  expect(screen.getByText(check)).toBeTruthy();
 });
 
 it("names an unread title by its ID when the catalog has no name for it, and claims nothing about the rest", async () => {
