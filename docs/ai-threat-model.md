@@ -429,9 +429,10 @@ completion time and the SHA-256 of the instructions and prompt, and the write bu
 plan's revision. The plan's API body, its report checksum and the auditor PDF carry them. No
 outbox event, SIEM export or MCP tool reads `research`, and the audit log records that a run
 started and its provider, never the codes. P5 lets model output into the database only where
-a ruling adds a provenance-flagged column, and §9 records no such ruling for this slot, for
-the codes or for the reply's model name stored with them. Whether they may stay is left to a
-ruling.
+a ruling adds a provenance-flagged column. Kyle, 2026-12-14, on storing the codes (#1142):
+"Keep storing the codes." Patch-plan research keeps storing its step codes in
+`application_patch_plans.research`, and that column is the provenance-flagged exception P5
+names. The ruling is about storage alone: the gaps below stay open.
 
 After checking the AI flag and inference consent, `require_ai` commits the share-log row
 before the call: the destination, the model asked for and seven field names (P6). The names
