@@ -839,7 +839,7 @@ MFA was explicitly out of scope for v1. The model above doesn't block it: TOTP s
 | --- | --- | --- |
 | `argon2-cffi` | Password hashing | Direct, not via `passlib` — passlib is effectively unmaintained |
 | `pyotp` | TOTP (#653) | The secret is an `auth_identities` row, provider `totp`, encrypted with `EncryptedString`; recovery codes are argon2id hashes on the same row |
-| `fido2` | Passkeys (#955): the WebAuthn checks on a registration and a sign-in | Yubico's python-fido2, 2.2. Its one dependency is `cryptography`, already here; §4.10 is what the app puts around it |
+| `fido2` | Passkeys (#955): the WebAuthn checks on a registration and a sign-in | Yubico's python-fido2, 2.3. Its one dependency is `cryptography`, already here; §4.10 is what the app puts around it |
 | *(none for OIDC yet)* | | `authlib` when Phase "Later" starts |
 
 **Why `fido2` and not `webauthn` (py_webauthn), the other maintained library (#955).** Three reasons, in the
@@ -848,7 +848,7 @@ order they weighed. It adds nothing to the dependency tree: py_webauthn 3.x brin
 which is the ruled default (any authenticator, attestation not checked), where py_webauthn checks whatever
 attestation statement a browser forwards and can refuse a working authenticator over it. And it takes an origin
 check as a function, so the comparison stays the app's exact one (§4.10) rather than its own rule, which accepts
-any HTTPS origin under the relying-party id. Its cost is a ceiling: it pins `cryptography` below 52, so a
+any HTTPS origin under the relying-party id. Its cost is a ceiling: it pins `cryptography` below 54, so a
 `cryptography` bump past that waits for a `fido2` release that lifts it, and Dependabot's bump of either says so.
 
 **No frontend helper.** The browser's own JSON methods (`PublicKeyCredential.parseCreationOptionsFromJSON()`,
