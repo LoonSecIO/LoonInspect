@@ -21,6 +21,23 @@ you need, then discard the draft. Browser storage failures retain an in-memory d
 show a warning to save before closing the tab; closing/reloading asks before losing notes.
 Fleet's feature flag controls Fleet evidence only; planning works while Fleet is off.
 
+## Choosing what to review first
+
+Open a saved plan and start with **Review order**. Select an app or press Enter on its row
+to compare installed builds, alternate targets, dated catalog sources, open questions
+and the proposed rollout. **Why this order?** explains the ordering even when AI is off.
+
+The list puts known KEV findings first, then critical, high and other known findings.
+Incomplete assessments precede fully assessed apps with no known findings. Within each
+group, a matched target with comparable versions and at least one older build comes
+first, followed by more Macs with the app and then name. Counts describe the saved
+inventory. A Mac can have several builds, so a plan with multiple older builds lists
+their individual counts without adding them together. The snapshot cannot say how
+many findings the proposed version would close. Verify the identity and deployment
+path before a pilot. AI can highlight rollout steps but cannot change the order.
+
+The list is a view of the saved revision. The PDF keeps the original report order.
+
 ## From a patch policy
 
 In **Posture › Vulnerabilities › Patch policy**, choose a Jamf or Fleet timeline and a delay

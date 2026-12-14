@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocale } from "@/i18n/LocaleContext";
+import { planCopy } from "./planCopy";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
 import { readReviewDraft, rememberReviewDraft, forgetReviewDraft, forgetSubmittedReviewDraft, watchReviewDraft } from "./patchPlanDraft";
 import type { PatchPlan } from "./patchPlanTypes";
 
 const fields = [
-  ["owner", "Plan owner", 255], ["window", "Maintenance window", 500], ["pilot", "Pilot scope and success criteria", 2000],
-  ["recovery", "Recovery plan", 2000], ["exceptions", "Exceptions and follow-up", 4000], ["approval", "Approval / change reference", 1000],
+  ["owner", 255], ["window", 500], ["pilot", 2000],
+  ["recovery", 2000], ["exceptions", 4000], ["approval", 1000],
 ] as const;
 
 export function PatchPlanReview({ plan, canWrite, draftKey, onDirty, onSaved }: {
   plan: PatchPlan; canWrite: boolean; draftKey: string; onDirty: (value: boolean) => void; onSaved: (plan: PatchPlan) => void;
 }) {
+  const { locale } = useLocale();
+  const c = planCopy[locale];
   const savedValues = () => Object.fromEntries(fields.map(([key]) => [key, plan.snapshot.operatorReview?.[key] ?? ""]));
   const [restored] = useState(() => canWrite ? readReviewDraft(draftKey) : null);
   const [values, setValues] = useState<Record<string, string>>(() => restored?.values ?? savedValues());
@@ -41,21 +45,21 @@ export function PatchPlanReview({ plan, canWrite, draftKey, onDirty, onSaved }: 
       if (!alive.current) return;
       setStorageError(!cleared);
       setDirty(false); onDirty(false); onSaved(result);
-    } catch (e) { if (alive.current) setError(e instanceof ApiError && e.detail ? e.detail : "Review notes could not be saved. Check connectivity and retry."); }
+    } catch (e) { if (alive.current) setError(e instanceof ApiError && e.detail ? e.detail : c.saveError); }
     finally { if (alive.current) setBusy(false); }
   }
-  return <details className="rounded-md border p-4"><summary className="cursor-pointer font-medium">Operator review, ownership and approval</summary>
-    <p className="my-3 text-sm text-muted-foreground">Record the decisions that make this plan ready for your change process. Saved notes are included in the PDF.</p>
-    <div className="grid gap-3 md:grid-cols-2">{fields.map(([key, label, limit]) => <label key={key} className="grid gap-1 text-sm">{label}
+  return <details className="rounded-md border p-4" open={!!restored || undefined}><summary className="cursor-pointer font-medium">{c.review}</summary>
+    <p className="my-3 text-sm text-muted-foreground">{c.reviewHelp}</p>
+    <div className="grid gap-3 md:grid-cols-2">{fields.map(([key, limit]) => <label key={key} className="grid gap-1 text-sm">{c[key]}
       <textarea className="rounded-md border bg-background p-2" rows={key === "owner" || key === "window" ? 2 : 3} maxLength={limit}
-        value={values[key]} disabled={!canWrite || busy || plan.researchStatus === "running"} placeholder="Not recorded"
+        value={values[key]} disabled={!canWrite || busy || plan.researchStatus === "running"} placeholder={c.none}
         onChange={e => remember({ ...values, [key]: e.target.value })} />
     </label>)}</div>
-    {canWrite && <Button className="mt-3" disabled={!dirty || conflicted || busy || plan.researchStatus === "running"} onClick={() => void save()}>{busy ? "Saving…" : "Save review notes"}</Button>}
-    {dirty && <p className="mt-2 text-sm" role="status">Unsaved review notes. {storageError ? "Browser storage is unavailable. These notes remain in memory while this tab stays open; save or copy them before closing it." : "Your draft is kept in this browser tab when you navigate away. Save it before exporting."}</p>}
-    {conflicted && <p role="alert" className="mt-2 text-sm text-destructive">This draft is from revision {draftRevision}; the saved plan is now revision {plan.revision}. Copy any notes you need, then discard the draft to review the current saved notes.</p>}
-    {dirty && <Button className="mt-3 ml-2" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Discard your unsaved review notes and use the saved plan?")) discard(); }}>Discard draft</Button>}
-    {plan.snapshot.operatorReview?.recordedAt && <p className="mt-2 text-sm text-muted-foreground">Last recorded by {plan.snapshot.operatorReview.recordedBy} · {new Date(plan.snapshot.operatorReview.recordedAt).toLocaleString()}</p>}
+    {canWrite && <Button className="mt-3" disabled={!dirty || conflicted || busy || plan.researchStatus === "running"} onClick={() => void save()}>{busy ? c.saving : c.save}</Button>}
+    {dirty && <p className="mt-2 text-sm" role="status">{c.dirty} {storageError ? c.storageError : c.storage}</p>}
+    {conflicted && <p role="alert" className="mt-2 text-sm text-destructive">{c.conflict(draftRevision, plan.revision)}</p>}
+    {dirty && <Button className="mt-3 ml-2" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Discard your unsaved review notes and use the saved plan?")) discard(); }}>{c.discard}</Button>}
+    {plan.snapshot.operatorReview?.recordedAt && <p className="mt-2 text-sm text-muted-foreground">{c.last} {plan.snapshot.operatorReview.recordedBy} · {new Date(plan.snapshot.operatorReview.recordedAt).toLocaleString(locale)}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
   </details>;
 }
