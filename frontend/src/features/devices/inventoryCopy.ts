@@ -5,7 +5,7 @@ import { formatCorpusDate } from "@/features/vulnerabilities/types";
 export const inventoryCopy = {
   en: {
     filters: "More filters", inventory: "Last inventory", missing: "Not reported", results: "Back to results",
-    corpusCheck: "Check the sharing tier and the last exchange in Settings › Data Sharing.", record: "Device sections", history: "History",
+    corpusCheck: "Check the sharing tier and the last exchange in Settings › Data Sharing.", release: "release", record: "Device sections", history: "History",
     read: "Last read", newest: "Latest observation on this page", edit: "Edit device filter", appFilters: "Application filters",
     attributeNote: "The directory lists definitions. The device filter applies when you open one.",
     groupNote: "Membership counts use the device filter. Unknown membership stays separate.",
@@ -34,7 +34,7 @@ export const inventoryCopy = {
   },
   de: {
     filters: "Weitere Filter", inventory: "Letzte Inventur", missing: "Nicht gemeldet", results: "Zurück zu den Ergebnissen",
-    corpusCheck: "Prüfen Sie unter Einstellungen › Datenfreigabe die Freigabestufe und den letzten Austausch.", record: "Gerätebereiche", history: "Verlauf",
+    corpusCheck: "Prüfen Sie unter Einstellungen › Datenfreigabe die Freigabestufe und den letzten Austausch.", release: "Release", record: "Gerätebereiche", history: "Verlauf",
     read: "Zuletzt gelesen", newest: "Letzte Beobachtung auf dieser Seite", edit: "Gerätefilter bearbeiten", appFilters: "Anwendungsfilter",
     attributeNote: "Das Verzeichnis zeigt Definitionen. Der Gerätefilter gilt beim Öffnen eines Attributs.",
     groupNote: "Die Mitgliederzahlen berücksichtigen den Gerätefilter. Unbekannte Mitgliedschaften bleiben getrennt.",
@@ -66,9 +66,13 @@ export const inventoryCopy = {
 /**
  * The vulnerability line the inventory pages share, in the words the Catalog's banner uses and
  * troubleshooting §5 routes by: the corpus date, or *not assessed* followed by where to look —
- * one name for the state, never a second one the runbook cannot place.
+ * one name for the state, never a second one the runbook cannot place. The date is written the
+ * way the rest of the page is, in the app's language, and the release digest says what it is:
+ * bare, it is 64 hex characters nobody can place.
  */
 export function corpusLine(t: Translations, locale: Locale, corpusAsOf: string | null, release?: string | null): string {
-  if (!corpusAsOf) return `${t.vulnerabilities.corpusHeadingNone}. ${inventoryCopy[locale].corpusCheck}`;
-  return [t.vulnerabilities.corpusHeading(formatCorpusDate(corpusAsOf.slice(0, 10))), release].filter(Boolean).join(" · ");
+  const c = inventoryCopy[locale];
+  if (!corpusAsOf) return `${t.vulnerabilities.corpusHeadingNone}. ${c.corpusCheck}`;
+  const dated = t.vulnerabilities.corpusHeading(formatCorpusDate(corpusAsOf.slice(0, 10), locale));
+  return release ? `${dated} · ${c.release} ${release}` : dated;
 }

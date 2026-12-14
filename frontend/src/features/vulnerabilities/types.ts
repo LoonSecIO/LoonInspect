@@ -97,12 +97,12 @@ export function assertExhaustive(value: never): never {
  * `corpusAsOf` is a plain date ("2026-09-01"), not an instant. `new Date("2026-09-01")`
  * parses as UTC midnight and renders as the previous day everywhere west of Greenwich, so
  * the parts are read out and rebuilt in local time. A stamp that decays visibly must at
- * least be the right day.
+ * least be the right day. `locale` is the app's where a caller passes it, else the browser's.
  */
-export function formatCorpusDate(value: string): string {
+export function formatCorpusDate(value: string, locale?: string): string {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return value;
-  return new Date(year, month - 1, day).toLocaleDateString();
+  return new Date(year, month - 1, day).toLocaleDateString(locale);
 }
 
 export interface AppTitleUpdate extends AppUpdate {

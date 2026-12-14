@@ -6,8 +6,8 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ApplicationsOverviewPage } from "./ApplicationsOverviewPage";
 import { listApplications } from "./applicationsApi";
 import { inventoryCopy } from "./inventoryCopy";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
-import { formatCorpusDate } from "@/features/vulnerabilities/types";
 vi.mock("./applicationsApi", () => ({ listApplications: vi.fn() }));
 vi.mock("@/features/mdm/api", () => ({ listSyncStatus: vi.fn(async () => []) }));
 vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
@@ -16,7 +16,7 @@ vi.mock("@/features/catalog/PatchPlanWorkspace", () => ({ PatchPlanWorkspace: ()
 const list = vi.mocked(listApplications);
 function Location() { return <output aria-label="Location">{useLocation().search}</output>; }
 beforeEach(() => list.mockResolvedValue({ items: [{ appHash: "a", name: "GitHub Desktop.app", bundleId: "com.github.GitHubClient", deviceCount: 10, versionCount: 2, matchedDeviceCount: 0, patchAvailableDeviceCount: 0 }], total: 201, page: 1, pageSize: 100, corpusAsOf: "2026-11-23", corpusRelease: "epoch" }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem("locale"); });
 it("composes severity/KEV with name and nested device scope, resets pagination, and preserves URL state", async () => {
   const scope = JSON.stringify({ match: "all", rules: [{ match: "any", rules: [{ field: "managed", value: "true" }] }] });
   render(<MemoryRouter initialEntries={[`/devices/applications?${new URLSearchParams({ deviceScope: scope, q: "GitHub", page: "2" })}`]}><LocaleProvider><ApplicationsOverviewPage /><Location /></LocaleProvider></MemoryRouter>);
@@ -53,8 +53,15 @@ it("opens the exact app population and hands the scoped app selection to Patch P
 
 it("dates the corpus in the banner's words, and names not assessed with where to look", async () => {
   render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
-  expect(await screen.findByText(`${en.vulnerabilities.corpusHeading(formatCorpusDate("2026-11-23"))} · epoch`)).toBeTruthy();
+  expect(await screen.findByText(`${en.vulnerabilities.corpusHeading("11/23/2026")} · release epoch`)).toBeTruthy();
   cleanup();
+  // In German the date is written the German way, whatever the browser's own language, and
+  // the release digest keeps its label.
+  localStorage.setItem("locale", "de");
+  render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
+  expect(await screen.findByText(`${de.vulnerabilities.corpusHeading("23.11.2026")} · Release epoch`)).toBeTruthy();
+  cleanup();
+  localStorage.removeItem("locale");
   list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100, corpusAsOf: null, corpusRelease: null });
   render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
   expect(await screen.findByText(`${en.vulnerabilities.corpusHeadingNone}. ${inventoryCopy.en.corpusCheck}`)).toBeTruthy();
