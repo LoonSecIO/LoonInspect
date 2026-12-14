@@ -28,8 +28,8 @@ function Navigation() {
   const location = useLocation(), navigate = useNavigate();
   return <><output data-testid="query">{location.search}</output><button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate(1)}>Forward</button></>;
 }
-function open(search = "") {
-  return render(<LocaleProvider><MemoryRouter initialEntries={[`/devices/changes${search}`]}><Navigation /><ChangesPage /></MemoryRouter></LocaleProvider>);
+function open(search = "", state: unknown = null) {
+  return render(<LocaleProvider><MemoryRouter initialEntries={[{ pathname: "/devices/changes", search, state }]}><Navigation /><ChangesPage /></MemoryRouter></LocaleProvider>);
 }
 beforeEach(() => {
   localStorage.setItem("locale", "en");
@@ -340,13 +340,17 @@ it.each([
   ["keeps a Connection filter the operator set before choosing a subject", "?connectionId=7&changedTo=27.2.1", 7],
   ["takes away a connection the subject brought", "?changedTo=27.2.1", undefined]
 ])("%s", async (_name, search, kept) => {
-  open(search);
+  // Opened from a Mac's page, so both moves have to keep "Back to results" with them.
+  open(search, { inventoryResults: { pathname: "/devices", search: "?q=Mac&page=2" } });
+  const back = () => screen.queryByRole("link", { name: inventoryCopy.en.results })?.getAttribute("href");
   const request = () => vi.mocked(listChanges).mock.calls.at(-1)![0];
   fireEvent.click(await screen.findByRole("button", { name: "Synthetic Mac" }));
   await waitFor(() => expect(request()).toMatchObject({ connectionId: 7, subjectKind: "computer", subjectId: "42" }));
+  expect(back()).toBe("/devices?q=Mac&page=2");
   fireEvent.click(await screen.findByRole("button", { name: new RegExp("^" + en.changes.subjectChip("Synthetic Mac")) }));
   await waitFor(() => expect(request().subjectId).toBeUndefined());
   expect(request()).toMatchObject({ connectionId: kept, subjectKind: undefined, changedTo: "27.2.1" });
+  expect(back()).toBe("/devices?q=Mac&page=2");
 });
 
 it("keeps the history filters open while their last applied value is cleared", async () => {
