@@ -24,19 +24,32 @@ Fleet's feature flag controls Fleet evidence only; planning works while Fleet is
 ## Choosing what to review first
 
 Open a saved plan and start with **Review order**. Select an app or press Enter on its row
-to compare installed builds, alternate targets, dated catalog sources, open questions
-and the proposed rollout. **Why this order?** explains the ordering even when AI is off.
+to compare installed builds, alternate targets, dated catalog sources, open review items
+and the proposed rollout. A plan with one app opens its row. **Why this order?** explains
+the ordering even when AI is off.
 
 The list puts known KEV findings first, then critical, high and other known findings.
 Incomplete assessments precede fully assessed apps with no known findings. Within each
 group, a matched target with comparable versions and at least one older build comes
-first, followed by more Macs with the app and then name. Counts describe the saved
-inventory. A Mac can have several builds, so a plan with multiple older builds lists
+first, followed by more Macs with the app and then name. **Findings at plan creation**
+are the saved inventory's counts, added up per assessed Mac and build: one CVE on 80 Macs
+counts 80. A Mac can have several builds, so a plan with multiple older builds lists
 their individual counts without adding them together. The snapshot cannot say how
 many findings the proposed version would close. Verify the identity and deployment
 path before a pilot. AI can highlight rollout steps but cannot change the order.
 
-The list is a view of the saved revision. The PDF keeps the original report order.
+An app without counts says why: **Not assessed** (no vulnerability corpus answered when
+the plan was built), **Outside the corpus** (no installed build was in it) or **Not
+recorded** (the revision has no vulnerability evidence). The expanded row gives the reason
+and any assessed-Mac and unknown-build counts. Each row names a next action: **Review
+pilot**, **Verify identity**, **Find target**, **Compare builds**, **Find a fix** (every
+build is at or above the target and findings remain), **Review coverage** (at or above the
+target, assessment incomplete) or **No update needed** (at or above the target, fully
+assessed, no known findings). [Troubleshooting](troubleshooting.md) §30 says what to check
+for each.
+
+The list is a view of the saved revision. The PDF keeps the original report order, without
+ranks or next actions, and the page says so beside **Export plan as PDF**.
 
 ## From a patch policy
 
