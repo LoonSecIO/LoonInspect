@@ -4,7 +4,7 @@ import { resultsHref, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
 import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
 import { Button } from "@/components/ui/button";
@@ -248,6 +248,8 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
           // "Could not load devices" over it would throw those words away — a pasted link
           // is exactly how someone arrives here.
           setError(refusalSentence(caught) ?? t.devices.errorLoading);
+          // The rows answered an earlier question; the next load must not bring them back.
+          setDevices([]);
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
@@ -267,13 +269,29 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
   // one of them stops spanning it.
   const markTarget = (device: Device, key?: string) => !loading && key ? deviceTarget(device, key, scopeJson(filters.deviceScope ?? defaultScope)) : null;
   const columns = 8 + Number(corpusAsOf !== null) + Number(extraColumn !== undefined);
+  // A page button with nowhere to go yet (`idle`) ignores a press and stays focusable; see
+  // the pager below. Once the answer is in, the one still holding the focus is brought back
+  // into view: the new page can be longer than the last (off the short last page), and rows
+  // grow again when their Explain marks return, so the button can land below the fold even
+  // though the rows stayed in place while it loaded.
+  const pager = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (!loading && focused instanceof HTMLElement && pager.current?.contains(focused)) focused.scrollIntoView?.({ block: "nearest" });
+  }, [loading]);
+  const pageButton = (label: string, to: number, idle: boolean) => (
+    <Button variant="outline" size="sm" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+      aria-disabled={idle || undefined} onClick={() => { if (!idle) onPageChange(to); }}>
+      {label}
+    </Button>
+  );
 
   return (
     <>
       {actions?.({ corpusAsOf, total: loading || error ? null : total }, filters)}
 
       <div className="overflow-x-auto rounded-lg border bg-card" tabIndex={0} role="region" aria-label={t.devices.title}>
-        <table className="w-full text-sm">
+        <table className="w-full text-sm" aria-busy={loading || undefined}>
           <thead className="border-b bg-muted/30 text-left text-muted-foreground">
             <tr>
               <th className="px-4 py-2 font-medium">{t.devices.tableHostname}</th>
@@ -314,9 +332,14 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
             )}
             {/* Not under a refusal (#535). A `vuln` filter nothing can answer is a 409, and
                 the last page's Macs left standing beneath that sentence would read as the
-                answer to the question the server just declined to answer. */}
-            {!loading && !error && devices.map((device) => (
-              <ExplainRow key={device.id} className="border-b last:border-0" target={markTarget(device, groupKey)}>{ask => <>
+                answer to the question the server just declined to answer.
+
+                While the next question is asked they stay, dimmed under the loading row in a
+                table marked busy, so the page keeps its height (#1135): emptied, it shrank to
+                one row, the scroll position clamped, and the pager button just pressed ended
+                up off-screen. */}
+            {!error && devices.map((device) => (
+              <ExplainRow key={device.id} className={"border-b last:border-0" + (loading ? " opacity-50" : "")} target={markTarget(device, groupKey)}>{ask => <>
                 <td className="px-4 py-2">
                   <Link state={resultsState(location)} to={`/devices/${device.id}` + (filters.deviceScope ? "?" + new URLSearchParams({ deviceScope: scopeJson(filters.deviceScope) }) : "")} className="font-medium hover:underline">
                     {device.hostname}
@@ -380,11 +403,12 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
           for being plausible. The pager goes with it: `totalPages` counts the same absent
           answer, and there are no rows to page through.
 
-          While a page loads the buttons stay mounted, so the one just pressed keeps the
-          keyboard focus (#1135): unmounted, focus fell back to the top of the document on
-          every press. They say they are busy rather than going `disabled`, which a browser
-          may answer by taking the focus away all the same, and the count and the page
-          number wait for the answer, which they would otherwise print from the last one. */}
+          While a page loads, and on the first and the last page, the buttons stay mounted
+          and focusable, so the one just pressed keeps the keyboard focus (#1135): unmounted,
+          focus fell back to the top of the document on every press, and a button that goes
+          `disabled` loses it all the same, which is what paging onto either end did. They
+          are `aria-disabled` instead and ignore a press. The count and the page number wait
+          for the answer, which they would otherwise print from the last one. */}
       {!error && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
           {/* The count says which population it counts (#232): v0's devices are
@@ -397,16 +421,10 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
               <span className="text-xs">{t.common.computersOnlyScope}</span>
             </>}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={loading || undefined}
-              disabled={!loading && page <= 1} onClick={() => { if (!loading) onPageChange(page - 1); }}>
-              {t.devices.previous}
-            </Button>
+          <div ref={pager} className="flex flex-wrap gap-2">
+            {pageButton(t.devices.previous, page - 1, loading || page <= 1)}
             <span className="self-center">{!loading && t.devices.pageOf(page, totalPages)}</span>
-            <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={loading || undefined}
-              disabled={!loading && page >= totalPages} onClick={() => { if (!loading) onPageChange(page + 1); }}>
-              {t.devices.next}
-            </Button>
+            {pageButton(t.devices.next, page + 1, loading || page >= totalPages)}
           </div>
         </div>
       )}

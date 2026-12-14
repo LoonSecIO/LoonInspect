@@ -76,6 +76,9 @@ it.each([408, 409, 422])("prints a %i refusal in the API's own words, with no ro
   view.rerender(table({ page: 3 }, { actions }));
   expect(screen.queryByText("The API's own sentence.")).toBeNull();
   expect(screen.getByText(words.loading)).toBeTruthy();
+  // Nor do the rows from before the refusal come back while it is asked: they answered an
+  // earlier question, not the one on screen.
+  expect(screen.queryByRole("link", { name: device.hostname })).toBeNull();
   await screen.findByRole("link", { name: device.hostname });
 });
 
@@ -177,14 +180,20 @@ it("renders the caller's column under its header, sends the whole query, and pag
   fireEvent.click(button(words.next));
   fireEvent.click(button(words.previous));
   expect(onPageChange.mock.calls).toEqual([[3], [1]]);
-  // The pager stops at both ends of the three pages.
-  expect([button(words.previous).disabled, button(words.next).disabled]).toEqual([false, false]);
+  // The pager stops at both ends of the three pages: the button there says it can go
+  // nowhere and ignores a press, but stays a button (see the focus tests below).
+  const ends = () => [words.previous, words.next].map(name => button(name).getAttribute("aria-disabled"));
+  expect(ends()).toEqual([null, null]);
   view.rerender(table({ ...query, page: 3 }, { extraColumn, onPageChange }));
-  await waitFor(() => expect(requests()).toHaveLength(2));
-  expect([button(words.previous).disabled, button(words.next).disabled]).toEqual([false, true]);
+  await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+  expect(ends()).toEqual([null, "true"]);
+  fireEvent.click(button(words.next));
   view.rerender(table({ ...query, page: 1 }, { extraColumn, onPageChange }));
-  await waitFor(() => expect(requests()).toHaveLength(3));
-  expect([button(words.previous).disabled, button(words.next).disabled]).toEqual([true, false]);
+  await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+  expect(ends()).toEqual(["true", null]);
+  fireEvent.click(button(words.previous));
+  expect(onPageChange.mock.calls).toEqual([[3], [1]]);
+  expect(requests()).toHaveLength(3);
 });
 
 it("keeps missing inventory distinct from a last read and an earlier check-in", async () => {
@@ -199,27 +208,83 @@ it("keeps missing inventory distinct from a last read and an earlier check-in", 
   expect(record.closest("td")?.textContent).toContain(second.serialNumber);
 });
 
-it("keeps the pressed page button focused, and busy, while the next page loads", async () => {
+it("keeps the pressed page button focused, and the page's height, while the next page loads", async () => {
   vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
   const onPageChange = vi.fn();
   const view = render(table({ page: 1 }, { onPageChange }));
   await screen.findByRole("link", { name: device.hostname });
   const next = button(words.next);
+  const row = () => screen.getByRole("link", { name: device.hostname }).closest("tr")!;
   next.focus();
   fireEvent.click(next);
   expect(onPageChange).toHaveBeenLastCalledWith(2);
   view.rerender(table({ page: 2 }, { onPageChange }));
-  // Asking: the last page's rows, count and page number are gone, and the button that was
-  // pressed is still the one holding the focus — it says it is busy instead of unmounting.
-  expect(screen.queryByRole("link", { name: device.hostname })).toBeNull();
+  // Asking: the table says it is busy, and the last page's rows stay, dimmed under the
+  // loading row, so the page keeps its height and the pager its place on screen. The count
+  // and page number are gone, and the button that was pressed is still the one holding the
+  // focus — it says it is busy instead of unmounting.
+  expect(screen.getByRole("table").getAttribute("aria-busy")).toBe("true");
+  expect(screen.getByText(words.loading)).toBeTruthy();
+  expect(row().className).toContain("opacity-50");
   expect(screen.queryByText(words.total(120))).toBeNull();
   expect(next.isConnected).toBe(true);
   expect(document.activeElement).toBe(next);
   expect(next.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(next);
   expect(onPageChange).toHaveBeenCalledTimes(1);
-  await screen.findByRole("link", { name: device.hostname });
+  await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+  expect(row().className).not.toContain("opacity-50");
   expect(document.activeElement).toBe(next);
   expect(next.hasAttribute("aria-disabled")).toBe(false);
   expect(screen.getByText(words.pageOf(2, 3))).toBeTruthy();
+});
+
+it("brings the page button that kept the focus back into view once the next page is in", async () => {
+  // jsdom lays nothing out and has no scrollIntoView, so what is pinned here is the call: on
+  // the button that kept the focus, only once the answer is in, and only as far as needed.
+  const scrolled = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: scrolled, configurable: true, writable: true });
+  try {
+    vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
+    const onPageChange = vi.fn();
+    const view = render(table({ page: 1 }, { onPageChange }));
+    await screen.findByRole("link", { name: device.hostname });
+    // Nothing in the pager held the focus when the first page arrived, so nothing moved.
+    expect(scrolled).not.toHaveBeenCalled();
+    const next = button(words.next);
+    next.focus();
+    fireEvent.click(next);
+    view.rerender(table({ page: 2 }, { onPageChange }));
+    expect(scrolled).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled.mock.contexts[0]).toBe(next);
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+  } finally {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});
+
+it.each([
+  ["last", words.next, 3],
+  ["first", words.previous, 1],
+])("keeps the focus on the button that paged onto the %s page, and ignores it there", async (_end, name, to) => {
+  vi.mocked(apiRequest).mockResolvedValue(answer([device], 3));
+  const onPageChange = vi.fn();
+  const query: DeviceFilters = { page: 2, pageSize: 1 };
+  const view = render(table(query, { onPageChange }));
+  await screen.findByRole("link", { name: device.hostname });
+  const pressed = button(name);
+  pressed.focus();
+  fireEvent.click(pressed);
+  expect(onPageChange).toHaveBeenLastCalledWith(to);
+  view.rerender(table({ ...query, page: to }, { onPageChange }));
+  await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+  // There it can go nowhere and says so, but a `disabled` button would drop the focus to
+  // the document: it stays focusable, holds the focus, and a press does nothing.
+  expect(document.activeElement).toBe(pressed);
+  expect(pressed.disabled).toBe(false);
+  expect(pressed.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(pressed);
+  expect(onPageChange).toHaveBeenCalledTimes(1);
 });
