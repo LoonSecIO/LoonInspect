@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { useLocale } from "@/i18n/LocaleContext";
 import { PatchRecommendations } from "./PatchRecommendations";
-import { planCopy } from "./planCopy";
+import { planCopy, word } from "./planCopy";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
@@ -121,6 +121,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
       <Button variant="ghost" disabled={reviewDirty} onClick={() => { setError(""); setRefresh(n => n + 1); }}>{c.refresh}</Button>
       {shown && <Button className="sm:ml-auto" variant="outline" onClick={() => void download()}
         disabled={!!busy || reviewDirty || shown.researchStatus === "running"}>{c.export}</Button>}
+      {shown && <p className="basis-full text-xs text-muted-foreground sm:text-right">{c.pdfOrder}</p>}
     </div>
     {canWrite && selected.length > 0 && <section className="space-y-3 rounded-lg border bg-card p-4">
       <h2>{c.newPlan}</h2>
@@ -131,7 +132,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
       </div>
     </section>}
     {busy && <p role="status">{busy}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {!planId && !selected.length && plans.length > 0 && <section className="space-y-2">
       <h2 className="text-lg">{c.recent}</h2>
       <ul className="divide-y rounded-lg border bg-card">{plans.slice(0, 5).map(p => <li key={p.id}>
@@ -148,7 +149,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
       <header className="space-y-2 border-l-4 border-primary pl-4">
         <p className="text-sm text-muted-foreground">{shown.snapshot.organization} · {c.revision} {shown.revision} · {shown.snapshot.status}</p>
         <h2 className="text-2xl">{shown.title}</h2>
-        <p className="text-sm">{shown.snapshot.applications.length} {c.apps} · {shown.snapshot.applicationDevices} / {c.macs(shown.snapshot.scopedDevices)} · {c.asOf} {stamp(shown.snapshot.asOf)}</p>
+        <p className="text-sm">{c.appsOn(shown.snapshot.applications.length, shown.snapshot.applicationDevices, shown.snapshot.scopedDevices)} · {c.asOf} {stamp(shown.snapshot.asOf)}</p>
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
           <details className="min-w-0">
             <summary className="cursor-pointer font-medium">{c.scope}</summary>
@@ -164,27 +165,31 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
         onDirty={dirty => setReviewState({ key: reviewKey, dirty })} onSaved={setPlan} />
       <section className="space-y-3 rounded-lg border p-4 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2>{c.researchLabel} · {shown.researchStatus.replaceAll("_", " ")}</h2>
+          <h2>{c.researchLabel}</h2>
           {canWrite && <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={!!busy || reviewDirty || shown.researchStatus === "running"}
             onClick={() => void investigate()}>{c.research}</Button>}
         </div>
-        {shown.research && <p>{shown.research.detail}</p>}
+        <p role="status">{[word(c.researchStatus, shown.researchStatus), shown.research?.detail].filter(Boolean).join(" · ")}</p>
         {canWrite && <>
           <p className="text-muted-foreground">{c.aiHelp}</p>
           <div className="flex flex-wrap items-center gap-3">
             {ai?.available ? <><label className="flex items-center gap-2"><input type="checkbox" checked={useAI} onChange={e => setUseAI(e.target.checked)} />{c.ai}</label>
               <select aria-label={c.provider} className={`${input} max-w-full`} value={provider || ai.providers[0]?.provider || ""} onChange={e => setProvider(e.target.value)}>
                 {ai.providers.map(p => <option key={p.provider} value={p.provider}>{p.provider} · {p.model}</option>)}
-              </select></> : <span>{ai ? [c.unavailable, ai.reason?.replaceAll("_", " ")].filter(Boolean).join(" · ") : c.checking}</span>}
+              </select></> : <span>{!ai ? c.checking : ai.reason && Object.hasOwn(c.aiReason, ai.reason) ? word(c.aiReason, ai.reason)
+                : [c.unavailable, ai.reason?.replaceAll("_", " ")].filter(Boolean).join(" · ")}</span>}
             <Link to="/settings/ai" className="underline">{c.settings}</Link>
           </div>
         </>}
-        {shown.research?.ai && <p>{shown.research.ai.provider} · {shown.research.ai.reportedModel || shown.research.ai.requestedModel} · {shown.research.ai.detail}</p>}
+        {shown.research?.ai && <p>{[shown.research.ai.provider, shown.research.ai.reportedModel || shown.research.ai.requestedModel, shown.research.ai.detail]
+          .filter(Boolean).join(" · ")}</p>}
       </section>
       <details className="text-sm text-muted-foreground">
         <summary className="cursor-pointer">{c.limits}</summary>
-        <p>{shown.createdBy} · {stamp(shown.createdAt)}</p>
-        {shown.snapshot.vulnerabilitySource && <p>{c.evidence} · {shown.snapshot.vulnerabilitySource.asOf ?? c.none} · {shown.snapshot.vulnerabilitySource.release ?? c.unknown}</p>}
+        <p>{c.preparedBy(shown.createdBy, stamp(shown.createdAt))}</p>
+        {shown.snapshot.vulnerabilitySource && <p>{shown.snapshot.vulnerabilitySource.asOf
+          ? c.vulnSource(stamp(shown.snapshot.vulnerabilitySource.asOf), shown.snapshot.vulnerabilitySource.release ?? c.unknown)
+          : c.assessmentReason.off}</p>}
         <ul className="list-disc p-4">{shown.snapshot.limitations.map(l => <li key={l}>{l}</li>)}</ul>
         <p className="break-all font-mono text-xs">SHA-256 · {shown.sha256}</p>
       </details>

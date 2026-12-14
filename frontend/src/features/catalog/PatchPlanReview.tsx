@@ -58,7 +58,7 @@ export function PatchPlanReview({ plan, canWrite, draftKey, onDirty, onSaved }: 
     {canWrite && <Button className="mt-3" disabled={!dirty || conflicted || busy || plan.researchStatus === "running"} onClick={() => void save()}>{busy ? c.saving : c.save}</Button>}
     {dirty && <p className="mt-2 text-sm" role="status">{c.dirty} {storageError ? c.storageError : c.storage}</p>}
     {conflicted && <p role="alert" className="mt-2 text-sm text-destructive">{c.conflict(draftRevision, plan.revision)}</p>}
-    {dirty && <Button className="mt-3 ml-2" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Discard your unsaved review notes and use the saved plan?")) discard(); }}>{c.discard}</Button>}
+    {dirty && <Button className="mt-3 ml-2" variant="ghost" disabled={busy} onClick={() => { if (window.confirm(c.confirm)) discard(); }}>{c.discard}</Button>}
     {plan.snapshot.operatorReview?.recordedAt && <p className="mt-2 text-sm text-muted-foreground">{c.last} {plan.snapshot.operatorReview.recordedBy} · {new Date(plan.snapshot.operatorReview.recordedAt).toLocaleString(locale)}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
   </details>;
