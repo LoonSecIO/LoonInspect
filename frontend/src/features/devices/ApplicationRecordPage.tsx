@@ -16,14 +16,6 @@ const RECORD_PAGE_SIZE = 500;
 
 type Result<T> = { state: "ready"; value: T } | { state: "failed" };
 
-function formatDay(value: string | null): string {
-  return value ? new Date(value).toLocaleDateString() : "—";
-}
-
-function formatInstant(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "—";
-}
-
 /**
  * One application's record (#299): `/devices/applications/:appHash`, keyed by
  * `app_hash = md5(name:bundle_id)` and never by bundle ID, because two apps sharing a
@@ -40,6 +32,8 @@ export function ApplicationRecordPage() {
   const location = useLocation();
   const back = resultsHref(location, "/devices/applications");
   const tr = t.applications.record;
+  const formatDay = (value: string | null) => value ? new Date(value).toLocaleDateString(locale) : "—";
+  const formatInstant = (value: string | null) => value ? new Date(value).toLocaleString(locale) : "—";
   const c = inventoryCopy[locale];
   const canReadDevices = useHasPermission("device:read");
   const deviceScope = new URLSearchParams(location.search).get("deviceScope") ?? undefined;
@@ -114,6 +108,7 @@ export function ApplicationRecordPage() {
   const carried = rows.filter((row) => row.deviceCount > 0);
   const remembered = rows.filter((row) => row.deviceCount === 0);
   const installs = carried.reduce((sum, row) => sum + row.deviceCount, 0);
+  const assessed = carried.filter(row => typeof row.patchAvailable === "boolean").length;
   const patchable = carried.filter((row) => row.patchAvailable === true).length;
   const lastReported = carried.map((row) => row.lastSeenAt).sort().at(-1) ?? null;
   const carriedVersions = new Set(rows.map((row) => row.version));
@@ -127,8 +122,8 @@ export function ApplicationRecordPage() {
   }
 
   return (
-    <section className="space-y-6 [overflow-wrap:anywhere]">
-      <div>
+    <section className="space-y-6">
+      <div className="[overflow-wrap:anywhere]">
         <p className="text-sm font-medium text-muted-foreground">
           <Link to={back} className="hover:underline">
             {location.state?.inventoryResults ? inventoryCopy[locale].results : tr.back}
@@ -148,7 +143,9 @@ export function ApplicationRecordPage() {
       </div>
 
       <p className="text-sm">
-        {carried.length === 0 ? tr.answerNone : tr.answer(carried.length, installs, patchable, formatInstant(lastReported))}
+        {carried.length === 0 ? tr.answerNone : assessed < carried.length
+          ? c.patchCoverage(carried.length, installs, assessed, patchable, formatInstant(lastReported))
+          : tr.answer(carried.length, installs, patchable, formatInstant(lastReported))}
         {canReadDevices && carried.length > 0 && (
           <>
             {" · "}
@@ -163,8 +160,8 @@ export function ApplicationRecordPage() {
 
       <section className="space-y-2">
         <h3 className="text-lg font-semibold">{tr.spreadHeading}</h3>
-        <div className="overflow-x-auto rounded-lg border bg-card">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto rounded-lg border bg-card" role="region" aria-label={tr.spreadHeading} tabIndex={0}>
+          <table className="w-full min-w-[55rem] text-sm">
             <thead className="border-b bg-muted/30 text-left text-muted-foreground">
               <tr>
                 <th className="px-4 py-2 font-medium">{tr.colVersion}</th>

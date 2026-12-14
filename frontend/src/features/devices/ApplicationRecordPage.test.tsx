@@ -31,6 +31,7 @@ function open(response: Response, mayRead = true) {
 it("uses the counted device filter on both the catalog read and the two carrier links", async () => {
   const fetch = open(Response.json({ items: [build], corpusAsOf: null }));
   await screen.findByRole("heading", { name: build.name });
+  expect(screen.getByText(/Patch availability unknown/)).toBeTruthy();
   const request = new URL(fetch.mock.calls[0][0], location.origin);
   expect(request.searchParams.get("deviceScope")).toBe(deviceScope);
   expect(request.searchParams.get("appHash")).toBe(build.appHash);

@@ -15,7 +15,7 @@ export function InventoryPanel({ title, hint, actions, children }: {
       </div>
       {actions}
     </div>
-    {children && <div className="space-y-3 p-4 [&_button]:h-auto [&_button]:whitespace-normal [&_fieldset]:min-w-0 [&_input]:max-w-full [&_label]:min-w-0 [&_select]:max-w-full">{children}</div>}
+    {children && <div className="space-y-3 p-4 [&_button]:min-h-8 [&_button]:h-auto [&_button]:whitespace-normal [&_fieldset]:min-w-0 [&_input]:max-w-full [&_label]:min-w-0 [&_select]:max-w-full">{children}</div>}
   </div>;
 }
 

@@ -42,7 +42,8 @@ it("opens the exact app population and hands the scoped app selection to Patch P
   expect(count.getAttribute("href")).toBe("/devices?" + new URLSearchParams({ appHash: "a", deviceScope }));
   const detail = screen.getByRole("link", { name: "GitHub Desktop.app" });
   expect(new URL((detail as HTMLAnchorElement).href).searchParams.get("deviceScope")).toBe(deviceScope);
-  fireEvent.click(screen.getByRole("button", { name: "Plan application" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select GitHub Desktop.app for a patch plan" }));
+  fireEvent.click(screen.getByRole("button", { name: "Plan for 1 selected app" }));
   const plan = new URLSearchParams(screen.getByLabelText("Location").textContent!);
   expect(Object.fromEntries(plan)).toEqual({ deviceScope, q: "GitHub", severity: "high", hasKev: "true", appHash: "a" });
 });
