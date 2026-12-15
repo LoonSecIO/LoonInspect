@@ -4620,7 +4620,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
       saved. Follow step 8.
     - A plan's `researchStatus` stays `running` long after `researchStartedAt`. The
       investigation stopped, and the tool's read changes nothing. Open the plan in **Patch
-      Plans**: that records it as interrupted, and the investigation can be run again there.
+      Plans**: that records it as interrupted, and the investigation can be run again there
+      (§30).
 13. **The operation still cannot complete, or the helper reports an unsupported response.**
     Update the app and helper together and reconnect the client. Read the local backend
     log (**LoonInspect → Show Logs in Finder**) or `docker compose logs app`, using the

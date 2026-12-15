@@ -175,11 +175,11 @@ holds the vulnerability capability. A connection without it can still list plans
 | Tool | Reads | Permission | Discloses |
 | --- | --- | --- | --- |
 | `list_patch_plans` | `GET /api/application-patch-plans` (whole; the 100 most recent) | `app:read` and `device:read` | Plan IDs, titles, creation times, revisions and investigation status; each plan's application names and hashes. |
-| `get_patch_plan` | `GET /api/application-patch-plans/{plan_id}` | `app:read`, `device:read` and `vuln:read` | The saved report: its author's email, the device scope's conditions, Mac counts, connection names, inventory dates, each application's builds, saved vulnerability counts, catalog options, target versions, open review items and rollout steps, and the review notes with the reviewer's email. Applications are paged. |
+| `get_patch_plan` | `GET /api/application-patch-plans/{plan_id}` | `app:read`, `device:read` and `vuln:read` | The saved report: its author's email, the device scope's conditions, the application filter with its search text, Mac counts, connection names, inventory dates, the vulnerability data's date and release, each application's builds, saved vulnerability counts, catalog options, target versions, open review items and rollout steps, and the review notes with the reviewer's email. Applications are paged. |
 | `list_patch_delay_apps` | `GET /api/patch-policy/apps` (whole) | `app:read` | The data's state and dates, and each app's ID, name, bundle identifiers, tracks and, for each release-date source, whether it can be walked and its state word. |
-| `get_patch_delay_comparison` | `GET /api/patch-policy/walk` | `app:read` | App and track IDs, release versions and dates, Jamf title IDs or Fleet slugs, CVE IDs with their severities and dates, the modelled exposure counts for every delay, and the counting rules and exclusions. |
+| `get_patch_delay_comparison` | `GET /api/patch-policy/walk` | `app:read` | App and track IDs, release versions and dates, Jamf title IDs or Fleet slugs, CVE IDs with their severities and dates, the modelled exposure counts for every delay, the counting rules, and each excluded CVE with its reason. |
 | `list_attributes` | `GET /api/attributes` (whole, ordered by key) | `device:read` | Every attribute's key and label: built-in field names, extension attribute names and group names, with each one's connection, change-tracking level and settings. |
-| `get_attribute_breakdown` | `GET /api/attributes/{key}/breakdown` | `device:read` | The attribute's values and how many Macs hold each. A pop-up attribute's configured choices are among them, held or not. |
+| `get_attribute_breakdown` | `GET /api/attributes/{key}/breakdown` | `device:read` | The attribute's values and how many Macs hold each. A pop-up attribute's configured choices are among them, held or not. An identifier or personal attribute returns no values: `unique` is true and `distinctCount` says how many are held. |
 | `get_attribute_history` | `GET /api/attributes/{key}/history` | `device:read` | The attribute's twelve most held values and a count of Macs for each UTC day. |
 | `list_groups` | `GET /api/groups` (whole) | `device:read` | Group IDs and names, connection and site IDs, the three membership counts, criteria counts, and when a definition last changed or left Jamf. |
 | `get_group` | `GET /api/groups/{connection_id}/{group_id}` | `device:read` | What `list_groups` does for one group, plus its criteria (names, operators and values), linked attribute keys, catalog status and Jamf record URL. Criteria and definition-change dates are paged. |
@@ -192,6 +192,18 @@ What these tools leave out:
   It leaves out `sha256` too, because that checksum is computed over `research`; a plan's
   ID and revision name the report. `withheld` lists both, and `researchStatus` still says
   whether an investigation ran. Read the findings on the plan's page.
+- **A plan's catalog links, its organization's name, and any field not yet reviewed.**
+  `get_patch_plan` returns a saved report by an allowlist at every level: the report, each
+  application, each build, each catalog option, each connection and the review. A catalog
+  option keeps its source, title, reference, target version and dates, and not its `url`:
+  that address is built from this instance's patch catalog address, so it names a mirror
+  where one is configured, and no connection is granted that. The organization's name is in
+  no other tool's answer. `withheld` lists both paths. A field the product starts saving
+  later stays out until it is added to the allowlist.
+- **A smart group's cost rank.** `GET /api/groups` gives each smart group its place in an
+  advisory ordering. The product shows that ordering with the heuristic's name and a
+  caveat, because it is not a measurement. `list_groups` returns its rows by an allowlist
+  and leaves the rank out.
 - **The route's own sentences about the patch-policy data.** `list_patch_delay_apps`
   returns state words, a refused comparison answers in the tool's words, and a source that
   `align: "common"` left out is named in `window.aligned.left_out` by its state word alone.
@@ -203,9 +215,14 @@ What these tools leave out:
   (`policy_refusals`) and the timeline's `note`.
 - **Most of a walk's daily series.** `get_patch_delay_comparison` returns every delay's
   totals. It returns the daily series, the installs and each CVE's day intervals for one
-  delay only, the one named in `stop`, and none without it. `series_for` says which, and is
-  null when the answer holds no series: no `stop` was given, or it names a policy the walk
-  could not run, which `policy_refusals` explains.
+  delay only, the one named in `stop`, and none without it. `series_for` and `intervals_for`
+  say which, and both are null when the answer holds none: no `stop` was given, or it names
+  a policy the walk could not run, which `policy_refusals` explains.
+- **Most of a walk's long lists.** The route answers every CVE it excluded, and every
+  catalog version it could not match, on every page. `get_patch_delay_comparison` pages the
+  excluded CVEs beside the counted ones and keeps the counts by reason whole. Each list of
+  versions under `inputs.timeline` shows its first 50, and `<name>_total` beside a list
+  that was cut counts them all.
 - **The page's device filter.** The attribute and group tools count the whole fleet, or one
   connection with `connection_id`. The rule-based filter the pages offer is not exposed.
 - **Writes, script text and the PDF.** Saving or investigating a plan, proposing a scope, a
@@ -261,7 +278,7 @@ to resume and no automatic write replay.
 | Request / response | 256 KiB request limit; results are bounded to fit a 512 KiB response. Oversize results are refused with a request to narrow the query. |
 | Tool concurrency | 8 active tool calls per backend process; one active patch-catalog tool call at a time per process. |
 | Call rate | 60 tool calls per minute per token, including at most 6 refresh calls. Limits are held per process, not across replicas. |
-| Pages | Usually 50 records by default, at most 200; the device-history timeline uses its existing 12-point pages. A history point reads at most 1,000 available fields (`choicesTotal` counts them all; `q` narrows them). `get_attribute_breakdown` ranks the `limit` most held values (25 by default, at most 200) and counts the rest in `otherValues` and `otherDevices`. A pop-up attribute also lists every configured choice, so its rows are paged, `limit` to a page: follow `rowsPagination`. `get_patch_delay_comparison` pages its CVE rows 25 by default and at most 50, because each row carries an outcome for every delay. Follow each returned pagination field. |
+| Pages | Usually 50 records by default, at most 200; the device-history timeline uses its existing 12-point pages. A history point reads at most 1,000 available fields (`choicesTotal` counts them all; `q` narrows them). `get_attribute_breakdown` ranks the `limit` most held values (25 by default, at most 200) and counts the rest in `otherValues` and `otherDevices`; both are null for an identifier or personal attribute, whose values are not returned. A pop-up attribute also lists every configured choice, so its rows are paged, `limit` to a page: follow `rowsPagination`. `get_patch_delay_comparison` pages its CVE rows 25 by default and at most 50, because each row carries an outcome for every delay. The CVEs it excluded are paged by the same `page` and `page_size`, under `exclusions.cvesPagination`, so read on until both say `hasMore: false`. Its `page` is at most 40,000, the route's last row. Follow each returned pagination field. |
 | Deadlines | 30 seconds per ordinary server tool; 300 seconds for patch catalog. The helper allows 45 and 330 seconds respectively; local discovery allows 10 seconds. |
 
 Background syncs and writes retained after a timeout or cancellation can continue after

@@ -51,6 +51,10 @@ AttributeKey = Annotated[
     ),
 ]
 PolicyRef = Annotated[StrictStr, Field(min_length=1, max_length=128)]
+# The walk route answers this many pages of CVE rows, `WALK_PAGE_SIZE` to a page, and refuses a later one.
+WALK_PAGES = 10_000
+# The most CVE rows one page of the patch delay comparison holds.
+WALK_ROWS = 50
 
 
 class ApiRequest(Protocol):
@@ -228,7 +232,10 @@ class PatchDelayComparison(Paged):
     stop: Literal["0d", "1d", "3d", "7d", "14d", "30d", "60d", "never", "kev-only", "critical-only", "30d-or-kev"] | None = None
     # A CVE row carries an outcome for every delay, 1 to 3 KB in all, so a page holds fewer rows
     # here than in other lists: fifty of the largest rows still fit a result with one delay's series.
-    page_size: Annotated[StrictInt, Field(ge=1, le=50)] = 25
+    page_size: Annotated[StrictInt, Field(ge=1, le=WALK_ROWS)] = 25
+    # The route's last page ends at row 2,000,000, which is page 40,000 of fifty here. So no page
+    # this takes is one the route refuses.
+    page: Annotated[StrictInt, Field(ge=1, le=WALK_PAGES * WALK_PAGE_SIZE // WALK_ROWS)] = 1
 
     @model_validator(mode="after")
     def stop_in_calendar(self) -> PatchDelayComparison:
@@ -317,8 +324,26 @@ def _listed(data: list, args: dict[str, Any]) -> dict:
     return {"items": items, **pagination}
 
 
+_GROUP_ROW = (
+    "mdmConnectionId",
+    "id",
+    "name",
+    "smartGroup",
+    "siteId",
+    "members",
+    "notMembers",
+    "unknown",
+    "criteriaCount",
+    "lastDefinitionChange",
+    "departedAt",
+)
+
+
 def _groups(data: dict, args: dict[str, Any]) -> dict:
-    return _listed(data["items"], args)
+    # An allowlist, as for connections. `costRank` is a smart group's place in an advisory ordering.
+    # The cost page serves it with the heuristic's name and its caveat; a list row alone would pass
+    # it off as a measurement, so it stays in the product.
+    return _listed([{key: row[key] for key in _GROUP_ROW} for row in data["items"]], args)
 
 
 def _attributes(data: list, args: dict[str, Any]) -> dict:
@@ -331,22 +356,107 @@ def _breakdown(data: dict, args: dict[str, Any]) -> dict:
     # The route returns every configured choice of a pop-up attribute, and every range, whatever
     # `limit` is. They are paged here, `limit` to a page, so no answer holds more rows than asked.
     rows, pagination = _page(data["rows"], {"page": args["page"], "page_size": args["limit"]})
-    return {**data, "rows": rows, "rowsPagination": pagination}
+    answer = {**data, "rows": rows, "rowsPagination": pagination}
+    if data["unique"]:
+        # An identifier or personal attribute: the route returns no values and counts none as
+        # "other", so its zeros would read as no other values. `distinctCount` says how many are held.
+        answer["otherValues"] = answer["otherDevices"] = None
+    return answer
 
 
-_PLAN_FIELDS = ("id", "title", "createdAt", "createdBy", "revision", "researchStatus", "researchStartedAt", "snapshot")
-_PLAN_WITHHELD = ("research", "sha256")
+_PLAN_FIELDS = ("id", "title", "createdAt", "createdBy", "revision", "researchStatus", "researchStartedAt")
+# What a saved plan's snapshot gives an AI connection, level by level. True passes a value as
+# stored, a mapping names the keys kept inside one, and a one-item list does that for each entry.
+# A key that is not named here stays in the product until its disclosure is reviewed.
+_PLAN_SNAPSHOT: dict[str, Any] = {
+    "asOf": True,
+    "status": True,
+    "scope": True,
+    "scopeDescription": True,
+    "applicationScope": True,
+    "applicationScopeDescription": True,
+    "vulnerabilitySource": {"asOf": True, "release": True},
+    "scopedDevices": True,
+    "applicationDevices": True,
+    "sources": [
+        {
+            "connectionId": True,
+            "name": True,
+            "mdm": True,
+            "devices": True,
+            "oldestInventoryAt": True,
+            "newestInventoryAt": True,
+            "unknownInventoryDates": True,
+        }
+    ],
+    "applications": [
+        {
+            "appHash": True,
+            "name": True,
+            "bundleId": True,
+            "devices": True,
+            "vulnerabilities": True,
+            "status": True,
+            "targetVersion": True,
+            "versions": [{"version": True, "shortVersion": True, "devices": True, "relation": True, "patchEvaluatedAt": True}],
+            "options": [
+                {
+                    "source": True,
+                    "status": True,
+                    "title": True,
+                    "reference": True,
+                    "targetVersion": True,
+                    "observedAt": True,
+                    "sourceRevision": True,
+                    "detail": True,
+                }
+            ],
+            "gaps": True,
+            "steps": True,
+        }
+    ],
+    "limitations": True,
+    "operatorReview": {
+        "owner": True,
+        "window": True,
+        "pilot": True,
+        "recovery": True,
+        "exceptions": True,
+        "approval": True,
+        "recordedBy": True,
+        "recordedAt": True,
+    },
+}
+# Left out on purpose, and named in every answer. `research` holds what an investigation wrote, a
+# model's step codes and the model name its reply gave among them, and no MCP tool reads it
+# (docs/ai-threat-model.md, "Patch plan research boundary"). `sha256` is computed over `research`:
+# the plan's id and revision name the report. A catalog option's `url` is built from this
+# instance's patch catalog address, so it names a mirror where one is configured, which no
+# connection is granted. The organization's name is in no other tool's answer.
+_PLAN_WITHHELD = ("research", "sha256", "snapshot.organization", "snapshot.applications.options.url")
+
+
+def _kept(value: Any, shape: Any) -> Any:
+    """`value` cut to `shape`. A value that is not the kind its shape names is left out, never passed on."""
+    if shape is True or value is None:
+        return value
+    if isinstance(shape, list):
+        return [_kept(item, shape[0]) for item in value if isinstance(item, dict)] if isinstance(value, list) else None
+    if not isinstance(value, dict):
+        return None
+    return {key: _kept(value[key], inner) for key, inner in shape.items() if key in value}
 
 
 def _patch_plan(data: dict, args: dict[str, Any]) -> dict:
-    # An allowlist, as for connections. `research` holds what an investigation wrote, a model's
-    # step codes and the model name its reply gave among them, and no MCP tool reads it
-    # (docs/ai-threat-model.md, "Patch plan research boundary"). `sha256` is computed over
-    # `research`, so it stays behind too: the plan's id and revision name the report.
-    plan = {key: data[key] for key in _PLAN_FIELDS}
-    snapshot = dict(plan["snapshot"])
-    snapshot["applications"], pagination = _page(snapshot["applications"], args)
-    return {**plan, "snapshot": snapshot, "applicationsPagination": pagination, "withheld": list(_PLAN_WITHHELD)}
+    # An allowlist at every level, as for connections.
+    snapshot = _kept(data["snapshot"], _PLAN_SNAPSHOT) or {}
+    snapshot["applications"], pagination = _page(snapshot.get("applications") or [], args)
+    return {
+        **{key: data[key] for key in _PLAN_FIELDS},
+        "snapshot": snapshot,
+        "applicationsPagination": pagination,
+        "withheld": list(_PLAN_WITHHELD),
+    }
 
 
 def _patch_delay_apps(data: dict, args: dict[str, Any]) -> dict:
@@ -484,12 +594,32 @@ _WALK_REFUSED = (
     "list_patch_delay_apps, or open Posture > Vulnerabilities > Patch policy in LoonInspect to read why."
 )
 _WALK_MOVED = "The patch-policy data changed while this page was read. Request the page again."
+# How many versions each of the timeline's lists shows.
+_WALK_VERSIONS = 50
+
+
+def _cut(node: Any) -> Any:
+    """A timeline report with each list of versions cut to its first fifty. `<name>_total` beside a
+    cut list counts them all: a catalog can hold thousands of versions the track does not."""
+    if isinstance(node, list):
+        return [_cut(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if isinstance(value, list) and len(value) > _WALK_VERSIONS and not any(isinstance(item, dict | list) for item in value):
+            out[key], out[f"{key}_total"] = value[:_WALK_VERSIONS], len(value)
+        else:
+            out[key] = _cut(value)
+    return out
 
 
 async def _patch_delay_comparison(arguments: dict[str, Any], request: ApiRequest) -> dict:
     """The walk answers 200 CVE rows a page with every stop's daily series, which is several
     times an MCP result. This reads the one or two route pages an MCP page spans, and keeps the
-    series and installs of the stop asked for alone. Every stop's totals stay."""
+    series and installs of the stop asked for alone. Every stop's totals stay. The route also
+    answers every excluded CVE and every unmatched version on each page: the excluded rows are
+    paged here beside the counted ones, and the version lists are cut."""
     args = PatchDelayComparison.model_validate(arguments).model_dump(mode="json", exclude_none=True)
     page, size, calendar = args.pop("page"), args.pop("page_size"), args.pop("calendar")
     if calendar != "reference":
@@ -510,8 +640,10 @@ async def _patch_delay_comparison(arguments: dict[str, Any], request: ApiRequest
             raise APIError(409, _WALK_MOVED)
         rows = rows + more["cves"]
     # A named policy the walk could not run on this data is in `policy_refusals`, with its
-    # sentence, and never in `policies`: there is no series to name then.
+    # sentence, and never in `policies`: there is no series to name then, and no CVE row
+    # carries intervals for it.
     stop = walk["intervals_for"] if walk["intervals_for"] in walk["policies"] else None
+    excluded, excluded_page = _page(walk["exclusions"]["cves"], {"page": page, "page_size": size})
     window = walk["window"]
     if "aligned" in window:
         # A source left out of the common window carries the sentence the route refuses that
@@ -520,12 +652,15 @@ async def _patch_delay_comparison(arguments: dict[str, Any], request: ApiRequest
         window = {**window, "aligned": {**window["aligned"], "left_out": left_out}}
     return {
         **{key: value for key, value in walk.items() if key != "cves_page"},
+        "inputs": {**walk["inputs"], "timeline": _cut(walk["inputs"]["timeline"])},
         "window": window,
+        "exclusions": {**walk["exclusions"], "cves": excluded, "cvesPagination": excluded_page},
         "policies": {
             name: {key: value for key, value in outcome.items() if name == stop or key not in ("series", "installs")}
             for name, outcome in walk["policies"].items()
         },
         "series_for": stop,
+        "intervals_for": stop,
         "cves": rows[offset : offset + size],
         "cvesPagination": {"page": page, "pageSize": size, "total": total, "hasMore": start + size < total},
     }
@@ -681,7 +816,8 @@ _SPECS = [
         "as ranges unless exact=true. notReported and noValue are not zero. limit is how many of the most held values "
         "are ranked and how many rows a page holds; otherValues and otherDevices count the values no page holds. A "
         "pop-up attribute also lists each configured choice, so follow rowsPagination. An identifier or personal "
-        "attribute has no rows by design.",
+        "attribute (unique is true) has no rows by design: otherValues and otherDevices are null, and distinctCount "
+        "says how many values are held.",
         AttributeBreakdown,
         (Permission.DEVICE_READ,),
         _ATTRIBUTE_VALUES,
@@ -789,7 +925,8 @@ _SPECS = [
         "Read one saved patch plan: its device scope, the applications as they were at snapshot.asOf (paged), catalog "
         "options, open review items, rollout steps and review notes. Counts are the saved ones, not current. "
         "Investigation findings and AI review priorities are withheld, with the checksum computed over them; "
-        "researchStatus says whether an investigation ran. This read changes nothing: running with a "
+        "researchStatus says whether an investigation ran. Each catalog option's link and the organization's "
+        "name are withheld too, and withheld lists all four. This read changes nothing: running with a "
         "researchStartedAt more than six minutes old is an investigation that stopped, which the app records as "
         "interrupted when the plan is next opened there.",
         PatchPlan,
@@ -802,10 +939,12 @@ _SPECS = [
             *_PLANS,
             "plan author email address",
             "device scope conditions",
+            "application filter conditions",
             "device counts",
             "connection identifiers and names",
             "inventory timestamps",
             "vulnerability assessments",
+            "corpus date and release",
             "catalog sources and target versions",
             "review items and rollout steps",
             "operator review notes and reviewer email address",
@@ -839,10 +978,12 @@ _SPECS = [
         "Compare patch delays for one app track: a model of one Mac that installs each release 0, 1, 3, 7, 14, 30 or 60 "
         "days after it ships, or never, against the CVEs published in a two- or three-year window. It reads no "
         "devices and is not a measurement of this fleet. Every delay's totals are returned; stop adds that delay's "
-        "daily series, installs and CVE intervals, and series_for names it. calendar=published counts from "
-        "publication, complete from a verified record, and reference is the reference walk with the named policies. "
-        "A named policy the data cannot run is in policy_refusals and series_for is null. CVE rows are paged, 25 by "
-        "default and at most 50.",
+        "daily series, installs and CVE intervals, and series_for and intervals_for name it. calendar=published "
+        "counts from publication, complete from a verified record, and reference is the reference walk with the "
+        "named policies. A named policy the data cannot run is in policy_refusals, and both names are null. CVE rows "
+        "and the excluded CVEs in exclusions.cves are paged together, 25 by default and at most 50: follow "
+        "cvesPagination and exclusions.cvesPagination. A list of versions under inputs.timeline shows its first 50, "
+        "with <name>_total beside one that was cut.",
         PatchDelayComparison,
         (Permission.APP_READ,),
         True,

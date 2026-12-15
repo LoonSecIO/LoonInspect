@@ -18,6 +18,7 @@ from sqlalchemy import delete, select, text, update
 from app.core.permissions import Permission
 from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.mcp.policy import MCP_ACCESS_FLAG
+from tests.patch_plan_fixtures import accounts, admin, flag_on, github, inventory  # noqa: F401
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -754,8 +755,8 @@ async def test_a_saved_plan_is_read_in_its_own_organization_without_its_investig
     assert [app["name"] for app in plan["snapshot"]["applications"]] == ["MCP plan app 0", "MCP plan app 1"]
     assert plan["applicationsPagination"] == {"page": 1, "pageSize": 2, "total": 3, "hasMore": True}
     assert plan["snapshot"]["operatorReview"]["owner"] == "Desktop team"
-    assert plan["withheld"] == ["research", "sha256"]
-    assert "research" not in plan and "sha256" not in plan
+    assert plan["withheld"] == ["research", "sha256", "snapshot.organization", "snapshot.applications.options.url"]
+    assert "research" not in plan and "sha256" not in plan and "organization" not in plan["snapshot"]
     # The whole MCP answer, text copy included, holds nothing the investigation wrote.
     assert RESEARCH_MARKER not in json.dumps(result) and "priorities" not in json.dumps(result)
     async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
@@ -867,12 +868,20 @@ async def test_a_listed_attribute_key_is_read_by_both_tools_and_configured_choic
     from app.changes.derive import merge_policy_settings
     from app.core.database import session_for_tenant
     from app.mdm.jamf.contract import canonicalize_extension_attribute_definition, canonicalize_smart_group
-    from app.models.schema import MdmConnection
+    from app.models.schema import ChangePolicy, MdmConnection
     from app.observations.ledger import record_observation
 
     choices = [f"Choice {n:02d}" for n in range(30)]
     definition = {"id": "1", "name": "MCP choices", "inputType": {"type": "POPUP", "popupChoices": choices}}
     async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        # Allowing value charts below writes this organization's one change-policy row, which other
+        # test files insert plainly. It is put back as it was found.
+        policy = await db.scalar(select(ChangePolicy))
+        policy_before = policy and {
+            "version": policy.version,
+            "overrides": dict(policy.overrides),
+            "updated_at": policy.updated_at,
+        }
         connection = MdmConnection(name=f"{mcp_env['prefix']} attributes", provider="jamf", base_url="https://example.invalid")
         db.add(connection)
         await db.flush()
@@ -903,6 +912,14 @@ async def test_a_listed_attribute_key_is_read_by_both_tools_and_configured_choic
         assert keys == sorted(keys) and len(set(keys)) == len(keys) == listed["total"]
         mine = [key for key in keys if key in (f"ea:{cid}:1", f"group:{cid}:1")]
         assert mine == [f"ea:{cid}:1", f"group:{cid}:1"]
+
+        # The group as the list route answers it: the row is an allowlist, without the advisory cost rank.
+        groups = await read("list_groups", {"connection_id": cid})
+        assert [(row["mdmConnectionId"], row["id"]) for row in groups["items"]] == [(cid, "1")]
+        assert set(groups["items"][0]) == {
+            *("mdmConnectionId", "id", "name", "smartGroup", "siteId", "members", "notMembers", "unknown"),
+            *("criteriaCount", "lastDefinitionChange", "departedAt"),
+        }
         for key in (*mine, next(key for key in keys if key.startswith("field:"))):
             for name in ("get_attribute_breakdown", "get_attribute_history"):
                 await read(name, {"key": key})
@@ -919,7 +936,90 @@ async def test_a_listed_attribute_key_is_read_by_both_tools_and_configured_choic
     finally:
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
             await db.execute(delete(MdmConnection).where(MdmConnection.id == cid))
+            if policy_before is None:
+                await db.execute(delete(ChangePolicy))
+            else:
+                await db.execute(update(ChangePolicy).values(**policy_before))
             await db.commit()
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        policy = await db.scalar(select(ChangePolicy))
+        after = policy and {"version": policy.version, "overrides": dict(policy.overrides), "updated_at": policy.updated_at}
+        assert after == policy_before
+
+
+def _key_paths(node, prefix=""):
+    """Every key in a JSON value, by its path from the top; a list's entries share their list's path."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield prefix + key
+            yield from _key_paths(value, f"{prefix}{key}.")
+    elif isinstance(node, list):
+        for item in node:
+            yield from _key_paths(item, prefix)
+
+
+async def test_a_plan_the_product_built_and_reviewed_is_read_by_the_allowlist(
+    mcp_env,
+    db,
+    inventory,  # noqa: F811
+    admin,  # noqa: F811
+    flag_on,  # noqa: F811
+    monkeypatch,
+):
+    """`_PLAN_SNAPSHOT` in `app.mcp.tools` is written by hand, key by key. This holds it to what
+    the product writes: a plan built by `build_snapshot` and reviewed through the review route,
+    read over MCP. Every key the saved plan holds, at every level, is either in the tool's answer
+    or one of the paths `withheld` names. So a key the product gains later fails here until someone
+    decides which it is, and a key misspelled in the allowlist fails here too. The patch catalog
+    address is a mirror's, and it is nowhere in what the connection receives."""
+    from app.core import patch_plans
+    from app.models.schema import ApplicationPatchPlan, InstalledApp, JamfPatchTitle
+
+    connection, app_hash, _ = inventory
+    monkeypatch.setattr(patch_plans.settings, "jamf_patch_base_url", "https://patch-mirror.corp.example:8443/jamf/v1")
+    title_id = "mcp-plan-" + uuid4().hex
+    db.add(JamfPatchTitle(id=title_id, name="Alpha", current_version="3.0", last_modified="test-revision"))
+    for row in (await db.scalars(select(InstalledApp).where(InstalledApp.app_hash == app_hash))).all():
+        row.jamf_title_ids, row.ea_assumed, row.last_patch_check_at = [title_id], False, datetime.now(UTC)
+    await db.commit()
+    base, plan_id = "/api/application-patch-plans", None
+    try:
+        built = await admin.post(
+            base, json={"appHashes": [app_hash], "scope": {"connectionId": connection}, "applicationScope": {"q": "Alpha"}}
+        )
+        assert built.status_code == 201, built.text
+        plan_id = built.json()["id"]
+        review = {"revision": built.json()["revision"], "owner": "Desktop team", "window": "Saturday night"}
+        assert (await admin.patch(f"{base}/{plan_id}", json=review)).status_code == 200
+        body = (await admin.get(f"{base}/{plan_id}")).json()
+        sources = {option["source"] for option in body["snapshot"]["applications"][0]["options"]}
+        assert sources == {"Jamf Patch", "Fleet"} and body["snapshot"]["operatorReview"]["owner"] == "Desktop team"
+        assert "patch-mirror.corp.example:8443" in json.dumps(body)  # The route shows the plan's reader the mirror.
+
+        token = await _mint(mcp_env["browser"])
+        result = await _call(mcp_env["client"], token["token"], "get_patch_plan", {"plan_id": plan_id, "page_size": 200})
+        assert result.get("isError") is not True, result
+        answer = result["structuredContent"]["data"]
+        saved, answered = set(_key_paths(body)), set(_key_paths(answer))
+        left_out = {path for path in saved - answered if not path.startswith("research.")}
+        assert left_out == set(answer["withheld"])
+        assert answered - saved == {"withheld", "applicationsPagination"} | {
+            f"applicationsPagination.{key}" for key in ("page", "pageSize", "total", "hasMore")
+        }
+        expected = json.loads(json.dumps(body["snapshot"]))
+        del expected["organization"]
+        for application in expected["applications"]:
+            for option in application["options"]:
+                del option["url"]
+        assert answer["snapshot"] == expected  # What is kept is kept as saved.
+        # The whole MCP answer, text copy included.
+        assert "patch-mirror" not in json.dumps(result) and "corp.example" not in json.dumps(result)
+    finally:
+        await db.rollback()
+        if plan_id:
+            await db.execute(delete(ApplicationPatchPlan).where(ApplicationPatchPlan.id == plan_id))
+        await db.execute(delete(JamfPatchTitle).where(JamfPatchTitle.id == title_id))
+        await db.commit()
 
 
 async def test_patch_delay_reads_answer_or_refuse_in_the_tools_own_words(mcp_env):

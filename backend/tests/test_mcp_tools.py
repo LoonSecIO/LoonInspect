@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import inspect
 import json
 import re
 import typing
@@ -16,6 +18,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import TypeAdapter, ValidationError
 from starlette.applications import Starlette
 
+from app.api import patch_policy
 from app.changes.policy import EffectivePolicy
 from app.core import patch_policy_timelines as timelines
 from app.core import patch_policy_views as views
@@ -26,7 +29,7 @@ from app.core.permissions import Permission
 from app.mcp import server
 from app.mcp.dispatch import APIError
 from app.mcp.policy import ALLOWED_SCOPES
-from app.mcp.tools import TOOLS, WALK_PAGE_SIZE, AttributeKey, PatchDelayComparison
+from app.mcp.tools import TOOLS, WALK_PAGE_SIZE, WALK_PAGES, WALK_ROWS, AttributeKey, PatchDelayComparison
 from app.schemas.patch_policy import PatchPolicyWalkOut
 
 APP = "a" * 32
@@ -366,6 +369,8 @@ async def test_mutations_use_only_fixed_existing_actions_and_do_not_retry(name, 
         ("get_patch_delay_comparison", {"app": "browser", "calendar": "complete", "stop": "30d-or-kev"}),
         ("get_patch_delay_comparison", {"app": "browser", "calendar": None}),
         ("get_patch_delay_comparison", {"app": "browser", "page_size": 51}),
+        ("get_patch_delay_comparison", {"app": "browser", "page": 40001}),
+        ("get_patch_delay_comparison", {"app": "browser", "page": 0}),
         ("list_attributes", {"origin": "jamf_group"}),
         ("get_attribute_breakdown", {}),
         ("get_attribute_breakdown", {"key": "ea:3:12/script"}),
@@ -517,7 +522,10 @@ def test_every_plan_attribute_and_group_tool_names_what_it_discloses():
         "plan author email address",
         "operator review notes and reviewer email address",
         "device scope conditions",
+        "application filter conditions",
+        "connection identifiers and names",
         "vulnerability assessments",
+        "corpus date and release",
     } <= disclosed["get_patch_plan"]
     assert {"bundle identifiers", "release-date source states"} <= disclosed["list_patch_delay_apps"]
     assert {"CVE identifiers, severities and dates", "modelled exposure counts"} <= disclosed["get_patch_delay_comparison"]
@@ -531,6 +539,46 @@ def test_every_plan_attribute_and_group_tool_names_what_it_discloses():
 
 
 def _plan() -> dict:
+    """A saved plan as the route answers it, with every key `build_snapshot` and the review route write."""
+
+    def application(n: int) -> dict:
+        return {
+            "appHash": f"{n:032x}",
+            "name": f"App {n}",
+            "bundleId": f"com.example.app{n}",
+            "devices": 3,
+            "vulnerabilities": {"assessment": "covered", "counts": {"critical": 1, "high": 2}, "assessedDeviceCount": 3},
+            "status": "draft",
+            "targetVersion": "3.0",
+            "versions": [{"version": "2.0", "shortVersion": "2.0", "devices": 3, "relation": "older", "patchEvaluatedAt": None}],
+            "options": [
+                {
+                    "source": "Jamf Patch",
+                    "status": "catalog_match",
+                    "title": f"App {n}",
+                    "reference": "0AB",
+                    "targetVersion": "3.0",
+                    "url": "https://patch-mirror-marker.corp.example:8443/jamf/v1/patch/0AB",
+                    "observedAt": "2026-11-30T08:00:00+00:00",
+                    "sourceRevision": "revision-1",
+                    "detail": "Public title match.",
+                },
+                {
+                    "source": "Fleet",
+                    "status": "identity_review",
+                    "title": f"App {n}",
+                    "reference": f"app-{n}",
+                    "targetVersion": "3.0",
+                    "url": f"https://github.com/fleetdm/fleet/blob/main/ee/maintained-apps/outputs/app-{n}/darwin.json",
+                    "observedAt": "2026-11-30T08:00:00+00:00",
+                    "sourceRevision": "a" * 40,
+                    "detail": "Public maintained-app metadata.",
+                },
+            ],
+            "gaps": ["Installomator has not been investigated for this plan."],
+            "steps": [f"Confirm App {n}'s bundle identifier."],
+        }
+
     return {
         "id": PLAN,
         "title": "Browsers, week 50",
@@ -538,12 +586,39 @@ def _plan() -> dict:
         "createdBy": "analyst@example.com",
         "revision": 4,
         "snapshot": {
-            "organization": "Example",
+            "organization": "Organization Marker Holdings",
             "asOf": "2026-12-01T10:00:00+00:00",
-            "scopeDescription": "All Macs",
-            "applications": [{"appHash": f"{n:032x}", "name": f"App {n}", "gaps": [], "steps": []} for n in range(5)],
-            "operatorReview": {"owner": "Desktop team", "recordedBy": "analyst@example.com"},
+            "scope": {"connectionId": 3, "match": "all", "rules": [{"field": "contact", "operator": "within", "value": "14"}]},
+            "scopeDescription": ["Connection 3", "Checked in within 14 days"],
+            "applicationScope": {"q": "browser", "severities": ["critical"], "hasKev": False},
+            "applicationScopeDescription": "Name contains browser; critical findings",
+            "vulnerabilitySource": {"asOf": "2026-11-30T00:00:00+00:00", "release": "sig-0123"},
+            "scopedDevices": 10,
+            "applicationDevices": 3,
+            "sources": [
+                {
+                    "connectionId": 3,
+                    "name": "Jamf Pro",
+                    "mdm": "Jamf Pro",
+                    "devices": 10,
+                    "oldestInventoryAt": "2026-11-01T00:00:00+00:00",
+                    "newestInventoryAt": "2026-12-01T09:00:00+00:00",
+                    "unknownInventoryDates": 0,
+                }
+            ],
+            "applications": [application(n) for n in range(5)],
+            "status": "Draft - operator review required",
             "limitations": ["This report documents proposed patch work."],
+            "operatorReview": {
+                "owner": "Desktop team",
+                "window": "Saturday",
+                "pilot": "",
+                "recovery": "",
+                "exceptions": "",
+                "approval": "",
+                "recordedBy": "analyst@example.com",
+                "recordedAt": "2026-12-02T10:00:00+00:00",
+            },
         },
         "researchStatus": "completed",
         "researchStartedAt": "2026-12-01T10:05:00+00:00",
@@ -566,6 +641,7 @@ async def test_a_saved_plan_is_read_without_its_investigation_or_the_checksum_ov
     """`application_patch_plans.research` is the one place the product stores what a model returned
     for a plan (docs/ai-threat-model.md, "Patch plan research boundary"). No MCP tool reads it."""
     data = _plan()
+    stored = copy.deepcopy(data)
     request = AsyncMock(return_value=data)
     result = await TOOLS["get_patch_plan"].execute({"plan_id": PLAN, "page": 2, "page_size": 2}, request)
     request.assert_awaited_once_with("GET", f"/api/application-patch-plans/{PLAN}", params=None)
@@ -573,7 +649,7 @@ async def test_a_saved_plan_is_read_without_its_investigation_or_the_checksum_ov
         *("id", "title", "createdAt", "createdBy", "revision", "researchStatus", "researchStartedAt", "snapshot"),
         *("applicationsPagination", "withheld"),
     }
-    assert result["withheld"] == ["research", "sha256"]
+    assert result["withheld"][:2] == ["research", "sha256"]
     assert result["researchStatus"] == "completed"  # That an investigation ran is said; what it found is not.
     assert [app["name"] for app in result["snapshot"]["applications"]] == ["App 2", "App 3"]
     assert result["applicationsPagination"] == {"page": 2, "pageSize": 2, "total": 5, "hasMore": True}
@@ -582,13 +658,69 @@ async def test_a_saved_plan_is_read_without_its_investigation_or_the_checksum_ov
     serialized = json.dumps(result)
     for withheld in ("marker", "priorities", "promptSha256", "reportedModel", "c" * 64, "d" * 64):
         assert withheld not in serialized
-    assert len(data["snapshot"]["applications"]) == 5 and "research" in data  # The API's answer is not mutated.
+    assert data == stored  # The API's answer is not mutated.
+
+
+async def test_a_saved_plans_snapshot_is_cut_to_what_is_named_and_says_what_it_leaves_out():
+    """A catalog option's `url` is built from this instance's patch catalog address, so it names a
+    mirror where one is configured, and no connection is granted that (the dispatcher says so of
+    every refusal). The organization's name is in no other tool's answer. Both stay behind and
+    `withheld` names them. Everything else the plan saved comes back as saved."""
+    data = _plan()
+    result = await TOOLS["get_patch_plan"].execute({"plan_id": PLAN, "page_size": 200}, AsyncMock(return_value=data))
+    assert result["withheld"] == ["research", "sha256", "snapshot.organization", "snapshot.applications.options.url"]
+    expected = copy.deepcopy(data["snapshot"])
+    del expected["organization"]
+    for application in expected["applications"]:
+        for option in application["options"]:
+            del option["url"]
+    assert result["snapshot"] == expected
+    assert [len(application["options"]) for application in result["snapshot"]["applications"]] == [2] * 5
+    serialized = json.dumps(result)
+    for withheld in ("patch-mirror-marker", "corp.example", "github.com", "Organization Marker"):
+        assert withheld not in serialized
+    # The tool says what it discloses: each kind of thing the snapshot holds is in its list.
+    disclosed = set(TOOLS["get_patch_plan"].disclosure)
+    assert {"application filter conditions", "corpus date and release", "connection identifiers and names"} <= disclosed
 
 
 async def test_a_field_the_plan_route_gains_later_stays_out_until_it_is_reviewed():
-    request = AsyncMock(return_value={**_plan(), "aiSummary": "model text", "recommendations": [{"rank": 1}]})
-    result = await TOOLS["get_patch_plan"].execute({"plan_id": PLAN}, request)
+    """At every level: the plan, its snapshot, and each record inside the snapshot."""
+    data = {**_plan(), "aiSummary": "model text", "recommendations": [{"rank": 1}]}
+    snapshot = data["snapshot"]
+    snapshot.update({"jamfBaseUrl": "https://later-marker.example", "notes": {"later": "later-marker"}})
+    snapshot["vulnerabilitySource"]["feedHost"] = "later-marker.example"
+    snapshot["sources"][0]["baseUrl"] = "https://later-marker.example"
+    snapshot["operatorReview"]["laterField"] = "later-marker"
+    for application in snapshot["applications"]:
+        application["laterField"] = "later-marker"
+        application["versions"][0]["path"] = "/Applications/later-marker.app"
+        application["options"][0]["mirror"] = "later-marker.example"
+    result = await TOOLS["get_patch_plan"].execute({"plan_id": PLAN, "page_size": 200}, AsyncMock(return_value=data))
     assert "aiSummary" not in result and "recommendations" not in result
+    assert "later" not in json.dumps(result)
+    assert len(result["snapshot"]["applications"]) == 5 and result["snapshot"]["sources"][0]["connectionId"] == 3
+
+
+async def test_a_plan_saved_in_an_older_or_an_unexpected_shape_is_read_without_error():
+    """A snapshot is stored as it was built, so an older plan can lack keys a newer one has. What
+    is there and named comes back; a value that is not the kind its place holds is left out."""
+    sparse = {**_plan(), "snapshot": {"organization": "Organization Marker", "asOf": "2025-01-01T00:00:00+00:00"}}
+    result = await TOOLS["get_patch_plan"].execute({"plan_id": PLAN}, AsyncMock(return_value=sparse))
+    assert result["snapshot"] == {"asOf": "2025-01-01T00:00:00+00:00", "applications": []}
+    assert result["applicationsPagination"] == {"page": 1, "pageSize": 50, "total": 0, "hasMore": False}
+
+    odd = _plan()
+    odd["snapshot"].update({"sources": "Jamf Pro at https://odd-marker.example", "vulnerabilitySource": None})
+    odd["snapshot"]["operatorReview"] = ["odd-marker"]
+    odd["snapshot"]["applications"][0]["options"] = {"url": "https://odd-marker.example"}
+    odd["snapshot"]["applications"][1] = "odd-marker"
+    result = await TOOLS["get_patch_plan"].execute({"plan_id": PLAN, "page_size": 200}, AsyncMock(return_value=odd))
+    assert "odd-marker" not in json.dumps(result)
+    assert (result["snapshot"]["sources"], result["snapshot"]["vulnerabilitySource"]) == (None, None)
+    assert result["snapshot"]["operatorReview"] is None and result["snapshot"]["applications"][0]["options"] is None
+    assert [application["name"] for application in result["snapshot"]["applications"]] == ["App 0", "App 2", "App 3", "App 4"]
+    assert result["applicationsPagination"]["total"] == 4
 
 
 async def test_saved_plans_and_the_attribute_registry_page_a_whole_list_answer():
@@ -693,15 +825,71 @@ async def test_a_breakdown_holds_no_more_rows_than_its_limit_and_pages_the_rest(
     )
 
 
+def _group_row(n: int) -> dict:
+    """One row of the group list as the route answers it (`GroupOut`)."""
+    return {
+        "mdmConnectionId": 3,
+        "id": str(n),
+        "name": f"Group {n}",
+        "smartGroup": True,
+        "siteId": None,
+        "members": n,
+        "notMembers": 4,
+        "unknown": 1,
+        "criteriaCount": 2,
+        "lastDefinitionChange": "2026-11-01T00:00:00+00:00",
+        "departedAt": None,
+        "costRank": n + 1,
+    }
+
+
+async def test_a_breakdown_of_a_withheld_attribute_says_its_other_counts_are_not_counted():
+    """For an identifier or personal attribute the route returns no values and counts none as
+    "other": its zeros beside `distinctCount: 4` would read as no other values. The tool answers
+    null for the two, and leaves them as counted for an attribute whose values are shown."""
+    withheld = {**BREAKDOWN, "rows": [], "unique": True, "distinctCount": 4, "otherValues": 0, "otherDevices": 0}
+    result = await TOOLS["get_attribute_breakdown"].execute(
+        {"key": "field:hardware.serialNumber"}, AsyncMock(return_value=withheld)
+    )
+    assert (result["rows"], result["unique"], result["distinctCount"]) == ([], True, 4)
+    assert (result["otherValues"], result["otherDevices"]) == (None, None)
+    assert result["rowsPagination"] == {"page": 1, "pageSize": 25, "total": 0, "hasMore": False}
+    assert withheld["otherValues"] == 0  # The route's answer is not mutated.
+
+    shown = {**BREAKDOWN, "rows": [{"value": "MacBookPro18,3", "count": 5}], "otherValues": 0, "otherDevices": 0}
+    result = await TOOLS["get_attribute_breakdown"].execute({"key": "field:hardware.model"}, AsyncMock(return_value=shown))
+    assert (result["unique"], result["otherValues"], result["otherDevices"]) == (False, 0, 0)
+    description = TOOLS["get_attribute_breakdown"].description
+    assert "unique is true" in description and "otherValues and otherDevices are null" in description
+
+
 async def test_groups_are_counted_for_the_fleet_or_one_connection_and_paged():
-    groups = {"items": [{"mdmConnectionId": 3, "id": str(n), "members": n, "unknown": 1} for n in range(3)], "total": 3}
+    groups = {"items": [_group_row(n) for n in range(3)], "total": 3}
     request = AsyncMock(return_value=groups)
     result = await TOOLS["list_groups"].execute({"connection_id": 3, "page": 2, "page_size": 2}, request)
-    assert result == {"items": groups["items"][2:], "page": 2, "pageSize": 2, "total": 3, "hasMore": False}
+    kept = {key: value for key, value in _group_row(2).items() if key != "costRank"}
+    assert result == {"items": [kept], "page": 2, "pageSize": 2, "total": 3, "hasMore": False}
     request.assert_awaited_once_with("GET", "/api/groups", params={"deviceScope": SCOPE_3})
     request.reset_mock()
     await TOOLS["list_groups"].execute({}, request)
     request.assert_awaited_once_with("GET", "/api/groups", params=None)
+
+
+async def test_a_group_row_is_an_allowlist_without_the_advisory_cost_rank():
+    """`costRank` is a smart group's place in an advisory ordering. The cost page serves that
+    ordering with the heuristic's name and a caveat, because a consumer that never opens the page
+    would quote it as a measurement. A list row carries neither, so the rank stays in the product,
+    and so does a field the route gains later."""
+    rows = [{**_group_row(n), "laterField": "later-marker"} for n in range(2)]
+    result = await TOOLS["list_groups"].execute({}, AsyncMock(return_value={"items": rows, "total": 2}))
+    assert [set(row) for row in result["items"]] == [set(_group_row(0)) - {"costRank"}] * 2
+    assert "costRank" not in json.dumps(result) and "later" not in json.dumps(result)
+    assert not any("cost" in field for field in TOOLS["list_groups"].disclosure)
+    # Every field of the route's row is either returned or the one left out: a new one fails here.
+    from app.schemas.smart_groups import GroupOut
+
+    served = {field.alias or name for name, field in GroupOut.model_fields.items()}
+    assert served == set(_group_row(0))
 
 
 async def test_group_detail_pages_criteria_and_definition_changes_and_keeps_the_three_counts():
@@ -806,11 +994,33 @@ async def test_patch_delay_apps_keep_null_when_no_data_answers_rather_than_an_em
     assert result == {"feed": {"state": "tier_off", "asOf": None, "coverageSince": None, "until": None}, "apps": None}
 
 
-def _walk(first: int, count: int, *, total: int, stop: str | None, run: str = "run-1") -> dict:
+def _walk(first: int, count: int, *, total: int, stop: str | None, run: str = "run-1", excluded: int = 2) -> dict:
     stops = ("0d", "7d", "never")
     return {
         "kind": "patch_policy_walk",
         "run_id": run,
+        "inputs": {
+            "app": "browser",
+            "track": "browser/release",
+            "timeline": {
+                "source": "public",
+                "ids": ["0AB"],
+                "matched": 40,
+                "unmatched": [],
+                "other_track": 0,
+                "other_track_versions": [],
+                "other_channels": [],
+                "in_reach": {"observations": 40, "unmatched": []},
+            },
+        },
+        "exclusions": {
+            "by_reason": {"rejected": excluded, "excluded_platform": 0},
+            "cves": [
+                {"cve_id": f"CVE-2098-{n:04d}", "reason": "rejected", "published": "2026-02-13", "detail": "Rejected by its CNA."}
+                for n in range(excluded)
+            ],
+            "before_window_by_reason": {"rejected": 1},
+        },
         "counts": {"in_window": total},
         "window": {"since": "2024-12-01", "until": "2026-11-30", "days": 730},
         "definitions": {"join": "How versions are joined."},
@@ -862,6 +1072,7 @@ async def test_patch_delay_comparison_keeps_every_delays_totals_and_one_delays_d
     for other in ("0d", "never"):
         assert "series" not in result["policies"][other] and "installs" not in result["policies"][other]
     assert (result["series_for"], result["intervals_for"]) == ("7d", "7d")
+    assert result["inputs"] == _walk(0, 0, total=0, stop=None)["inputs"]  # Short lists are the route's own.
     assert [row["cve_id"] for row in result["cves"]] == ["CVE-2099-0000", "CVE-2099-0001"]
     assert set(result["cves"][0]["outcomes"]) == {"0d", "7d", "never"}  # A CVE's outcome at every delay stays.
     assert result["cvesPagination"] == {"page": 1, "pageSize": 2, "total": 450, "hasMore": True}
@@ -915,7 +1126,7 @@ async def test_patch_delay_comparison_without_a_stop_returns_no_daily_series_and
     request.assert_awaited_once_with(
         "GET", "/api/patch-policy/walk", params={"app": "browser", "source": "public", "years": 2, "page": 1}
     )
-    assert result["series_for"] is None
+    assert (result["series_for"], result["intervals_for"]) == (None, None)
     assert not any("series" in row or "installs" in row for row in result["policies"].values())
     assert result["cvesPagination"] == {"page": 1, "pageSize": 25, "total": 3, "hasMore": False}
 
@@ -943,6 +1154,73 @@ async def test_patch_delay_comparison_reads_two_route_pages_when_its_own_page_sp
     result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 4, "page_size": 50}, request)
     request.assert_awaited_once()  # Rows 150 to 199 end with the first route page.
     assert [row["cve_id"] for row in result["cves"]] == [f"CVE-2099-{n:04d}" for n in range(150, 200)]
+
+
+async def test_patch_delay_comparison_pages_the_excluded_cves_beside_the_counted_ones():
+    """The route answers every CVE it excluded on every page of the counted ones: 120 excluded are
+    120 rows whatever the page is, and no argument narrows them. The tool pages both lists by the
+    same `page` and `page_size`, so no answer holds more of either than a page, and it keeps the
+    counts by reason whole."""
+    route = _walk(0, 60, total=60, stop=None, excluded=120)
+    request = AsyncMock(return_value=route)
+    first = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page_size": 50}, request)
+    assert [row["cve_id"] for row in first["exclusions"]["cves"]] == [f"CVE-2098-{n:04d}" for n in range(50)]
+    assert first["exclusions"]["cvesPagination"] == {"page": 1, "pageSize": 50, "total": 120, "hasMore": True}
+    assert first["cvesPagination"] == {"page": 1, "pageSize": 50, "total": 60, "hasMore": True}
+    assert first["exclusions"]["by_reason"] == {"rejected": 120, "excluded_platform": 0}
+    assert first["exclusions"]["before_window_by_reason"] == {"rejected": 1}
+
+    # The counted rows end on page 2. The excluded ones go on to page 3, which the route still answers.
+    third = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 3, "page_size": 50}, request)
+    assert third["cves"] == [] and third["cvesPagination"] == {"page": 3, "pageSize": 50, "total": 60, "hasMore": False}
+    assert [row["cve_id"] for row in third["exclusions"]["cves"]] == [f"CVE-2098-{n:04d}" for n in range(100, 120)]
+    assert third["exclusions"]["cvesPagination"] == {"page": 3, "pageSize": 50, "total": 120, "hasMore": False}
+
+    one = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page_size": 1}, request)
+    assert (len(one["cves"]), len(one["exclusions"]["cves"])) == (1, 1)
+    assert len(route["exclusions"]["cves"]) == 120  # The route's answer is not mutated.
+
+
+async def test_patch_delay_comparison_cuts_each_list_of_versions_and_counts_what_it_cut():
+    """A Jamf or Fleet catalog can hold thousands of versions the track does not. The route lists
+    them whole in `inputs.timeline`. The tool shows the first fifty of each list and counts the
+    rest beside it, and a list within fifty is the route's own."""
+    route = _walk(0, 3, total=3, stop=None)
+    timeline = route["inputs"]["timeline"]
+    timeline["unmatched"] = [f"1.0.{n}" for n in range(120)]
+    timeline["in_reach"]["unmatched"] = [f"2.0.{n}" for n in range(51)]
+    timeline["other_track_versions"] = [f"3.0.{n}" for n in range(50)]
+    timeline["other_channels"] = [{"id": "beta", "label": "Beta", "count": 70, "versions": [f"4.0.{n}" for n in range(70)]}]
+    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser"}, AsyncMock(return_value=route))
+    cut = result["inputs"]["timeline"]
+    assert (cut["unmatched"], cut["unmatched_total"]) == ([f"1.0.{n}" for n in range(50)], 120)
+    assert (cut["in_reach"]["unmatched"], cut["in_reach"]["unmatched_total"]) == ([f"2.0.{n}" for n in range(50)], 51)
+    assert cut["other_track_versions"] == timeline["other_track_versions"] and "other_track_versions_total" not in cut
+    assert (len(cut["other_channels"][0]["versions"]), cut["other_channels"][0]["versions_total"]) == (50, 70)
+    assert (cut["ids"], cut["matched"], cut["in_reach"]["observations"]) == (["0AB"], 40, 40)
+    assert result["inputs"]["app"] == "browser" and len(timeline["unmatched"]) == 120  # Not mutated.
+
+
+def test_the_delay_comparison_takes_no_page_the_route_refuses():
+    """The route answers `WALK_PAGES` pages of `WALK_PAGE_SIZE` rows and refuses a later one with
+    422, which would reach the caller as the general sentence about arguments. The tool's last page
+    ends where the route's does."""
+    page = inspect.signature(patch_policy.patch_policy_walk).parameters["page"].default
+    assert next(bound.le for bound in page.metadata if hasattr(bound, "le")) == WALK_PAGES
+    schema = PatchDelayComparison.model_json_schema()["properties"]
+    assert schema["page"]["maximum"] == WALK_PAGES * WALK_PAGE_SIZE // WALK_ROWS == 40_000
+    assert schema["page_size"]["maximum"] == WALK_ROWS
+    for size in (1, 7, 25, 49, WALK_ROWS):
+        last_row = schema["page"]["maximum"] * size  # The row after the last one the last page can hold.
+        assert (last_row - 1) // WALK_PAGE_SIZE + 1 <= WALK_PAGES
+
+
+async def test_the_delay_comparisons_last_page_is_one_the_route_answers():
+    request = AsyncMock(return_value=_walk(0, 0, total=8, stop=None))
+    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 40_000, "page_size": 50}, request)
+    request.assert_awaited_once()
+    assert request.call_args.kwargs["params"]["page"] == WALK_PAGES
+    assert result["cves"] == [] and result["cvesPagination"] == {"page": 40_000, "pageSize": 50, "total": 8, "hasMore": False}
 
 
 async def test_patch_delay_comparison_refuses_a_page_joined_from_two_different_walks():
@@ -994,22 +1272,35 @@ async def test_the_delay_comparison_reads_the_walk_as_the_route_serves_it_and_it
         else:
             assert kept == {key: value for key, value in outcome.items() if key not in ("series", "installs")}
             assert kept["exposure_days"] == outcome["exposure_days"]
-    untouched = ("inputs", "window", "counts", "exclusions", "definitions", "clocks", "check", "policy_refusals")
+    untouched = ("inputs", "window", "counts", "definitions", "clocks", "check", "policy_refusals")
     assert {key: result[key] for key in untouched} == {key: route[key] for key in untouched}
-    assert (result["series_for"], result["run_id"]) == ("7d", route["run_id"])
+    # This track excludes two CVEs, so the one page holds them all, as the route lists them.
+    excluded = route["exclusions"]["cves"]
+    assert excluded and result["exclusions"] == {
+        **route["exclusions"],
+        "cvesPagination": {"page": 1, "pageSize": 25, "total": len(excluded), "hasMore": False},
+    }
+    assert (result["series_for"], result["intervals_for"], result["run_id"]) == ("7d", "7d", route["run_id"])
 
-    # The largest page the tool accepts, every row as large as the largest this walk has, fits a result.
+    # The largest page the tool accepts fits a result: every counted row as large as the largest
+    # this walk has, a full page of excluded rows out of 1,500, and 1,500 unmatched versions.
     largest = max(route["cves"], key=lambda row: len(json.dumps(row)))
-    full = {**route, "cves": [largest] * 50, "cves_page": {**route["cves_page"], "total": 50, "pages": 1}}
+    full = copy.deepcopy({**route, "cves": [largest] * 50, "cves_page": {**route["cves_page"], "total": 50, "pages": 1}})
+    full["exclusions"]["cves"] = [max(excluded, key=lambda row: len(json.dumps(row)))] * 1500
+    full["inputs"]["timeline"]["unmatched"] = [f"100.0.{n}.0" for n in range(1500)]
+    assert _result_bytes(full["exclusions"]) > server.MAX_RESULT_BYTES  # The route's list alone is past the cap.
     result = await TOOLS["get_patch_delay_comparison"].execute({**arguments, "page_size": 50}, AsyncMock(return_value=full))
-    assert len(result["cves"]) == 50
+    assert (len(result["cves"]), len(result["exclusions"]["cves"])) == (50, 50)
+    assert result["exclusions"]["cvesPagination"] == {"page": 1, "pageSize": 50, "total": 1500, "hasMore": True}
+    assert result["inputs"]["timeline"]["unmatched_total"] == 1500
     assert _result_bytes(result) < server.MAX_RESULT_BYTES
 
 
 async def test_the_delay_comparison_names_no_series_for_a_policy_the_walk_refused():
     """A policy definition the walk cannot run on the data is in `policy_refusals`, never in
-    `policies`, while `intervals_for` still names it. No series is in the answer then, so
-    `series_for` is null: it never names a policy the answer has no series for."""
+    `policies`, while the route's `intervals_for` still names it. No series is in the answer then
+    and no CVE row carries intervals for it, so `series_for` and `intervals_for` are both null:
+    neither names a policy the answer holds nothing for."""
     document = json.loads(FROZEN_DOCUMENT.read_text())
     # A document that names no source of KEV dates, and whose published totals say so too: the
     # walk holds a refused definition to the published check as it holds a walked one. It is
@@ -1027,8 +1318,10 @@ async def test_the_delay_comparison_names_no_series_for_a_policy_the_walk_refuse
         assert route["intervals_for"] == stop
         arguments = {"app": "browser", "years": 3, "calendar": "reference", "stop": stop}
         result = await TOOLS["get_patch_delay_comparison"].execute(arguments, AsyncMock(return_value=route))
-        assert result["series_for"] == held
+        assert (result["series_for"], result["intervals_for"]) == (held, held)
         assert [name for name, outcome in result["policies"].items() if "series" in outcome] == ([held] if held else [])
+        with_intervals = {name for row in result["cves"] for name, outcome in row["outcomes"].items() if "intervals" in outcome}
+        assert with_intervals <= ({held} if held else set())
         assert result["policy_refusals"] == route["policy_refusals"]
         assert "kev-only" not in result["policies"] and "30d-or-kev" not in result["policies"]
 
