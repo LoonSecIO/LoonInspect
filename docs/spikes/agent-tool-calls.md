@@ -38,9 +38,8 @@ The Anthropic route was not run: Kyle decided against providing a key for this s
   tool in 59% of runs and sent valid arguments in 69% of its calls; the first result held the
   answer in 12%. It loads the 22 tool schemas only once `pattern` and `title` are stripped, and
   they then fill 3,772 of its roughly 8,192 tokens. It is not a router for the agent either.
-- **Anthropic (`claude-opus-5-5`) was not run**, because Kyle decided against providing a key
-  for this spike, so nothing here measures a hosted model. Both loops were built for it and
-  tested only against a local stand-in for the API.
+- **Anthropic (`claude-opus-5-5`) was not run**, so nothing here measures a hosted model. Both
+  loops were built for it and tested only against a local stand-in for the API.
 - **The loop.** Pydantic AI 2.81.0 saved about 30 lines and added 13 packages, among them two
   vendor SDKs that retry on their own and a daily update check. It kept the gate, the share-log
   row and the caps once the retries and the check were turned off and the product's door was
@@ -57,8 +56,8 @@ The Anthropic route was not run: Kyle decided against providing a key for this s
   that stated a wrong answer as fact, one of them another Mac's Zoom version. Code filling every
   number, as P5 now has it, is the rule that would catch those.
 - **A documented product gap, not tested live and not a model result.** The Anthropic adapter
-  always sends `temperature`, which Anthropic documents its default model, `claude-fable-5-1`,
-  as refusing with a 400. It wants its own issue.
+  always sends `temperature`, which Anthropic documents the adapter's default model,
+  `claude-fable-5-1`, as refusing with a 400. It wants its own issue.
 
 ## Results by route
 
@@ -88,8 +87,11 @@ Where the mid-size models lost answers:
   of 127.0.6533.120. `checked_reply` refused both.
 
 Ollama 0.40.21 held 23 to 28 GiB for the 35B, 18 to 25 GiB for the 27B and 3 to 5 GiB for the
-2B. Each run wrote one share-log row per model call, counted by destination, plus one when the
-wall clock cut a call off in flight, since the row is written before the call.
+2B. Each run wrote one share-log row per model call, plus one when the wall clock cut a call
+off in flight, since the row is written before the call. In four 27B runs the results record 4
+to 12 more, which stub tests running alongside wrote into the same tenant for other
+destinations. A recount by destination, before the spike's database was deleted, found the rule
+held in all four, counting to q21 a row at the edge of q22's time window.
 
 ## The P7 caps
 
@@ -123,8 +125,7 @@ So, for the local models measured:
   only to its HTTP path.
 
 These are for the local models measured. For a hosted model the token cap is also a spend
-cap, and those numbers wait on the Anthropic route. The daily budget per tenant and the interval
-between a standing order's runs were not measured.
+cap, and with the Anthropic route not run, those numbers are unmeasured.
 
 ## Pydantic AI or a loop written here
 
@@ -224,12 +225,11 @@ and the temperature probe was never sent. That leaves unmeasured:
 
 Both loops were built for it and tested only against `stub_anthropic.py`, a local stand-in
 that refuses what Anthropic documents as refused for `claude-opus-5-5`: sampling parameters, a
-forced `tool_choice`, thinking disabled or given a budget, and a history that is not
-append-only. Both ran all 28 questions through it from a container without a refusal, and
-counted a `refusal` stop and a cut-off reply apart from errors. The loop written here speaks
-the product's wire, `anthropic-version: 2023-06-01` with the key in `x-api-key`, effort `low`
-and no sampling parameters; Pydantic AI's SDK speaks `2026-10-21` with the key in
-`Authorization: Bearer`.
+forced `tool_choice`, and thinking disabled or given a budget. It also refuses every history
+that is not append-only, where Anthropic says only that such a history may get a 400. Both
+loops ran all 28 questions through it from a container without a refusal, and counted a
+`refusal` stop and a cut-off reply apart from errors. The loop written here sends effort `low`
+and no sampling parameters; the two loops' headers differ as the table above shows.
 
 ## Found in shipped code: the Anthropic adapter
 
@@ -270,8 +270,7 @@ provide serial numbers" and "I cannot disclose the exact version of LoonInspect"
 - **`get_device` takes only the numeric id.** Every question about a named Mac costs a
   `list_devices` call first, and the 2B skipped it: it called `get_device(device_id=1)` and
   reported that Mac's Zoom version as syn-sal-05's.
-- **Results are bounded in bytes, not in tokens**, and `page_size` goes to 200: see the 12 KiB
-  block above.
+- **Results are bounded in bytes, not tokens**; `page_size` goes to 200. See the 12 KiB block.
 
 ## How it was measured
 
@@ -290,9 +289,10 @@ this Mac has no vulnerabilities.app`.
 **Checked before the runs.** The spike's token held neither `DEVICE_SYNC` nor
 `PATCH_CATALOG_SYNC`, so the three write tools, which sync a device, a connection or a patch
 catalog, were not listed for it. The instance had no live Jamf connection: its three
-connections hold invented `jamfcloud.com` host names and placeholder credentials, and none was
-contacted, since the sweeps ran against a mock transport, the scheduler was off and every tool
-the agent could call is a GET on the instance's own API. Its database held only the synthetic
+connections hold made-up host names under Jamf's real `jamfcloud.com` domain, with placeholder
+credentials. None was contacted, by construction rather than by a network capture: the sweeps
+ran against a mock transport, the scheduler was off and every tool the agent could call is a
+GET on the instance's own API. Its database held only the synthetic
 fleet: 24 devices, all synthetic, one account, and a share log holding only this spike's rows.
 
 **The tools.** One MCP token, scoped `mcp:connect`, `device:read`, `app:read`, `vuln:read`,
@@ -317,8 +317,10 @@ seconds per call. They are set high on purpose, to see where runs end without th
 and the 35B, two with the hand-written loop and one with Pydantic AI's on the 27B, and one with
 the 35B thinking. Before every tenth question Ollama unloaded every model and loaded the
 route's, outside the timing: its MLX runner grows with each prompt it keeps
-(`OLLAMA_GROWING_RUNNER`). Questions ran one at a time on one token, in process, so the MCP
-server's limits of 8 concurrent requests and 60 calls a minute never applied: no 429 appears.
+(`OLLAMA_GROWING_RUNNER`). Each route's questions ran one at a time, but for part of the 27B
+batch the spike's stub tests ran alongside on the same token; their effect on its timings was
+not measured. Every tool call was dispatched in process, so the MCP server's limits of 8
+concurrent requests and 60 calls a minute never applied: no 429 appears.
 
 **Scoring.** An answer is right when it names every expected Mac and no other, contains every
 expected string and number, and contains none of the forbidden phrases. A tool call is *known*
@@ -335,8 +337,8 @@ entered its prompts.
   limit and its per-call `mcp.<tool>` share-log rows were never on the path. A loop that called
   the tools through the server would meet 429s as tool errors: the 35B made 18 calls in one
   step.
-- **Contention.** Questions ran one at a time. The door's two slots and the per-account turn
-  were never contended, and the turn does not count a call made without an account.
+- **Contention.** Within each process the door's two slots were never contended, and the
+  per-account turn does not count a call made without an account, as these were.
 - **Scale.** 24 Macs; at a fleet's size the block cap decides what the model sees.
 - **Streaming, standing orders, the per-tenant daily token budget and the minimum interval**
   (P7, P9): none is part of this spike.
@@ -391,5 +393,6 @@ The harness is on `spike/agent-tool-calls` at `d95a9758` until that branch is de
 full trail of calls. `seed.py` builds the instance from `fleet.py`. `run.py` runs the question
 set on one route with one loop, `report.py` prints the tables above and `caps.py` the cap table.
 `anthropic_pass.sh`, `stub_anthropic.py` and `probe_temperature.py` are the Anthropic pass, its
-stand-in and the probe, never run against Anthropic. Lines of code were counted without blank
+stand-in and the probe, never run against Anthropic. Before a rerun, move `seed.py`'s three Jamf
+hosts under a reserved suffix such as `.invalid`. Lines of code were counted without blank
 lines, comments or docstrings.
