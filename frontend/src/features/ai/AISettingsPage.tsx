@@ -876,6 +876,7 @@ export function AISettingsPage() {
           {result.outcome === "budget_exhausted_thinking" && (
             <p className="text-sm text-muted-foreground">{t.ai.budgetExhaustedHelp}</p>
           )}
+          {result.outcome === "refused" && <p className="text-sm text-muted-foreground">{t.ai.refusedHelp}</p>}
           {result.error && (
             <p className="text-sm text-destructive">
               {result.error.kind}

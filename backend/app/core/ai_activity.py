@@ -54,6 +54,7 @@ OUTCOMES = {
     "interrupted": "Interrupted",
     "empty": "Empty reply",
     "budget_exhausted_thinking": "Token budget exhausted before an answer",
+    "refused": "Declined by the provider",
     "failed": "Failed",
     "http_status": "Legacy HTTP refusal",
     "unreachable": "Legacy connection failure",
@@ -80,6 +81,7 @@ FAILURES = {
     "listener_unverified",
     "empty",
     "budget_exhausted_thinking",
+    "refused",
     "unusable",
     "unsupported",
 }
@@ -277,7 +279,9 @@ async def historical_groups(db, start, end):
             failed=n if row["outcome"] in FAILURES or final in FAILURES else 0,
             usefulReports=n if row["work_outcome"] or row["outcome"] != "answered" else 0,
             usefulResults=n if row["work_outcome"] == "completed" else 0,
-            unusable=n if final in ("unusable", "unsupported", "empty", "budget_exhausted_thinking", "malformed") else 0,
+            unusable=n
+            if final in ("unusable", "unsupported", "empty", "budget_exhausted_thinking", "refused", "malformed")
+            else 0,
             waitingTimeouts=n if row["outcome"] == "waiting_timeout" else 0,
             retries=row["retries"],
             fallbacks=row["fallbacks"],
