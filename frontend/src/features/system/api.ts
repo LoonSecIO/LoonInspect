@@ -1,8 +1,11 @@
 import { apiRequest } from "@/config/api";
 
-/** Why the check could not answer (#407, #819) — one of seven, never a blank. The one list that
- *  enumerates them, so a reason added here is one every test that walks them meets. */
-export const UPDATE_REASONS = ["disabled", "dev_build", "not_checked", "unreachable", "refused", "no_release", "unknown_commit"] as const;
+/** Why the check could not answer (#407, #819) — one of eight, never a blank. The one list that
+ *  enumerates them, so a reason added here is one every test that walks them meets. `managed` (#1115): a
+ *  configuration profile's UpdateAuthority MDM, which LoonInspect.app's shell passes as UPDATE_AUTHORITY=mdm. */
+export const UPDATE_REASONS = [
+  "disabled", "managed", "dev_build", "not_checked", "unreachable", "refused", "no_release", "unknown_commit"
+] as const;
 export type UpdateReason = (typeof UPDATE_REASONS)[number];
 
 /** A body the update check sends LoonSec's update service (#819), its keys in the order sent. */
@@ -38,7 +41,7 @@ export interface UpdateStatusResponse {
    *  while the check is off, on a development build, and on the `github` shape. */
   nextBody: UpdateCheckBody | null;
   /** When the next check is owed; one in the past is asked at the scheduler's next look. null while
-   *  nothing is asked (`disabled`, `dev_build`), or before the scheduler has made its row. */
+   *  nothing is asked (`disabled`, `managed`, `dev_build`), or before the scheduler has made its row. */
   nextCheckAt: string | null;
   /** An administrator is still to be told, once, that the check now asks LoonSec and is counted. */
   noticePending: boolean;

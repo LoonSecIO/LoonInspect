@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadDisplayName</key>
+			<string>LoonInspect updates</string>
+			<key>PayloadIdentifier</key>
+			<string>io.loonsec.looninspect.update-authority.settings</string>
+			<key>PayloadType</key>
+			<string>io.loonsec.looninspect</string>
+			<key>PayloadUUID</key>
+			<string>C7CFA060-3B45-45D3-A731-B6E6A5E8007B</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>UpdateAuthority</key>
+			<string>MDM</string>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>Your organization installs LoonInspect's updates on this Mac. LoonInspect does not check for, download or install updates itself while this profile is installed, and its Check for Updates… says who updates it. Removing the profile gives updates back to the app at its next launch.</string>
+	<key>PayloadDisplayName</key>
+	<string>LoonInspect: updates managed by your organization</string>
+	<key>PayloadIdentifier</key>
+	<string>io.loonsec.looninspect.update-authority</string>
+	<key>PayloadOrganization</key>
+	<string>Example Organization</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadScope</key>
+	<string>System</string>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>7471A5CE-3A0B-465E-9370-E8BC70447A6C</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>

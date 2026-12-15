@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,7 @@ else:
         "AppDelegate.swift",
         "WorkspacePrivacy.swift",
         "InAppUpdating.swift",
+        "ManagedSettings.swift",
         "StatusView.swift",
         "MacGuideWindow.swift",
         "ExportDestination.swift",
@@ -73,7 +75,10 @@ else:
         "WindowNavigationController.swift",
     ]
     harness_names = ["Fakes.swift", "Harness.swift", "FindHarness.swift", "NavigationHarness.swift", "UpdateHarness.swift"]
-    target = f"{platform.machine()}-apple-macosx13.0"
+    # The oldest macOS the app runs on (LSMinimumSystemVersion, #1113), so the delegate compiles as the app's does.
+    with open(args.source_dir.resolve() / "macos/shell/Info.plist", "rb") as handle:
+        minimum = plistlib.load(handle)["LSMinimumSystemVersion"]
+    target = f"{platform.machine()}-apple-macosx{minimum}"
     metadata = {
         "build_target": target,
         "source_sha256": {

@@ -36,7 +36,8 @@ class UpdateStatusOut(BaseModel):
     # is not vMAJOR.MINOR.PATCH, and the pages then link the list of releases.
     latest_tag: str | None = None
     release_url: str | None = None
-    # Why `update_available` is None: `disabled` (UPDATE_CHECK=false), `dev_build` (no
+    # Why `update_available` is None: `disabled` (UPDATE_CHECK=false), `managed` (UPDATE_AUTHORITY=mdm: a
+    # configuration profile hands LoonInspect.app's updates to the organization, #1115), `dev_build` (no
     # comparable commit in the stamp), `unreachable`, `refused` (403/429, usually the shared
     # rate limit), `no_release` (none published yet), `unknown_commit` (GitHub does not know
     # this build's commit), `not_checked` (no check of this build stored yet, #819). Null

@@ -20,6 +20,10 @@ protocol InAppUpdating: AnyObject {
     /// then installs nothing, or, in the moments Sparkle prepares the checked copy, installs it with nothing telling this
     /// app it will. The quit reads it, and asks first (#1089).
     var waitingToInstall: InAppUpdate.Waiting? { get }
+    /// A configuration profile took updates over (#1115) while an update waited for the quit. One whose Ready to Install
+    /// is still unanswered is cancelled, and nothing is installed. One whose Install and Relaunch was answered is already
+    /// under way, and goes ahead. Nil when nothing waits.
+    func dropWaitingInstall() -> InAppUpdate.Dropped?
 }
 
 /// What the updater asks of the window.
@@ -569,4 +573,82 @@ enum InAppUpdate {
 
     static let notOfferedLine = "in-app update: the window's page is told the feed offers nothing newer than this build, so "
         + "Settings › Support › Updates says the signed feed does not offer a newer release LoonSec's update service names"
+
+    // MARK: - updates an organization manages (#1115)
+
+    /// A person's answer in Sparkle's windows (SPUUserUpdateChoice), without Sparkle.
+    enum Choice: Equatable { case install, skip, dismiss }
+
+    /// The answer Sparkle gets for an update it found. While a configuration profile manages updates, Install
+    /// downloads nothing: the update is put aside, as Not Now does, and the person reads why.
+    static func foundAnswer(_ choice: Choice, managed: Bool) -> Choice { managed && choice == .install ? .dismiss : choice }
+
+    /// The answer Sparkle gets at Ready to Install. While a profile manages updates, every answer cancels the update
+    /// that has begun installing, which Sparkle 2.10.1 does for Skip here (SPUUserDriver.h), and the version is not
+    /// skipped later. Not Now would leave it to go in at the quit.
+    static func readyAnswer(_ choice: Choice, managed: Bool) -> Choice { managed ? .skip : choice }
+
+    /// What became of an update waiting for the quit when a profile took updates over.
+    enum Dropped: Equatable { case cancelled(Build), underway(Build) }
+
+    /// `answerOpen`: Ready to Install has not been answered, so Sparkle can still be told to cancel.
+    static func dropped(_ waiting: Waiting?, answerOpen: Bool) -> Dropped? {
+        waiting.map { answerOpen ? .cancelled($0.build) : .underway($0.build) }
+    }
+
+    static func droppedLine(_ dropped: Dropped, this: Build) -> String {
+        switch dropped {
+        case .cancelled(let build):
+            return "in-app update: a configuration profile sets UpdateAuthority to MDM, so \(build), downloaded and waiting "
+                + "for the quit, was cancelled before it was installed; \(this) stays installed"
+        case .underway(let build):
+            return "in-app update: a configuration profile sets UpdateAuthority to MDM, and \(build) is installed at the quit "
+                + "all the same: Install and Relaunch was answered before the profile arrived, and an installer stopped midway "
+                + "could leave the app half replaced. The profile is in force from the launch after it"
+        }
+    }
+
+    /// LoonInspect's own sheet, in place of any check, while a profile manages updates: the version installed, who
+    /// updates it, and the next step. It sends nobody to the release page: a copy installed by hand is what the
+    /// profile is there to prevent.
+    static func managedSheet(this: Build) -> Sheet {
+        Sheet(title: "Your organization manages updates", message: "Your organization manages LoonInspect's updates on this "
+            + "Mac with a configuration profile, so LoonInspect does not check for, download or install updates itself. This "
+            + "is \(this). For a newer version, ask your IT team, or look for LoonInspect in your organization's Self Service "
+            + "app.", failure: false)
+    }
+
+    /// The sheet once a profile that managed updates at launch is gone: the updater was not started at this launch.
+    static func noLongerManagedSheet(this: Build) -> Sheet {
+        Sheet(title: "Updates are no longer managed", message: "A configuration profile managed LoonInspect's updates on "
+            + "this Mac when LoonInspect opened, and it no longer does. Quit and reopen LoonInspect, then choose Check for "
+            + "Updates… again. This is \(this).", failure: false)
+    }
+
+    /// The line a launch gets in place of the updater's ready line while a profile manages updates.
+    static let managedOffLine = "in-app update: off. A configuration profile sets UpdateAuthority to MDM: the organization "
+        + "installs LoonInspect's updates on this Mac, so the updater was not started, its feed is not read, and nothing is "
+        + "downloaded or installed. Check for Updates… says so, and the backend is told UPDATE_AUTHORITY=mdm and "
+        + "UPDATE_CHECK=false (docs/macos-app.md, Updates)"
+
+    /// The lines for a profile that arrives, or goes, while LoonInspect runs.
+    static let managedNowLine = "in-app update: a configuration profile now sets UpdateAuthority to MDM, while LoonInspect "
+        + "runs. Check for Updates… and the window's page say the organization manages updates, nothing is downloaded or "
+        + "installed from here, and the backend restarts told UPDATE_AUTHORITY=mdm and UPDATE_CHECK=false"
+
+    static func unmanagedNowLine(updaterStarted: Bool) -> String {
+        "in-app update: no configuration profile sets UpdateAuthority to MDM any more. The backend restarts told what Check "
+            + "for Updates Daily says, and "
+            + (updaterStarted ? "Check for Updates… reads the signed feed again"
+                : "Check for Updates… reads the signed feed from the next launch: the updater was not started at this one")
+    }
+
+    /// The capability line while a profile manages updates: the page is told false, and the server's status says why.
+    static let managedCapabilityLine = "in-app update: the window's page is told it cannot install updates (\(pageCapability) "
+        + "false), because a configuration profile sets UpdateAuthority to MDM; the page says the organization manages "
+        + "updates, as the server's update status does"
+
+    /// Why a request from the window's page, or Install in Sparkle's window, asked nothing more.
+    static let managedReason = "a configuration profile sets UpdateAuthority to MDM, so the organization manages updates and "
+        + "LoonInspect's own sheet says so"
 }

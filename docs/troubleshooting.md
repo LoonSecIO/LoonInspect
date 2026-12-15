@@ -3625,6 +3625,22 @@ that line names changed after it was signed or was never signed by this build; w
   them; by hand, leave `BUILD_NUMBER` unset. *has a minor or patch above 99* → the form gives
   each of them two digits; widen it in `macos/scripts/build-number.sh` so that every new number
   still sorts above every published one, before that version is built.
+- *macos/shell/Info.plist has no LSMinimumSystemVersion this script can read* → restore the key,
+  the oldest macOS the app opens on (`26.0` from 1.7.0,
+  [#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)), with the platform in
+  `macos/shell/Package.swift` saying the same.
+- *Contents/MacOS/LoonInspect is built for macOS …, and Info.plist's LSMinimumSystemVersion is …*
+  (or the same sentence about `LoonInspect-Uninstall`) → the platform in
+  `macos/shell/Package.swift` and the minimum in `Info.plist` disagree. macOS would open the app
+  on a release its shell was not built for, or refuse one it was. Change the two together; a
+  `.macOS(.vNN)` platform needs a tools version that defines it (`.v26` needs 6.2).
+- *N file(s) in the bundle need a newer macOS than …* → the lines above it name each file and the
+  macOS it needs, which `vtool -arch arm64 -show-build <file>` shows as `minos`. The build took a
+  wheel or runtime made for a newer macOS than the app's minimum. pip installs the wheel that best
+  fits the build Mac's own macOS, so a project that publishes one for a newer macOS (say
+  `macosx_27_0_arm64` beside `macosx_11_0_arm64`) passes on an older Mac and fails on a newer one.
+  Build where the release workflow builds, or pin a version whose wheels all fit the minimum.
+  Raising the minimum is a support decision (#1113), not a build fix.
 
 - *uv 0.9.30 is required* → install the exact native exporter named in `macos/README.md` and
   put it on `PATH`. Docker is no longer needed to export dependencies.
@@ -3741,6 +3757,18 @@ which takes no more files: the way out is the next version, from a draft the wor
   says which part: the version it offers, the archive it names, the page it links, or its
   channel (a candidate's item is in the channel `candidate`; a release's is in none). The feed
   is made for the tag given to the run, so check the tag and run again.
+- *does not describe this release: it names no oldest macOS for the update*, *it offers the update
+  from macOS …* or *it says the update needs macOS …* (`sparkle:minimumSystemVersion`) → the oldest
+  macOS the item offers the update to is not the one the release opens on, `LSMinimumSystemVersion`
+  in the commit's `macos/shell/Info.plist` ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)).
+  With none or a lower one, an installed app on an older macOS would install a build that does not
+  open there; with a higher one, Macs the release supports would not be offered it.
+  `generate_appcast` copies the item's minimum from the app in the zip, so in the feed job the zip
+  was built from another commit's `Info.plist`: check that it is the notarize job's, and run again.
+  In the draft job, the feed changed between the jobs: run again.
+- *This commit's macos/shell/Info.plist has no LSMinimumSystemVersion…* or *…cannot be read* → the
+  check has nothing to compare the item with. Restore the key by pull request, the version the
+  platform in `macos/shell/Package.swift` names, and run again.
 - *the signature it gives for LoonInspect-…-arm64.zip is missing*, *does not verify against that
   file* or *is for a file of … bytes* → an installed app checks the zip it downloads against
   this signature and would discard the download. In the feed job, read what `generate_appcast`
@@ -3802,9 +3830,21 @@ which takes no more files: the way out is the next version, from a draft the wor
   holding or not holding; Python's lines are above the error. Run again, and report them if it
   repeats (§8).
 
-1. **macOS refuses to open it** — *"LoonInspect" can't be opened because Apple cannot check it for
-   malicious software*, or *is damaged and can't be opened*. Ask Gatekeeper what it thinks, in
-   Terminal:
+1. **macOS refuses to open it** — *You can't use this version of the application "LoonInspect"
+   with this version of macOS*, *"LoonInspect" can't be opened because Apple cannot check it for
+   malicious software*, or *is damaged and can't be opened*.
+
+   The first means this Mac runs a macOS older than the release opens on. From 1.7.0 that is
+   macOS 26, and 26 and 27 are the supported releases
+   ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113); `macos-app.md`, *Which Macs it
+   runs on*). Finder shows the app's icon crossed out for the same reason. **Apple menu › About
+   This Mac**, or `sw_vers -productVersion` in Terminal, says which macOS this is. The app never
+   started, so its data is as the earlier release left it. Update macOS to 26 or 27, or put the
+   earlier release back: drag **LoonInspect** from that release's disk image, on its release page,
+   onto **Applications**, replacing this one, and open it. Releases before 1.7.0 open on macOS 13
+   or later.
+
+   For the other two, ask Gatekeeper what it thinks, in Terminal:
 
    ```
    spctl --assess --type execute --verbose=2 /Applications/LoonInspect.app
@@ -3939,9 +3979,14 @@ which takes no more files: the way out is the next version, from a draft the wor
      prints a value set for every app, which `launchctl unsetenv UPDATE_CHECK` removes. With
      *(carried across the update it was reopened from)* in the line, the value came from the
      session that asked for an update, for this one launch (§51); the next goes by the check mark.
-   - *The local service stopped* and *Check for Updates Daily changed, and the local server did
-     not come back:* → the rest of the sentence is one of step 2's. Quit and open the app: it
-     starts with the new choice.
+   - The item is dimmed and unchecked, the line says *from a configuration profile's
+     UpdateAuthority, over Check for Updates Daily and the app's environment, with
+     UPDATE_AUTHORITY=mdm*, and the block reads *Your organization installs LoonInspect's updates on
+     this Mac* → the organization installs this Mac's LoonInspect updates, and nothing is asked:
+     §51 step 9.
+   - *The local service stopped* and *Check for Updates Daily or a configuration profile's
+     UpdateAuthority changed, and the local server did not come back:* → the rest of the sentence
+     is one of step 2's. Quit and open the app: it starts with the new choice.
    - `logs/shell.log` reads *in-app update:* → that is the app updating itself, **LoonInspect ›
      Check for Updates…**, which this check neither starts nor needs. §51 step 1 says what each
      launch's line means.
@@ -6023,7 +6068,8 @@ A LoonInspect.app built with LoonSec's update key has **LoonInspect › Check fo
 page in the app's own window (step 8), reads the app's signed
 update feed: the address the app carries, on `github.com`, which hands the file over from
 `release-assets.githubusercontent.com`. Check for Updates Daily and `UPDATE_CHECK` do not
-change that, and nothing else in the app asks it. Sparkle's windows carry an update that
+change that, and nothing else in the app asks it; a configuration profile that manages updates
+turns it off (step 9). Sparkle's windows carry an update that
 works; a failure, or nothing to install, is a sheet on LoonInspect's window. From **Ready to
 Install** on, the update goes in at the next quit, whether or not **Install and Relaunch** is
 pressed; a quit while it downloads, or while Sparkle unpacks and checks it, installs nothing
@@ -6039,6 +6085,8 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      Check for Updates…. Take the newer disk image from the release page once
      ([`macos-app.md`](macos-app.md#updates), *By hand*); releases from one that can update
      itself on come through the menu.
+   - *in-app update: off. A configuration profile sets UpdateAuthority to MDM* → the
+     organization installs this Mac's LoonInspect updates: step 9.
    - *off* naming one key and not the other, or *Sparkle refused to start with this build's
      settings* → a fault in how that app was built. Install the release's disk image, and
      report the line with **LoonInspect › About LoonInspect**'s version and build (§8).
@@ -6137,8 +6185,8 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      with the sheet up: the update went in, and the run reads `interrupted`, as above.
    - *… goes in at this quit without asking whether a collection run is in progress: …* → nothing
      was asked, and the line says why: the quit came from a logout, a restart, a shutdown or a
-     signal, or the backend was not running, was restarting for Check for Updates Daily, or did
-     not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
+     signal, or the backend was not running, was restarting for Check for Updates Daily or a
+     configuration profile, or did not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
      server answered …* with a status → backend.log says why; a 403 there, or *…is not the list of
      runs this version of the shell reads*, means the app and its backend disagree: report it (§8).
    - *no collection run is in progress, so nothing was asked* → nothing was stopped.
@@ -6174,6 +6222,48 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    - *refused a request to check for updates from a frame inside the window's page …* or *…from a
      page …* → something other than the window's own page asked, and nothing was asked. LoonInspect's
      own page never sends one from there: note what the window showed, and report the line (§8).
+9. **Your organization manages updates** ([`macos-app.md`](macos-app.md#updates-managed-by-an-organization)).
+   A configuration profile that sets **UpdateAuthority** to `MDM` in `io.loonsec.looninspect`
+   hands LoonInspect's updates to the organization. **Check for Updates…** then says *Your
+   organization manages updates*, Check for Updates Daily is dimmed and unchecked, and nothing is
+   checked for, downloaded or installed from the app. Every launch's `shell.log` has a *managed
+   settings:* line saying what the app read:
+   - *a configuration profile sets UpdateAuthority (io.loonsec.looninspect) to MDM* → nothing is
+     wrong: the organization installs the updates. For a newer version, ask the IT team, or look
+     for LoonInspect in the organization's Self Service app. Installing a second copy by hand
+     works around the profile.
+   - *…to '…', which is not App or MDM, so it is read as MDM* → the profile's value is misspelled,
+     and the app takes it as managing updates. IT corrects it in the profile: `App` or `MDM`.
+   - *UpdateAuthority (io.loonsec.looninspect) is '…' in this app's preferences, and no
+     configuration profile sets it, so it is ignored* → someone ran `defaults write
+     io.loonsec.looninspect UpdateAuthority …`, which manages nothing.
+     `defaults delete io.loonsec.looninspect UpdateAuthority` removes it. Only a profile manages
+     updates.
+   - The profile is installed, and the line says *no configuration profile sets UpdateAuthority* →
+     the app did not see the profile's value. `sudo profiles show -type configuration` lists the
+     profiles installed. `defaults read "/Library/Managed Preferences/io.loonsec.looninspect"` must
+     print `UpdateAuthority = MDM;` for a profile scoped to the computer, or the same file under
+     `/Library/Managed Preferences/<user>/` for one scoped to the user. When neither does, the
+     payload names another domain, or the profile is scoped elsewhere: IT checks it in Jamf Pro.
+     When one does, quit LoonInspect and open it again: the next launch reads it.
+   - No *managed settings:* line at all → this version is older than 1.7.0, does not read the
+     profile, and updates itself as before. IT installs 1.7.0 or later.
+   - *a configuration profile sets UpdateAuthority to MDM, so …, downloaded and waiting for the
+     quit, was cancelled before it was installed* → nothing is wrong: the profile came after
+     Sparkle had downloaded an update, and the update was dropped. The version running stays
+     installed.
+   - *…and … is installed at the quit all the same: Install and Relaunch was answered before the
+     profile arrived* → nothing is wrong: that installation was already under way, and stopping it
+     midway could have left the app half replaced. The profile applies from the launch after it.
+   - The profile was removed, and **Check for Updates…** says *Updates are no longer managed* →
+     the profile was there when LoonInspect opened, so its updater was not started. Quit
+     LoonInspect and open it again. Check for Updates Daily applies again at once: *in-app update:
+     no configuration profile sets UpdateAuthority to MDM any more* says so.
+   - The page still offers an update, or the backend still asks, after a profile was installed →
+     the running app was not told of the profile. It reads the profile again at **Check for
+     Updates…** and at every quit, so nothing is downloaded or installed meanwhile, and the backend
+     keeps the daily check it was started with until then. Quit LoonInspect and open it again to
+     apply it everywhere.
 
 ### The Mac window says “Workspace hidden” or “Session check failed”
 
