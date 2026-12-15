@@ -225,6 +225,9 @@ class PatchDelayComparison(Paged):
     # `reference` is the route with no calendar: the reference walk, which also runs the named policies.
     calendar: Literal["published", "complete", "reference"] = "published"
     stop: Literal["0d", "1d", "3d", "7d", "14d", "30d", "60d", "never", "kev-only", "critical-only", "30d-or-kev"] | None = None
+    # A CVE row carries an outcome for every delay, 1 to 3 KB in all, so a page holds fewer rows
+    # here than in other lists: fifty of the largest rows still fit a result with one delay's series.
+    page_size: Annotated[StrictInt, Field(ge=1, le=50)] = 25
 
     @model_validator(mode="after")
     def stop_in_calendar(self) -> PatchDelayComparison:
@@ -809,7 +812,8 @@ _SPECS = [
         "days after it ships, or never, against the CVEs published in a two- or three-year window. It reads no "
         "devices and is not a measurement of this fleet. Every delay's totals are returned; stop adds that delay's "
         "daily series, installs and CVE intervals. calendar=published counts from publication, complete from a "
-        "verified record, and reference is the reference walk with the named policies. CVE rows are paged.",
+        "verified record, and reference is the reference walk with the named policies. CVE rows are paged, 25 by "
+        "default and at most 50.",
         PatchDelayComparison,
         (Permission.APP_READ,),
         True,

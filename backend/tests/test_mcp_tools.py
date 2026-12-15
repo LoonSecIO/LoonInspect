@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import typing
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -15,6 +16,8 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.applications import Starlette
 
 from app.changes.policy import EffectivePolicy
+from app.core import patch_policy_timelines as timelines
+from app.core import patch_policy_views as views
 from app.core.attribute_registry import inventory_attributes
 from app.core.auth import Principal
 from app.core.patch_policy_walk import POLICIES
@@ -23,6 +26,7 @@ from app.mcp import server
 from app.mcp.dispatch import APIError
 from app.mcp.policy import ALLOWED_SCOPES
 from app.mcp.tools import TOOLS, WALK_PAGE_SIZE, AttributeKey, PatchDelayComparison
+from app.schemas.patch_policy import PatchPolicyWalkOut
 
 APP = "a" * 32
 BUILD = "b" * 32
@@ -372,7 +376,7 @@ async def test_mutations_use_only_fixed_existing_actions_and_do_not_retry(name, 
         ("get_patch_delay_comparison", {"app": "browser", "stop": "kev-only"}),
         ("get_patch_delay_comparison", {"app": "browser", "calendar": "complete", "stop": "30d-or-kev"}),
         ("get_patch_delay_comparison", {"app": "browser", "calendar": None}),
-        ("get_patch_delay_comparison", {"app": "browser", "page_size": 201}),
+        ("get_patch_delay_comparison", {"app": "browser", "page_size": 51}),
         ("list_attributes", {"origin": "jamf_group"}),
         ("get_attribute_breakdown", {}),
         ("get_attribute_breakdown", {"key": "ea:3:12/script"}),
@@ -410,8 +414,10 @@ def test_every_tool_has_closed_schema_permission_and_disclosure(spec):
     assert all(isinstance(permission, Permission) for permission in spec.permissions)
     assert not ({"url", "path", "sql", "command", "tenant_id", "token"} & schema.get("properties", {}).keys())
     if "page_size" in schema.get("properties", {}):
-        assert schema["properties"]["page_size"]["maximum"] == 200
-        assert schema["properties"]["page_size"]["default"] == 50
+        # One list's rows are a few KB each, an outcome for every delay, so its pages are smaller.
+        maximum, default = (50, 25) if spec.name == "get_patch_delay_comparison" else (200, 50)
+        assert schema["properties"]["page_size"]["maximum"] == maximum
+        assert schema["properties"]["page_size"]["default"] == default
 
 
 def test_action_permissions_are_separate_from_read_permissions():
@@ -829,21 +835,27 @@ async def test_patch_delay_comparison_without_a_stop_returns_no_daily_series_and
     )
     assert result["series_for"] is None
     assert not any("series" in row or "installs" in row for row in result["policies"].values())
-    assert result["cvesPagination"] == {"page": 1, "pageSize": 50, "total": 3, "hasMore": False}
+    assert result["cvesPagination"] == {"page": 1, "pageSize": 25, "total": 3, "hasMore": False}
 
 
 async def test_patch_delay_comparison_reads_two_route_pages_when_its_own_page_spans_them():
     request = AsyncMock(side_effect=[_walk(0, 200, total=450, stop=None), _walk(200, 200, total=450, stop=None)])
-    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 4, "page_size": 60}, request)
+    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 7, "page_size": 30}, request)
     assert [call.kwargs["params"]["page"] for call in request.await_args_list] == [1, 2]
-    assert [row["cve_id"] for row in result["cves"]] == [f"CVE-2099-{n:04d}" for n in range(180, 240)]
-    assert result["cvesPagination"] == {"page": 4, "pageSize": 60, "total": 450, "hasMore": True}
+    assert [row["cve_id"] for row in result["cves"]] == [f"CVE-2099-{n:04d}" for n in range(180, 210)]
+    assert result["cvesPagination"] == {"page": 7, "pageSize": 30, "total": 450, "hasMore": True}
 
     request = AsyncMock(return_value=_walk(400, 50, total=450, stop=None))
-    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 3, "page_size": 200}, request)
-    request.assert_awaited_once()  # The last route page: nothing follows it to read.
-    assert request.call_args.kwargs["params"]["page"] == 3
+    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 9, "page_size": 50}, request)
+    request.assert_awaited_once()
+    assert request.call_args.kwargs["params"]["page"] == 3  # Rows 400 to 449 are the route's third page.
     assert len(result["cves"]) == 50 and result["cvesPagination"]["hasMore"] is False
+
+    request = AsyncMock(return_value=_walk(0, 190, total=190, stop=None))
+    result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 7, "page_size": 30}, request)
+    request.assert_awaited_once()  # The page runs past row 199, and the walk has no second route page to read.
+    assert [row["cve_id"] for row in result["cves"]] == [f"CVE-2099-{n:04d}" for n in range(180, 190)]
+    assert result["cvesPagination"] == {"page": 7, "pageSize": 30, "total": 190, "hasMore": False}
 
     request = AsyncMock(return_value=_walk(0, 200, total=450, stop=None))
     result = await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 4, "page_size": 50}, request)
@@ -854,9 +866,62 @@ async def test_patch_delay_comparison_reads_two_route_pages_when_its_own_page_sp
 async def test_patch_delay_comparison_refuses_a_page_joined_from_two_different_walks():
     request = AsyncMock(side_effect=[_walk(0, 200, total=450, stop=None), _walk(200, 200, total=450, stop=None, run="run-2")])
     with pytest.raises(APIError) as refused:
-        await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 2, "page_size": 150}, request)
+        await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 7, "page_size": 30}, request)
     assert refused.value.status == 409
     assert "changed while this page was read" in str(refused.value)
+
+
+FROZEN_DOCUMENT = Path(__file__).parent / "fixtures" / "patch_policy" / "frozen_check.patch_walk-2.json"
+
+
+def _result_bytes(data: dict) -> int:
+    """A tool's answer as the runtime measures it against `MAX_RESULT_BYTES`."""
+    result = {"organizationId": str(uuid4()), "retrievedAt": "2026-12-15T00:00:00.000000+00:00", "data": data}
+    return len(json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode())
+
+
+@pytest.mark.parametrize("calendar", ["reference", "published", "complete"])
+async def test_the_delay_comparison_reads_the_walk_as_the_route_serves_it_and_its_largest_page_fits_a_result(calendar):
+    """`_walk` above is this file's sketch of the route's answer. This one is the answer: one track
+    of the repository's frozen document, walked and served by the route's own code and serialized
+    by its response model."""
+    document = json.loads(FROZEN_DOCUMENT.read_text())
+    timeline = timelines.public(document, "browser", "browser/release")
+    walked = await views._walked(
+        document,
+        app="browser",
+        track="browser/release",
+        timeline=timeline,
+        years=3,
+        calendar=None if calendar == "reference" else calendar,
+    )
+    served = views.served(walked, timeline, check={"state": "matched", "detail": "."}, stop="7d", page=1)
+    route = json.loads(PatchPolicyWalkOut.model_validate(served).model_dump_json(by_alias=True))
+    assert route["cves"] and len(route["cves"]) < 25  # A handful of CVEs: every row is on the first page.
+    arguments = {"app": "browser", "years": 3, "calendar": calendar, "stop": "7d"}
+    result = await TOOLS["get_patch_delay_comparison"].execute(arguments, AsyncMock(return_value=route))
+
+    # Every row and every delay's totals, in under half the bytes: the other delays' daily series are the rest.
+    assert result["cves"] == route["cves"]
+    assert _result_bytes(result) < _result_bytes(route) / 2
+    assert list(result["policies"]) == list(route["policies"])
+    for name, outcome in route["policies"].items():
+        kept = result["policies"][name]
+        if name == "7d":
+            assert kept == outcome and kept["series"] and kept["installs"]
+        else:
+            assert kept == {key: value for key, value in outcome.items() if key not in ("series", "installs")}
+            assert kept["exposure_days"] == outcome["exposure_days"]
+    untouched = ("inputs", "window", "counts", "exclusions", "definitions", "clocks", "check", "policy_refusals")
+    assert {key: result[key] for key in untouched} == {key: route[key] for key in untouched}
+    assert (result["series_for"], result["run_id"]) == ("7d", route["run_id"])
+
+    # The largest page the tool accepts, every row as large as the largest this walk has, fits a result.
+    largest = max(route["cves"], key=lambda row: len(json.dumps(row)))
+    full = {**route, "cves": [largest] * 50, "cves_page": {**route["cves_page"], "total": 50, "pages": 1}}
+    result = await TOOLS["get_patch_delay_comparison"].execute({**arguments, "page_size": 50}, AsyncMock(return_value=full))
+    assert len(result["cves"]) == 50
+    assert _result_bytes(result) < server.MAX_RESULT_BYTES
 
 
 def test_the_delay_comparisons_stops_are_the_walks_own():
