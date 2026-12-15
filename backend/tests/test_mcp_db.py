@@ -675,3 +675,221 @@ async def test_ordinary_scoped_bearer_also_honors_switched_organization(mcp_env,
     assert response.status_code == 200, response.text
     assert [row["id"] for row in response.json()["items"]] == [mcp_env["devices"][acting]]
     assert (await _rpc(mcp_env["client"], token["token"], "tools/list")).status_code == 403
+
+
+# --- Patch plans, patch delays, attributes and groups (#1137) --------------------------------
+
+RESEARCH_MARKER = "mcp-research-marker"
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def saved_plans(mcp_env):
+    """One saved plan in each organization, investigated, with an AI result and a Jamf connection at home."""
+    from app.core.database import session_for_tenant
+    from app.models.schema import ApplicationPatchPlan, MdmConnection
+
+    plans = {}
+    for tenant_id in (OPERATIONAL_TENANT_ID, mcp_env["other"]):
+        async with session_for_tenant(tenant_id) as db:
+            plan = ApplicationPatchPlan(
+                title=f"{mcp_env['prefix']} plan",
+                created_by="mcp-plan-author@example.com",
+                snapshot={
+                    "organization": "MCP test",
+                    "asOf": "2026-12-01T10:00:00+00:00",
+                    "scopeDescription": "All Macs",
+                    "applications": [
+                        {"appHash": f"{n:032x}", "name": f"MCP plan app {n}", "options": [], "gaps": [], "steps": []}
+                        for n in range(3)
+                    ],
+                    "operatorReview": {"owner": "Desktop team", "recordedBy": "mcp-plan-author@example.com"},
+                },
+                revision=3,
+                research_status="completed",
+                research_started_at=datetime.now(UTC),
+                research={
+                    "applications": [{"appHash": f"{0:032x}", "label": RESEARCH_MARKER, "status": "candidate"}],
+                    "ai": {"status": "completed", "reportedModel": RESEARCH_MARKER, "priorities": {f"{0:032x}": [1, 4]}},
+                    "detail": RESEARCH_MARKER,
+                },
+            )
+            db.add(plan)
+            await db.commit()
+            plans[tenant_id] = str(plan.id)
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        connection = MdmConnection(
+            name="MCP synthetic groups", provider="jamf", base_url="https://example.invalid", is_active=True
+        )
+        db.add(connection)
+        await db.commit()
+        connection_id = connection.id
+    try:
+        yield {"plans": plans, "connection": connection_id}
+    finally:
+        for tenant_id, plan_id in plans.items():
+            async with session_for_tenant(tenant_id) as db:
+                await db.execute(delete(ApplicationPatchPlan).where(ApplicationPatchPlan.id == plan_id))
+                await db.commit()
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+            await db.commit()
+
+
+async def test_a_saved_plan_is_read_in_its_own_organization_without_its_investigation(mcp_env, saved_plans):
+    from app.core.database import session_for_tenant
+    from app.models.schema import ApplicationPatchPlan, ShareLog
+
+    token = await _mint(mcp_env["browser"])
+    home, other = saved_plans["plans"][OPERATIONAL_TENANT_ID], saved_plans["plans"][mcp_env["other"]]
+    listed = await _call(mcp_env["client"], token["token"], "list_patch_plans", {"page_size": 200})
+    assert listed.get("isError") is not True, listed
+    ids = {row["id"] for row in listed["structuredContent"]["data"]["items"]}
+    assert home in ids and other not in ids
+
+    result = await _call(mcp_env["client"], token["token"], "get_patch_plan", {"plan_id": home, "page_size": 2})
+    assert result.get("isError") is not True, result
+    plan = result["structuredContent"]["data"]
+    assert (plan["id"], plan["revision"], plan["researchStatus"]) == (home, 3, "completed")
+    assert plan["createdBy"] == "mcp-plan-author@example.com"
+    assert [app["name"] for app in plan["snapshot"]["applications"]] == ["MCP plan app 0", "MCP plan app 1"]
+    assert plan["applicationsPagination"] == {"page": 1, "pageSize": 2, "total": 3, "hasMore": True}
+    assert plan["snapshot"]["operatorReview"]["owner"] == "Desktop team"
+    assert plan["withheld"] == ["research", "sha256"]
+    assert "research" not in plan and "sha256" not in plan
+    # The whole MCP answer, text copy included, holds nothing the investigation wrote.
+    assert RESEARCH_MARKER not in json.dumps(result) and "priorities" not in json.dumps(result)
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        stored = await db.get(ApplicationPatchPlan, home)
+        assert stored.research["detail"] == RESEARCH_MARKER and stored.revision == 3  # Reading changed nothing.
+        rows = (await db.scalars(select(ShareLog).where(ShareLog.endpoint == f"mcp-client:{token['id']}"))).all()
+    disclosed = {row.payload["feature"]: row.payload["fields"] for row in rows}
+    assert set(disclosed) == {"mcp.list_patch_plans", "mcp.get_patch_plan"}
+    assert "operator review notes and reviewer email address" in disclosed["mcp.get_patch_plan"]
+    assert RESEARCH_MARKER not in json.dumps(disclosed) and mcp_env["prefix"] not in json.dumps(disclosed)
+
+    missing = await _call(mcp_env["client"], token["token"], "get_patch_plan", {"plan_id": other})
+    assert missing["isError"] is True
+    assert "not found in this organization" in missing["structuredContent"]["error"]
+    assert mcp_env["prefix"] not in json.dumps(missing)
+
+
+async def test_attribute_and_group_reads_answer_from_the_real_routes(mcp_env, saved_plans):
+    token = await _mint(mcp_env["browser"])
+    client, connection = mcp_env["client"], saved_plans["connection"]
+
+    registry = await _call(client, token["token"], "list_attributes", {"page_size": 200})
+    assert registry.get("isError") is not True, registry
+    attributes = registry["structuredContent"]["data"]
+    assert attributes["total"] >= len(attributes["items"]) > 0
+    chartable = next(row["key"] for row in attributes["items"] if row["origin"] == "jamf_inventory" and row["chartable"])
+
+    # The connection travels as the route's own device filter, which the route parses and applies.
+    for arguments in ({"key": chartable}, {"key": chartable, "connection_id": connection, "exact": True, "limit": 5}):
+        counted = await _call(client, token["token"], "get_attribute_breakdown", arguments)
+        assert counted.get("isError") is not True, counted
+        breakdown = counted["structuredContent"]["data"]
+        assert {"rows", "total", "notReported", "noValue", "otherValues", "otherDevices"} <= set(breakdown)
+    assert breakdown["total"] == 0  # No Mac belongs to the synthetic connection.
+    history = await _call(
+        client, token["token"], "get_attribute_history", {"key": chartable, "connection_id": connection, "days": 7}
+    )
+    assert history.get("isError") is not True, history
+    assert {"reason", "values", "days"} <= set(history["structuredContent"]["data"])
+
+    groups = await _call(client, token["token"], "list_groups", {"connection_id": connection})
+    assert groups.get("isError") is not True, groups
+    assert groups["structuredContent"]["data"] == {"items": [], "page": 1, "pageSize": 50, "total": 0, "hasMore": False}
+    everywhere = await _call(client, token["token"], "list_groups")
+    assert everywhere.get("isError") is not True, everywhere
+
+    for name, arguments, words in (
+        ("get_group", {"connection_id": connection, "group_id": "404404"}, "Check both identifiers with list_groups"),
+        ("get_attribute_breakdown", {"key": f"ea:{connection}:404404"}, "Check its key with list_attributes"),
+        ("get_attribute_history", {"key": f"group:{connection}:404404"}, "Check its key with list_attributes"),
+    ):
+        missing = await _call(client, token["token"], name, arguments)
+        assert missing["isError"] is True, missing
+        assert words in missing["structuredContent"]["error"]
+
+
+async def test_patch_delay_reads_answer_or_refuse_in_the_tools_own_words(mcp_env):
+    from app.schemas.patch_policy import PatchPolicyFeedState
+
+    token = await _mint(mcp_env["browser"])
+    listed = await _call(mcp_env["client"], token["token"], "list_patch_delay_apps")
+    assert listed.get("isError") is not True, listed
+    answer = listed["structuredContent"]["data"]
+    assert set(answer["feed"]) == {"state", "asOf", "coverageSince", "until"}
+    assert answer["feed"]["state"] in PatchPolicyFeedState.__args__
+    assert answer["apps"] is None or {"page", "pageSize", "total", "hasMore"} <= set(answer)
+    for app in answer["apps"] or []:
+        assert set(app) == {"app", "name", "bundleIds", "tracks", "sources"}
+
+    # No app has this id, whatever copy of the data this database holds: the walk is refused.
+    refused = await _call(mcp_env["client"], token["token"], "get_patch_delay_comparison", {"app": f"{mcp_env['prefix']}-no-app"})
+    assert refused["isError"] is True
+    assert "The patch delay comparison is refused for this app, track, source or window" in refused["structuredContent"]["error"]
+    assert "list_patch_delay_apps" in refused["structuredContent"]["error"]
+
+
+async def test_a_grant_is_offered_only_the_plan_attribute_and_group_tools_it_holds(mcp_env):
+    scopes = [Permission.MCP_CONNECT.value, Permission.APP_READ.value]
+    token = await _mint(mcp_env["browser"], scopes=scopes)
+    listed = await _rpc(mcp_env["client"], token["token"], "tools/list")
+    assert listed.status_code == 200, listed.text
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert {"list_patch_delay_apps", "get_patch_delay_comparison"} <= names
+    held_back = {"list_patch_plans", "get_patch_plan", "list_attributes", "get_attribute_breakdown", "get_attribute_history"}
+    assert not names & (held_back | {"list_groups", "get_group"})
+    for name in ("list_patch_plans", "list_attributes", "list_groups"):
+        refused = await _call(mcp_env["client"], token["token"], name)
+        assert refused["isError"] is True
+        assert "unavailable to this connection" in refused["structuredContent"]["error"]
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "scopes", "words"),
+    [
+        ("list_patch_plans", {}, [Permission.APP_READ.value], "The fleet operation is not permitted"),
+        ("get_patch_plan", {"plan_id": str(uuid4())}, [Permission.DEVICE_READ.value], "The fleet operation is not permitted"),
+        ("list_patch_delay_apps", {}, [Permission.DEVICE_READ.value], "The fleet operation is not permitted"),
+        (
+            "get_patch_delay_comparison",
+            {"app": "browser"},
+            [Permission.DEVICE_READ.value],
+            "The fleet operation is not permitted",
+        ),
+        ("list_attributes", {}, [Permission.APP_READ.value], "The fleet operation is not permitted"),
+        (
+            "get_attribute_breakdown",
+            {"key": "field:general.platform"},
+            [Permission.APP_READ.value],
+            "review this connection's scopes, roles and feature settings",
+        ),
+        (
+            "get_attribute_history",
+            {"key": "field:general.platform"},
+            [Permission.APP_READ.value],
+            "review this connection's scopes, roles and feature settings",
+        ),
+        ("list_groups", {}, [Permission.APP_READ.value], "The fleet operation is not permitted"),
+        ("get_group", {"connection_id": 1, "group_id": "1"}, [Permission.APP_READ.value], "The fleet operation is not permitted"),
+    ],
+)
+async def test_each_route_refuses_on_its_own_when_its_tool_asks_for_too_little(
+    mcp_env, monkeypatch, name, arguments, scopes, words
+):
+    """The tool's permission list is the first check and the route's is the second. With the first
+    one taken away, the route still refuses a grant that lacks its permission, and nothing is logged
+    as disclosed."""
+    from app.core.database import session_for_tenant
+    from app.mcp.tools import TOOLS
+    from app.models.schema import ShareLog
+
+    token = await _mint(mcp_env["browser"], scopes=[Permission.MCP_CONNECT.value, *scopes])
+    monkeypatch.setitem(TOOLS, name, replace(TOOLS[name], permissions=(Permission.MCP_CONNECT,)))
+    refused = await _call(mcp_env["client"], token["token"], name, arguments)
+    assert refused["isError"] is True, refused
+    assert words in refused["structuredContent"]["error"]
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        assert not (await db.scalars(select(ShareLog).where(ShareLog.endpoint == f"mcp-client:{token['id']}"))).all()

@@ -146,20 +146,86 @@ MCP. A client that requires OAuth cannot complete that flow against this impleme
 
 ## 4. Available tools
 
-The registry currently contains **25 tools: 22 reads and 3 refresh actions**. Discovery
+The registry currently contains **34 tools: 31 reads and 3 refresh actions**. Discovery
 lists only those the token can call; naming a hidden tool does not grant access.
 
 | Area | Tools | What the answer means |
 | --- | --- | --- |
 | Instance and connections | `get_instance_status`, `list_connections` | Build/update facts and connection IDs, names, provider and active state. Connection credentials and URLs are omitted. |
 | Devices | `list_devices`, `list_vulnerable_devices`, `get_device`, `get_device_history`, `get_device_history_point` | Current or recorded inventory with timestamps and evidence states. A history point is not a fresh collection. |
+| Attributes and groups | `list_attributes`, `get_attribute_breakdown`, `get_attribute_history`, `list_groups`, `get_group` | The attribute registry, counts of Macs by an attribute's value now and by day, and Jamf computer groups with their criteria. Not reported, no value and unknown membership are their own counts, never zero. |
 | Applications | `list_applications`, `get_application`, `list_application_devices`, `search_catalog` | Installed applications, builds, affected Macs and patch/vulnerability evidence. Do not sum overlapping build cohorts as distinct Macs. |
+| Patch plans | `list_patch_plans`, `get_patch_plan` | Saved patch proposals as they were when saved. A plan does not show that anything was deployed, and its counts are not current ones. |
+| Patch delays | `list_patch_delay_apps`, `get_patch_delay_comparison` | A model of one Mac that installs each release after a set delay, against published CVEs. It reads no devices and does not measure this fleet. |
 | Vulnerabilities | `get_vulnerability_status`, `get_vulnerability` | The served corpus date and installed builds associated with a finding. Missing or disabled assessment is not a clean result. |
 | Changes and alerts | `list_changes`, `list_alerts` | Recorded changes and alert state. Reading alerts does not dismiss them. |
 | Runs | `list_runs`, `get_run`, `get_run_log` | Inventory job state and bounded log batches. A completed run may still have unread log lines. |
 | Delivery | `get_delivery_status` | Queue, dead-letter and retention facts. It does not retry deliveries. |
 | Reports | `get_posture_registry`, `get_posture`, `get_evidence_report` | Metric definitions, retained posture and observation-ledger evidence, preserving caveats and missing values. |
 | Refresh actions | `refresh_device`, `start_inventory_sync`, `refresh_patch_catalog` | Read from existing Jamf connections or public catalogs and update LoonInspect's records. These do not deploy software or send a command to a managed Mac. |
+
+### Patch plans, patch delays, attributes and groups
+
+Each of these tools reads one existing route and asks for exactly the permissions that route
+asks for. Reads marked *whole* arrive from the route unpaged, and the tool pages them.
+
+| Tool | Reads | Permission | Discloses |
+| --- | --- | --- | --- |
+| `list_patch_plans` | `GET /api/application-patch-plans` (whole; the 100 most recent) | `app:read` and `device:read` | Plan IDs, titles, creation times, revisions and investigation status; each plan's application names and hashes. |
+| `get_patch_plan` | `GET /api/application-patch-plans/{plan_id}` | `app:read` and `device:read` | The saved report: its author's email, the device scope's conditions, Mac counts, connection names, inventory dates, each application's builds, saved vulnerability counts, catalog options, target versions, open review items and rollout steps, and the review notes with the reviewer's email. Applications are paged. |
+| `list_patch_delay_apps` | `GET /api/patch-policy/apps` (whole) | `app:read` | The data's state and dates, and each app's ID, name, bundle identifiers, tracks and, for each release-date source, whether it can be walked and its state word. |
+| `get_patch_delay_comparison` | `GET /api/patch-policy/walk` | `app:read` | App and track IDs, release versions and dates, Jamf title IDs or Fleet slugs, CVE IDs with their severities and dates, the modelled exposure counts for every delay, and the counting rules and exclusions. |
+| `list_attributes` | `GET /api/attributes` (whole) | `device:read` | Every attribute's key and label: built-in field names, extension attribute names and group names, with each one's connection, change-tracking level and settings. |
+| `get_attribute_breakdown` | `GET /api/attributes/{key}/breakdown` | `device:read` | The attribute's values and how many Macs hold each. |
+| `get_attribute_history` | `GET /api/attributes/{key}/history` | `device:read` | The attribute's twelve most held values and a count of Macs for each UTC day. |
+| `list_groups` | `GET /api/groups` (whole) | `device:read` | Group IDs and names, connection and site IDs, the three membership counts, criteria counts, and when a definition last changed or left Jamf. |
+| `get_group` | `GET /api/groups/{connection_id}/{group_id}` | `device:read` | What `list_groups` does for one group, plus its criteria (names, operators and values), linked attribute keys, catalog status and Jamf record URL. Criteria and definition-change dates are paged. |
+
+What these tools leave out:
+
+- **A plan's investigation.** `get_patch_plan` never returns `research`: the Installomator
+  findings and the AI review priorities, which are the one thing a model wrote that the
+  product stores for a plan ([the patch plan research boundary](ai-threat-model.md#patch-plan-research-boundary-859-v130)).
+  It leaves out `sha256` too, because that checksum is computed over `research`; a plan's
+  ID and revision name the report. `withheld` lists both, and `researchStatus` still says
+  whether an investigation ran. Read the findings on the plan's page.
+- **The route's own sentences about the patch-policy data.** `list_patch_delay_apps`
+  returns state words, a refused comparison answers in the tool's words, and a source that
+  `align: "common"` left out is named in `window.aligned.left_out` by its state word alone.
+  The sentences can name a mirror host or a local file, or quote a failed catalog check, so
+  they stay in the product: [§32](troubleshooting.md#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused)
+  and [§33](troubleshooting.md#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it)
+  word each state. A comparison that answers keeps its own words: the counting rules
+  (`definitions`, `clocks`), `check.detail`, each named policy it could not run
+  (`policy_refusals`) and the timeline's `note`.
+- **Most of a walk's daily series.** `get_patch_delay_comparison` returns every delay's
+  totals. It returns the daily series, the installs and each CVE's day intervals for one
+  delay only, the one named in `stop`, and none without it. `series_for` says which.
+- **The page's device filter.** The attribute and group tools count the whole fleet, or one
+  connection with `connection_id`. The rule-based filter the pages offer is not exposed.
+- **Writes, script text and the PDF.** Saving or investigating a plan, proposing a scope, a
+  chart setting, an extension attribute's script and the plan PDF have no tool.
+
+`calendar` on `get_patch_delay_comparison` is `published` by default (each CVE counts from
+its publication), `complete` (from its verified record) or `reference` (the reference walk,
+which also runs the named policies `kev-only`, `critical-only` and `30d-or-kev`).
+
+`get_patch_plan` is a read, with one exception that is the route's own. A plan whose
+investigation has been marked running for more than six minutes is recorded as interrupted
+when anyone reads it, on its page or through this tool, and its revision moves on by one.
+
+When one of these tools refuses, the client reads the tool's sentence and never the route's.
+Six of those sentences mean something narrower than the general ones
+[Troubleshooting §29](troubleshooting.md#29-codex-or-claude-cannot-use-looninspect) walks:
+
+| The tool says | What happened | What to check |
+| --- | --- | --- |
+| *The patch delay comparison is refused for this app, track, source or window.* | The walk route refused (409). The patch-policy data has not arrived, is old or was refused, or the chosen source cannot date the track, or the walk did not pass its check. | `list_patch_delay_apps` returns `feed.state` and each source's state word. [§32](troubleshooting.md#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused) words the data's states and [§33](troubleshooting.md#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it) a walk's. **Posture → Vulnerabilities → Patch policy** prints the route's sentence. |
+| *The patch-policy data changed while this page was read.* | A page that spans two of the route's 200-row pages was read on either side of a change to the data. | Request the page again. |
+| *This attribute's values are not available to this connection.* | `get_attribute_breakdown` or `get_attribute_history` was refused (403). For an extension attribute, value charts are off for its definition. | An administrator checks **Allow value charts** for the definition in **Devices → Attributes** ([§35](troubleshooting.md#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong) step 2). For any other attribute, §29 step 8. |
+| *The attribute was not found in this organization.* | The key names no attribute this organization holds (404): it is mistyped, or its definition is quarantined or was removed. | `list_attributes` returns each key as the two tools take it. |
+| *The group was not found on that connection.* | The two identifiers name no group together (404). A group ID belongs to its connection. | `list_groups` returns `mdmConnectionId` and `id` as a pair. For a group missing from that list, §35 step 4; for a denied catalog read, §35 step 6. |
+| *The patch plan was not found in this organization.* | The ID is not one of this organization's saved plans (404). | `list_patch_plans`, and the organization selected on **Settings → AI connections**. |
 
 `start_inventory_sync` returns the existing API's `jobId` promptly. If a sweep is already
 running, it returns that job with `started=false` instead of starting another. Poll
@@ -197,7 +263,7 @@ to resume and no automatic write replay.
 | Request / response | 256 KiB request limit; results are bounded to fit a 512 KiB response. Oversize results are refused with a request to narrow the query. |
 | Tool concurrency | 8 active tool calls per backend process; one active patch-catalog tool call at a time per process. |
 | Call rate | 60 tool calls per minute per token, including at most 6 refresh calls. Limits are held per process, not across replicas. |
-| Pages | Usually 50 records by default, at most 200; the device-history timeline uses its existing 12-point pages. A history point reads at most 1,000 available fields (`choicesTotal` counts them all; `q` narrows them). Follow each returned pagination field. |
+| Pages | Usually 50 records by default, at most 200; the device-history timeline uses its existing 12-point pages. A history point reads at most 1,000 available fields (`choicesTotal` counts them all; `q` narrows them). `get_attribute_breakdown` returns at most 200 values (`limit`, 25 by default) and counts the rest in `otherValues` and `otherDevices`. `get_patch_delay_comparison` pages its CVE rows; each row carries an outcome for every delay, so a large page of a busy app can exceed the result limit. Follow each returned pagination field. |
 | Deadlines | 30 seconds per ordinary server tool; 300 seconds for patch catalog. The helper allows 45 and 330 seconds respectively; local discovery allows 10 seconds. |
 
 Background syncs and writes retained after a timeout or cancellation can continue after
