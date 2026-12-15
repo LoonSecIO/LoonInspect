@@ -26,6 +26,13 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   ``budget_exhausted_thinking``, with the reasoning attached, never as "the model
   said nothing". Sending OpenAI's ``reasoning_effort`` is what actually stops it
   (``think: false`` was ignored), so the request carries that field when asked.
+- **Anthropic's wire sends no sampling parameters, and gives thinking room of its own.**
+  Claude Fable 5.x, Opus 5.5 to 4.7 and Sonnet 5 refuse ``temperature``, ``top_p`` and
+  ``top_k`` with a 400, and Sonnet 5.5 and Haiku 5.5 refuse any value but the default,
+  so ``req.temperature`` reaches ``openai_chat`` only. Most of them (not Opus 4.8 or 4.7)
+  think unasked, and thinking counts against ``max_tokens``, so the request adds
+  ``ANTHROPIC_THINKING_TOKENS`` to the caller's answer budget. A ``refusal`` stop is its own outcome, ``refused``, and
+  keeps none of the text. This is from Anthropic's documentation, not a live call (#1145).
 - **The key never appears anywhere but the wire.** Not in an exception, not in a log
   line, not in the reply. Errors describe the response, never the request.
 - **Failures expose status and next checks, never upstream text.** An error body or
@@ -45,6 +52,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import re
 import socket
 import time
 import weakref
@@ -102,6 +110,19 @@ MAX_MODEL_ID_CHARS = 200
 OUTCOME_ANSWERED = "answered"
 OUTCOME_EMPTY = "empty"
 OUTCOME_BUDGET_EXHAUSTED_THINKING = "budget_exhausted_thinking"
+# Anthropic declined the request, by its safety classifiers or the model itself: HTTP 200 with
+# ``stop_reason: "refusal"`` (#1145).
+OUTCOME_REFUSED = "refused"
+
+# Room for thinking on Anthropic's wire, added to the caller's answer budget (#1145).
+# Thinking counts against ``max_tokens`` and runs unasked on most current models. With
+# only a feature's 180 to 3000 tokens, a reply can stop at the cap before its first word.
+# Added, not shared, so a feature's budget still means room for its answer. The largest
+# request (the test box's 4096) comes to 16,096: Anthropic's guidance is to stream above
+# about 16,000 output tokens, and this module does not stream.
+ANTHROPIC_THINKING_TOKENS = 12_000
+# What a refusal's category may look like when kept: a bare token such as ``cyber``.
+_REFUSAL_CATEGORY = re.compile(r"[a-z][a-z_]{0,39}")
 
 
 @dataclass(frozen=True)
@@ -142,6 +163,9 @@ class CompletionResult:
     cached_tokens: int | None = None
     provider_ms: int | None = None
     activity: Any = field(default=None, repr=False, compare=False)
+    # For ``refused`` only: the category Anthropic names (``cyber``, ``bio`` and so on), when it
+    # names one. Never its explanation, which is upstream text.
+    refusal_category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -209,10 +233,11 @@ def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, st
         return _joined_base(req.base_url, "/chat/completions"), headers, body
 
     if wire is Wire.anthropic_messages:
+        # No temperature, top_p or top_k (module docstring). A model that still accepts
+        # one, such as Haiku 4.5, now samples at its default rather than the caller's 0.
         body = {
             "model": req.model,
-            "max_tokens": req.max_tokens,
-            "temperature": req.temperature,
+            "max_tokens": req.max_tokens + ANTHROPIC_THINKING_TOKENS,
             "messages": [user],
         }
         if req.system:
@@ -257,12 +282,20 @@ def _text_of(content: Any) -> str:
     raise AdapterError("malformed", "the reply's content was neither text nor a list of parts")
 
 
-def _outcome(content: str, reasoning: str | None, finish_reason: str | None) -> str:
+def _outcome(content: str, reasoning: str | None, finish_reason: str | None, *, thought: bool = False) -> str:
+    """``thought`` says the reply held thinking whose text was not returned (Anthropic omits it by default)."""
     if content.strip():
         return OUTCOME_ANSWERED
-    if reasoning and finish_reason == "length":
+    if (reasoning or thought) and finish_reason == "length":
         return OUTCOME_BUDGET_EXHAUSTED_THINKING
     return OUTCOME_EMPTY
+
+
+def _refusal_category(details: Any) -> str | None:
+    """``stop_details.category`` as a bare token, or None. Anthropic may send no details at
+    all, so the stop reason decides a refusal and this only names it."""
+    category = details.get("category") if isinstance(details, dict) else None
+    return category if isinstance(category, str) and _REFUSAL_CATEGORY.fullmatch(category) else None
 
 
 def measurement(value):
@@ -315,6 +348,10 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
             raise AdapterError("malformed", "the reply carried no content blocks")
         content = _text_of(blocks)
         thinking = _block_text(blocks, "thinking", "\n")
+        # The current models omit thinking text by default: the block arrives with an empty
+        # string and a signature. That it is there, not what it says, is what shows the
+        # budget went to thinking.
+        thought = any(isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking") for b in blocks)
         stop_reason = payload.get("stop_reason")
         if stop_reason is not None and not isinstance(stop_reason, str):
             raise AdapterError("malformed", "the reply contained a non-string stop reason")
@@ -324,8 +361,23 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         tokens = usage.get("output_tokens")
         reasoning = thinking or None
+        if stop_reason == "refusal":
+            # Declined before writing or partway through. Partial text is not an answer,
+            # and a caller that reads content without checking the outcome must find none.
+            return CompletionResult(
+                outcome=OUTCOME_REFUSED,
+                content="",
+                reasoning=None,
+                model=payload.get("model") if isinstance(payload.get("model"), str) else None,
+                finish_reason=finish_reason,
+                completion_tokens=measurement(tokens),
+                input_tokens=measurement(usage.get("input_tokens")),
+                cached_tokens=measurement(usage.get("cache_read_input_tokens")),
+                provider_ms=provider_time(payload),
+                refusal_category=_refusal_category(payload.get("stop_details")),
+            )
         return CompletionResult(
-            outcome=_outcome(content, reasoning, finish_reason),
+            outcome=_outcome(content, reasoning, finish_reason, thought=thought),
             content=content,
             reasoning=reasoning,
             model=payload.get("model") if isinstance(payload.get("model"), str) else None,
@@ -699,7 +751,17 @@ async def _complete_unmetered(
         # Transport has finished. Status checks, parsing and Activity use the actual wire outcome.
         req.request_deadline.reschedule(None)
     logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
-    return parse_response(wire, _json_or_raise(reply))
+    result = parse_response(wire, _json_or_raise(reply))
+    if result.outcome == OUTCOME_REFUSED:
+        # A 200 that answers nothing, so the line names the next check. The category is a
+        # bare token; nothing the model wrote reaches the log.
+        logger.warning(
+            "ai wire: %s declined the request (refusal, category: %s), and nothing it wrote was kept. "
+            "Sending it again to the same model is not the fix (docs/troubleshooting.md §54)",
+            httpx.URL(url).host,
+            result.refusal_category or "none given",
+        )
+    return result
 
 
 async def list_models(

@@ -2915,10 +2915,13 @@ export const de: Translations = {
       answered: "Beantwortet",
       empty: "Leere Antwort",
       budget_exhausted_thinking: "Budget beim Nachdenken aufgebraucht",
+      refused: "Vom Anbieter abgelehnt",
       error: "Fehlgeschlagen"
     },
     budgetExhaustedHelp:
       "Das Modell hat sein gesamtes Token-Budget mit Nachdenken verbraucht und nie geantwortet. Denkaufwand auf none setzen oder das Budget erhöhen.",
+    refusedHelp:
+      "Anthropic hat diese Anfrage abgelehnt, und nichts von dem, was das Modell geschrieben hat, wurde übernommen. Sicherheitsangaben über eine Flotte können die Sicherheitsprüfung auslösen. Dieselbe Anfrage erneut an dasselbe Modell zu senden hilft nicht; troubleshooting.md §54 nennt das Modell, das stattdessen zu versuchen ist.",
     reasoning: "Gedankengang (eingeklappt)",
     destination: "Ziel",
     latency: "Latenz",

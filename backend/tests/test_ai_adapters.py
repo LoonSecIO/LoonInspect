@@ -23,6 +23,7 @@ import pytest
 
 from app.ai.adapters import (
     ACCOUNT_BUSY,
+    ANTHROPIC_THINKING_TOKENS,
     MAX_CONCURRENT_CALLS,
     MAX_MODELS_LISTED,
     MAX_RESPONSE_BYTES,
@@ -98,10 +99,10 @@ def test_anthropic_request_is_the_messages_api_shape():
     assert headers["x-api-key"] == KEY
     assert headers["anthropic-version"] == "2023-06-01"
     assert "Authorization" not in headers
+    # No sampling parameters, and room for thinking above the caller's 64 (#1145).
     assert body == {
         "model": "claude-fable-5-1",
-        "max_tokens": 64,
-        "temperature": 0.7,
+        "max_tokens": 64 + ANTHROPIC_THINKING_TOKENS,
         "messages": [{"role": "user", "content": "p"}],
     }
 
@@ -136,10 +137,10 @@ def test_without_system_instructions_both_bodies_serialise_exactly_as_before():
         '{"model": "qwen3.5:2b-mlx", "messages": [{"role": "user", "content": "Tell me a joke."}], '
         '"temperature": 0.7, "max_tokens": 1024, "stream": false}'
     )
+    # Anthropic's body changed on purpose in #1145: no temperature, and thinking's room added.
     _, _, body = build_request(Wire.anthropic_messages, REQ)
     assert json.dumps(body) == (
-        '{"model": "qwen3.5:2b-mlx", "max_tokens": 1024, "temperature": 0.7, '
-        '"messages": [{"role": "user", "content": "Tell me a joke."}]}'
+        '{"model": "qwen3.5:2b-mlx", "max_tokens": 13024, "messages": [{"role": "user", "content": "Tell me a joke."}]}'
     )
 
 

@@ -43,7 +43,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # the tests leave nothing in the checkout, so a build after them still finds a clean tree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import feed_fixtures  # noqa: E402
-from feed_fixtures import MACOS, SCRIPTS, ThrowawayKey, update_feed  # noqa: E402
+from feed_fixtures import MACOS, MINIMUM_SYSTEM, SCRIPTS, ThrowawayKey, update_feed  # noqa: E402
 
 REPO = "example/looninspect"
 HOME = "https://github.com/" + REPO
@@ -329,6 +329,34 @@ class FeedCheckerTest(unittest.TestCase):
         self.assert_refused(check("draft", "v1.2.0-rc.1", self.key.public_line, self.feed("v1.2.0-rc.1", channel=""), self.zip),
                             "v1.2.0-rc.1 is a candidate and its item is in no channel, not in the channel 'candidate'",
                             "would be offered to every app that reads the feed")
+
+    def test_the_oldest_macos_the_item_offers_the_update_from_is_the_one_the_app_opens_on(self):
+        # #1113: an installed app on a macOS the release does not open on must not be offered it, and one it opens on must.
+        self.assertRegex(MINIMUM_SYSTEM, r"^[0-9]+\.[0-9]+$", "the committed Info.plist names the oldest macOS the app opens on")
+        major = int(MINIMUM_SYSTEM.split(".")[0])
+        older, newer = "%d.0" % (major - 13), "%d.0" % (major + 1)
+        cases = [
+            (dict(minimum=""), "it names no oldest macOS for the update (sparkle:minimumSystemVersion), so an installed app "
+                               f"on any macOS would be offered it, also on one older than {MINIMUM_SYSTEM}, where it does not open"),
+            (dict(minimum=older), f"it offers the update from macOS '{older}' (sparkle:minimumSystemVersion), and this "
+                                  f"release opens only from macOS {MINIMUM_SYSTEM}, so an installed app on an older macOS "
+                                  "would be offered a build that does not open there"),
+            (dict(minimum="soon"), "it offers the update from macOS 'soon'"),
+            (dict(minimum=newer), f"it says the update needs macOS {newer} (sparkle:minimumSystemVersion), and this release "
+                                  f"opens from macOS {MINIMUM_SYSTEM}, so an installed app on macOS {MINIMUM_SYSTEM} would not "
+                                  "be offered it"),
+        ]
+        for changes, phrase in cases:
+            for stage, step in (("made", "generate_appcast writes the item's minimum from the LSMinimumSystemVersion of the "
+                                         "app in the zip, so that app was not built from this commit's macos/shell/Info.plist"),
+                                ("draft", "The feed job checks the same before it hands the feed on"),
+                                ("published", "Publish the next version from a draft the workflow makes")):
+                self.assert_refused(check(stage, "v1.2.0", self.key.public_line, self.feed(**changes), self.zip),
+                                    "is signed by the committed update key and does not describe this release", phrase,
+                                    f"(macos/shell/Info.plist says {MINIMUM_SYSTEM}, LSMinimumSystemVersion)", step)
+        # The same version written another way is the same version.
+        same = check("draft", "v1.2.0", self.key.public_line, self.feed(minimum=MINIMUM_SYSTEM.split(".")[0]), self.zip)
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
 
     def test_an_archive_signature_that_does_not_hold_says_how(self):
         cases = [
@@ -754,7 +782,7 @@ class RealSparkleTest(unittest.TestCase):
         with open(app / "Contents/Info.plist", "wb") as handle:
             plistlib.dump({"CFBundleIdentifier": "io.loonsec.looninspect.feed-test", "CFBundleName": "LoonInspect",
                            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": version, "CFBundleVersion": build,
-                           "LSMinimumSystemVersion": "13.0", **keys}, handle)
+                           "LSMinimumSystemVersion": MINIMUM_SYSTEM, **keys}, handle)
         (app / "Contents/Resources/note.txt").write_text("This bundle holds nothing to run.\n")
         return self.assets_for(app, version)
 
@@ -791,6 +819,8 @@ class RealSparkleTest(unittest.TestCase):
         self.assertEqual(item["url"], f"{HOME}/releases/download/{tag}/LoonInspect-{version}-arm64.zip")
         self.assertEqual(item["link"], f"{HOME}/releases/tag/{tag}")
         self.assertEqual((item["version"], item["build"], item["channel"]), (version, build, "candidate" if "-" in tag else ""))
+        # generate_appcast took the oldest macOS from the bundle's LSMinimumSystemVersion, the one the app opens on (#1113).
+        self.assertEqual(item["minimum"], MINIMUM_SYSTEM)
         self.assertEqual(item["length"], str(self.zip.stat().st_size))
         # Three verifiers, one answer: Sparkle's own tool, the release scripts' checker, and CryptoKit.
         self.assertTrue(self.sparkle_accepts(feed))
@@ -846,6 +876,14 @@ class RealSparkleTest(unittest.TestCase):
         assets = self.small_app(SUPublicEDKey=self.key.public_line, SURequireSignedFeed=True,
                                 SUFeedURL=HOME + "/releases/latest/download/appcast.xml")
         self.assert_made(self.make(assets, "v1.2.0"), assets, "v1.2.0", "10200.7.1")
+
+    def test_a_bundle_that_opens_on_another_macos_gets_no_feed_from_the_real_tools(self):
+        # The real generate_appcast writes the bundle's own LSMinimumSystemVersion into the item, and the check refuses it
+        # when it is not the committed one: a zip built from another commit's Info.plist is not this release's (#1113).
+        assets = self.small_app(LSMinimumSystemVersion="13.0")
+        self.assert_refused(self.make(assets, "v1.2.0"), assets,
+                            "it offers the update from macOS '13.0' (sparkle:minimumSystemVersion)",
+                            "generate_appcast writes the item's minimum from the LSMinimumSystemVersion of the app in the zip")
 
     def test_a_build_that_carries_another_key_is_refused_on_the_real_tools_warning(self):
         assets = self.small_app(SUPublicEDKey=ThrowawayKey().public_line)
