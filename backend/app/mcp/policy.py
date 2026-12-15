@@ -13,9 +13,21 @@ DISCLOSURE = (
 )
 SCOPE_DESCRIPTIONS = {
     Permission.MCP_CONNECT: ("Connect an assistant", "Use the MCP endpoint with this explicitly scoped credential."),
-    Permission.DEVICE_READ: ("Devices", "Names, serials, users, hardware, software inventory and device history."),
-    Permission.APP_READ: ("Applications", "Installed applications, versions, affected devices and changes."),
-    Permission.VULN_READ: ("Vulnerabilities", "CVE records, assessment states, evidence and affected inventory."),
+    Permission.DEVICE_READ: (
+        "Devices",
+        "Names, serials, users, hardware, software inventory, device history, attribute values, and group "
+        "definitions and membership counts.",
+    ),
+    Permission.APP_READ: (
+        "Applications",
+        "Installed applications, versions, affected devices, changes and patch delay comparisons. With Devices, "
+        "the list of saved patch plans.",
+    ),
+    Permission.VULN_READ: (
+        "Vulnerabilities",
+        "CVE records, assessment states, evidence and affected inventory. With Devices and Applications, each saved "
+        "patch plan, its finding counts and its review notes.",
+    ),
     Permission.CONNECTION_READ: ("Sync history", "Connection names, run status, actor labels and diagnostic log lines."),
     Permission.SYSTEM_READ: ("Instance status", "Build, update and source status."),
     Permission.DESTINATION_READ: ("Delivery status", "Event delivery counts and failures."),
