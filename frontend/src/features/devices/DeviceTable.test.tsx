@@ -334,8 +334,34 @@ describe("bringing the page button back only where the page moved it", () => {
     const view = await firstPage();
     await pageOn(view, 1, {}, move);
     expect(scrolled).not.toHaveBeenCalled();
-    // The move was that load's: the next page, asked for without one, is brought back.
+    // The next press starts the count again: its page, asked for without a move, is brought back.
     await pageOn(view, 2);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<Move>([
+    ["the wheel", () => fireEvent.wheel(document.body)],
+    ["Home on the pressed button", next => fireEvent.keyDown(next, { key: "Home" })],
+  ])("leaves the view where the operator put it with %s before the table rendered the press", async (_move, move) => {
+    const view = await firstPage();
+    const next = button(words.next);
+    next.focus();
+    fireEvent.click(next);
+    // The first frames after a press: the router has not rendered it, so nothing is loading yet.
+    move(next);
+    view.rerender(table({ page: 2 }));
+    await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("counts the moves from the press, and not from a press the busy pager ignored", async () => {
+    const view = await firstPage();
+    // A move before the press is not one made while its page came.
+    fireEvent.wheel(document.body);
+    await pageOn(view, 1);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    // A press the busy pager ignores starts nothing: the move before it still stands.
+    await pageOn(view, 2, {}, next => { fireEvent.wheel(document.body); fireEvent.click(next); });
     expect(scrolled).toHaveBeenCalledTimes(1);
   });
 

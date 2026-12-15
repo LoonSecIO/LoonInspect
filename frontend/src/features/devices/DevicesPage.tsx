@@ -300,17 +300,17 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
   // grow again when their Explain marks return, so the button can land below the fold even
   // though the rows stayed in place while it loaded. Only when the page moved it, though:
   // the focus is ringed (a keyboard press, whose ring the operator follows) and the operator
-  // did not move the page while it loaded. After a mouse press, or a scroll away, the view
-  // stays where they put it.
+  // has not moved the page since the press. After a mouse press, or a scroll away, the view
+  // stays where they put it. The moves are heard for as long as the table is mounted, and a
+  // press forgets the ones before it: heard only while the page loaded, a move made before
+  // the press rendered was missed, and the view still jumped back.
   const pager = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
   useEffect(() => {
-    if (!loading) return;
-    moved.current = false;
     const notice = (event: Event) => { if (movesPage(event)) moved.current = true; };
     for (const type of OPERATOR_MOVES) window.addEventListener(type, notice, { capture: true, passive: true });
     return () => { for (const type of OPERATOR_MOVES) window.removeEventListener(type, notice, { capture: true }); };
-  }, [loading]);
+  }, []);
   useLayoutEffect(() => {
     const focused = document.activeElement;
     if (!loading && !moved.current && focused instanceof HTMLElement && pager.current?.contains(focused) && ringed(focused)) {
@@ -335,6 +335,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
       aria-disabled={idle || undefined} onClick={() => {
         if (idle || pressed.current) return;
         pressed.current = true;
+        moved.current = false;
         onPageChange(to);
       }}>
       {label}
