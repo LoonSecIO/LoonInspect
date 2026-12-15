@@ -5,7 +5,7 @@
 // answers every page here.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError, apiRequest } from "@/config/api";
 import { AttributeDetail } from "@/features/attributes/AttributeDetail";
@@ -83,10 +83,15 @@ function Where() {
   return <output data-testid="where">{JSON.stringify({ pathname, search, state })}</output>;
 }
 const where = () => JSON.parse(screen.getByTestId("where").textContent!) as { pathname: string; search: string; state: unknown };
+// The browser's Back button: one entry back in the history.
+function BrowserBack() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(-1)}>Browser Back</button>;
+}
 function open(pathname: string, search: string, state: unknown, routes: ReactNode, answers: Record<string, () => Promise<unknown>> = {}) {
   serve(answers);
   return render(<LocaleProvider><MemoryRouter initialEntries={[{ pathname, search, state }]}>
-    <Routes>{routes}</Routes><Where />
+    <Routes>{routes}</Routes><Where /><BrowserBack />
   </MemoryRouter></LocaleProvider>);
 }
 
@@ -122,6 +127,8 @@ const dayChanges = (attributeKey: string) => "/devices/changes?" +
   new URLSearchParams({ attributeKey, deviceScope: scope, since: day + "T00:00:00Z", until: "2026-12-11T00:00:00.000Z" });
 
 it.each([
+  { name: "a Devices row", path: "/devices", search: scoped({ q: "Mac", page: "2" }), page: routes.list, lands: "/devices/:deviceId",
+    link: () => screen.findByRole("link", { name: mac.hostname }), to: "/devices/1" + scoped() },
   { name: "a Mac's app", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/applications/:appHash",
     link: () => screen.findByRole("link", { name: editor.name }), to: "/devices/applications/editor" + scoped() },
   { name: "a Mac's attribute", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/attributes/:key",
@@ -145,6 +152,9 @@ it.each([
     lands: "/devices/attributes/:key", link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() },
   { name: "a census group", path: "/devices/groups", search: scoped({ q: "Alp", sort: "members" }), page: routes.census,
     lands: "/devices/groups/:connectionId/:groupId", link: () => screen.findByRole("link", { name: alpha.name }), to: "/devices/groups/7/41" + scoped() },
+  { name: "a census count", path: "/devices/groups", search: scoped({ q: "Alp", sort: "members" }), page: routes.census,
+    lands: "/devices/groups/:connectionId/:groupId", link: () => screen.findByRole("link", { name: `${alpha.name} · ${en.groupList.members}: 2` }),
+    to: "/devices/groups/7/41" + scoped({ membership: "in" }) },
   { name: "a group's criterion", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/attributes/:key",
     link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() },
   { name: "a Mac's recorded observation", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/changes",
@@ -162,6 +172,10 @@ it.each([
   const landed = where();
   if (to) expect(landed.pathname + landed.search).toBe(to);
   expect(landed.state).toEqual({ inventoryResults: { pathname: path, search, state: earlier } });
+  // The link added an entry and did not replace the page: the browser's Back returns to it as it was.
+  fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  await waitFor(() => expect(where().pathname + where().search).toBe(path + search));
+  expect(where().state).toEqual(earlier);
 });
 
 const period = () => screen.getByRole("combobox", { name: new RegExp("^" + en.attributeHistory.period) });
@@ -235,6 +249,23 @@ it("says Back to results only when there are results, and otherwise names the pa
   await screen.findByRole("heading", { name: mac.hostname });
   expect(where().state).toEqual(earlier);
   expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices?q=Earlier&page=3");
+});
+
+it.each([
+  { name: "the Devices list", path: "/devices", page: routes.list, ready: () => screen.findByRole("link", { name: mac.hostname }), link: null },
+  { name: "Changes", path: "/devices/changes", page: routes.changes, ready: () => screen.findByRole("heading", { level: 1 }), link: null },
+  { name: "a group", path: "/devices/groups/7/41", page: routes.group, ready: () => screen.findByRole("heading", { name: alpha.name }),
+    link: [en.groupList.list, "/devices/groups" + scoped()] },
+  { name: "a Mac", path: "/devices/1", page: routes.mac, ready: () => screen.findByRole("heading", { name: mac.hostname }),
+    link: [en.devices.title, "/devices" + scoped()] },
+  { name: "an app record", path: "/devices/applications/editor", page: routes.record, ready: () => screen.findByRole("heading", { name: editor.name }),
+    link: [en.applications.record.back, "/devices/applications" + scoped()] }
+])("opened from a bookmark, $name offers no Back to results; a link of its own names the page it opens", async ({ path, page, ready, link }) => {
+  signIn();
+  open(path, scoped(), null, page);
+  await ready();
+  expect(screen.queryByRole("link", { name: c.results })).toBeNull();
+  if (link) expect(screen.getByRole("link", { name: link[0] }).getAttribute("href")).toBe(link[1]);
 });
 
 it("names the way back from a Mac it could not read by where it goes", async () => {

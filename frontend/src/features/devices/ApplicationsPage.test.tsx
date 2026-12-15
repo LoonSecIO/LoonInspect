@@ -34,6 +34,8 @@ it("carries exactly the device filter to the Catalog and Jamf Patch tabs", async
 it.each(["invalid", ""])("refuses an unreadable device filter (%j) in the tab's place, under the section's heading and tabs", raw => {
   open("/devices/applications/catalog?" + new URLSearchParams({ deviceScope: raw }));
   expect(screen.getByRole("alert").textContent).toBe(en.scopeBar.invalid);
+  // Said once: the applied filter's line does not refuse it a second time (#1072).
+  expect(screen.getAllByText(en.scopeBar.invalid)).toHaveLength(1);
   expect(screen.queryByText("catalog page")).toBeNull();
   // The page still says where it is: its heading, and the tabs, each keeping the filter as
   // given so the tab it opens refuses it in the same words (#1072).
