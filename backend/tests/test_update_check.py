@@ -299,6 +299,50 @@ async def test_disabled_is_named_and_never_calls_out(monkeypatch) -> None:
     assert seen == []
 
 
+class _NoDatabase:
+    """A session that fails any use: what the status route reads, while nothing is asked, never reaches the database."""
+
+    def __getattr__(self, name: str):
+        raise AssertionError(f"the database was used ({name}) while the check asks nothing")
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["UPDATE_CHECK=true", "UPDATE_CHECK=false"])
+async def test_managed_is_named_over_the_switch_and_never_calls_out(monkeypatch, on) -> None:
+    """#1115: a configuration profile's UpdateAuthority MDM reaches the backend as UPDATE_AUTHORITY=mdm, from
+    LoonInspect.app's shell. The organization installs updates, so nothing is asked, whatever UPDATE_CHECK says; the
+    status names the organization, not the switch; and nothing says at startup that the check asks."""
+    from app.core.config import settings
+    from app.core.update_check import get_update_status, read_update_status, startup_line, tick
+
+    monkeypatch.setattr(settings, "update_authority", "mdm")
+    monkeypatch.setattr(settings, "update_check", on)
+    _stamp(monkeypatch, SHORT)
+    seen = _serve(monkeypatch, _github())
+
+    result = await get_update_status()
+
+    assert (result.enabled, result.update_available, result.reason) == (False, None, "managed")
+    assert await read_update_status(_NoDatabase()) == result
+    assert startup_line() is None
+    assert await tick(datetime(2026, 12, 15, 4, tzinfo=UTC)) is False  # before its row is read
+    assert seen == []
+
+
+async def test_update_authority_takes_only_app_or_mdm(monkeypatch) -> None:
+    """The shell passes `mdm`, lowercase, or nothing; anything else stops the backend at startup, naming the setting."""
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    monkeypatch.delenv("UPDATE_AUTHORITY", raising=False)
+    assert Settings().update_authority == "app"
+    monkeypatch.setenv("UPDATE_AUTHORITY", "mdm")
+    assert Settings().update_authority == "mdm"
+    monkeypatch.setenv("UPDATE_AUTHORITY", "Jamf")
+    with pytest.raises(ValidationError, match="update_authority"):
+        Settings()
+
+
 @pytest.mark.parametrize(
     "html_url",
     [

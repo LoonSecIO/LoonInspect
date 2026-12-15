@@ -198,6 +198,7 @@ services:
       #   DEBUG                    developer mode: it writes every SQL statement to the log
       #   HOST, PORT               where the app listens in the container; `ports:` publishes it
       #   INSTANCE_KIND            the update check's `kind`, an identity: container here, mac-app from LoonInspect.app (#820)
+      #   UPDATE_AUTHORITY         set by LoonInspect.app from a configuration profile (#1115); mdm stops the update check
       #   USER_AGENT_PRODUCT_NAME  LoonSec's services match on it; a Jamf connection sets its own
     # The host as seen from inside the container, for the AI test box (#319): Docker
     # Desktop resolves `host.docker.internal` on its own; Docker Engine on Linux only

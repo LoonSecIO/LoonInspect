@@ -273,6 +273,45 @@ describe("in LoonInspect.app's own window, the block asks the app (#1088)", () =
     expect(said(words.app.lastUpdate.none)).toBe(false);
   });
 
+  it.each([true, false, undefined])("under an organization's profile (#1115), where the shell said %s: who updates the app, the version installed and the next step, and nothing that installs a second copy", async (can) => {
+    shellSays(can);
+    await open({ ...APP, enabled: false, updateAvailable: null, reason: "managed", nextBody: null, nextCheckAt: null },
+      { version: "2026.11.19+0123abc", kind: "mac-app", appVersion: "1.7.0", appBuild: "10700.90.1" });
+
+    for (const sentence of [words.app.managed.help, words.app.managed.reason, words.app.managed.heading, words.app.managed.steps])
+      expect(screen.getByText(sentence)).toBeTruthy();
+    expect(screen.getByText("1.7.0 (10700.90.1)")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(document.querySelectorAll("ol > li")).toHaveLength(0);
+    expect(screen.queryByRole("link", { name: new RegExp(words.app.releasePage) })).toBeNull();
+    for (const sentence of [words.app.help, words.app.stepsHeading, words.app.inApp, words.app.reasons.disabled, words.reasons.managed,
+      ...Object.values(words.app.here)]) expect(said(sentence)).toBe(false);
+    expect(drawn()).not.toMatch(CONTAINERS);
+    expect(screen.getAllByText(words.sends.none.managed)).toHaveLength(2); // the next body and the next check
+  });
+
+  it("under an organization's profile, still says what the last update did", async () => {
+    shellSays(false, { ...RECORD, now: "1.6.1", nowBuild: "10601.80.1", installed: true });
+    await open({ ...APP, enabled: false, updateAvailable: null, reason: "managed", nextBody: null, nextCheckAt: null });
+
+    expect(screen.getByText(`The update of ${at} installed 1.6.1 (10601.80.1) in place of 1.6.0 (10600.72.1).`)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("under an organization's profile, says it in German on a German page, and none of it in English", async () => {
+    page.t = de;
+    const dm = de.support.updates.app.managed;
+    shellSays(false);
+    await open({ ...APP, enabled: false, updateAvailable: null, reason: "managed", nextBody: null, nextCheckAt: null });
+
+    for (const sentence of [dm.help, dm.reason, dm.heading, dm.steps]) expect(screen.getByText(sentence)).toBeTruthy();
+    for (const sentence of Object.values(words.app.managed)) expect(said(sentence)).toBe(false);
+    const [e, d] = [en.support.updates, de.support.updates];
+    for (const [english, german] of [...Object.keys(e.app.managed).map((k) => [e.app.managed[k as keyof typeof e.app.managed],
+      d.app.managed[k as keyof typeof d.app.managed]]), [e.reasons.managed, d.reasons.managed], [e.sends.none.managed, d.sends.none.managed]])
+      expect(Boolean(german) && german !== english).toBe(true);
+  });
+
   it("from a container, says nothing of the app's window", async () => {
     shellSays(true);
     await open(AFTER);

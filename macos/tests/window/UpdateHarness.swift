@@ -22,6 +22,142 @@ extension HarnessRunner {
         try await exerciseLaunchAfterAnUpdate()
         try await exercisePageAsks()
         try await exerciseUpdateAsksFirst()
+        try await exerciseManagedUpdates()
+    }
+
+    /// Updates an organization manages (#1115). The fake Supervisor stands for the configuration profile: at launch,
+    /// arriving or going while LoonInspect runs (reported, as KVO tells it, or not), and at the quit. No preferences are
+    /// read or written, and Sparkle is never linked: the fake updater answers as SparkleUpdater does.
+    private func exerciseManagedUpdates() async throws {
+        let mdm = ManagedSettings.read { _ in ManagedSettings.Read(value: "MDM", forced: true) }
+        let none = ManagedSettings.read { _ in ManagedSettings.Read(value: nil, forced: false) }
+        let told = ["UPDATE_AUTHORITY": "mdm", "UPDATE_CHECK": "false"]
+        let this = InAppUpdate.Build.of(Bundle.main.infoDictionary ?? [:]), next = InAppUpdate.Build(version: "9.8.8", build: "90808.1.1")
+        let managedSheet = InAppUpdate.managedSheet(this: this), noLonger = InAppUpdate.noLongerManagedSheet(this: this)
+        let sweep = InAppUpdate.RunInProgress(jobId: "0193f1c2-7a10-7000-8000-00000000a003", connection: "Jamf Production",
+                                              lockClass: "device_sweep", startedAt: "2026-12-15T04:00:00.000000Z")
+        func shown(_ window: NSWindow) -> [String] {
+            window.attachedSheet.map { views($0.contentView!).compactMap { ($0 as? NSTextField)?.stringValue } } ?? []
+        }
+        func close(_ window: NSWindow) async throws {
+            views(window.attachedSheet!.contentView!).compactMap { $0 as? NSButton }.first { $0.title == "OK" }?.performClick(nil)
+            try await eventually("the sheet closes") { window.attachedSheet == nil }
+        }
+        func loaded(_ web: WKWebView, _ status: StatusView) async throws {
+            try await eventually("the page loads") { web.url != nil && !web.isLoading && !web.isHidden && status.isHidden }
+        }
+        func capability(_ web: WKWebView) async throws -> String {
+            try await web.evaluateJavaScript("String(window.\(InAppUpdate.pageCapability))") as? String ?? "?"
+        }
+        func launched(_ supervisor: Supervisor, _ updater: FakeInAppUpdater) async throws -> (AppDelegate, WKWebView, StatusView, NSWindow) {
+            let (delegate, web, status) = try launch(supervisor, updater: updater)
+            try await loaded(web, status)
+            guard let window = web.window else { throw HarnessFailure.failed("the web view has no window") }
+            return (delegate, web, status, window)
+        }
+
+        // At launch: the updater is never started; Check for Updates… is there and says who updates the app, reading no
+        // feed; Check for Updates Daily is dimmed and off; the page is told false, and has nothing to post to.
+        var supervisor = Supervisor(port: port, directory: directory)
+        supervisor.managed = mdm
+        var updater = available()
+        var (delegate, web, status, window) = try await launched(supervisor, updater)
+        try check(updater.starts == 0 && supervisor.log.lines.contains(InAppUpdate.managedOffLine)
+                  && supervisor.log.lines.contains("managed settings: a configuration profile sets UpdateAuthority (io.loonsec.looninspect) to MDM"),
+                  "A launch with the profile started the updater, or shell.log did not say why not: \(supervisor.log.lines)")
+        try check(supervisor.told == told && supervisor.restartCount == 0, "The backend was not told the profile as it started: \(supervisor.told)")
+        var said = try await capability(web)
+        let handler = try await web.evaluateJavaScript("typeof window.webkit?.messageHandlers?.\(InAppUpdate.pageMessage)") as? String
+        try check(said == "false" && handler == "undefined" && supervisor.log.lines.contains(InAppUpdate.managedCapabilityLine),
+                  "The page was told \(said), or has something to post to (\(handler ?? "?")), while a profile manages updates")
+        let item = try menuItem(titled: "Check for Updates…"), daily = try menuItem(titled: "Check for Updates Daily")
+        try check(delegate.validateMenuItem(item) && !delegate.validateMenuItem(daily) && daily.state == .off,
+                  "Check for Updates… is dimmed, or Check for Updates Daily is not dimmed and off, while a profile manages updates")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        try await eventually("Check for Updates… says who updates the app") { shown(window).contains(managedSheet.message) }
+        try check(shown(window).contains(managedSheet.title) && updater.checks == 0 && updater.starts == 0,
+                  "Check for Updates… read the feed or started the updater while a profile manages updates")
+        try await close(window)
+        print("PASS: with a profile's UpdateAuthority MDM at launch, the updater is never started, the backend is told UPDATE_AUTHORITY=mdm and UPDATE_CHECK=false, the page is told false, Check for Updates Daily is dimmed and off, and Check for Updates… says who updates the app and reads no feed")
+
+        // The profile removed while LoonInspect runs, as KVO reports it: the backend restarts told Check for Updates Daily
+        // again, the item is on again, and Check for Updates… says to reopen: the updater was not started at this launch.
+        supervisor.managed = none
+        try await eventually("the server restarts without the profile") {
+            supervisor.restartCount == 1 && !web.isLoading && !web.isHidden && status.isHidden
+        }
+        try check(supervisor.told == [:] && supervisor.log.lines.contains(InAppUpdate.unmanagedNowLine(updaterStarted: false)),
+                  "The backend was not told the profile is gone, or shell.log did not say it: \(supervisor.told)")
+        try check(delegate.validateMenuItem(daily) && daily.state == .on && delegate.validateMenuItem(item),
+                  "Check for Updates Daily did not come back on once the profile was removed")
+        NSApp.sendAction(item.action!, to: delegate, from: item)
+        try await eventually("Check for Updates… says to reopen") { shown(window).contains(noLonger.message) }
+        try check(updater.starts == 0 && updater.checks == 0, "The updater was started or asked after the profile went")
+        try await close(window)
+        print("PASS: a profile removed while LoonInspect runs restarts the backend told Check for Updates Daily, which is the person's own again, and Check for Updates… says to reopen")
+
+        // Not managed at launch, with an update downloaded and waiting at Ready to Install, unanswered. A profile arrives,
+        // reported: the update is cancelled before any quit could install it, the person reads why, the backend restarts
+        // told the profile, the page is told false, and Check for Updates… and the page say who updates the app.
+        supervisor = Supervisor(port: port, directory: directory)
+        updater = available()
+        updater.waitingToInstall = .init(build: next, relaunches: false)
+        (delegate, web, status, window) = try await launched(supervisor, updater)
+        said = try await capability(web)
+        try check(said == "true" && updater.starts == 1, "A launch without the profile did not start the updater, or told the page \(said)")
+        supervisor.managed = mdm
+        try await eventually("the waiting update is cancelled, and the sheet says why") { shown(window).contains(managedSheet.message) }
+        try check(updater.drops == 1 && updater.waitingToInstall == nil
+                  && supervisor.log.lines.contains(InAppUpdate.droppedLine(.cancelled(next), this: this))
+                  && supervisor.log.lines.contains(InAppUpdate.managedNowLine), "The waiting update was not cancelled, or shell.log did not say it")
+        try await close(window)
+        try await eventually("the server restarts told the profile") {
+            supervisor.restartCount == 1 && !web.isLoading && !web.isHidden && status.isHidden
+        }
+        said = try await capability(web)
+        try check(supervisor.told == told && said == "false", "The backend was told \(supervisor.told), or the page \(said), after the profile came")
+        let current = try menuItem(titled: "Check for Updates…"), currentDaily = try menuItem(titled: "Check for Updates Daily")
+        try check(delegate.validateMenuItem(current) && !delegate.validateMenuItem(currentDaily) && currentDaily.state == .off,
+                  "The menu did not follow the profile that came")
+        NSApp.sendAction(current.action!, to: delegate, from: current)
+        try await eventually("Check for Updates… says who updates the app") { shown(window).contains(managedSheet.message) }
+        try await close(window)
+        _ = try await web.evaluateJavaScript("window.webkit.messageHandlers.\(InAppUpdate.pageMessage).postMessage(null); true")
+        try await eventually("the page's request is said, and answered with the sheet") {
+            supervisor.log.lines.contains(InAppUpdate.pageAsked(notPassedOn: InAppUpdate.managedReason)) && shown(window).contains(managedSheet.message)
+        }
+        try await close(window)
+        try check(updater.checks == 0, "The updater was asked while a profile manages updates")
+        // The quit: nothing waits any more, so nothing is asked, even with a run in progress, and nothing is installed.
+        supervisor.runsAnswer = .runs([sweep])
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == 0 && window.attachedSheet == nil,
+                  "The quit after a cancelled update asked, or was held")
+        try await eventually("the quit stops the server") { supervisor.stopCount == 1 }
+        print("PASS: a profile that arrives while an update waits at Ready to Install cancels it with its sheet and line, restarts the backend told it, tells the page false, and the quit then installs nothing and asks nothing")
+
+        // A profile macOS does not report to the running app is read at the quit. Ready to Install unanswered: cancelled,
+        // with no sheet and no question. Install and Relaunch answered: under way, so it goes in, and shell.log says why.
+        supervisor = Supervisor(port: port, directory: directory)
+        updater = available()
+        updater.waitingToInstall = .init(build: next, relaunches: false)
+        (delegate, web, status, window) = try await launched(supervisor, updater)
+        supervisor.unreported(mdm)
+        supervisor.runsAnswer = .runs([sweep])
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == 0 && window.attachedSheet == nil
+                  && updater.waitingToInstall == nil && supervisor.log.lines.contains(InAppUpdate.droppedLine(.cancelled(next), this: this)),
+                  "An unreported profile did not cancel the unanswered update at the quit: \(supervisor.log.lines.suffix(3))")
+        try await eventually("the quit stops the server") { supervisor.stopCount == 1 }
+        try check(supervisor.restartCount == 0, "The quit restarted the backend for the profile")
+        supervisor = Supervisor(port: port, directory: directory)
+        updater = available()
+        updater.waitingToInstall = .init(build: next, relaunches: true)
+        (delegate, web, status, window) = try await launched(supervisor, updater)
+        supervisor.unreported(mdm)
+        try check(delegate.applicationShouldTerminate(NSApp) == .terminateLater && supervisor.runsAsked == 1
+                  && updater.waitingToInstall != nil && supervisor.log.lines.contains(InAppUpdate.droppedLine(.underway(next), this: this)),
+                  "An update under way was stopped, or shell.log did not say why it went ahead: \(supervisor.log.lines.suffix(3))")
+        try await eventually("the quit stops the server") { supervisor.stopCount == 1 }
+        print("PASS: a profile macOS did not report is read at the quit: an unanswered update is cancelled without a question, and one whose Install and Relaunch was answered goes ahead, said in shell.log")
     }
 
     /// The window's page asks (#1088): what the shell tells it this window can do, who may ask, and that a message is a

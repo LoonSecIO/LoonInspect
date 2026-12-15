@@ -5,7 +5,8 @@ import WebKit
 /// a readable failure with direct access to logs, and the app menu's Check for Updates… (in a build
 /// that updates itself), Check for Updates Daily, Open in Browser, Show Logs in Finder and Quit. On a
 /// first launch the window's page is handed this session's setup claim token, and on every launch whether
-/// this window can install updates, which its page then asks for as the menu does (#1088). Quitting (the menu, ⌘Q,
+/// this window can install updates, which its page then asks for as the menu does (#1088). While a configuration
+/// profile manages updates (#1115), the updater never starts, and the menu and the page say who updates the app. Quitting (the menu, ⌘Q,
 /// `osascript -e 'quit app "LoonInspect"'`, logout, SIGTERM, an update's installer) stops the children first.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
@@ -49,6 +50,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     var afterThisRunPoll = InAppUpdate.waitPollSeconds
     /// After This Run's asks in a row that got no answer.
     private var unanswered = 0
+    /// A configuration profile manages updates (#1115), as last read: at launch, when the preferences change, when a
+    /// person asks for an update, and at the quit.
+    private var updatesManaged = false
+    /// The updater was started at launch, which it is unless a profile managed updates then.
+    private var updaterStarted = false
+    /// The updater started at launch and Sparkle took it: only then can this app read the feed (#1087).
+    private var updaterRuns: Bool { updaterStarted && updater.isAvailable }
+    private var thisBuild: InAppUpdate.Build { .of(Bundle.main.infoDictionary ?? [:]) }
 
     init(supervisor: Supervisor, updater: InAppUpdating) {
         self.supervisor = supervisor
@@ -58,9 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before the services, so what shell.log says about updating does not wait on a server that will not
         // start, and a release whose server will not start can still be replaced from the menu; and before the
-        // menu, which has Check for Updates… only for an updater that started.
+        // menu, which has Check for Updates… only for an updater that started. A configuration profile that manages
+        // updates is read first (#1115): then the updater never starts, and the menu item says who updates the app.
         reportLastUpdate()
-        updater.start(ui: self)
+        let managed = supervisor.managedSettings()
+        managed.lines.forEach { supervisor.log.info($0) }
+        updatesManaged = managed.updatesManaged
+        if updatesManaged {
+            supervisor.log.info(InAppUpdate.managedOffLine)
+        } else {
+            updater.start(ui: self)
+            updaterStarted = true
+        }
         buildMenu()
         buildWindow()
         show("Starting LoonInspect", "Preparing your local workspace on this Mac.", spinner: true)
@@ -83,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         supervisor.onUnexpectedExit = { message in Task { @MainActor in self.failService(message) } }
         supervisor.observeUpdateCheckChoice { Task { @MainActor in self.applyUpdateCheckChoice() } }
+        supervisor.observeManagedSettings { Task { @MainActor in self.manageUpdates() } }
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let port = try supervisor.start()
@@ -105,6 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
+        // A profile that took updates over since it was last read (#1115): an update still waiting for its answer at
+        // Ready to Install is cancelled before this quit could install it.
+        manageUpdates(atQuit: true)
         // An update asks first (#1089): with a collection run in progress, this quit is called off for the question.
         if asksBeforeInstalling() { return .terminateCancel }
         quitting = true
@@ -131,7 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func applyUpdateCheckChoice() {
         guard port != nil, !quitting, !serviceFailed, !restarting, supervisor.updateCheckChanged else { return }
         restarting = true
-        show("Restarting LoonInspect", "Check for Updates Daily is \(supervisor.checksForUpdatesDaily ? "on" : "off"). "
+        show("Restarting LoonInspect", (updatesManaged ? "Your organization manages LoonInspect's updates on this Mac. "
+            : "Check for Updates Daily is \(supervisor.checksForUpdatesDaily ? "on" : "off"). ")
             + "The local server restarts with it, then this page reloads.", spinner: true)
         let supervisor = self.supervisor
         blankWindow {
@@ -152,7 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                     supervisor.log.error("\(error)")
                     Task { @MainActor in
                         self.restarting = false
-                        self.failService("Check for Updates Daily changed, and the local server did not come back: \(error)")
+                        self.failService("Check for Updates Daily or a configuration profile's UpdateAuthority changed, and "
+                            + "the local server did not come back: \(error)")
                     }
                 }
             }
@@ -203,11 +227,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 source: InAppUpdate.pageScript(lastUpdate, now: .of(Bundle.main.infoDictionary ?? [:]), port: port),
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        // What this window can do about an update (#1088), the same way: false in a build whose updater is off.
+        // What this window can do about an update (#1088), the same way: false in a build whose updater is off, and
+        // while a configuration profile manages updates (#1115), which the server's update status then names.
+        let canUpdate = updaterRuns && !updatesManaged
         webView.configuration.userContentController.addUserScript(WKUserScript(
-            source: InAppUpdate.capabilityScript(canUpdate: updater.isAvailable, port: port),
+            source: InAppUpdate.capabilityScript(canUpdate: canUpdate, port: port),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        supervisor.log.info(InAppUpdate.capabilityLine(canUpdate: updater.isAvailable))
+        supervisor.log.info(updatesManaged ? InAppUpdate.managedCapabilityLine : InAppUpdate.capabilityLine(canUpdate: canUpdate))
         guard let token = supervisor.claimToken(),
               token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
             supervisor.log.info("no usable setup claim token in this session's backend log; none handed to the window")
@@ -230,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         port = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         // The updater started before the server and does not need it (#1087).
-        let newer = updater.isAvailable ? ", or choose LoonInspect › Check for Updates… for a newer release" : ""
+        let newer = updaterRuns && !updatesManaged ? ", or choose LoonInspect › Check for Updates… for a newer release" : ""
         show(title, message + "\n\nOpen the logs for details. After resolving the problem, quit and reopen LoonInspect\(newer).", spinner: false)
         stopServices {}  // replaces the page first; after a crash the port is free already
     }
@@ -298,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let unasked = quitSignal.map { "this quit came from \($0), which cannot wait for an answer" }
             ?? InAppUpdate.systemQuit(NSAppleEventManager.shared().currentAppleEvent)
             ?? (port == nil || serviceFailed ? "the local server is not running"
-                : restarting ? "the local server is restarting for Check for Updates Daily" : nil)
+                : restarting ? "the local server is restarting for Check for Updates Daily or a configuration profile" : nil)
         if let unasked {
             log.info(InAppUpdate.goesIn(waiting, notAsked: unasked))
             return false
@@ -460,6 +486,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func updateAttemptEnded() { InAppUpdate.removeAttempt(in: supervisor.support) }
 
+    // MARK: - updates an organization manages (#1115)
+
+    /// What a configuration profile manages now, read again; true while it manages updates. A change since the last
+    /// reading is applied here: shell.log says it, an update waiting at Ready to Install is cancelled, and (but at the
+    /// quit) the backend restarts told it, then the page reloads with it. Called when the preferences change, when a
+    /// person asks for an update, and at the quit, so a profile macOS does not report to a running app still counts.
+    @discardableResult
+    private func manageUpdates(atQuit: Bool = false) -> Bool {
+        let managed = supervisor.managedSettings()
+        guard managed.updatesManaged != updatesManaged else { return updatesManaged }
+        updatesManaged = managed.updatesManaged
+        managed.lines.forEach { supervisor.log.info($0) }
+        supervisor.log.info(updatesManaged ? InAppUpdate.managedNowLine : InAppUpdate.unmanagedNowLine(updaterStarted: updaterStarted))
+        if updatesManaged, updaterStarted, let dropped = updater.dropWaitingInstall() {
+            supervisor.log.info(InAppUpdate.droppedLine(dropped, this: thisBuild))
+            if case .cancelled = dropped, !atQuit { showUpdateSheet(InAppUpdate.managedSheet(this: thisBuild), answered: {}) }
+        }
+        if !atQuit { applyUpdateCheckChoice() }
+        return updatesManaged
+    }
+
     // MARK: - the window's page asks (#1088)
 
     /// The update icon, the update notice and Settings › Support › Updates post one message: a person asked. Who sent
@@ -473,7 +520,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                                                  port: origin.port, instancePort: port) {
             return supervisor.log.error(refused)
         }
-        supervisor.log.info(InAppUpdate.pageAsked(notPassedOn: quitting ? "LoonInspect is quitting" : updater.canCheck ? nil
+        // The profile is read again first (#1115), so the line says what Check for Updates… then does.
+        let managed = !quitting && manageUpdates()
+        supervisor.log.info(InAppUpdate.pageAsked(notPassedOn: quitting ? "LoonInspect is quitting"
+            : managed ? InAppUpdate.managedReason : updater.canCheck ? nil
             : "a check, a download or an install is already under way, as when LoonInspect › Check for Updates… is dimmed"))
         checkForUpdates()
     }
@@ -492,8 +542,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         webView = WKWebView(frame: .zero, configuration: configuration)
-        // The page's one way to ask (#1088), in its own world, only where the menu has Check for Updates….
-        if updater.isAvailable {
+        // The page's one way to ask (#1088), in its own world, only where the menu has Check for Updates… that reads the feed.
+        if updaterRuns {
             webView.configuration.userContentController.add(self, contentWorld: .page, name: InAppUpdate.pageMessage)
         }
         pageFind = PageFindController(webView: webView)
@@ -574,7 +624,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return item
         }
         // A build that cannot update itself, or whose updater Sparkle refused, keeps the menu it had, with no item for it.
-        let updates = updater.isAvailable ? [item("Check for Updates…", #selector(AppDelegate.checkForUpdates))] : []
+        // While a profile manages updates (#1115), the item is there and says who updates the app.
+        let updates = updatesManaged || updaterRuns ? [item("Check for Updates…", #selector(AppDelegate.checkForUpdates))] : []
         _ = submenu("LoonInspect", [
             item("About LoonInspect", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
         ] + updates + [
@@ -634,12 +685,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return port != nil && !quitting && !restarting && webView != nil && !webView.isHidden && !webView.isLoading
         case #selector(closeFind): return pageFind?.isVisible == true
         case #selector(openInBrowser), #selector(reload): return port != nil && !quitting && !restarting
+        // Dimmed and off while a configuration profile manages updates (#1115): the backend asks nothing then, and the
+        // choice kept in the preferences is the one that applies again once the profile is removed.
         case #selector(toggleUpdateCheck):
-            menuItem.state = supervisor.checksForUpdatesDaily ? .on : .off
-            return !quitting && !restarting && !supervisor.updateCheckSetByEnvironment
+            menuItem.state = !updatesManaged && supervisor.checksForUpdatesDaily ? .on : .off
+            return !quitting && !restarting && !updatesManaged && !supervisor.updateCheckSetByEnvironment
         // A person asking, whatever the backend is doing and whatever Check for Updates Daily or UPDATE_CHECK
-        // say: off means the app asks nothing on its own, and a click is a person asking (ruled on #1074).
-        case #selector(checkForUpdates): return !quitting && updater.canCheck
+        // say: off means the app asks nothing on its own, and a click is a person asking (ruled on #1074). While a
+        // profile manages updates, or after one that did at launch is removed, it says so.
+        case #selector(checkForUpdates): return !quitting && (updatesManaged || !updaterStarted || updater.canCheck)
         default: return true
         }
     }
@@ -648,7 +702,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func toggleUpdateCheck() { supervisor.checksForUpdatesDaily.toggle() }
 
     @objc private func checkForUpdates() {
-        guard !quitting, updater.canCheck else { return }
+        guard !quitting else { return }
+        // The profile is read again at each request (#1115): one that manages updates answers here, before any feed is read.
+        if manageUpdates() { return showUpdateSheet(InAppUpdate.managedSheet(this: thisBuild), answered: {}) }
+        if !updaterStarted { return showUpdateSheet(InAppUpdate.noLongerManagedSheet(this: thisBuild), answered: {}) }
+        guard updater.canCheck else { return }
         tellPage(InAppUpdate.pageAskedEvent)  // what the page learned from an earlier check is no longer known
         updater.checkForUpdates()
     }

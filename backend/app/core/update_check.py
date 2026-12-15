@@ -81,8 +81,11 @@ _STORED = ("update_available", "latest_sha", "checked_at", "latest_tag", "releas
 # is a build with nothing comparable, and is never sent anywhere.
 _SHA = re.compile(r"[0-9a-f]{7,40}")
 
-UpdateReason = Literal["disabled", "dev_build", "not_checked", "unreachable", "refused", "no_release", "unknown_commit"]
+UpdateReason = Literal[
+    "disabled", "managed", "dev_build", "not_checked", "unreachable", "refused", "no_release", "unknown_commit"
+]
 REASON_DISABLED: UpdateReason = "disabled"  # UPDATE_CHECK=false; nothing is asked
+REASON_MANAGED: UpdateReason = "managed"  # UPDATE_AUTHORITY=mdm: an organization installs updates (#1115); nothing is asked
 REASON_DEV_BUILD: UpdateReason = "dev_build"  # no build_info.json; a GitHub-shaped base also wants a commit stamped
 REASON_NOT_CHECKED: UpdateReason = "not_checked"  # no check of this build is stored yet
 REASON_UNREACHABLE: UpdateReason = "unreachable"  # no answer, or not one the provider gives
@@ -383,15 +386,15 @@ async def _ask(current_sha: str) -> _Answer:
         return _Answer(update_available=None, reason=REASON_UNREACHABLE)
 
 
-def _unasked(version: str) -> UpdateStatus | None:  # the check is off, or a dev build (GitHub-shaped: one with no commit)
-    if not settings.update_check:
+def _unasked(version: str) -> UpdateStatus | None:  # managed, the check off, or a dev build (GitHub-shaped: no commit)
+    if settings.update_authority == "mdm" or not settings.update_check:  # an organization's, first: it overrides the switch
         return UpdateStatus(
             enabled=False,
             current_version=version,
             update_available=None,
             latest_sha=None,
             checked_at=None,
-            reason=REASON_DISABLED,
+            reason=REASON_MANAGED if settings.update_authority == "mdm" else REASON_DISABLED,
         )
     if (version == _DEV_VERSION) if provider()[0] == "loonsec" else (_current_sha() is None):  # LoonSec's needs no sha
         return UpdateStatus(
