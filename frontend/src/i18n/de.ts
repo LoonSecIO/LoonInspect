@@ -990,7 +990,9 @@ export const de: Translations = {
         no_release:
           "Noch kein Release genannt: Der Update-Dienst von LoonSec hat noch kein veröffentlichtes Release gelesen, oder bei einer GitHub-artigen Adresse wurde noch keines veröffentlicht. main ist Staging, und verglichen wird nur mit einem veröffentlichten Release, also gibt es nichts, wohinter man zurückliegen könnte. Die nächste tägliche Prüfung fragt erneut.",
         unknown_commit:
-          "GitHub kennt den Commit dieses Builds nicht, also lässt sich nicht sagen, ob er das neueste Release enthält. Ein lokaler oder geforkter Build wird nie verglichen; bauen Sie von einem Release-Tag, um verglichen zu werden."
+          "GitHub kennt den Commit dieses Builds nicht, also lässt sich nicht sagen, ob er das neueste Release enthält. Ein lokaler oder geforkter Build wird nie verglichen; bauen Sie von einem Release-Tag, um verglichen zu werden.",
+        managed:
+          "Die Prüfung ist aus: UPDATE_AUTHORITY=mdm besagt, dass eine Organisation die Updates dieser Instanz installiert, also wird nichts gefragt und kein Hinweis erscheint, was auch immer UPDATE_CHECK sagt. Fragen Sie, wer diese Instanz betreibt, nach einem neueren Release."
       },
       sends: {
         heading: "Was die Prüfung sendet",
@@ -1009,6 +1011,7 @@ export const de: Translations = {
           sent_none: "Kein Inhalt: Die letzte Prüfung fragte eine GitHub-artige Adresse, die keinen nimmt.",
           github: "Kein Inhalt: Eine GitHub-artige Adresse nimmt keinen.",
           off: "Nichts: Die Prüfung ist aus (UPDATE_CHECK=false).",
+          managed: "Nichts: Eine Organisation installiert die Updates dieser Instanz (UPDATE_AUTHORITY=mdm).",
           dev_build: "Nichts: Dieser Build fragt nichts.",
           not_drawn: "Noch nicht gezogen: Der Scheduler zieht den Zeitpunkt bei seinem nächsten Blick, innerhalb einer Minute. Ein mit SCHEDULER_ENABLED=false gestarteter Container fragt nie."
         }
@@ -1065,7 +1068,15 @@ export const de: Translations = {
         rollback:
           "Der Weg zurück sind dieselben Schritte mit dem älteren Disk-Image. Eine ältere App, die eine von einer neueren migrierte Datenbank findet, startet, wenn das neuere Release festgehalten hat, dass die ältere sie lesen kann, und verweigert sonst den Start und nennt beide Releases: dann die neuere App zurücklegen oder die Kopie von pgdata wiederherstellen.",
         rollbackLink: "Updates und der Weg zurück, im Leitfaden der App",
-        selfHostedOnly: "Diese Schritte gelten für LoonInspect.app auf diesem Mac, für jede ihrer Versionen. Die App zu ersetzen behält ihre Daten, ihre Schlüsselbund-Einträge und ihre Einstellungen, die alle außerhalb von ihr liegen."
+        selfHostedOnly: "Diese Schritte gelten für LoonInspect.app auf diesem Mac, für jede ihrer Versionen. Die App zu ersetzen behält ihre Daten, ihre Schlüsselbund-Einträge und ihre Einstellungen, die alle außerhalb von ihr liegen.",
+        managed: {
+          help: "Ihre Organisation verwaltet die Updates von LoonInspect auf diesem Mac mit einem Konfigurationsprofil. Solange das Profil installiert ist, fragt diese Instanz den Update-Dienst von LoonSec nichts, Check for Updates Daily bleibt aus, und LoonInspect sucht, lädt und installiert Updates nicht selbst.",
+          reason:
+            "Ihre Organisation installiert die Updates von LoonInspect auf diesem Mac, also wird nichts gefragt und kein Hinweis erscheint. Für eine neuere Version fragen Sie Ihr IT-Team, oder suchen Sie LoonInspect in der Self-Service-App Ihrer Organisation.",
+          heading: "LoonInspect auf einem verwalteten Mac aktualisieren",
+          steps:
+            "Ihr IT-Team aktualisiert LoonInspect über die Geräteverwaltung Ihrer Organisation. Die App von Hand zu ersetzen oder eine zweite Kopie zu installieren umgeht das, also fragen Sie zuerst Ihr IT-Team. Ist das Profil entfernt, beenden Sie LoonInspect und öffnen Sie es wieder: Danach funktionieren Check for Updates Daily und Check for Updates… wie zuvor."
+        }
       }
     },
     storage: {
@@ -2914,10 +2925,13 @@ export const de: Translations = {
       answered: "Beantwortet",
       empty: "Leere Antwort",
       budget_exhausted_thinking: "Budget beim Nachdenken aufgebraucht",
+      refused: "Vom Anbieter abgelehnt",
       error: "Fehlgeschlagen"
     },
     budgetExhaustedHelp:
       "Das Modell hat sein gesamtes Token-Budget mit Nachdenken verbraucht und nie geantwortet. Denkaufwand auf none setzen oder das Budget erhöhen.",
+    refusedHelp:
+      "Anthropic hat diese Anfrage abgelehnt, und nichts von dem, was das Modell geschrieben hat, wurde übernommen. Sicherheitsangaben über eine Flotte können die Sicherheitsprüfung auslösen. Dieselbe Anfrage erneut an dasselbe Modell zu senden hilft nicht; troubleshooting.md §54 nennt das Modell, das stattdessen zu versuchen ist.",
     reasoning: "Gedankengang (eingeklappt)",
     destination: "Ziel",
     latency: "Latenz",

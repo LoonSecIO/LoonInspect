@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
-import { createRef } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { LocaleProvider } from "@/i18n/LocaleContext";
+import { createRef, type ReactElement } from "react";
+import { act, cleanup, fireEvent, render as renderPage, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
 import { PatchPlanWorkspace, type PatchPlanActions } from "./PatchPlanWorkspace";
+import { planCopy } from "./planCopy";
 import { forgetReviewDraft, forgetSubmittedReviewDraft, readReviewDraft, rememberReviewDraft } from "./patchPlanDraft";
 import type { PatchPlan } from "./patchPlanTypes";
 
 vi.mock("@/config/api", async importOriginal => ({ ...await importOriginal<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
-vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true, useAuthStore: () => ({ id: "operator", tenant: { id: "tenant" } }) }));
+vi.mock("@/features/auth/store", () => ({ useHasPermission: () => access.write, useAuthStore: () => ({ id: "operator", tenant: { id: "tenant" } }) }));
+function render(page: ReactElement) { return renderPage(page, { wrapper: LocaleProvider }); }
+const access = { write: true };
 const request = vi.mocked(apiRequest);
 const appHash = "a".repeat(32);
 const plan: PatchPlan = {
@@ -21,6 +25,7 @@ const plan: PatchPlan = {
       targetVersion: "3.4.14", versions: [], options: [], gaps: ["Verify Jamf configuration"], steps: ["Verify identity", "Pilot in Jamf"] }] },
 };
 beforeEach(() => {
+  access.write = true;
   sessionStorage.clear();
   request.mockImplementation(async (path, options) => {
     if (path.endsWith("ai-status")) return { available: true, reason: null, providers: [{ provider: "openai_compatible", model: "qwen3.8:27b-mlx" }] };
@@ -29,7 +34,7 @@ beforeEach(() => {
     return plan;
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); forgetReviewDraft("looninspect.patch-review.tenant.operator.saved-plan"); forgetReviewDraft("looninspect.patch-review.tenant.operator.other-plan"); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.restoreAllMocks(); forgetReviewDraft("looninspect.patch-review.tenant.operator.saved-plan"); forgetReviewDraft("looninspect.patch-review.tenant.operator.other-plan"); vi.clearAllMocks(); });
 
 describe("Installed Applications patch plans", () => {
   it("shows a next check instead of a link when a source URL was withheld", async () => {
@@ -59,7 +64,9 @@ describe("Installed Applications patch plans", () => {
   it("explains an invalid device scope from a direct planning link without creating a plan", async () => {
     render(<MemoryRouter><PatchPlanWorkspace scope="invalid-json" selected={[appHash]} planId={null} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: "Build plan for 1 selected app" }));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("device scope is invalid"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveProperty("textContent", expect.stringContaining("device scope is invalid"));
+    expect(alert.className).toContain("text-destructive");
     expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   });
 
@@ -138,10 +145,10 @@ describe("Installed Applications patch plans", () => {
 });
 
 it("keeps an unsaved review across navigation when browser storage fails", async () => {
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
   const view = (id: string | null) => <MemoryRouter><PatchPlanWorkspace scope='{"match":"all","rules":[]}' selected={[]}
     planId={id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>;
   const rendered = render(view("saved-plan"));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
   fireEvent.change(await screen.findByLabelText("Plan owner"), { target: { value: "Unsaved tab draft" } });
   expect(screen.getByText(/Browser storage is unavailable/)).toBeTruthy();
   rendered.rerender(view(null));
@@ -201,4 +208,161 @@ it("does not clear a newer draft revision even when its note values match the co
   rememberReviewDraft(key, { revision: 2, values });
   expect(forgetSubmittedReviewDraft(key, { revision: 1, values })).toBe(true);
   expect(readReviewDraft(key)).toEqual({ revision: 2, values });
+});
+
+it("ranks the saved evidence, keeps ambiguous and unassessed apps in view and never starts a write", async () => {
+  access.write = false;
+  const original = request.getMockImplementation()!;
+  const app = plan.snapshot.applications[0];
+  const option = { source: "Jamf Patch", title: "Browser", reference: "key", status: "catalog_match",
+    targetVersion: "2", url: "", observedAt: null, sourceRevision: "r", detail: "Check the package" };
+  const risk = { assessment: "covered" as const, counts: { critical: 1, high: 0, medium: 0, low: 0, kev: 1, total: 1 },
+    assessedDeviceCount: 2, devicesWithUnknownBuilds: 0, assessedBuildCount: 1, unknownBuildCount: 0, averagePerAssessedDevice: 0.5 };
+  const off = { ...risk, assessment: "off" as const, counts: null, assessedDeviceCount: 0, unknownBuildCount: 1, averagePerAssessedDevice: null };
+  const applications = [
+    { ...app, appHash: "a", name: "Notes", targetVersion: null, vulnerabilities: off },
+    { ...app, appHash: "b", name: "Ambiguous", targetVersion: null, options: [{ ...option, status: "identity_review" }], vulnerabilities: risk },
+    { ...app, appHash: "c", name: "Browser", targetVersion: "2", options: [option], vulnerabilities: risk,
+      versions: [{ version: "1", shortVersion: null, devices: 2, relation: "older" }] }
+  ];
+  request.mockImplementation((path, options) => path.endsWith("/saved-plan")
+    ? Promise.resolve({ ...plan, snapshot: { ...plan.snapshot, applications } }) : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  await screen.findByRole("heading", { name: "Review order" });
+  const rows = document.querySelectorAll("li[id^='plan-app'] summary");
+  expect(rows).toHaveLength(3);
+  expect(rows[0].textContent).toMatch(/Browser.*1 KEV.*Review pilot.*Older build on 2 Macs/);
+  expect(rows[1].textContent).toContain("Verify identity");
+  expect(rows[2].textContent).toMatch(/Notes.*Findings at plan creationNot assessed.*Find target/);
+  expect(rows[2].textContent).not.toContain("0 known");
+  // Viewer and Auditor export too, so they read what the PDF leaves out.
+  expect(screen.getByRole("button", { name: "Export plan as PDF" })).toBeTruthy();
+  expect(screen.getByText("The PDF lists apps in report order, without ranks or next actions.")).toBeTruthy();
+  expect(screen.queryByText("Save review notes")).toBeNull();
+  expect(screen.queryByText("Investigate patch methods")).toBeNull();
+  expect(screen.queryByLabelText("Include AI review priorities")).toBeNull();
+  const inventory = screen.getByRole("link", { name: "View current installed apps in this scope" }).getAttribute("href")!;
+  expect(new URLSearchParams(inventory.split("?")[1]).get("deviceScope")).toBe(JSON.stringify(plan.snapshot.scope));
+  expect(request.mock.calls.every(([,options]) => !options?.method)).toBe(true);
+});
+
+it("labels a restored conflict in German and prevents export until it is resolved", async () => {
+  localStorage.setItem("locale", "de");
+  rememberReviewDraft("looninspect.patch-review.tenant.operator.saved-plan", { revision: 2, values: { owner: "Ops", window: "", pilot: "", recovery: "", exceptions: "", approval: "" } });
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  await screen.findByRole("heading", { name: "Prüfreihenfolge" });
+  expect(screen.getByText("Entwurf aus Revision 2, gespeichert ist Revision 1. Benötigte Notizen kopieren und Entwurf verwerfen.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Notizen speichern" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Plan als PDF exportieren" })).toHaveProperty("disabled", true);
+});
+
+it("sends nothing but reads when a writer arrives from a planning link with selected apps", async () => {
+  render(<MemoryRouter><PatchPlanWorkspace scope='{"match":"all","rules":[]}' selected={[appHash, "b".repeat(32)]} planId={null}
+    onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: "Build plan for 2 selected apps" })).toBeTruthy();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(request.mock.calls.length).toBeGreaterThan(0);
+  expect(request.mock.calls.filter(([, options]) => options?.method)).toEqual([]);
+});
+
+it("announces the investigation outcome in a status region that the poll updates", async () => {
+  const original = request.getMockImplementation()!;
+  let current: PatchPlan = { ...plan, researchStatus: "running" };
+  request.mockImplementation((path, options) => path === "/application-patch-plans/saved-plan" && !options?.method
+    ? Promise.resolve(current) : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  const status = await screen.findByText("Running in the background");
+  expect(status.getAttribute("role")).toBe("status");
+  current = { ...plan, revision: 2, researchStatus: "completed",
+    research: { detail: "Background investigation completed; review its findings before deployment." } };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh plans and AI" }));
+  await waitFor(() => expect(status.textContent).toBe("Completed · Background investigation completed; review its findings before deployment."));
+  expect(screen.getByRole("heading", { name: "Investigation" })).toBeTruthy();
+});
+
+it("labels saved evidence as saved, with its source dated and the PDF order stated beside Export", async () => {
+  const original = request.getMockImplementation()!;
+  const source = { asOf: "2026-11-20T00:00:00Z", release: "2026-11-20.1" };
+  request.mockImplementation((path, options) => path === "/application-patch-plans/saved-plan" && !options?.method
+    ? Promise.resolve({ ...plan, snapshot: { ...plan.snapshot, vulnerabilitySource: source } }) : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  await screen.findByRole("heading", { name: "Review order" });
+  expect(screen.getByText(`1 app on 2 of 5 Macs in scope · Inventory snapshot ${new Date(plan.snapshot.asOf).toLocaleString("en")}`)).toBeTruthy();
+  expect(screen.getByText("The PDF lists apps in report order, without ranks or next actions.")).toBeTruthy();
+  expect(screen.getByText(`Vulnerability source dated ${new Date(source.asOf).toLocaleString("en")} · release 2026-11-20.1`)).toBeTruthy();
+  expect(screen.getByText(`Prepared by Operator · ${new Date(plan.createdAt).toLocaleString("en")}`)).toBeTruthy();
+  expect(screen.getAllByText("Findings at plan creation").length).toBe(1);
+  expect(document.body.textContent).not.toContain("Current findings");
+});
+
+it("says when no vulnerability corpus answered for a saved plan", async () => {
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((path, options) => path === "/application-patch-plans/saved-plan" && !options?.method
+    ? Promise.resolve({ ...plan, snapshot: { ...plan.snapshot, vulnerabilitySource: { asOf: null, release: null } } }) : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  await screen.findByRole("heading", { name: "Review order" });
+  expect(screen.getByText("Evidence and limitations").closest("details")!.textContent)
+    .toContain("No vulnerability corpus answered when this plan was built.");
+});
+
+it("words statuses, the AI reason and the discard question in German", async () => {
+  localStorage.setItem("locale", "de");
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((path, options) => path.endsWith("ai-status")
+    ? Promise.resolve({ available: false, reason: "flag_off", providers: [] }) : original(path, options));
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  expect((await screen.findByText("Nicht gestartet")).getAttribute("role")).toBe("status");
+  expect(await screen.findByText("Die KI-Funktionen sind ausgeschaltet.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Verantwortlich"), { target: { value: "Ops" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf verwerfen" }));
+  expect(ask).toHaveBeenCalledWith("Ungespeicherte Notizen verwerfen?");
+  expect((screen.getByLabelText("Verantwortlich") as HTMLTextAreaElement).value).toBe("Ops");
+});
+
+it.each([["not_started", "Nicht gestartet"], ["running", "Läuft im Hintergrund"], ["completed", "Abgeschlossen"],
+  ["failed", "Fehlgeschlagen"], ["interrupted", "Unterbrochen"]])("announces the investigation status %s in German", async (researchStatus, words) => {
+  localStorage.setItem("locale", "de");
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((path, options) => path === "/application-patch-plans/saved-plan" && !options?.method
+    ? Promise.resolve({ ...plan, researchStatus }) : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  expect((await screen.findByText(words)).getAttribute("role")).toBe("status");
+});
+
+it.each([["flag_off", "Die KI-Funktionen sind ausgeschaltet."], ["consent_off", "KI-Inferenz ist unter Datenfreigabe ausgeschaltet."],
+  ["no_provider", "Es ist kein KI-Anbieter gespeichert."], ["unreachable", "KI-Verfügbarkeit konnte nicht geprüft werden."],
+  ["rate_limited", "KI nicht verfügbar · rate limited"]])("says in German why AI is unavailable: %s", async (reason, words) => {
+  localStorage.setItem("locale", "de");
+  const original = request.getMockImplementation()!;
+  // The page words an unanswered status check as unreachable itself; the server names the rest.
+  request.mockImplementation((path, options) => !path.endsWith("ai-status") ? original(path, options)
+    : reason === "unreachable" ? Promise.reject(new Error("offline")) : Promise.resolve({ available: false, reason, providers: [] }));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  expect(await screen.findByText(words)).toBeTruthy();
+});
+
+it("gives every English plan string a German counterpart", () => {
+  const keys = (copy: object, path = ""): string[] => Object.entries(copy).flatMap(([key, value]) =>
+    typeof value === "object" ? keys(value, `${path}${key}.`) : [`${path}${key}`]).sort();
+  expect(keys(planCopy.de)).toEqual(keys(planCopy.en));
+});
+
+it("exports the saved revision it shows", async () => {
+  const names: string[] = [];
+  // jsdom has no object URLs; these stay for the rest of this file so the export's delayed revoke has one to call.
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:plan"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Export plan as PDF" }));
+  await waitFor(() => expect(names).toEqual(["patch-plan-saved-plan-r1.pdf"]));
+  expect(request).toHaveBeenCalledWith("/application-patch-plans/saved-plan/pdf?revision=1", { responseType: "blob" });
+});
+
+it("lists recent plans when nothing is open and opens the one chosen", async () => {
+  const onOpen = vi.fn();
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={null} onOpen={onOpen} onClear={vi.fn()} /></MemoryRouter>);
+  expect(await screen.findByRole("heading", { name: "Recent plans" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Engineering pilot/ }));
+  expect(onOpen).toHaveBeenCalledWith("saved-plan");
 });

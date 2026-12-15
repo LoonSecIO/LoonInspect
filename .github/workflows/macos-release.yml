@@ -57,6 +57,13 @@ jobs:
       - run: python3 macos/tests/test_release_assets.py
       - run: python3 macos/tests/test_make_appcast.py
       - run: bash macos/tests/run-shell-tests.sh
+      # What the files above leave open of the managed install (#1116, #1117, #1118, #1122, #1127, #1128): the
+      # launch refused under the maintenance gate, whom looninspectctl believes, the management tool's
+      # guards, and what build-mgmt-pkg.sh builds and refuses. Disposable fixtures; nothing is installed.
+      - run: python3 macos/tests/test_maintenance_gate.py
+      - run: python3 macos/tests/test_inventory_socket_trust.py
+      - run: python3 macos/tests/test_mgmt_guards.py
+      - run: python3 macos/tests/test_mgmt_pkg_build.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: github.event_name == 'pull_request'
         with:

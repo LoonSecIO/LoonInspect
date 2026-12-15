@@ -14442,6 +14442,7 @@
               {
                 "enum": [
                   "disabled",
+                  "managed",
                   "dev_build",
                   "not_checked",
                   "unreachable",

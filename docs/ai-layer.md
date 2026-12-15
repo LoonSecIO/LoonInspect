@@ -7,6 +7,67 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## Fixed (2026-12-14, #1145): what the Anthropic wire sends
+
+The `anthropic_messages` wire (`backend/app/ai/adapters.py`) sends `x-api-key`,
+`anthropic-version: 2023-06-01` and this body, with `system` only when the feature has
+instructions:
+
+```json
+{"model": "<the card's model>", "max_tokens": "<the caller's budget + 12000>", "system": "<instructions>",
+ "messages": [{"role": "user", "content": "<prompt>"}]}
+```
+
+What changed, and why:
+
+- **No `temperature`, `top_p` or `top_k`.** Until #1145, every Anthropic request carried the
+  caller's `temperature`: 0 from the nine feature calls, 0.7 from the test box. Anthropic
+  documents that Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 answer any of the
+  three with `400 invalid_request_error`. Sonnet 5.5 and Haiku 5.5 do the same for any value
+  but the default, and API version `2026-10-21` refuses them on every model. The card's
+  default model was one of these, so every AI feature on an Anthropic card failed. The
+  OpenAI-compatible wire still sends the caller's `temperature`. Haiku 4.5, which still
+  accepts one, now samples at its default rather than at 0.
+- **`max_tokens` is the caller's budget plus `ANTHROPIC_THINKING_TOKENS`, 12,000.** Thinking
+  counts against `max_tokens`. The Fable models, Opus 5.5 and 5, and Sonnet 5 think whether
+  or not the request asks. With only a feature's 180 to 3000 tokens, the model could spend
+  the whole cap thinking and stop before writing any text.
+  - The caller's number still means room for its answer, but on this wire it no longer caps
+    the answer. Each feature's own reply checks bound what is kept; the summary check, for
+    one, refuses a reply over 700 characters.
+  - The largest request, the test box at 4096, comes to 16,096. Anthropic's guidance is to
+    stream above about 16,000 output tokens, and this adapter does not stream.
+  - The request sends no `thinking` or `output_config.effort`. Haiku 4.5 refuses effort, and
+    sending the saved reasoning effort to Anthropic is a follow-up. Until then a model thinks
+    at its default effort, which for Fable 5.2 is `high`. A feature that waits 30 seconds
+    (explanations and the Prompt bars) may time out before it answers.
+- **A reply cut off while thinking reads `budget_exhausted_thinking`.** Current models omit
+  thinking text by default: the block comes back with an empty string and a signature. The
+  outcome now depends on the block being present, not on its text, so this case is no longer
+  reported as `empty`.
+- **A refusal is its own outcome, `refused`.** Anthropic declines with HTTP 200 and
+  `stop_reason: "refusal"`, whether its safety classifiers or the model itself declined, and
+  sometimes with `stop_details.category` (`cyber`, `bio` and so on). For a refusal the
+  adapter:
+  - discards any partial text, so a caller that reads `content` without checking the outcome
+    finds nothing;
+  - keeps the category as a bare token, and never keeps the explanation;
+  - logs one warning naming the category and
+    [troubleshooting §54](troubleshooting.md#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking).
+
+  AI Activity counts a refusal as a failure, "Declined by the provider". The test box shows
+  the same label, with a line on what to do next. Fleet facts about vulnerabilities and
+  patches are security material, so expect the `cyber` category. Anthropic's guidance is to
+  send a declined request to another model, not to the same one again. The adapter does not
+  do that itself (a question in #1145's pull request), so §54 names the model to choose.
+- **The default model is `claude-fable-5-2`** (Kyle, 2026-12-14). It is added at the top of
+  the card's list, and the rest of the list is unchanged. Saved cards keep the model they
+  were saved with.
+
+None of this has been sent to the live API. `backend/tests/test_anthropic_wire.py` builds a
+stand-in from Anthropic's documentation (as cached on 2026-11-03), and runs every offered
+model at every caller's budget against it.
+
 ## Implemented in development (2026-11-22): external MCP connections
 
 The built-in MCP endpoint gives a user-configured assistant bounded access to fleet
@@ -423,7 +484,8 @@ What ships, where it lives, and what was proven against it.
 **The request, in order.** URL rule → gate (`require_ai`, destination = the origin, fields =
 `["prompt_text"]`, row committed first) → adapter with a 120 s timeout → reply
 `{outcome, content, reasoning?, model, finishReason, completionTokens, latencyMs, error?}`.
-`outcome` is `answered` | `empty` | `budget_exhausted_thinking` | `error`. Refusals are HTTP
+`outcome` is `answered` | `empty` | `budget_exhausted_thinking` | `refused` (Anthropic declined,
+since #1145) | `error`. Refusals are HTTP
 errors with the gate's own sentence (409), the URL rule's reason (422), or the reach table's
 "not yet" (400); an upstream failure is a 200 with `outcome: "error"` and a bounded message,
 because the attempt is on record either way.
@@ -541,7 +603,7 @@ card comes back as saved, never as defaults, and the panel keeps the unsaved cas
   | --- | --- | --- | --- | --- | --- |
   | `apple_fm` | `openai_chat` via the shim | the Mac host | `http://{host}:11535/v1` | `apple-foundation-model` | none |
   | `openai_compatible` | `openai_chat` | the Mac host by default (Ollama); or anywhere: OpenAI itself, a gateway, LM Studio, vLLM | `http://{host}:11434/v1` (Ollama); `https://api.openai.com/v1` for OpenAI | `qwen3.5:2b-mlx` (2.9 GiB pull, chosen 2026-09-05 so repeated test sends stop loading the 17.7 GiB `qwen3.8:27b-mlx`; always the `-mlx` tag on Apple Silicon) | optional, bearer |
-  | `anthropic` | `anthropic_messages` | Anthropic | `https://api.anthropic.com` | `claude-fable-5-1` (also `claude-opus-5`, `claude-sonnet-5`, `claude-haiku-4-5-20251001`) | required, `x-api-key` |
+  | `anthropic` | `anthropic_messages` | Anthropic | `https://api.anthropic.com` | `claude-fable-5-2` since 2026-12-14, #1145 (also `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, `claude-haiku-4-5-20251001`) | required, `x-api-key` |
 
   "Any others" is the `openai_compatible` entry. A new entry is added only for a different
   wire, as Anthropic has; a different default URL is not a new entry.
@@ -577,8 +639,10 @@ card comes back as saved, never as defaults, and the panel keeps the unsaved cas
   "content": prompt}], "temperature": 0.7, "max_tokens": 1024}`, `Authorization: Bearer` only
   when a key is given; read `choices[0].message.content` and, when present, `.reasoning`.
   `anthropic_messages`: POST `{base}/v1/messages`, headers `x-api-key`, `anthropic-version:
-  2023-06-01`, body `{"model", "max_tokens": 1024, "messages": [{"role": "user", "content":
-  prompt}]}`; join the `text` blocks of `content`, read `usage.output_tokens` and `stop_reason`;
+  2023-06-01`, body `{"model", "max_tokens", "messages": [{"role": "user", "content":
+  prompt}]}`, with no sampling parameter and `max_tokens` the caller's budget plus 12,000 for
+  thinking since #1145 (the Fixed section at the top); join the `text` blocks of `content`,
+  read `usage.output_tokens` and `stop_reason`;
   map 401 (bad key), 429 (rate limit) and 529 (overloaded) to their own messages. Verify the
   Messages API shape and the model ids against the `claude-api` skill at build time; this
   session did not call Anthropic (no key was to be entered).

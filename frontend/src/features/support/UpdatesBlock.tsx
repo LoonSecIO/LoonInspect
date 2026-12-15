@@ -47,6 +47,10 @@ function BodySlot({ label, view, none }: { label: string; view: BodyView; none: 
  * window, where its updater started, Check for Updates… (the action the icon beside the version and the banner share),
  * what the last update did, and the finding's sentence when the signed feed does not offer the release the update
  * service names; otherwise why the steps by hand are the way. `installed`: the app's version, from Support's read.
+ *
+ * Where an organization manages LoonInspect's updates with a configuration profile (#1115, reason `managed`), the app's
+ * block says so instead: the version installed, who updates it and the next step, and no steps by hand or button that
+ * would put a second copy beside the one IT installed.
  */
 export function UpdatesBlock({ installed = null }: { installed?: VersionResponse | null }) {
   const { t } = useLocale();
@@ -73,6 +77,7 @@ export function UpdatesBlock({ installed = null }: { installed?: VersionResponse
   const sends = loaded?.state === "ready" ? describeSends(loaded.status, loaded.readAt) : null;
   // From LoonInspect.app, its own words wherever the container's are false for it; the rest are the container's.
   const app = status?.kind === "mac-app";
+  const managed = status?.reason === "managed";
   const ta = tu.app;
   const own: Partial<Record<UpdateReason, string>> = app ? ta.reasons : {};
   const ts = app ? { ...tu.sends, ...ta.sends, none: { ...tu.sends.none, ...ta.sends.none } } : tu.sends;
@@ -92,7 +97,7 @@ export function UpdatesBlock({ installed = null }: { installed?: VersionResponse
   return (
     <div id={UPDATES_ANCHOR} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+0.5rem)] space-y-3 rounded-lg border bg-card p-4">
       <h2 className="text-lg font-semibold">{tu.heading}</h2>
-      {status && <p className="max-w-3xl text-sm text-muted-foreground">{app ? ta.help : tu.help}</p>}
+      {status && <p className="max-w-3xl text-sm text-muted-foreground">{app ? (managed ? ta.managed.help : ta.help) : tu.help}</p>}
 
       {loaded === null && <p className="text-sm text-muted-foreground">{tu.loading}</p>}
       {loaded?.state === "failed" && <p className="text-sm text-destructive">{tu.errorLoading}</p>}
@@ -131,21 +136,24 @@ export function UpdatesBlock({ installed = null }: { installed?: VersionResponse
                   ? tu.current(tag)
                   : tu.currentUntagged
                 : view.reason
-                  ? (own[view.reason] ?? tu.reasons[view.reason])
+                  ? app && managed
+                    ? ta.managed.reason
+                    : (own[view.reason] ?? tu.reasons[view.reason])
                   : tu.unknownNoReason}
           </p>
 
-          {/* What this page can do about it, as the shell says (#1088); the steps by hand stay below, as before. */}
-          {app && (
+          {/* What this page can do about it, as the shell says (#1088); the steps by hand stay below, as before. Under an
+              organization's profile (#1115), only what the last update did. */}
+          {app && (!managed || last) && (
             <div className="max-w-3xl space-y-2 text-sm">
-              <p className="text-muted-foreground">{ta.here[here]}</p>
-              {here === "can" && view.kind === "available" && notOffered && <p className="font-medium">{ta.notOffered(tag)}</p>}
-              {here === "can" && (
+              {!managed && <p className="text-muted-foreground">{ta.here[here]}</p>}
+              {!managed && here === "can" && view.kind === "available" && notOffered && <p className="font-medium">{ta.notOffered(tag)}</p>}
+              {!managed && here === "can" && (
                 <Button size="sm" onClick={askToUpdate}>
                   {t.system.checkForUpdates}
                 </Button>
               )}
-              {(here === "can" || last) && <p className="text-muted-foreground">{attempt}</p>}
+              {((!managed && here === "can") || last) && <p className="text-muted-foreground">{attempt}</p>}
             </div>
           )}
         </>
@@ -179,7 +187,14 @@ export function UpdatesBlock({ installed = null }: { installed?: VersionResponse
         </div>
       )}
 
-      {status && app && (
+      {status && app && managed && (
+        <div className="space-y-2 pt-1">
+          <h3 className="text-sm font-semibold">{ta.managed.heading}</h3>
+          <p className="max-w-3xl text-sm text-muted-foreground">{ta.managed.steps}</p>
+        </div>
+      )}
+
+      {status && app && !managed && (
         <div className="space-y-2 pt-1">
           <h3 className="text-sm font-semibold">{ta.stepsHeading}</h3>
           <p className="max-w-3xl text-sm text-muted-foreground">{ta.stepsIntro}</p>

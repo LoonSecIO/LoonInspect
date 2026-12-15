@@ -19,7 +19,9 @@ swiftc -module-cache-path "$scratch/module-cache" \
 swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/uninstall/Uninstall.swift" "$macos/tests/test_uninstall.swift" -o "$scratch/uninstall-tests"
 "$scratch/uninstall-tests"
-# Compile the actual macOS/Security entry point, but never run it against the host.
-swiftc -target "$(uname -m)-apple-macosx13.0" -module-cache-path "$scratch/module-cache" \
+# Compile the actual macOS/Security entry point for the oldest macOS the app runs on, as build-app.sh does
+# (LSMinimumSystemVersion, #1113), but never run it against the host.
+minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$macos/shell/Info.plist")
+swiftc -target "$(uname -m)-apple-macosx$minimum" -module-cache-path "$scratch/module-cache" \
   "$macos/uninstall/Uninstall.swift" "$macos/uninstall/main.swift" -o "$scratch/LoonInspect-Uninstall"
 "$scratch/LoonInspect-Uninstall" --help

@@ -3,7 +3,7 @@ import { apiRequest } from "@/config/api";
 export type Provider = "apple_fm" | "openai_compatible" | "anthropic";
 export type HostReach = "docker_desktop" | "orbstack" | "colima" | "podman" | "remote_mac" | "custom";
 export type KeyRule = "none" | "optional" | "required";
-export type Outcome = "answered" | "empty" | "budget_exhausted_thinking" | "error";
+export type Outcome = "answered" | "empty" | "budget_exhausted_thinking" | "refused" | "error";
 
 export interface ProviderEntry {
   provider: Provider;

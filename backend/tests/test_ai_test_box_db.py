@@ -258,6 +258,12 @@ async def test_anthropic_needs_a_key_and_speaks_its_own_wire(client, db, clean, 
     assert request.headers["x-api-key"] == KEY
     assert request.headers["host"] == "api.anthropic.com"  # no reach, no presentation
     assert request.headers["anthropic-version"] == "2023-06-01"
+    # The box's default temperature stays off Anthropic's wire, and thinking gets room above its 1024 (#1145).
+    from app.ai.adapters import ANTHROPIC_THINKING_TOKENS
+
+    sent = json.loads(request.content)
+    assert "temperature" not in sent
+    assert sent["max_tokens"] == 1024 + ANTHROPIC_THINKING_TOKENS
 
 
 async def test_apple_takes_no_reasoning_effort_and_is_refused_before_the_gate(client, db, clean, endpoint):
