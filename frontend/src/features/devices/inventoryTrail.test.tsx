@@ -265,11 +265,12 @@ it.each([
     link: [en.groupList.list, "/devices/groups" + scoped()] },
   { name: "a Mac", path: "/devices/1", page: routes.mac, ready: () => screen.findByRole("heading", { name: mac.hostname }),
     link: [en.devices.title, "/devices" + scoped()] },
-  { name: "an app record", path: "/devices/applications/editor", page: routes.record, ready: () => screen.findByRole("heading", { name: editor.name }),
-    link: [en.applications.record.back, "/devices/applications" + scoped()] }
-])("opened from a bookmark, $name offers no Back to results; a link of its own names the page it opens", async ({ path, page, ready, link }) => {
+  // Addressed as Installed Apps writes a record: the app filters stay behind, only the device filter crosses.
+  { name: "an app record", path: "/devices/applications/editor", search: scoped({ q: "Editor" }), page: routes.record,
+    ready: () => screen.findByRole("heading", { name: editor.name }), link: [en.applications.record.back, "/devices/applications" + scoped()] }
+])("opened from a bookmark, $name offers no Back to results; a link of its own names the page it opens", async ({ path, search, page, ready, link }) => {
   signIn();
-  open(path, scoped(), null, page);
+  open(path, search ?? scoped(), null, page);
   await ready();
   expect(screen.queryByRole("link", { name: c.results })).toBeNull();
   if (link) expect(screen.getByRole("link", { name: link[0] }).getAttribute("href")).toBe(link[1]);
@@ -288,7 +289,7 @@ it("names the way back from a Mac it could not read by where it goes", async () 
 it("names the way back from an app record it could not read, opened from a bookmark, by where it goes", async () => {
   signIn();
   // Opened from results instead, it goes back to them: the row "an app record it could not read" above.
-  open("/devices/applications/editor", scoped(), null, routes.record, unread("/catalog"));
+  open("/devices/applications/editor", scoped({ q: "Editor" }), null, routes.record, unread("/catalog"));
   await screen.findByText(en.applications.record.errorLoading);
   expect(screen.getByRole("link", { name: en.applications.record.back }).getAttribute("href")).toBe("/devices/applications" + scoped());
   expect(screen.queryByRole("link", { name: c.results })).toBeNull();
