@@ -711,6 +711,40 @@ Before uploading the sample, put your organization's name in `PayloadOrganizatio
 
 When one of these reads otherwise, [`troubleshooting.md`](troubleshooting.md) §51 step 9.
 
+### A copy only an administrator can replace
+
+From 1.7.0, LoonInspect updates itself only where the account running it could replace the app,
+since an in-app update replaces it. A copy that only an administrator can replace is updated by
+that administrator, with the release's disk image or through the organization's device management,
+whether or not a profile sets **UpdateAuthority**. That is a copy that:
+
+- belongs to another account, such as `root` for an app that device management installed, or the
+  account that copied it to `/Applications`;
+- the account running LoonInspect cannot change, or that sits in a folder it cannot change;
+- the package for managed Macs installed: its receipt, `io.loonsec.looninspect.managed`, is in
+  `/var/db/receipts`.
+
+For such a copy the updater is never started, as under a profile:
+
+- **Check for Updates…** stays in the menu and answers with *An administrator updates
+  LoonInspect*: why, the version installed, and the next step.
+- **Check for Updates Daily** stays as it was set, unlike under a profile: the backend's daily
+  question installs nothing.
+- **Settings › Support › Updates** says this version cannot install updates itself, points to the
+  *in-app update: off* line, and gives the steps by hand. For such a copy those steps take an
+  administrator's name and password.
+
+`shell.log` names the reason at each launch, for example *managed settings: LoonInspect at
+/Applications/LoonInspect.app belongs to root (0), not to the account running it, so an
+administrator installs its updates…*. `ls -ld /Applications/LoonInspect.app /Applications` shows
+the owner and mode it read.
+
+The copy is read again, as the profile is: at each **Check for Updates…**, before Sparkle
+downloads an update, at Ready to Install, and at every quit. A copy that changes hands while the
+app runs is treated as a profile that arrives or goes. A copy run from the release's disk image is
+not one of these: Sparkle refuses to update it, and its sentence on the sheet says to move
+LoonInspect to Applications first.
+
 ## Backup
 
 The bundle ships no `pg_dump`, so `operations.md` §2 cannot be run against the app
