@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { BrowserRouter, MemoryRouter, useNavigate, useSearchParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiRequest } from "@/config/api";
 import { en } from "@/i18n/en";
@@ -357,19 +357,96 @@ it("asks once for presses that land before the table renders the first, and agai
   const view = render(table({ page: 1 }, { onPageChange }));
   await screen.findByRole("link", { name: device.hostname });
   // A Chromium double-click lands both presses before the router renders the page the first
-  // asked for, where `idle` would say so: each pushed its own history entry.
+  // asked for, where `idle` would say so: each pushed its own history entry. The second comes
+  // a task or more after the first, and the render can take longer than that.
   fireEvent.click(button(words.next));
+  await new Promise(resolve => setTimeout(resolve, 0));
   fireEvent.click(button(words.next));
   expect(onPageChange.mock.calls).toEqual([[2]]);
-  // The table rendering again lets the pager answer again, even with the same question: Back
-  // pressed before the page came is this one again, and no other page is coming to clear it.
-  view.rerender(table({ page: 1 }, { onPageChange }));
-  fireEvent.click(button(words.next));
-  expect(onPageChange.mock.calls).toEqual([[2], [2]]);
+  // Once the page it asked for is in, the pager answers again.
   view.rerender(table({ page: 2 }, { onPageChange }));
   await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
   fireEvent.click(button(words.next));
-  expect(onPageChange.mock.calls).toEqual([[2], [2], [3]]);
+  expect(onPageChange.mock.calls).toEqual([[2], [3]]);
+});
+
+it("pages again when the router renders the page it shows after a press, as Back to a linked page does", async () => {
+  const asked: number[] = [];
+  function Page() {
+    const [params, setParams] = useSearchParams();
+    const navigate = useNavigate();
+    return <>
+      <button onClick={() => navigate("/?page=1")}>Example link</button>
+      <button onClick={() => navigate(-1)}>Example back</button>
+      <DeviceTable query={{ page: Number(params.get("page") ?? 1) }}
+        onPageChange={to => { asked.push(to); setParams({ page: String(to) }); }} />
+    </>;
+  }
+  vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
+  render(<MemoryRouter><LocaleProvider><Page /></LocaleProvider></MemoryRouter>);
+  await screen.findByText(words.pageOf(1, 3));
+  // Page 1 again, reached by a link this time: a push. Back to it before the press renders is a
+  // pop of the same place, so the router renders the table again with the question it shows.
+  // This history has no window behind it and fires no popstate: that render is what frees it.
+  fireEvent.click(button("Example link"));
+  act(() => { fireEvent.click(button(words.next)); fireEvent.click(button("Example back")); });
+  expect(screen.getByText(words.pageOf(1, 3))).toBeTruthy();
+  expect(asked).toEqual([2]);
+  fireEvent.click(button(words.next));
+  expect(asked).toEqual([2, 2]);
+});
+
+describe("paging through the browser's own history", () => {
+  // The app's router, whose pushes and pops are the window's history. A press pushes at once,
+  // and the router renders that push later, in a transition.
+  const asked: number[] = [];
+  function Page() {
+    const [params, setParams] = useSearchParams();
+    return <DeviceTable query={{ page: Number(params.get("page") ?? 1) }}
+      onPageChange={to => { asked.push(to); setParams({ page: String(to) }); }} />;
+  }
+  async function firstPage() {
+    asked.length = 0;
+    window.history.replaceState(null, "", "/?page=1");
+    vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
+    render(<BrowserRouter><LocaleProvider><Page /></LocaleProvider></BrowserRouter>);
+    await screen.findByText(words.pageOf(1, 3));
+  }
+  const pageAsked = () => requests().map(params => params.get("page"));
+
+  it("pushes one entry for two presses that land before the router renders the first", async () => {
+    await firstPage();
+    const entries = window.history.length;
+    await act(async () => {
+      fireEvent.click(button(words.next));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      fireEvent.click(button(words.next));
+    });
+    expect(asked).toEqual([2]);
+    expect(window.history.length - entries).toBe(1);
+    await screen.findByText(words.pageOf(2, 3));
+    expect(pageAsked()).toEqual(["1", "2"]);
+  });
+
+  it("pages again after Back lands before the router renders the press", async () => {
+    await firstPage();
+    // The router takes the push and the pop together and arrives where it already is, a page it
+    // reached by loading, so nothing below it renders again.
+    await act(async () => {
+      const popped = new Promise(resolve => window.addEventListener("popstate", resolve, { once: true }));
+      fireEvent.click(button(words.next));
+      window.history.back();
+      await popped;
+    });
+    expect(window.location.search).toBe("?page=1");
+    expect(screen.getByText(words.pageOf(1, 3))).toBeTruthy();
+    expect(asked).toEqual([2]);
+    fireEvent.click(button(words.next));
+    expect(asked).toEqual([2, 2]);
+    await screen.findByText(words.pageOf(2, 3));
+    expect(window.location.search).toBe("?page=2");
+    expect(pageAsked()).toEqual(["1", "2"]);
+  });
 });
 
 it.each([

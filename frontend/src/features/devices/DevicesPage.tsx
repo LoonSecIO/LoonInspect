@@ -319,10 +319,17 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
   }, [loading]);
   // A press idles the pager at once, until the table renders again. `idle` says so only a
   // render later, and a Chromium double-click lands both presses before the router renders
-  // the first: each pushed its own history entry. Any render clears it, not only the next
-  // question, which can be this one again (Back pressed before the page came).
+  // the first: each pushed its own history entry. Back frees it too: pressed before the page
+  // came, it can leave nothing to render. The router takes the push and the pop together,
+  // arrives where it already is (a page it reached by loading, Back or Forward), and renders
+  // nothing below it, so a pager waiting for a render ignored every press after.
   const pressed = useRef(false);
   useLayoutEffect(() => { pressed.current = false; });
+  useEffect(() => {
+    const free = () => { pressed.current = false; };
+    window.addEventListener("popstate", free);
+    return () => window.removeEventListener("popstate", free);
+  }, []);
   const pageButton = (label: string, to: number, idle: boolean) => (
     <Button variant="outline" size="sm" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
       aria-disabled={idle || undefined} onClick={() => {
