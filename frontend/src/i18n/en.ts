@@ -2988,10 +2988,13 @@ export const en = {
       answered: "Answered",
       empty: "Empty reply",
       budget_exhausted_thinking: "Budget exhausted while thinking",
+      refused: "Declined by the provider",
       error: "Failed"
     },
     budgetExhaustedHelp:
       "The model spent its whole token budget thinking and never answered. Set reasoning effort to none, or raise the budget.",
+    refusedHelp:
+      "Anthropic declined this request, and nothing the model wrote was kept. Security facts about a fleet can set off its safety check. Sending it again to the same model is not the fix; troubleshooting.md §54 names the model to try instead.",
     reasoning: "Reasoning (collapsed)",
     destination: "Destination",
     latency: "Latency",
