@@ -1,5 +1,5 @@
 import { useHasPermission } from "@/features/auth/store";
-import { resultsHref, resultsState } from "./inventoryNavigation";
+import { resultsLink, resultsState } from "./inventoryNavigation";
 import { inventoryCopy } from "./inventoryCopy";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
@@ -30,7 +30,7 @@ type Result<T> = { state: "ready"; value: T } | { state: "failed" };
 export function ApplicationRecordPage() {
   const { t, locale } = useLocale();
   const location = useLocation();
-  const back = resultsHref(location, "/devices/applications");
+  const back = resultsLink(location, "/devices/applications");
   const tr = t.applications.record;
   const formatDay = (value: string | null) => value ? new Date(value).toLocaleDateString(locale) : "—";
   const formatInstant = (value: string | null) => value ? new Date(value).toLocaleString(locale) : "—";
@@ -91,8 +91,8 @@ export function ApplicationRecordPage() {
         <p className={`text-sm ${current.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
           {current.state === "failed" ? tr.errorLoading : deviceScope ? c.noBuild : tr.notFound}
         </p>
-        <Link to={back} className="text-sm underline underline-offset-4">
-          {location.state?.inventoryResults ? inventoryCopy[locale].results : tr.back}
+        <Link to={back.to} state={back.state} className="text-sm underline underline-offset-4">
+          {back.restores ? c.results : tr.back}
         </Link>
       </section>
     );
@@ -130,8 +130,8 @@ export function ApplicationRecordPage() {
     <section className="space-y-6">
       <div className="[overflow-wrap:anywhere]">
         <p className="text-sm font-medium text-muted-foreground">
-          <Link to={back} className="hover:underline">
-            {location.state?.inventoryResults ? inventoryCopy[locale].results : tr.back}
+          <Link to={back.to} state={back.state} className="hover:underline">
+            {back.restores ? c.results : tr.back}
           </Link>
         </p>
         <h2 className="text-2xl font-bold tracking-tight">{identity.name}</h2>

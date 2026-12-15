@@ -1,5 +1,5 @@
 import { InventoryPanel } from "../devices/InventoryPanel";
-import { resultsHref } from "../devices/inventoryNavigation";
+import { resultsLink } from "../devices/inventoryNavigation";
 import { inventoryCopy } from "../devices/inventoryCopy";
 import { attributeText } from "./attributeText";
 import { useEffect, useState } from "react";
@@ -86,9 +86,13 @@ export function AttributeDetail() {
     next.set("deviceScope", scopeJson(defaultScope));
     return <Navigate replace to={{ search: next.toString() }} />;
   }
+  // "Back to results" only when there are results to go back to; from a bookmark, the link
+  // names the directory it opens, and not the panel's own title again.
+  const back = resultsLink(location, "/devices/attributes");
   return <div className="space-y-4">
     <InventoryPanel title={t.nav.attributes}
-      actions={<Link className="underline" to={resultsHref(location, "/devices/attributes")}>{inventoryCopy[locale].results}</Link>}>
+      actions={<Link className="underline" to={back.to} state={back.state}>
+        {back.restores ? inventoryCopy[locale].results : inventoryCopy[locale].allAttributes}</Link>}>
       <ScopeBar key={raw} filter={filter} total={null} />
     </InventoryPanel>
     {filter.scope !== null && <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} />}

@@ -1,6 +1,6 @@
 import { InventoryPanel } from "./InventoryPanel";
 import { corpusLine, inventoryCopy } from "./inventoryCopy";
-import { resultsHref, resultsState } from "./inventoryNavigation";
+import { resultsLink, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
 import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
@@ -92,6 +92,7 @@ export function DevicesPage() {
   const filters = useMemo(() => filtersFromSearchParams(searchParams), [searchParams]);
 
   const canExport = useHasPermission(PERMISSIONS.DEVICE_READ);
+  const back = resultsLink(location, "/devices/applications");
 
   function renderActions({ corpusAsOf, total }: DeviceTableAnswer, tableQuery: DeviceFilters) {
     const exportQuery = deviceFilterParams(tableQuery).toString();
@@ -99,7 +100,7 @@ export function DevicesPage() {
       <span role="status">{filter.scope ? t.scopeBar.matches(total) : t.scopeBar.matchingDevices(total)}</span>}
       hint={<>{total !== null && <p>{corpusLine(t, locale, corpusAsOf)}</p>}<p>{c.scoped}</p></>}
       actions={<div className="flex flex-wrap items-center gap-3">
-        {location.state?.inventoryResults && <Link className="underline" to={resultsHref(location, "/devices/applications")}>{c.results}</Link>}
+        {back.restores && <Link className="underline" to={back.to} state={back.state}>{c.results}</Link>}
         {canExport && <DeviceExport key={exportQuery} query={exportQuery} total={total} />}
       </div>}>
       <ScopeBar key={searchParams.get("deviceScope")} filter={filter} total={null} />

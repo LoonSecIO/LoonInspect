@@ -1,6 +1,6 @@
 import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
 import { inventoryCopy } from "../devices/inventoryCopy";
-import { resultsHref } from "../devices/inventoryNavigation";
+import { resultsLink } from "../devices/inventoryNavigation";
 import { scopeIsShown } from "../devices/useDeviceScopeBar";
 import { ExplainRow } from "@/features/explain/ExplainMark";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
@@ -43,6 +43,7 @@ const inputClasses =
 export function ChangesPage() {
   const { t, locale } = useLocale();
   const location = useLocation();
+  const back = resultsLink(location, "/devices");
   const c = inventoryCopy[locale];
   const tc = t.changes;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -299,8 +300,7 @@ export function ChangesPage() {
       <InventoryPanel
         title={<span role="status">{loading ? tc.loading : error ? "—" : tc.matching(total, devicesTotal)}</span>}
         hint={!loading && !error && rows[0]?.observedAt && c.newest + " · " + new Date(rows[0].observedAt).toLocaleString(locale)}
-        actions={location.state?.inventoryResults &&
-          <Link className="underline" to={resultsHref(location, "/devices")}>{c.results}</Link>}>
+        actions={back.restores && <Link className="underline" to={back.to} state={back.state}>{c.results}</Link>}>
         <AppliedScope note={c.changeNote} onClear={() => update({ deviceScope: undefined })} />
         <form
           className="flex flex-wrap items-start gap-3"

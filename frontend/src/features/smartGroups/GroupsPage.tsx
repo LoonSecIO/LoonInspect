@@ -1,6 +1,6 @@
 import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
 import { inventoryCopy } from "../devices/inventoryCopy";
-import { inventoryHref, resultsHref, resultsState } from "../devices/inventoryNavigation";
+import { inventoryHref, resultsLink, resultsState } from "../devices/inventoryNavigation";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
@@ -21,19 +21,21 @@ export function GroupsPage() {
   const { search, pathname } = location;
   const isCost = pathname === "/devices/groups/cost";
   const detail = !isCost && pathname !== "/devices/groups";
-  const fromList = location.state?.inventoryResults?.pathname === "/devices/groups";
-  const listHref = !detail ? "/devices/groups" + search : fromList ? resultsHref(location, "/devices/groups") :
-    inventoryHref("/devices/groups", location);
+  const back = resultsLink(location, "/devices/groups");
+  // Opened from the census, the list tab is the way back, and takes the census's own state.
+  const fromList = back.restores && /^\/devices\/groups(?:\?|$)/.test(back.to);
+  const list = !detail ? { to: "/devices/groups" + search, state: undefined } : fromList ? back :
+    { to: inventoryHref("/devices/groups", location), state: undefined };
   const tab = ({ isActive }: { isActive: boolean }) => "border-b-2 px-1 pb-2 text-sm font-medium " +
     (isActive ? "border-primary text-foreground" : "border-transparent text-muted-foreground");
   return <section className="space-y-4">
     <h1 className="text-3xl font-bold">{t.nav.groups}</h1>
     <nav aria-label={t.nav.groups} className="flex gap-4 border-b">
-      <NavLink end to={listHref} className={tab}>{t.groupList.list}</NavLink>
+      <NavLink end to={list.to} state={list.state} className={tab}>{t.groupList.list}</NavLink>
       <NavLink to={"/devices/groups/cost" + search} className={tab}>{t.nav.smartGroupCost}</NavLink>
     </nav>
-    {detail && !fromList && location.state?.inventoryResults &&
-      <Link className="text-sm underline" to={resultsHref(location, "/devices/groups")}>{inventoryCopy[locale].results}</Link>}
+    {detail && !fromList && back.restores &&
+      <Link className="text-sm underline" to={back.to} state={back.state}>{inventoryCopy[locale].results}</Link>}
     {isCost && <AppliedScope note={inventoryCopy[locale].noGroupFilter} />}
     <Outlet />
   </section>;

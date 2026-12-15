@@ -1,6 +1,6 @@
 import { AppliedScope } from "./InventoryPanel";
 import { corpusLine, inventoryCopy } from "./inventoryCopy";
-import { resultsHref, resultsState } from "./inventoryNavigation";
+import { resultsLink, resultsState } from "./inventoryNavigation";
 import { catalogTarget, deviceTarget } from "@/features/explain/useExplainable";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
@@ -75,7 +75,7 @@ function DevicePageContent() {
   const formatInstant = (value: string | null) => value ? new Date(value).toLocaleString(locale) : null;
   const c = inventoryCopy[locale];
   const location = useLocation();
-  const back = resultsHref(location, "/devices");
+  const back = resultsLink(location, "/devices");
   const [params] = useSearchParams();
   const deviceScope = params.get("deviceScope");
   const td = t.devices.detail;
@@ -207,8 +207,8 @@ function DevicePageContent() {
     return (
       <section className="space-y-3">
         <p className="text-sm text-destructive">{current.state === "failed" && current.notFound ? td.notFound : td.errorLoading}</p>
-        <Link to={back} className="text-sm underline underline-offset-4">
-          {td.back}
+        <Link to={back.to} state={back.state} className="text-sm underline underline-offset-4">
+          {back.restores ? c.results : td.back}
         </Link>
       </section>
     );
@@ -235,8 +235,8 @@ function DevicePageContent() {
     <section className="space-y-6">
       <div>
         <p className="text-sm font-medium text-muted-foreground">
-          <Link to={back} className="hover:underline">
-            {location.state?.inventoryResults ? c.results : t.devices.title}
+          <Link to={back.to} state={back.state} className="hover:underline">
+            {back.restores ? c.results : t.devices.title}
           </Link>
         </p>
         <h1 className="break-all text-3xl font-bold tracking-tight">{device.hostname}</h1>

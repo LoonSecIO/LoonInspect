@@ -4,7 +4,7 @@ import { formatCorpusDate } from "@/features/vulnerabilities/types";
 
 export const inventoryCopy = {
   en: {
-    filters: "More filters", inventory: "Last inventory", missing: "Not reported", results: "Back to results",
+    filters: "More filters", inventory: "Last inventory", missing: "Not reported", results: "Back to results", allAttributes: "All attributes",
     corpusCheck: "Check the sharing tier and the last exchange in Settings › Data Sharing.", release: "release", record: "Device sections", history: "History",
     read: "Last read", newest: "Latest observation on this page", edit: "Edit device filter", appFilters: "Application filters",
     attributeNote: "The directory lists definitions. The device filter applies when you open one.",
@@ -33,7 +33,7 @@ export const inventoryCopy = {
     groups: (n: number) => `${n.toLocaleString("en")} ${n === 1 ? "group" : "groups"}`
   },
   de: {
-    filters: "Weitere Filter", inventory: "Letzte Inventur", missing: "Nicht gemeldet", results: "Zurück zu den Ergebnissen",
+    filters: "Weitere Filter", inventory: "Letzte Inventur", missing: "Nicht gemeldet", results: "Zurück zu den Ergebnissen", allAttributes: "Alle Attribute",
     corpusCheck: "Prüfen Sie unter Einstellungen › Datenfreigabe die Freigabestufe und den letzten Austausch.", release: "Release", record: "Gerätebereiche", history: "Verlauf",
     read: "Zuletzt gelesen", newest: "Letzte Beobachtung auf dieser Seite", edit: "Gerätefilter bearbeiten", appFilters: "Anwendungsfilter",
     attributeNote: "Das Verzeichnis zeigt Definitionen. Der Gerätefilter gilt beim Öffnen eines Attributs.",

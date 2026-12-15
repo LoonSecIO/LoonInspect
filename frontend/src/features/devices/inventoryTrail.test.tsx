@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+// "Back to results" across the inventory (#1135): every link into a record or list remembers
+// the page it left, with that page's own way back; every rewrite of a page's own address keeps
+// it; and each page says where its link goes. One synthetic API answers every page here.
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { ApiError, apiRequest } from "@/config/api";
+import { AttributeDetail } from "@/features/attributes/AttributeDetail";
+import { ChangesPage } from "@/features/changes/ChangesPage";
+import { useAuthStore } from "@/features/auth/store";
+import { PERMISSIONS, type AuthUser } from "@/features/auth/types";
+import { GroupDetailPage } from "@/features/smartGroups/GroupDetailPage";
+import { GroupList, GroupsPage } from "@/features/smartGroups/GroupsPage";
+import { en } from "@/i18n/en";
+import { LocaleProvider } from "@/i18n/LocaleContext";
+import { ApplicationRecordPage } from "./ApplicationRecordPage";
+import { ApplicationsOverviewPage } from "./ApplicationsOverviewPage";
+import { DevicePage } from "./DevicePage";
+import { DevicesPage } from "./DevicesPage";
+import { inventoryCopy } from "./inventoryCopy";
+
+vi.mock("@/config/api", async (load) => ({ ...await load<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
+vi.mock("@/features/catalog/DeviceScopeBuilder", () => ({ DeviceScopeBuilder: () => null }));
+vi.mock("@/features/catalog/PatchPlanWorkspace", () => ({ PatchPlanWorkspace: () => null }));
+const signedOut = useAuthStore.getState();
+afterEach(() => { cleanup(); vi.mocked(apiRequest).mockReset(); useAuthStore.setState(signedOut, true); });
+
+const c = inventoryCopy.en;
+const scope = JSON.stringify({ match: "all", connectionId: 7, rules: [] });
+const scoped = (extra: Record<string, string> = {}) => "?" + new URLSearchParams({ deviceScope: scope, ...extra });
+const mac = { id: 1, externalId: "23", platform: "macos", mdmProvider: "jamf", mdmConnectionId: 7, hostname: "Synthetic Mac",
+  serialNumber: "SYNTHETIC1", osVersion: "15.4.1", site: null, managed: true, supervised: true, building: null, department: null,
+  buildingId: null, departmentId: null, lastSeenAt: null, lastInventoryAt: null, lastCheckIn: null, departedAt: null };
+const editor = { id: 5, name: "Editor.app", bundleId: "com.example.editor", version: "3.1", shortVersion: null, appHash: "editor",
+  versionHash: "build", isCompliant: null, patchAvailable: null, patchAvailableSince: null, lastPatchCheckAt: null, jamfTitleIds: null,
+  patchState: null, thisVersionSeen: null, latestVersion: null, latestReleasedAt: null, releasesMissed: null, jamfTitles: [],
+  eaAssumed: null, referenceTitleId: null, sentenceTitleId: null, daysSincePatchAvailable: null, vuln: { assessment: "off" }, vulnUpdate: null };
+const assetTag = { definitionId: "5", name: "Asset tag", values: ["A1"], source: "jamf", enabled: true };
+const build = { id: 1, name: "Editor.app", bundleId: "com.example.editor", appHash: "editor", versionHash: "build", version: "3.1",
+  firstSeenAt: null, lastSeenAt: null, jamfTitleIds: [], jamfTitles: [], patchState: null, deviceCount: 2, vuln: { assessment: "off" }, vulnUpdate: null };
+const alpha = { mdmConnectionId: 7, id: "41", name: "Alpha", smartGroup: true, siteId: null, members: 2, notMembers: 1, unknown: 0,
+  criteriaCount: 0, lastDefinitionChange: null, costRank: null, departedAt: null };
+
+function serve(answers: Record<string, () => Promise<unknown>> = {}) {
+  vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+    const [pathname] = path.split("?");
+    if (Object.hasOwn(answers, pathname)) return answers[pathname]();
+    if (pathname === "/devices") return { items: [mac], total: 120, corpusAsOf: null };
+    if (pathname === "/devices/1") return { ...mac, corpusAsOf: null, apps: [editor], extensionAttributes: [assetTag] };
+    if (pathname === "/devices/1/observation") return { observed: false, observedAt: null, groups: [], sections: [] };
+    if (pathname === "/devices/1/history") return { items: [], hasMore: false, page: 1 };
+    if (pathname === "/changes") return { items: [], total: 0, devicesTotal: 0, page: 1, pageSize: 50, userFilter: null };
+    if (pathname === "/changes/prompt") return { available: false, reason: "flag_off", providers: [] };
+    if (pathname === "/applications") return { items: [{ appHash: "editor", name: "Editor.app", bundleId: "com.example.editor", deviceCount: 10,
+      versionCount: 2, matchedDeviceCount: 0, patchAvailableDeviceCount: 0 }], total: 1, page: 1, pageSize: 100, corpusAsOf: null, corpusRelease: null };
+    if (pathname === "/catalog") return { items: [build], corpusAsOf: null };
+    if (pathname === "/catalog/lookup" || pathname === "/mdm/status") return [];
+    if (pathname === "/groups") return { items: [alpha] };
+    if (pathname === "/groups/7/41") return { name: "Alpha", mdmConnectionId: 7, id: "41", kind: "smart", siteId: null, jamfUrl: null,
+      catalogStatus: null, departedAt: null, criteria: [], criterionAttributes: {}, attributeKey: "group:7:41", members: 2, notMembers: 1, unknown: 0 };
+    if (pathname === "/attributes") return [{ key: "ea:7:5", label: "Asset tag", departed: false, chartable: true, origin: "jamf_extension_attribute" }];
+    if (pathname.endsWith("/breakdown")) return { rows: [{ value: "A1", count: 1 }], total: 1, noValue: 0, notReported: 0, otherDevices: 0,
+      otherValues: 0, distinctCount: 1, multiValued: false, unique: false };
+    if (pathname.endsWith("/history")) return { since: null, reason: "no_changes_recorded", values: [], days: [] };
+    if (pathname.startsWith("/attributes/")) return { label: "Asset tag", reason: null, description: null, dataType: "STRING", inputType: "TEXT",
+      popupChoices: null, enabled: true, inventoryDisplayType: null };
+    return { sections: [], entries: [] };
+  });
+}
+function signIn(permissions: string[] = [PERMISSIONS.DEVICE_READ, PERMISSIONS.APP_READ]) {
+  const user: AuthUser = { id: "reader", email: "reader@example.test", displayName: "Reader", roles: ["viewer"], permissions,
+    tenant: { id: "org-a", name: "A", slug: "a" }, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false };
+  useAuthStore.setState({ status: "authenticated", user });
+}
+function Where() {
+  const { pathname, search, state } = useLocation();
+  return <output data-testid="where">{JSON.stringify({ pathname, search, state })}</output>;
+}
+const where = () => JSON.parse(screen.getByTestId("where").textContent!) as { pathname: string; search: string; state: unknown };
+function open(pathname: string, search: string, state: unknown, routes: ReactNode, answers: Record<string, () => Promise<unknown>> = {}) {
+  serve(answers);
+  return render(<LocaleProvider><MemoryRouter initialEntries={[{ pathname, search, state }]}>
+    <Routes>{routes}</Routes><Where />
+  </MemoryRouter></LocaleProvider>);
+}
+
+const routes = {
+  mac: <Route path="/devices/:deviceId" element={<DevicePage />} />,
+  list: <Route path="/devices" element={<DevicesPage />} />,
+  installed: <Route path="/devices/applications" element={<ApplicationsOverviewPage />} />,
+  record: <Route path="/devices/applications/:appHash" element={<ApplicationRecordPage />} />,
+  census: <Route path="/devices/groups" element={<GroupList />} />,
+  group: <Route path="/devices/groups" element={<GroupsPage />}>
+    <Route index element={<GroupList />} />
+    <Route path="cost" element={<p>cost page</p>} />
+    <Route path=":connectionId/:groupId" element={<GroupDetailPage />} />
+  </Route>,
+  attribute: <Route path="/devices/attributes/:key" element={<AttributeDetail />} />,
+  changes: <Route path="/devices/changes" element={<ChangesPage />} />
+};
+// The page each link sits on was itself opened from results: its own entry carries that way back.
+const earlier = { inventoryResults: { pathname: "/devices", search: "?q=Earlier&page=3" } };
+const fromChanges = { inventoryResults: { pathname: "/devices/changes", search: "?subjectId=23" } };
+
+it.each([
+  { name: "a Mac's app", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/applications/:appHash",
+    link: () => screen.findByRole("link", { name: editor.name }), to: "/devices/applications/editor" + scoped() },
+  { name: "a Mac's attribute", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/attributes/:key",
+    link: () => screen.findByRole("link", { name: assetTag.name }), to: null },
+  { name: "a Mac's change history", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/changes",
+    link: () => screen.findByRole("link", { name: en.devices.detail.changes.all }),
+    to: "/devices/changes" + scoped({ connectionId: "7", subjectKind: "computer", subjectId: "23" }) },
+  { name: "an installed app's device count", path: "/devices/applications", search: scoped({ q: "Editor", page: "2" }), page: routes.installed,
+    lands: "/devices", link: () => screen.findByRole("link", { name: "10" }), to: "/devices?" + new URLSearchParams({ appHash: "editor", deviceScope: scope }) },
+  { name: "an app record's carriers", path: "/devices/applications/editor", search: scoped({ q: "Editor" }), page: routes.record, lands: "/devices",
+    link: () => screen.findByRole("link", { name: en.applications.record.allCarriers }), to: null },
+  { name: "a census group", path: "/devices/groups", search: scoped({ q: "Alp", sort: "members" }), page: routes.census,
+    lands: "/devices/groups/:connectionId/:groupId", link: () => screen.findByRole("link", { name: alpha.name }), to: "/devices/groups/7/41" + scoped() }
+])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to }) => {
+  signIn();
+  open(path, search, earlier, <>{page}<Route path={lands} element={<p>landed</p>} /></>);
+  fireEvent.click(await link());
+  await screen.findByText("landed");
+  const landed = where();
+  if (to) expect(landed.pathname + landed.search).toBe(to);
+  expect(landed.state).toEqual({ inventoryResults: { pathname: path, search, state: earlier } });
+});
+
+it.each([
+  { name: "the Devices pager", path: "/devices", search: scoped({ q: "Mac" }), page: routes.list,
+    press: () => screen.getByRole("button", { name: en.devices.next }), wrote: (query: URLSearchParams) => query.get("page") === "2" },
+  { name: "the device filter bar", path: "/devices", search: scoped({ q: "Mac" }), page: routes.list,
+    press: () => screen.getByRole("button", { name: en.scopeBar.clear }), wrote: (query: URLSearchParams) => !query.has("deviceScope") },
+  { name: "an attribute's pager", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute,
+    press: () => screen.getByRole("button", { name: en.devices.next }), wrote: (query: URLSearchParams) => query.get("page") === "2" },
+  { name: "a group's membership", path: "/devices/groups/7/41", search: scoped(), page: routes.group,
+    press: () => screen.getAllByRole("button", { name: `${en.groupList.members} (2)` })[0], wrote: (query: URLSearchParams) => query.get("membership") === "in" }
+])("$name rewrites the address and keeps the way back", async ({ path, search, page, press, wrote }) => {
+  signIn();
+  open(path, search, fromChanges, page);
+  // The page's rows are in, so the pager takes the press.
+  await screen.findByRole("link", { name: mac.hostname });
+  expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices/changes?subjectId=23");
+  fireEvent.click(press());
+  await waitFor(() => expect(wrote(new URLSearchParams(where().search))).toBe(true));
+  expect(where().state).toEqual(fromChanges);
+  expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices/changes?subjectId=23");
+});
+
+const unread = (path: string): Record<string, () => Promise<unknown>> => ({ [path]: () => Promise.reject(new ApiError(500, "Internal Server Error")) });
+it.each([
+  { name: "the Devices list", path: "/devices", search: scoped(), page: routes.list, parent: ["/devices/applications", "?q=Editor"], lands: "/devices/applications" },
+  { name: "a Mac", path: "/devices/1", search: scoped(), page: routes.mac, parent: ["/devices/applications/editor", scoped()], lands: "/devices/applications/:appHash" },
+  { name: "a Mac it could not read", path: "/devices/1", search: scoped(), page: routes.mac, parent: ["/devices/applications/editor", scoped()],
+    lands: "/devices/applications/:appHash", answers: unread("/devices/1") },
+  { name: "Changes", path: "/devices/changes", search: scoped(), page: routes.changes, parent: ["/devices/1", scoped()], lands: "/devices/:deviceId" },
+  { name: "an app record", path: "/devices/applications/editor", search: scoped(), page: routes.record, parent: ["/devices/1", scoped()], lands: "/devices/:deviceId" },
+  { name: "an app record it could not read", path: "/devices/applications/editor", search: scoped(), page: routes.record, parent: ["/devices/1", scoped()],
+    lands: "/devices/:deviceId", answers: unread("/catalog") },
+  { name: "an attribute", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute, parent: ["/devices/1", scoped()], lands: "/devices/:deviceId" },
+  { name: "a group", path: "/devices/groups/7/41", search: scoped(), page: routes.group, parent: ["/devices/changes", "?subjectId=23"], lands: "/devices/changes" },
+  { name: "a group from the census", path: "/devices/groups/7/41", search: scoped(), page: routes.group, parent: ["/devices/groups", scoped({ q: "Alp" })],
+    lands: null, link: en.groupList.list }
+])("goes back from $name with the state the results had, their own way back in it", async ({ path, search, page, parent: [pathname, query], lands, answers, link }) => {
+  signIn();
+  open(path, search, { inventoryResults: { pathname, search: query, state: earlier } }, <>{page}{lands && <Route path={lands} element={<p>landed</p>} />}</>, answers);
+  fireEvent.click(await screen.findByRole("link", { name: link ?? c.results }));
+  await waitFor(() => expect(where().pathname + where().search).toBe(pathname + query));
+  expect(where().state).toEqual(earlier);
+});
+
+it("says Back to results only when there are results, and otherwise names the page it opens", async () => {
+  signIn();
+  // An attribute opened from a bookmark: the directory, by its name, under the same filter.
+  const bookmark = open("/devices/attributes/ea%3A7%3A5", scoped(), null, routes.attribute);
+  expect((await screen.findByRole("link", { name: c.allAttributes })).getAttribute("href")).toBe("/devices/attributes" + scoped());
+  expect(screen.queryByRole("link", { name: c.results })).toBeNull();
+  bookmark.unmount();
+  // Opened from results, the same link goes back to them, and takes their state along.
+  open("/devices/attributes/ea%3A7%3A5", scoped(), { inventoryResults: { pathname: "/devices/1", search: scoped(), state: earlier } }, <>
+    {routes.attribute}{routes.mac}
+  </>);
+  fireEvent.click(await screen.findByRole("link", { name: c.results }));
+  await screen.findByRole("heading", { name: mac.hostname });
+  expect(where().state).toEqual(earlier);
+  expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices?q=Earlier&page=3");
+});
+
+it("names the way back from a Mac it could not read by where it goes", async () => {
+  signIn();
+  const missing = { "/devices/1": () => Promise.reject(new ApiError(404, "Not found")) };
+  const fromResults = open("/devices/1", scoped(), earlier, routes.mac, missing);
+  expect((await screen.findByRole("link", { name: c.results })).getAttribute("href")).toBe("/devices?q=Earlier&page=3");
+  fromResults.unmount();
+  open("/devices/1", scoped(), null, routes.mac, missing);
+  expect((await screen.findByRole("link", { name: en.devices.detail.back })).getAttribute("href")).toBe("/devices" + scoped());
+});
+
+it("puts a group's way back beside its tabs, or in the list tab when the census opened it", async () => {
+  signIn();
+  const changes = open("/devices/groups/7/41", scoped(), fromChanges, routes.group);
+  await screen.findByRole("heading", { name: alpha.name });
+  expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices/changes?subjectId=23");
+  expect(screen.getByRole("link", { name: en.groupList.list }).getAttribute("href")).toBe("/devices/groups" + scoped());
+  changes.unmount();
+  const census = { inventoryResults: { pathname: "/devices/groups", search: scoped({ q: "Alp" }), state: earlier } };
+  open("/devices/groups/7/41", scoped(), census, routes.group);
+  await screen.findByRole("heading", { name: alpha.name });
+  expect(screen.queryByRole("link", { name: c.results })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: en.groupList.list }));
+  await waitFor(() => expect(where().search).toBe(scoped({ q: "Alp" })));
+  expect(where().state).toEqual(earlier);
+});
+
+it.each([
+  { name: "a Mac", path: "/devices/1", page: routes.mac, ready: () => screen.findByRole("heading", { name: mac.hostname }), note: null },
+  { name: "Group cost", path: "/devices/groups/cost", page: routes.group, ready: () => screen.findByText("cost page"), note: c.noGroupFilter }
+])("shows the device filter on $name, and says what it does not filter", async ({ path, page, ready, note }) => {
+  signIn();
+  open(path, scoped(), null, page);
+  await ready();
+  expect(screen.getAllByText(en.scopeBar.title)).toHaveLength(1);
+  if (note) expect(screen.getByText(note)).toBeTruthy();
+});
+
+it.each([
+  { name: "a Mac's apps without app:read", path: "/devices/1", search: scoped(), page: routes.mac,
+    permissions: [PERMISSIONS.DEVICE_READ], text: editor.name, ready: () => screen.findByRole("heading", { name: mac.hostname }) },
+  { name: "an app's device count without device:read", path: "/devices/applications", search: scoped(), page: routes.installed,
+    permissions: [PERMISSIONS.APP_READ], text: "10", ready: () => screen.findByRole("link", { name: editor.name }) }
+])("prints $name as text, not a link the reader cannot follow", async ({ path, search, page, permissions, text, ready }) => {
+  signIn(permissions);
+  open(path, search, null, page);
+  await ready();
+  expect(screen.getByText(text).closest("a")).toBeNull();
+});
+
+it("opens an installed app's record with the app filters, not the page number", async () => {
+  signIn();
+  const search = scoped({ q: "Editor", severity: "high", hasKev: "true", page: "2" });
+  open("/devices/applications", search, null, routes.installed);
+  const record = await screen.findByRole("link", { name: editor.name });
+  expect(record.getAttribute("href")).toBe("/devices/applications/editor" + scoped({ q: "Editor", severity: "high", hasKev: "true" }));
+});
