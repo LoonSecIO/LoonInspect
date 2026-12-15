@@ -9,7 +9,7 @@ import type { SavedByProvider } from "@/features/ai/savedState";
 const ENTRIES: Record<Provider, Pick<ProviderEntry, "baseUrl" | "model">> = {
   apple_fm: { baseUrl: "http://host.docker.internal:1976/v1", model: "system" },
   openai_compatible: { baseUrl: "http://host.docker.internal:11434/v1", model: "qwen3.5:2b-mlx" },
-  anthropic: { baseUrl: "https://api.anthropic.com", model: "claude-fable-5-1" }
+  anthropic: { baseUrl: "https://api.anthropic.com", model: "claude-fable-5-2" }
 };
 
 const OLLAMA = ENTRIES.openai_compatible;

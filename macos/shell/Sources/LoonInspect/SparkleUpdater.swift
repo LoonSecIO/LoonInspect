@@ -12,11 +12,15 @@ import Sparkle
 /// quit until it is answered. The stop is the quit's: Sparkle sends an ordinary quit and waits for the
 /// process, and `applicationShouldTerminate` stops the backend, then PostgreSQL. No second stop path; the
 /// quit asks first while a collection run is in progress (#1089), and this updater says what it waits to install.
+/// While a configuration profile manages updates (#1115) the window never starts it; one that arrives while it runs
+/// turns Install into nothing downloaded, and cancels an update waiting at Ready to Install.
 @MainActor
 final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private let log: ShellLog
     private let info: [String: Any]
     private let environment: [String: String]
+    /// Whether a configuration profile manages updates now (#1115), read again at each question.
+    private let managed: () -> Bool
     private var updater: SPUUpdater?
     private var driver: UserDriver?
     private var feed: InAppUpdate.Feed?
@@ -32,10 +36,12 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     private weak var ui: InAppUpdateUI?
 
     init(log: ShellLog, info: [String: Any] = Bundle.main.infoDictionary ?? [:],
-         environment: [String: String] = ProcessInfo.processInfo.environment) {
+         environment: [String: String] = ProcessInfo.processInfo.environment,
+         managed: @escaping () -> Bool = { ManagedSettings.read(SystemManagedPreferences.read).updatesManaged }) {
         self.log = log
         self.info = info
         self.environment = environment
+        self.managed = managed
     }
 
     /// Sparkle started: a build without both keys, or one whose settings Sparkle refused, has no menu item.
@@ -81,9 +87,31 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
         updater.checkForUpdates()
     }
 
+    /// A profile took updates over while an update waited for the quit (#1115): Sparkle is told to cancel one whose
+    /// Ready to Install is unanswered; one answered Install and Relaunch is under way and goes ahead.
+    func dropWaitingInstall() -> InAppUpdate.Dropped? {
+        let dropped = InAppUpdate.dropped(waitingToInstall, answerOpen: driver?.readyAnswerOpen == true)
+        if case .cancelled? = dropped { driver?.cancelReady() }
+        return dropped
+    }
+
     // MARK: - for the user driver
 
     fileprivate func installsAtTheQuit(_ build: InAppUpdate.Build) { ready = build }
+
+    fileprivate var updatesManaged: Bool { managed() }
+
+    /// Sparkle was told to cancel the update at Ready to Install: nothing waits for the quit any more.
+    fileprivate func readyCancelled() {
+        (ready, relaunchAsked) = (nil, false)
+        ui?.updateAttemptEnded()
+    }
+
+    /// LoonInspect's sheet for an organization that manages updates, in place of what Sparkle would have shown.
+    fileprivate func showManaged(_ what: String) {
+        log.info("in-app update: \(what) asked nothing more: \(InAppUpdate.managedReason)")
+        show(InAppUpdate.managedSheet(this: this), answered: {})
+    }
 
     fileprivate func show(_ sheet: InAppUpdate.Sheet, answered: @escaping () -> Void) {
         sheetShown = true
@@ -125,6 +153,22 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
 
     fileprivate static func build(_ item: SUAppcastItem) -> InAppUpdate.Build {
         InAppUpdate.Build(version: item.displayVersionString, build: item.versionString)
+    }
+
+    fileprivate static func choice(_ choice: SPUUserUpdateChoice) -> InAppUpdate.Choice {
+        switch choice {
+        case .install: return .install
+        case .skip: return .skip
+        default: return .dismiss
+        }
+    }
+
+    fileprivate static func sparkle(_ choice: InAppUpdate.Choice) -> SPUUserUpdateChoice {
+        switch choice {
+        case .install: return .install
+        case .skip: return .skip
+        case .dismiss: return .dismiss
+        }
     }
 
     /// The error and the ones under it, outermost first.
@@ -189,7 +233,8 @@ final class SparkleUpdater: NSObject, InAppUpdating, SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
                  state: SPUUserUpdateState) {
         let said = [SPUUserUpdateChoice.install: "install", .skip: "skip this version", .dismiss: "not now"][choice] ?? "\(choice.rawValue)"
-        log.info("in-app update: the answer for \(Self.build(updateItem)) was: \(said)")
+        let why = choice == .dismiss && updatesManaged ? ", because a configuration profile manages updates (#1115)" : ""
+        log.info("in-app update: the answer for \(Self.build(updateItem)) was: \(said)\(why)")
         switch choice {
         case .install: ui?.personAnsweredInstall(Self.build(updateItem))
         case .skip: ui?.updateAttemptEnded()
@@ -251,6 +296,10 @@ private final class UserDriver: NSObject, SPUUserDriver {
     private unowned let owner: SparkleUpdater
     private(set) var stage = InAppUpdate.Stage.checking
     private var found: InAppUpdate.Build?
+    /// Ready to Install's answer while nobody has given it. One answer reaches Sparkle, whichever comes first: the
+    /// person's in Sparkle's window, or the cancel a configuration profile asks for (#1115).
+    private var readyReply: ((SPUUserUpdateChoice) -> Void)?
+    var readyAnswerOpen: Bool { readyReply != nil }
 
     init(owner: SparkleUpdater) { self.owner = owner }
 
@@ -266,7 +315,19 @@ private final class UserDriver: NSObject, SPUUserDriver {
 
     func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         found = SparkleUpdater.build(appcastItem)
-        standard.showUpdateFound(with: appcastItem, state: state, reply: reply)
+        // A profile that took updates over during the check (#1115): nothing is offered, and the person reads why.
+        if owner.updatesManaged {
+            standard.dismissUpdateInstallation()
+            reply(.dismiss)
+            return owner.showManaged("the update the feed offered")
+        }
+        // And one that arrives while Sparkle's window is open: Install then downloads nothing.
+        standard.showUpdateFound(with: appcastItem, state: state) { [weak self] choice in
+            guard let self else { return reply(choice) }
+            let answer = InAppUpdate.foundAnswer(SparkleUpdater.choice(choice), managed: self.owner.updatesManaged)
+            reply(SparkleUpdater.sparkle(answer))
+            if answer != SparkleUpdater.choice(choice) { self.owner.showManaged("Install") }
+        }
     }
 
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) { standard.showUpdateReleaseNotes(with: downloadData) }
@@ -305,11 +366,35 @@ private final class UserDriver: NSObject, SPUUserDriver {
     // and Sparkle's Ready to Install window cannot be closed (walked for #1087). LoonInspect's window says so, and
     // Sparkle's window, with its Install and Relaunch, is brought back in front of it.
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        standard.showReady(toInstallAndRelaunch: reply)
+        readyReply = reply
+        // A profile that took updates over while the update downloaded (#1115): Sparkle cancels it, and nothing waits.
+        if owner.updatesManaged {
+            answerReady(.skip)
+            return owner.showManaged("the downloaded update")
+        }
+        standard.showReady(toInstallAndRelaunch: { [weak self] choice in self?.answerReady(choice) })
         guard let found else { return }
         owner.installsAtTheQuit(found)
         owner.show(InAppUpdate.installsAtQuit(found), answered: {})
         standard.showUpdateInFocus()
+    }
+
+    /// The one answer Sparkle gets at Ready to Install. While a profile manages updates, any answer cancels the update.
+    private func answerReady(_ choice: SPUUserUpdateChoice) {
+        guard let reply = readyReply else { return }
+        readyReply = nil
+        let answer = InAppUpdate.readyAnswer(SparkleUpdater.choice(choice), managed: owner.updatesManaged)
+        reply(SparkleUpdater.sparkle(answer))
+        if answer == .skip { owner.readyCancelled() }
+        if answer != SparkleUpdater.choice(choice) { owner.showManaged("Install and Relaunch") }
+    }
+
+    /// A profile took updates over while this update waited for the quit: Sparkle is told to cancel it, and its
+    /// Ready to Install window goes.
+    func cancelReady() {
+        guard readyReply != nil else { return }
+        answerReady(.skip)
+        standard.dismissUpdateInstallation()
     }
 
     func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {

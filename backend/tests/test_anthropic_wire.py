@@ -1,0 +1,303 @@
+"""Anthropic's Messages API as its documentation describes it, and the adapter against it (#1145).
+
+No key and no network. The stand-in is an ``httpx.MockTransport``. It refuses and answers
+the way Anthropic documents for the models the Anthropic card offers. Nothing here was
+sent to the live API. These are the rules as the documentation stood on 2026-11-03:
+
+- Fable 5, 5.1 and 5.2, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 answer any ``temperature``,
+  ``top_p`` or ``top_k`` with ``400 invalid_request_error``. Sonnet 5.5 and Haiku 5.5
+  refuse any value but the default, 1. Haiku 4.5 still takes them.
+- Fable 5.x, Opus 5.5 and 5, Sonnet 5 and 5.5, and Haiku 5.5 think when ``thinking`` is
+  left out. Fable 5.x, Opus 5.5 and Sonnet 5.5 refuse ``{"type": "disabled"}`` and
+  ``budget_tokens``. Thinking counts against ``max_tokens``. Its text is omitted by default,
+  so the block arrives with an empty string and a signature.
+- A declined request returns HTTP 200 with ``stop_reason: "refusal"``. ``stop_details``
+  may name a category or may be null. The content is empty, or holds the text written
+  before the decline.
+
+The stand-in spends ``THOUGHT`` tokens thinking before it answers. That number is an
+assumption: the live spend varies with the question and the effort, and nobody measured it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import httpx
+import pytest
+
+from app.ai.adapters import (
+    ANTHROPIC_THINKING_TOKENS,
+    OUTCOME_ANSWERED,
+    OUTCOME_BUDGET_EXHAUSTED_THINKING,
+    OUTCOME_EMPTY,
+    OUTCOME_REFUSED,
+    AdapterError,
+    CompletionRequest,
+    build_request,
+    complete,
+    parse_response,
+)
+from app.ai.providers import ANTHROPIC_MODELS, DEFAULTS, Provider, Wire
+from app.core.ai_activity import FAILURES, OUTCOMES
+
+KEY = "sk-never-to-be-seen-again"
+BASE = "https://api.anthropic.com"
+QUESTION = "Which Macs miss the zebra 4242 update?"
+ANSWER = "Two Macs miss it."
+ANSWER_TOKENS = 6
+PARTIAL = "Two Macs mi"
+EXPLANATION = "stand-in explanation, upstream text"
+THOUGHT = 4_000
+
+NO_SAMPLING = {
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-sonnet-5",
+}
+DEFAULT_SAMPLING_ONLY = {"claude-sonnet-5-5", "claude-haiku-5-5"}
+THINKS_UNASKED = {
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+}
+ALWAYS_THINKS = {"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-sonnet-5-5"}
+
+# What the card offers, and the current generation it does not list yet (a question in the
+# pull request). Typed into the model field by hand, those must work too.
+OFFERED = tuple(dict.fromkeys((DEFAULTS[Provider.anthropic].model, *ANTHROPIC_MODELS)))
+UNLISTED = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+# Every caller's answer budget: summaries 180; Change Detection, vulnerability questions, fleet
+# briefings, explanations and patch-policy drafting 200; exclusion ranking 768; the test box
+# 1024 by default and 4096 at most; patch-plan research 1800; device-filter proposals 3000.
+BUDGETS = (180, 200, 768, 1024, 1800, 3000, 4096)
+
+
+def _error(status: int, kind: str, message: str) -> httpx.Response:
+    return httpx.Response(status, json={"type": "error", "error": {"type": kind, "message": message}})
+
+
+def _reply(model: str, content: list, stop: str, output: int, details: dict | None = None) -> httpx.Response:
+    body = {
+        "id": "msg_stand_in",
+        "type": "message",
+        "role": "assistant",
+        "model": model,
+        "content": content,
+        "stop_reason": stop,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 120, "output_tokens": output},
+    }
+    if stop == "refusal":
+        body["stop_details"] = details
+    return httpx.Response(200, json=body)
+
+
+def stand_in(*, thought: int = THOUGHT, decline: str | None = None, details: dict | None = None):
+    """A handler answering as the documentation says, and the bodies it was sent."""
+    sent: list[dict] = []
+    details = details if details is not None else {"type": "refusal", "category": "cyber", "explanation": EXPLANATION}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sent.append(body)
+        model = body["model"]
+        if request.headers.get("anthropic-version") != "2023-06-01" or request.headers.get("x-api-key") != KEY:
+            return _error(401, "authentication_error", "invalid x-api-key")
+        for name in ("temperature", "top_p", "top_k"):
+            if name in body and (model in NO_SAMPLING or (model in DEFAULT_SAMPLING_ONLY and body[name] != 1)):
+                return _error(400, "invalid_request_error", f"{name} is not supported on this model")
+        thinking = body.get("thinking") or {}
+        if model in ALWAYS_THINKS and (thinking.get("type") == "disabled" or "budget_tokens" in thinking):
+            return _error(400, "invalid_request_error", "thinking cannot be disabled or budgeted on this model")
+        thinks = model in THINKS_UNASKED or thinking.get("type") in ("adaptive", "enabled")
+        blocks = [{"type": "thinking", "thinking": "", "signature": "stand-in-signature"}] if thinks else []
+        spent = thought if thinks else 0
+        if decline == "before":
+            return _reply(model, [], "refusal", 0, details)
+        if decline == "partway":
+            return _reply(model, [*blocks, {"type": "text", "text": PARTIAL}], "refusal", spent + 3, details)
+        if spent + ANSWER_TOKENS > body["max_tokens"]:
+            # The cap arrived first: everything written so far, which is thinking alone.
+            return _reply(model, blocks, "max_tokens", body["max_tokens"])
+        return _reply(model, [*blocks, {"type": "text", "text": ANSWER}], "end_turn", spent + ANSWER_TOKENS)
+
+    return handler, sent
+
+
+def _request(model: str, budget: int = 200, temperature: float = 0) -> CompletionRequest:
+    return CompletionRequest(base_url=BASE, model=model, prompt=QUESTION, api_key=KEY, max_tokens=budget, temperature=temperature)
+
+
+async def _complete(handler, req: CompletionRequest):
+    return await complete(Wire.anthropic_messages, req, transport=httpx.MockTransport(handler))
+
+
+# --- the request ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model", OFFERED + UNLISTED)
+@pytest.mark.parametrize("budget", BUDGETS)
+async def test_every_model_answers_at_every_callers_budget(model, budget):
+    handler, sent = stand_in()
+    result = await _complete(handler, _request(model, budget))
+    assert result.outcome == OUTCOME_ANSWERED, (model, budget, result)
+    assert result.content == ANSWER
+    assert sent[0]["max_tokens"] == budget + ANTHROPIC_THINKING_TOKENS
+    assert {"temperature", "top_p", "top_k", "thinking", "output_config"}.isdisjoint(sent[0])
+
+
+async def test_the_test_boxs_default_temperature_is_not_sent_either():
+    handler, sent = stand_in()
+    result = await _complete(handler, _request("claude-fable-5-2", 1024, temperature=0.7))
+    assert result.outcome == OUTCOME_ANSWERED
+    assert "temperature" not in sent[0]
+
+
+@pytest.mark.parametrize("model", OFFERED)
+def test_the_body_before_this_fix_is_refused_or_cut_off(model):
+    """What the adapter sent until #1145: the caller's temperature and budget as they were.
+    The stand-in refuses its temperature on every offered model but Haiku 4.5. Without the
+    temperature, every thinking model is cut off while thinking at a feature's 200 tokens."""
+    handler, _ = stand_in()
+    _, headers, body = build_request(Wire.anthropic_messages, _request(model))
+    before = {**body, "max_tokens": 200, "temperature": 0}
+    reply = handler(httpx.Request("POST", BASE + "/v1/messages", headers=headers, json=before))
+    if model in NO_SAMPLING:
+        assert reply.status_code == 400
+        assert reply.json()["error"]["message"] == "temperature is not supported on this model"
+    else:
+        assert reply.status_code == 200  # Haiku 4.5 still takes a temperature
+    del before["temperature"]
+    reply = handler(httpx.Request("POST", BASE + "/v1/messages", headers=headers, json=before))
+    assert reply.status_code == 200
+    if model in THINKS_UNASKED:
+        assert reply.json()["stop_reason"] == "max_tokens"
+        assert [b["type"] for b in reply.json()["content"]] == ["thinking"]
+
+
+def test_the_openai_wire_still_sends_the_callers_temperature():
+    req = CompletionRequest(base_url="http://127.0.0.1:11434/v1", model="m", prompt="p", max_tokens=200, temperature=0)
+    _, _, body = build_request(Wire.openai_chat, req)
+    assert body["temperature"] == 0
+    assert body["max_tokens"] == 200
+
+
+def test_the_default_model_is_fable_5_2_and_the_rest_of_the_list_stands():
+    assert DEFAULTS[Provider.anthropic].model == "claude-fable-5-2"
+    assert ANTHROPIC_MODELS == (
+        "claude-fable-5-2",
+        "claude-fable-5-1",
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-haiku-4-5-20251001",
+    )
+
+
+# --- thinking that eats the budget -------------------------------------------------------------
+
+
+async def test_a_reply_cut_off_while_thinking_is_budget_exhausted_not_empty():
+    handler, _ = stand_in(thought=50_000)
+    result = await _complete(handler, _request("claude-fable-5-2", 200))
+    assert result.outcome == OUTCOME_BUDGET_EXHAUSTED_THINKING
+    assert result.content == ""
+    assert result.reasoning is None  # omitted text stays omitted, never an empty string
+    assert result.finish_reason == "length"
+
+
+@pytest.mark.parametrize("kind", ["thinking", "redacted_thinking"])
+def test_a_thinking_block_without_text_still_counts_as_thinking(kind):
+    block = {"type": kind, "signature": "s"} | ({"thinking": ""} if kind == "thinking" else {"data": "opaque"})
+    reply = {"content": [block], "stop_reason": "max_tokens", "usage": {"output_tokens": 200}}
+    assert parse_response(Wire.anthropic_messages, reply).outcome == OUTCOME_BUDGET_EXHAUSTED_THINKING
+
+
+def test_a_cut_off_reply_that_never_thought_is_still_empty():
+    reply = {"content": [], "stop_reason": "max_tokens", "usage": {"output_tokens": 200}}
+    assert parse_response(Wire.anthropic_messages, reply).outcome == OUTCOME_EMPTY
+
+
+# --- refusals ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("decline", ["before", "partway"])
+async def test_a_refusal_is_its_own_outcome_and_keeps_none_of_the_text(decline, caplog):
+    handler, _ = stand_in(decline=decline)
+    with caplog.at_level(logging.INFO, logger="app.ai.adapters"):
+        result = await _complete(handler, _request("claude-fable-5-2"))
+    assert result.outcome == OUTCOME_REFUSED
+    assert result.content == ""
+    assert result.reasoning is None
+    assert result.finish_reason == "refusal"
+    assert result.refusal_category == "cyber"
+    # The usage the reply reports is kept, for AI Activity's token counts.
+    assert result.input_tokens == 120
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "api.anthropic.com declined the request (refusal, category: cyber)" in warnings[0]
+    assert "docs/troubleshooting.md §54" in warnings[0]
+    for secret in (KEY, EXPLANATION, PARTIAL, "zebra 4242"):
+        assert secret not in caplog.text
+        assert secret not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("details", "category"),
+    [
+        ({"type": "refusal", "category": None, "explanation": None}, None),
+        ({"type": "refusal", "category": "frontier_llm"}, "frontier_llm"),
+        ({"type": "refusal", "category": "Cyber <b>now</b>"}, None),
+        ({"type": "refusal", "category": "x" * 41}, None),
+        ({"type": "refusal", "category": 7}, None),
+        ("not an object", None),
+    ],
+)
+def test_the_category_is_kept_only_as_a_bare_token(details, category):
+    reply = {"content": [], "stop_reason": "refusal", "stop_details": details}
+    result = parse_response(Wire.anthropic_messages, reply)
+    assert result.outcome == OUTCOME_REFUSED
+    assert result.refusal_category == category
+
+
+async def test_a_refusal_without_details_is_still_a_refusal(caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": "claude-fable-5-2", "content": [], "stop_reason": "refusal"})
+
+    with caplog.at_level(logging.WARNING, logger="app.ai.adapters"):
+        result = await _complete(handler, _request("claude-fable-5-2"))
+    assert result.outcome == OUTCOME_REFUSED
+    assert result.refusal_category is None
+    assert "(refusal, category: none given)" in caplog.text
+
+
+def test_ai_activity_counts_a_refusal_as_a_failure_with_its_own_words():
+    assert OUTCOMES[OUTCOME_REFUSED] == "Declined by the provider"
+    assert OUTCOME_REFUSED in FAILURES
+
+
+async def test_what_the_stand_in_refuses_is_still_an_http_status_failure():
+    """The stand-in's 400 reaches the caller the way any rejection does: status and hint,
+    no upstream text. Sent here by hand, since the adapter no longer sends a temperature."""
+    handler, _ = stand_in()
+
+    def with_temperature(request: httpx.Request) -> httpx.Response:
+        body = {**json.loads(request.content), "temperature": 0}
+        return handler(httpx.Request("POST", request.url, headers=request.headers, json=body))
+
+    with pytest.raises(AdapterError) as excinfo:
+        await _complete(with_temperature, _request("claude-fable-5-2"))
+    assert excinfo.value.kind == "http_status"
+    assert excinfo.value.status == 400
+    assert "not supported on this model" not in excinfo.value.message

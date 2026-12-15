@@ -74,16 +74,33 @@ async def test_an_address_that_cannot_be_read_names_no_host_and_the_route_still_
     assert served.next_body is not None and service.requests == []
 
 
-OFF = [(False, SHORT, "disabled"), (True, "0.0.0-dev+local", "dev_build")]
+OFF = [
+    (False, "app", SHORT, "disabled"),
+    (True, "mdm", SHORT, "managed"),  # #1115: a configuration profile's UpdateAuthority MDM, through the Mac app's shell
+    (False, "mdm", SHORT, "managed"),  # the profile is named over the switch
+    (True, "app", "0.0.0-dev+local", "dev_build"),
+]
 
 
-@pytest.mark.parametrize(("on", "stamp", "reason"), OFF, ids=["UPDATE_CHECK=false", "a development tree"])
-async def test_the_check_off_and_a_development_tree_show_no_next_body(service, monkeypatch, on, stamp, reason) -> None:  # noqa: F811
+@pytest.mark.parametrize(
+    ("on", "authority", "stamp", "reason"),
+    OFF,
+    ids=["UPDATE_CHECK=false", "UPDATE_AUTHORITY=mdm", "both", "a development tree"],
+)
+async def test_the_check_off_managed_and_a_development_tree_show_no_next_body(
+    service,  # noqa: F811
+    monkeypatch,
+    on,
+    authority,
+    stamp,
+    reason,
+) -> None:
     from app.core.config import settings
     from app.core.update_check import tick
 
     assert await tick(DUE) is True
     monkeypatch.setattr(settings, "update_check", on)
+    monkeypatch.setattr(settings, "update_authority", authority)
     _stamp(monkeypatch, stamp)
     served = await _served()
     assert (served.reason, served.next_body, served.next_check_at) == (reason, None, None)
