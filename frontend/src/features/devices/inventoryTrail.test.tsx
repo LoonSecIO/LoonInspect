@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// "Back to results" across the inventory (#1135): every link into a record or list remembers
-// the page it left, with that page's own way back; every rewrite of a page's own address keeps
-// it; and each page says where its link goes. One synthetic API answers every page here.
+// "Back to results" across the inventory (#1135): the links into records and lists tested here
+// remember the page they left, with that page's own way back; the rewrites of a page's own
+// address tested here keep it; and each page says where its link goes. One synthetic API
+// answers every page here.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -107,6 +108,18 @@ const routes = {
 // The page each link sits on was itself opened from results: its own entry carries that way back.
 const earlier = { inventoryResults: { pathname: "/devices", search: "?q=Earlier&page=3" } };
 const fromChanges = { inventoryResults: { pathname: "/devices/changes", search: "?subjectId=23" } };
+// A Mac with one recorded observation, and an attribute or group with one recorded day.
+const observed = { id: "p1", kind: "inventory", observedAt: "2026-12-10T12:00:00Z", collectedAt: "2026-12-10T18:00:00Z" };
+const recorded = {
+  "/devices/1/history": async () => ({ items: [observed], hasMore: false, page: 1 }),
+  "/devices/1/history/point": async () => ({ ...observed, spanId: "span-1", values: [], choices: [], baseline: false, assessment: null,
+    summary: { status: "unavailable", text: null, provider: null, reason: null } })
+};
+const day = "2026-12-10";
+const recordedDay = (key: string, value: string) => ({ [`/attributes/${encodeURIComponent(key)}/history`]: async () =>
+  ({ since: "2026-12-01T00:00:00Z", reason: null, values: [value], days: [{ day, counts: [1], total: 1, other: 0, noValue: 0, notReported: 0 }] }) });
+const dayChanges = (attributeKey: string) => "/devices/changes?" +
+  new URLSearchParams({ attributeKey, deviceScope: scope, since: day + "T00:00:00Z", until: "2026-12-11T00:00:00.000Z" });
 
 it.each([
   { name: "a Mac's app", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/applications/:appHash",
@@ -133,10 +146,17 @@ it.each([
   { name: "a census group", path: "/devices/groups", search: scoped({ q: "Alp", sort: "members" }), page: routes.census,
     lands: "/devices/groups/:connectionId/:groupId", link: () => screen.findByRole("link", { name: alpha.name }), to: "/devices/groups/7/41" + scoped() },
   { name: "a group's criterion", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/attributes/:key",
-    link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() }
-])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to }) => {
+    link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() },
+  { name: "a Mac's recorded observation", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/changes",
+    link: () => screen.findByRole("link", { name: en.deviceHistory.evidence }), to: null, answers: recorded },
+  { name: "a day in an attribute's history", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute, lands: "/devices/changes",
+    link: () => screen.findByRole("link", { name: en.attributeHistory.changes(day) }), to: dayChanges("ea:7:5"), answers: recordedDay("ea:7:5", "A1") },
+  // The same day as a row of the counts table, here on a group.
+  { name: "a day in a group's history table", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/changes",
+    link: () => screen.findByRole("link", { name: day }), to: dayChanges("group:7:41"), answers: recordedDay("group:7:41", "in") }
+])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to, answers }) => {
   signIn();
-  open(path, search, earlier, <>{page}<Route path={lands} element={<p>landed</p>} /></>);
+  open(path, search, earlier, <>{page}<Route path={lands} element={<p>landed</p>} /></>, answers);
   fireEvent.click(await link());
   await screen.findByText("landed");
   const landed = where();
@@ -144,6 +164,8 @@ it.each([
   expect(landed.state).toEqual({ inventoryResults: { pathname: path, search, state: earlier } });
 });
 
+const period = () => screen.getByRole("combobox", { name: new RegExp("^" + en.attributeHistory.period) });
+const ninetyDays = (query: URLSearchParams) => query.get("historyDays") === "90";
 it.each([
   { name: "the Devices pager", path: "/devices", search: scoped({ q: "Mac" }), page: routes.list,
     press: () => screen.getByRole("button", { name: en.devices.next }), wrote: (query: URLSearchParams) => query.get("page") === "2" },
@@ -152,17 +174,26 @@ it.each([
   { name: "an attribute's pager", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute,
     press: () => screen.getByRole("button", { name: en.devices.next }), wrote: (query: URLSearchParams) => query.get("page") === "2" },
   { name: "a group's membership", path: "/devices/groups/7/41", search: scoped(), page: routes.group,
-    press: () => screen.getAllByRole("button", { name: `${en.groupList.members} (2)` })[0], wrote: (query: URLSearchParams) => query.get("membership") === "in" }
-])("$name rewrites the address and keeps the way back", async ({ path, search, page, press, wrote }) => {
+    press: () => screen.getAllByRole("button", { name: `${en.groupList.members} (2)` })[0], wrote: (query: URLSearchParams) => query.get("membership") === "in" },
+  // The history period is a select: a choice, not a press.
+  { name: "an attribute's history period", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute,
+    press: period, choose: "90", wrote: ninetyDays },
+  { name: "a group's history period", path: "/devices/groups/7/41", search: scoped(), page: routes.group, press: period, choose: "90", wrote: ninetyDays },
+  // Opened from the census, a group's way back is its list tab, to the census as it was left.
+  { name: "a census group's history period", path: "/devices/groups/7/41", search: scoped(), page: routes.group,
+    press: period, choose: "90", wrote: ninetyDays, from: { inventoryResults: { pathname: "/devices/groups", search: scoped({ q: "Alp" }), state: earlier } },
+    back: [en.groupList.list, "/devices/groups" + scoped({ q: "Alp" })] }
+])("$name rewrites the address and keeps the way back", async ({ path, search, page, press, choose, wrote, from = fromChanges,
+  back: [label, href] = [c.results, "/devices/changes?subjectId=23"] }) => {
   signIn();
-  open(path, search, fromChanges, page);
+  open(path, search, from, page);
   // The page's rows are in, so the pager takes the press.
   await screen.findByRole("link", { name: mac.hostname });
-  expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices/changes?subjectId=23");
-  fireEvent.click(press());
+  expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(href);
+  if (choose) fireEvent.change(press(), { target: { value: choose } }); else fireEvent.click(press());
   await waitFor(() => expect(wrote(new URLSearchParams(where().search))).toBe(true));
-  expect(where().state).toEqual(fromChanges);
-  expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices/changes?subjectId=23");
+  expect(where().state).toEqual(from);
+  expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(href);
 });
 
 const unread = (path: string): Record<string, () => Promise<unknown>> => ({ [path]: () => Promise.reject(new ApiError(500, "Internal Server Error")) });
