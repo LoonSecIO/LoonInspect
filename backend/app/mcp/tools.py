@@ -44,7 +44,8 @@ JamfID = Annotated[StrictStr, Field(min_length=1, max_length=64, pattern=r"^[A-Z
 AttributeKey = Annotated[
     StrictStr,
     Field(
-        min_length=7,
+        # The shortest key the registry makes is six characters: `ea:3:1`.
+        min_length=6,
         max_length=160,
         pattern=r"^(field:[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*|(ea|group):[1-9][0-9]{0,9}:[A-Za-z0-9_-][A-Za-z0-9._-]{0,63})$",
     ),
@@ -240,7 +241,9 @@ class AttributeBreakdown(Arguments):
     key: AttributeKey
     connection_id: ConnectionRef | None = None
     exact: StrictBool = False
+    # How many of the most held values the route ranks, and how many rows a page holds.
     limit: Annotated[StrictInt, Field(ge=1, le=200)] = 25
+    page: PageNumber = 1
 
 
 class AttributeHistory(Arguments):
@@ -316,6 +319,19 @@ def _listed(data: list, args: dict[str, Any]) -> dict:
 
 def _groups(data: dict, args: dict[str, Any]) -> dict:
     return _listed(data["items"], args)
+
+
+def _attributes(data: list, args: dict[str, Any]) -> dict:
+    # The route orders built-in fields and extension attributes and leaves groups as the database
+    # returns them. Two pages are two reads, so a fixed order is paged: by key, which is unique.
+    return _listed(sorted(data, key=lambda row: row["key"]), args)
+
+
+def _breakdown(data: dict, args: dict[str, Any]) -> dict:
+    # The route returns every configured choice of a pop-up attribute, and every range, whatever
+    # `limit` is. They are paged here, `limit` to a page, so no answer holds more rows than asked.
+    rows, pagination = _page(data["rows"], {"page": args["page"], "page_size": args["limit"]})
+    return {**data, "rows": rows, "rowsPagination": pagination}
 
 
 _PLAN_FIELDS = ("id", "title", "createdAt", "createdBy", "revision", "researchStatus", "researchStartedAt", "snapshot")
@@ -493,7 +509,9 @@ async def _patch_delay_comparison(arguments: dict[str, Any], request: ApiRequest
         if more["run_id"] != walk["run_id"]:
             raise APIError(409, _WALK_MOVED)
         rows = rows + more["cves"]
-    stop = walk["intervals_for"]
+    # A named policy the walk could not run on this data is in `policy_refusals`, with its
+    # sentence, and never in `policies`: there is no series to name then.
+    stop = walk["intervals_for"] if walk["intervals_for"] in walk["policies"] else None
     window = walk["window"]
     if "aligned" in window:
         # A source left out of the common window carries the sentence the route refuses that
@@ -643,7 +661,7 @@ _SPECS = [
     _route(
         "list_attributes",
         "List the attribute registry: built-in inventory fields, extension attribute definitions and groups, each with "
-        "the key the two attribute tools take. A departed definition stays listed and says so.",
+        "the key the two attribute tools take, ordered by key. A departed definition stays listed and says so.",
         Paged,
         (Permission.DEVICE_READ,),
         (
@@ -655,18 +673,22 @@ _SPECS = [
         ),
         "/api/attributes",
         local_keys=("page", "page_size"),
-        transform=_listed,
+        transform=_attributes,
     ),
     _route(
         "get_attribute_breakdown",
         "Count Macs by their current answer to one attribute, for the fleet or one connection. Integers and dates come "
-        "as ranges unless exact=true. notReported and noValue are not zero; otherValues and otherDevices count what "
-        "limit left out. An identifier or personal attribute has no rows by design.",
+        "as ranges unless exact=true. notReported and noValue are not zero. limit is how many of the most held values "
+        "are ranked and how many rows a page holds; otherValues and otherDevices count the values no page holds. A "
+        "pop-up attribute also lists each configured choice, so follow rowsPagination. An identifier or personal "
+        "attribute has no rows by design.",
         AttributeBreakdown,
         (Permission.DEVICE_READ,),
         _ATTRIBUTE_VALUES,
         "/api/attributes/{key}/breakdown",
         path_keys=("key",),
+        local_keys=("page",),
+        transform=_breakdown,
         device_scope=True,
         refusals=_ATTRIBUTE_REFUSALS,
     ),
@@ -815,8 +837,9 @@ _SPECS = [
         "Compare patch delays for one app track: a model of one Mac that installs each release 0, 1, 3, 7, 14, 30 or 60 "
         "days after it ships, or never, against the CVEs published in a two- or three-year window. It reads no "
         "devices and is not a measurement of this fleet. Every delay's totals are returned; stop adds that delay's "
-        "daily series, installs and CVE intervals. calendar=published counts from publication, complete from a "
-        "verified record, and reference is the reference walk with the named policies. CVE rows are paged, 25 by "
+        "daily series, installs and CVE intervals, and series_for names it. calendar=published counts from "
+        "publication, complete from a verified record, and reference is the reference walk with the named policies. "
+        "A named policy the data cannot run is in policy_refusals and series_for is null. CVE rows are paged, 25 by "
         "default and at most 50.",
         PatchDelayComparison,
         (Permission.APP_READ,),

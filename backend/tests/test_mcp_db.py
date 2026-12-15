@@ -788,7 +788,7 @@ async def test_attribute_and_group_reads_answer_from_the_real_routes(mcp_env, sa
         counted = await _call(client, token["token"], "get_attribute_breakdown", arguments)
         assert counted.get("isError") is not True, counted
         breakdown = counted["structuredContent"]["data"]
-        assert {"rows", "total", "notReported", "noValue", "otherValues", "otherDevices"} <= set(breakdown)
+        assert {"rows", "rowsPagination", "total", "notReported", "noValue", "otherValues", "otherDevices"} <= set(breakdown)
     assert breakdown["total"] == 0  # No Mac belongs to the synthetic connection.
     history = await _call(
         client, token["token"], "get_attribute_history", {"key": chartable, "connection_id": connection, "days": 7}
@@ -810,6 +810,68 @@ async def test_attribute_and_group_reads_answer_from_the_real_routes(mcp_env, sa
         missing = await _call(client, token["token"], name, arguments)
         assert missing["isError"] is True, missing
         assert words in missing["structuredContent"]["error"]
+
+
+async def test_a_listed_attribute_key_is_read_by_both_tools_and_configured_choices_are_paged(mcp_env):
+    """The round trip through the real routes: a key `list_attributes` returns is a key both readers
+    take as written. And a pop-up attribute's configured choices all come back from the route,
+    whatever `limit` is, so the tool pages them: no answer holds more rows than asked."""
+    from app.changes.derive import merge_policy_settings
+    from app.core.database import session_for_tenant
+    from app.mdm.jamf.contract import canonicalize_extension_attribute_definition, canonicalize_smart_group
+    from app.models.schema import MdmConnection
+    from app.observations.ledger import record_observation
+
+    choices = [f"Choice {n:02d}" for n in range(30)]
+    definition = {"id": "1", "name": "MCP choices", "inputType": {"type": "POPUP", "popupChoices": choices}}
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        connection = MdmConnection(name=f"{mcp_env['prefix']} attributes", provider="jamf", base_url="https://example.invalid")
+        db.add(connection)
+        await db.flush()
+        cid = connection.id
+        for observation in (
+            canonicalize_extension_attribute_definition(definition),
+            canonicalize_smart_group({"id": 1, "name": "MCP group"}),
+        ):
+            await record_observation(db, connection_id=cid, observation=observation, aperture_digest="mcp", trigger="sweep")
+        await merge_policy_settings(db, {f"ea:{cid}:1": True})
+        await db.commit()
+    try:
+        token = await _mint(mcp_env["browser"])
+        client = mcp_env["client"]
+
+        async def read(name, arguments):
+            answer = await _call(client, token["token"], name, arguments)
+            assert answer.get("isError") is not True, (name, arguments, answer)
+            return answer["structuredContent"]["data"]
+
+        keys, page = [], 1
+        while True:
+            listed = await read("list_attributes", {"page": page, "page_size": 200})
+            keys += [row["key"] for row in listed["items"]]
+            if not listed["hasMore"]:
+                break
+            page += 1
+        assert keys == sorted(keys) and len(set(keys)) == len(keys) == listed["total"]
+        mine = [key for key in keys if key in (f"ea:{cid}:1", f"group:{cid}:1")]
+        assert mine == [f"ea:{cid}:1", f"group:{cid}:1"]
+        for key in (*mine, next(key for key in keys if key.startswith("field:"))):
+            for name in ("get_attribute_breakdown", "get_attribute_history"):
+                await read(name, {"key": key})
+
+        # Thirty configured choices and no Mac on this connection: the route answers thirty rows to limit=25.
+        first = await read("get_attribute_breakdown", {"key": mine[0], "connection_id": cid})
+        second = await read("get_attribute_breakdown", {"key": mine[0], "connection_id": cid, "page": 2})
+        assert first["rowsPagination"] == {"page": 1, "pageSize": 25, "total": 30, "hasMore": True}
+        assert second["rowsPagination"] == {"page": 2, "pageSize": 25, "total": 30, "hasMore": False}
+        assert [row["value"] for row in first["rows"] + second["rows"]] == choices
+        assert (len(first["rows"]), first["otherValues"], first["otherDevices"]) == (25, 0, 0)
+        whole = await read("get_attribute_breakdown", {"key": mine[0], "connection_id": cid, "limit": 200})
+        assert len(whole["rows"]) == 30 and whole["rowsPagination"]["hasMore"] is False
+    finally:
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            await db.execute(delete(MdmConnection).where(MdmConnection.id == cid))
+            await db.commit()
 
 
 async def test_patch_delay_reads_answer_or_refuse_in_the_tools_own_words(mcp_env):

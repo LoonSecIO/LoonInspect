@@ -178,8 +178,8 @@ holds the vulnerability capability. A connection without it can still list plans
 | `get_patch_plan` | `GET /api/application-patch-plans/{plan_id}` | `app:read`, `device:read` and `vuln:read` | The saved report: its author's email, the device scope's conditions, Mac counts, connection names, inventory dates, each application's builds, saved vulnerability counts, catalog options, target versions, open review items and rollout steps, and the review notes with the reviewer's email. Applications are paged. |
 | `list_patch_delay_apps` | `GET /api/patch-policy/apps` (whole) | `app:read` | The data's state and dates, and each app's ID, name, bundle identifiers, tracks and, for each release-date source, whether it can be walked and its state word. |
 | `get_patch_delay_comparison` | `GET /api/patch-policy/walk` | `app:read` | App and track IDs, release versions and dates, Jamf title IDs or Fleet slugs, CVE IDs with their severities and dates, the modelled exposure counts for every delay, and the counting rules and exclusions. |
-| `list_attributes` | `GET /api/attributes` (whole) | `device:read` | Every attribute's key and label: built-in field names, extension attribute names and group names, with each one's connection, change-tracking level and settings. |
-| `get_attribute_breakdown` | `GET /api/attributes/{key}/breakdown` | `device:read` | The attribute's values and how many Macs hold each. |
+| `list_attributes` | `GET /api/attributes` (whole, ordered by key) | `device:read` | Every attribute's key and label: built-in field names, extension attribute names and group names, with each one's connection, change-tracking level and settings. |
+| `get_attribute_breakdown` | `GET /api/attributes/{key}/breakdown` | `device:read` | The attribute's values and how many Macs hold each. A pop-up attribute's configured choices are among them, held or not. |
 | `get_attribute_history` | `GET /api/attributes/{key}/history` | `device:read` | The attribute's twelve most held values and a count of Macs for each UTC day. |
 | `list_groups` | `GET /api/groups` (whole) | `device:read` | Group IDs and names, connection and site IDs, the three membership counts, criteria counts, and when a definition last changed or left Jamf. |
 | `get_group` | `GET /api/groups/{connection_id}/{group_id}` | `device:read` | What `list_groups` does for one group, plus its criteria (names, operators and values), linked attribute keys, catalog status and Jamf record URL. Criteria and definition-change dates are paged. |
@@ -203,7 +203,9 @@ What these tools leave out:
   (`policy_refusals`) and the timeline's `note`.
 - **Most of a walk's daily series.** `get_patch_delay_comparison` returns every delay's
   totals. It returns the daily series, the installs and each CVE's day intervals for one
-  delay only, the one named in `stop`, and none without it. `series_for` says which.
+  delay only, the one named in `stop`, and none without it. `series_for` says which, and is
+  null when the answer holds no series: no `stop` was given, or it names a policy the walk
+  could not run, which `policy_refusals` explains.
 - **The page's device filter.** The attribute and group tools count the whole fleet, or one
   connection with `connection_id`. The rule-based filter the pages offer is not exposed.
 - **Writes, script text and the PDF.** Saving or investigating a plan, proposing a scope, a
@@ -258,7 +260,7 @@ to resume and no automatic write replay.
 | Request / response | 256 KiB request limit; results are bounded to fit a 512 KiB response. Oversize results are refused with a request to narrow the query. |
 | Tool concurrency | 8 active tool calls per backend process; one active patch-catalog tool call at a time per process. |
 | Call rate | 60 tool calls per minute per token, including at most 6 refresh calls. Limits are held per process, not across replicas. |
-| Pages | Usually 50 records by default, at most 200; the device-history timeline uses its existing 12-point pages. A history point reads at most 1,000 available fields (`choicesTotal` counts them all; `q` narrows them). `get_attribute_breakdown` returns at most 200 values (`limit`, 25 by default) and counts the rest in `otherValues` and `otherDevices`. `get_patch_delay_comparison` pages its CVE rows 25 by default and at most 50, because each row carries an outcome for every delay. Follow each returned pagination field. |
+| Pages | Usually 50 records by default, at most 200; the device-history timeline uses its existing 12-point pages. A history point reads at most 1,000 available fields (`choicesTotal` counts them all; `q` narrows them). `get_attribute_breakdown` ranks the `limit` most held values (25 by default, at most 200) and counts the rest in `otherValues` and `otherDevices`. A pop-up attribute also lists every configured choice, so its rows are paged, `limit` to a page: follow `rowsPagination`. `get_patch_delay_comparison` pages its CVE rows 25 by default and at most 50, because each row carries an outcome for every delay. Follow each returned pagination field. |
 | Deadlines | 30 seconds per ordinary server tool; 300 seconds for patch catalog. The helper allows 45 and 330 seconds respectively; local discovery allows 10 seconds. |
 
 Background syncs and writes retained after a timeout or cancellation can continue after

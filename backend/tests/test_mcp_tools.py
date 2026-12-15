@@ -282,18 +282,6 @@ async def test_posture_uses_registry_keys_and_source_window():
         ("get_run", {"job_id": JOB}, f"/api/runs/{JOB}", None),
         ("get_delivery_status", {}, "/api/outbox", None),
         ("get_posture_registry", {}, "/api/posture/registry", None),
-        (
-            "get_attribute_breakdown",
-            {"key": "field:hardware.model"},
-            "/api/attributes/field:hardware.model/breakdown",
-            {"exact": False, "limit": 25},
-        ),
-        (
-            "get_attribute_breakdown",
-            {"key": "ea:3:12", "connection_id": 3, "exact": True, "limit": 200},
-            "/api/attributes/ea:3:12/breakdown",
-            {"exact": True, "limit": 200, "deviceScope": SCOPE_3},
-        ),
         ("get_attribute_history", {"key": "group:3:45"}, "/api/attributes/group:3:45/history", {"days": 30}),
         (
             "get_attribute_history",
@@ -385,6 +373,8 @@ async def test_mutations_use_only_fixed_existing_actions_and_do_not_retry(name, 
         ("get_attribute_breakdown", {"key": "ea:3:12", "exact": "true"}),
         ("get_attribute_breakdown", {"key": "ea:3:12", "connection_id": 2147483648}),
         ("get_attribute_breakdown", {"key": "ea:3:12", "deviceScope": SCOPE_3}),
+        ("get_attribute_breakdown", {"key": "ea:3:12", "page": 0}),
+        ("get_attribute_breakdown", {"key": "ea:3:12", "page_size": 50}),
         ("get_attribute_history", {"key": "ea:3:12", "days": 366}),
         ("get_attribute_history", {"key": "ea:3:12", "days": 0}),
         ("list_groups", {"connection_id": 0}),
@@ -619,7 +609,8 @@ def test_every_built_in_attribute_key_fits_the_key_the_attribute_tools_accept():
     keys = TypeAdapter(AttributeKey)
     for attribute in inventory_attributes(EffectivePolicy()):
         assert keys.validate_python(attribute.key) == attribute.key
-    for key in ("ea:3:12", "group:2147483647:45", "group:3:-7", "ea:3:007", "ea:3:7.5"):
+    # `ea:3:1` is the shortest key the registry makes: six characters.
+    for key in ("ea:3:1", "ea:1:1", "ea:3:12", "group:3:1", "group:2147483647:45", "group:3:-7", "ea:3:007", "ea:3:7.5"):
         assert keys.validate_python(key) == key
     for key in (
         *("field:", "field:..", "field:general..name", "field:general/name", "ea:0:12", "ea:3:", "ea:3:12/script"),
@@ -627,6 +618,79 @@ def test_every_built_in_attribute_key_fits_the_key_the_attribute_tools_accept():
     ):
         with pytest.raises(ValidationError):
             keys.validate_python(key)
+
+
+BREAKDOWN = {
+    "unparsed": 0,
+    "noValue": 1,
+    "notReported": 4,
+    "total": 9,
+    "otherValues": 2,
+    "otherDevices": 3,
+    "multiValued": False,
+    "unique": False,
+    "distinctCount": 5,
+}
+
+
+async def test_every_key_the_registry_lists_is_one_both_attribute_readers_take_as_written():
+    """The round trip: a key `list_attributes` returns is the key the two readers are called with."""
+    registry = [{"key": key} for key in ("ea:3:1", "ea:1:1", "group:3:1", "field:general.name", "ea:2147483647:12")]
+    listed = await TOOLS["list_attributes"].execute({}, AsyncMock(return_value=registry))
+    assert len(listed["items"]) == 5
+    for row in listed["items"]:
+        for name, answer in (("get_attribute_breakdown", {**BREAKDOWN, "rows": []}), ("get_attribute_history", {"days": []})):
+            request = AsyncMock(return_value=answer)
+            await TOOLS[name].execute({"key": row["key"]}, request)
+            assert request.await_args.args == ("GET", f"/api/attributes/{row['key']}/{name.removeprefix('get_attribute_')}")
+
+
+async def test_the_attribute_registry_is_paged_in_one_order_however_the_route_orders_its_groups():
+    """The route orders built-in fields and extension attributes and leaves groups as the database
+    returns them. Two pages are two reads, so the tool pages a fixed order: no row is skipped or
+    repeated when the second read returns the groups another way round."""
+    ordered = [{"key": "field:general.name"}, {"key": "ea:3:12"}]
+    groups = [{"key": f"group:3:{n}"} for n in (7, 2, 9, 4)]
+    first = await TOOLS["list_attributes"].execute({"page": 1, "page_size": 3}, AsyncMock(return_value=ordered + groups))
+    second = await TOOLS["list_attributes"].execute({"page": 2, "page_size": 3}, AsyncMock(return_value=ordered + groups[::-1]))
+    keys = [row["key"] for row in first["items"] + second["items"]]
+    assert keys == sorted(row["key"] for row in ordered + groups)
+    assert (first["hasMore"], second["hasMore"], second["total"]) == (True, False, 6)
+
+
+async def test_a_breakdown_holds_no_more_rows_than_its_limit_and_pages_the_rest():
+    """The route returns every configured choice of a pop-up attribute, and every range, whatever
+    `limit` is: 201 choices are 201 rows. The tool pages them, `limit` to a page, and keeps the
+    counts beside them whole on every page."""
+    rows = [{"value": f"choice {n:03d}", "count": 201 - n} for n in range(201)]
+    request = AsyncMock(return_value={**BREAKDOWN, "rows": rows})
+    first = await TOOLS["get_attribute_breakdown"].execute({"key": "ea:3:1", "limit": 200}, request)
+    request.assert_awaited_once_with("GET", "/api/attributes/ea:3:1/breakdown", params={"exact": False, "limit": 200})
+    assert first["rows"] == rows[:200]
+    assert first["rowsPagination"] == {"page": 1, "pageSize": 200, "total": 201, "hasMore": True}
+    second = await TOOLS["get_attribute_breakdown"].execute({"key": "ea:3:1", "limit": 200, "page": 2}, request)
+    assert request.await_args.kwargs == {"params": {"exact": False, "limit": 200}}  # `page` is the tool's own.
+    assert second["rows"] == rows[200:]
+    assert second["rowsPagination"] == {"page": 2, "pageSize": 200, "total": 201, "hasMore": False}
+    for page in (first, second):
+        assert {key: page[key] for key in BREAKDOWN} == BREAKDOWN
+
+    # The default limit bounds a page the same way, and a page past the end is empty, not an error.
+    default = await TOOLS["get_attribute_breakdown"].execute({"key": "ea:3:1"}, request)
+    assert len(default["rows"]) == 25 and default["rowsPagination"]["hasMore"] is True
+    past = await TOOLS["get_attribute_breakdown"].execute({"key": "ea:3:1", "page": 10}, request)
+    assert past["rows"] == [] and past["rowsPagination"] == {"page": 10, "pageSize": 25, "total": 201, "hasMore": False}
+
+    # An answer within the limit is one page, and the route is asked what the caller asked.
+    few = AsyncMock(return_value={**BREAKDOWN, "rows": rows[:3]})
+    whole = await TOOLS["get_attribute_breakdown"].execute({"key": "field:hardware.model"}, few)
+    few.assert_awaited_once_with("GET", "/api/attributes/field:hardware.model/breakdown", params={"exact": False, "limit": 25})
+    assert whole == {**BREAKDOWN, "rows": rows[:3], "rowsPagination": {"page": 1, "pageSize": 25, "total": 3, "hasMore": False}}
+    one = AsyncMock(return_value={**BREAKDOWN, "rows": rows[:3]})
+    await TOOLS["get_attribute_breakdown"].execute({"key": "ea:3:12", "connection_id": 3, "exact": True, "limit": 200}, one)
+    one.assert_awaited_once_with(
+        "GET", "/api/attributes/ea:3:12/breakdown", params={"exact": True, "limit": 200, "deviceScope": SCOPE_3}
+    )
 
 
 async def test_groups_are_counted_for_the_fleet_or_one_connection_and_paged():
@@ -940,6 +1004,33 @@ async def test_the_delay_comparison_reads_the_walk_as_the_route_serves_it_and_it
     result = await TOOLS["get_patch_delay_comparison"].execute({**arguments, "page_size": 50}, AsyncMock(return_value=full))
     assert len(result["cves"]) == 50
     assert _result_bytes(result) < server.MAX_RESULT_BYTES
+
+
+async def test_the_delay_comparison_names_no_series_for_a_policy_the_walk_refused():
+    """A policy definition the walk cannot run on the data is in `policy_refusals`, never in
+    `policies`, while `intervals_for` still names it. No series is in the answer then, so
+    `series_for` is null: it never names a policy the answer has no series for."""
+    document = json.loads(FROZEN_DOCUMENT.read_text())
+    # A document that names no source of KEV dates, and whose published totals say so too: the
+    # walk holds a refused definition to the published check as it holds a walked one. It is
+    # another document, so it has its own id: walks are remembered by the id of what they read.
+    document["doc_id"] = f"{document['doc_id']}-without-kev"
+    del document["sources"]["kev"]
+    track = next(row for row in document["apps"] if row["app"] == "browser")["tracks"][0]
+    track["check"]["3y"].update({"kev-only": {"refused": "kev_unknown"}, "30d-or-kev": {"refused": "kev_unknown"}})
+    timeline = timelines.public(document, "browser", "browser/release")
+    walked = await views._walked(document, app="browser", track="browser/release", timeline=timeline, years=3, calendar=None)
+    assert set(walked["policy_refusals"]) == {"kev-only", "30d-or-kev"} and walked["check"]["state"] == "matched"
+    for stop, held in (("kev-only", None), ("30d-or-kev", None), ("critical-only", "critical-only"), ("7d", "7d")):
+        served = views.served(walked, timeline, check={"state": "matched", "detail": "."}, stop=stop, page=1)
+        route = json.loads(PatchPolicyWalkOut.model_validate(served).model_dump_json(by_alias=True))
+        assert route["intervals_for"] == stop
+        arguments = {"app": "browser", "years": 3, "calendar": "reference", "stop": stop}
+        result = await TOOLS["get_patch_delay_comparison"].execute(arguments, AsyncMock(return_value=route))
+        assert result["series_for"] == held
+        assert [name for name, outcome in result["policies"].items() if "series" in outcome] == ([held] if held else [])
+        assert result["policy_refusals"] == route["policy_refusals"]
+        assert "kev-only" not in result["policies"] and "30d-or-kev" not in result["policies"]
 
 
 def test_the_delay_comparisons_stops_are_the_walks_own():
