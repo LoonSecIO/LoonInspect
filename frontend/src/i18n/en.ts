@@ -1,3 +1,4 @@
+import { trackingEnglish } from "@/features/mdm/trackingCopy";
 import { comparisonLabels, scopeFields, type ScopeField } from "@/features/catalog/deviceScope";
 import { historyEnglish } from "@/features/devices/historyCopy";
 import { patchPolicyEnglish } from "@/features/patchPolicy/copy";
@@ -2401,6 +2402,7 @@ export const en = {
     edit: "Edit",
     delete: "Delete"
   },
+  tracking: trackingEnglish,
   collections: {
     heading: "Collections",
     intro: "What to collect from this connection, and when. The connection holds credentials; each collection is one pull with its own scope and schedule.",
@@ -2567,7 +2569,7 @@ export const en = {
   changes: {
     historical: {
       subjectKind: "Subject type",
-      subjectKinds: { computer: "Computer", computer_group: "Computer group" } as Record<string, string>,
+      subjectKinds: { ...trackingEnglish.kinds, extension_attribute_definition: "Extension attribute", computer: "Computer", computer_group: "Computer group" } as Record<string, string>,
       title: "Device attributes at the observation",
       hint: "These filters use values recorded with each change. Missing historical attributes remain unknown and do not match a filter; current device state is never substituted.",
       connection: "Connection ID",
@@ -2683,7 +2685,7 @@ export const en = {
     emptyPastEnd: "No changes on this page — it is past the last page of results.",
     errorLoading: "Could not load changes.",
     colWhen: "Observed",
-    colDevice: "Device",
+    colDevice: "Device or object",
     colWhat: "What",
     colChange: "Change",
     colWhatChanged: "What changed",
@@ -2716,7 +2718,7 @@ export const en = {
       purchasing: "Purchasing",
       security: "Security",
       disk_encryption: "Disk encryption",
-      definition: "Group definition",
+      definition: "Object definition",
       applications: "Applications",
       extension_attributes: "Extension attributes",
       group_memberships: "Group memberships",
@@ -2840,7 +2842,7 @@ export const en = {
       purchasing: "Purchasing",
       security: "Security",
       disk_encryption: "Disk encryption",
-      definition: "Group definitions"
+      definition: "Object definitions"
     } as Record<string, string>,
     levels: { high: "high", normal: "normal", low: "low" } as Record<string, string>,
     mutedGroups: "Muted groups",

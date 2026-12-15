@@ -44,7 +44,8 @@ export function ChangesFeed({ baselineAt }: { baselineAt: string | null }) {
       {},
       {
         section: (name) => t.changes.sections[name] ?? name,
-        entryKind: (kind) => t.changes.entryKinds[kind] ?? kind
+        entryKind: (kind) => t.changes.entryKinds[kind] ?? kind,
+        definitionFields: t.tracking.fields
       }
     );
     return what.identity ? `${what.head} · ${what.identity}` : what.head;

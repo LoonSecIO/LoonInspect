@@ -102,6 +102,7 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§53** [Mac installation, inventory or managed removal fails](#53-mac-installation-inventory-or-managed-removal-fails)
 - **§54** ["AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget
   exhausted while thinking*"](#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)
+- **§55** [Jamf object tracking is missing or incomplete](#55-jamf-object-tracking-is-missing-or-incomplete)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -6535,3 +6536,38 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 - the time of one failure, and the `ai wire: anthropic_messages POST api.anthropic.com -> 400` line beside it.
 
 By design, the log keeps no response body, so those lines and the time are what there is to go on.
+
+## 55. Jamf object tracking is missing or incomplete
+
+1. **Find the last attempt.** Open **Settings › Connections › your Jamf Pro connection ›
+   Collections › Jamf object tracking** with an account that can edit connections. Select
+   **Refresh** beside **Last collection**. Check the time and reason on the affected row.
+   A successful inventory sweep can have an incomplete script or Blueprint read.
+2. **Off or Awaiting full sweep.** Check the saved switches and whether the connection and
+   **Device sweep** are enabled (§39). Wait for that sweep or select **Run now** on its row.
+   If a run was already in progress when you saved, wait for a new sweep with those settings.
+   Refresh the panel when the run finishes.
+3. **Access denied or settings refused.** Match the failure to the service.
+   - For profiles, check **Read macOS Configuration Profiles** on the Jamf Pro API Role.
+     For scripts, check **Read Scripts**. **Test connection** only checks sign-in.
+   - For Blueprints, verify the integration’s region, environment UUID, environment scope,
+     expiry and `blueprints:read` in Jamf Account. Re-enter the secret after changing
+     integration details. If the environment is already linked, inspect that connection
+     first. Switching Blueprints off retains its link until you remove the saved credentials.
+4. **Partial, Unavailable or Unsupported.** Read the reason on each row. Missing separate
+   payload identifiers can leave profile scope usable. A missing deployment report can
+   leave a Blueprint definition readable. Check the Jamf version and availability of the
+   specific read. For missing source, check the script in Jamf Pro and repeat a full sweep
+   with **Standalone scripts** enabled. If the saved text still cannot be opened, see §4.
+5. **Failed or total unknown.** Check the sweep log for an interrupted list, throttling,
+   invalid response or failed save. Check connectivity to the affected Jamf service and
+   database availability. After the service recovers, run a fresh sweep. Preserve earlier
+   observations until the new read confirms coverage.
+6. **Unknown assignment or no change row.** Verify the computer ID belongs to this
+   connection. Compare observation times and check that inventory includes group
+   memberships and configuration profiles. Review redacted conditions and limitations.
+   The first read establishes a baseline. Check the time range and change tracking policy
+   for later edits. See [Jamf object tracking](jamf-tracking.md) for collection limits.
+
+If the failure repeats, report the build, run ID, affected resource, status, counts and
+time under §8. Exclude credentials, script text, payloads and identifying details.

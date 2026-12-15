@@ -291,7 +291,7 @@ def _change_payload(*, subject_kind: str, section: str) -> dict:
 def _subject_of(subject: str) -> tuple[str, str]:
     """A registry row's subject as the `(subject_kind, section)` a real change row carries.
 
-    Both catalog subjects use the definition section.
+    All catalog subjects use the definition section.
     """
     if subject in SUBJECT_WRAPPERS:
         return subject, GROUP_DEFINITION_SECTION
@@ -313,16 +313,16 @@ def test_every_change_subject_carries_the_string_the_registry_generates(subject,
     assert body["sourcetype"].endswith(f":{wrapper}:change")
 
 
-def test_the_stamped_strings_are_the_registrys_sixteen_and_no_others() -> None:
+def test_the_stamped_strings_are_the_registrys_twenty_one_and_no_others() -> None:
     """Coverage in both directions, which the per-row test above cannot give on its own:
     no subject is left unstamped, and nothing is stamped that the registry does not
-    generate. Sixteen strings require sixteen hand-written stanzas in a customer's Splunk."""
+    generate. Twenty-one strings require twenty-one hand-written stanzas in a customer's Splunk."""
     stamped = {
         _build_body(SPLUNK, _change_payload(subject_kind=kind, section=section))["sourcetype"]
         for kind, section in (_subject_of(subject) for subject, _wrapper, _stype in change_rows())
     }
     assert stamped == {stype for _subject, _wrapper, stype in change_rows()}
-    assert len(stamped) == 16
+    assert len(stamped) == 21
 
 
 def test_no_destination_but_splunk_gets_a_sourcetype() -> None:

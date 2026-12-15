@@ -174,7 +174,13 @@ def _unlike(expected: frozenset, found: frozenset, step: str) -> str | None:
 def archived_passkey_scripts(tmp_path: Path, lineage: str) -> Path:
     """Build the published fork or cleared c1044 graph with real migrations and their recorded IDs."""
     scripts = tmp_path / "migrations"
-    shutil.copytree(Path(__file__).resolve().parents[1] / "migrations", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    # The archived graph ends at the passkey integration. Later revisions refer to
+    # its current ID, which this fixture replaces with the historical one.
+    directory = ScriptDirectory.from_config(database._alembic_config())
+    later = [Path(step.path).name for step in directory.iterate_revisions("heads", "f958d63e1b21")]
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "migrations", scripts, ignore=shutil.ignore_patterns("__pycache__", *later)
+    )
     fork = lineage == "fork"
     for current, old, parent in [
         ("c955b7a2d4e2", "c955b7a2d4e1", "c614b3d2e8f4" if fork else "c1044a7e1b20"),

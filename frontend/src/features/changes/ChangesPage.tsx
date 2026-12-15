@@ -247,9 +247,10 @@ export function ChangesPage() {
   const sectionLabels = useMemo(
     () => ({
       section: (name: string) => tc.sections[name] ?? name,
-      entryKind: (kind: string) => tc.entryKinds[kind] ?? kind
+      entryKind: (kind: string) => tc.entryKinds[kind] ?? kind,
+      definitionFields: t.tracking.fields
     }),
-    [tc]
+    [tc, t.tracking.fields]
   );
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -466,7 +467,7 @@ export function ChangesPage() {
                   <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">{new Date(row.observedAt).toLocaleString()}{ask}</td>
                   <td className="px-4 py-2">
                     <div>{row.subjectLabel ?? row.subjectId}</div>
-                    <div className="text-xs text-muted-foreground">{row.serialNumber ?? row.subjectKind}</div>
+                    <div className="text-xs text-muted-foreground">{row.serialNumber ?? tc.historical.subjectKinds[row.subjectKind] ?? row.subjectKind}</div>
                     {/* The one stamped dimension the row shows (#447), and it is shown because it
                         is how the rest are discovered: a filter nobody can find is a filter
                         nobody uses, and the identity above already works this way. */}

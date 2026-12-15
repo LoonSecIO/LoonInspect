@@ -89,6 +89,7 @@ from app.mdm.jamf.errors import fetch_error, refused_value_error
 from app.mdm.org_units import BUILDING, DEPARTMENT, record_org_units
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.snapshot import build_inventory_snapshot
+from app.mdm.tracking import track_definitions
 from app.models.schema import (
     Collection,
     Device,
@@ -830,6 +831,8 @@ async def _stream_jamf_fleet(
             await _reconcile_departures(db, connection, run, groups=groups, definitions=definitions)
             if run is not None:
                 await _log_definition_census(db, run, definitions)
+            if connection.tracking_settings:
+                await track_definitions(db, connection, client, http, aperture_digest, trigger, outcomes, run)
         if run is not None:
             await beat(db, run)
 

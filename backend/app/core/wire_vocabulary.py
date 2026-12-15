@@ -164,6 +164,11 @@ def registry_for(platform: str) -> tuple[dict[str, SectionSpec], dict[str, str]]
 SUBJECT_WRAPPERS: dict[str, str] = {
     "computer_group": "computerGroup",
     "extension_attribute_definition": "extensionAttributeDefinition",
+    "script": "script",
+    "profile_scope": "profileScope",
+    "profile_types": "profileTypes",
+    "blueprint": "blueprint",
+    "blueprint_status": "blueprintStatus",
 }
 
 # Enrichment sections: LoonInspect's own answers about a Jamf object, carried on the
@@ -380,7 +385,7 @@ def change_rows(*, vendor: str = "jamf", platform: str = "mac") -> list[tuple[st
     """`(subject, wrapper key, sourcetype)` for every entity a `device.change` can name.
 
     Sections first, in the contract's order, then the subjects that are not sections.
-    Sixteen strings — which is sixteen `props.conf` stanzas in a customer's Splunk, because
+    Twenty-one strings — which is twenty-one `props.conf` stanzas in a customer's Splunk, because
     a sourcetype stanza takes no wildcards. That count is the argument for a LoonInspect TA,
     recorded on #243 and not built here.
     """

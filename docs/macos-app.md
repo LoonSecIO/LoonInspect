@@ -69,6 +69,14 @@ the community-sharing choice. Review it there and under **Settings › Data Shar
 collecting production inventory. Connection secrets are encrypted in the database with a key
 in login Keychain; the database itself is not encrypted by LoonInspect.
 
+[Jamf object tracking](jamf-tracking.md) is off by default. In **Settings › Connections ›
+your Jamf Pro connection › Collections**, choose profile scope, payload types or standalone
+scripts for full device sweeps. **Blueprints** uses a separate integration and contacts the
+selected regional Jamf Platform gateway. The app encrypts the Platform secret and the latest
+readable script source in the local database. Treat displayed source as sensitive.
+Open a tracking row and use **⌘F › Go to page search** to filter saved objects by name or ID.
+**View changes** opens that object's history in the same window.
+
 An AI card for this Mac — Apple's `fm serve` on 127.0.0.1:1976, Ollama on 127.0.0.1:11434 — names
 a loopback port, and every user account on the Mac shares loopback: the port is whichever
 account's program holds it. Before each AI request to a loopback address, the app checks that a

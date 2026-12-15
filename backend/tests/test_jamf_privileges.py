@@ -30,10 +30,10 @@ REAL_RECORD = Path(__file__).resolve().parent / "fixtures" / "jamf" / "computer_
 
 # Every Jamf path the client's source contains, cut at the first interpolation:
 # `f"/api/v4/computers-inventory-detail/{jamf_id}"` is the call site for the literal
-# prefix `/api/v4/computers-inventory-detail/`. Anchored on `/api/` rather than on the
+# prefix `/api/v4/computers-inventory-detail/`. Anchored on both API paths rather than on the
 # quote so it also catches the two token-exchange URLs, which interpolate the base URL
 # and so do not start at a quote.
-_PATH_IN_SOURCE = re.compile(r"/api/[A-Za-z0-9._/-]*")
+_PATH_IN_SOURCE = re.compile(r"/(?:api|JSSResource)/[A-Za-z0-9._/-]*")
 
 # A row of the README's privilege table: the first cell, backticked.
 _README_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|")
@@ -68,9 +68,11 @@ def test_every_jamf_call_has_a_privilege_written_down() -> None:
     """The load-bearing one. A new endpoint in client.py fails here until someone says
     which privilege it needs — which is the only way the operator-facing list stays
     true without anyone remembering to update it."""
-    from app.mdm.jamf.privileges import REQUIRED_PRIVILEGES, UNPRIVILEGED_PATHS
+    from app.mdm.jamf.privileges import REQUIRED_PRIVILEGES, TRACKING_PRIVILEGES, UNPRIVILEGED_PATHS
 
-    declared = {path for privilege in REQUIRED_PRIVILEGES for path in privilege.paths} | set(UNPRIVILEGED_PATHS)
+    declared = {path for privilege in (*REQUIRED_PRIVILEGES, *TRACKING_PRIVILEGES) for path in privilege.paths} | set(
+        UNPRIVILEGED_PATHS
+    )
     called = _paths_the_client_calls()
 
     assert called - declared == set(), (
@@ -97,10 +99,10 @@ def test_the_only_unprivileged_call_is_what_test_connection_makes() -> None:
 
 
 def test_registry_names_and_paths_are_unique() -> None:
-    from app.mdm.jamf.privileges import REQUIRED_PRIVILEGES
+    from app.mdm.jamf.privileges import REQUIRED_PRIVILEGES, TRACKING_PRIVILEGES
 
-    names = [privilege.name for privilege in REQUIRED_PRIVILEGES]
-    paths = [path for privilege in REQUIRED_PRIVILEGES for path in privilege.paths]
+    names = [privilege.name for privilege in (*REQUIRED_PRIVILEGES, *TRACKING_PRIVILEGES)]
+    paths = [path for privilege in (*REQUIRED_PRIVILEGES, *TRACKING_PRIVILEGES) for path in privilege.paths]
 
     assert len(set(names)) == len(names), "a privilege is listed twice"
     assert len(set(paths)) == len(paths), "a path is claimed by two privileges"

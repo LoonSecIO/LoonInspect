@@ -233,8 +233,8 @@ describe("Changes deterministic filters", () => {
 });
 
 it.each([
-  ["en", "Muted groups", "Group definitions"],
-  ["de", "Stummgeschaltete Gruppen", "Gruppendefinitionen"]
+  ["en", "Muted groups", "Object definitions"],
+  ["de", "Stummgeschaltete Gruppen", "Objektdefinitionen"]
 ])("labels mixed group settings in %s", async (locale, heading, definitions) => {
   localStorage.setItem("locale", locale);
   vi.mocked(getChangePolicy).mockResolvedValue({
@@ -288,4 +288,21 @@ it("opens a Change from the keyboard using the recorded row ID", async () => {
   fireEvent.keyDown(opener, { key: "F10", shiftKey: true });
   fireEvent.click(screen.getByRole("menuitem"));
   expect(ask).toHaveBeenCalledWith({ kind: "change", subject: { changeId: 870 } }, opener);
+});
+
+it("labels Jamf subjects and omits both sides of source-only edits from the comparison", async () => {
+  const object = { ...row, section: "definition", serialNumber: null, subjectKind: "script", field: "script",
+    subjectLabel: "Standalone example", oldValue: { value: "private-before" }, newValue: { value: "private-after" } };
+  vi.mocked(listChanges).mockResolvedValue({ items: [object,
+    { ...object, id: 888, subjectKind: "blueprint", field: "activation", subjectLabel: "Example Blueprint" },
+    { ...object, id: 889, subjectKind: "profile_scope", field: "targets.computerGroups", subjectLabel: "Example profile",
+      oldValue: { value: ["12"] }, newValue: { value: ["13"] } }
+  ], total: 3, devicesTotal: 0, page: 1, pageSize: 50 });
+  open("");
+  await screen.findByText("Jamf script");
+  expect(screen.getByText("Blueprint")).toBeTruthy();
+  expect(screen.getByText("Profile scope")).toBeTruthy();
+  expect(screen.queryByText(/private-before|private-after/)).toBeNull();
+  expect(screen.getByText("Targets · Computer groups")).toBeTruthy();
+  expect(screen.getByText("Activation changed")).toBeTruthy();
 });

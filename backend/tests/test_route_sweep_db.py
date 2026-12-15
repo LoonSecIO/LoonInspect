@@ -79,6 +79,12 @@ ALIASES = {
 }
 # Parameters that name no tenant's row: one value any tenant may send.
 SHARED = {
+    # Jamf external identifiers are scoped by the connection in the path.
+    "script_id": "1",
+    "profile_id": "1",
+    "computer_id": "1",
+    "environment_id": "00000000-0000-4000-8000-000000000001",
+    "kind": "script",
     "definition_id": "route-sweep",
     "group_id": "route-sweep",
     "revision": 1,
@@ -127,6 +133,13 @@ BODIES: dict[str, dict] = {
     "POST /api/mcp/test": {"token": "not-an-mcp-credential"},
     "POST /api/mdm/connections": {"name": "route sweep", **JAMF, "credentials": {"clientId": "c", "clientSecret": "s"}},
     "POST /api/mdm/connections/test": JAMF,
+    "PUT /api/mdm/connections/{connection_id}/tracking": {
+        "clearPlatform": True,
+        "profileScope": False,
+        "profileTypes": False,
+        "scripts": False,
+        "blueprints": False,
+    },
     "POST /api/mdm/connections/{connection_id}/collections": {"name": "route sweep", "kind": "catalog", **HOURLY},
     "POST /api/changes/prompt": {"question": "What changed?"},
     "POST /api/destinations": {"name": "route sweep", "url": "https://siem.sweep.example/hook"},
@@ -157,6 +170,10 @@ KNOWN: dict[tuple[str, str], str] = {}
 # The own lane's routes that end at a designed refusal, by what the second tenant lacks for their main path.
 # Asserted both ways: a route that starts refusing, or stops, moves in or out of this table.
 STOPS = {
+    "the connection has no observed script or profile definition": [
+        "GET /api/mdm/connections/{connection_id}/tracking/scripts/{script_id}",
+        "GET /api/mdm/connections/{connection_id}/tracking/profiles/{profile_id}/explain",
+    ],
     "the connection has no observed group definition": ["GET /api/groups/{connection_id}/{group_id}"],
     "the shared key is not an inventory attribute": [
         "GET /api/attributes/{key}",

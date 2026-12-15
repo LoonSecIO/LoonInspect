@@ -84,7 +84,7 @@ and diffs:
 
 - scalar sections leaf by leaf on the canonical documents (dotted paths; lists such as
   FileVault users or group criteria are compared whole), producing `changed` rows with
-  `old`/`new`. An EA script edit records a high-level “script changed” row without values;
+  `old`/`new`. An EA or standalone script edit records a high-level “script changed” row without values.
 - list sections as entry sets, then pairs removed/added entries by the kind's identity so
   a change within an entry is one `updated` naming `changedFields`;
 
@@ -164,7 +164,7 @@ since body keys freeze at the public flip. Nineteen keys:
 | `entryIdentity` | The entry's identity fields, whatever the kind — so one search reads `entryIdentity.name` without a per-kind table |
 | `entryLabel` | The kind's own label field where it declares one. Absent for applications, local user accounts, certificates and software updates |
 | `change` | `added` \| `removed` \| `updated` \| `changed` |
-| `old` / `new` | The entry or value on each side. `old` is absent on `added`, `new` on `removed`. Both are absent on a script edit |
+| `old` / `new` | The entry or value on each side. `old` is absent on `added`, `new` on `removed`. Both are absent on a script or activation condition edit |
 | `level` | `high` \| `normal` \| `low` — the policy's grade, what a saved search alerts on |
 | `details` | Per-change extras: `changedFields`, `criteriaChanged`, `collapsedSystemApps`, `objectDeparted` / `departedAt` |
 | `spanID` / `previousSpanID` | Both ledger spans, so any change walks back to its evidence: the read that saw it, and the last earlier read of that section (§3), where the old value came from |

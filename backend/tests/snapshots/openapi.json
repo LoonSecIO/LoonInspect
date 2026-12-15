@@ -3504,6 +3504,55 @@
         "title": "CollectionUpdate",
         "type": "object"
       },
+      "Coverage": {
+        "additionalProperties": false,
+        "properties": {
+          "checkedAt": {
+            "format": "date-time",
+            "title": "Checkedat",
+            "type": "string"
+          },
+          "discovered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discovered"
+          },
+          "observed": {
+            "title": "Observed",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkedAt",
+          "discovered",
+          "observed",
+          "reason",
+          "state"
+        ],
+        "title": "Coverage",
+        "type": "object"
+      },
       "DataSharingOut": {
         "properties": {
           "aiInference": {
@@ -9346,6 +9395,54 @@
         "title": "MigrationScope",
         "type": "object"
       },
+      "ObjectOut": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "hasSource": {
+            "title": "Hassource",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "observedAt": {
+            "format": "date-time",
+            "title": "Observedat",
+            "type": "string"
+          },
+          "present": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Present"
+          }
+        },
+        "required": [
+          "fields",
+          "hasSource",
+          "id",
+          "name",
+          "observedAt",
+          "present"
+        ],
+        "title": "ObjectOut",
+        "type": "object"
+      },
       "ObservedChanges": {
         "description": "Version moves of the detail's identities on the selected Macs over the last `windowDays` (#900). Both adoption\nfields are null when timing was not measured (no one `exact` Fleet title); measured, nothing paired reads 0 and null.",
         "properties": {
@@ -11492,6 +11589,98 @@
         "title": "PresetOut",
         "type": "object"
       },
+      "ProfileEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "allComputers": {
+            "title": "Allcomputers",
+            "type": "boolean"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "directExclusion": {
+            "title": "Directexclusion",
+            "type": "boolean"
+          },
+          "directTarget": {
+            "title": "Directtarget",
+            "type": "boolean"
+          },
+          "excludedGroups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excludedgroups",
+            "type": "array"
+          },
+          "installed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed"
+          },
+          "inventoryObservedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inventoryobservedat"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "boolean"
+          },
+          "scope": {
+            "enum": [
+              "included",
+              "excluded",
+              "outside",
+              "unknown"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scopeObservedAt": {
+            "format": "date-time",
+            "title": "Scopeobservedat",
+            "type": "string"
+          },
+          "targetGroups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targetgroups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "allComputers",
+          "complete",
+          "directExclusion",
+          "directTarget",
+          "excludedGroups",
+          "installed",
+          "inventoryObservedAt",
+          "limited",
+          "scope",
+          "scopeObservedAt",
+          "targetGroups"
+        ],
+        "title": "ProfileEvidence",
+        "type": "object"
+      },
       "PromotionCandidateOut": {
         "description": "An installed title that could be promoted. `known` is whether a public source on this\ncontainer already knows it (a Jamf Patch title matches a build of it, or the loaded\nvulnerability library names it): the ones nothing knows are listed first.",
         "properties": {
@@ -13308,6 +13497,181 @@
           "settings"
         ],
         "title": "SendExchangeOut",
+        "type": "object"
+      },
+      "SettingsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "blueprints": {
+            "title": "Blueprints",
+            "type": "boolean"
+          },
+          "clientId": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[!-~]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clientid"
+          },
+          "coverage": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Coverage"
+            },
+            "title": "Coverage",
+            "type": "object"
+          },
+          "environmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environmentid"
+          },
+          "hasSecret": {
+            "title": "Hassecret",
+            "type": "boolean"
+          },
+          "profileScope": {
+            "title": "Profilescope",
+            "type": "boolean"
+          },
+          "profileTypes": {
+            "title": "Profiletypes",
+            "type": "boolean"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "enum": [
+                  "us",
+                  "eu",
+                  "apac"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "scripts": {
+            "title": "Scripts",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blueprints",
+          "coverage",
+          "hasSecret",
+          "profileScope",
+          "profileTypes",
+          "scripts"
+        ],
+        "title": "SettingsOut",
+        "type": "object"
+      },
+      "SettingsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "blueprints": {
+            "title": "Blueprints",
+            "type": "boolean"
+          },
+          "clearPlatform": {
+            "default": false,
+            "title": "Clearplatform",
+            "type": "boolean"
+          },
+          "clientId": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "^[!-~]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clientid"
+          },
+          "clientSecret": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clientsecret"
+          },
+          "environmentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environmentid"
+          },
+          "profileScope": {
+            "title": "Profilescope",
+            "type": "boolean"
+          },
+          "profileTypes": {
+            "title": "Profiletypes",
+            "type": "boolean"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "enum": [
+                  "us",
+                  "eu",
+                  "apac"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "scripts": {
+            "title": "Scripts",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blueprints",
+          "profileScope",
+          "profileTypes",
+          "scripts"
+        ],
+        "title": "SettingsUpdate",
         "type": "object"
       },
       "SetupRequest": {
@@ -21610,6 +21974,273 @@
         "summary": "Trigger Sync",
         "tags": [
           "connections"
+        ]
+      }
+    },
+    "/api/mdm/connections/{connection_id}/tracking": {
+      "get": {
+        "operationId": "get_tracking_api_mdm_connections__connection_id__tracking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Tracking",
+        "tags": [
+          "collections"
+        ]
+      },
+      "put": {
+        "operationId": "save_tracking_api_mdm_connections__connection_id__tracking_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Tracking",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/mdm/connections/{connection_id}/tracking/objects": {
+      "get": {
+        "operationId": "tracked_objects_api_mdm_connections__connection_id__tracking_objects_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "script",
+                "profile_scope",
+                "profile_types",
+                "blueprint",
+                "blueprint_status"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ObjectOut"
+                  },
+                  "title": "Response Tracked Objects Api Mdm Connections  Connection Id  Tracking Objects Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tracked Objects",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/mdm/connections/{connection_id}/tracking/profiles/{profile_id}/explain": {
+      "get": {
+        "operationId": "explain_profile_api_mdm_connections__connection_id__tracking_profiles__profile_id__explain_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "computerId",
+            "required": true,
+            "schema": {
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "title": "Computerid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileEvidence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Explain Profile",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/mdm/connections/{connection_id}/tracking/scripts/{script_id}": {
+      "get": {
+        "operationId": "script_source_api_mdm_connections__connection_id__tracking_scripts__script_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "script_id",
+            "required": true,
+            "schema": {
+              "title": "Script Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Script Source Api Mdm Connections  Connection Id  Tracking Scripts  Script Id  Get",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Script Source",
+        "tags": [
+          "collections"
         ]
       }
     },

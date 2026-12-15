@@ -227,11 +227,44 @@ FIELD_RULES: tuple[FieldRule, ...] = (
     _f("disk_encryption", "fileVault2Enabled", HIGH, "FileVault enabled", "Disk encryption posture."),
     _f("disk_encryption", "fileVault2EnabledUserNames", HIGH, "FileVault-enabled users", "Who can unlock the disk."),
     _f("disk_encryption", "fileVault2EligibilityMessage", LOW, "FileVault eligibility", "Informational."),
-    # smart-group definitions (subject computer_group)
+    # Definitions are observed once per object, independently of device inventory.
     _f("definition", "name", NORMAL, "Group name", "A rename, on the group rather than on every member."),
     _f("definition", "siteId", NORMAL, "Group site", "Scope of the group."),
-    _f("definition", "script", HIGH, "Script changed", "The script producing the extension attribute changed."),
+    _f("definition", "script", HIGH, "Script changed", "The extension attribute or Jamf script source changed."),
     _f("definition", "criteria", HIGH, "Group criteria", "Criteria moving re-scopes every policy the group drives."),
+    _f("definition", "allComputers", HIGH, "All computers", "A profile may now apply to every computer."),
+    *(
+        _f("definition", f"{section}.{key}", HIGH, f"{title} · {label}", "A profile assignment changed.")
+        for section, title in (("targets", "Targets"), ("exclusions", "Exclusions"), ("limitations", "Limitations"))
+        for key, label in (
+            ("computers", "Computers"),
+            ("computerGroups", "Computer groups"),
+            ("departments", "Departments"),
+            ("buildings", "Buildings"),
+            ("networkSegments", "Network segments"),
+            ("iBeacons", "iBeacons"),
+        )
+    ),
+    _f("definition", "redacted", NORMAL, "Hidden scope conditions", "Some assignment conditions cannot be evaluated."),
+    _f("definition", "payloadTypes", NORMAL, "Profile payload types", "A profile gained or lost a payload type."),
+    _f("definition", "activation", HIGH, "Activation changed", "A Blueprint activation condition changed."),
+    _f("definition", "deviceGroups", HIGH, "Blueprint device groups", "The assigned Platform groups changed."),
+    _f("definition", "steps", NORMAL, "Blueprint steps", "The ordered component or declaration metadata changed."),
+    _f("definition", "deploymentState", NORMAL, "Blueprint deployment", "The deployment state changed."),
+    _f("definition", "lastDeployment.state", NORMAL, "Last deployment status", "The latest deployment changed state."),
+    _f("definition", "lastDeployment.started", NORMAL, "Last deployment time", "A deployment started."),
+    *(
+        _f("definition", key, NORMAL, f"Blueprint devices · {key}", "The aggregate deployment report changed.")
+        for key in ("succeeded", "failed", "pending")
+    ),
+    _f("definition", "interpreter", NORMAL, "Script interpreter", "The executable named in the script header changed."),
+    _f("definition", "priority", NORMAL, "Script priority", "The script priority changed."),
+    _f("definition", "categoryId", NORMAL, "Script category ID", "The assigned category changed."),
+    _f("definition", "categoryName", NORMAL, "Script category", "The category name changed."),
+    *(
+        _f("definition", f"parameterLabels.{slot}", NORMAL, f"Parameter {slot} label", "A script parameter label changed.")
+        for slot in range(4, 12)
+    ),
 )
 
 # Registry types by section and field. String-valued Jamf IDs keep their leading zeros.
@@ -284,8 +317,14 @@ FIELD_DATA_TYPES = {
 SCALAR_FIELDS = frozenset(
     (rule.section, rule.field)
     for rule in FIELD_RULES
-    if (rule.section, rule.field)
-    not in {("disk_encryption", "fileVault2EnabledUserNames"), ("definition", "criteria"), ("definition", "script")}
+    if (rule.section, rule.field) != ("disk_encryption", "fileVault2EnabledUserNames")
+    and not (
+        rule.section == "definition"
+        and (
+            rule.field in {"criteria", "script", "activation", "deviceGroups", "payloadTypes", "steps", "redacted"}
+            or rule.field.startswith(("targets.", "exclusions.", "limitations."))
+        )
+    )
 )
 
 
