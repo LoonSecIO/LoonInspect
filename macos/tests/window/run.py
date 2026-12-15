@@ -65,6 +65,7 @@ else:
         "AppDelegate.swift",
         "WorkspacePrivacy.swift",
         "InAppUpdating.swift",
+        "ManagedSettings.swift",
         "StatusView.swift",
         "MacGuideWindow.swift",
         "ExportDestination.swift",
