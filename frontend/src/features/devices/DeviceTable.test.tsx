@@ -86,12 +86,21 @@ it.each([
   ["a failure that is not a refusal", refused(500, "Internal detail nobody should read.")],
   ["a refusal that came with no sentence", new ApiError(409, null)],
   ["a validation refusal, whose detail is a list", invalid("Input should be greater than or equal to 1")],
-])("keeps its own sentence for %s", async (_name, failure) => {
-  vi.mocked(apiRequest).mockRejectedValue(failure);
-  render(table({}));
+])("keeps its own sentence for %s, and drops the rows from before it", async (_name, failure) => {
+  vi.mocked(apiRequest).mockResolvedValueOnce(answer([device], 4)).mockRejectedValueOnce(failure).mockResolvedValueOnce(answer([device], 4));
+  const view = render(table({ page: 1 }));
+  await screen.findByRole("link", { name: device.hostname });
+  view.rerender(table({ page: 2 }));
   await screen.findByText(words.errorLoading);
   if (failure.detail) expect(screen.queryByText(failure.detail)).toBeNull();
   expect(screen.queryByText(words.empty)).toBeNull();
+  expect(screen.queryByRole("link", { name: device.hostname })).toBeNull();
+  // Nor do they come back while the next question is asked, as after a refusal: they
+  // answered an earlier question, not the one on screen.
+  view.rerender(table({ page: 3 }));
+  expect(screen.getByText(words.loading)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: device.hostname })).toBeNull();
+  await screen.findByRole("link", { name: device.hostname });
 });
 
 it("sends a page it cannot read as it was given, never page 1 in its place", async () => {
@@ -232,11 +241,16 @@ it("keeps the pressed page button focused, and the page's height, while the next
   expect(document.activeElement).toBe(next);
   expect(next.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(next);
+  // Previous too, though page 2 has a page before it: the pager waits for this answer
+  // before it pages again.
+  const previous = button(words.previous);
+  expect(previous.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(previous);
   expect(onPageChange).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
   expect(row().className).not.toContain("opacity-50");
   expect(document.activeElement).toBe(next);
-  expect(next.hasAttribute("aria-disabled")).toBe(false);
+  expect([next, previous].map(each => each.hasAttribute("aria-disabled"))).toEqual([false, false]);
   expect(screen.getByText(words.pageOf(2, 3))).toBeTruthy();
 });
 
