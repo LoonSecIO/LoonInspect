@@ -48,6 +48,11 @@ Copying the installer to another Mac does not copy existing accounts, connection
 Those live outside the app. Follow [Backup](../docs/macos-app.md#backup) for an existing
 instance's database and matching Keychain items. Quit before replacing the app with an update.
 
+The Mac app bundles [Jamf object tracking](../docs/jamf-tracking.md) with the same per-connection
+switches and database migration as the server. All switches start off. Blueprints uses a
+separate Jamf Platform integration. The [Mac app guide](../docs/macos-app.md) covers local
+storage and the native **Go to page search** shortcut for tracked objects.
+
 ### Connect Codex or Claude through MCP
 
 Open LoonInspect and create a connection in **Settings › AI connections**. Give each client its own

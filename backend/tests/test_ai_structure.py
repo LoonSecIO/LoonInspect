@@ -127,7 +127,7 @@ def test_s1_the_ai_layer_imports_neither_the_wire_nor_the_database() -> None:
 # builds wire events. #987 registers the evidence reader; #977 owns the collector.
 _SENSITIVE_TEXT_STORE = "app.core.sensitive_text"
 _SENSITIVE_TEXT_WRITERS: frozenset[str] = frozenset({"app.mdm.definition_script"})
-_SENSITIVE_TEXT_READERS: frozenset[str] = frozenset({"app.core.explain_attribute", "app.api.attributes"})
+_SENSITIVE_TEXT_READERS: frozenset[str] = frozenset({"app.core.explain_attribute", "app.api.attributes", "app.api.tracking"})
 
 
 def _sensitive_text_breaches(path: Path, module: str, writers: frozenset[str], readers: frozenset[str]) -> list[str]:

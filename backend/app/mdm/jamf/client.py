@@ -736,6 +736,33 @@ class JamfClient:
             invalid_shape("general.remoteManagement")
         return body
 
+    # --- opt-in definition reads ----------------------------------------------------
+
+    async def fetch_profile_list(self, client: httpx.AsyncClient) -> httpx.Response:
+        return await self._get(client, "/JSSResource/osxconfigurationprofiles", comment="computer profile list")
+
+    async def fetch_profile_scope(self, client: httpx.AsyncClient, profile_id: str) -> httpx.Response:
+        # The General subset and full detail can include the actual payload. Never fall
+        # back to either when Scope is unsupported or a read is denied.
+        if not profile_id or computer_id(profile_id) != profile_id:
+            raise ValueError("Invalid profile ID")
+        return await self._get(
+            client, f"/JSSResource/osxconfigurationprofiles/id/{profile_id}/subset/Scope", comment="computer profile scope"
+        )
+
+    async def fetch_script_page(self, client: httpx.AsyncClient, page: int, page_size: int) -> httpx.Response:
+        return await self._get(
+            client,
+            "/api/v1/scripts",
+            comment="script list",
+            params={"page": page, "page-size": page_size, "sort": "id:asc"},
+        )
+
+    async def fetch_script_detail(self, client: httpx.AsyncClient, script_id: str) -> httpx.Response:
+        if not script_id or computer_id(script_id) != script_id:
+            raise ValueError("Invalid script ID")
+        return await self._get(client, f"/api/v1/scripts/{script_id}", comment="script detail")
+
     # --- smart groups ----------------------------------------------------------------
 
     async def fetch_computer_extension_attributes(

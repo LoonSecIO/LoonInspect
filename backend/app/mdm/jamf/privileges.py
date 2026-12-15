@@ -69,6 +69,15 @@ REQUIRED_PRIVILEGES: tuple[JamfPrivilege, ...] = (
     JamfPrivilege(name="Read Buildings", paths=("/api/v1/buildings",)),
 )
 
+# Optional tracking has its own controls. The base connection form must not ask
+# operators to grant these when they only want inventory.
+PROFILE_READ = JamfPrivilege(
+    name="Read macOS Configuration Profiles",
+    paths=("/JSSResource/osxconfigurationprofiles", "/JSSResource/osxconfigurationprofiles/id/"),
+)
+SCRIPT_READ = JamfPrivilege(name="Read Scripts", paths=("/api/v1/scripts", "/api/v1/scripts/"))
+TRACKING_PRIVILEGES = (PROFILE_READ, SCRIPT_READ)
+
 # Calls any enabled API client may make, with no privilege ticked anywhere.
 #
 # Not trivia: the token exchange is the *whole* of what "Test connection" performs, so

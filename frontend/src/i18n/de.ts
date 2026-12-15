@@ -1,3 +1,4 @@
+import { trackingGerman } from "@/features/mdm/trackingCopy";
 import { historyGerman } from "@/features/devices/historyCopy";
 import { patchPolicyGerman } from "@/features/patchPolicy/copy";
 import { walkGerman } from "@/features/patchPolicy/walkCopy";
@@ -2371,6 +2372,7 @@ export const de: Translations = {
     edit: "Bearbeiten",
     delete: "Löschen"
   },
+  tracking: trackingGerman,
   collections: {
     heading: "Sammlungen",
     intro: "Was von dieser Verbindung eingesammelt wird, und wann. Die Verbindung hält die Zugangsdaten; jede Sammlung ist ein Abruf mit eigenem Umfang und Zeitplan.",
@@ -2536,7 +2538,7 @@ export const de: Translations = {
   changes: {
     historical: {
       subjectKind: "Objekttyp",
-      subjectKinds: { computer: "Computer", computer_group: "Computergruppe" } as Record<string, string>,
+      subjectKinds: { ...trackingGerman.kinds, extension_attribute_definition: "Erweiterungsattribut", computer: "Computer", computer_group: "Computergruppe" } as Record<string, string>,
       title: "Geräteeigenschaften zum Beobachtungszeitpunkt",
       hint: "Diese Filter verwenden die mit jeder Änderung gespeicherten Werte. Fehlende historische Eigenschaften bleiben unbekannt und passen zu keinem Filter; aktuelle Gerätedaten werden nicht eingesetzt.",
       connection: "Verbindungs-ID",
@@ -2605,7 +2607,7 @@ export const de: Translations = {
     emptyPastEnd: "Keine Änderungen auf dieser Seite – sie liegt hinter der letzten Ergebnisseite.",
     errorLoading: "Änderungen konnten nicht geladen werden.",
     colWhen: "Beobachtet",
-    colDevice: "Gerät",
+    colDevice: "Gerät oder Objekt",
     colWhat: "Was",
     colChange: "Änderung",
     colWhatChanged: "Was sich geändert hat",
@@ -2634,7 +2636,7 @@ export const de: Translations = {
       purchasing: "Beschaffung",
       security: "Sicherheit",
       disk_encryption: "Festplattenverschlüsselung",
-      definition: "Gruppendefinition",
+      definition: "Objektdefinition",
       applications: "Anwendungen",
       extension_attributes: "Erweiterungsattribute",
       group_memberships: "Gruppenmitgliedschaften",
@@ -2764,7 +2766,7 @@ export const de: Translations = {
       purchasing: "Beschaffung",
       security: "Sicherheit",
       disk_encryption: "Festplattenverschlüsselung",
-      definition: "Gruppendefinitionen"
+      definition: "Objektdefinitionen"
     } as Record<string, string>,
     levels: { high: "hoch", normal: "normal", low: "niedrig" } as Record<string, string>,
     mutedGroups: "Stummgeschaltete Gruppen",

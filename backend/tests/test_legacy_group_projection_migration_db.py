@@ -31,8 +31,13 @@ async def test_legacy_group_projection_upgrade(monkeypatch, tmp_path, cleared):
             async with database.session_for_tenant(tenant) as db:
                 assert await db.scalar(text("SELECT row_security_active('device_group_memberships')"))
                 connection = MdmConnection(name="Projection fixture", provider="jamf", base_url="https://fixture.invalid")
-                db.add(connection)
-                await db.flush()
+                # The legacy schema predates Jamf tracking. A full ORM flush would
+                # also insert NULL into columns that the upgrade has yet to create.
+                connection.id = await db.scalar(
+                    MdmConnection.__table__.insert()
+                    .values(tenant_id=tenant, name=connection.name, provider=connection.provider, base_url=connection.base_url)
+                    .returning(MdmConnection.id)
+                )
                 for gid in ("7.5", "07", str(10**20), str(10**16)):
                     await record(db, connection, canonicalize_static_group({"id": gid, "name": gid}), datetime.now(UTC))
                 raw_ids = [7, "07", 7.5, True, [9], {"k": 1}, "pilot", 1e20, -1e16, str(10**19)]

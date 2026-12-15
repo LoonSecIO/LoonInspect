@@ -16,8 +16,8 @@ import type { ChangeKind, ChangePolicy, DeviceChange } from "@/features/changes/
  * The section vocabulary, in the order the policy document presents it: the eight scalar
  * sections `FIELD_RULES` covers, then the seven list sections `ENTRY_RULES` covers
  * (`backend/app/changes/policy.py`). Fifteen names — `SECTIONS` in
- * `backend/app/mdm/jamf/contract.py`, plus `definition`, which is a smart group's own
- * record and has no inventory section behind it.
+ * `backend/app/mdm/jamf/contract.py`, plus `definition`, for observed Jamf object definitions
+ * independent of any one device.
  *
  * Deliberately a constant rather than a read of the policy document, which carries the
  * same list. A dropdown built from a fetch is empty while that fetch is in flight and
@@ -139,7 +139,9 @@ export function scalarText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   // An extension attribute's `values` is a sorted list, not a scalar (`contract.py`), and
   // so are the handful of string lists the scalar sections carry.
-  if (Array.isArray(value)) return value.length ? value.map(String).join(", ") : null;
+  if (Array.isArray(value)) return value.length
+    ? value.map(item => typeof item === "object" && item !== null ? JSON.stringify(item) : String(item)).join(", ")
+    : null;
   if (typeof value === "object") return JSON.stringify(value);
   const text = String(value);
   return text === "" ? null : text;
@@ -192,6 +194,7 @@ export function diffLines(row: DeviceChange, labels: LabelMap = {}): DiffLine[] 
   // A scalar field change. The What column already names the field, so the line is the
   // pair alone.
   if (row.field) {
+    if (row.section === "definition" && (row.field === "script" || row.field === "activation")) return [];
     return [
       {
         key: row.field,
@@ -301,10 +304,16 @@ export interface What {
 export function whatOf(
   row: DeviceChange,
   labels: LabelMap,
-  t: { section: (name: string) => string; entryKind: (kind: string) => string }
+  t: { section: (name: string) => string; entryKind: (kind: string) => string; definitionFields?: LabelMap }
 ): What {
   if (row.field) {
-    return { head: t.section(row.section), identity: labels[fieldKey(row.section, row.field)] ?? row.field };
+    // Policy keys are dotted paths. Labels for scope references and parameter slots
+    // need to retain the parent field as well as the ID type or position.
+    const names = t.definitionFields;
+    const objectLabel = row.section === "definition" && names
+      ? row.field.split(".").map(part => names[part] ?? part).join(" · ")
+      : undefined;
+    return { head: t.section(row.section), identity: labels[fieldKey(row.section, row.field)] ?? objectLabel ?? row.field };
   }
   return {
     head: row.entryKind ? t.entryKind(row.entryKind) : t.section(row.section),

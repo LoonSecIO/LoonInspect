@@ -20,6 +20,7 @@ import type {
   MdmConnection,
   SectionInfo
 } from "@/features/mdm/types";
+import { ObjectTracking } from "./ObjectTracking";
 import { DailyCoverage } from "./DailyCoverage";
 import { WebhookSetupPanel } from "@/features/mdm/WebhookSetupPanel";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -364,6 +365,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
           </tbody>
         </table>
       </div>
+      {canWrite && <ObjectTracking key={connection.id} connectionId={connection.id} />}
     </div>
   );
 }

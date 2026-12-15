@@ -981,6 +981,14 @@ class WindowOrderTests(unittest.TestCase):
 
 FEED = "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"
 class SaidBeforeSentTests(unittest.TestCase):
+    def test_the_mac_guide_describes_optional_platform_reads_and_local_script_storage(self):
+        for path in (MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift", MACOS.parent / "docs/macos-app.md"):
+            with self.subTest(surface=path.name):
+                text = " ".join(path.read_text().split())
+                for words in ("Jamf object tracking", "off by default", "Jamf Platform", "Blueprints",
+                              "separate integration", "encrypts the Platform secret", "script source"):
+                    self.assertIn(words, text)
+
     def test_the_readme_and_the_help_guide_say_what_check_for_updates_sends(self):
         # #819's rule: a request is described before it is sent. The frontend's UpdatesBlock test holds Settings › Support.
         for name, text in [("README.md", (MACOS.parent / "README.md").read_text()),

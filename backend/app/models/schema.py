@@ -103,6 +103,7 @@ class MdmConnection(Base):
     # "Production" is the normal case, not a conflict.
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_mdm_connection_tenant_name"),
+        UniqueConstraint("tenant_id", "platform_environment_id", name="uq_mdm_platform_environment"),
         CheckConstraint(
             "token_cache_mode IN ('no_cache', 'cache_and_hold', 'perpetual')",
             name="ck_mdm_connections_token_cache_mode",
@@ -127,6 +128,13 @@ class MdmConnection(Base):
     loonsecio_data_sharing_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
 
     user_agent_override: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Null settings are the pre-upgrade behavior. Don't even decrypt a Platform secret
+    # on a Pro read. A damaged or expired integration must leave ordinary sweeps usable.
+    tracking_settings: Mapped[dict | None] = mapped_column(JSONB)
+    tracking_coverage: Mapped[dict | None] = mapped_column(JSONB)
+    platform_environment_id: Mapped[str | None] = mapped_column(String(36))
+    platform_secret_encrypted: Mapped[str | None] = mapped_column(EncryptedString(), deferred=True)
 
     # Per-kind outcome from the Jamf group catalog; old connections have no evidence yet.
     group_catalog_status: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)

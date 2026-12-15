@@ -123,7 +123,7 @@ customer's. Nothing writes the block in v0 (§6).
 
 Changes are their own sourcetypes, not inline keys (#81 ruling 6): an inline key describes
 what IS, a sourcetype describes what HAPPENED. One string per entity a `device.change` can
-name, generated the same way — fourteen sections and two definition subjects:
+name, generated the same way — fourteen sections and seven definition subjects.
 
 | Subject | Wrapper key | Sourcetype |
 | --- | --- | --- |
@@ -143,8 +143,17 @@ name, generated the same way — fourteen sections and two definition subjects:
 | `software_updates` | `update` | `loon:jamf:mac:update:change` |
 | `computer_group` | `computerGroup` | `loon:jamf:mac:computerGroup:change` |
 | `extension_attribute_definition` | `extensionAttributeDefinition` | `loon:jamf:mac:extensionAttributeDefinition:change` |
+| `script` | `script` | `loon:jamf:mac:script:change` |
+| `profile_scope` | `profileScope` | `loon:jamf:mac:profileScope:change` |
+| `profile_types` | `profileTypes` | `loon:jamf:mac:profileTypes:change` |
+| `blueprint` | `blueprint` | `loon:jamf:mac:blueprint:change` |
+| `blueprint_status` | `blueprintStatus` | `loon:jamf:mac:blueprintStatus:change` |
 
-A script edit emits `device.change` with field `script`. Its old and new values, text and digest are absent.
+A source edit emits `device.change` with field `script` and an activation predicate edit uses `activation`.
+Both omit old and new values, source text and internal digests. The optional profile, script and
+Blueprint subjects use the existing change envelope. Blueprint IDs include the Platform
+environment UUID followed by a colon and the Blueprint ID. A status change and a definition
+change have independent baselines. See [Jamf object tracking](jamf-tracking.md).
 
 **`:change` is a family marker, not a wrapper-key promise.** The leaf rule in §1 is scoped
 to section and enrichment leaves. `device.change` already ships `change` as a scalar verb
@@ -175,9 +184,9 @@ section tree, because the "shape about to change" reason that held the tree back
 applied to a run event. `ASSERTION_EVENT_TYPES` names the two, and `app/core/runs.py`
 reads its event-type constants from there so the string and the producer cannot drift.
 
-**Thirty-four strings are stamped, and every one comes from this module** (#222's
+**Thirty-nine strings are stamped, and every one comes from this module** (#222's
 acceptance, closed by #242): the fourteen section strings on the fan-out, `loon:run` on
-the run family, the sixteen `:change` strings on the change family,
+the run family, the twenty-one `:change` strings on the change family,
 `loon:inventory:changed` on the delta family
 ([#277](https://github.com/LoonSecIO/LoonInspect/issues/277), 2026-09-03, stamped the day
 before the flip), and `loon:departure` on the departure family described next

@@ -79,6 +79,7 @@ from app.api.smart_groups import router as smart_groups_router
 from app.api.submissions import router as submissions_router
 from app.api.system import router as system_router
 from app.api.tokens import router as tokens_router
+from app.api.tracking import router as tracking_router
 from app.api.vulnerabilities import router as vulnerabilities_router
 from app.api.vulnerabilities_prompt import router as vulnerabilities_prompt_router
 from app.api.webhooks import router as webhooks_router
@@ -964,6 +965,7 @@ app.include_router(api_router)
 app.include_router(webhooks_router)
 app.include_router(connections_router)
 app.include_router(collections_router)
+app.include_router(tracking_router)
 app.include_router(runs_router)
 app.include_router(attributes_router)
 app.include_router(changes_router)

@@ -638,6 +638,10 @@ async def derive_and_record(
             else:
                 entry_changes.extend(diff_entries(name, kind, identity, old_entries, new_entries))
         else:
+            if observation.subject_kind == "script" and DEFINITION_SCRIPT_DIGEST not in (old_body or {}):
+                # A list-only observation can predate readable detail. The first
+                # complete read establishes the source and interpreter baseline.
+                continue
             changes = diff_scalar(name, old_body, content.body)
             if definition_script_only:
                 changes = [change for change in changes if change.field == DEFINITION_SCRIPT_DIGEST]
@@ -846,7 +850,10 @@ def _recordable(subject_kind: str, change: FieldChange) -> FieldChange | None:
     digest (tracker #960, ruling 9). That is "script changed" with neither digest, so the row has
     none for a list, report, export or event to carry. The leaf is matched under any nesting of
     objects. A first digest, with nothing before it, is a baseline and not an edit (#977): nothing."""
-    if subject_kind != SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION or change.field.rpartition(".")[2] != DEFINITION_SCRIPT_DIGEST:
+    leaf = change.field.rpartition(".")[2]
+    if subject_kind == "blueprint" and leaf == "activationDigest":
+        return FieldChange(section=change.section, field="activation", old=None, new=None) if change.old is not None else None
+    if subject_kind not in (SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION, "script") or leaf != DEFINITION_SCRIPT_DIGEST:
         return change
     if change.old is None:
         return None

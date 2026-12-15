@@ -564,6 +564,10 @@ async def update_connection(
     if "provider" in data:
         connection.provider = data["provider"]
     if "base_url" in data:
+        if connection.tracking_settings and not _same_base_url(data["base_url"], connection.base_url):
+            # A sweep of the prior host cannot establish present coverage on the new URL.
+            connection.tracking_coverage = {}
+            connection.tracking_settings = {**connection.tracking_settings, "revision": str(uuid.uuid4())}
         connection.base_url = data["base_url"]
     if "is_active" in data:
         connection.is_active = data["is_active"]
