@@ -157,20 +157,22 @@ it.each([
     to: "/devices/groups/7/41" + scoped({ membership: "in" }) },
   { name: "a group's criterion", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/attributes/:key",
     link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() },
+  // Of the evidence link's address, only the observation it names is pinned.
   { name: "a Mac's recorded observation", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/changes",
-    link: () => screen.findByRole("link", { name: en.deviceHistory.evidence }), to: null, answers: recorded },
+    link: () => screen.findByRole("link", { name: en.deviceHistory.evidence }), to: null, spanId: "span-1", answers: recorded },
   { name: "a day in an attribute's history", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute, lands: "/devices/changes",
     link: () => screen.findByRole("link", { name: en.attributeHistory.changes(day) }), to: dayChanges("ea:7:5"), answers: recordedDay("ea:7:5", "A1") },
   // The same day as a row of the counts table, here on a group.
   { name: "a day in a group's history table", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/changes",
     link: () => screen.findByRole("link", { name: day }), to: dayChanges("group:7:41"), answers: recordedDay("group:7:41", "in") }
-])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to, answers }) => {
+])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to, spanId, answers }) => {
   signIn();
   open(path, search, earlier, <>{page}<Route path={lands} element={<p>landed</p>} /></>, answers);
   fireEvent.click(await link());
   await screen.findByText("landed");
   const landed = where();
   if (to) expect(landed.pathname + landed.search).toBe(to);
+  if (spanId) expect(new URLSearchParams(landed.search).get("spanId")).toBe(spanId);
   expect(landed.state).toEqual({ inventoryResults: { pathname: path, search, state: earlier } });
   // The link added an entry and did not replace the page: the browser's Back returns to it as it was.
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
@@ -208,6 +210,11 @@ it.each([
   await waitFor(() => expect(wrote(new URLSearchParams(where().search))).toBe(true));
   expect(where().state).toEqual(from);
   expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(href);
+  // A period chosen is an entry of its own: the browser's Back returns to the page as it was before the choice.
+  if (!choose) return;
+  fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  await waitFor(() => expect(where().pathname + where().search).toBe(path + search));
+  expect(where().state).toEqual(from);
 });
 
 const unread = (path: string): Record<string, () => Promise<unknown>> => ({ [path]: () => Promise.reject(new ApiError(500, "Internal Server Error")) });
@@ -276,6 +283,15 @@ it("names the way back from a Mac it could not read by where it goes", async () 
   fromResults.unmount();
   open("/devices/1", scoped(), null, routes.mac, missing);
   expect((await screen.findByRole("link", { name: en.devices.detail.back })).getAttribute("href")).toBe("/devices" + scoped());
+});
+
+it("names the way back from an app record it could not read, opened from a bookmark, by where it goes", async () => {
+  signIn();
+  // Opened from results instead, it goes back to them: the row "an app record it could not read" above.
+  open("/devices/applications/editor", scoped(), null, routes.record, unread("/catalog"));
+  await screen.findByText(en.applications.record.errorLoading);
+  expect(screen.getByRole("link", { name: en.applications.record.back }).getAttribute("href")).toBe("/devices/applications" + scoped());
+  expect(screen.queryByRole("link", { name: c.results })).toBeNull();
 });
 
 it("puts a group's way back beside its tabs, or in the list tab when the census opened it", async () => {

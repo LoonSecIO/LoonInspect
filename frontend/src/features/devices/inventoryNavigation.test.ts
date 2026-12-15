@@ -68,6 +68,7 @@ it("keeps the rest of a page's state, drops what it cannot place, and forgets pa
     steps += 1;
   }
   // From /devices/9: 8, 7, 6, 5, 4, 3, and /devices/3 reads as a page opened directly.
-  expect(steps).toBe(TRAIL);
+  // Six as a number, not TRAIL: docs/device-history.md tells readers Back to results goes back up to six pages.
+  expect(steps).toBe(6);
   expect(here.pathname).toBe("/devices/3");
 });
