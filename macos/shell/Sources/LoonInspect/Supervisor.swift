@@ -53,6 +53,7 @@ final class Supervisor: @unchecked Sendable {
     private var shellToken: String?  // this start's, for the one question the shell asks its backend (#1089)
     private var backendUpdateCheck: [String: String] = [:]  // what the running backend was told (updateCheckChanged)
     private var choiceObservation: NSKeyValueObservation?
+    private var managedObservation: NSKeyValueObservation?
 
     init() {
         resources = Bundle.main.resourceURL!
@@ -396,7 +397,7 @@ final class Supervisor: @unchecked Sendable {
     /// lean on), and the update check as updateCheck says. All but the watchdog's LOON_SHELL_* names.
     static func backendEnvironment(inherited: [String: String], resources: URL, port: Int, socketDir: URL,
                                    secrets: Secrets, checksDaily: Bool, instanceID: String? = nil,
-                                   shellToken: String? = nil) -> [String: String] {
+                                   shellToken: String? = nil, managed: [String: String] = [:]) -> [String: String] {
         var env = baseEnvironment(inherited)
         env["PYTHONPATH"] = resources.appendingPathComponent("backend").path
         env["PYTHONNOUSERSITE"] = "1"
@@ -417,7 +418,7 @@ final class Supervisor: @unchecked Sendable {
         // The same channel, for a secret where that identity is public: the shell sends it back in one header to ask
         // whether a collection run is in progress before an update is installed, and nothing echoes it (#1089).
         if let shellToken { env["LOONINSPECT_SHELL_TOKEN"] = shellToken }
-        return env.merging(updateCheck(checksDaily: checksDaily, inherited: inherited)) { $1 }
+        return env.merging(updateCheck(checksDaily: checksDaily, inherited: inherited, managed: managed)) { $1 }
     }
 
     /// A backend process and the identity it was started with, which its /api/health must echo.
@@ -443,13 +444,15 @@ final class Supervisor: @unchecked Sendable {
         let logURL = logDir.appendingPathComponent("backend.log")
         let handle = try appendHandle(logURL)
         backendLogStart = (try? handle.seekToEnd()) ?? 0
-        let inherited = appEnvironment, checksDaily = checksForUpdatesDaily
+        let inherited = appEnvironment, checksDaily = checksForUpdatesDaily, managed = managedSettings().backendEnvironment
         let instanceID = Self.newInstanceID(), shellToken = Self.newShellToken()
         var env = Self.backendEnvironment(inherited: inherited, resources: resources, port: port, socketDir: socketDir,
                                           secrets: secrets, checksDaily: checksDaily, instanceID: instanceID,
-                                          shellToken: shellToken)
+                                          shellToken: shellToken, managed: managed)
         let carried = { (name: String) in ProcessInfo.processInfo.environment[name] == nil ? " (carried across the update it was reopened from)" : "" }
-        let from = inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily"
+        let from = managed["UPDATE_AUTHORITY"] != nil ? "a configuration profile's \(ManagedSettings.updateAuthority), over Check for Updates Daily "
+                + "and the app's environment, with UPDATE_AUTHORITY=\(env["UPDATE_AUTHORITY"] ?? "")"
+            : inherited["UPDATE_CHECK"] == nil ? "Check for Updates Daily"
             : "the app's environment\(carried("UPDATE_CHECK")), over Check for Updates Daily"
         log.info("update check: the backend is told INSTANCE_KIND=mac-app and UPDATE_CHECK=\(env["UPDATE_CHECK"] ?? ""), from \(from)"
             + (inherited["UPDATE_CHECK_URL"] == nil ? "" : "; UPDATE_CHECK_URL is passed from the app's environment\(carried("UPDATE_CHECK_URL"))"))
@@ -458,7 +461,7 @@ final class Supervisor: @unchecked Sendable {
         let postgresPID = postgres?.processIdentifier
         self.secrets = secrets
         self.shellToken = shellToken
-        backendUpdateCheck = Self.updateCheck(checksDaily: checksDaily, inherited: inherited)
+        backendUpdateCheck = Self.updateCheck(checksDaily: checksDaily, inherited: inherited, managed: managed)
         lock.unlock()
         env["LOON_SHELL_PGDATA"] = pgdata.path
         // Capture the shell before spawning Python, which may first run after the shell has died.
@@ -629,11 +632,26 @@ final class Supervisor: @unchecked Sendable {
 
     /// What the backend is told about the update check: INSTANCE_KIND=mac-app, so the request's `kind` names the
     /// app, and UPDATE_CHECK as the menu item says. An UPDATE_CHECK or UPDATE_CHECK_URL in the app's own environment
-    /// passes through and wins, so a test, a validation or a walk can start the app counted nowhere.
-    static func updateCheck(checksDaily: Bool, inherited: [String: String]) -> [String: String] {
+    /// passes through and wins, so a test, a validation or a walk can start the app counted nowhere. What a
+    /// configuration profile manages wins over both (#1115): with UpdateAuthority MDM, UPDATE_AUTHORITY=mdm and
+    /// UPDATE_CHECK=false (`ManagedSettings.Settings.backendEnvironment`).
+    static func updateCheck(checksDaily: Bool, inherited: [String: String], managed: [String: String] = [:]) -> [String: String] {
         var env = ["INSTANCE_KIND": "mac-app", "UPDATE_CHECK": checksDaily ? "true" : "false"]
         for name in ["UPDATE_CHECK", "UPDATE_CHECK_URL"] where inherited[name] != nil { env[name] = inherited[name] }
-        return env
+        return env.merging(managed) { $1 }
+    }
+
+    // MARK: - settings a configuration profile manages (#1115)
+
+    /// What a configuration profile sets for this app now, read again at each call: at each backend start, and when
+    /// the window asks (at launch, when a person asks for an update, at the quit, and when the preferences change).
+    func managedSettings() -> ManagedSettings.Settings { ManagedSettings.read(SystemManagedPreferences.read) }
+
+    /// Calls `changed` when a profile's UpdateAuthority may have changed, as KVO tells it for Check for Updates Daily.
+    /// Whether macOS tells a running app of a profile installed or removed is not something this shell controls, so
+    /// the window also reads the profile again whenever it is about to act on an update (`AppDelegate`).
+    func observeManagedSettings(_ changed: @escaping @Sendable () -> Void) {
+        managedObservation = UserDefaults.standard.observe(\.UpdateAuthority) { _, _ in changed() }
     }
 
     /// UPDATE_CHECK and UPDATE_CHECK_URL carried across an in-app update (#1087): what the app's environment held
@@ -653,7 +671,8 @@ final class Supervisor: @unchecked Sendable {
 
     /// The running backend was told otherwise than it would be now: restartBackend applies the choice.
     var updateCheckChanged: Bool {
-        let now = Self.updateCheck(checksDaily: checksForUpdatesDaily, inherited: appEnvironment)
+        let now = Self.updateCheck(checksDaily: checksForUpdatesDaily, inherited: appEnvironment,
+                                   managed: managedSettings().backendEnvironment)
         lock.lock(); defer { lock.unlock() }
         return backend != nil && now != backendUpdateCheck
     }
@@ -676,7 +695,8 @@ final class Supervisor: @unchecked Sendable {
         guard let secrets, let port else { throw ShellFailure("The backend never started, so it cannot be restarted.") }
         try? FileManager.default.removeItem(at: runDir.appendingPathComponent("mcp.json"))
         if let old, old.isRunning {
-            log.info("restarting the backend (PID \(old.processIdentifier)) for Check for Updates Daily")
+            log.info("restarting the backend (PID \(old.processIdentifier)) for Check for Updates Daily or a configuration "
+                + "profile's \(ManagedSettings.updateAuthority), with what each says now")
             old.terminate()
             if !waitForExit(old, seconds: 15) {
                 log.error("the backend did not stop within 15 s; killing it")
@@ -788,4 +808,6 @@ final class Supervisor: @unchecked Sendable {
 extension UserDefaults {
     /// Supervisor.updateCheckKey as a key path KVO observes: the property's name is the key.
     @objc dynamic var CheckForUpdatesDaily: Bool { bool(forKey: Supervisor.updateCheckKey) }
+    /// ManagedSettings.updateAuthority, the same way: a profile's value is the one this domain answers with.
+    @objc dynamic var UpdateAuthority: String? { string(forKey: ManagedSettings.updateAuthority) }
 }

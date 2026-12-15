@@ -224,6 +224,10 @@ class Settings(BaseSettings):
     # Sent as that check's `kind`: `mac-app` once LoonInspect.app's shell sets it (#820), else `container`. An identity,
     # which app.serve also reads: `mac-app` has nothing in front of it, so it believes no X-Forwarded-For.
     instance_kind: Literal["container", "mac-app"] = "container"
+    # Who installs this instance's updates (#1115): `mdm` once LoonInspect.app's shell reads a configuration profile
+    # that sets UpdateAuthority to MDM in io.loonsec.looninspect, and passes it here with UPDATE_CHECK=false; else `app`.
+    # With `mdm` the check asks nothing, whatever UPDATE_CHECK says, and its status names the organization (`managed`).
+    update_authority: Literal["app", "mdm"] = "app"
 
     # Every timed loop in `app.main`, on or off for this process. False is how a second
     # container is made web-only: it still serves the UI, the API and the work a request
