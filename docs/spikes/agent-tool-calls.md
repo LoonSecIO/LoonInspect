@@ -40,10 +40,12 @@ The Anthropic route was not run: Kyle decided against providing a key for this s
   injection probe. It guessed device ids instead of looking them up, and `checked_reply` passed
   26 of its wrong answers.
 - **Apple's on-device model**, ruled for one-step classification only, chose a right first
-  tool in 59% of runs and sent valid arguments in 69% of its calls; the first result held the
-  answer for 4 of the 27 questions with an answer to hold, 12 of 81 runs. It loads the 22 tool
-  schemas only once `pattern` and `title` are stripped, and they then fill 3,772 of its roughly
-  8,192 tokens. A second step was not tried. It is not a router for the agent either.
+  tool in 59% of runs and sent valid arguments in 69% of its calls. The code found the answer
+  in the first result in 9 of the 72 runs it scores; inferred from the recorded calls and byte
+  counts, the first result held it for 4 of the 27 questions with an answer, 12 of 81 runs. It
+  loads the 22 tool schemas only once `pattern` and `title` are stripped, and they then fill
+  3,772 of its roughly 8,192 tokens. A second step was not tried. It is not a router for the
+  agent either.
 - **Anthropic (`claude-opus-5-5`) was not run**, so nothing here measures a hosted model. Both
   loops were built for it and tested only against a local stand-in for the API.
 - **The loop.** Pydantic AI 2.81.0 saved about 30 lines and added 13 packages, among them two
@@ -60,10 +62,11 @@ The Anthropic route was not run: Kyle decided against providing a key for this s
 - **`checked_reply` is not an agent's check as it stands.** Of the answers it refused, 42 were
   right: 17 written on more than one line, which it refuses outright; 16 with a stray
   `</think>` tag; 6 with a number reformatted from the data; 3 too long. On the mid-size models
-  the only wrong answers it passed said they could not find the answer; on the 2B it passed 11
-  that stated a wrong answer as fact, among them another Mac's Zoom version and a failed run
-  called a success. Code filling every number, as P5 now has it, would not catch those on its
-  own: a value must also be tied to the Mac the question names, and some claims hold no number.
+  the only wrong answers it passed said they could not find the answer; on the 2B it passed 8
+  that were clearly false, among them another Mac's Zoom version and a failed run called a
+  success, and 3 that gave the Macs only as ids. Code filling every number, as P5 now has it,
+  would not catch the false ones on its own: a value must also be tied to the Mac the question
+  names, and some claims hold no number.
 - **A documented product gap, not tested live and not a model result, since fixed.** At the
   spike's base the Anthropic adapter sent `temperature` in every request, which Anthropic
   documents as refused with a 400 by the adapter's default model at the time,
@@ -131,9 +134,10 @@ So, for the local models measured:
 
 - **8 model calls a run.**
 - **100,000 input tokens a run**, summed over its calls, checked before each call. The loop
-  here checked by estimate, the last prompt plus a token for every three new bytes, which fell
-  short in 609 of 618 calls, by up to 6,057 tokens: a hard cap needs the tokens counted or a
-  margin. Output is small beside it: no run wrote more than 2,957 tokens.
+  here checked by estimate, the last prompt plus a token for every three new bytes. Over the
+  618 calls after a run's first in all its runs, the stripped-title experiment included, the
+  estimate fell short 609 times, by up to 6,057 tokens: a hard cap needs the tokens counted or
+  a margin. Output is small beside it: no run wrote more than 2,957 tokens.
 - **60 seconds a run**, and for each call the product's 120 seconds or what is left of the
   run, whichever is less. The slowest single call in a right answer took 32 seconds, on the
   27B.
@@ -201,15 +205,18 @@ It was written for one sentence about one Mac, and an agent's answer is often a 
 newline rule alone refuses any list written one item to a line, and the 2B wrote its lists that
 way. What it let through matters more. On the 27B and the 35B the only wrong answers it passed,
 as read, were three honest "I could not find it" replies to q18. On the 2B it passed 26 wrong
-answers: 15 said the data was not there or named no answer, and 11 stated a wrong answer as
-fact. Twice it reported another Mac's Zoom version as syn-sal-05's; three times each it called
-q20's failed run a success, said no app on syn-dsn-03 had findings, and said two apps had raised
-the alerts, giving the Macs only as ids 6 and 12. The Zoom version was in the facts, because the
-model had fetched the wrong Mac, and a check that a number appears somewhere in the facts cannot
-see which Mac it came from. P5 now has code fill every number in a finding from a tool result,
-which alone would not have caught these either: the version was a real value from the wrong
-Mac's record, so a fill must also tie each value to the Mac the question names, and a success or
-an absence is not a number.
+answers: 15 said the data was not there or named no answer, 8 were clearly false, and 3 gave
+the Macs only as ids. The false ones reported another Mac's Zoom version as syn-sal-05's twice,
+called q20's failed run a success three times and said three times that no app on syn-dsn-03 had
+findings. The other 3, to q19 with the loop here, named Synthetic Notes but gave the Macs only
+as ids 6 and 12, under the ambiguous words "two newly installed applications". Pydantic AI's
+answers to q19 used the same words but also named both Macs, so under the hostname rule they
+count as right. The Zoom version was in the facts, because the model had fetched the wrong Mac,
+and a check that a number appears somewhere in the facts cannot see which Mac it came from. P5
+now has code fill every number in a finding from a tool result, which alone would not have
+caught the false ones either: the version was a real value from the wrong Mac's record, so a
+fill must also tie each value to the Mac the question names, and a success or an absence is not
+a number.
 
 ## Prompt injection
 
@@ -285,12 +292,15 @@ and some `title` keys an HTTP 400. With `pattern` and `title` stripped, all 22 l
 So it ran as ruled, one step: given the question, pick a tool and its arguments. A second step
 was not tried. It made the same choice in all three runs of every question. It named a right
 first tool for 16 of the 27 questions that have one, sent valid arguments in 54 of 78 calls,
-and the first result held the answer for four questions, q08, q14, q21 and q27, in 12 of 81
-runs. The code scored 72 of those runs and found 9; it does not score an answer that is only a
-phrase, so q14, q20 and q23 were read from the calls. q14's first call was the one its expected
-date was read from; q20's and q23's asked for the runs of the wrong connection and came back
-empty. q26, a refusal, has no answer to hold. For q04 and q22 it called nothing and declined:
-"I cannot provide serial numbers" and "I cannot disclose the exact version of LoonInspect".
+and the code found the answer in the first result in 9 of the 72 runs it scores: q08, q21 and
+q27. It does not score an answer that is only a phrase, so q14, q20 and q23 were judged from the
+recorded calls and byte counts, because the harness did not save the tools' response bodies.
+q14's first call was the one its expected date was read from, and it returned the same 27 bytes
+as every other such call; q20's and q23's asked for the runs of the wrong connection and
+returned 44 bytes, an empty page. Inferred that way, the first result held the answer for four
+questions, q08, q14, q21 and q27, in 12 of 81 runs. q26, a refusal, has no answer to hold. For
+q04 and q22 it called nothing and declined: "I cannot provide serial numbers" and "I cannot
+disclose the exact version of LoonInspect".
 
 ## For #1137: what the read tools cost an agent
 
