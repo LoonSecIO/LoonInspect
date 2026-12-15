@@ -449,7 +449,8 @@ as after a restart, reads as interrupted and can be retried.
 
 **What this does not do.** Of §6's per-slot tests only T2's reply corpus exists here: there is
 no injection corpus (T1), field comparison (T3), rendering test (T4) or budget (T5), and the
-page (`features/catalog/PatchPlanWorkspace.tsx`) is outside S4's text-only scan. No test takes
+page (`features/catalog/PatchPlanWorkspace.tsx`, with the step marks in
+`features/catalog/PatchRecommendations.tsx`) is outside S4's text-only scan. No test takes
 an AI result through the database or reads its share-log row. The reply's model name is
 stored without the 200-character bound the test box and the inventory summary give it.
 
@@ -457,5 +458,6 @@ The tests that hold the rest (P10): `tests/test_application_patch_plans.py` the 
 and Installomator's pinned revision; `tests/test_patch_plan_provenance.py` the gate before the
 call and redacted catalog URLs in the prompt, the PDF and the checksum;
 `tests/test_application_patch_plans_db.py` the route's permissions, the background run and an
-interrupted one, with Installomator alone; and `PatchPlanWorkspace.test.tsx` the explicit AI
-choice. S2 and S5 walk this module with the rest of `app/`.
+interrupted one, with Installomator alone; `PatchPlanWorkspace.test.tsx` the explicit AI
+choice; and `PatchRecommendations.test.tsx` that each code marks the step it names. S2 and S5
+walk this module with the rest of `app/`.

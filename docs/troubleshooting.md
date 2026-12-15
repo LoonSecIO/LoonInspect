@@ -4559,12 +4559,32 @@ Start in **Settings → AI connections**, with the intended organization selecte
 - **An application disappeared while building:** the selected app no longer has devices
   in the applied scope. Refresh the list and select the current application identities.
   Existing saved plans retain the inventory snapshot from when they were built.
-- **A plan says “requires investigation” or has conditional matches:** inspect each
-  source, its read date and the open review items. A public Jamf title or Fleet package
-  does not prove that a deployment policy exists in this Jamf instance. Validate the
-  bundle, version and installer before filling in the operator review notes. A review item
-  *Fleet catalog is unread or incomplete; absence cannot establish lack of coverage.* is
-  §27 step 6.
+- **A row's next action is *Review pilot*:** a catalog source matches the proposed target
+  and at least one installed build is below it. Work through the row's **Open review items
+  at plan creation** and **Proposed Jamf rollout**, then record the pilot Macs and what
+  counts as success under **Pilot scope and success criteria**.
+- **A row's next action is *Find target* or *Verify identity*** (in the PDF, the plan
+  status *investigation required* or an *identity review* option): expand the row and
+  inspect each source, its read date and the **Open review items at plan creation**. A
+  public Jamf title or Fleet package does not prove that a deployment policy exists in
+  this Jamf instance. Validate the bundle, version and installer before filling in the
+  operator review notes. A review item *Fleet catalog is unread or incomplete; absence
+  cannot establish lack of coverage.* is §27 step 6.
+- **A row's next action is *Compare builds*:** an installed build's version could not be
+  ordered against the proposed target. Compare the builds in the expanded row with the
+  vendor's release notes before choosing pilot Macs.
+- **A row's next action is *Find a fix*:** every installed build is at or above the
+  proposed target and the saved findings remain, so updating to that target cannot remove
+  them. A catalog can trail the vendor: look for a newer vendor release or a mitigation,
+  and record the decision under **Exceptions and follow-up**.
+- **A row reads *Not assessed*, *Outside the corpus*, *Not recorded* or *Partial
+  coverage*, or its next action is *Review coverage*:** the saved plan has no complete
+  assessment for that app, which is not the same as no findings. Expand the row for its
+  assessed Macs and unknown builds. *Not assessed*: no vulnerability corpus answered when
+  the plan was built; follow §5 step 1, then build a new plan. *Outside the corpus* or
+  *Partial coverage*: the corpus did not know some or all installed builds (§5); check the
+  vendor's advisories for those builds. *Not recorded*: the revision predates saved
+  vulnerability evidence; build a new plan.
 - **Installomator is unavailable or no label was found:** check outbound HTTPS to
   `api.github.com` and `raw.githubusercontent.com`, including GitHub rate limits. A missing
   name-derived label can be an alias; search the upstream project and review its script.
@@ -4582,7 +4602,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
 - **PDF export or review save reports a changed revision:** reload the saved plan and
   review the newer findings or notes before saving or exporting. Unsaved operator notes
   disable export. The PDF represents the displayed saved revision and includes its
-  data checksum. It documents a proposed plan; approvals and deployment results must
+  data checksum. It lists apps in report order, without the page's ranks or next
+  actions. It documents a proposed plan; approvals and deployment results must
   be recorded separately. Analyst or Admin access is needed to build, investigate and
   update a plan; Viewer and Auditor roles can read and export one.
 
