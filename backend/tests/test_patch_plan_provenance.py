@@ -159,8 +159,10 @@ async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkey
         model="synthetic",
         ollama_policy=None,
         reasoning_effort=None,
+        updated_at=NOW,
     )
     monkeypatch.setattr(patch_plan_research, "chosen_config", AsyncMock(return_value=config))
+    monkeypatch.setattr(patch_plan_research, "saved_config", AsyncMock(return_value=config))  # Not saved again (#1143).
     monkeypatch.setattr(
         patch_plan_research, "judged_endpoint", AsyncMock(return_value=(Wire.openai_chat, config.base_url, config.base_url, None))
     )
@@ -176,7 +178,8 @@ async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkey
         return SimpleNamespace(content=json.dumps({APP: [1]}), outcome=OUTCOME_ANSWERED, model="synthetic")
 
     monkeypatch.setattr(patch_plan_research, "complete", complete)
-    result = await patch_plan_research.ai_priorities(None, plan.snapshot, "openai_compatible")
+    db = SimpleNamespace(commit=AsyncMock())
+    result = await patch_plan_research.ai_priorities(db, plan.snapshot, "openai_compatible")
     assert result["status"] == "completed"
     assert SECRET not in captured[0] and SAFE_URL in captured[0]
     assert json.loads(captured[0])[0]["options"][0]["reference"] == "title"

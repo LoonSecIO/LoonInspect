@@ -208,10 +208,11 @@ hidden characters, model control tokens and angle brackets are removed, and a va
 than 256 characters is cut and ends in an ellipsis. The saved plan, the page and the PDF
 keep the values as inventory held them.
 
-Before anything is sent, LoonInspect checks that the plan fits the selected model's input
-limit. It counts one token for each byte of its instructions and the plan's evidence, and
-keeps 2,312 tokens for the reply and the provider's framing. A plan that does not fit is
-neither sent nor shortened, because a reply must name every application: the Investigation
+Before the plan is sent to a model, LoonInspect checks that it fits the selected model's
+input limit. It counts one token for each byte of its instructions and the plan's evidence,
+and keeps 2,312 tokens for the reply and the provider's framing. A plan that does not fit
+is neither sent to the model nor shortened, because a reply must name every application:
+the Investigation
 section then says how large the evidence is and how much room the model's limit leaves.
 The count is an upper bound, so it refuses some plans a tokenizer would fit. An application
 with one installed build and one catalog option is about 1.4 KB. Apple's on-device model
@@ -221,9 +222,14 @@ one with 131,072 all fifty. A model whose input limit cannot be verified is sent
 the plan either. For a pinned model LoonInspect asks the provider for that limit first. That
 request counts as an AI request from the account that started the investigation: while the
 account has another one running, the investigation waits up to 60 seconds for it. It does
-not wait for a provider that is slow to answer. The share log gets an
-`application_patch_plan` row only when the plan is sent; asking for a model's limit is a
-row of its own that lists no fields.
+not wait for a provider that is slow to answer. After each such wait, and once more before
+the plan is sent, LoonInspect reads the provider's card again. If the card was saved again
+or removed in the meantime, the AI step stops and the plan is not sent, because the settings
+it read may name an endpoint or a key that was just replaced. A plan that is refused gets no
+`application_patch_plan` row in the share log; asking for a model's limit is a
+row of its own that lists no fields. Each refusal speaks for the AI provider only. When the
+investigation also checks Installomator, as the page's always does, that check runs first
+and has by then asked GitHub for a label derived from each application's name.
 [Troubleshooting §30](troubleshooting.md#30-installed-application-patch-plans) has each
 refusal.
 

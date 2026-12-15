@@ -18,6 +18,7 @@ from app.ai.providers import HostReach, Provider
 from app.api.ai import judged_endpoint, selected_window
 from app.api.changes_prompt import chosen_config
 from app.core.ai import AIRefused, require_ai
+from app.core.ai_configs import saved_config
 from app.core.ai_usage import accepted, recorder
 from app.core.database import session_for_tenant
 from app.core.ollama import select_model, selected
@@ -52,9 +53,10 @@ DISCLOSED_FIELDS = tuple(FACT_FIELDS.values())
 # What leaves of each installed build and each catalog option, as `build_snapshot` saves them.
 VERSION_KEYS = ("version", "shortVersion", "devices", "relation", "patchEvaluatedAt")
 OPTION_KEYS = ("source", "status", "title", "reference", "targetVersion", "url", "observedAt", "sourceRevision", "detail")
-# How every refusal opens. Reading the model's input limit is an exchange with the provider, so the words
-# promise only what holds: none of the plan left.
-NOT_SENT = "AI review priorities were not requested, and nothing from this plan was sent: "
+# How every refusal opens. The words speak for the AI provider and no further: an investigation that also checks
+# Installomator has by then asked GitHub for a label derived from each application's name. Reading the model's
+# input limit is an exchange with the provider too, so they promise only what holds: none of the plan went to it.
+NOT_SENT = "AI review priorities were not requested, and nothing from this plan was sent to the AI provider: "
 WINDOW_UNKNOWN = (
     NOT_SENT + "LoonInspect could not verify the selected model's input limit, so it cannot tell whether this plan "
     "fits. If you use Ollama, load the selected model and retry. Otherwise check the connection in Settings > AI; "
@@ -76,6 +78,12 @@ LIMIT_NO_ANSWER = (
     LIMIT_ASKS_FIRST + "that request had no answer in time. Either the provider is slow or not answering, or two other "
     "AI requests were running, which is as many as LoonInspect sends at a time. Wait for other investigations and "
     "inventory summaries to finish, then retry. If nothing else is running, send a test prompt in Settings > AI. "
+    "The source-backed plan is unchanged."
+)
+# Save stamps a card every time and Remove deletes it. A run that finds another stamp, or no card, stops here.
+SETTINGS_CHANGED = (
+    NOT_SENT + "the selected provider's card in Settings > AI was saved again or removed while this investigation was "
+    "running, and LoonInspect does not go on with the settings it read before that. Check the card, then retry. "
     "The source-backed plan is unchanged."
 )
 transport_override = None
@@ -249,14 +257,30 @@ async def investigate_installomator(apps):
     return results
 
 
+async def _still_saved(db, config):
+    """Stop unless the provider's card is still the one this run read.
+
+    A card with another stamp, or no card, means an administrator no longer stands behind the endpoint, key
+    and model in hand, and they may name a place that was just replaced. Explain makes the same check before it
+    sends (app.api.explain.complete_click). The read's transaction ends here, because what follows may wait for
+    the provider."""
+    latest = await saved_config(db, Provider(config.provider))
+    await db.commit()
+    if latest is None or latest.updated_at != config.updated_at:
+        raise ResearchRefused(SETTINGS_CHANGED)
+
+
 async def _input_limit(db, config, selection, base, destination, host):
     """The selected model's input limit in tokens, or None when it cannot be verified.
 
     For a pinned model the limit is read from the provider, a short exchange that the adapter counts as the
     requesting account's one AI request. While that account has another request running, the adapter refuses
     at once and holds nothing. An investigation runs in the background and can wait, as its model call does,
-    so it asks again until LIMIT_WAIT_SECONDS have passed. A read that is not answered in time is not repeated,
-    because every try holds the account's turn for as long as it waits. Both ends have their own sentence."""
+    so it asks again until LIMIT_WAIT_SECONDS have passed. Nothing is open on the database while it waits:
+    `ai_priorities` ended the card's read before this. After each wait the card is read again, so a card that
+    was saved again or removed is not asked with the settings read before. A read that is not answered in time
+    is not repeated, because every try holds the account's turn for as long as it waits. Each end has its own
+    sentence."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + LIMIT_WAIT_SECONDS
     while True:
@@ -269,13 +293,16 @@ async def _input_limit(db, config, selection, base, destination, host):
                 raise
             if loop.time() >= deadline:
                 raise ResearchRefused(LIMIT_ACCOUNT_BUSY) from exc
-            # Nothing is open on the database while it waits, as when the public evidence is fetched.
-            await db.commit()
-            await asyncio.sleep(LIMIT_RETRY_SECONDS)
+        await asyncio.sleep(LIMIT_RETRY_SECONDS)
+        await _still_saved(db, config)
 
 
 async def ai_priorities(db, snapshot, requested_provider):
     config = await chosen_config(db, Provider(requested_provider))
+    # End the card read's transaction before any wait for model capacity, as Explain does. Selecting a loaded
+    # model and reading the input limit each wait for the provider, and a run that waits must hold no pooled
+    # connection.
+    await db.commit()
     provider = Provider(config.provider)
     wire, base, destination, host = await judged_endpoint(
         provider,
@@ -296,6 +323,9 @@ async def ai_priorities(db, snapshot, requested_provider):
     )
     model = selected(selection)
     window = await _input_limit(db, config, selection, base, destination, host)
+    # Selection and the limit read may each have waited, so the card is read again here, as late as it can be
+    # before the gate. It comes before the limit is judged: that answer was for the settings in hand.
+    await _still_saved(db, config)
     if window is None:
         raise ResearchRefused(WINDOW_UNKNOWN)
     # Built before the gate: a plan that is refused here is never sent, so the share log gets no row for it.

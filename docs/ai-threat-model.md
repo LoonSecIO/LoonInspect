@@ -417,7 +417,8 @@ sentences included (P3, #1143): control and format characters and model control 
 taken out, angle brackets become spaces, and a value longer than 256 characters is cut and
 ends in an ellipsis. The instructions and the block are then counted at one token for each
 UTF-8 byte against the selected model's input limit, less 2,312 tokens for the reply and a
-provider's chat framing. A plan that does not fit is not sent, and neither is one whose
+provider's chat framing. A plan that does not fit is not sent to the model, and neither is
+one whose
 model's input limit cannot be verified: the investigation finishes, and its AI result reads
 `unavailable` with a sentence that gives the sizes and what to change. Nothing is cut to fit,
 because a reply must name every application. The saved plan keeps each value as inventory
@@ -456,14 +457,22 @@ is a share-log row of its own (`ai_model_listing`) that names no fields.
 
 A person starts each investigation, which makes at most one model call and never runs on the
 sweep, webhook or outbox path (P7, P9). An organization runs at most two at a time. The
-investigation has five minutes and the call 120 seconds, with `max_tokens` 1,800 at
-temperature 0 and the adapter's 1 MiB reply cap. The call is marked background: it does not
+investigation has five minutes and the call 120 seconds. The call asks for at most 1,800
+tokens at temperature 0, under the adapter's 1 MiB reply cap; on Anthropic's wire the
+adapter sends no temperature and adds 12,000 tokens of room for thinking (#1145). The call
+is marked background: it does not
 take the account's one turn, and Apple's serial lane lets interactive calls overtake it, but
 it still takes one of the process's two slots. Reading a pinned model's input limit is a short
 exchange before it, and that one does take the requesting account's turn and a slot. While
 the account has another AI request running, the investigation asks again for up to 60
 seconds. When that time is up, or when a read is not answered in time, the AI step ends with
-a sentence that says which. A run still marked running after six minutes, as after a restart,
+a sentence that says which. The transaction that read the provider's card ends before any of
+these waits, so the run's own session holds nothing open on the database while it waits, as
+in Explain. After each wait
+for the account's other request, and once more before the gate, the run reads the card
+again. A card that was saved again or removed stops it with a sentence of its own, because
+the settings in hand may name an endpoint or a key that was just replaced. A run still
+marked running after six minutes, as after a restart,
 reads as interrupted and can be retried.
 
 **What this does not do.** Cleaning takes out what a model could read as its own control
@@ -477,16 +486,25 @@ before #1143 keeps the model name it stored, at whatever length, until the plan 
 investigated again. With a loaded-model policy the request and the share-log row carry the
 model's name as the endpoint listed it, at most 200 characters; only the copy stored with the
 result is made one plain line. The snapshot, the page and the PDF show names as inventory held
-them, as text on the page and escaped in the PDF.
+them, as text on the page and escaped in the PDF. A refusal's sentence speaks for the AI
+provider only: when the investigation also checks Installomator, as the page's always does,
+that check runs first and asks GitHub for a label derived from each application's name. The
+card is not read again while the model call itself waits for one of the two slots, up to 120
+seconds, because the gate has been asked by then; Explain asks its gate under the slot and
+this call does not. The 2,312 tokens kept are for the reply's 1,800 and a provider's framing,
+not for the 12,000 the adapter adds on Anthropic's wire.
 
 The tests that hold this (P10): `tests/test_patch_plan_prompt.py` runs §6's injection corpus
 through the builder (T1), holds a fact's keys to the share-log names (T3), and checks the
 budget, each refusal with its line in the troubleshooting step-through, the wait for the
-account's other request, and both stored model names (T5);
+account's other request, a card saved again or removed before the plan leaves, and both
+stored model names (T5);
 `tests/test_patch_plan_research_db.py` takes a run through Postgres against a stand-in
 provider, for the share-log row before the first byte, a valid result under `research.ai`
-with its provenance, an invalid reply stored as `unusable`, and a refused plan that sends
-nothing; `tests/test_application_patch_plans.py` the reply corpus (T2) and Installomator's
+with its provenance, an invalid reply stored as `unusable`, a refused plan that sends the
+model nothing, a card saved again or removed during the wait, and a refusal in a run that
+also checks Installomator; `tests/test_application_patch_plans.py` the reply corpus (T2)
+and Installomator's
 pinned revision; `tests/test_patch_plan_provenance.py` the gate before the call and redacted
 catalog URLs in the prompt, the PDF and the checksum;
 `tests/test_application_patch_plans_db.py` the route's permissions, the background run and an

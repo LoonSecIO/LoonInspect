@@ -4643,9 +4643,13 @@ Start in **Settings → AI connections**, with the intended organization selecte
   ending in `/v1`. Retry the investigation after fixing the provider. The plan retains
   its source evidence when AI cannot select valid review priorities.
 - **Investigation says *AI review priorities were not requested, and nothing from this
-  plan was sent*:**
-  the sentence under **Investigation** gives one of four reasons, and the PDF prints it as
-  *Result* under **Investigation and AI provenance**. If it goes on *the evidence for this
+  plan was sent to the AI provider*:**
+  the sentence under **Investigation** gives one of five reasons, and the PDF prints it as
+  *Result* under **Investigation and AI provenance**. It speaks for the AI provider only.
+  The page starts the Installomator check in the same investigation, and by the time the
+  AI step is refused that check has asked GitHub for a label derived from each
+  application's name. Its findings are listed with the plan. If the sentence goes on
+  *the evidence for this
   plan's … applications is … bytes*, the plan is larger than the selected model's input
   limit allows. LoonInspect counts one token for each byte, keeps room for its
   instructions and the reply, and sends a plan whole or not at all. Build a plan with
@@ -4669,10 +4673,17 @@ Start in **Settings → AI connections**, with the intended organization selecte
   within a few seconds, or two other AI requests were running, which is as many as
   LoonInspect sends at a time. This one is not repeated. Wait for other investigations
   and inventory summaries to finish, then investigate again; if nothing else is running,
-  send a test prompt in **Settings → AI**. In every case the
+  send a test prompt in **Settings → AI**. If it goes on *the selected provider's card
+  in Settings > AI was saved again or removed while this investigation was running*, an
+  administrator pressed **Save** or **Remove** on that provider's card after the
+  investigation had read it. The investigation reads the card again after each wait for
+  the account's other request and once more before it sends the plan. A card that is not
+  the one it read stops it, because the settings it holds may name an endpoint or a key
+  that was just replaced. Check the card in **Settings → AI**, then investigate again.
+  In every case the
   plan and any Installomator findings are unchanged, and the share log on
   **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
-  because nothing from the plan left. It can show an `ai_model_listing` or
+  because none of the plan went to the AI provider. It can show an `ai_model_listing` or
   `ollama_model_discovery` row for the model's address from the same moment: that is
   LoonInspect asking the provider for the model's input limit or its loaded models, and it
   lists no fields because it carries no fleet data.
