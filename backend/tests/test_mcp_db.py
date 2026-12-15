@@ -773,6 +773,54 @@ async def test_a_saved_plan_is_read_in_its_own_organization_without_its_investig
     assert mcp_env["prefix"] not in json.dumps(missing)
 
 
+async def test_reading_a_plan_through_mcp_never_settles_a_stopped_investigation(mcp_env):
+    """The plan route marks an investigation interrupted, and moves the revision on, the next time
+    a plan is read whose investigation has been marked running for more than six minutes.
+    `get_patch_plan` is read-only: its read leaves the plan as stored. Opening the plan in the
+    app still settles it, and the tool then returns what the app stored."""
+    from app.core.database import session_for_tenant
+    from app.models.schema import ApplicationPatchPlan
+
+    started = datetime.now(UTC) - timedelta(minutes=30)
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        plan = ApplicationPatchPlan(
+            title=f"{mcp_env['prefix']} stopped investigation",
+            created_by="mcp-plan-author@example.com",
+            snapshot={"organization": "MCP test", "asOf": "2026-12-01T10:00:00+00:00", "applications": []},
+            revision=5,
+            research_status="running",
+            research_started_at=started,
+        )
+        db.add(plan)
+        await db.commit()
+        plan_id = plan.id
+    try:
+        token = await _mint(mcp_env["browser"])
+
+        async def read():
+            answer = await _call(mcp_env["client"], token["token"], "get_patch_plan", {"plan_id": str(plan_id)})
+            assert answer.get("isError") is not True, answer
+            return answer["structuredContent"]["data"]
+
+        for _ in range(2):
+            data = await read()
+            assert (data["researchStatus"], data["revision"]) == ("running", 5)
+            assert datetime.fromisoformat(data["researchStartedAt"]) == started
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            stored = await db.get(ApplicationPatchPlan, plan_id)
+            assert (stored.research_status, stored.revision, stored.research) == ("running", 5, None)
+
+        opened = await mcp_env["browser"].get(f"/api/application-patch-plans/{plan_id}")
+        assert opened.status_code == 200, opened.text
+        assert (opened.json()["researchStatus"], opened.json()["revision"]) == ("interrupted", 6)
+        data = await read()
+        assert (data["researchStatus"], data["revision"]) == ("interrupted", 6)
+    finally:
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            await db.execute(delete(ApplicationPatchPlan).where(ApplicationPatchPlan.id == plan_id))
+            await db.commit()
+
+
 async def test_attribute_and_group_reads_answer_from_the_real_routes(mcp_env, saved_plans):
     token = await _mint(mcp_env["browser"])
     client, connection = mcp_env["client"], saved_plans["connection"]

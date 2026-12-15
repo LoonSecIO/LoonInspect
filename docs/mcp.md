@@ -215,9 +215,10 @@ What these tools leave out:
 its publication), `complete` (from its verified record) or `reference` (the reference walk,
 which also runs the named policies `kev-only`, `critical-only` and `30d-or-kev`).
 
-`get_patch_plan` is a read, with one exception that is the route's own. A plan whose
-investigation has been marked running for more than six minutes is recorded as interrupted
-when anyone reads it, on its page or through this tool, and its revision moves on by one.
+`get_patch_plan` changes nothing. A plan whose investigation has been marked running for
+more than six minutes is recorded as interrupted, and its revision moves on by one, when the
+plan is next opened in the app. This tool's read leaves the plan as stored, so it can return
+`researchStatus: running` with an old `researchStartedAt`: that investigation has stopped.
 
 When one of these tools refuses, the client reads the tool's sentence and never the route's.
 Six of those sentences mean something narrower than the general ones, and

@@ -789,7 +789,9 @@ _SPECS = [
         "Read one saved patch plan: its device scope, the applications as they were at snapshot.asOf (paged), catalog "
         "options, open review items, rollout steps and review notes. Counts are the saved ones, not current. "
         "Investigation findings and AI review priorities are withheld, with the checksum computed over them; "
-        "researchStatus says whether an investigation ran.",
+        "researchStatus says whether an investigation ran. This read changes nothing: running with a "
+        "researchStartedAt more than six minutes old is an investigation that stopped, which the app records as "
+        "interrupted when the plan is next opened there.",
         PatchPlan,
         # The route asks for the first two. Each application in a plan carries the finding counts the
         # plan saved, and a grant picks its scopes one by one, so this asks for the third as well, the
