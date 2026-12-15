@@ -177,22 +177,23 @@ it("renders the caller's column under its header, sends the whole query, and pag
   expect((screen.getByRole("columnheader", { name: "Value" }) as HTMLTableCellElement).cellIndex).toBe(8);
   expect((screen.getByRole("cell", { name: "7" }) as HTMLTableCellElement).cellIndex).toBe(8);
   expect(Object.fromEntries(requests()[0])).toEqual({ site: "Sample", deviceScope: JSON.stringify(query.deviceScope), page: "2", pageSize: "1" });
-  fireEvent.click(button(words.next));
-  fireEvent.click(button(words.previous));
-  expect(onPageChange.mock.calls).toEqual([[3], [1]]);
   // The pager stops at both ends of the three pages: the button there says it can go
   // nowhere and ignores a press, but stays a button (see the focus tests below).
   const ends = () => [words.previous, words.next].map(name => button(name).getAttribute("aria-disabled"));
   expect(ends()).toEqual([null, null]);
+  fireEvent.click(button(words.next));
+  expect(onPageChange.mock.calls).toEqual([[3]]);
   view.rerender(table({ ...query, page: 3 }, { extraColumn, onPageChange }));
   await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
   expect(ends()).toEqual([null, "true"]);
   fireEvent.click(button(words.next));
+  fireEvent.click(button(words.previous));
+  expect(onPageChange.mock.calls).toEqual([[3], [2]]);
   view.rerender(table({ ...query, page: 1 }, { extraColumn, onPageChange }));
   await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
   expect(ends()).toEqual(["true", null]);
   fireEvent.click(button(words.previous));
-  expect(onPageChange.mock.calls).toEqual([[3], [1]]);
+  expect(onPageChange.mock.calls).toEqual([[3], [2]]);
   expect(requests()).toHaveLength(3);
 });
 
@@ -334,6 +335,27 @@ describe("bringing the page button back only where the page moved it", () => {
     await pageOn(await firstPage(props), 1, props, input);
     expect(scrolled).toHaveBeenCalledTimes(1);
   });
+});
+
+it("asks once for presses that land before the table renders the first, and again once it has", async () => {
+  vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
+  const onPageChange = vi.fn();
+  const view = render(table({ page: 1 }, { onPageChange }));
+  await screen.findByRole("link", { name: device.hostname });
+  // A Chromium double-click lands both presses before the router renders the page the first
+  // asked for, where `idle` would say so: each pushed its own history entry.
+  fireEvent.click(button(words.next));
+  fireEvent.click(button(words.next));
+  expect(onPageChange.mock.calls).toEqual([[2]]);
+  // The table rendering again lets the pager answer again, even with the same question: Back
+  // pressed before the page came is this one again, and no other page is coming to clear it.
+  view.rerender(table({ page: 1 }, { onPageChange }));
+  fireEvent.click(button(words.next));
+  expect(onPageChange.mock.calls).toEqual([[2], [2]]);
+  view.rerender(table({ page: 2 }, { onPageChange }));
+  await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+  fireEvent.click(button(words.next));
+  expect(onPageChange.mock.calls).toEqual([[2], [2], [3]]);
 });
 
 it.each([

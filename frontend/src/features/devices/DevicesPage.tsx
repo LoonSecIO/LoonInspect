@@ -317,9 +317,19 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
       focused.scrollIntoView?.({ block: "nearest" });
     }
   }, [loading]);
+  // A press idles the pager at once, until the table renders again. `idle` says so only a
+  // render later, and a Chromium double-click lands both presses before the router renders
+  // the first: each pushed its own history entry. Any render clears it, not only the next
+  // question, which can be this one again (Back pressed before the page came).
+  const pressed = useRef(false);
+  useLayoutEffect(() => { pressed.current = false; });
   const pageButton = (label: string, to: number, idle: boolean) => (
     <Button variant="outline" size="sm" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-      aria-disabled={idle || undefined} onClick={() => { if (!idle) onPageChange(to); }}>
+      aria-disabled={idle || undefined} onClick={() => {
+        if (idle || pressed.current) return;
+        pressed.current = true;
+        onPageChange(to);
+      }}>
       {label}
     </Button>
   );
