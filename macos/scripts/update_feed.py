@@ -32,6 +32,7 @@ import base64
 import binascii
 import hashlib
 import os
+import plistlib
 import re
 import sys
 import traceback
@@ -44,6 +45,7 @@ SIGNATURES_SUFFIX = b"-->"
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z.-]+))?$")
 CONF = "macos/update-feed.conf"
+INFO_PLIST = "macos/shell/Info.plist"
 SECRET = "the secret MACOS_UPDATE_FEED_PRIVATE_KEY of the environment macos-update-feed"
 
 # --- Ed25519, verification only (RFC 8032, section 5.1) -------------------------------------
@@ -137,6 +139,31 @@ class Unreadable(Exception):
     """A feed that cannot be read as one release's. The message completes "…: <message>"."""
 
 
+def committed_minimum():
+    """(the oldest macOS the app runs on, None), as this checkout's macos/shell/Info.plist says it (LSMinimumSystemVersion,
+    #1113), or (None, why it cannot be read). Read here rather than with plutil: the draft and the publication check run
+    where there is no plutil. Every job that runs this has the release's own commit checked out."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "shell", "Info.plist")
+    try:
+        with open(path, "rb") as handle:
+            value = plistlib.load(handle).get("LSMinimumSystemVersion")
+    except Exception as error:  # a missing or unparsable file: the sentence names it
+        return None, "cannot be read (%s)" % error
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+(\.[0-9]+){1,2}", value.strip()):
+        return None, "has no LSMinimumSystemVersion that is a version such as 26.0 (it holds %r)" % (value,)
+    return value.strip(), None
+
+
+def macos_order(text):
+    """A macOS version as integers without trailing zeros, so that 26 and 26.0 are the same; None for no version."""
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)*", text or ""):
+        return None
+    parts = [int(part) for part in text.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
 def decode_base64(text, length):
     """`text` as exactly `length` bytes, or a few words saying what it is instead."""
     try:
@@ -203,6 +230,7 @@ def read_item(content):
         "version": text(SPARKLE + "shortVersionString") or enclosure.get(SPARKLE + "shortVersionString", ""),
         "channel": text(SPARKLE + "channel"),
         "link": text("link"),
+        "minimum": text(SPARKLE + "minimumSystemVersion"),
         "url": enclosure.get("url", ""),
         "length": enclosure.get("length", ""),
         "signature": enclosure.get(SPARKLE + "edSignature", ""),
@@ -352,6 +380,40 @@ def check(args):
     if wrong:
         raise Refusal("%s is signed by the committed update key and does not describe this release: %s. %s %s"
                       % (feed, wrong, kept, described))
+
+    # The oldest macOS the item may be offered to is the one the app opens on (#1113). Sparkle passes over an item whose
+    # minimum is above the Mac's macOS and says so; with none, or a lower one, it would install a build that cannot open.
+    minimum, unreadable = committed_minimum()
+    if unreadable:
+        raise Refusal(
+            "This commit's %s %s, and the oldest macOS this release's update may be offered to is checked against it, so "
+            "the feed was not checked. %s %s"
+            % (INFO_PLIST, unreadable, kept, after(
+                "Restore LSMinimumSystemVersion, the version the platform in macos/shell/Package.swift names, in a pull "
+                "request, then %s." % RERUN,
+                published="The commit a tag names does not change, so this check cannot pass for %s: restore the key on "
+                          "main in a pull request, then publish the next version from a draft the workflow makes." % tag)))
+    stated = macos_order(item["minimum"])
+    if stated != macos_order(minimum):
+        if not item["minimum"]:
+            said = ("it names no oldest macOS for the update (sparkle:minimumSystemVersion), so an installed app on any "
+                    "macOS would be offered it, also on one older than %s, where it does not open" % minimum)
+        elif stated is not None and stated > macos_order(minimum):
+            said = ("it says the update needs macOS %s (sparkle:minimumSystemVersion), and this release opens from macOS "
+                    "%s, so an installed app on macOS %s would not be offered it" % (item["minimum"], minimum, minimum))
+        else:
+            said = ("it offers the update from macOS '%s' (sparkle:minimumSystemVersion), and this release opens only from "
+                    "macOS %s, so an installed app on an older macOS would be offered a build that does not open there"
+                    % (item["minimum"], minimum))
+        raise Refusal(
+            "%s is signed by the committed update key and does not describe this release: %s (%s says %s, "
+            "LSMinimumSystemVersion). %s %s"
+            % (feed, said, INFO_PLIST, minimum, kept, after(
+                "generate_appcast writes the item's minimum from the LSMinimumSystemVersion of the app in the zip, so that "
+                "app was not built from this commit's %s: check that the zip is the one the notarize job built, then %s."
+                % (INFO_PLIST, RERUN),
+                "The feed job checks the same before it hands the feed on, so the feed was changed between that job and "
+                "this one: %s." % RERUN)))
 
     size = os.path.getsize(args.archive)
     archive_signature, why = decode_base64(item["signature"], 64)

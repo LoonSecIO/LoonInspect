@@ -139,6 +139,70 @@ case "carry":
                                  "again": InAppUpdate.takeAttempt(in: dir) == nil ? "none" : "taken twice",
                                  "said": InAppUpdate.notCarriedLines(pairs(rest[..<split]))]
     print(String(decoding: try JSONSerialization.data(withJSONObject: answer, options: .sortedKeys), as: UTF8.self))
+case "managed":
+    // Each argument is KEY=how:value, `how` being forced (a configuration profile's), set (written there without one) or
+    // forced-number; a key not named reads as nothing. Prints what the reader makes of it (#1115).
+    var given: [String: ManagedSettings.Read] = [:]
+    for argument in CommandLine.arguments.dropFirst(2) {
+        let pair = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let how = pair[1].split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let value: Any = how[0] == "forced-number" ? NSNumber(value: Int(how[1])!) : how[1]
+        given[pair[0]] = ManagedSettings.Read(value: value, forced: how[0] != "set")
+    }
+    let settings = ManagedSettings.read { given[$0] ?? ManagedSettings.Read(value: nil, forced: false) }
+    let answer: [String: Any] = ["values": settings.values, "lines": settings.lines, "managed": settings.updatesManaged,
+                                 "backend": settings.backendEnvironment]
+    print(String(decoding: try JSONSerialization.data(withJSONObject: answer, options: .sortedKeys), as: UTF8.self))
+case "backend-env-managed":
+    // Arguments: UpdateAuthority as a profile forces it ("-" for no profile), the menu item's choice (on or off), then
+    // the app's own environment as KEY=value. Prints the update check's entries of what the backend is told.
+    let authority = CommandLine.arguments[2]
+    let managed = ManagedSettings.read { _ in
+        ManagedSettings.Read(value: authority == "-" ? nil : authority, forced: authority != "-")
+    }
+    let inherited = Dictionary(uniqueKeysWithValues: CommandLine.arguments.dropFirst(4).map {
+        let parts = $0.split(separator: "=", maxSplits: 1).map(String.init); return (parts[0], parts[1])
+    })
+    let told = Supervisor.backendEnvironment(
+        inherited: inherited, resources: URL(fileURLWithPath: "/Resources"), port: 49152,
+        socketDir: URL(fileURLWithPath: "/socket"),
+        secrets: Supervisor.Secrets(encryptionKey: "key", appPassword: "password", superuserPassword: ""),
+        checksDaily: CommandLine.arguments[3] == "on", managed: managed.backendEnvironment)
+    let named = told.filter { $0.key.hasPrefix("UPDATE_") || $0.key == "INSTANCE_KIND" }
+    print(String(decoding: try JSONSerialization.data(withJSONObject: named, options: .sortedKeys), as: UTF8.self))
+case "managed-answers":
+    // What Sparkle is answered while a profile manages updates, what becomes of an update waiting for the quit, and
+    // the words a person and shell.log get (#1115).
+    let this = InAppUpdate.Build(version: "1.7.0", build: "10700.90.1"), waiting = InAppUpdate.Build(version: "1.7.1", build: "10701.91.1")
+    func name(_ choice: InAppUpdate.Choice) -> String { ["install", "skip", "dismiss"][[InAppUpdate.Choice.install, .skip, .dismiss].firstIndex(of: choice)!] }
+    var answers: [String: String] = [:]
+    for choice in [InAppUpdate.Choice.install, .skip, .dismiss] {
+        for managed in [false, true] {
+            answers["found \(name(choice)) \(managed)"] = name(InAppUpdate.foundAnswer(choice, managed: managed))
+            answers["ready \(name(choice)) \(managed)"] = name(InAppUpdate.readyAnswer(choice, managed: managed))
+        }
+    }
+    func shown(_ dropped: InAppUpdate.Dropped?) -> String {
+        switch dropped {
+        case nil: return "nothing waits"
+        case .cancelled(let build)?: return "cancelled \(build)"
+        case .underway(let build)?: return "under way \(build)"
+        }
+    }
+    let unanswered = InAppUpdate.Waiting(build: waiting, relaunches: false), answered = InAppUpdate.Waiting(build: waiting, relaunches: true)
+    answers["dropped none"] = shown(InAppUpdate.dropped(nil, answerOpen: false))
+    answers["dropped open"] = shown(InAppUpdate.dropped(unanswered, answerOpen: true))
+    answers["dropped answered"] = shown(InAppUpdate.dropped(answered, answerOpen: false))
+    answers["line cancelled"] = InAppUpdate.droppedLine(.cancelled(waiting), this: this)
+    answers["line underway"] = InAppUpdate.droppedLine(.underway(waiting), this: this)
+    for (key, sheet) in [("managed", InAppUpdate.managedSheet(this: this)), ("no longer", InAppUpdate.noLongerManagedSheet(this: this))] {
+        answers["\(key) title"] = sheet.title
+        answers["\(key) message"] = sheet.message
+        answers["\(key) failure"] = "\(sheet.failure)"
+    }
+    answers["off line"] = InAppUpdate.managedOffLine
+    answers["capability line"] = InAppUpdate.managedCapabilityLine
+    print(String(decoding: try JSONSerialization.data(withJSONObject: answers, options: .sortedKeys), as: UTF8.self))
 case "mcp-validate":
     print(MCPCommand.validProfile(CommandLine.arguments[2]))
     print(MCPCommand.validToken(CommandLine.arguments[3]))
@@ -214,6 +278,7 @@ class ShellReliabilityTests(unittest.TestCase):
                 str(sources / "Supervisor.swift"),
                 str(sources / "MCPCommand.swift"),
                 str(sources / "InAppUpdating.swift"),
+                str(sources / "ManagedSettings.swift"),
                 str(harness),
                 "-o",
                 str(cls.executable),
@@ -352,6 +417,111 @@ class ShellReliabilityTests(unittest.TestCase):
         added = [line.split('"')[1] for line in body.split("\n    }\n")[0].splitlines() if '"] = ' in line]
         watchdog = ["LOON_SHELL_PGDATA", "LOON_SHELL_PID", "LOON_SHELL_POSTGRES_PID"]
         self.assertEqual(added, watchdog, "set it in backendEnvironment, which the environment test reads")
+
+    def run_json(self, *arguments):
+        (line,) = self.run_harness(*arguments)
+        return json.loads(line)
+
+    def test_only_a_profiles_value_manages_updates_and_shell_log_says_what_was_read(self):
+        # #1115: a forced value of UpdateAuthority, whatever its case and spaces, decides; one written with defaults write is
+        # ignored and said to be; a forced value the app does not know is read as MDM, and the line names it to correct.
+        named = "UpdateAuthority (io.loonsec.looninspect)"
+        managed = {"UPDATE_AUTHORITY": "mdm", "UPDATE_CHECK": "false"}
+        cases = [
+            ([], {}, [f"managed settings: no configuration profile sets {named}"], {}),
+            (["UpdateAuthority=forced:MDM"], {"UpdateAuthority": "MDM"},
+             [f"managed settings: a configuration profile sets {named} to MDM"], managed),
+            (["UpdateAuthority=forced: mdm\n"], {"UpdateAuthority": "MDM"},
+             [f"managed settings: a configuration profile sets {named} to MDM"], managed),
+            (["UpdateAuthority=forced:app"], {"UpdateAuthority": "App"},
+             [f"managed settings: a configuration profile sets {named} to App"], {}),
+            (["UpdateAuthority=forced:Jamf"], {"UpdateAuthority": "MDM"},
+             [f"managed settings: a configuration profile sets {named} to 'Jamf', which is not App or MDM, so it is read "
+              "as MDM. Correct the value in the profile (docs/troubleshooting.md §51)"], managed),
+            (["UpdateAuthority=forced-number:1"], {"UpdateAuthority": "MDM"},
+             [f"managed settings: a configuration profile sets {named} to a value that is not text (1), which is not App or "
+              "MDM, so it is read as MDM. Correct the value in the profile (docs/troubleshooting.md §51)"], managed),
+            (["UpdateAuthority=set:MDM"], {},
+             [f"managed settings: {named} is 'MDM' in this app's preferences, and no configuration profile sets it, so it "
+              "is ignored: a value written there with defaults write manages nothing (docs/troubleshooting.md §51)"], {}),
+        ]
+        for given, values, lines, backend in cases:
+            with self.subTest(given=given):
+                answer = self.run_json("managed", *given)
+                self.assertEqual(answer["values"], values)
+                self.assertEqual(answer["lines"], lines)
+                self.assertEqual(answer["managed"], values.get("UpdateAuthority") == "MDM")
+                self.assertEqual(answer["backend"], backend)
+
+    def test_a_profile_that_manages_updates_wins_over_the_menu_and_the_app_environment(self):
+        # The backend is told UPDATE_AUTHORITY=mdm and UPDATE_CHECK=false whatever Check for Updates Daily or UPDATE_CHECK
+        # in the app's environment say; UPDATE_CHECK_URL still passes, and asks nothing while the check is off.
+        url = "http://127.0.0.1:9/v1/update"
+        cases = [
+            ("MDM", "on", [], {"UPDATE_AUTHORITY": "mdm", "UPDATE_CHECK": "false"}),
+            ("MDM", "on", ["UPDATE_CHECK=true", f"UPDATE_CHECK_URL={url}"],
+             {"UPDATE_AUTHORITY": "mdm", "UPDATE_CHECK": "false", "UPDATE_CHECK_URL": url}),
+            ("App", "on", [], {"UPDATE_CHECK": "true"}),
+            ("App", "off", [], {"UPDATE_CHECK": "false"}),
+            ("-", "on", ["UPDATE_CHECK=false"], {"UPDATE_CHECK": "false"}),
+            # An UPDATE_AUTHORITY in the app's own environment is not passed: only a profile manages updates.
+            ("-", "on", ["UPDATE_AUTHORITY=mdm"], {"UPDATE_CHECK": "true"}),
+        ]
+        for authority, choice, inherited, told in cases:
+            with self.subTest(authority=authority, choice=choice, inherited=inherited):
+                self.assertEqual(self.run_json("backend-env-managed", authority, choice, *inherited),
+                                 {"INSTANCE_KIND": "mac-app"} | told)
+
+    def test_while_updates_are_managed_nothing_is_downloaded_or_installed(self):
+        answers = self.run_json("managed-answers")
+        for choice in ["install", "skip", "dismiss"]:
+            # Unmanaged, the person's answer is Sparkle's, as before.
+            self.assertEqual(answers[f"found {choice} false"], choice)
+            self.assertEqual(answers[f"ready {choice} false"], choice)
+            # Managed: Install found downloads nothing, and every answer at Ready to Install cancels the update.
+            self.assertEqual(answers[f"ready {choice} true"], "skip")
+        self.assertEqual([answers[f"found {c} true"] for c in ["install", "skip", "dismiss"]], ["dismiss", "skip", "dismiss"])
+        # An update waiting at Ready to Install is cancelled while its answer is open; one answered is under way.
+        self.assertEqual(answers["dropped none"], "nothing waits")
+        self.assertEqual(answers["dropped open"], "cancelled 1.7.1 (10701.91.1)")
+        self.assertEqual(answers["dropped answered"], "under way 1.7.1 (10701.91.1)")
+        self.assertIn("1.7.1 (10701.91.1), downloaded and waiting for the quit, was cancelled before it was installed; "
+                      "1.7.0 (10700.90.1) stays installed", answers["line cancelled"])
+        self.assertIn("is installed at the quit all the same", answers["line underway"])
+        # The person reads the version installed, who updates it and the next step, and is sent to no second copy.
+        self.assertEqual(answers["managed title"], "Your organization manages updates")
+        self.assertIn("This is 1.7.0 (10700.90.1).", answers["managed message"])
+        self.assertIn("ask your IT team", answers["managed message"])
+        for message in [answers["managed message"], answers["no longer message"]]:
+            for elsewhere in ["release page", "disk image", "github", "download it"]:
+                self.assertNotIn(elsewhere, message.lower())
+        self.assertEqual(answers["managed failure"], "false")
+        self.assertIn("Quit and reopen LoonInspect", answers["no longer message"])
+        self.assertIn("the updater was not started, its feed is not read", answers["off line"])
+        self.assertIn("UPDATE_AUTHORITY=mdm and UPDATE_CHECK=false", answers["off line"])
+        self.assertIn("(looninspectCanUpdate false)", answers["capability line"])
+
+    def test_the_sample_profile_sets_update_authority_to_mdm_and_the_reader_reads_it(self):
+        # macos/profiles is what docs/macos-app.md gives an administrator: one profile, one payload for the app's domain.
+        import plistlib
+        with open(MACOS / "profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig", "rb") as handle:
+            profile = plistlib.load(handle)
+        self.assertEqual((profile["PayloadType"], profile["PayloadVersion"], profile["PayloadScope"]), ("Configuration", 1, "System"))
+        self.assertEqual(len(profile["PayloadContent"]), 1)
+        payload = profile["PayloadContent"][0]
+        self.assertEqual(payload["PayloadType"], "io.loonsec.looninspect")
+        self.assertEqual(payload["PayloadVersion"], 1)
+        uuids = [profile["PayloadUUID"], payload["PayloadUUID"]]
+        for uuid in uuids:
+            self.assertRegex(uuid, r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$")
+        self.assertEqual(len(set(uuids)), 2)
+        self.assertNotEqual(profile["PayloadIdentifier"], payload["PayloadIdentifier"])
+        # The payload's settings are the managed keys, and nothing else: each read as a profile forces it.
+        settings = {k: v for k, v in payload.items() if not k.startswith("Payload")}
+        self.assertEqual(settings, {"UpdateAuthority": "MDM"})
+        answer = self.run_json("managed", *[f"{key}=forced:{value}" for key, value in settings.items()])
+        self.assertTrue(answer["managed"])
+        self.assertEqual(answer["backend"], {"UPDATE_AUTHORITY": "mdm", "UPDATE_CHECK": "false"})
 
     def test_in_app_update_is_off_and_shell_log_says_why(self):
         feed = "SUFeedURL=https://example.invalid/appcast.xml"
@@ -758,6 +928,41 @@ class WindowOrderTests(unittest.TestCase):
         self.assertIn("installsAtTheQuit(Self.build(item))", body("willInstallUpdateOnQuit item: SUAppcastItem"))
         self.assertNotIn("installsAtTheQuit", body("func showDownloadDidStartExtractingUpdate()"))
         self.assertEqual(source.count("installsAtTheQuit("), 3, "declared once, and called at Ready to Install alone")
+
+    def test_a_profile_that_manages_updates_is_read_before_the_updater_each_request_and_the_quit(self):
+        # #1115: read before the updater starts, which it then never does; again before any check a person asks for; and
+        # at the quit before an update waiting for it is asked about or installed. Only ManagedSettings.swift reads the
+        # profile's domain, so a later managed key is one more entry there.
+        source = (MACOS / "shell/Sources/LoonInspect/AppDelegate.swift").read_text()
+        def body(head):
+            return source.split(head)[1].split("\n    }\n")[0]
+        launch = body("func applicationDidFinishLaunching(")
+        self.assertLess(launch.index("supervisor.managedSettings()"), launch.index("updater.start(ui: self)"))
+        self.assertIn("if updatesManaged {\n            self.supervisor.log.info(InAppUpdate.managedOffLine)\n        } else {\n"
+                      "            updater.start(ui: self)", launch)
+        item = body("@objc private func checkForUpdates() {")
+        self.assertLess(item.index("if manageUpdates() {"), item.index("updater.checkForUpdates()"))
+        quit = body("func applicationShouldTerminate(")
+        self.assertLess(quit.index("manageUpdates(atQuit: true)"), quit.index("if asksBeforeInstalling() { return .terminateCancel }"))
+        self.assertIn("let canUpdate = updaterRuns && !updatesManaged", body("private func handClaimTokenToWindow("))
+        self.assertIn("if updaterRuns {", body("private func buildWindow() {"))
+        sources = MACOS / "shell/Sources/LoonInspect"
+        readers = sorted(path.name for path in sources.glob("*.swift") if "CFPreferencesAppValueIsForced" in path.read_text())
+        self.assertEqual(readers, ["ManagedSettings.swift"])
+
+    def test_sparkle_is_answered_through_the_managed_answers(self):
+        # Install found while updates are managed downloads nothing, and Ready to Install's one answer is held, so a profile
+        # can cancel the update before the quit installs it.
+        source = (MACOS / "shell/Sources/LoonInspect/SparkleUpdater.swift").read_text()
+        def body(head):
+            return source.split(head)[1].split("\n    }\n")[0]
+        self.assertIn("InAppUpdate.foundAnswer(", body("func showUpdateFound(with appcastItem"))
+        ready = body("func showReady(toInstallAndRelaunch")
+        self.assertLess(ready.index("readyReply = reply"), ready.index("standard.showReady(toInstallAndRelaunch:"))
+        self.assertIn("standard.showReady(toInstallAndRelaunch: { [weak self] choice in self?.answerReady(choice) })", ready)
+        self.assertIn("InAppUpdate.readyAnswer(", body("private func answerReady("))
+        self.assertIn("InAppUpdate.dropped(waitingToInstall, answerOpen: driver?.readyAnswerOpen == true)",
+                      body("func dropWaitingInstall()"))
 
     def test_the_window_lets_go_of_its_page_before_the_server_stops(self):
         # macos/tests/window/run.py shows it in WebKit on a Mac with a window session; this holds the

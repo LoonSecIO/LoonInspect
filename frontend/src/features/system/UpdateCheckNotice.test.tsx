@@ -76,6 +76,8 @@ describe("the notice that the update check now asks LoonSec", () => {
     ["once dismissed", { noticePending: false }],
     ["while UPDATE_CHECK_URL names a GitHub-shaped address", { provider: "github", providerHost: "api.github.com", nextBody: null }],
     ["while the check is off", { enabled: false, reason: "disabled", nextBody: null, nextCheckAt: null }],
+    ["while an organization installs the updates (#1115)", { enabled: false, reason: "managed", nextBody: null, nextCheckAt: null }],
+    ["while an organization installs LoonInspect.app's updates", { enabled: false, reason: "managed", kind: "mac-app", nextBody: null, nextCheckAt: null }],
     ["on a build that asks nothing", { reason: "dev_build", nextBody: null, nextCheckAt: null }]
   ] as const)("is not shown %s", async (_, change) => {
     await open({ ...PENDING, ...change });

@@ -20,7 +20,7 @@ function status(over: Partial<UpdateStatusResponse> = {}): UpdateStatusResponse 
   };
 }
 
-const REASONS = UPDATE_REASONS; // all seven, `not_checked` included
+const REASONS = UPDATE_REASONS; // all eight, `not_checked` and `managed` included
 
 describe("describeUpdate", () => {
   it.each([
@@ -126,6 +126,9 @@ describe("what the check sends (#819)", () => {
     ["the check off owes nothing", OFF, "owed", "off"],
     ["a development build", { ...OFF, reason: "dev_build" }, "next", "dev_build"],
     ["a development build owes nothing", { ...OFF, reason: "dev_build" }, "owed", "dev_build"],
+    ["an organization installs the updates (#1115)", { ...OFF, reason: "managed" }, "next", "managed"],
+    ["an organization's, whatever the shape", { ...OFF, reason: "managed", provider: "github" }, "next", "managed"],
+    ["an organization's owes nothing", { ...OFF, reason: "managed" }, "owed", "managed"],
     ["no row drawn yet", { nextCheckAt: null }, "owed", "not_drawn"]
   ] as const)("names why a slot is empty: %s", (_, over, slot, none) => {
     expect(sends(over)[slot]).toEqual({ none });
@@ -133,6 +136,7 @@ describe("what the check sends (#819)", () => {
 
   it("keeps the last body with the check off, owes a moment already past now, and names no unreadable host", () => {
     expect(sends(OFF).last).toEqual({ json: bodyText(BODY) });
+    expect(sends({ ...OFF, reason: "managed" }).last).toEqual({ json: bodyText(BODY) });
     expect(sends({ nextCheckAt: "2026-11-19T09:59:00Z" }).owed).toEqual({ at: "2026-11-19T09:59:00Z", due: true });
     expect(sends({ providerHost: null }).host).toBeNull();
   });
@@ -140,7 +144,7 @@ describe("what the check sends (#819)", () => {
   it("every reason and every empty slot has its sentence, in both languages", () => {
     for (const t of [en, de]) {
       for (const reason of UPDATE_REASONS) expect(t.support.updates.reasons[reason]).toMatch(/\S/);
-      expect(Object.keys(t.support.updates.sends.none)).toEqual(["not_sent", "sent_none", "github", "off", "dev_build", "not_drawn"]);
+      expect(Object.keys(t.support.updates.sends.none)).toEqual(["not_sent", "sent_none", "github", "off", "managed", "dev_build", "not_drawn"]);
       for (const sentence of Object.values(t.support.updates.sends.none)) expect(sentence).toMatch(/\S/);
     }
   });

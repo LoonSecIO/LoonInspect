@@ -126,7 +126,7 @@ DEFAULTS: dict[Provider, ProviderDefaults] = {
         provider=Provider.anthropic,
         wire=Wire.anthropic_messages,
         base_url="https://api.anthropic.com",
-        model="claude-fable-5-1",
+        model="claude-fable-5-2",
         key="required",
         reasoning_effort=None,
         uses_host_reach=False,
@@ -141,6 +141,7 @@ APPLE_FM_MODELS: tuple[str, ...] = ("system",)
 # Alternatives the model field's help text may list; the default above is the one
 # the environment names as current and most capable.
 ANTHROPIC_MODELS: tuple[str, ...] = (
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-opus-5",
     "claude-sonnet-5",

@@ -41,7 +41,7 @@ final class Supervisor: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }; return operation()
     }
     func start() throws -> Int {
-        locked { entered = true }
+        locked { entered = true; toldManaged = managedNow.backendEnvironment }
         releaseStart.wait()
         locked { returned = true }
         return testPort
@@ -61,10 +61,28 @@ final class Supervisor: @unchecked Sendable {
         get { locked { choice } }
         set { locked { choice = newValue }; choiceChanged?() }
     }
-    var updateCheckChanged: Bool { locked { choice != toldBackend } }
+    var updateCheckChanged: Bool { locked { choice != toldBackend || managedNow.backendEnvironment != toldManaged } }
     var restartCount: Int { locked { restarts } }
     func observeUpdateCheckChoice(_ changed: @escaping @Sendable () -> Void) { choiceChanged = changed }
-    func restartBackend() throws { onRestart?(); locked { restarts += 1; toldBackend = choice } }
+    func restartBackend() throws {
+        onRestart?()
+        locked { restarts += 1; toldBackend = choice; toldManaged = managedNow.backendEnvironment }
+    }
+
+    // What a configuration profile manages (#1115), held in memory: no preferences are read. A test sets `managed`,
+    // and the window hears of it as it would from the preferences; `unreported` sets it as macOS may, telling no one.
+    // `told` is what the running backend was told, as Supervisor.updateCheckChanged compares it.
+    private var managedNow = ManagedSettings.Settings(), toldManaged: [String: String] = [:], reads = 0
+    private var managedChanged: (@Sendable () -> Void)?
+    var managed: ManagedSettings.Settings {
+        get { locked { managedNow } }
+        set { locked { managedNow = newValue }; managedChanged?() }
+    }
+    func unreported(_ settings: ManagedSettings.Settings) { locked { managedNow = settings } }
+    var told: [String: String] { locked { toldManaged } }
+    var managedReads: Int { locked { reads } }
+    func managedSettings() -> ManagedSettings.Settings { locked { reads += 1; return managedNow } }
+    func observeManagedSettings(_ changed: @escaping @Sendable () -> Void) { managedChanged = changed }
 
     // The app's own environment, held in memory, and what an update carried across its relaunch (#1087).
     var environment: [String: String] = [:]
@@ -104,4 +122,13 @@ final class FakeInAppUpdater: InAppUpdating {
     private(set) weak var ui: InAppUpdateUI?
     func start(ui: InAppUpdateUI) { starts += 1; self.ui = ui }
     func checkForUpdates() { checks += 1 }
+    /// As SparkleUpdater answers when a profile takes updates over (#1115): Ready to Install still unanswered is
+    /// cancelled, and nothing waits; Install and Relaunch answered is under way.
+    private(set) var drops = 0
+    func dropWaitingInstall() -> InAppUpdate.Dropped? {
+        drops += 1
+        let dropped = InAppUpdate.dropped(waitingToInstall, answerOpen: waitingToInstall?.relaunches == false)
+        if case .cancelled? = dropped { waitingToInstall = nil }
+        return dropped
+    }
 }

@@ -11,8 +11,8 @@ import type { UpdateCheckBody, UpdateReason, UpdateStatusResponse } from "@/feat
  * UPDATE_CHECK_URL, a commit this build lacks. Three surfaces read the one answer: the banner
  * and the Needs Attention row say it only when it is `true`, and the Updates block on
  * Settings › Support says every state, including the reason when the check could not answer
- * (`docs/diagnosability.md` rule 1), which is one of the seven in `UPDATE_REASONS`:
- * `disabled`, `dev_build`, `not_checked`, `unreachable`, `refused`, `no_release` and
+ * (`docs/diagnosability.md` rule 1), which is one of the eight in `UPDATE_REASONS`:
+ * `disabled`, `managed`, `dev_build`, `not_checked`, `unreachable`, `refused`, `no_release` and
  * `unknown_commit`.
  */
 
@@ -37,8 +37,9 @@ export function describeUpdate(status: UpdateStatusResponse): UpdateView {
 
 /** Why the Updates block prints no body, or no next check, in a slot (#819): each has its one
  *  sentence. `sent_none`: the last check asked a GitHub-shaped address, which takes no body,
- *  and UPDATE_CHECK_URL has named LoonSec's shape since. `not_drawn`: no row yet. */
-export type Unsent = "not_sent" | "sent_none" | "github" | "off" | "dev_build" | "not_drawn";
+ *  and UPDATE_CHECK_URL has named LoonSec's shape since. `managed`: an organization installs the
+ *  updates (#1115). `not_drawn`: no row yet. */
+export type Unsent = "not_sent" | "sent_none" | "github" | "off" | "managed" | "dev_build" | "not_drawn";
 export type BodyView = { json: string } | { none: Unsent };
 
 export interface SendsView {
@@ -58,13 +59,14 @@ export const bodyText = (body: UpdateCheckBody): string => JSON.stringify(body, 
  *  no more: UPDATE_CHECK_URL may have named another host since. `now` is when the status was read. */
 export function describeSends(status: UpdateStatusResponse, now: number): SendsView {
   const github = status.provider === "github";
-  const asksNothing = status.reason === "disabled" ? "off" : status.reason === "dev_build" ? "dev_build" : null;
+  const asksNothing: Unsent | null =
+    status.reason === "disabled" ? "off" : status.reason === "managed" ? "managed" : status.reason === "dev_build" ? "dev_build" : null;
   const view = (body: UpdateCheckBody | null, none: Unsent): BodyView => (body ? { json: bodyText(body) } : { none });
   return {
     provider: status.provider,
     host: status.providerHost,
     last: view(status.lastBody, github ? "github" : status.checkedAt ? "sent_none" : "not_sent"),
-    next: view(status.nextBody, asksNothing === "off" ? "off" : github ? "github" : "dev_build"),
+    next: view(status.nextBody, asksNothing === "off" || asksNothing === "managed" ? asksNothing : github ? "github" : "dev_build"),
     owed: status.nextCheckAt
       ? { at: status.nextCheckAt, due: Date.parse(status.nextCheckAt) <= now }
       : { none: asksNothing ?? "not_drawn" }
