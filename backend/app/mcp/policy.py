@@ -21,9 +21,13 @@ SCOPE_DESCRIPTIONS = {
     Permission.APP_READ: (
         "Applications",
         "Installed applications, versions, affected devices, changes and patch delay comparisons. With Devices, "
-        "saved patch plans and their review notes.",
+        "the list of saved patch plans.",
     ),
-    Permission.VULN_READ: ("Vulnerabilities", "CVE records, assessment states, evidence and affected inventory."),
+    Permission.VULN_READ: (
+        "Vulnerabilities",
+        "CVE records, assessment states, evidence and affected inventory. With Devices and Applications, each saved "
+        "patch plan, its finding counts and its review notes.",
+    ),
     Permission.CONNECTION_READ: ("Sync history", "Connection names, run status, actor labels and diagnostic log lines."),
     Permission.SYSTEM_READ: ("Instance status", "Build, update and source status."),
     Permission.DESTINATION_READ: ("Delivery status", "Event delivery counts and failures."),

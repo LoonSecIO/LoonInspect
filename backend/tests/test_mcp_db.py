@@ -847,6 +847,39 @@ async def test_a_grant_is_offered_only_the_plan_attribute_and_group_tools_it_hol
         assert "unavailable to this connection" in refused["structuredContent"]["error"]
 
 
+async def test_a_grant_without_the_vulnerability_scope_lists_plans_and_cannot_read_one(mcp_env, saved_plans, monkeypatch):
+    """A saved plan carries the finding counts it saved, so reading one needs `vuln:read` as well as
+    the two permissions its route asks for. That refusal is the tool's: the route would answer."""
+    from app.core.database import session_for_tenant
+    from app.mcp.tools import TOOLS
+    from app.models.schema import ShareLog
+
+    scopes = [Permission.MCP_CONNECT.value, Permission.APP_READ.value, Permission.DEVICE_READ.value]
+    token = await _mint(mcp_env["browser"], scopes=scopes)
+    listed = await _rpc(mcp_env["client"], token["token"], "tools/list")
+    assert listed.status_code == 200, listed.text
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert "list_patch_plans" in names and "get_patch_plan" not in names
+
+    home = saved_plans["plans"][OPERATIONAL_TENANT_ID]
+    plans = await _call(mcp_env["client"], token["token"], "list_patch_plans", {"page_size": 200})
+    assert plans.get("isError") is not True, plans
+    assert home in {row["id"] for row in plans["structuredContent"]["data"]["items"]}
+
+    refused = await _call(mcp_env["client"], token["token"], "get_patch_plan", {"plan_id": home})
+    assert refused["isError"] is True
+    assert "unavailable to this connection" in refused["structuredContent"]["error"]
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        rows = (await db.scalars(select(ShareLog).where(ShareLog.endpoint == f"mcp-client:{token['id']}"))).all()
+    assert {row.payload["feature"] for row in rows} == {"mcp.list_patch_plans"}
+
+    # With the tool's own permissions taken away, the route answers this grant.
+    monkeypatch.setitem(TOOLS, "get_patch_plan", replace(TOOLS["get_patch_plan"], permissions=(Permission.MCP_CONNECT,)))
+    answered = await _call(mcp_env["client"], token["token"], "get_patch_plan", {"plan_id": home})
+    assert answered.get("isError") is not True, answered
+    assert answered["structuredContent"]["data"]["id"] == home
+
+
 @pytest.mark.parametrize(
     ("name", "arguments", "scopes", "words"),
     [

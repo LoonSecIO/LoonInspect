@@ -166,13 +166,16 @@ lists only those the token can call; naming a hidden tool does not grant access.
 
 ### Patch plans, patch delays, attributes and groups
 
-Each of these tools reads one existing route and asks for exactly the permissions that route
-asks for. Reads marked *whole* arrive from the route unpaged, and the tool pages them.
+Each of these tools reads one existing route and asks for the permissions that route asks
+for. `get_patch_plan` also asks for `vuln:read`, which its route does not: each application in
+a plan carries the finding counts the plan saved, so a plan is read only by a connection that
+holds the vulnerability capability. A connection without it can still list plans. Reads marked
+*whole* arrive from the route unpaged, and the tool pages them.
 
 | Tool | Reads | Permission | Discloses |
 | --- | --- | --- | --- |
 | `list_patch_plans` | `GET /api/application-patch-plans` (whole; the 100 most recent) | `app:read` and `device:read` | Plan IDs, titles, creation times, revisions and investigation status; each plan's application names and hashes. |
-| `get_patch_plan` | `GET /api/application-patch-plans/{plan_id}` | `app:read` and `device:read` | The saved report: its author's email, the device scope's conditions, Mac counts, connection names, inventory dates, each application's builds, saved vulnerability counts, catalog options, target versions, open review items and rollout steps, and the review notes with the reviewer's email. Applications are paged. |
+| `get_patch_plan` | `GET /api/application-patch-plans/{plan_id}` | `app:read`, `device:read` and `vuln:read` | The saved report: its author's email, the device scope's conditions, Mac counts, connection names, inventory dates, each application's builds, saved vulnerability counts, catalog options, target versions, open review items and rollout steps, and the review notes with the reviewer's email. Applications are paged. |
 | `list_patch_delay_apps` | `GET /api/patch-policy/apps` (whole) | `app:read` | The data's state and dates, and each app's ID, name, bundle identifiers, tracks and, for each release-date source, whether it can be walked and its state word. |
 | `get_patch_delay_comparison` | `GET /api/patch-policy/walk` | `app:read` | App and track IDs, release versions and dates, Jamf title IDs or Fleet slugs, CVE IDs with their severities and dates, the modelled exposure counts for every delay, and the counting rules and exclusions. |
 | `list_attributes` | `GET /api/attributes` (whole) | `device:read` | Every attribute's key and label: built-in field names, extension attribute names and group names, with each one's connection, change-tracking level and settings. |

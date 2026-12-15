@@ -462,14 +462,31 @@ def _route_permissions(path: str) -> set[Permission]:
     return found
 
 
+# What a tool asks for beyond its route, on purpose. Each application in a saved plan carries the
+# finding counts the plan saved, and the plan route asks for app:read and device:read alone.
+BEYOND_THE_ROUTE = {"get_patch_plan": {Permission.VULN_READ}}
+
+
 @pytest.mark.parametrize(("name", "path"), PLAN_ATTRIBUTE_GROUP_TOOLS.items())
-def test_plan_attribute_and_group_tools_ask_exactly_what_their_routes_ask(name, path):
+def test_plan_attribute_and_group_tools_ask_what_their_routes_ask(name, path):
     """A tool that asked for less would be listed to a caller its route then refuses; one that asked
-    for more would hide a read the caller's grant already allows. Either way the route still decides."""
+    for more would hide a read the caller's grant already allows. `BEYOND_THE_ROUTE` names the one
+    that asks for more on purpose, and only while its route does not ask for the same. Either way
+    the route still decides."""
     required = _route_permissions(path)
     assert required, f"{path} names no permission; the walk of its dependencies found none"
-    assert set(TOOLS[name].permissions) == required
+    beyond = BEYOND_THE_ROUTE.get(name, set())
+    assert not beyond & required, f"{path} now asks for {beyond & required} itself"
+    assert set(TOOLS[name].permissions) == required | beyond
     assert TOOLS[name].read_only is True
+
+
+def test_a_tool_that_discloses_vulnerability_assessments_asks_for_the_vulnerability_scope():
+    """A grant picks its scopes one by one, so one without `vuln:read` must not receive vulnerability
+    evidence, whichever route a tool reads. Most of those routes do not ask for it themselves."""
+    naming = {name for name, spec in TOOLS.items() if "vulnerability assessments" in spec.disclosure}
+    assert {"get_patch_plan", "get_application", "get_device"} <= naming
+    assert all(Permission.VULN_READ in TOOLS[name].permissions for name in naming)
 
 
 @pytest.mark.parametrize(

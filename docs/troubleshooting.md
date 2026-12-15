@@ -4567,6 +4567,9 @@ Start in **Settings → AI connections**, with the intended organization selecte
     - *The patch plan was not found in this organization.* The ID is not one of this
       organization's saved plans. Check it with `list_patch_plans`, and check the
       organization selected in **Settings → AI connections**.
+    - The assistant lists patch plans and has no `get_patch_plan` tool. Reading a plan also
+      needs **Read vulnerability findings**, because a plan carries the finding counts it
+      saved. Follow step 8.
 13. **The operation still cannot complete, or the helper reports an unsupported response.**
     Update the app and helper together and reconnect the client. Read the local backend
     log (**LoonInspect → Show Logs in Finder**) or `docker compose logs app`, using the

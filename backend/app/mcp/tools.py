@@ -753,7 +753,8 @@ _SPECS = [
     _route(
         "list_patch_plans",
         "List saved application patch plans, newest first, at most the 100 most recent. A plan is a proposal saved from "
-        "inventory at one time; it does not show that anything was deployed.",
+        "inventory at one time; it does not show that anything was deployed. Reading one with get_patch_plan also needs "
+        "the vulnerability scope.",
         Paged,
         (Permission.APP_READ, Permission.DEVICE_READ),
         (*_PLANS, "application names", "content hashes"),
@@ -768,7 +769,10 @@ _SPECS = [
         "Investigation findings and AI review priorities are withheld, with the checksum computed over them; "
         "researchStatus says whether an investigation ran.",
         PatchPlan,
-        (Permission.APP_READ, Permission.DEVICE_READ),
+        # The route asks for the first two. Each application in a plan carries the finding counts the
+        # plan saved, and a grant picks its scopes one by one, so this asks for the third as well, the
+        # way get_application does over a route that asks for app:read alone.
+        (Permission.APP_READ, Permission.DEVICE_READ, Permission.VULN_READ),
         (
             *_APPS,
             *_PLANS,
