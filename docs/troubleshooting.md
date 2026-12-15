@@ -4599,8 +4599,9 @@ Start in **Settings → AI connections**, with the intended organization selecte
   and inference consent in **Settings → Data Sharing**. For Ollama, use its endpoint
   ending in `/v1`. Retry the investigation after fixing the provider. The plan retains
   its source evidence when AI cannot select valid review priorities.
-- **Investigation says *AI review priorities were not requested, and nothing was sent*:**
-  the sentence under **Investigation** gives one of two reasons, and the PDF prints it as
+- **Investigation says *AI review priorities were not requested, and nothing from this
+  plan was sent*:**
+  the sentence under **Investigation** gives one of four reasons, and the PDF prints it as
   *Result* under **Investigation and AI provenance**. If it goes on *the evidence for this
   plan's … applications is … bytes*, the plan is larger than the selected model's input
   limit allows. LoonInspect counts one token for each byte, keeps room for its
@@ -4612,10 +4613,26 @@ Start in **Settings → AI connections**, with the intended organization selecte
   *LoonInspect could not verify the selected model's input limit*, follow §13,
   *Verifying a model’s context limit*. With Ollama, load the selected model and retry. For
   Apple's on-device model, check the macOS release LoonInspect has for the Mac that runs
-  it. For any other model, enter its verified context limit in **Settings → AI**. Either
-  way the plan and any Installomator findings are unchanged, and the share log on
+  it. For any other model, enter its verified context limit in **Settings → AI**. The
+  other two reasons are about the request that reads that limit: before it sends a plan,
+  an investigation asks the provider for a pinned model's input limit, and that short
+  request counts as an AI request from the account that started the investigation. If
+  the sentence goes on *another AI request from the account that started this
+  investigation was still running*, that account had a question with the model for the
+  whole 60 seconds the investigation waited: an **Explain this** panel, a group proposal,
+  a Prompt bar question in another tab, or a script using one of the account's API
+  tokens (§11 has the same limit for a question). Wait for that answer, then investigate
+  again. If it goes on *that request had no answer in time*, the provider did not answer
+  within a few seconds, or two other AI requests were running, which is as many as
+  LoonInspect sends at a time. This one is not repeated. Wait for other investigations
+  and inventory summaries to finish, then investigate again; if nothing else is running,
+  send a test prompt in **Settings → AI**. In every case the
+  plan and any Installomator findings are unchanged, and the share log on
   **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
-  because no request was made.
+  because nothing from the plan left. It can show an `ai_model_listing` or
+  `ollama_model_discovery` row for the model's address from the same moment: that is
+  LoonInspect asking the provider for the model's input limit or its loaded models, and it
+  lists no fields because it carries no fleet data.
 - **Investigation is interrupted, fails or cannot start:** the application permits two
   concurrent investigations per organization and bounds each to five minutes. Wait for
   a running job to finish. After a restart, reload the plan; after six minutes it marks

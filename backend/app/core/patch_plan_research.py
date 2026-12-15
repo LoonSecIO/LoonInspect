@@ -52,17 +52,44 @@ DISCLOSED_FIELDS = tuple(FACT_FIELDS.values())
 # What leaves of each installed build and each catalog option, as `build_snapshot` saves them.
 VERSION_KEYS = ("version", "shortVersion", "devices", "relation", "patchEvaluatedAt")
 OPTION_KEYS = ("source", "status", "title", "reference", "targetVersion", "url", "observedAt", "sourceRevision", "detail")
+# How every refusal opens. Reading the model's input limit is an exchange with the provider, so the words
+# promise only what holds: none of the plan left.
+NOT_SENT = "AI review priorities were not requested, and nothing from this plan was sent: "
 WINDOW_UNKNOWN = (
-    "AI review priorities were not requested, and nothing was sent: LoonInspect could not verify the selected "
-    "model's input limit, so it cannot tell whether this plan fits. If you use Ollama, load the selected model "
-    "and retry. Otherwise check the connection in Settings > AI; for a model that is not Apple's, you can enter "
-    "its verified context limit there. The source-backed plan is unchanged."
+    NOT_SENT + "LoonInspect could not verify the selected model's input limit, so it cannot tell whether this plan "
+    "fits. If you use Ollama, load the selected model and retry. Otherwise check the connection in Settings > AI; "
+    "for a model that is not Apple's, you can enter its verified context limit there. The source-backed plan is "
+    "unchanged."
+)
+# A pinned model's input limit is read from the provider, and that read counts as the requesting account's one
+# AI request. How long an investigation waits for the account's other request, and how often it asks again.
+LIMIT_WAIT_SECONDS = 60
+LIMIT_RETRY_SECONDS = 3
+LIMIT_ASKS_FIRST = NOT_SENT + "before it sends a plan, LoonInspect asks the provider for the selected model's input limit, and "
+LIMIT_ACCOUNT_BUSY = (
+    LIMIT_ASKS_FIRST + f"for {LIMIT_WAIT_SECONDS} seconds it could not ask, because another AI request from the account "
+    "that started this investigation was still running. Each account gets one AI request at a time. Wait for that "
+    "answer (it may be in another tab, an Explain this panel, a group proposal, or a script using one of the "
+    "account's API tokens), then retry. The source-backed plan is unchanged."
+)
+LIMIT_NO_ANSWER = (
+    LIMIT_ASKS_FIRST + "that request had no answer in time. Either the provider is slow or not answering, or two other "
+    "AI requests were running, which is as many as LoonInspect sends at a time. Wait for other investigations and "
+    "inventory summaries to finish, then retry. If nothing else is running, send a test prompt in Settings > AI. "
+    "The source-backed plan is unchanged."
 )
 transport_override = None
 
 
 class ResearchRefused(Exception):
     """The plan was not sent to a model, and the sentence says why and what to check."""
+
+
+def _model_name(value):
+    """A model's name as it may be stored, shown on the page and printed in the PDF: one plain line of at most
+    MAX_MODEL_ID_CHARS characters. An endpoint chooses the name a reply carries, and with a loaded-model policy
+    its model list supplies the name that is asked for too."""
+    return (plain_text(value)[:MAX_MODEL_ID_CHARS] or None) if isinstance(value, str) else None
 
 
 def _leaving(value):
@@ -105,7 +132,7 @@ def build_prompt(applications, *, context_tokens):
         # A plan of one application cannot be made smaller, so the sentence does not suggest it.
         remedy = "Build a plan with fewer applications, or select" if len(facts) > 1 else "Select"
         raise ResearchRefused(
-            "AI review priorities were not requested, and nothing was sent: the evidence for this plan's "
+            NOT_SENT + "the evidence for this plan's "
             f"{len(facts)} application{'' if len(facts) == 1 else 's'} is {size:,} bytes, and the selected model's "
             f"input limit of {context_tokens:,} tokens leaves room for {max(available, 0):,} (LoonInspect counts one "
             f"token for each byte and keeps room for its instructions and the reply). {remedy} a model with a larger "
@@ -222,6 +249,31 @@ async def investigate_installomator(apps):
     return results
 
 
+async def _input_limit(db, config, selection, base, destination, host):
+    """The selected model's input limit in tokens, or None when it cannot be verified.
+
+    For a pinned model the limit is read from the provider, a short exchange that the adapter counts as the
+    requesting account's one AI request. While that account has another request running, the adapter refuses
+    at once and holds nothing. An investigation runs in the background and can wait, as its model call does,
+    so it asks again until LIMIT_WAIT_SECONDS have passed. A read that is not answered in time is not repeated,
+    because every try holds the account's turn for as long as it waits. Both ends have their own sentence."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LIMIT_WAIT_SECONDS
+    while True:
+        try:
+            return await selected_window(db, config, selection, base, destination, host, transport_override)
+        except AdapterError as exc:
+            if exc.kind == "timeout":
+                raise ResearchRefused(LIMIT_NO_ANSWER) from exc
+            if exc.kind != "busy":
+                raise
+            if loop.time() >= deadline:
+                raise ResearchRefused(LIMIT_ACCOUNT_BUSY) from exc
+            # Nothing is open on the database while it waits, as when the public evidence is fetched.
+            await db.commit()
+            await asyncio.sleep(LIMIT_RETRY_SECONDS)
+
+
 async def ai_priorities(db, snapshot, requested_provider):
     config = await chosen_config(db, Provider(requested_provider))
     provider = Provider(config.provider)
@@ -243,7 +295,7 @@ async def ai_priorities(db, snapshot, requested_provider):
         transport=transport_override,
     )
     model = selected(selection)
-    window = await selected_window(db, config, selection, base, destination, host, transport_override)
+    window = await _input_limit(db, config, selection, base, destination, host)
     if window is None:
         raise ResearchRefused(WINDOW_UNKNOWN)
     # Built before the gate: a plan that is refused here is never sent, so the share log gets no row for it.
@@ -272,10 +324,8 @@ async def ai_priorities(db, snapshot, requested_provider):
     return {
         "status": "completed" if priorities else "unusable",
         "provider": provider.value,
-        "requestedModel": model,
-        # The endpoint chose this string. It is stored, shown on the page and printed in the PDF, so it is
-        # kept to one plain line of the length every other model name has.
-        "reportedModel": (plain_text(result.model)[:MAX_MODEL_ID_CHARS] or None) if isinstance(result.model, str) else None,
+        "requestedModel": _model_name(model),
+        "reportedModel": _model_name(result.model),
         "completedAt": datetime.now(UTC).isoformat(),
         "promptSha256": checksum({"system": SYSTEM, "prompt": prompt}),
         "priorities": priorities or {},

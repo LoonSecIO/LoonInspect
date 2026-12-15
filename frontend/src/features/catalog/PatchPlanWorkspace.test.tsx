@@ -302,7 +302,7 @@ it("shows the AI result and the reply's model name as text, never as markup or a
   ai = { ...ai, reportedModel: undefined };
   fireEvent.click(screen.getByRole("button", { name: "Refresh plans and AI" }));
   expect(await screen.findByText(`openai_compatible · asked · ${detail}`)).toBeTruthy();
-  const refused = "AI review priorities were not requested, and nothing was sent: the evidence for this plan's 50 applications is 71,831 bytes.";
+  const refused = "AI review priorities were not requested, and nothing from this plan was sent: the evidence for this plan's 50 applications is 71,831 bytes.";
   ai = { status: "unavailable", provider: "openai_compatible", detail: refused };
   fireEvent.click(screen.getByRole("button", { name: "Refresh plans and AI" }));
   expect(await screen.findByText(`openai_compatible · ${refused}`)).toBeTruthy();

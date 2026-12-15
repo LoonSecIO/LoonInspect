@@ -427,9 +427,10 @@ The reply must be a JSON object keyed by exactly the plan's app hashes, each map
 four distinct integers from 1 to 7. Anything else is refused whole, a reply over 12,000
 characters included, and the result reads `unusable` with no priorities (P4). Each integer
 names one of the plan's seven steps, and code words it: the page marks those steps "AI review
-priority", and the PDF lists their numbers under "AI-assisted review priorities". The one
-endpoint-chosen string that reaches either is the reply's own model name, stored as one plain
-line of at most 200 characters and shown as text.
+priority", and the PDF lists their numbers under "AI-assisted review priorities". The
+endpoint-chosen strings that reach either are model names: the one the reply carries, and
+with a loaded-model policy the one that was asked for, which the endpoint's own list supplies.
+Each is stored as one plain line of at most 200 characters and shown as text.
 Nothing the reply holds is executed or fetched (P8): Installomator's label is derived from the
 app name by code, and its script is read, never run.
 
@@ -458,8 +459,12 @@ sweep, webhook or outbox path (P7, P9). An organization runs at most two at a ti
 investigation has five minutes and the call 120 seconds, with `max_tokens` 1,800 at
 temperature 0 and the adapter's 1 MiB reply cap. The call is marked background: it does not
 take the account's one turn, and Apple's serial lane lets interactive calls overtake it, but
-it still takes one of the process's two slots. A run still marked running after six minutes,
-as after a restart, reads as interrupted and can be retried.
+it still takes one of the process's two slots. Reading a pinned model's input limit is a short
+exchange before it, and that one does take the requesting account's turn and a slot. While
+the account has another AI request running, the investigation asks again for up to 60
+seconds. When that time is up, or when a read is not answered in time, the AI step ends with
+a sentence that says which. A run still marked running after six minutes, as after a restart,
+reads as interrupted and can be retried.
 
 **What this does not do.** Cleaning takes out what a model could read as its own control
 syntax; it does not stop a name from arguing. An application's name can still persuade a
@@ -469,13 +474,15 @@ bound, so it refuses plans a tokenizer would fit. Apple's on-device model at 4,0
 (macOS 26) has room for no typical application once the reply's 1,800 are kept, and at 8,192
 (macOS 27.3) for about three; a 32,768-token model takes about twenty. A result stored
 before #1143 keeps the model name it stored, at whatever length, until the plan is
-investigated again. The snapshot, the page and the PDF show names as inventory held them, as
-text on the page and escaped in the PDF.
+investigated again. With a loaded-model policy the request and the share-log row carry the
+model's name as the endpoint listed it, at most 200 characters; only the copy stored with the
+result is made one plain line. The snapshot, the page and the PDF show names as inventory held
+them, as text on the page and escaped in the PDF.
 
 The tests that hold this (P10): `tests/test_patch_plan_prompt.py` runs §6's injection corpus
 through the builder (T1), holds a fact's keys to the share-log names (T3), and checks the
-budget, both refusals with their lines in the troubleshooting step-through, and the stored
-model name (T5);
+budget, each refusal with its line in the troubleshooting step-through, the wait for the
+account's other request, and both stored model names (T5);
 `tests/test_patch_plan_research_db.py` takes a run through Postgres against a stand-in
 provider, for the share-log row before the first byte, a valid result under `research.ai`
 with its provenance, an invalid reply stored as `unusable`, and a refused plan that sends

@@ -217,10 +217,15 @@ The count is an upper bound, so it refuses some plans a tokenizer would fit. An 
 with one installed build and one catalog option is about 1.4 KB. Apple's on-device model
 has 4,096 tokens on macOS 26, which leaves room for no such application, and 8,192 on
 macOS 27.3, which takes about three. A model with 32,768 tokens takes about twenty, and
-one with 131,072 all fifty. A model whose input limit cannot be read is sent nothing
-either. The share log gets a row only for a request that is sent.
-[Troubleshooting §30](troubleshooting.md#30-installed-application-patch-plans) has both
-refusals.
+one with 131,072 all fifty. A model whose input limit cannot be verified is sent none of
+the plan either. For a pinned model LoonInspect asks the provider for that limit first. That
+request counts as an AI request from the account that started the investigation: while the
+account has another one running, the investigation waits up to 60 seconds for it. It does
+not wait for a provider that is slow to answer. The share log gets an
+`application_patch_plan` row only when the plan is sent; asking for a model's limit is a
+row of its own that lists no fields.
+[Troubleshooting §30](troubleshooting.md#30-installed-application-patch-plans) has each
+refusal.
 
 At most two investigations per organization run concurrently. They have a five-minute
 deadline and survive page navigation. They are process-bound: after restart, a job still
