@@ -1,7 +1,8 @@
 # LoonInspect as a macOS app
 
-Status: **built, 1.2.0**, 2026-11-18 (packaged as 1.0.0 on 2026-11-10) · Apple silicon, macOS 13
-or later · the files are under [`macos/`](../macos/README.md) · when it will not open or start,
+Status: **built, 1.2.0**, 2026-11-18 (packaged as 1.0.0 on 2026-11-10) · Apple silicon, macOS 26
+and 27 from 1.7.0 ([which Macs](#which-macs-it-runs-on)) · the files are under
+[`macos/`](../macos/README.md) · when it will not open or start,
 [`troubleshooting.md`](troubleshooting.md) §25 · its limits, [KNOWN_ISSUES.md](../KNOWN_ISSUES.md)
 §10 · built and checked on one Mac (macOS 27.3, Xcode 27.2, Swift 6.4): the update from 1.1.0
 under [Validation (1.2.0)](#validation-120), the one from 1.0.0 under
@@ -26,6 +27,23 @@ shell hands it this session's ([The first administrator](#the-first-administrato
 It is for an operator who wants to look at a Jamf Pro instance from a laptop without a Docker
 host. It runs while it is open and the Mac is awake, and not otherwise; a fleet whose events must
 reach a SIEM every night runs the container (KNOWN_ISSUES.md §10).
+
+### Which Macs it runs on
+
+From 1.7.0 the app supports Apple silicon Macs on **macOS 26 or 27**, and each release is tested
+on those two ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)). Releases before 1.7.0
+open on macOS 13 or later. This decision covers the Mac that runs the app. The container, and the
+macOS versions LoonInspect inventories and reports on, are unchanged.
+
+- **An older macOS.** From 1.7.0 the app does not open on macOS 25 or older. macOS says *You
+  can't use this version of the application "LoonInspect" with this version of macOS* and starts
+  nothing, so the data stays as the earlier release left it. That Mac keeps its earlier release,
+  which opens the same data. In 1.6.0 and 1.6.1, **Check for Updates…** says the newest version
+  *needs a newer macOS than this Mac has* ([Updates](#updates)). To go back to the earlier release,
+  follow [`troubleshooting.md`](troubleshooting.md) §25, step 1.
+- **A newer macOS.** The app does not refuse one, because `LSMinimumSystemVersion` sets only the
+  oldest. macOS 28 and later are unsupported until a release names them. Scope a deployment to 26
+  and 27 by name: a minimum version alone includes every later release.
 
 ### Using the app on this Mac
 
@@ -431,6 +449,19 @@ is read only when `UPDATE_FEED_URL` in the app's own environment names its feed,
 accepted; the key decides either way. Another feed and key go into a build only when it is signed
 ad-hoc (`UPDATE_FEED_CONFIG`, for a walk with a throwaway key); `build-app.sh` refuses them for any
 other identity, and every build says which values it stamped.
+
+**A Mac on a macOS the newest release does not open on** ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)).
+The feed's item names the oldest macOS its update opens on, `sparkle:minimumSystemVersion`.
+Sparkle's `generate_appcast` copies it from the bundle's `LSMinimumSystemVersion`. The release
+check (`macos/scripts/update_feed.py`) refuses a feed whose item names none, or a different one
+from the committed `Info.plist`. Sparkle passes over an item whose minimum is above the Mac's
+macOS. So from 1.7.0, an app on macOS 25 or older is offered nothing, and **Check for Updates…**
+answers with LoonInspect's own sheet: *The newest version LoonInspect's signed update feed
+offers, 1.7.0 (…), needs a newer macOS than this Mac has, so there is nothing to install here.
+1.6.1 (…) stays installed.* 1.6.0 and 1.6.1 carry that sentence. The daily check sends no macOS
+version, so on such a Mac the banner and **Settings › Support › Updates** still name the newer
+release, and their **Check for Updates…** leads to the same sheet. A disk image installed by hand
+then does not open ([Which Macs it runs on](#which-macs-it-runs-on)).
 
 **Taking an update, in the app.** Sparkle's standard windows carry the path that works: the
 update found (**Install Update**, **Skip This Version**), the download and its check, then
