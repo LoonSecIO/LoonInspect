@@ -1602,7 +1602,22 @@ export const en = {
       unlistedNone: "No Jamf Patch title matches this app, so there is no Jamf list to compare against.",
       unlistedTitleLoading: "Reading Jamf's list…",
       unlistedAllCarried: (titles: number) =>
-        `Every version Jamf lists for ${titles === 1 ? "this title" : `these ${titles} titles`} is running somewhere in the fleet.`
+        `Every version Jamf lists for ${titles === 1 ? "this title" : `these ${titles} titles`} is running somewhere in the fleet.`,
+      // The same, said under the line naming the titles that could not be read: about the
+      // titles that were, and never "this title" right after a title it is not about.
+      unlistedOthersCarried: (titles: number) =>
+        `Every version Jamf lists for ${titles === 1 ? "the other title" : `the other ${titles} titles`} is running somewhere in the fleet.`,
+      // #1135: a matched title whose own read failed. The titles that were read are still
+      // compared; this names each one that was not, then where to look (troubleshooting §6
+      // step 8). Never "incomplete" alone — that names no title and no next step.
+      titlesUnread: (n: number) =>
+        n === 1
+          ? "This Jamf title could not be read, so its versions are missing from this comparison:"
+          : `${n} Jamf titles could not be read, so their versions are missing from this comparison:`,
+      titlesUnreadCheck: (n: number): string =>
+        n === 1
+          ? "Open the title to read it again. If it fails there too, follow troubleshooting.md §6 step 8."
+          : "Open each title to read it again. If that fails there too, follow troubleshooting.md §6 step 8."
     }
   },
   catalog: {

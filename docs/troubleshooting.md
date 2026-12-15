@@ -204,6 +204,7 @@ words nobody sees.
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
+| An application record saying a Jamf title *could not be read, so … versions are missing from this comparison* | §6 step 8 |
 | *… is available, and this build does not contain it.* — the update notice | §10 |
 | *The last check, … did not get an answer.* above the Fleet catalog table | §27 step 3 |
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
@@ -1472,6 +1473,25 @@ second asks the configured address.
    though **Sync now** (step 1) still refreshes it — the button calls the same work
    directly rather than through the clock.
 
+8. **An application record says a Jamf title *could not be read, so its versions are
+   missing from this comparison*.** The record's last block compares the versions Jamf
+   lists for each matched title with the builds the fleet runs, and it reads each title on
+   its own. The titles that were read are still compared; the line names every one that was
+   not, by name and title ID, and links it. Open that link: the title's page makes the same
+   read (`GET /api/jamf-patch/titles/{id}`).
+   - The title's page loads → the record's read failed in passing. Reload the record.
+   - The title's page fails too → read what the container answered:
+     `docker compose logs app --since 30m | grep '"/api/jamf-patch/titles/'`.
+     - `"status_code": 404` → the catalog holds no title with that ID, although a build on
+       this record is matched to it. Press **Sync now** (step 1) and reload the record; if it
+       still names the title, that is reportable state **J**, with the title ID.
+     - `"status_code"` of 500 or more, or `"message": "request failed"` with a traceback →
+       the app failing the read: reportable state **J**, with that line.
+     - `"status_code": 200` → the answer never reached the page; look at what sits between
+       ([a proxy in front](#a-proxy-in-front-answers-for-itself)).
+     - No line for the title at all → the read never reached this container: it was
+       restarting or unreachable. Reload once `curl -si $BASE/api/health` answers.
+
 **J.** A refresh that reports no error leaves the table saying *No Jamf Patch titles
 synced yet.*, a title Jamf publishes stays missing from the list with *Only titles with
 devices* unticked for more than a day, a press of **Sync now** writes nothing to the
@@ -1479,9 +1499,11 @@ container log while `/api/health` answers, a press answers *Sync failed. Try aga
 leaves a `request failed` traceback that no sentence in step 2 covers, or — the one where
 the sync did happen — a
 title LoonInspect matches against still reads 0 devices after a sweep while **Devices ›
-Applications** lists its bundle identifier (step 6). Report what the *Synced* column
-shows, the bundle identifier and the title's name if that was the symptom, the output of
-`docker compose logs app --since 1h`, and the build from Settings › Support.
+Applications** lists its bundle identifier (step 6), or a title an application record
+cannot read answers 404 after a refresh or fails with a 500 (step 8). Report what the
+*Synced* column shows, the bundle identifier and the title's name if that was the symptom
+(the title ID for step 8), the output of `docker compose logs app --since 1h`, and the
+build from Settings › Support.
 
 ## 7. "Jamf Pro webhooks are not arriving"
 
