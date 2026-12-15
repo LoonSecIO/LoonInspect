@@ -383,10 +383,11 @@ it("asks once for presses that land before the table renders the first, and agai
   const view = render(table({ page: 1 }, { onPageChange }));
   await screen.findByRole("link", { name: device.hostname });
   // A Chromium double-click lands both presses before the router renders the page the first
-  // asked for, where `idle` would say so: each pushed its own history entry. The second comes
-  // a task or more after the first, and the render can take longer than that.
+  // asked for, where `idle` would say so: each pushed its own history entry. The pager stays
+  // idle until the table renders, not for a set time: here the second press comes 300 ms after
+  // the first, as in a slow double-click, and nothing renders in between.
   fireEvent.click(button(words.next));
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await new Promise(resolve => setTimeout(resolve, 300));
   fireEvent.click(button(words.next));
   expect(onPageChange.mock.calls).toEqual([[2]]);
   // Once the page it asked for is in, the pager answers again.
@@ -454,21 +455,27 @@ describe("paging through the browser's own history", () => {
     expect(pageAsked()).toEqual(["1", "2"]);
   });
 
-  it("pages again after Back lands before the router renders the press", async () => {
+  it("pages again after each Back that lands before the router renders the press", async () => {
     await firstPage();
     // The router takes the push and the pop together and arrives where it already is, a page it
-    // reached by loading, so nothing below it renders again.
-    await act(async () => {
+    // reached by loading, so nothing below it renders again. Every such Back frees the pager, not
+    // only the first: the operator can press and go Back again before anything renders.
+    const pressThenBack = () => act(async () => {
       const popped = new Promise(resolve => window.addEventListener("popstate", resolve, { once: true }));
       fireEvent.click(button(words.next));
       window.history.back();
       await popped;
     });
+    await pressThenBack();
     expect(window.location.search).toBe("?page=1");
     expect(screen.getByText(words.pageOf(1, 3))).toBeTruthy();
     expect(asked).toEqual([2]);
-    fireEvent.click(button(words.next));
+    await pressThenBack();
+    expect(window.location.search).toBe("?page=1");
+    expect(screen.getByText(words.pageOf(1, 3))).toBeTruthy();
     expect(asked).toEqual([2, 2]);
+    fireEvent.click(button(words.next));
+    expect(asked).toEqual([2, 2, 2]);
     await screen.findByText(words.pageOf(2, 3));
     expect(window.location.search).toBe("?page=2");
     expect(pageAsked()).toEqual(["1", "2"]);
