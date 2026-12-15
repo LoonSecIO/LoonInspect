@@ -31,11 +31,17 @@ it("carries exactly the device filter to the Catalog and Jamf Patch tabs", async
   expect((await screen.findByRole("link", { name: en.jamfPatch.tabLabel })).getAttribute("href")).toBe("/devices/applications/jamf-patch" + scoped);
 });
 
-it.each(["invalid", ""])("refuses an unreadable device filter (%j) before any tab or page", raw => {
+it.each(["invalid", ""])("refuses an unreadable device filter (%j) in the tab's place, under the section's heading and tabs", raw => {
   open("/devices/applications/catalog?" + new URLSearchParams({ deviceScope: raw }));
   expect(screen.getByRole("alert").textContent).toBe(en.scopeBar.invalid);
   expect(screen.queryByText("catalog page")).toBeNull();
-  expect(screen.queryByRole("link", { name: en.catalog.tabLabel })).toBeNull();
+  // The page still says where it is: its heading, and the tabs, each keeping the filter as
+  // given so the tab it opens refuses it in the same words (#1072).
+  expect(screen.getByRole("heading", { level: 1, name: en.applications.title })).toBeTruthy();
+  expect(screen.getByRole("link", { name: en.catalog.tabLabel }).getAttribute("href")).toBe(
+    "/devices/applications/catalog?" + new URLSearchParams({ deviceScope: raw }));
+  expect(screen.getByRole("link", { name: en.applications.tabInstalled })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(screen.getByRole("alert")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it.each([

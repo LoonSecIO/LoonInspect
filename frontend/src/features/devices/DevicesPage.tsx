@@ -94,10 +94,13 @@ export function DevicesPage() {
   const canExport = useHasPermission(PERMISSIONS.DEVICE_READ);
   const back = resultsLink(location, "/devices/applications");
 
-  function renderActions({ corpusAsOf, total }: DeviceTableAnswer, tableQuery: DeviceFilters) {
+  function renderActions({ corpusAsOf, total, loading }: DeviceTableAnswer, tableQuery: DeviceFilters) {
     const exportQuery = deviceFilterParams(tableQuery).toString();
-    return <InventoryPanel title={total === null ? t.devices.title :
-      <span role="status">{filter.scope ? t.scopeBar.matches(total) : t.scopeBar.matchingDevices(total)}</span>}
+    // The count, or what stands in its place, in one live region that stays mounted as the
+    // answer changes (as on Changes). Never the page heading again (#1072): a load, a failed
+    // load and a refusal each said "Devices" under the "Devices" above it.
+    return <InventoryPanel title={<span role="status">{loading ? t.devices.loading : total === null ? "—" :
+      filter.scope ? t.scopeBar.matches(total) : t.scopeBar.matchingDevices(total)}</span>}
       hint={<>{total !== null && <p>{corpusLine(t, locale, corpusAsOf)}</p>}<p>{c.scoped}</p></>}
       actions={<div className="flex flex-wrap items-center gap-3">
         {back.restores && <Link className="underline" to={back.to} state={back.state}>{c.results}</Link>}
@@ -162,6 +165,9 @@ export interface DeviceTableAnswer {
   /** The Macs matching this query. Null while it is being asked or was refused: the last
    *  question's count is not this one's, and a slot that printed it would say it was. */
   total: number | null;
+  /** Whether the question is still being asked, which is the null `total` a slot can say
+   *  "Loading" for; the other null is a failed load or a refusal. */
+  loading: boolean;
 }
 
 interface DeviceTableProps {
@@ -345,7 +351,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
 
   return (
     <>
-      {actions?.({ corpusAsOf, total: loading || error ? null : total }, filters)}
+      {actions?.({ corpusAsOf, total: loading || error ? null : total, loading }, filters)}
 
       <div className="overflow-x-auto rounded-lg border bg-card" tabIndex={0} role="region" aria-label={t.devices.title}>
         <table className="w-full text-sm" aria-busy={loading || undefined}>

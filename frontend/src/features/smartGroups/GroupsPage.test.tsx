@@ -106,7 +106,9 @@ it("opens counted members on their own membership and leaves a zero unlinked", a
     "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope }),
     "/devices/groups/7/41?" + new URLSearchParams({ deviceScope: scope, membership: "in" })
   ]);
-  expect(within(row).getByRole("link", { name: `Alpha · ${w.members} (2)` })).toBeTruthy();
+  // The count is in the link's name as well as its text, outside parentheses, so a speech
+  // command for the number it shows finds it (WCAG 2.5.3, axe label-content-name-mismatch).
+  expect(within(row).getByRole("link", { name: `Alpha · ${w.members}: 2` }).textContent).toBe("2");
   const empty = screen.getByRole("rowheader", { name: "Beta" }).closest("tr")!;
   expect(within(empty).getAllByRole("cell")[2].textContent).toBe("0");
   expect(within(empty).queryByRole("link", { name: /Members/ })).toBeNull();

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
+import { ApiError, apiRequest } from "@/config/api";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { DevicesPage } from "./DevicesPage";
@@ -39,6 +39,30 @@ it("keeps More filters open while the operator clears the last value in it", asy
   fireEvent.change(screen.getByPlaceholderText(en.devices.departmentPlaceholder), { target: { value: "Studio" } });
   await waitFor(() => expect(query().get("department")).toBe("Studio"));
   expect(details.open).toBe(true);
+});
+
+it.each([
+  ["a failed load", new ApiError(500, "Internal Server Error", null)],
+  ["a refusal", new ApiError(422, "The device filter names no field.", { detail: "The device filter names no field." })]
+])("holds the count's place in one status while loading and after %s, never the heading again", async (_, failure) => {
+  let fail: (reason: unknown) => void = () => {};
+  vi.mocked(apiRequest).mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+  render(<MemoryRouter initialEntries={["/devices"]}><LocaleProvider><DevicesPage /></LocaleProvider></MemoryRouter>);
+  // "Devices" is the heading's word, said once (#1072); the panel under it speaks for the count.
+  const status = screen.getByText(en.devices.loading, { selector: "[role=status]" });
+  expect(screen.getAllByText(en.devices.title)).toHaveLength(1);
+  // The list is asked after the table's debounce.
+  await waitFor(() => expect(apiRequest).toHaveBeenCalled());
+  fail(failure);
+  await waitFor(() => expect(status.textContent).toBe("—"));
+  expect(status.isConnected).toBe(true);
+  expect(screen.getAllByText(en.devices.title)).toHaveLength(1);
+});
+
+it("puts the count in the same status once the list answers", async () => {
+  open("");
+  const status = screen.getByText(en.devices.loading, { selector: "[role=status]" });
+  await waitFor(() => expect(status.textContent).toBe(en.scopeBar.matchingDevices(0)));
 });
 
 it("keeps Back to results through the filter bar and both chips", async () => {

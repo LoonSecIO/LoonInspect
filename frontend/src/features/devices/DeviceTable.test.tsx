@@ -168,13 +168,32 @@ it("hands the slot the answer above the table, and never the last question's cou
   vi.mocked(apiRequest).mockResolvedValue(answer([], 3, "2026-01-01T00:00:00Z"));
   const { seen, actions } = watched();
   const view = render(table({ page: 1 }, { actions }));
-  expect(seen.at(-1)).toEqual({ corpusAsOf: null, total: null });
+  expect(seen.at(-1)).toEqual({ corpusAsOf: null, total: null, loading: true });
   await screen.findByText(words.total(3));
-  expect(seen.at(-1)).toEqual({ corpusAsOf: "2026-01-01T00:00:00Z", total: 3 });
+  expect(seen.at(-1)).toEqual({ corpusAsOf: "2026-01-01T00:00:00Z", total: 3, loading: false });
   expect(button("Example action").compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getAllByRole("columnheader")).toHaveLength(9);
   view.rerender(table({ page: 2 }, { actions }));
-  expect(seen.at(-1)).toEqual({ corpusAsOf: "2026-01-01T00:00:00Z", total: null });
+  expect(seen.at(-1)).toEqual({ corpusAsOf: "2026-01-01T00:00:00Z", total: null, loading: true });
+});
+
+it("stops hearing the window when it goes, each listener as it was added", () => {
+  vi.mocked(apiRequest).mockResolvedValue(answer([device]));
+  const added = vi.spyOn(window, "addEventListener");
+  const removed = vi.spyOn(window, "removeEventListener");
+  const capture = (options?: boolean | EventListenerOptions) => typeof options === "boolean" ? options : !!options?.capture;
+  try {
+    const view = render(table({}));
+    const heard = added.mock.calls.map(([type, listener, options]) => [type, listener, capture(options)]);
+    expect(heard.map(([type]) => type)).toEqual(expect.arrayContaining(["wheel", "touchmove", "pointerdown", "keydown", "popstate"]));
+    view.unmount();
+    // A listener added in the capture phase is only removed in it: removed without, it stays.
+    const gone = removed.mock.calls.map(([type, listener, options]) => [type, listener, capture(options)]);
+    for (const listener of heard) expect(gone).toContainEqual(listener);
+  } finally {
+    added.mockRestore();
+    removed.mockRestore();
+  }
 });
 
 it("renders the caller's column under its header, sends the whole query, and pages both ways", async () => {

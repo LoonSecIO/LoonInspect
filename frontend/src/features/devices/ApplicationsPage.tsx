@@ -65,7 +65,6 @@ export function ApplicationsPage() {
     };
   }, []);
 
-  if (filter.scope === null) return <ScopeBar filter={filter} total={null} />;
   return (
     <section className="space-y-6">
       <div>
@@ -101,12 +100,17 @@ export function ApplicationsPage() {
         )}
       </div>
 
-      {/* Not on the Catalog, whose own filter editor already shows the device filter (#1072). */}
-      {pathname !== "/devices/applications" && pathname !== "/devices/applications/catalog" &&
-        !pathname.startsWith("/devices/applications/fleet-catalog") &&
-        <AppliedScope note={pathname.startsWith("/devices/applications/jamf-patch") ? inventoryCopy[locale].whole :
-          inventoryCopy[locale].recordScope} />}
-      <Outlet />
+      {/* A device filter no tab can read is refused in the tab's place, under the section's own
+          heading and tabs, so the page still says where it is (#1072). The sidebar keeps a
+          malformed filter on purpose, and this is where it lands. */}
+      {filter.scope === null ? <ScopeBar filter={filter} total={null} /> : <>
+        {/* Not on the Catalog, whose own filter editor already shows the device filter (#1072). */}
+        {pathname !== "/devices/applications" && pathname !== "/devices/applications/catalog" &&
+          !pathname.startsWith("/devices/applications/fleet-catalog") &&
+          <AppliedScope note={pathname.startsWith("/devices/applications/jamf-patch") ? inventoryCopy[locale].whole :
+            inventoryCopy[locale].recordScope} />}
+        <Outlet />
+      </>}
     </section>
   );
 }

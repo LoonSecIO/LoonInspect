@@ -124,7 +124,7 @@ function Census({ scope }: { scope: string | null }) {
           {([["in", w.members, row.members], ["not_in", w.notMembers, row.notMembers], ["unknown", w.unknown, row.unknown]] as const)
             .map(([state, label, count]) => <td key={state} className="px-3 py-2 tabular-nums">
               {count ? <Link className="underline" state={resultsState(location)} to={groupHref(row, state)}
-                aria-label={`${row.name ?? row.id} · ${label} (${count})`}>{count}</Link> : count}
+                aria-label={`${row.name ?? row.id} · ${label}: ${count}`}>{count}</Link> : count}
             </td>)}
           {[row.criteriaCount,
             row.lastDefinitionChange && new Date(row.lastDefinitionChange).toLocaleString(locale), row.costRank].map((v, i) =>
