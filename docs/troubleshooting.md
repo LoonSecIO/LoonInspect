@@ -4611,7 +4611,40 @@ Start in **Settings → AI connections**, with the intended organization selecte
     Read the pagination scope: fleet totals cover the full report, while device details
     can describe only the returned interval page. Missing assessment remains unknown,
     not zero findings.
-12. **The operation still cannot complete, or the helper reports an unsupported response.**
+12. **A patch plan, patch delay, attribute or group tool refuses in a sentence of its own.**
+    For these tools a refusal can mean something narrower than the general sentences say, so
+    the tool words it. The route's own sentence never reaches the assistant.
+    - *The patch delay comparison is refused for this app, track, source or window.* The
+      patch-policy data has not arrived, is old or was refused (§32). Or the data names no
+      such app or track, the chosen source cannot date the track, nothing is left of the
+      window, or the walk did not pass its check (§33). `list_patch_delay_apps` returns
+      `feed.state`, the apps and their tracks, and each source's state word, and
+      **Posture → Vulnerabilities → Patch policy** prints the sentence that says which.
+    - *The patch-policy data changed while this page was read.* A page of CVE rows was read
+      on either side of new data. Request the page again.
+    - *This attribute's values are not available to this connection.* For an extension
+      attribute, value charts are off for its definition: an administrator checks **Allow
+      value charts** for it in **Devices → Attributes** (§35 step 2). For any other
+      attribute, follow step 8.
+    - *The attribute was not found in this organization.* The key is mistyped, or its
+      definition is quarantined or was removed. `list_attributes` returns each key as the
+      attribute tools take it.
+    - *The group was not found on that connection.* A group ID belongs to its connection:
+      `list_groups` returns `mdmConnectionId` and `id` as a pair. For a group that list does
+      not have, or a group catalog read that Jamf denied, follow **A group is missing from
+      Devices › Groups** in §15: it names the run-log lines and the Jamf API role's
+      privileges to check.
+    - *The patch plan was not found in this organization.* The ID is not one of this
+      organization's saved plans. Check it with `list_patch_plans`, and check the
+      organization selected in **Settings → AI connections**.
+    - The assistant lists patch plans and has no `get_patch_plan` tool. Reading a plan also
+      needs **Read vulnerability findings**, because a plan carries the finding counts it
+      saved. Follow step 8.
+    - A plan's `researchStatus` stays `running` long after `researchStartedAt`. The
+      investigation stopped, and the tool's read changes nothing. Open the plan in **Patch
+      Plans**: that records it as interrupted, and the investigation can be run again there
+      (§30).
+13. **The operation still cannot complete, or the helper reports an unsupported response.**
     Update the app and helper together and reconnect the client. Read the local backend
     log (**LoonInspect → Show Logs in Finder**) or `docker compose logs app`, using the
     request ID from the failure. If it persists, report it through §8 with the build,
