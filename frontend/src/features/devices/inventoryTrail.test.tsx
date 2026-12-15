@@ -8,6 +8,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError, apiRequest } from "@/config/api";
 import { AttributeDetail } from "@/features/attributes/AttributeDetail";
+import { AttributesPage } from "@/features/attributes/AttributesPage";
 import { ChangesPage } from "@/features/changes/ChangesPage";
 import { useAuthStore } from "@/features/auth/store";
 import { PERMISSIONS, type AuthUser } from "@/features/auth/types";
@@ -41,7 +42,7 @@ const assetTag = { definitionId: "5", name: "Asset tag", values: ["A1"], source:
 const build = { id: 1, name: "Editor.app", bundleId: "com.example.editor", appHash: "editor", versionHash: "build", version: "3.1",
   firstSeenAt: null, lastSeenAt: null, jamfTitleIds: [], jamfTitles: [], patchState: null, deviceCount: 2, vuln: { assessment: "off" }, vulnUpdate: null };
 const alpha = { mdmConnectionId: 7, id: "41", name: "Alpha", smartGroup: true, siteId: null, members: 2, notMembers: 1, unknown: 0,
-  criteriaCount: 0, lastDefinitionChange: null, costRank: null, departedAt: null };
+  criteriaCount: 1, lastDefinitionChange: null, costRank: null, departedAt: null };
 
 function serve(answers: Record<string, () => Promise<unknown>> = {}) {
   vi.mocked(apiRequest).mockImplementation(async (path: string) => {
@@ -59,8 +60,10 @@ function serve(answers: Record<string, () => Promise<unknown>> = {}) {
     if (pathname === "/catalog/lookup" || pathname === "/mdm/status") return [];
     if (pathname === "/groups") return { items: [alpha] };
     if (pathname === "/groups/7/41") return { name: "Alpha", mdmConnectionId: 7, id: "41", kind: "smart", siteId: null, jamfUrl: null,
-      catalogStatus: null, departedAt: null, criteria: [], criterionAttributes: {}, attributeKey: "group:7:41", members: 2, notMembers: 1, unknown: 0 };
-    if (pathname === "/attributes") return [{ key: "ea:7:5", label: "Asset tag", departed: false, chartable: true, origin: "jamf_extension_attribute" }];
+      catalogStatus: null, departedAt: null, criteria: [{ name: assetTag.name, searchType: "is", value: "A1" }],
+      criterionAttributes: { [assetTag.name]: "ea:7:5" }, attributeKey: "group:7:41", members: 2, notMembers: 1, unknown: 0 };
+    if (pathname === "/attributes") return [{ key: "ea:7:5", label: "Asset tag", origin: "jamf_extension_attribute", section: "extension_attributes",
+      dataType: "string", level: "normal", tracked: true, departed: false, chartable: true }];
     if (pathname.endsWith("/breakdown")) return { rows: [{ value: "A1", count: 1 }], total: 1, noValue: 0, notReported: 0, otherDevices: 0,
       otherValues: 0, distinctCount: 1, multiValued: false, unique: false };
     if (pathname.endsWith("/history")) return { since: null, reason: "no_changes_recorded", values: [], days: [] };
@@ -97,6 +100,7 @@ const routes = {
     <Route path="cost" element={<p>cost page</p>} />
     <Route path=":connectionId/:groupId" element={<GroupDetailPage />} />
   </Route>,
+  directory: <Route path="/devices/attributes" element={<AttributesPage />} />,
   attribute: <Route path="/devices/attributes/:key" element={<AttributeDetail />} />,
   changes: <Route path="/devices/changes" element={<ChangesPage />} />
 };
@@ -116,8 +120,20 @@ it.each([
     lands: "/devices", link: () => screen.findByRole("link", { name: "10" }), to: "/devices?" + new URLSearchParams({ appHash: "editor", deviceScope: scope }) },
   { name: "an app record's carriers", path: "/devices/applications/editor", search: scoped({ q: "Editor" }), page: routes.record, lands: "/devices",
     link: () => screen.findByRole("link", { name: en.applications.record.allCarriers }), to: null },
+  { name: "a build's carriers on an app record", path: "/devices/applications/editor", search: scoped({ q: "Editor" }), page: routes.record, lands: "/devices",
+    link: () => screen.findByRole("link", { name: en.applications.record.carriers }),
+    to: "/devices?" + new URLSearchParams({ appHash: "editor", versionHash: "build", deviceScope: scope }) },
+  { name: "an installed app's name", path: "/devices/applications", search: scoped({ q: "Editor", page: "2" }), page: routes.installed,
+    lands: "/devices/applications/:appHash", link: () => screen.findByRole("link", { name: editor.name }), to: "/devices/applications/editor" + scoped({ q: "Editor" }) },
+  // The row itself opens the record too: a press on a cell that holds no link.
+  { name: "an installed app's row", path: "/devices/applications", search: scoped({ q: "Editor", page: "2" }), page: routes.installed,
+    lands: "/devices/applications/:appHash", link: () => screen.findByText(editor.bundleId), to: "/devices/applications/editor" + scoped({ q: "Editor" }) },
+  { name: "an attribute in the directory", path: "/devices/attributes", search: scoped({ q: "Asset" }), page: routes.directory,
+    lands: "/devices/attributes/:key", link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() },
   { name: "a census group", path: "/devices/groups", search: scoped({ q: "Alp", sort: "members" }), page: routes.census,
-    lands: "/devices/groups/:connectionId/:groupId", link: () => screen.findByRole("link", { name: alpha.name }), to: "/devices/groups/7/41" + scoped() }
+    lands: "/devices/groups/:connectionId/:groupId", link: () => screen.findByRole("link", { name: alpha.name }), to: "/devices/groups/7/41" + scoped() },
+  { name: "a group's criterion", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/attributes/:key",
+    link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() }
 ])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to }) => {
   signIn();
   open(path, search, earlier, <>{page}<Route path={lands} element={<p>landed</p>} /></>);
@@ -155,6 +171,8 @@ it.each([
   { name: "a Mac", path: "/devices/1", search: scoped(), page: routes.mac, parent: ["/devices/applications/editor", scoped()], lands: "/devices/applications/:appHash" },
   { name: "a Mac it could not read", path: "/devices/1", search: scoped(), page: routes.mac, parent: ["/devices/applications/editor", scoped()],
     lands: "/devices/applications/:appHash", answers: unread("/devices/1") },
+  { name: "a Mac opened from an attribute", path: "/devices/1", search: scoped(), page: routes.mac, parent: ["/devices/attributes/ea%3A7%3A5", scoped()],
+    lands: "/devices/attributes/:key" },
   { name: "Changes", path: "/devices/changes", search: scoped(), page: routes.changes, parent: ["/devices/1", scoped()], lands: "/devices/:deviceId" },
   { name: "an app record", path: "/devices/applications/editor", search: scoped(), page: routes.record, parent: ["/devices/1", scoped()], lands: "/devices/:deviceId" },
   { name: "an app record it could not read", path: "/devices/applications/editor", search: scoped(), page: routes.record, parent: ["/devices/1", scoped()],
