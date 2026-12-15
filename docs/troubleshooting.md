@@ -4587,7 +4587,10 @@ Start in **Settings → AI connections**, with the intended organization selecte
    the authenticated `/mcp` request to the app. LoonInspect has no MCP OAuth sign-in flow.
 8. **A tool is missing, unavailable, or its arguments are invalid.** Recheck the token's
    selected capabilities and its owner's current role. Discovery hides tools outside
-   that grant. Reconnect after changing access. For argument errors, use the tool's
+   that grant. A tool whose answer carries findings also needs **Read vulnerability
+   findings**: with **Read applications and patch catalog** but not that one, a connection
+   is offered no `list_applications`, `get_application` or `search_catalog`. Reconnect after
+   changing access. For argument errors, use the tool's
    published schema: integer IDs and page sizes, dates with timezones, and returned app
    hashes or job IDs. Inventory sweep results use `jobID`; polling tools accept `job_id`.
    An MCP-only credential used against a normal REST URL is deliberately refused.

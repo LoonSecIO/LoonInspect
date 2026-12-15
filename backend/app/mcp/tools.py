@@ -872,10 +872,14 @@ _SPECS = [
     ),
     _route(
         "list_applications",
-        "Search applications grouped across installed versions. Device counts are distinct Macs, not finding counts.",
+        "Search applications grouped across installed versions, each with its known findings by severity. Device "
+        "counts are distinct Macs, not finding counts. An off or unknown_app assessment is not a clean result.",
         Search,
-        (Permission.APP_READ,),
-        _APPS,
+        # The route asks for app:read alone. Each application it lists carries its finding summary,
+        # and a grant picks its scopes one by one, so this asks for vuln:read as well, the way
+        # get_patch_plan does.
+        (Permission.APP_READ, Permission.VULN_READ),
+        (*_APPS, "vulnerability assessments", "corpus date and release"),
         "/api/applications",
         query_names=_PAGE_QUERY,
     ),
