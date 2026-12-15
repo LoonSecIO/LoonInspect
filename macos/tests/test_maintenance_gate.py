@@ -94,6 +94,10 @@ class MaintenanceGate(unittest.TestCase):
             self.assertIn(starter, rest)
 
     def test_the_app_looks_for_the_gate_where_the_installer_reserves_it(self):
+        # The app names the path once, above the end of its check. The other tests move that one path and
+        # watch the check follow it.
+        head, _ = opening()
+        self.assertIn(f'"{GATE}"', head)
         mgmt = (MAC / "mgmt/main.swift").read_text()
         self.assertIn(f'let gate = volume + "{GATE}"', mgmt)
         self.assertIn('let volume = ""', (MAC / "mgmt/Platform.swift").read_text())

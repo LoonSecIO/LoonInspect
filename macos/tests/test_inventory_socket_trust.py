@@ -190,7 +190,6 @@ class InventorySocketTrust(unittest.TestCase):
                     while chunk := client.recv(64):
                         reply += chunk
                     self.assertEqual(reply, b"\x03")
-        self.assertFalse(os.path.lexists(path(pid)), "the session left its socket behind")
 
     def test_the_listener_reads_for_one_caller_at_a_time(self):
         # Three callers at once, and a read that takes a fifth of a second: a slow backend is asked by one

@@ -79,8 +79,10 @@ class Workbench:
                 "CFBundleShortVersionString": "1.6.1", "CFBundleVersion": BUILD}
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         (self.app / "Contents/MacOS/LoonInspect").write_text("not a real executable\n")
-        (self.app / "Contents/MacOS/LoonInspect").chmod(0o755)
         self.manifest(tree="clean", commit=COMMIT)
+        # Modes set here and not left to this process's umask: the package carries them as they are.
+        for path in (self.app, *self.app.rglob("*")):
+            path.chmod(0o755 if path.is_dir() or path.name == "LoonInspect" else 0o644)
         self.log = self.root / "asked"
         self.log.mkdir()
         self.stand_ins = self.root / "stand-ins"
@@ -180,14 +182,18 @@ class TestPackage(unittest.TestCase):
         )
         for tool in ("looninspectctl", "looninspect-mgmt"):
             self.assertEqual(entries.get(f"./Library/LoonInspect/bin/{tool}"), ["100755", "0/0"], tool)
-        # Everything LoonInspect installs. The folders above it (/Applications, /Library) are the system's,
-        # and how pkgbuild lists those is Apple's to decide, not this package's.
+        # Everything LoonInspect installs is root's, whoever built the package. The folders above it
+        # (/Applications, /Library) are the system's, and how pkgbuild lists those is Apple's to decide.
         installed = {name: entry for name, entry in entries.items()
                      if name.startswith(("./Applications/LoonInspect.app", "./Library/LoonInspect"))}
         self.assertGreater(len(installed), 5, sorted(entries))
-        for name, (mode, owner) in installed.items():
+        for name, (_, owner) in installed.items():
             self.assertEqual(owner, "0/0", name)
-            self.assertEqual(int(mode, 8) & 0o022, 0, f"{name} is writable by its group or by everyone")
+        # The app is carried as it was built: the script changes no mode inside it. The stand-in's are set
+        # above (755 and 644), so nobody but root may write any of it. A real app's are build-app.sh's to hold.
+        for path in (self.bench.app, *self.bench.app.rglob("*")):
+            name = "./Applications/" + str(path.relative_to(self.bench.build))
+            self.assertEqual(entries[name][0], format(path.lstat().st_mode, "o"), name)
 
     def test_the_payload_is_the_app_and_the_two_tools_and_starts_nothing_at_login_or_boot(self):
         payload = self.expanded / "Payload"
@@ -197,9 +203,8 @@ class TestPackage(unittest.TestCase):
             "Applications", "Applications/LoonInspect.app", "Library", "Library/LoonInspect", "Library/LoonInspect/bin",
             "Library/LoonInspect/bin/looninspect-mgmt", "Library/LoonInspect/bin/looninspectctl",
         ])
-        for path in payload.rglob("*"):
-            for part in path.relative_to(payload).parts:
-                self.assertNotIn(part, ("LaunchAgents", "LaunchDaemons", "StartupItems", "LoginItems", "PrivilegedHelperTools"), path)
+        # So nothing is put where launchd looks (/Library/LaunchAgents, /Library/LaunchDaemons), and the
+        # only scripts are the two steps and the tool they run.
         self.assertEqual(sorted(path.name for path in (self.expanded / "Scripts").iterdir()), ["check", "postinstall", "preinstall"])
 
     def test_each_installer_script_is_the_destination_check_and_the_tools_own_step(self):

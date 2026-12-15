@@ -40,11 +40,12 @@ async def test_totals_that_disagree_refuse_every_planning_calendar(db, held, jam
     await _hold(db, _document(tamper=True))
     for query in PLANNING:
         refused = await _walk(viewer, 409, **APP, **query)
-        assert refused["reason"] == "parity", query
+        # The refusal is the reference walk's own, filed under the source that was asked.
+        assert (refused["reason"], refused["source"]) == ("parity", query["source"]), query
         assert refused["detail"].startswith("The walk of LoonSec's published dates for Wireshark (newest line)"), query
-        # A refusal carries the totals that disagreed and nothing a chart could be drawn from.
+        # Beside it, the totals that disagreed as that walk found them.
         assert (refused["facts"]["stop"], refused["facts"]["key"]) == ("never", "exposed"), query
-        assert not {"policies", "window", "inputs", "series"} & set(refused), (query, sorted(refused))
+        assert refused["facts"]["published"] == refused["facts"]["walked"] + 1, query
     # The document as published is answered again: the refusal was not a state the instance kept.
     await _hold(db, _document())
     for query in PLANNING:

@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 import pytest_asyncio
+from sqlalchemy import delete
 
 from app.main import app
 from tests.patch_plan_fixtures import ALPHA, accounts, admin, github, inventory  # noqa: F401
@@ -92,20 +93,26 @@ async def tenants():
 
 @asynccontextmanager
 async def _signed_in_to(tenant: dict):
-    """A session minted in `tenant` for its admin, since the login form reads one organization only."""
+    """A session minted in `tenant` for its admin, since the login form reads one organization only.
+    The session is removed again afterwards."""
     from app.core.auth import create_session
     from app.core.database import session_for_tenant
-    from app.models.schema import Account
+    from app.models.schema import Account, UserSession
 
     async with session_for_tenant(tenant["tenant_id"]) as db:
         session, raw = await create_session(db, await db.get(Account, tenant["account_id"]), identity_id=None)
-        cookies, headers = {"loon_session": raw}, {"X-CSRF-Token": session.csrf_token}
+        minted, cookies, headers = session.id, {"loon_session": raw}, {"X-CSRF-Token": session.csrf_token}
         await db.commit()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="https://sweep.example.com", cookies=cookies, headers=headers
-    ) as client:
-        yield client
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="https://sweep.example.com", cookies=cookies, headers=headers
+        ) as client:
+            yield client
+    finally:
+        async with session_for_tenant(tenant["tenant_id"]) as db:
+            await db.execute(delete(UserSession).where(UserSession.id == minted))
+            await db.commit()
 
 
 async def _listed(client: httpx.AsyncClient, **query) -> dict:
