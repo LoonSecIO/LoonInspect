@@ -166,6 +166,7 @@ async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkey
     )
     monkeypatch.setattr(patch_plan_research, "select_model", AsyncMock(return_value={"reason": "pinned"}))
     monkeypatch.setattr(patch_plan_research, "selected", lambda _: "synthetic")
+    monkeypatch.setattr(patch_plan_research, "selected_window", AsyncMock(return_value=8192))  # The budget's input (#1143).
     consent = AsyncMock()
     monkeypatch.setattr(patch_plan_research, "require_ai", consent)
 

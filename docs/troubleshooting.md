@@ -4599,6 +4599,23 @@ Start in **Settings → AI connections**, with the intended organization selecte
   and inference consent in **Settings → Data Sharing**. For Ollama, use its endpoint
   ending in `/v1`. Retry the investigation after fixing the provider. The plan retains
   its source evidence when AI cannot select valid review priorities.
+- **Investigation says *AI review priorities were not requested, and nothing was sent*:**
+  the sentence under **Investigation** gives one of two reasons, and the PDF prints it as
+  *Result* under **Investigation and AI provenance**. If it goes on *the evidence for this
+  plan's … applications is … bytes*, the plan is larger than the selected model's input
+  limit allows. LoonInspect counts one token for each byte, keeps room for its
+  instructions and the reply, and sends a plan whole or not at all. Build a plan with
+  fewer applications, or select a model with a larger input limit in **Settings → AI**,
+  then investigate again. Apple's on-device model on macOS 26 has 4,096 tokens, which
+  leaves room for one application at most and for none that has a catalog source; use
+  another provider for this step. If it goes on
+  *LoonInspect could not verify the selected model's input limit*, follow §13,
+  *Verifying a model’s context limit*. With Ollama, load the selected model and retry. For
+  Apple's on-device model, check the macOS release LoonInspect has for the Mac that runs
+  it. For any other model, enter its verified context limit in **Settings → AI**. Either
+  way the plan and any Installomator findings are unchanged, and the share log on
+  **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
+  because no request was made.
 - **Investigation is interrupted, fails or cannot start:** the application permits two
   concurrent investigations per organization and bounds each to five minutes. Wait for
   a running job to finish. After a restart, reload the plan; after six minutes it marks
