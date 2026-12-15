@@ -70,11 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // menu, which has Check for Updates… only for an updater that started. A configuration profile that manages
         // updates is read first (#1115): then the updater never starts, and the menu item says who updates the app.
         reportLastUpdate()
-        let managed = supervisor.managedSettings()
-        managed.lines.forEach { supervisor.log.info($0) }
+        // self.supervisor, not supervisor: the local of that name is declared below, and a closure here that named it
+        // would capture it before its declaration, which Swift 6.2 (the release build's Xcode 26.3) refuses.
+        let managed = self.supervisor.managedSettings()
+        managed.lines.forEach { self.supervisor.log.info($0) }
         updatesManaged = managed.updatesManaged
         if updatesManaged {
-            supervisor.log.info(InAppUpdate.managedOffLine)
+            self.supervisor.log.info(InAppUpdate.managedOffLine)
         } else {
             updater.start(ui: self)
             updaterStarted = true
