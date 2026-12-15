@@ -189,6 +189,31 @@ function refusalSentence(caught: unknown): string | null {
   return typeof detail === "string" && detail ? detail : null;
 }
 
+// What moves the page under the operator's own hand while the next page loads (#1135): the
+// wheel, a touch drag, a pointer press (a scrollbar dragged) and the keys that scroll.
+const OPERATOR_MOVES = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "]);
+
+/** Whether this input can have moved the page. A key counts only if it scrolls and is not
+ *  pressed in a field, where it moves the caret, nor (Space) on a button, which it presses. */
+function movesPage(event: Event): boolean {
+  if (!(event instanceof KeyboardEvent)) return true;
+  if (!SCROLL_KEYS.has(event.key)) return false;
+  const field = "input, textarea, select, [contenteditable]";
+  return !(event.target instanceof Element && event.target.closest(event.key === " " ? field + ", button, summary, [role=button]" : field));
+}
+
+/** Whether the browser rings this element's focus: it does after the keyboard, and the
+ *  operator follows the ring; it does not after a mouse press, where they follow the pointer.
+ *  An engine that cannot read `:focus-visible` throws, and is answered as `:focus` would be. */
+function ringed(element: Element): boolean {
+  try {
+    return element.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
 export function DeviceTable({ query, onPageChange, extraColumn, groupKey, actions }: DeviceTableProps) {
   const { t, locale } = useLocale();
   const c = inventoryCopy[locale];
@@ -273,11 +298,24 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
   // the pager below. Once the answer is in, the one still holding the focus is brought back
   // into view: the new page can be longer than the last (off the short last page), and rows
   // grow again when their Explain marks return, so the button can land below the fold even
-  // though the rows stayed in place while it loaded.
+  // though the rows stayed in place while it loaded. Only when the page moved it, though:
+  // the focus is ringed (a keyboard press, whose ring the operator follows) and the operator
+  // did not move the page while it loaded. After a mouse press, or a scroll away, the view
+  // stays where they put it.
   const pager = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!loading) return;
+    moved.current = false;
+    const notice = (event: Event) => { if (movesPage(event)) moved.current = true; };
+    for (const type of OPERATOR_MOVES) window.addEventListener(type, notice, { capture: true, passive: true });
+    return () => { for (const type of OPERATOR_MOVES) window.removeEventListener(type, notice, { capture: true }); };
+  }, [loading]);
   useLayoutEffect(() => {
     const focused = document.activeElement;
-    if (!loading && focused instanceof HTMLElement && pager.current?.contains(focused)) focused.scrollIntoView?.({ block: "nearest" });
+    if (!loading && !moved.current && focused instanceof HTMLElement && pager.current?.contains(focused) && ringed(focused)) {
+      focused.scrollIntoView?.({ block: "nearest" });
+    }
   }, [loading]);
   const pageButton = (label: string, to: number, idle: boolean) => (
     <Button variant="outline" size="sm" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"

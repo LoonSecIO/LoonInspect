@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, apiRequest } from "@/config/api";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
@@ -263,6 +263,77 @@ it("brings the page button that kept the focus back into view once the next page
   } finally {
     delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   }
+});
+
+describe("bringing the page button back only where the page moved it", () => {
+  // As above, the call is what is pinned. jsdom's :focus-visible is its :focus, so it rings
+  // every focus as a browser rings one the keyboard gave: a test that needs a browser's other
+  // answer gives it.
+  const scrolled = vi.fn();
+  beforeEach(() => { Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: scrolled, configurable: true, writable: true }); });
+  afterEach(() => { delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+  type Move = [string, (next: HTMLButtonElement) => unknown];
+  async function firstPage(props: Props = {}) {
+    vi.mocked(apiRequest).mockResolvedValue(answer([device, second], 120));
+    const view = render(table({ page: 1 }, props));
+    await screen.findByRole("link", { name: device.hostname });
+    return view;
+  }
+  /** Presses the focused Next on page `from`, asks for the next page, and does `meanwhile`
+   *  while it loads. */
+  async function pageOn(view: ReturnType<typeof render>, from: number, props: Props = {}, meanwhile: Move[1] = () => {}) {
+    const next = button(words.next);
+    next.focus();
+    fireEvent.click(next);
+    view.rerender(table({ page: from + 1 }, props));
+    meanwhile(next);
+    await waitFor(() => expect(screen.getByRole("table").hasAttribute("aria-busy")).toBe(false));
+  }
+
+  it.each([
+    ["leaves it after a mouse press, whose focus the browser does not ring", () => false, 0],
+    ["brings it back after a keyboard press, whose focus the browser rings", () => true, 1],
+    ["brings it back after a press where the engine cannot read :focus-visible", () => { throw new DOMException("Unknown pseudo-class", "SyntaxError"); }, 1],
+  ])("%s", async (_when, ring, times) => {
+    const matches = Element.prototype.matches;
+    const asked = vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selectors: string) {
+      return selectors === ":focus-visible" ? ring() : matches.call(this, selectors);
+    });
+    try {
+      await pageOn(await firstPage(), 1);
+      expect(document.activeElement).toBe(button(words.next));
+      expect(scrolled).toHaveBeenCalledTimes(times);
+    } finally {
+      asked.mockRestore();
+    }
+  });
+
+  it.each<Move>([
+    ["the wheel", () => fireEvent.wheel(document.body)],
+    ["a touch drag", () => fireEvent.touchMove(document.body)],
+    ["a pointer press, as on a scrollbar", () => fireEvent.pointerDown(document.documentElement)],
+    ...["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown"].map((key): Move =>
+      [key + " on the busy button", next => fireEvent.keyDown(next, { key })]),
+    ["Space outside a control", () => fireEvent.keyDown(document.body, { key: " " })],
+  ])("leaves the view where the operator put it with %s while the page loaded", async (_move, move) => {
+    const view = await firstPage();
+    await pageOn(view, 1, {}, move);
+    expect(scrolled).not.toHaveBeenCalled();
+    // The move was that load's: the next page, asked for without one, is brought back.
+    await pageOn(view, 2);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<Move>([
+    ["Enter on the busy button, a press it ignores", next => fireEvent.keyDown(next, { key: "Enter" })],
+    ["Space on the busy button, a press it ignores", next => fireEvent.keyDown(next, { key: " " })],
+    ["an arrow key in a field, which moves the caret", () => fireEvent.keyDown(screen.getByRole("textbox"), { key: "ArrowDown" })],
+    ["a key that scrolls nothing", next => fireEvent.keyDown(next, { key: "a" })],
+  ])("still brings it back after %s", async (_input, input) => {
+    const props: Props = { actions: () => <input aria-label="Example field" /> };
+    await pageOn(await firstPage(props), 1, props, input);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
 });
 
 it.each([
