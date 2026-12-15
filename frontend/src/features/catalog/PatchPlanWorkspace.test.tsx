@@ -280,6 +280,36 @@ it("announces the investigation outcome in a status region that the poll updates
   expect(screen.getByRole("heading", { name: "Investigation" })).toBeTruthy();
 });
 
+// docs/ai-threat-model.md T4 (#1143). The reply's model name is the one endpoint-chosen string this page shows.
+it("shows the AI result and the reply's model name as text, never as markup or a link", async () => {
+  const original = request.getMockImplementation()!;
+  const model = '<img src=x onerror="alert(1)"> [open](https://example.invalid/model) <a href="https://example.invalid/a">a</a>';
+  const detail = "AI selected review priorities. <script>alert(1)</script> **bold** https://example.invalid/detail";
+  let ai: NonNullable<PatchPlan["research"]>["ai"] = { status: "completed", provider: "openai_compatible", requestedModel: "asked",
+    reportedModel: model, detail, priorities: { [appHash]: [2] } };
+  request.mockImplementation((path, options) => path === "/application-patch-plans/saved-plan" && !options?.method
+    ? Promise.resolve({ ...plan, revision: 3, researchStatus: "completed", research: { detail: "Background investigation completed.", ai } })
+    : original(path, options));
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  const line = await screen.findByText(`openai_compatible · ${model} · ${detail}`);
+  expect([line.tagName, line.children.length]).toEqual(["P", 0]); // One text node: nothing in it became an element.
+  expect(document.querySelector("img, script, b")).toBeNull();
+  const links = () => [...document.querySelectorAll("a")].map(a => a.getAttribute("href") ?? "").filter(href => href.includes("example.invalid"));
+  expect(links()).toEqual([]);
+  // The codes reach the page as the mark on the step they number, in the page's own words.
+  expect([...document.querySelectorAll("li[id^='plan-app'] ol > li")].map(li => li.textContent)).toEqual(["Verify identity", "Pilot in JamfAI review priority"]);
+  // Without a reported name the page shows the one that was asked for; a refusal shows its sentence and no model.
+  ai = { ...ai, reportedModel: undefined };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh plans and AI" }));
+  expect(await screen.findByText(`openai_compatible · asked · ${detail}`)).toBeTruthy();
+  const refused = "AI review priorities were not requested, and nothing was sent: the evidence for this plan's 50 applications is 71,831 bytes.";
+  ai = { status: "unavailable", provider: "openai_compatible", detail: refused };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh plans and AI" }));
+  expect(await screen.findByText(`openai_compatible · ${refused}`)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("AI review priority");
+  expect(links()).toEqual([]);
+});
+
 it("labels saved evidence as saved, with its source dated and the PDF order stated beside Export", async () => {
   const original = request.getMockImplementation()!;
   const source = { asOf: "2026-11-20T00:00:00Z", release: "2026-11-20.1" };
