@@ -215,17 +215,9 @@ investigation has been marked running for more than six minutes is recorded as i
 when anyone reads it, on its page or through this tool, and its revision moves on by one.
 
 When one of these tools refuses, the client reads the tool's sentence and never the route's.
-Six of those sentences mean something narrower than the general ones
-[Troubleshooting §29](troubleshooting.md#29-codex-or-claude-cannot-use-looninspect) walks:
-
-| The tool says | What happened | What to check |
-| --- | --- | --- |
-| *The patch delay comparison is refused for this app, track, source or window.* | The walk route refused (409). The patch-policy data has not arrived, is old or was refused, or the chosen source cannot date the track, or the walk did not pass its check. | `list_patch_delay_apps` returns `feed.state` and each source's state word. [§32](troubleshooting.md#32-loonsecs-patch-policy-data-has-not-arrived-is-old-or-was-refused) words the data's states and [§33](troubleshooting.md#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it) a walk's. **Posture → Vulnerabilities → Patch policy** prints the route's sentence. |
-| *The patch-policy data changed while this page was read.* | A page that spans two of the route's 200-row pages was read on either side of a change to the data. | Request the page again. |
-| *This attribute's values are not available to this connection.* | `get_attribute_breakdown` or `get_attribute_history` was refused (403). For an extension attribute, value charts are off for its definition. | An administrator checks **Allow value charts** for the definition in **Devices → Attributes** ([§35](troubleshooting.md#35-an-attribute-or-group-page-shows-no-chart-no-values-or-a-count-that-looks-wrong) step 2). For any other attribute, §29 step 8. |
-| *The attribute was not found in this organization.* | The key names no attribute this organization holds (404): it is mistyped, or its definition is quarantined or was removed. | `list_attributes` returns each key as the two tools take it. |
-| *The group was not found on that connection.* | The two identifiers name no group together (404). A group ID belongs to its connection. | `list_groups` returns `mdmConnectionId` and `id` as a pair. For a group missing from that list, §35 step 4; for a denied catalog read, §35 step 6. |
-| *The patch plan was not found in this organization.* | The ID is not one of this organization's saved plans (404). | `list_patch_plans`, and the organization selected on **Settings → AI connections**. |
+Six of those sentences mean something narrower than the general ones, and
+[Troubleshooting §29](troubleshooting.md#29-codex-or-claude-cannot-use-looninspect) step 12
+quotes each with what to check.
 
 `start_inventory_sync` returns the existing API's `jobId` promptly. If a sweep is already
 running, it returns that job with `started=false` instead of starting another. Poll

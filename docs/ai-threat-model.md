@@ -428,9 +428,7 @@ The codes are stored. `application_patch_plans.research` (JSONB) keeps them unde
 completion time and the SHA-256 of the instructions and prompt, and the write bumps the
 plan's revision. The plan's API body, its report checksum and the auditor PDF carry them. No
 outbox event, SIEM export or MCP tool reads `research`, and the audit log records that a run
-started and its provider, never the codes. The MCP tool `get_patch_plan` (#1137) reads that
-API body and returns an allowlist of its fields, which names neither `research` nor the
-checksum computed over it; `tests/test_mcp_tools.py` and `tests/test_mcp_db.py` hold that. P5 lets model output into the database only where
+started and its provider, never the codes. P5 lets model output into the database only where
 a ruling adds a provenance-flagged column. Kyle, 2026-12-14, on storing the codes (#1142):
 "Keep storing the codes." Patch-plan research keeps storing its step codes in
 `application_patch_plans.research`, and that column is the provenance-flagged exception P5

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import typing
 from dataclasses import replace
 from pathlib import Path
@@ -968,3 +969,43 @@ async def test_any_other_refusal_keeps_the_dispatchers_sentence(name):
     with pytest.raises(APIError) as refused:
         await TOOLS[name].execute(arguments, request)
     assert refused.value is busy
+
+
+def _own_refusals_step() -> str:
+    """Troubleshooting §29's step for the refusals these tools word themselves, as one line of text."""
+    document = (Path(__file__).resolve().parents[2] / "docs" / "troubleshooting.md").read_text()
+    marker = "12. **A patch plan, patch delay, attribute or group tool refuses in a sentence of its own.**"
+    assert marker in document, "troubleshooting.md §29 has lost its step for these tools' own refusals"
+    return " ".join(document.split(marker, 1)[1].split("\n13. **", 1)[0].split())
+
+
+async def test_every_refusal_these_tools_word_has_its_line_in_the_step_through():
+    """`docs/diagnosability.md` rule 4: the words ship with their step-through. Each of these tools
+    is refused with every status the dispatcher words, and whatever it says in place of the
+    dispatcher's sentence is looked for, by its opening sentence, in troubleshooting.md §29 step 12.
+    A refusal reworded or added without its line fails here, and so does a line no tool says."""
+    arguments = {
+        "get_patch_plan": {"plan_id": PLAN},
+        "get_patch_delay_comparison": {"app": "browser"},
+        "get_attribute_breakdown": {"key": "ea:3:12"},
+        "get_attribute_history": {"key": "ea:3:12"},
+        "get_group": {"connection_id": 3, "group_id": "45"},
+    }
+    said = set()
+    for name in PLAN_ATTRIBUTE_GROUP_TOOLS:
+        for status in (400, 401, 403, 404, 409, 413, 422, 429, 500, 502):
+            route = APIError(status, "the dispatcher's sentence")
+            with pytest.raises(APIError) as refused:
+                await TOOLS[name].execute(arguments.get(name, {}), AsyncMock(side_effect=route))
+            if refused.value is not route:
+                said.add(str(refused.value))
+    # The one refusal that is the tool's alone: no route answered it.
+    moved = AsyncMock(side_effect=[_walk(0, 200, total=450, stop=None), _walk(200, 200, total=450, stop=None, run="run-2")])
+    with pytest.raises(APIError) as refused:
+        await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 7, "page_size": 30}, moved)
+    said.add(str(refused.value))
+
+    openings = {sentence.split(". ", 1)[0].rstrip(".") + "." for sentence in said}
+    assert len(openings) == len(said) == 6
+    quoted = set(re.findall(r"(?<!\*)\*([^*]+)\*(?!\*)", _own_refusals_step()))
+    assert quoted == openings, "troubleshooting.md §29 step 12 and the tools' own refusals no longer say the same"
