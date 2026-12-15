@@ -938,7 +938,7 @@ class WindowOrderTests(unittest.TestCase):
             return source.split(head)[1].split("\n    }\n")[0]
         launch = body("func applicationDidFinishLaunching(")
         self.assertLess(launch.index("supervisor.managedSettings()"), launch.index("updater.start(ui: self)"))
-        self.assertIn("if updatesManaged {\n            supervisor.log.info(InAppUpdate.managedOffLine)\n        } else {\n"
+        self.assertIn("if updatesManaged {\n            self.supervisor.log.info(InAppUpdate.managedOffLine)\n        } else {\n"
                       "            updater.start(ui: self)", launch)
         item = body("@objc private func checkForUpdates() {")
         self.assertLess(item.index("if manageUpdates() {"), item.index("updater.checkForUpdates()"))
