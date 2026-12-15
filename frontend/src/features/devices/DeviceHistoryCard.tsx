@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { useAuthStore } from "@/features/auth/store";
 import { useLocale } from "@/i18n/LocaleContext";
 import {
@@ -15,6 +15,7 @@ import {
   type HistoryDetail,
   type HistoryPage,
 } from "./history";
+import { resultsState } from "./inventoryNavigation";
 import { PreviousValue } from "./PreviousValue";
 import { OsTransitions } from "@/features/osPosture/OsPosturePage";
 
@@ -27,6 +28,7 @@ export function DeviceHistoryCard({ deviceId }: { deviceId: number }) {
 
 function HistoryCard({ deviceId }: { deviceId: number }) {
   const { t, locale } = useLocale();
+  const location = useLocation();
   const [osOpen, setOsOpen] = useState(false);
   const copy = t.deviceHistory;
   const sectionLabels = t.changes.sections;
@@ -671,6 +673,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                   <Link
                     className="inline-block text-xs underline underline-offset-4"
                     to={`/devices/changes?${new URLSearchParams({ spanId: detail.spanId })}`}
+                    state={resultsState(location)}
                   >
                     {copy.evidence}
                   </Link>

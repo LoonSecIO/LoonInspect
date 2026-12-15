@@ -889,7 +889,9 @@ export const en = {
         no_release:
           "No release named yet: LoonSec's update service has read no published release yet, or, from a GitHub-shaped address, none has been published. main is staging, and only a published release is compared against, so there is nothing to be behind. The next daily check asks again.",
         unknown_commit:
-          "GitHub does not know this build's commit, so whether it contains the latest release cannot be said. A local or forked build is never compared; build from a release tag to be compared."
+          "GitHub does not know this build's commit, so whether it contains the latest release cannot be said. A local or forked build is never compared; build from a release tag to be compared.",
+        managed:
+          "Checking is off: UPDATE_AUTHORITY=mdm says an organization installs this instance's updates, so nothing is asked and no notice appears, whatever UPDATE_CHECK says. Ask whoever runs this instance for a newer release."
       } satisfies Record<UpdateReason, string>,
       // What the check sends, to whom and when (#819), read from this instance: opening the block asks no one.
       sends: {
@@ -909,6 +911,7 @@ export const en = {
           sent_none: "No body: the last check asked a GitHub-shaped address, which takes none.",
           github: "No body: a GitHub-shaped address takes none.",
           off: "Nothing: the check is off (UPDATE_CHECK=false).",
+          managed: "Nothing: an organization installs this instance's updates (UPDATE_AUTHORITY=mdm).",
           dev_build: "Nothing: this build asks nothing.",
           not_drawn: "Not drawn yet: the scheduler draws it at its next look, within a minute. A container started with SCHEDULER_ENABLED=false never asks."
         } satisfies Record<Unsent, string>
@@ -970,7 +973,17 @@ export const en = {
         rollback:
           "Stepping back is the same steps with the older disk image. An older app that finds a database a newer one migrated starts when the newer release recorded that the older can read it, and otherwise refuses, naming both releases: then put the newer app back, or restore the copy of pgdata.",
         rollbackLink: "Updates and stepping back, in the app's guide",
-        selfHostedOnly: "These steps are for LoonInspect.app on this Mac, and work for every version of it. Replacing the app keeps its data, its keychain items and its settings, which live outside it."
+        selfHostedOnly: "These steps are for LoonInspect.app on this Mac, and work for every version of it. Replacing the app keeps its data, its keychain items and its settings, which live outside it.",
+        // A configuration profile's UpdateAuthority MDM (#1115): who updates the app, and the next step, in place of the
+        // check's help, its reason and the steps by hand, which would put a second copy beside the one IT installed.
+        managed: {
+          help: "Your organization manages LoonInspect's updates on this Mac with a configuration profile. While the profile is installed, this instance asks LoonSec's update service nothing, Check for Updates Daily stays off, and LoonInspect does not check for, download or install updates itself.",
+          reason:
+            "Your organization installs LoonInspect's updates on this Mac, so nothing is asked and no notice appears. For a newer version, ask your IT team, or look for LoonInspect in your organization's Self Service app.",
+          heading: "Updating LoonInspect on a managed Mac",
+          steps:
+            "Your IT team updates LoonInspect through your organization's device management. Replacing the app by hand, or installing a second copy, works around that, so ask them first. Once the profile is removed, quit LoonInspect and open it again: Check for Updates Daily and Check for Updates… then work as before."
+        }
       }
     },
     storage: {
@@ -1589,7 +1602,22 @@ export const en = {
       unlistedNone: "No Jamf Patch title matches this app, so there is no Jamf list to compare against.",
       unlistedTitleLoading: "Reading Jamf's list…",
       unlistedAllCarried: (titles: number) =>
-        `Every version Jamf lists for ${titles === 1 ? "this title" : `these ${titles} titles`} is running somewhere in the fleet.`
+        `Every version Jamf lists for ${titles === 1 ? "this title" : `these ${titles} titles`} is running somewhere in the fleet.`,
+      // The same, said under the line naming the titles that could not be read: about the
+      // titles that were, and never "this title" right after a title it is not about.
+      unlistedOthersCarried: (titles: number) =>
+        `Every version Jamf lists for ${titles === 1 ? "the other title" : `the other ${titles} titles`} is running somewhere in the fleet.`,
+      // #1135: a matched title whose own read failed. The titles that were read are still
+      // compared; this names each one that was not, then where to look (troubleshooting §6
+      // step 8). Never "incomplete" alone — that names no title and no next step.
+      titlesUnread: (n: number) =>
+        n === 1
+          ? "This Jamf title could not be read, so its versions are missing from this comparison:"
+          : `${n} Jamf titles could not be read, so their versions are missing from this comparison:`,
+      titlesUnreadCheck: (n: number): string =>
+        n === 1
+          ? "Open the title to read it again. If it fails there too, follow troubleshooting.md §6 step 8."
+          : "Open each title to read it again. If that fails there too, follow troubleshooting.md §6 step 8."
     }
   },
   catalog: {
@@ -2988,10 +3016,13 @@ export const en = {
       answered: "Answered",
       empty: "Empty reply",
       budget_exhausted_thinking: "Budget exhausted while thinking",
+      refused: "Declined by the provider",
       error: "Failed"
     },
     budgetExhaustedHelp:
       "The model spent its whole token budget thinking and never answered. Set reasoning effort to none, or raise the budget.",
+    refusedHelp:
+      "Anthropic declined this request, and nothing the model wrote was kept. Security facts about a fleet can set off its safety check. Sending it again to the same model is not the fix; troubleshooting.md §54 names the model to try instead.",
     reasoning: "Reasoning (collapsed)",
     destination: "Destination",
     latency: "Latency",

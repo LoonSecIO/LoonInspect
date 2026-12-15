@@ -14,9 +14,10 @@ type Kind = UpdateStatusResponse["kind"];
 type Failure = "refused" | number | "unreachable";
 
 /** The kind to word the notice for, or null: shown while it is pending and the check asks LoonSec's service. With
- *  the check off, or asking a GitHub-shaped address, it is not shown and stays pending, for the day the check does. */
+ *  the check off, its updates managed by an organization (#1115), or asking a GitHub-shaped address, it is not shown
+ *  and stays pending, for the day the check does. */
 function shownFor(status: UpdateStatusResponse): Kind | null {
-  const asks = status.reason !== "disabled" && status.reason !== "dev_build";
+  const asks = status.reason !== "disabled" && status.reason !== "managed" && status.reason !== "dev_build";
   return status.noticePending && status.provider === "loonsec" && asks ? status.kind : null;
 }
 

@@ -1,5 +1,7 @@
+import { InventoryPanel } from "../devices/InventoryPanel";
+import { resultsState } from "../devices/inventoryNavigation";
 import { useEffect, useState } from "react";
-import { Link, Navigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
 import { valueColor } from "@/features/attributes/attributeColors";
 import { AttributeHistory } from "@/features/attributes/AttributeHistory";
@@ -35,6 +37,7 @@ export function GroupDetailPage() {
 }
 
 function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter: ReturnType<typeof useDeviceScopeBar> }) {
+  const location = useLocation();
   const { t, locale } = useLocale();
   const w = t.groupDetail, list = t.groupList, cost = t.smartGroupCost;
   const [params, setParams] = useSearchParams();
@@ -57,7 +60,7 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
   function change(key: string, value?: string) {
     const next = new URLSearchParams(params); next.delete("page");
     if (value) next.set(key, value); else next.delete(key);
-    setParams(next);
+    setParams(next, { state: location.state });
   }
   const query = { deviceScope: tableScope ?? raw, mdmConnectionId: data.mdmConnectionId, page: Number(params.get("page") ?? 1) };
   return <section className="space-y-4">
@@ -67,25 +70,27 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
     {data.catalogStatus && data.catalogStatus !== "observed" && <p role="status">{w[data.catalogStatus]} {guide}</p>}
     {data.departedAt && <p>{cost.departed(new Date(data.departedAt).toLocaleString(locale))}</p>}
     {data.kind === "static" ? <p>{w.manual}</p> : !data.criteria.length ? <p>{cost.noCriteria}</p> :
-      <table className="text-left"><caption>{list.criteria}</caption><thead><tr>
+      <div className="overflow-x-auto"><table className="text-left"><caption>{list.criteria}</caption><thead><tr>
         {[w.join, cost.criterionField, cost.criterionOperator, cost.criterionValue].map(label => <th key={label}>{label}</th>)}
       </tr></thead><tbody>{data.criteria.map((c, i) => {
         const key = c.name && Object.hasOwn(data.criterionAttributes, c.name) && data.criterionAttributes[c.name];
         return <tr key={i}><td>{c.andOr}</td><td>{c.openingParen && "("}{key ?
-          <Link className="underline" to={"/devices/attributes/" + encodeURIComponent(key) + "?" + new URLSearchParams({ deviceScope: raw })}>{c.name}</Link> : c.name}</td>
+          <Link className="underline" state={resultsState(location)} to={"/devices/attributes/" + encodeURIComponent(key) + "?" + new URLSearchParams({ deviceScope: raw })}>{c.name}</Link> : c.name}</td>
           <td>{c.searchType}</td><td>{c.value}{c.closingParen && ")"}</td></tr>;
-      })}</tbody></table>}
-    <div className="space-y-1" role="group" aria-label={list.members}>
-      <div className="flex overflow-hidden rounded">{states.map((state, i) => counts[i] > 0 &&
-        <button key={state} type="button" className="h-5 min-w-0 basis-0" style={{ flexGrow: counts[i], background: valueColor(i) }}
-          aria-label={labels[i] + " (" + counts[i] + ")"} aria-pressed={selected === state} onClick={() => change("membership", state)} />)}</div>
-      <div className="flex flex-wrap gap-2">{states.map((state, i) =>
-        <button key={state} type="button" aria-pressed={selected === state} className="rounded border px-2 py-1 aria-pressed:underline"
-          onClick={() => change("membership", state)}><span aria-hidden="true" className="mr-1 inline-block size-3" style={{ background: valueColor(i) }} />
-          {labels[i]} ({counts[i]})</button>)}</div>
-    </div>
-    {selected && <button className="underline" onClick={() => change("membership")}>{w.all}</button>}
-    <ScopeBar filter={filter} total={counts.reduce((a, b) => a + b, 0)} />
+      })}</tbody></table></div>}
+    <InventoryPanel title={t.scopeBar.matchingDevices(counts.reduce((a, b) => a + b, 0))}>
+      <ScopeBar filter={filter} total={null} />
+      <div className="space-y-1" role="group" aria-label={list.members}>
+        <div className="flex overflow-hidden rounded">{states.map((state, i) => counts[i] > 0 &&
+          <button key={state} type="button" className="h-5 min-w-0 basis-0" style={{ flexGrow: counts[i], background: valueColor(i) }}
+            aria-label={labels[i] + " (" + counts[i] + ")"} aria-pressed={selected === state} onClick={() => change("membership", state)} />)}</div>
+        <div className="flex flex-wrap gap-2">{states.map((state, i) =>
+          <button key={state} type="button" aria-pressed={selected === state} className="rounded border px-2 py-1 aria-pressed:underline"
+            onClick={() => change("membership", state)}><span aria-hidden="true" className="mr-1 inline-block size-3" style={{ background: valueColor(i) }} />
+            {labels[i]} ({counts[i]})</button>)}</div>
+      </div>
+      {selected && <button className="underline" onClick={() => change("membership")}>{w.all}</button>}
+    </InventoryPanel>
     {tableScope === null ? <p role="alert">{w.limit}</p> : <DeviceTable groupKey={data.attributeKey} query={query} onPageChange={page => change("page", String(page))}
       actions={({ total }, filters) => <DeviceExport query={deviceFilterParams(filters).toString()} total={total} />} />}
     <AttributeHistory attribute={data.attributeKey} scope={raw} currentValues={[...states]} />

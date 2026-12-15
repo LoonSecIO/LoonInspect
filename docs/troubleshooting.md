@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§53, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§54, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -100,6 +100,8 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§52** ["My passkey is not offered, or it is
   refused"](#52-my-passkey-is-not-offered-or-it-is-refused)
 - **§53** [Mac installation, inventory or managed removal fails](#53-mac-installation-inventory-or-managed-removal-fails)
+- **§54** ["AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget
+  exhausted while thinking*"](#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -141,6 +143,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AE** | §33 | A patch-policy walk refused as a defect in LoonInspect: its own totals disagree, a timeline or request it built is refused, or the page cannot read or draw it |
 | **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
 | **AG** | §52 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
+| **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145 and an organization that keeps data for 30 days |
 
 ## 0. The four things you can read
 
@@ -201,6 +204,7 @@ words nobody sees.
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
+| An application record saying a Jamf title *could not be read, so … versions are missing from this comparison* | §6 step 8 |
 | *… is available, and this build does not contain it.* — the update notice | §10 |
 | *The last check, … did not get an answer.* above the Fleet catalog table | §27 step 3 |
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
@@ -1469,6 +1473,25 @@ second asks the configured address.
    though **Sync now** (step 1) still refreshes it — the button calls the same work
    directly rather than through the clock.
 
+8. **An application record says a Jamf title *could not be read, so its versions are
+   missing from this comparison*.** The record's last block compares the versions Jamf
+   lists for each matched title with the builds the fleet runs, and it reads each title on
+   its own. The titles that were read are still compared; the line names every one that was
+   not, by name and title ID, and links it. Open that link: the title's page makes the same
+   read (`GET /api/jamf-patch/titles/{id}`).
+   - The title's page loads → the record's read failed in passing. Reload the record.
+   - The title's page fails too → read what the container answered:
+     `docker compose logs app --since 30m | grep '"/api/jamf-patch/titles/'`.
+     - `"status_code": 404` → the catalog holds no title with that ID, although a build on
+       this record is matched to it. Press **Sync now** (step 1) and reload the record; if it
+       still names the title, that is reportable state **J**, with the title ID.
+     - `"status_code"` of 500 or more, or `"message": "request failed"` with a traceback →
+       the app failing the read: reportable state **J**, with that line.
+     - `"status_code": 200` → the answer never reached the page; look at what sits between
+       ([a proxy in front](#a-proxy-in-front-answers-for-itself)).
+     - No line for the title at all → the read never reached this container: it was
+       restarting or unreachable. Reload once `curl -si $BASE/api/health` answers.
+
 **J.** A refresh that reports no error leaves the table saying *No Jamf Patch titles
 synced yet.*, a title Jamf publishes stays missing from the list with *Only titles with
 devices* unticked for more than a day, a press of **Sync now** writes nothing to the
@@ -1476,9 +1499,11 @@ container log while `/api/health` answers, a press answers *Sync failed. Try aga
 leaves a `request failed` traceback that no sentence in step 2 covers, or — the one where
 the sync did happen — a
 title LoonInspect matches against still reads 0 devices after a sweep while **Devices ›
-Applications** lists its bundle identifier (step 6). Report what the *Synced* column
-shows, the bundle identifier and the title's name if that was the symptom, the output of
-`docker compose logs app --since 1h`, and the build from Settings › Support.
+Applications** lists its bundle identifier (step 6), or a title an application record
+cannot read answers 404 after a refresh or fails with a 500 (step 8). Report what the
+*Synced* column shows, the bundle identifier and the title's name if that was the symptom
+(the title ID for step 8), the output of `docker compose logs app --since 1h`, and the
+build from Settings › Support.
 
 ## 7. "Jamf Pro webhooks are not arriving"
 
@@ -3622,6 +3647,22 @@ that line names changed after it was signed or was never signed by this build; w
   them; by hand, leave `BUILD_NUMBER` unset. *has a minor or patch above 99* → the form gives
   each of them two digits; widen it in `macos/scripts/build-number.sh` so that every new number
   still sorts above every published one, before that version is built.
+- *macos/shell/Info.plist has no LSMinimumSystemVersion this script can read* → restore the key,
+  the oldest macOS the app opens on (`26.0` from 1.7.0,
+  [#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)), with the platform in
+  `macos/shell/Package.swift` saying the same.
+- *Contents/MacOS/LoonInspect is built for macOS …, and Info.plist's LSMinimumSystemVersion is …*
+  (or the same sentence about `LoonInspect-Uninstall`) → the platform in
+  `macos/shell/Package.swift` and the minimum in `Info.plist` disagree. macOS would open the app
+  on a release its shell was not built for, or refuse one it was. Change the two together; a
+  `.macOS(.vNN)` platform needs a tools version that defines it (`.v26` needs 6.2).
+- *N file(s) in the bundle need a newer macOS than …* → the lines above it name each file and the
+  macOS it needs, which `vtool -arch arm64 -show-build <file>` shows as `minos`. The build took a
+  wheel or runtime made for a newer macOS than the app's minimum. pip installs the wheel that best
+  fits the build Mac's own macOS, so a project that publishes one for a newer macOS (say
+  `macosx_27_0_arm64` beside `macosx_11_0_arm64`) passes on an older Mac and fails on a newer one.
+  Build where the release workflow builds, or pin a version whose wheels all fit the minimum.
+  Raising the minimum is a support decision (#1113), not a build fix.
 
 - *uv 0.9.30 is required* → install the exact native exporter named in `macos/README.md` and
   put it on `PATH`. Docker is no longer needed to export dependencies.
@@ -3738,6 +3779,18 @@ which takes no more files: the way out is the next version, from a draft the wor
   says which part: the version it offers, the archive it names, the page it links, or its
   channel (a candidate's item is in the channel `candidate`; a release's is in none). The feed
   is made for the tag given to the run, so check the tag and run again.
+- *does not describe this release: it names no oldest macOS for the update*, *it offers the update
+  from macOS …* or *it says the update needs macOS …* (`sparkle:minimumSystemVersion`) → the oldest
+  macOS the item offers the update to is not the one the release opens on, `LSMinimumSystemVersion`
+  in the commit's `macos/shell/Info.plist` ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)).
+  With none or a lower one, an installed app on an older macOS would install a build that does not
+  open there; with a higher one, Macs the release supports would not be offered it.
+  `generate_appcast` copies the item's minimum from the app in the zip, so in the feed job the zip
+  was built from another commit's `Info.plist`: check that it is the notarize job's, and run again.
+  In the draft job, the feed changed between the jobs: run again.
+- *This commit's macos/shell/Info.plist has no LSMinimumSystemVersion…* or *…cannot be read* → the
+  check has nothing to compare the item with. Restore the key by pull request, the version the
+  platform in `macos/shell/Package.swift` names, and run again.
 - *the signature it gives for LoonInspect-…-arm64.zip is missing*, *does not verify against that
   file* or *is for a file of … bytes* → an installed app checks the zip it downloads against
   this signature and would discard the download. In the feed job, read what `generate_appcast`
@@ -3799,9 +3852,21 @@ which takes no more files: the way out is the next version, from a draft the wor
   holding or not holding; Python's lines are above the error. Run again, and report them if it
   repeats (§8).
 
-1. **macOS refuses to open it** — *"LoonInspect" can't be opened because Apple cannot check it for
-   malicious software*, or *is damaged and can't be opened*. Ask Gatekeeper what it thinks, in
-   Terminal:
+1. **macOS refuses to open it** — *You can't use this version of the application "LoonInspect"
+   with this version of macOS*, *"LoonInspect" can't be opened because Apple cannot check it for
+   malicious software*, or *is damaged and can't be opened*.
+
+   The first means this Mac runs a macOS older than the release opens on. From 1.7.0 that is
+   macOS 26, and 26 and 27 are the supported releases
+   ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113); `macos-app.md`, *Which Macs it
+   runs on*). Finder shows the app's icon crossed out for the same reason. **Apple menu › About
+   This Mac**, or `sw_vers -productVersion` in Terminal, says which macOS this is. The app never
+   started, so its data is as the earlier release left it. Update macOS to 26 or 27, or put the
+   earlier release back: drag **LoonInspect** from that release's disk image, on its release page,
+   onto **Applications**, replacing this one, and open it. Releases before 1.7.0 open on macOS 13
+   or later.
+
+   For the other two, ask Gatekeeper what it thinks, in Terminal:
 
    ```
    spctl --assess --type execute --verbose=2 /Applications/LoonInspect.app
@@ -3936,9 +4001,14 @@ which takes no more files: the way out is the next version, from a draft the wor
      prints a value set for every app, which `launchctl unsetenv UPDATE_CHECK` removes. With
      *(carried across the update it was reopened from)* in the line, the value came from the
      session that asked for an update, for this one launch (§51); the next goes by the check mark.
-   - *The local service stopped* and *Check for Updates Daily changed, and the local server did
-     not come back:* → the rest of the sentence is one of step 2's. Quit and open the app: it
-     starts with the new choice.
+   - The item is dimmed and unchecked, the line says *from a configuration profile's
+     UpdateAuthority, over Check for Updates Daily and the app's environment, with
+     UPDATE_AUTHORITY=mdm*, and the block reads *Your organization installs LoonInspect's updates on
+     this Mac* → the organization installs this Mac's LoonInspect updates, and nothing is asked:
+     §51 step 9.
+   - *The local service stopped* and *Check for Updates Daily or a configuration profile's
+     UpdateAuthority changed, and the local server did not come back:* → the rest of the sentence
+     is one of step 2's. Quit and open the app: it starts with the new choice.
    - `logs/shell.log` reads *in-app update:* → that is the app updating itself, **LoonInspect ›
      Check for Updates…**, which this check neither starts nor needs. §51 step 1 says what each
      launch's line means.
@@ -4541,7 +4611,40 @@ Start in **Settings → AI connections**, with the intended organization selecte
     Read the pagination scope: fleet totals cover the full report, while device details
     can describe only the returned interval page. Missing assessment remains unknown,
     not zero findings.
-12. **The operation still cannot complete, or the helper reports an unsupported response.**
+12. **A patch plan, patch delay, attribute or group tool refuses in a sentence of its own.**
+    For these tools a refusal can mean something narrower than the general sentences say, so
+    the tool words it. The route's own sentence never reaches the assistant.
+    - *The patch delay comparison is refused for this app, track, source or window.* The
+      patch-policy data has not arrived, is old or was refused (§32). Or the data names no
+      such app or track, the chosen source cannot date the track, nothing is left of the
+      window, or the walk did not pass its check (§33). `list_patch_delay_apps` returns
+      `feed.state`, the apps and their tracks, and each source's state word, and
+      **Posture → Vulnerabilities → Patch policy** prints the sentence that says which.
+    - *The patch-policy data changed while this page was read.* A page of CVE rows was read
+      on either side of new data. Request the page again.
+    - *This attribute's values are not available to this connection.* For an extension
+      attribute, value charts are off for its definition: an administrator checks **Allow
+      value charts** for it in **Devices → Attributes** (§35 step 2). For any other
+      attribute, follow step 8.
+    - *The attribute was not found in this organization.* The key is mistyped, or its
+      definition is quarantined or was removed. `list_attributes` returns each key as the
+      attribute tools take it.
+    - *The group was not found on that connection.* A group ID belongs to its connection:
+      `list_groups` returns `mdmConnectionId` and `id` as a pair. For a group that list does
+      not have, or a group catalog read that Jamf denied, follow **A group is missing from
+      Devices › Groups** in §15: it names the run-log lines and the Jamf API role's
+      privileges to check.
+    - *The patch plan was not found in this organization.* The ID is not one of this
+      organization's saved plans. Check it with `list_patch_plans`, and check the
+      organization selected in **Settings → AI connections**.
+    - The assistant lists patch plans and has no `get_patch_plan` tool. Reading a plan also
+      needs **Read vulnerability findings**, because a plan carries the finding counts it
+      saved. Follow step 8.
+    - A plan's `researchStatus` stays `running` long after `researchStartedAt`. The
+      investigation stopped, and the tool's read changes nothing. Open the plan in **Patch
+      Plans**: that records it as interrupted, and the investigation can be run again there
+      (§30).
+13. **The operation still cannot complete, or the helper reports an unsupported response.**
     Update the app and helper together and reconnect the client. Read the local backend
     log (**LoonInspect → Show Logs in Finder**) or `docker compose logs app`, using the
     request ID from the failure. If it persists, report it through §8 with the build,
@@ -6020,7 +6123,8 @@ A LoonInspect.app built with LoonSec's update key has **LoonInspect › Check fo
 page in the app's own window (step 8), reads the app's signed
 update feed: the address the app carries, on `github.com`, which hands the file over from
 `release-assets.githubusercontent.com`. Check for Updates Daily and `UPDATE_CHECK` do not
-change that, and nothing else in the app asks it. Sparkle's windows carry an update that
+change that, and nothing else in the app asks it; a configuration profile that manages updates
+turns it off (step 9). Sparkle's windows carry an update that
 works; a failure, or nothing to install, is a sheet on LoonInspect's window. From **Ready to
 Install** on, the update goes in at the next quit, whether or not **Install and Relaunch** is
 pressed; a quit while it downloads, or while Sparkle unpacks and checks it, installs nothing
@@ -6036,6 +6140,8 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      Check for Updates…. Take the newer disk image from the release page once
      ([`macos-app.md`](macos-app.md#updates), *By hand*); releases from one that can update
      itself on come through the menu.
+   - *in-app update: off. A configuration profile sets UpdateAuthority to MDM* → the
+     organization installs this Mac's LoonInspect updates: step 9.
    - *off* naming one key and not the other, or *Sparkle refused to start with this build's
      settings* → a fault in how that app was built. Install the release's disk image, and
      report the line with **LoonInspect › About LoonInspect**'s version and build (§8).
@@ -6134,8 +6240,8 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
      with the sheet up: the update went in, and the run reads `interrupted`, as above.
    - *… goes in at this quit without asking whether a collection run is in progress: …* → nothing
      was asked, and the line says why: the quit came from a logout, a restart, a shutdown or a
-     signal, or the backend was not running, was restarting for Check for Updates Daily, or did
-     not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
+     signal, or the backend was not running, was restarting for Check for Updates Daily or a
+     configuration profile, or did not answer within 2 seconds. A run in progress reads `interrupted`, as above. *the local
      server answered …* with a status → backend.log says why; a 403 there, or *…is not the list of
      runs this version of the shell reads*, means the app and its backend disagree: report it (§8).
    - *no collection run is in progress, so nothing was asked* → nothing was stopped.
@@ -6171,6 +6277,48 @@ pressed; a quit while it downloads, or while Sparkle unpacks and checks it, inst
    - *refused a request to check for updates from a frame inside the window's page …* or *…from a
      page …* → something other than the window's own page asked, and nothing was asked. LoonInspect's
      own page never sends one from there: note what the window showed, and report the line (§8).
+9. **Your organization manages updates** ([`macos-app.md`](macos-app.md#updates-managed-by-an-organization)).
+   A configuration profile that sets **UpdateAuthority** to `MDM` in `io.loonsec.looninspect`
+   hands LoonInspect's updates to the organization. **Check for Updates…** then says *Your
+   organization manages updates*, Check for Updates Daily is dimmed and unchecked, and nothing is
+   checked for, downloaded or installed from the app. Every launch's `shell.log` has a *managed
+   settings:* line saying what the app read:
+   - *a configuration profile sets UpdateAuthority (io.loonsec.looninspect) to MDM* → nothing is
+     wrong: the organization installs the updates. For a newer version, ask the IT team, or look
+     for LoonInspect in the organization's Self Service app. Installing a second copy by hand
+     works around the profile.
+   - *…to '…', which is not App or MDM, so it is read as MDM* → the profile's value is misspelled,
+     and the app takes it as managing updates. IT corrects it in the profile: `App` or `MDM`.
+   - *UpdateAuthority (io.loonsec.looninspect) is '…' in this app's preferences, and no
+     configuration profile sets it, so it is ignored* → someone ran `defaults write
+     io.loonsec.looninspect UpdateAuthority …`, which manages nothing.
+     `defaults delete io.loonsec.looninspect UpdateAuthority` removes it. Only a profile manages
+     updates.
+   - The profile is installed, and the line says *no configuration profile sets UpdateAuthority* →
+     the app did not see the profile's value. `sudo profiles show -type configuration` lists the
+     profiles installed. `defaults read "/Library/Managed Preferences/io.loonsec.looninspect"` must
+     print `UpdateAuthority = MDM;` for a profile scoped to the computer, or the same file under
+     `/Library/Managed Preferences/<user>/` for one scoped to the user. When neither does, the
+     payload names another domain, or the profile is scoped elsewhere: IT checks it in Jamf Pro.
+     When one does, quit LoonInspect and open it again: the next launch reads it.
+   - No *managed settings:* line at all → this version is older than 1.7.0, does not read the
+     profile, and updates itself as before. IT installs 1.7.0 or later.
+   - *a configuration profile sets UpdateAuthority to MDM, so …, downloaded and waiting for the
+     quit, was cancelled before it was installed* → nothing is wrong: the profile came after
+     Sparkle had downloaded an update, and the update was dropped. The version running stays
+     installed.
+   - *…and … is installed at the quit all the same: Install and Relaunch was answered before the
+     profile arrived* → nothing is wrong: that installation was already under way, and stopping it
+     midway could have left the app half replaced. The profile applies from the launch after it.
+   - The profile was removed, and **Check for Updates…** says *Updates are no longer managed* →
+     the profile was there when LoonInspect opened, so its updater was not started. Quit
+     LoonInspect and open it again. Check for Updates Daily applies again at once: *in-app update:
+     no configuration profile sets UpdateAuthority to MDM any more* says so.
+   - The page still offers an update, or the backend still asks, after a profile was installed →
+     the running app was not told of the profile. It reads the profile again at **Check for
+     Updates…** and at every quit, so nothing is downloaded or installed meanwhile, and the backend
+     keeps the daily check it was started with until then. Quit LoonInspect and open it again to
+     apply it everywhere.
 
 ### The Mac window says “Workspace hidden” or “Session check failed”
 
@@ -6375,3 +6523,37 @@ and register the key again on the upgraded instance.
    receipt and managed tool remain, preview again and retry managed removal. If verification
    still fails, record the package build, tool output and installer error for §8. Preserve
    the user's files. The interactive clean reset permanently deletes data and cannot repair a PKG.
+
+## 54. "AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget exhausted while thinking*"
+
+Since #1145 (2026-12-14), a request from the Anthropic card works like this:
+
+- It sends no `temperature`, `top_p` or `top_k`.
+- It leaves 12,000 tokens of room for thinking above the feature's own answer budget.
+- A refusal is reported as an outcome of its own.
+
+[The AI layer](ai-layer.md#fixed-2026-12-14-1145-what-the-anthropic-wire-sends) shows the request as sent. Three things can still stop an answer. Step 1 tells you which one you have.
+
+1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`.
+2. **HTTP 400 on every request.** Check two things, in this order:
+   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400. Update the build.
+   - **Your Anthropic organization's data retention.** Claude Fable 5.1 and 5.2 need Anthropic's 30-day retention, so an organization under zero data retention gets `400 invalid_request_error` from them on every request. Choose a model on the card that is not a Fable model, such as `claude-opus-5`, and save.
+
+   If the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
+3. ***Declined by the provider*.** Anthropic declined the request: either its safety classifiers stopped it, or the model itself refused. Nothing the model wrote was kept, and the feature reports no answer.
+   - The warning's category says which classifier fired. Expect `cyber`: vulnerability and patch facts are security material, and Anthropic says benign security work can set it off. `none given` can mean the model itself declined.
+   - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and it names `claude-opus-5` and `claude-opus-4-8` as the targets.
+   - Choose `claude-opus-5` on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
+4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
+   - The test box's advice to set reasoning effort to none does not apply here: the saved reasoning effort is not sent to Anthropic yet.
+   - Ask a narrower question.
+   - If ordinary questions run out every time, choose `claude-haiku-4-5-20251001` on the card. It does not think unless asked.
+   - A feature that waits 30 seconds, such as an explanation or a Prompt bar question, may time out instead. AI Activity then reads *Request timed out*. The cause and the fix are the same.
+
+**AH.** On a build with #1145, with an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):
+
+- the build, from Settings › Support;
+- the card's model;
+- the time of one failure, and the `ai wire: anthropic_messages POST api.anthropic.com -> 400` line beside it.
+
+By design, the log keeps no response body, so those lines and the time are what there is to go on.

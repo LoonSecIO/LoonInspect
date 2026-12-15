@@ -25,6 +25,9 @@ def _load(name):
 
 
 update_feed = _load("update_feed")
+# The oldest macOS the app runs on, as the committed macos/shell/Info.plist says it: what a feed's item must offer the
+# update from (#1113), and what Sparkle's generate_appcast writes there from a bundle that says the same.
+MINIMUM_SYSTEM = update_feed.committed_minimum()[0]
 
 
 class ThrowawayKey:
@@ -66,14 +69,15 @@ def sign_feed(content, key):
 
 
 def feed(repository, tag, build, archive, key, *, version=None, url=None, link=None, channel=None, archive_key=None,
-         length=None, signed=True, archive_signed=True):
+         length=None, signed=True, archive_signed=True, minimum=None):
     """A feed for `tag` as make-appcast.sh leaves one, in the shape Sparkle 2.10.1's tools write.
 
     Everything a test may want wrong is an argument: the archive's address, the release page, the
     channel (None: 'candidate' for a tag with a suffix, none for a release; '' forces none), the
-    key the archive is signed with, the length the item states, and whether the feed and the
-    archive are signed at all. With neither signed it is what generate_appcast writes for a build
-    that carries no update key, and `key` may be None.
+    key the archive is signed with, the length the item states, the oldest macOS it offers the
+    update from (None: the committed Info.plist's; '' leaves the element out), and whether the feed
+    and the archive are signed at all. With neither signed it is what generate_appcast writes for a
+    build that carries no update key, and `key` may be None.
     """
     archive = Path(archive)
     version = version or tag[1:].split("-")[0]
@@ -90,7 +94,12 @@ def feed(repository, tag, build, archive, key, *, version=None, url=None, link=N
     item += [
         "<sparkle:version>%s</sparkle:version>" % build,
         "<sparkle:shortVersionString>%s</sparkle:shortVersionString>" % version,
-        "<sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>",
+    ]
+    if minimum is None:
+        minimum = MINIMUM_SYSTEM
+    if minimum:
+        item.append("<sparkle:minimumSystemVersion>%s</sparkle:minimumSystemVersion>" % minimum)
+    item += [
         "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>",
         '<enclosure url="%s" length="%s" type="application/octet-stream"%s></enclosure>' % (
             url or "%s/releases/download/%s/%s" % (home, tag, archive.name),
