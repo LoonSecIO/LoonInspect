@@ -86,7 +86,7 @@ describe("AI connection settings", () => {
     open();
     await screen.findByText("An administrator must change this organization's consent setting.");
     expect(screen.queryByRole("button", { name: "Turn off AI connections" })).toBeNull();
-    expect(screen.getByLabelText("Read devices and inventory changes")).toBeTruthy();
+    expect(screen.getByLabelText("Read devices and inventory changes (also attributes and groups)")).toBeTruthy();
     expect(screen.queryByLabelText("Start device inventory refreshes")).toBeNull();
     expect(screen.queryByLabelText("Read system health")).toBeNull();
   });
