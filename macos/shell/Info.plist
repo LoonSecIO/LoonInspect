@@ -27,8 +27,12 @@
 	<string>1</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<!-- The oldest macOS the app runs on: 26, and 26 and 27 are the supported releases (#1113).
+	     Package.swift's platform is the same; build-app.sh compiles the helper for it, refuses a shell
+	     built for another and any file in the bundle that needs a newer macOS, and the update feed's
+	     sparkle:minimumSystemVersion is checked against it (macos/scripts/update_feed.py). -->
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>26.0</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -40,6 +40,20 @@ UV_VERSION=0.9.30
 step() { printf '\n== %s  [%ss]\n' "$*" "$(($(date +%s) - started))"; }
 die() { echo "build-app: $*" >&2; exit 1; }
 is_mach_o() { file -b "$1" | grep Mach-O >/dev/null; }
+# The macOS a Mach-O file says it needs: its arm64 slice's LC_BUILD_VERSION minos, or the version of an older
+# file's LC_VERSION_MIN_MACOSX. Empty for a file that says neither, or has no arm64 slice. awk reads to the end:
+# an early exit would end vtool with SIGPIPE, which pipefail and set -e turn into a build that stops with no words.
+needs_macos() {
+  { vtool -arch arm64 -show-build "$1" 2>/dev/null || true; } |
+    awk '!found && $1 == "minos" { print $2; found = 1 } $2 == "LC_VERSION_MIN_MACOSX" { old = 1 }
+         !found && old && $1 == "version" { print $2; found = 1 }'
+}
+# Whether version $1 is above version $2, number by number: 26.10 is above 26.9, and 26 is 26.0.
+version_above() {
+  awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, "."); nb = split(b, y, "."); n = na > nb ? na : nb
+    for (i = 1; i <= n; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+    exit 1 }'
+}
 # Universal Mach-O files keep only their arm64 slice. lipo copies that slice, its own signature
 # included; the x86_64 slice of a universal2 wheel is often not signed at all.
 thin_to_arm64() {
@@ -49,7 +63,7 @@ thin_to_arm64() {
 }
 
 [ "$(uname -m)" = arm64 ] || die "this builds for Apple silicon only, and uname -m says $(uname -m)"
-for tool in swift swiftc node npm uv codesign lipo shasum git plutil hdiutil ditto otool; do
+for tool in swift swiftc node npm uv codesign lipo shasum git plutil hdiutil ditto otool vtool; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
 [ "$(uv --version | awk '{print $2}')" = "$UV_VERSION" ] ||
@@ -69,6 +83,11 @@ else
 fi
 [ -z "${SIGN_KEYCHAIN:-}" ] || sign+=(--keychain "$SIGN_KEYCHAIN")
 version=$(plutil -extract CFBundleShortVersionString raw -o - "$macos/shell/Info.plist")
+# The oldest macOS the app runs on (#1113: 26 and 27 are supported). Launch Services opens the app from this
+# version on, so the shell, the helper and every file in the bundle must run on it (checked after the helper).
+minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$macos/shell/Info.plist" 2>/dev/null) || minimum=
+[[ "$minimum" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ||
+  die "macos/shell/Info.plist has no LSMinimumSystemVersion this script can read ('$minimum'), and the app, its helper and the update feed take the oldest macOS the app runs on from it. Restore the key, a version such as 26.0, with the platform in macos/shell/Package.swift (#1113)."
 # The one build number every reader gets: CFBundleVersion, build_info.json and build-manifest.json.
 build_number=$("$macos/scripts/build-number.sh" "$version" "${BUILD_NUMBER:-}")
 commit=$(git -C "$repo" rev-parse HEAD)
@@ -248,9 +267,31 @@ cat >"$res/build-manifest.json" <<JSON
 }
 JSON
 
-step "standalone clean-uninstall helper"
-swiftc -O -target arm64-apple-macosx13.0 "$uninstall_source/Uninstall.swift" "$uninstall_source/main.swift" -o "$res/LoonInspect-Uninstall"
+step "standalone clean-uninstall helper, for macOS $minimum"
+swiftc -O -target "arm64-apple-macosx$minimum" "$uninstall_source/Uninstall.swift" "$uninstall_source/main.swift" -o "$res/LoonInspect-Uninstall"
 cp "$uninstall_source/README.txt" "$res/Uninstall-README.txt"
+
+step "minimum macOS: every file runs on macOS $minimum, the LSMinimumSystemVersion in Info.plist (#1113)"
+# The shell and the helper are built for exactly that macOS: Package.swift's platform, and the helper's target above.
+for f in "$app/Contents/MacOS/LoonInspect" "$res/LoonInspect-Uninstall"; do
+  built_for=$(needs_macos "$f")
+  [ "$built_for" = "$minimum" ] ||
+    die "${f#"$app/"} is built for macOS ${built_for:-(none stated)}, and Info.plist's LSMinimumSystemVersion is $minimum. Launch Services opens the app on any macOS from $minimum on, so the two must agree: change the platform in macos/shell/Package.swift and LSMinimumSystemVersion in macos/shell/Info.plist together (#1113)."
+done
+# And nothing else needs a newer one: a wheel or a runtime built for a newer macOS installs on the Mac that builds,
+# and would fail to load on the oldest macOS the app says it runs on, after Launch Services had let the app open.
+too_new=0
+while IFS= read -r -d '' f; do
+  is_mach_o "$f" || continue
+  built_for=$(needs_macos "$f")
+  if [ -n "$built_for" ] && version_above "$built_for" "$minimum"; then
+    echo "build-app: needs macOS $built_for, newer than $minimum: ${f#"$app/"}" >&2
+    too_new=$((too_new + 1))
+  fi
+done < <(find "$app/Contents" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) ! -name '*.py' -print0)
+[ "$too_new" = 0 ] ||
+  die "$too_new file(s) in the bundle need a newer macOS than $minimum, the oldest the app runs on (LSMinimumSystemVersion); the lines above name them. Each would fail to load on macOS $minimum. Pin a build of each made for macOS $minimum or older, or raise the minimum in Info.plist and Package.swift together (docs/troubleshooting.md, section 25)."
+echo "build-app: the shell and the helper are built for macOS $minimum, and no file in the bundle needs a newer one"
 
 step "sign: every Mach-O file, then the bundle, then the check"
 xattr -cr "$app" 2>/dev/null || true
