@@ -3622,6 +3622,22 @@ that line names changed after it was signed or was never signed by this build; w
   them; by hand, leave `BUILD_NUMBER` unset. *has a minor or patch above 99* → the form gives
   each of them two digits; widen it in `macos/scripts/build-number.sh` so that every new number
   still sorts above every published one, before that version is built.
+- *macos/shell/Info.plist has no LSMinimumSystemVersion this script can read* → restore the key,
+  the oldest macOS the app opens on (`26.0` from 1.7.0,
+  [#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)), with the platform in
+  `macos/shell/Package.swift` saying the same.
+- *Contents/MacOS/LoonInspect is built for macOS …, and Info.plist's LSMinimumSystemVersion is …*
+  (or the same sentence about `LoonInspect-Uninstall`) → the platform in
+  `macos/shell/Package.swift` and the minimum in `Info.plist` disagree. macOS would open the app
+  on a release its shell was not built for, or refuse one it was. Change the two together; a
+  `.macOS(.vNN)` platform needs a tools version that defines it (`.v26` needs 6.2).
+- *N file(s) in the bundle need a newer macOS than …* → the lines above it name each file and the
+  macOS it needs, which `vtool -arch arm64 -show-build <file>` shows as `minos`. The build took a
+  wheel or runtime made for a newer macOS than the app's minimum. pip installs the wheel that best
+  fits the build Mac's own macOS, so a project that publishes one for a newer macOS (say
+  `macosx_27_0_arm64` beside `macosx_11_0_arm64`) passes on an older Mac and fails on a newer one.
+  Build where the release workflow builds, or pin a version whose wheels all fit the minimum.
+  Raising the minimum is a support decision (#1113), not a build fix.
 
 - *uv 0.9.30 is required* → install the exact native exporter named in `macos/README.md` and
   put it on `PATH`. Docker is no longer needed to export dependencies.
@@ -3738,6 +3754,18 @@ which takes no more files: the way out is the next version, from a draft the wor
   says which part: the version it offers, the archive it names, the page it links, or its
   channel (a candidate's item is in the channel `candidate`; a release's is in none). The feed
   is made for the tag given to the run, so check the tag and run again.
+- *does not describe this release: it names no oldest macOS for the update*, *it offers the update
+  from macOS …* or *it says the update needs macOS …* (`sparkle:minimumSystemVersion`) → the oldest
+  macOS the item offers the update to is not the one the release opens on, `LSMinimumSystemVersion`
+  in the commit's `macos/shell/Info.plist` ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)).
+  With none or a lower one, an installed app on an older macOS would install a build that does not
+  open there; with a higher one, Macs the release supports would not be offered it.
+  `generate_appcast` copies the item's minimum from the app in the zip, so in the feed job the zip
+  was built from another commit's `Info.plist`: check that it is the notarize job's, and run again.
+  In the draft job, the feed changed between the jobs: run again.
+- *This commit's macos/shell/Info.plist has no LSMinimumSystemVersion…* or *…cannot be read* → the
+  check has nothing to compare the item with. Restore the key by pull request, the version the
+  platform in `macos/shell/Package.swift` names, and run again.
 - *the signature it gives for LoonInspect-…-arm64.zip is missing*, *does not verify against that
   file* or *is for a file of … bytes* → an installed app checks the zip it downloads against
   this signature and would discard the download. In the feed job, read what `generate_appcast`
@@ -3799,9 +3827,21 @@ which takes no more files: the way out is the next version, from a draft the wor
   holding or not holding; Python's lines are above the error. Run again, and report them if it
   repeats (§8).
 
-1. **macOS refuses to open it** — *"LoonInspect" can't be opened because Apple cannot check it for
-   malicious software*, or *is damaged and can't be opened*. Ask Gatekeeper what it thinks, in
-   Terminal:
+1. **macOS refuses to open it** — *You can't use this version of the application "LoonInspect"
+   with this version of macOS*, *"LoonInspect" can't be opened because Apple cannot check it for
+   malicious software*, or *is damaged and can't be opened*.
+
+   The first means this Mac runs a macOS older than the release opens on. From 1.7.0 that is
+   macOS 26, and 26 and 27 are the supported releases
+   ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113); `macos-app.md`, *Which Macs it
+   runs on*). Finder shows the app's icon crossed out for the same reason. **Apple menu › About
+   This Mac**, or `sw_vers -productVersion` in Terminal, says which macOS this is. The app never
+   started, so its data is as the earlier release left it. Update macOS to 26 or 27, or put the
+   earlier release back: drag **LoonInspect** from that release's disk image, on its release page,
+   onto **Applications**, replacing this one, and open it. Releases before 1.7.0 open on macOS 13
+   or later.
+
+   For the other two, ask Gatekeeper what it thinks, in Terminal:
 
    ```
    spctl --assess --type execute --verbose=2 /Applications/LoonInspect.app

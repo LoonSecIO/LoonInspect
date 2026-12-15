@@ -291,7 +291,10 @@ while IFS= read -r -d '' f; do
 done < <(find "$app/Contents" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) ! -name '*.py' -print0)
 [ "$too_new" = 0 ] ||
   die "$too_new file(s) in the bundle need a newer macOS than $minimum, the oldest the app runs on (LSMinimumSystemVersion); the lines above name them. Each would fail to load on macOS $minimum. Pin a build of each made for macOS $minimum or older, or raise the minimum in Info.plist and Package.swift together (docs/troubleshooting.md, section 25)."
-echo "build-app: the shell and the helper are built for macOS $minimum, and no file in the bundle needs a newer one"
+# The SDK the shell is linked as decides which of AppKit's linked-on-or-after behaviors it gets, its window's design
+# among them. SwiftPM's Swift Build engine (Xcode 27) records the platform here; its native one, the SDK it built with.
+linked=$({ vtool -arch arm64 -show-build "$app/Contents/MacOS/LoonInspect" 2>/dev/null || true; } | awk '!found && $1 == "sdk" { print $2; found = 1 }')
+echo "build-app: the shell and the helper are built for macOS $minimum (the shell is linked as macOS SDK ${linked:-unstated}), and no file in the bundle needs a newer one"
 
 step "sign: every Mach-O file, then the bundle, then the check"
 xattr -cr "$app" 2>/dev/null || true

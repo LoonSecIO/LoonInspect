@@ -32,7 +32,11 @@ per-user data. Test packages are excluded from published releases.
 ## Install and use
 
 For an already-built release, open the DMG and drag **LoonInspect** to **Applications**.
-The receiving Apple-silicon Mac needs no development tools or separate runtime. The native
+The receiving Mac needs Apple silicon and macOS 26 or 27, the two supported releases from 1.7.0
+([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113); before 1.7.0, macOS 13 or
+later), and no development tools or separate runtime. On an older macOS, macOS refuses to open
+the app and nothing in its data changes
+([docs/macos-app.md](../docs/macos-app.md#which-macs-it-runs-on)). The native
 **Help › Using LoonInspect on This Mac** explains the local instance, data location, network
 connections, the daily update check and its switch, and manual updates. Closing the window leaves the app running; **Quit** stops its
 services and sleep pauses them. The UI is local to this Mac, while Jamf, configured destinations
@@ -120,6 +124,17 @@ commands above that open the app need a build signed with a Developer ID.
 (`SIGN_IDENTITY=-`), so no signed build carries a feed or key that is not committed.
 
 ## Release
+
+A release supports macOS 26 and 27 ([#1113](https://github.com/LoonSecIO/LoonInspect/issues/1113)).
+`LSMinimumSystemVersion` in `shell/Info.plist` is the oldest macOS it opens on, `26.0`, and the
+platform in `shell/Package.swift` is the same. `build-app.sh` builds the helper for it, refuses a
+shell built for another, and refuses a bundle in which any file needs a newer macOS. The update
+feed's `sparkle:minimumSystemVersion` must equal it, or the feed check refuses the feed. Sparkle
+then never offers an installed app an update its macOS cannot open. The pull request that adds or
+drops a supported release changes both values and these lines, the install guide
+([docs/macos-app.md](../docs/macos-app.md#which-macs-it-runs-on)) and the Jamf scoping in
+[mgmt/README.md](mgmt/README.md). Scope deployment to 26 and 27 by name: a minimum version alone
+includes every later macOS.
 
 1. The version is `CFBundleShortVersionString` in `shell/Info.plist`; the pull request that
    prepares a release moves it. `CFBundleVersion`, the build number, is formed at build time by
@@ -411,8 +426,9 @@ python3 macos/tests/window/run.py --source-dir . --build-app /tmp/WindowRegressi
 Copy that bundle, `macos/tests/window/run.py`, `find-fixture.html`, and
 `navigation-fixture.html` to the guest; keep the script and fixtures together. Then run
 `python3 run.py --prebuilt-app /path/to/WindowRegression.app --report /tmp/window-report.json`
-in its logged-in graphical session. The build targets the build Mac's architecture with a
-macOS 13 minimum; the guest must support that architecture. `--build-app` compiles only,
+in its logged-in graphical session. The build targets the build Mac's architecture and the
+app's own minimum, `LSMinimumSystemVersion` in `shell/Info.plist` (macOS 26); the guest must run
+macOS 26 or later on that architecture. `--build-app` compiles only,
 and `--prebuilt-app` needs Python but does not invoke Xcode. The bundle records SHA-256 hashes
 of the production sources, harness sources, and executable in
 `Contents/Resources/validation-build.json`; the runner checks the executable hash before
@@ -468,5 +484,6 @@ native app and removed its database/encryption keys plus both CLI-created and na
 MCP credentials. Stopped backups, exports, an unrelated Keychain item, another user's owned
 files and a shared app bundle survived. A rerun tolerated missing paths. Reinstall returned
 to first-time setup and created fresh keys. The app was left reinstalled and healthy with
-update checks disabled. All data was synthetic. The helper targets macOS 13, matching the
-app; this exercise covered macOS 27.2.1 and did not submit a new notarization request.
+update checks disabled. All data was synthetic. The helper then targeted macOS 13, matching the
+app (both target macOS 26 from 1.7.0, #1113); this exercise covered macOS 27.2.1 and did not
+submit a new notarization request.
