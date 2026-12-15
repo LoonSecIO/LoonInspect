@@ -22,8 +22,10 @@ if Jamf supplies an older observation.
 
 Open a Mac from the list to review its inventory, check-in, last read and findings
 dates separately. Use **Back to results** to return to the search and page you
-opened. The sidebar carries the shared device filter between Devices sections.
-Section-specific searches, sort order and page stay with the original results.
+opened. It goes back up to six pages; past that, a Mac, an application or an attribute
+links to its section instead, such as **Devices**. The sidebar carries the shared
+device filter between Devices sections. Section-specific searches, sort order and
+page stay with the original results.
 
 - In Installed Apps, choose a device count to see Macs running that app. Open the
   application name for individual builds. Device counts use the filter, while
