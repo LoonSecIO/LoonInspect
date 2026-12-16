@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import atexit
+import heapq
+import itertools
 import json
 import logging
 import os
 import threading
-from datetime import UTC, datetime
+from collections.abc import Hashable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
-from app.core.context import Actor, get_actor, get_client, get_request_id
+from app.core.context import NO_CLIENT, Actor, ClientInfo, get_actor, get_client, get_request_id
 from app.core.redact import redact
 
 logger = logging.getLogger(__name__)
@@ -40,6 +45,9 @@ class AuditAction(StrEnum):
     LOGIN_SUCCEEDED = "auth.login.succeeded"
     LOGIN_FAILED = "auth.login.failed"
     LOGIN_BLOCKED = "auth.login.blocked"
+    # The sign-ins after the first one blocked while a lock on an (identifier, address) pair lasts: one record when
+    # the lock ends, with how many there were (`repeated`) and between when, rather than one record each.
+    LOGIN_BLOCKED_REPEATED = "auth.login.blocked.repeated"
     LOGOUT = "auth.logout"
     MFA_ENROLLED = "auth.mfa.enrolled"
     MFA_CHALLENGE_FAILED = "auth.mfa.challenge.failed"
@@ -55,6 +63,9 @@ class AuditAction(StrEnum):
     PASSKEY_ADDED = "auth.passkey.added"
     PASSKEY_REMOVED = "auth.passkey.removed"
     PASSKEY_REFUSED = "auth.passkey.refused"
+    # The same refusal again, for the same reason and naming no account, in the minute after one was written: one
+    # record when the minute is up, with how many there were (`repeated`) and between when.
+    PASSKEY_REFUSED_REPEATED = "auth.passkey.refused.repeated"
     # A switch lands in two trails, the tenant left and the tenant entered (#36).
     TENANT_SWITCHED = "auth.tenant.switched"
     SETUP_COMPLETED = "auth.setup.completed"
@@ -290,10 +301,34 @@ def audit(
     established until the event being recorded has already succeeded — and which is
     also why the tenant is read off the actor rather than from context, so that
     override carries it too.
+
+    Any run of refusals (`audit_repeated`, below) whose time is up is written first.
     """
-    resolved = actor or get_actor()
-    client = get_client()
-    tenant_key = str(resolved.tenant_id) if resolved.tenant_id is not None else SYSTEM_AUDIT_KEY
+    _write_runs_due()
+    _write(
+        action,
+        outcome=outcome,
+        target_type=target_type,
+        target_id=target_id,
+        actor=actor or get_actor(),
+        client=get_client(),
+        request_id=get_request_id(),
+        metadata=metadata,
+    )
+
+
+def _write(
+    action: AuditAction | str,
+    *,
+    outcome: str,
+    target_type: str | None,
+    target_id: str | int | None,
+    actor: Actor,
+    client: ClientInfo,
+    request_id: str | None,
+    metadata: dict[str, Any],
+) -> None:
+    tenant_key = str(actor.tenant_id) if actor.tenant_id is not None else SYSTEM_AUDIT_KEY
 
     payload = {
         "occurred_at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
@@ -303,16 +338,16 @@ def audit(
         # "whose trail is this" for anyone holding it; the field answers the same
         # question for a SIEM that has already merged every tenant's events into one
         # index, which is the normal end state.
-        "tenant_id": str(resolved.tenant_id) if resolved.tenant_id is not None else None,
-        "actor_type": resolved.type,
-        "actor_id": resolved.id,
+        "tenant_id": str(actor.tenant_id) if actor.tenant_id is not None else None,
+        "actor_type": actor.type,
+        "actor_id": actor.id,
         # Captured at the moment of the action rather than resolved on read: a rename,
         # or an IdP rewriting an email during a domain migration, must not retroactively
         # change who a past action appears to have been.
-        "actor_label": resolved.label,
+        "actor_label": actor.label,
         "target_type": target_type,
         "target_id": str(target_id) if target_id is not None else None,
-        "request_id": get_request_id(),
+        "request_id": request_id,
         "ip": client.ip,
         "user_agent": client.user_agent,
         # Redacted even though call sites are expected to pass only safe fields — this
@@ -328,3 +363,195 @@ def audit(
         # in the application log is the right trade here; refusing the request instead
         # would turn a full disk into a total outage.
         logger.exception("audit write failed", extra={"audit_action": str(action)})
+
+
+# --- a run of the same refusal ------------------------------------------------------------
+#
+# `audit_repeated` is the audit write for a sign-in refusal that can be sent again at once, as
+# often as the sender likes: a passkey answer refused before any account is known, and a
+# password sign-in refused while its (identifier, address) pair is locked. The first of a run
+# is written as `audit` writes any record. The same refusal again a moment later adds only
+# that it happened again, so the rest are counted, and when the run's time is up one
+# `<action>.repeated` record says how many there were. The count is kept in this process (one
+# worker, `serve.py`). A run whose time is up is written at the next audit write, and every
+# run still held is written when the process exits.
+
+# How long a run lasts when its caller names no end: the first record, then at most one
+# more for every minute the same refusal keeps coming.
+REPEATS_HELD_FOR = timedelta(minutes=1)
+# The most runs held at once. A refusal that would start one more joins a run of its
+# action alone, for REPEATS_HELD_FOR, whose closing record names no key.
+MAX_HELD_RUNS = 1000
+_SEVERAL_KEYS = object()
+
+
+@dataclass
+class _Run:
+    """A run's first record's fields, and what was counted after it: how many, when the
+    first and the last came, and the last one's metadata, request id and client."""
+
+    action: str
+    outcome: str
+    target_type: str | None
+    target_id: str | int | None
+    actor: Actor
+    until: datetime
+    several_keys: bool = False
+    count: int = 0
+    first_at: datetime | None = None
+    last_at: datetime | None = None
+    address: str | None = None
+    several_addresses: bool = False
+    client: ClientInfo = NO_CLIENT
+    request_id: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+_runs: dict[tuple[str, Hashable], _Run] = {}
+_runs_due: list[tuple[datetime, int, tuple[str, Hashable]]] = []
+_runs_lock = threading.Lock()
+_run_numbers = itertools.count()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z") if moment else None
+
+
+def _take_runs_due(now: datetime | None = None) -> list[_Run]:
+    """Under `_runs_lock`: the runs whose time is up, out of the table, those with a count."""
+    now = now or _now()
+    done = []
+    while _runs_due and _runs_due[0][0] <= now:
+        _, _, key = heapq.heappop(_runs_due)
+        run = _runs.pop(key, None)
+        if run is not None and run.count:
+            done.append(run)
+    return done
+
+
+def _write_run(run: _Run) -> None:
+    """The `<action>.repeated` record that closes a run, with the last counted refusal's
+    metadata plus how many came after the first record (`repeated`) and between when. Its
+    address is theirs when they all came from one address, and null when they did not
+    (`several_addresses`). Its user agent and request id are the last one's. A run of
+    refusals past MAX_HELD_RUNS (`several_keys`) names no target and no metadata of theirs,
+    since those differed."""
+    closing = {} if run.several_keys else dict(run.metadata)
+    closing.update(
+        repeated=run.count,
+        first_repeat_at=_iso(run.first_at),
+        last_repeat_at=_iso(run.last_at),
+        several_addresses=run.several_addresses,
+        several_keys=run.several_keys,
+    )
+    _write(
+        f"{run.action}.repeated",
+        outcome=run.outcome,
+        target_type=None if run.several_keys else run.target_type,
+        target_id=None if run.several_keys else run.target_id,
+        actor=run.actor,
+        client=ClientInfo(ip=None if run.several_addresses else run.address, user_agent=run.client.user_agent),
+        request_id=run.request_id,
+        metadata=closing,
+    )
+
+
+def _write_runs_due() -> None:
+    if not _runs_due:
+        return
+    with _runs_lock:
+        done = _take_runs_due()
+    for run in done:
+        _write_run(run)
+
+
+def audit_repeated(
+    action: AuditAction | str,
+    *,
+    key: Hashable,
+    until: datetime | None = None,
+    outcome: str = "failure",
+    target_type: str | None = None,
+    target_id: str | int | None = None,
+    actor: Actor | None = None,
+    **metadata: Any,
+) -> bool:
+    """Append one audit event for a refusal that may come again at once, and say whether
+    it was written now.
+
+    The first of a run is written as `audit` writes any record, and the run lasts until
+    `until` (REPEATS_HELD_FOR from now when it is None). The same action with the same
+    `key` before then is counted, not written. When the run's time is up, one
+    `<action>.repeated` record closes it if anything was counted (`_write_run`). A caller
+    logs its own line only when this returns True, so its application log follows the run.
+    """
+    resolved = actor or get_actor()
+    client = get_client()
+    now = _now()
+    run_key: tuple[str, Hashable] = (str(action), key)
+    with _runs_lock:
+        done = _take_runs_due(now)
+        run = _runs.get(run_key)
+        if run is None and len(_runs) >= MAX_HELD_RUNS:
+            run_key, until = (str(action), _SEVERAL_KEYS), None
+            run = _runs.get(run_key)
+        first = run is None
+        if first:
+            end = max(until or now + REPEATS_HELD_FOR, now)
+            _runs[run_key] = _Run(
+                action=str(action),
+                outcome=outcome,
+                target_type=target_type,
+                target_id=target_id,
+                actor=resolved,
+                until=end,
+                several_keys=run_key[1] is _SEVERAL_KEYS,
+            )
+            heapq.heappush(_runs_due, (end, next(_run_numbers), run_key))
+        else:
+            if not run.count:
+                run.first_at, run.address = now, client.ip
+            elif client.ip != run.address:
+                run.several_addresses = True
+            run.count += 1
+            run.last_at, run.client, run.request_id, run.metadata = now, client, get_request_id(), dict(metadata)
+    for closed in done:
+        _write_run(closed)
+    if not first:
+        return False
+    _write(
+        action,
+        outcome=outcome,
+        target_type=target_type,
+        target_id=target_id,
+        actor=resolved,
+        client=client,
+        request_id=get_request_id(),
+        metadata=metadata,
+    )
+    return True
+
+
+def write_held_runs() -> None:
+    """Close every run now, its time up or not: at exit, so no count held is lost with the
+    process."""
+    with _runs_lock:
+        held = [run for run in _runs.values() if run.count]
+        _runs.clear()
+        _runs_due.clear()
+    for run in held:
+        _write_run(run)
+
+
+def forget_held_runs() -> None:
+    """Drop every run without writing it. For tests, which each start with none held."""
+    with _runs_lock:
+        _runs.clear()
+        _runs_due.clear()
+
+
+atexit.register(write_held_runs)

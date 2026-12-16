@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import mfa
-from app.core.audit import AuditAction, audit
+from app.core.audit import AuditAction, audit, audit_repeated
 from app.core.auth import (
     SESSION_COOKIE,
     Principal,
@@ -458,16 +458,20 @@ async def login(
     attempt = await _get_attempt(db, email, ip)
     locked_until = as_utc(attempt.locked_until) if attempt is not None else None
     if locked_until is not None and locked_until > now:
-        logger.warning(
-            "login blocked by lockout",
-            extra={"email": email, "client_ip": ip, "failure_count": attempt.failure_count},
-        )
-        audit(
+        # Refused before any password is read, so one can follow another at once until the lock ends: the first is
+        # written and logged, and the rest are counted into one record when the lock ends (app.core.audit).
+        if audit_repeated(
             AuditAction.LOGIN_BLOCKED,
+            key=(email, ip, locked_until),
+            until=locked_until,
             outcome="failure",
             attempted_email=email,
             failure_count=attempt.failure_count if attempt else None,
-        )
+        ):
+            logger.warning(
+                "login blocked by lockout",
+                extra={"email": email, "client_ip": ip, "failure_count": attempt.failure_count},
+            )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed attempts. Try again later.",
