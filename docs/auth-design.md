@@ -315,6 +315,8 @@ A sign-in through the second step clears all three counts. A passkey sign-in (§
 
 **What ends the lock before its hour is up (2026-12-09).** The refusal a locked second step gives names its remedy, *ask an administrator to reset your password*, so the reset ends the lock: once it has committed it drops the account's count, the lock that count set and its challenges' rows. Every answer counted there followed a password step the old password passed, and the reset ends that password and every challenge it earned (the credential generation, Phase 5 notes), so the count bounds nothing a caller can still send; kept, it would refuse the owner's new password and right code until the hour was up. Removing the factor (Accounts › *Remove second factor*) drops the same rows: the answers were to a factor that is gone, the password alone signs in until another is set up, and a lock kept would meet the next factor's right code. Both are acts of another administrator's signed-in session, never an API token and never one's own account (§4.3, Phase 5 notes), so holding the account's password is not enough to ask for either. Two things deliberately do not end it. The owner's own password change takes a session and the current password, and whoever holds both would get ten more answers with each change. Disabling an account leaves its password and factor as they were for when it is enabled again. The per-address counts stay in every case, because they are the password step's lockout as well. The rows go in a transaction of their own, after the one that ends the credentials: a sign-in finishing its second step holds them while it waits for the account row, and a reset still holding that row would deadlock with it. An answer already past its challenge's generation check when the reset commits is still counted, against the fresh count, and a session it earns ends on first use like any other minted under the old generation. With no other administrator the lock runs its hour.
 
+**A locked pair is recorded once per lock (2026-12-15).** While a pair is locked, each further password sign-in from it is refused with 429 before its password is read. The first of these writes `auth.login.blocked` and its WARNING, `login blocked by lockout`. The rest are counted rather than written until the lock ends. Then one `auth.login.blocked.repeated` record says how many there were (`repeated`) and when the first and last came (`first_repeat_at`, `last_repeat_at`). After the lock ends, one more wrong password locks the pair again, for longer, and that lock starts with a record of its own. The second step's locked answers (`/api/auth/login/mfa`) are still recorded one by one, since each needs a challenge from a right password. How a run is held, and what it can lose, is in §6.4.
+
 **Whose address is counted.** The per-address counter, every session row and every audit record use the client address uvicorn reports, which `FORWARDED_ALLOW_IPS` decides (Phase 6 notes, §8). LoonInspect.app (`INSTANCE_KIND=mac-app`) believes no forwarded header at all: nothing sits in front of it, so any local process could otherwise name its own address. A container behind a proxy sets the proxy's address or subnet; `*` (or a `/0` network) is accepted with a startup warning, because uvicorn then takes the leftmost entry, which a proxy that appends to the header passes on as the caller wrote it.
 
 ### 4.6a Password policy
@@ -527,7 +529,10 @@ every passkey of another account at once from Accounts, the way its second facto
 both people, and every session of the account revoked; a password reset removes them too (above). After an
 administrator resets the last factor, the
 owner can sign in with their password and enrol a new first factor. Audit: `auth.passkey.added`, `auth.passkey.removed` and
-`auth.passkey.refused` (with the refusal's reason), beside `auth.login.succeeded` with `auth_method: passkey`.
+`auth.passkey.refused` (with the refusal's reason), beside `auth.login.succeeded` with `auth_method: passkey`. A
+sign-in refusal that names no account is written once a minute per reason. The first is written with its WARNING,
+`passkey sign-in refused`. The same refusal again in that minute is counted into one `auth.passkey.refused.repeated`
+record (§6.4). A refusal that names an account, `counter_went_backwards`, is written every time.
 
 **Left out**, as #955 ruled: a session list and "sign out everywhere", attestation and allow-lists of
 authenticator models, removing the password, API tokens and MCP credentials (which mint no session), OIDC, SAML,
@@ -655,6 +660,17 @@ TimedRotatingFileHandler(
 - Flush on every write. Buffered audit that dies with the process is worse than useless, because it looks like the action never happened.
 - If the write raises (disk full, permissions), log loudly to stderr and let the request proceed. The stricter posture — fail the request rather than act unlogged — is defensible for a security tool, but it turns a full disk into a total outage. Worth revisiting deliberately, not by default.
 - **Single writer only.** The Dockerfile runs `fastapi run` with one worker today, which is what makes `TimedRotatingFileHandler` safe. Adding `--workers N` would have each process rotate independently and clobber the others. If workers ever get added, switch to `WatchedFileHandler` + external rotation.
+- **A run of the same sign-in refusal is one record and a count (2026-12-15).** Two refusals can be sent again at once, as often as the sender likes, and each would otherwise be a line of its own:
+  - a passkey sign-in refused before any account is known (§4.10);
+  - a password sign-in from a locked pair (§4.6).
+
+  `audit_repeated` (`core/audit.py`) writes the first of a run like any record and counts the same refusal again until the run ends: after a minute, or for a locked pair when the lock ends. It then writes one `<action>.repeated` record with these fields:
+  - `repeated`;
+  - `first_repeat_at` and `last_repeat_at`;
+  - the last refusal's metadata, user agent and request id;
+  - `several_addresses`, true when the repeats came from more than one address, in which case `ip` is null.
+
+  The count is kept in this process, and the single writer above means there is only one. It is written by the first audit write after its run ends, or when the process exits. This is the one exception to flushing on every write: a process killed without exiting loses the count, never the run's first record. At most 1,000 runs are held at once. A refusal past that joins one run per action, whose closing record has `several_keys: true` and names none of the refusals' metadata.
 
 **Known limitations — accepted for now, document them for users:**
 

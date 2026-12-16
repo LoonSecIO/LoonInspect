@@ -938,8 +938,23 @@ class WindowOrderTests(unittest.TestCase):
             return source.split(head)[1].split("\n    }\n")[0]
         launch = body("func applicationDidFinishLaunching(")
         self.assertLess(launch.index("supervisor.managedSettings()"), launch.index("updater.start(ui: self)"))
-        self.assertIn("if updatesManaged {\n            self.supervisor.log.info(InAppUpdate.managedOffLine)\n        } else {\n"
+        self.assertIn("if updatesManaged {\n            self.supervisor.log.info(updatesByAdministrator.map("
+                      "InAppUpdate.administratorOffLine) ?? InAppUpdate.managedOffLine)\n        } else {\n"
                       "            updater.start(ui: self)", launch)
+        # Every reading the app acts on includes whether only an administrator can replace this copy (#1115): the
+        # supervisor's, which the launch, each request and the quit read, and the updater's own default, which main.swift
+        # leaves in place and which Sparkle's found update, Ready to Install and Install and Relaunch read.
+        settings = (MACOS / "shell/Sources/LoonInspect/ManagedSettings.swift").read_text()
+        self.assertIn("static func system() -> Settings { read(SystemManagedPreferences.read, copy: { AppCopy.administrator() }) }",
+                      settings)
+        supervisor = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text()
+        self.assertIn("func managedSettings() -> ManagedSettings.Settings { ManagedSettings.system() }", supervisor)
+        sparkle = (MACOS / "shell/Sources/LoonInspect/SparkleUpdater.swift").read_text()
+        self.assertIn("managed: @escaping () -> Bool = { ManagedSettings.system().updatesManaged },", sparkle)
+        self.assertIn("SparkleUpdater(log: supervisor.log)", (MACOS / "shell/Sources/LoonInspect/main.swift").read_text())
+        app = MACOS / "shell/Sources/LoonInspect"
+        reads = sorted(path.name for path in app.glob("*.swift") if "ManagedSettings.read(" in path.read_text())
+        self.assertEqual(reads, [], "no reading of the profile alone is left in the app")
         item = body("@objc private func checkForUpdates() {")
         self.assertLess(item.index("if manageUpdates() {"), item.index("updater.checkForUpdates()"))
         quit = body("func applicationShouldTerminate(")
