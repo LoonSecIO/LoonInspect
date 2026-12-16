@@ -326,6 +326,21 @@ class LimitRead:
             raise
 
 
+async def _on_record_as_running(feature: str) -> None:
+    """Wait until the account's other request is on record as running. The adapter's recorder writes that beside
+    the call, in a short transaction of its own, so a look at the open transactions before it commits can land
+    inside it. Once the row can be read, that request touches the database no more until it is answered."""
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+
+    async with asyncio.timeout(5):
+        while True:
+            async with session_for_tenant(OPERATIONAL_TENANT_ID) as other:
+                if await other.scalar(select(s.AIUsageWork.id).filter_by(feature=feature, outcome="running")):
+                    return
+            await asyncio.sleep(0.01)
+
+
 async def test_an_investigation_waits_for_its_accounts_other_ai_request_and_holds_no_transaction_open(
     db,
     inventory,
@@ -348,6 +363,7 @@ async def test_an_investigation_waits_for_its_accounts_other_ai_request_and_hold
     investigation = None
     try:
         await _until(lambda: held.answering == 1)
+        await _on_record_as_running(AI_TEST_BOX_FEATURE)
         idle = await _idle_in_a_transaction()
         investigation = asyncio.create_task(_investigated(db, admin, source, [alpha]))
         await _until(limit.parked.is_set)
