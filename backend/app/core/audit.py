@@ -1,3 +1,11 @@
+"""The audit trail: one JSONL file per tenant on the data volume, written by `audit()` for every action worth evidence.
+
+It owns the record's shape, the file each tenant's records go to and its daily rotation, and `audit_repeated`. That
+call writes a run of the same sign-in refusal as its first record plus one record with the count. It does not own the
+application log (app.core.logging), the request context a record reads (app.core.context), or redaction
+(app.core.redact). docs/auth-design.md §6.4 is its design.
+"""
+
 from __future__ import annotations
 
 import atexit
