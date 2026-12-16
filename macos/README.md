@@ -385,6 +385,11 @@ only `SparkleUpdater.swift` imports Sparkle; and (`macos/tests/test_update_feed_
 `build-app.sh` stamps for each state of `update-feed.conf`, another feed refused for a signed
 build. `macos/tests/test_build_number.py` holds the order of the build number across a patch, a
 minor, a major, the candidates of one version and a run that is run again.
+For the managed install it also runs `macos/tests/test_maintenance_gate.py` (the launch refused
+under the maintenance gate), `macos/tests/test_inventory_socket_trust.py` (whom `looninspectctl`
+believes), `macos/tests/test_mgmt_guards.py` (the management tool's guards) and
+`macos/tests/test_mgmt_pkg_build.py` (what `build-mgmt-pkg.sh` builds and refuses), on disposable
+fixtures; nothing is installed.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling

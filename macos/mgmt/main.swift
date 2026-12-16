@@ -16,7 +16,13 @@ let ctl = bin + "/looninspectctl"
 let mgmt = bin + "/looninspect-mgmt"
 let gate = volume + "/private/var/run/io.loonsec.looninspect.maintenance"
 let package = "io.loonsec.looninspect.managed"
-let fm = FileManager.default
+
+/// A payload as inspect() found it: its path, and the file that path named when it was checked.
+struct Checked {
+    let path: String
+    let device: dev_t
+    let inode: ino_t
+}
 
 func exists(_ path: String) throws -> Bool {
     var s = stat()
@@ -25,12 +31,14 @@ func exists(_ path: String) throws -> Bool {
     throw Failure("Cannot inspect \(path). Check filesystem permissions and retry.", 77)
 }
 
-func protected(_ path: String, directory: Bool) throws {
+@discardableResult
+func protected(_ path: String, directory: Bool) throws -> stat {
     var s = stat()
     guard lstat(path, &s) == 0, s.st_uid == owner, s.st_mode & 0o022 == 0,
           s.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else {
         throw Failure("Missing or unmanaged path \(path). Check ownership and reinstall the verified PKG. Do not change ownership of a personal copy.")
     }
+    return s
 }
 
 func signature(_ path: String, _ identifier: String) throws {
@@ -50,17 +58,17 @@ func receipt() throws -> String? {
 }
 
 // A receipt alone never authorizes removing a replacement app. Only exact signed payloads qualify.
-func inspect(_ expected: String?, partial: Bool = false) throws -> [String] {
+func inspect(_ expected: String?, partial: Bool = false) throws -> [Checked] {
     try protected(volume + "/Library", directory: true)
     for dir in [library, bin] where try exists(dir) { try protected(dir, directory: true) }
-    var found = [String]()
+    var found = [Checked]()
     for (path, id) in [(app, "io.loonsec.looninspect"), (ctl, "io.loonsec.looninspect.ctl"), (mgmt, "io.loonsec.looninspect.mgmt")] {
         if try !exists(path) {
             if expected != nil && !partial { throw Failure("Missing \(path). Check the installer log and repair the package.") }
             continue
         }
         guard let expected else { throw Failure("Unmanaged copy at \(path). Quit and move it aside before installing. User data can stay in place.") }
-        try protected(path, directory: path == app)
+        let checked = try protected(path, directory: path == app)
         try signature(path, id)
         if path == app {
             let version = Bundle(url: URL(fileURLWithPath: app))?.infoDictionary?["CFBundleVersion"] as? String
@@ -68,7 +76,7 @@ func inspect(_ expected: String?, partial: Bool = false) throws -> [String] {
                 throw Failure("App build differs from the package. Check the receipt and any pending self-update before retrying.")
             }
         }
-        found.append(path)
+        found.append(Checked(path: path, device: checked.st_dev, inode: checked.st_ino))
     }
     return found
 }
@@ -118,23 +126,110 @@ func releasingGate(_ action: () throws -> Void) throws {
     try end()
 }
 
+/// The app's CFBundleVersion, read through its open folder rather than by its name.
+func bundleBuild(_ folder: Int32) -> String? {
+    let contents = openat(folder, "Contents", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard contents >= 0 else { return nil }
+    defer { close(contents) }
+    let file = openat(contents, "Info.plist", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard file >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+    var s = stat()
+    guard fstat(file, &s) == 0, s.st_mode & S_IFMT == S_IFREG, let data = try? handle.readToEnd(),
+          let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+    else { return nil }
+    return info["CFBundleVersion"] as? String
+}
+
+/// Removes everything inside an open folder of the app. Each entry is looked up relative to that folder,
+/// a link is removed as a link, and an entry that changes, or a folder on another volume, stops the removal.
+/// `path` names the folder in messages only; nothing is looked up by it.
+func empty(_ folder: Int32, at path: String, device: dev_t) throws {
+    func halt(at entry: String, _ next: String = "Check permissions and retry uninstall.") -> Failure {
+        Failure("Removal stopped at \(entry). Nothing outside \(app) was removed. \(next) User data was retained.", 74)
+    }
+    var names = [String]()
+    do {
+        let listed = dup(folder)
+        guard listed >= 0 else { throw halt(at: path) }
+        guard let listing = fdopendir(listed) else { close(listed); throw halt(at: path) }
+        defer { closedir(listing) }
+        while let entry = readdir(listing) {
+            var raw = entry.pointee.d_name
+            let name = withUnsafeBytes(of: &raw) { String(decoding: $0.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self) }
+            if name != "." && name != ".." { names.append(name) }
+        }
+    }
+    for name in names {
+        let entry = path + "/" + name
+        var found = stat()
+        guard fstatat(folder, name, &found, AT_SYMLINK_NOFOLLOW) == 0 else { throw halt(at: entry) }
+        guard found.st_mode & S_IFMT == S_IFDIR else {
+            guard unlinkat(folder, name, 0) == 0 else { throw halt(at: entry) }
+            continue
+        }
+        guard found.st_dev == device else {
+            throw halt(at: entry, "It is a folder on another volume: unmount that volume, then retry uninstall.")
+        }
+        let child = openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        var opened = stat()
+        guard child >= 0, fstat(child, &opened) == 0, opened.st_dev == found.st_dev, opened.st_ino == found.st_ino else {
+            if child >= 0 { close(child) }
+            throw halt(at: entry, "It changed while it was being removed: check what is there now, then retry uninstall.")
+        }
+        defer { close(child) }
+        try empty(child, at: entry, device: device)
+        guard unlinkat(folder, name, AT_REMOVEDIR) == 0 else { throw halt(at: entry) }
+    }
+}
+
+/// Removes the app through the folder inspect() checked. Its name is looked up once, every entry below it
+/// is removed relative to its own folder, and whatever takes the name meanwhile is left alone.
+func removeApp(_ checked: Checked, build: String) throws {
+    let stoppedAt = Failure("Removal stopped at \(app). Check permissions and retry uninstall. User data was retained.", 74)
+    let changed = Failure("\(app) changed after it was checked, so nothing was removed. Check what is at that path now against the package receipt, then retry uninstall.")
+    let parent = open((app as NSString).deletingLastPathComponent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard parent >= 0 else { throw stoppedAt }
+    defer { close(parent) }
+    let name = (app as NSString).lastPathComponent
+    let folder = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard folder >= 0 else {
+        let reason = errno
+        throw [ENOENT, ENOTDIR, ELOOP].contains(reason) ? changed : stoppedAt
+    }
+    defer { close(folder) }
+    var opened = stat()
+    guard fstat(folder, &opened) == 0 else { throw stoppedAt }
+    guard opened.st_dev == checked.device, opened.st_ino == checked.inode, opened.st_uid == owner,
+          opened.st_mode & 0o022 == 0, bundleBuild(folder) == build else { throw changed }
+    try empty(folder, at: app, device: opened.st_dev)
+    var now = stat()
+    guard fstatat(parent, name, &now, AT_SYMLINK_NOFOLLOW) == 0, now.st_dev == opened.st_dev, now.st_ino == opened.st_ino else {
+        throw Failure("\(app) was moved while it was being removed. Its files are removed and nothing else was; its empty folder stays where it was moved. Check what is at \(app) now before retrying uninstall.", 74)
+    }
+    guard unlinkat(parent, name, AT_REMOVEDIR) == 0 else { throw stoppedAt }
+}
+
 func uninstall(preview: Bool) throws {
     let version = try receipt()
     let paths = try inspect(version, partial: true)
-    guard version != nil else { print("absent"); return }
+    guard let build = version else { print("absent"); return }
     try stopped()
     if preview {
-        for path in paths { print("Would remove \(path)") }
+        for payload in paths { print("Would remove \(payload.path)") }
         print("Would forget \(package). All user data stays in place.")
         return
     }
     // Keep the helper until last so a failed operation can be retried.
-    for path in paths where path != mgmt {
-        do { try fm.removeItem(atPath: path) }
-        catch { throw Failure("Removal stopped at \(path). Check permissions and retry uninstall. User data was retained.", 74) }
+    for payload in paths where payload.path != mgmt {
+        if payload.path == app { try removeApp(payload, build: build); continue }
+        // inspect() checked that the helpers' folders belong to the management owner and nobody else can write to them.
+        guard unlink(payload.path) == 0 else {
+            throw Failure("Removal stopped at \(payload.path). Check permissions and retry uninstall. User data was retained.", 74)
+        }
     }
     _ = try run("/usr/sbin/pkgutil", ["--forget", package])
-    if paths.contains(mgmt) && unlink(mgmt) != 0 {
+    if paths.contains(where: { $0.path == mgmt }) && unlink(mgmt) != 0 {
         throw Failure("Receipt removed but the management tool remains. Check permissions on the managed bin directory before reinstalling.", 74)
     }
     for dir in [bin, library] { _ = rmdir(dir) } // Never remove unrelated children.
