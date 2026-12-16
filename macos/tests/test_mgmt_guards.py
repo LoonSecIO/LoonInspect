@@ -2,15 +2,18 @@
 
 Each case runs macos/mgmt/main.swift itself against a private volume: a build that left its receipt
 behind, a finish that finds the wrong payload, the signing requirement, a removal that stops part way,
-what a removal leaves alone, and sessions as the real ps lists them. Nothing here invokes the system
-installer or the receipt database, and nothing reads or stops this Mac's own LoonInspect.
+what a removal leaves alone, a removal that goes only through the folder it checked, and sessions as
+the real ps lists them. Nothing here invokes the system installer or the receipt database, and nothing
+reads or stops this Mac's own LoonInspect.
 """
 
 import hashlib
 import json
 import os
 import plistlib
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -31,8 +34,8 @@ SESSIONS_RULE = (
 )
 NAME = f"TestLIMgmt{os.getpid()}"
 
-# test_mgmt.py's fixture Platform, with three additions: codesign's arguments are kept, ps can fail,
-# and ps can be the real one.
+# test_mgmt.py's fixture Platform, with four additions: codesign's arguments are kept, ps can fail,
+# ps can be the real one, and ps can give the app's name to another entry after the app was checked.
 FIXTURE = r'''
 import Darwin
 import Foundation
@@ -73,6 +76,15 @@ func run(_ path: String, _ args: [String]) throws -> Data {
         return Data()
     case ("/bin/ps", "-axww"):
         if fm.fileExists(atPath: volume + "/ps-fails") { throw Failure("ps") }
+        // The app moves to Moved.app, and its name goes to a link to the path this file holds or, when the
+        // file is empty, to a copy of the app.
+        if let replacement = fm.contents(atPath: volume + "/replace-app") {
+            try fm.removeItem(atPath: volume + "/replace-app")
+            let app = volume + "/Applications/LoonInspect.app", moved = volume + "/Applications/Moved.app"
+            try fm.moveItem(atPath: app, toPath: moved)
+            if replacement.isEmpty { try fm.copyItem(atPath: moved, toPath: app) }
+            else { try fm.createSymbolicLink(atPath: app, withDestinationPath: String(decoding: replacement, as: UTF8.self)) }
+        }
         if fm.fileExists(atPath: volume + "/real-ps") { return try real(path, args) }
         return try Data(contentsOf: URL(fileURLWithPath: volume + "/processes"))
     default: fatalError("Unexpected tool")
@@ -367,19 +379,148 @@ class WhatARemovalLeaves(unittest.TestCase):
                       "expandingTildeInPath", '"~', "getenv(", "processInfo.environment", "/bin/sh", "/bin/rm", "trashItem"):
             self.assertNotIn(reach, main + platform, f"the management tool now names {reach}")
         # Every deletion, and what each is given.
-        self.assertEqual(main.count("removeItem("), 1)
-        self.assertIn("for path in paths where path != mgmt {\n        do { try fm.removeItem(atPath: path) }", main)
+        self.assertEqual(main.count("removeItem("), 0)
         self.assertIn("let paths = try inspect(version, partial: true)", main)
-        self.assertEqual(main.count("unlink("), 1)
-        self.assertIn("paths.contains(mgmt) && unlink(mgmt) != 0", main)
+        # The app goes through the folder inspect() checked, each entry relative to its own folder.
+        self.assertIn("if payload.path == app { try removeApp(payload, build: build); continue }", main)
+        self.assertEqual(main.count("unlinkat("), 3)
+        self.assertEqual(main.count("unlinkat(folder, name, "), 2)
+        self.assertIn("guard unlinkat(parent, name, AT_REMOVEDIR) == 0", main)
+        # Every open refuses to follow a link.
+        self.assertEqual(main.count("O_NOFOLLOW"), main.count("open(") + main.count("openat("))
+        self.assertEqual(main.count("unlink("), 2)
+        self.assertIn("guard unlink(payload.path) == 0 else {", main)
+        self.assertIn("paths.contains(where: { $0.path == mgmt }) && unlink(mgmt) != 0", main)
         self.assertEqual(main.count("rmdir("), 2)
         self.assertIn("guard rmdir(gate) == 0", main)
         self.assertIn("for dir in [bin, library] { _ = rmdir(dir) }", main)
-        for deletion in ("removeItem(", "unlink(", "rmdir(", "Process("):
+        for deletion in ("removeItem(", "unlink(", "unlinkat(", "rmdir(", "Process("):
             self.assertEqual(platform.count(deletion), 1 if deletion == "Process(" else 0, deletion)
         # A privileged run reads its arguments once and hands its own tools a fixed environment.
         self.assertEqual(main.count("CommandLine.arguments"), 1)
         self.assertIn('task.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"]', platform)
+
+
+def files_under(root):
+    """Each path below root with its kind, mode and content. A link is recorded, never followed."""
+    found = {}
+    for folder, folders, files in os.walk(root, followlinks=False):
+        for name in folders + files:
+            path = Path(folder) / name
+            info = path.lstat()
+            key = str(path.relative_to(root))
+            if stat.S_ISLNK(info.st_mode):
+                found[key] = ("link", os.readlink(path))
+            elif stat.S_ISDIR(info.st_mode):
+                found[key] = ("folder", stat.S_IMODE(info.st_mode))
+            else:
+                found[key] = ("file", stat.S_IMODE(info.st_mode), hashlib.sha256(path.read_bytes()).hexdigest())
+    return found
+
+
+def outside_applications(snapshot):
+    return {name: entry for name, entry in snapshot.items() if not name.startswith("Applications/")}
+
+
+class RemovalThroughTheCheckedFolder(unittest.TestCase):
+    """uninstall removes the app through the folder it checked, and leaves whatever takes the app's name later."""
+
+    FILES = 2000
+
+    def test_a_link_that_takes_the_apps_name_after_the_check_is_left_and_nothing_is_removed(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        other = volume.root / "Users/other/Library/Application Support/LoonInspect/pgdata"
+        other.mkdir(parents=True)
+        (other / "PG_VERSION").write_text("17\n")
+        app, before = files_under(volume.app), volume.snapshot()
+        (volume.root / "replace-app").write_text(str(other))
+        volume.check("uninstall", 65, "changed after it was checked, so nothing was removed")
+        self.assertEqual(os.readlink(volume.app), str(other))
+        self.assertEqual(files_under(volume.root / "Applications/Moved.app"), app)
+        # The helpers, the receipt and the other account's files are as they were, and the gate is released.
+        self.assertEqual(outside_applications(volume.snapshot()), outside_applications(before))
+
+    def test_a_copy_that_takes_the_apps_name_after_the_check_is_left_and_nothing_is_removed(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        app, before = files_under(volume.app), volume.snapshot()
+        (volume.root / "replace-app").write_text("")
+        # Same build, owner and mode: only being another folder than the one checked sets it apart.
+        volume.check("uninstall", 65, "changed after it was checked, so nothing was removed")
+        self.assertEqual(files_under(volume.app), app)
+        self.assertEqual(files_under(volume.root / "Applications/Moved.app"), app)
+        self.assertEqual(outside_applications(volume.snapshot()), outside_applications(before))
+
+    def test_an_app_moved_while_its_files_are_removed_loses_only_its_own_files(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        many = volume.app / "Contents/Resources/many"
+        many.mkdir(parents=True)
+        for index in range(self.FILES):
+            (many / f"part{index:04}").write_text("app")
+        # Another account's files, laid out under the app's own names.
+        elsewhere = volume.root / "Users/other/LoonInspect.app"
+        shutil.copytree(volume.app, elsewhere, symlinks=True)
+        kept = files_under(elsewhere)
+        # Stop the tool as soon as it removes its first file in many/, move the app and give its name to a link.
+        watch = os.open(many, os.O_RDONLY)
+        self.addCleanup(os.close, watch)
+        queue = select.kqueue()
+        self.addCleanup(queue.close)
+        queue.control([select.kevent(watch, filter=select.KQ_FILTER_VNODE,
+                                     flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=select.KQ_NOTE_WRITE)], 0)
+        env = {"PATH": os.environ["PATH"], "HOME": str(volume.home), "CFFIXED_USER_HOME": str(volume.home)}
+        tool = subprocess.Popen([volume.tool, "uninstall"], cwd=volume.root, env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            woke = queue.control(None, 1, 20)
+            tool.send_signal(signal.SIGSTOP)
+            self.assertTrue(woke, "the removal never reached the app's files")
+            left = len(os.listdir(many))
+            self.assertTrue(0 < left < self.FILES, f"the move has to land part way: {left} of {self.FILES} files were left")
+            os.rename(volume.app, volume.root / "Applications/Moved.app")
+            os.symlink(elsewhere, volume.app)
+        finally:
+            tool.send_signal(signal.SIGCONT)
+            _, err = tool.communicate(timeout=60)
+        self.assertEqual(files_under(elsewhere), kept, "the removal reached files outside the app")
+        self.assertEqual(tool.returncode, 74, err)
+        self.assertIn("was moved while it was being removed", err)
+        self.assertEqual(os.listdir(volume.root / "Applications/Moved.app"), [])
+        self.assertEqual(os.readlink(volume.app), str(elsewhere))
+        self.assertTrue(volume.ctl.exists() and volume.mgmt.exists() and volume.receipt.exists())
+        self.assertFalse(volume.gate.exists(), "a stopped removal left the maintenance gate")
+
+    @unittest.skipIf(os.geteuid() == 0, "a folder's mode does not stop uid 0")
+    def test_a_removal_that_stops_inside_the_app_names_the_entry_and_keeps_the_rest(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        locked = volume.app / "Contents/Resources/locked"
+        locked.mkdir(parents=True)
+        (locked / "part").write_text("app")
+        locked.chmod(0o555)
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o755))
+        before = outside_applications(volume.snapshot())
+        volume.check("uninstall", 74, f"Removal stopped at {locked}/part. Nothing outside {volume.app} was removed. "
+                                      "Check permissions and retry uninstall.")
+        self.assertTrue((locked / "part").exists())
+        self.assertEqual(outside_applications(volume.snapshot()), before)
+
+    def test_a_link_inside_the_app_is_removed_and_what_it_names_is_kept(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        data = volume.home / "Library/Application Support/LoonInspect/pgdata"
+        data.mkdir(parents=True)
+        (data / "PG_VERSION").write_text("17\n")
+        resources = volume.app / "Contents/Resources"
+        resources.mkdir()
+        (resources / "data").symlink_to(data)
+        (resources / "version").symlink_to(data / "PG_VERSION")
+        kept = files_under(data)
+        volume.check("uninstall", 0, "removed")
+        self.assertFalse(os.path.lexists(volume.app))
+        self.assertEqual(files_under(data), kept)
 
 
 class SessionsAsTheRealPsListsThem(unittest.TestCase):
