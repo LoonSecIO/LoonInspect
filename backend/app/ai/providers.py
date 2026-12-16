@@ -139,13 +139,17 @@ DEFAULTS: dict[Provider, ProviderDefaults] = {
 APPLE_FM_MODELS: tuple[str, ...] = ("system",)
 
 # Alternatives the model field's help text may list; the default above is the one
-# the environment names as current and most capable.
+# the environment names as current and most capable. Each family is newest first. Haiku 4.5
+# is listed by its alias (Kyle, 2026-12-15); a card saved with the dated id keeps that id.
 ANTHROPIC_MODELS: tuple[str, ...] = (
     "claude-fable-5-2",
     "claude-fable-5-1",
+    "claude-opus-5-5",
     "claude-opus-5",
+    "claude-sonnet-5-5",
     "claude-sonnet-5",
-    "claude-haiku-4-5-20251001",
+    "claude-haiku-5-5",
+    "claude-haiku-4-5",
 )
 
 

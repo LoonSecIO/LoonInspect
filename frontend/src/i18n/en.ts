@@ -2986,6 +2986,10 @@ export const en = {
     // The same card where there is no Mac host to default to (#404).
     openaiHelpNoLocalDefault:
       "OpenAI itself, a gateway, LM Studio, vLLM, or an Ollama this container can reach. Bring your own URL and key.",
+    // The Anthropic card's second line (Kyle, 2026-12-15). Fable 5.1 and 5.2 answer every
+    // request from an organization under zero data retention with 400 (troubleshooting §54).
+    anthropicCardRetention:
+      "Claude Fable 5.1 and 5.2 need Anthropic's 30-day data retention. If your organization is under zero data retention, choose another model.",
     appleGuide: "How to set up Apple's on-device model with Docker Desktop",
     otherRuntimes: "Running under OrbStack, Colima or Podman? Not supported yet. Type the URL instead.",
     baseUrl: "Base URL",
