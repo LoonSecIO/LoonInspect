@@ -440,8 +440,12 @@ update key are stamped into the bundle's `Info.plist` from `macos/update-feed.co
 archive is verified before it is unpacked) and `SUSignedFeedFailureExpirationInterval` 0 (a feed
 that fails its signature is never taken in a reduced form, however long it has failed). The feed
 is the shell's own answer to Sparkle, never a `SUFeedURL` in the app's preferences, which the
-shell removes unread. So whoever serves the feed can refuse to answer, and cannot offer anything
-the key did not sign. While the committed key is empty, as it was before 1.6.0, a build
+shell removes unread. So, in a copy that updates itself, whoever serves the feed can refuse to
+answer, and cannot offer anything the key did not sign. A copy that only an administrator can
+replace, like one whose updates a profile manages, reads no feed and installs nothing itself:
+what is installed there is what its administrator installs
+([A copy only an administrator can replace](#a-copy-only-an-administrator-can-replace)).
+While the committed key is empty, as it was before 1.6.0, a build
 carries neither line, has no menu item, and says so: *in-app update: off. This build carries no
 update feed address (SUFeedURL) and no update signing key (SUPublicEDKey)…*. A release candidate
 is read only when `UPDATE_FEED_URL` in the app's own environment names its feed, as
@@ -710,6 +714,40 @@ Before uploading the sample, put your organization's name in `PayloadOrganizatio
    installs LoonInspect's updates on this Mac*.
 
 When one of these reads otherwise, [`troubleshooting.md`](troubleshooting.md) §51 step 9.
+
+### A copy only an administrator can replace
+
+From 1.7.0, LoonInspect updates itself only where the account running it could replace the app,
+since an in-app update replaces it. A copy that only an administrator can replace is updated by
+that administrator, with the release's disk image or through the organization's device management,
+whether or not a profile sets **UpdateAuthority**. That is a copy that:
+
+- belongs to another account, such as `root` for an app that device management installed, or the
+  account that copied it to `/Applications`;
+- the account running LoonInspect cannot change, or that sits in a folder it cannot change;
+- the package for managed Macs installed: its receipt, `io.loonsec.looninspect.managed`, is in
+  `/var/db/receipts`.
+
+For such a copy the updater is never started, as under a profile:
+
+- **Check for Updates…** stays in the menu and answers with *An administrator updates
+  LoonInspect*: why, the version installed, and the next step.
+- **Check for Updates Daily** stays as it was set, unlike under a profile: the backend's daily
+  question installs nothing.
+- **Settings › Support › Updates** says this version cannot install updates itself, points to the
+  *in-app update: off* line, and gives the steps by hand. For such a copy those steps take an
+  administrator's name and password.
+
+`shell.log` names the reason at each launch, for example *managed settings: LoonInspect at
+/Applications/LoonInspect.app belongs to root (0), not to the account running it, so an
+administrator installs its updates…*. `ls -ld /Applications/LoonInspect.app /Applications` shows
+the owner and mode it read.
+
+The copy is read again, as the profile is: at each **Check for Updates…**, before Sparkle
+downloads an update, at Ready to Install, and at every quit. A copy that changes hands while the
+app runs is treated as a profile that arrives or goes. A copy run from the release's disk image is
+not one of these: Sparkle refuses to update it, and its sentence on the sheet says to move
+LoonInspect to Applications first.
 
 ## Backup
 
