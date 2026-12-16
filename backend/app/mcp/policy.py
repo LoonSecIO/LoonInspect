@@ -5,8 +5,9 @@ from app.core.permissions import Permission
 MCP_ACCESS_FLAG = "mcp_access"
 DISCLOSURE = (
     "Connected assistants can retrieve this organization's fleet data within the permissions you grant: "
-    "device names, identifiers, serials, users, inventory and application details, vulnerability evidence, "
-    "changes, alerts, run diagnostics, connection names and reports. The selected client may send those "
+    "device names, identifiers, serials, users, inventory and application details, group definitions, "
+    "vulnerability evidence, saved patch plans, changes, alerts, run diagnostics, connection names and reports. "
+    "The selected client may send those "
     "results to its model provider. LoonInspect cannot verify the client's downstream provider or model. "
     "Every permitted tool result records its connection and disclosed field categories in the share log; "
     "credentials and account-management tools are never exposed. Sync permissions also allow requests to Jamf."

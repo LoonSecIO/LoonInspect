@@ -309,6 +309,8 @@ def _rendering_files() -> list[Path]:
     files.append(_FEATURES / "system" / "DataSharingPage.tsx")
     files.append(_FEATURES / "fleetCatalog" / "FleetBriefing.tsx")  # The migration briefing (#911): codes the page words.
     files.append(_FEATURES / "devices" / "DeviceHistoryCard.tsx")  # The inventory summary sentence (#594).
+    # Patch-plan research (#1143): the reply's model name on the plan page, and the steps its codes mark.
+    files.extend(_FEATURES / "catalog" / name for name in ("PatchPlanWorkspace.tsx", "PatchRecommendations.tsx"))
     return sorted(set(files))
 
 
@@ -375,6 +377,7 @@ _GATED = {
     "app/api/exclusion_ranking.py",
     "app/api/patch_policy_rules.py",
     "app/api/vulnerabilities_prompt.py",
+    "app/core/patch_plan_research.py",
     "app/summaries/service.py",
 }
 

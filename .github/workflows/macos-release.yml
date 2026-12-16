@@ -91,6 +91,16 @@ jobs:
           LOONINSPECT_REQUIRE_SPARKLE: '1'
           LOONINSPECT_BUILT_APP: macos/build/LoonInspect.app
         run: python3 macos/tests/test_make_appcast.py
+      # In-app update with the Sparkle.framework the build above embedded (#1087), in a small app compiled from the
+      # shell's own SparkleUpdater.swift against a loopback feed: an idle app sends nothing with Sparkle's schedule
+      # planted on, each check no person asked for is refused, and a person's request carries no identifier of the
+      # app's own and ends on LoonInspect's own sheet. No window opens and no secret is used.
+      - name: Check in-app update with the Sparkle the build embedded
+        if: github.event_name == 'pull_request'
+        env:
+          LOONINSPECT_REQUIRE_SPARKLE: '1'
+          LOONINSPECT_BUILT_APP: macos/build/LoonInspect.app
+        run: python3 macos/tests/test_in_app_update_sparkle.py
 
   notarize:
     name: Build, sign and notarize
