@@ -164,6 +164,13 @@ lists only those the token can call; naming a hidden tool does not grant access.
 | Reports | `get_posture_registry`, `get_posture`, `get_evidence_report` | Metric definitions, retained posture and observation-ledger evidence, preserving caveats and missing values. |
 | Refresh actions | `refresh_device`, `start_inventory_sync`, `refresh_patch_catalog` | Read from existing Jamf connections or public catalogs and update LoonInspect's records. These do not deploy software or send a command to a managed Mac. |
 
+A connection picks its capabilities one by one, so a tool whose answer carries findings asks
+for `vuln:read` even where its route asks only for `app:read`. Three application tools do:
+`list_applications`, whose every application carries its finding counts by severity, and
+`get_application` and `search_catalog`, which read findings from the catalog. A connection
+with `app:read` and without `vuln:read` is offered none of the three. `list_application_devices`
+asks for `app:read` and `device:read`.
+
 ### Patch plans, patch delays, attributes and groups
 
 Each of these tools reads one existing route and asks for the permissions that route asks

@@ -1090,6 +1090,45 @@ async def test_a_grant_without_the_vulnerability_scope_lists_plans_and_cannot_re
     assert answered["structuredContent"]["data"]["id"] == home
 
 
+async def test_a_grant_without_the_vulnerability_scope_is_not_offered_the_application_list(
+    mcp_env,
+    inventory,  # noqa: F811
+    monkeypatch,
+):
+    """Each application `/api/applications` lists carries its finding summary, and that route asks
+    for `app:read` alone. So the tool asks for `vuln:read` as well, and that refusal is the tool's:
+    the route would answer the same grant, summary and all."""
+    from app.core.database import session_for_tenant
+    from app.mcp.tools import TOOLS
+    from app.models.schema import ShareLog
+
+    _, alpha, _ = inventory
+    full = await _mint(mcp_env["browser"])
+    listed = await _call(mcp_env["client"], full["token"], "list_applications", {"q": "Alpha"})
+    assert listed.get("isError") is not True, listed
+    rows = listed["structuredContent"]["data"]["items"]
+    assert alpha in {row["appHash"] for row in rows}
+    assert all("assessment" in row["vulnerabilities"] for row in rows)
+
+    scopes = [Permission.MCP_CONNECT.value, Permission.APP_READ.value, Permission.DEVICE_READ.value]
+    token = await _mint(mcp_env["browser"], scopes=scopes)
+    offered = await _rpc(mcp_env["client"], token["token"], "tools/list")
+    assert offered.status_code == 200, offered.text
+    names = {tool["name"] for tool in offered.json()["result"]["tools"]}
+    assert "list_applications" not in names and "list_application_devices" in names
+    refused = await _call(mcp_env["client"], token["token"], "list_applications", {"q": "Alpha"})
+    assert refused["isError"] is True
+    assert "unavailable to this connection" in refused["structuredContent"]["error"]
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        assert not (await db.scalars(select(ShareLog).where(ShareLog.endpoint == f"mcp-client:{token['id']}"))).all()
+
+    # With the tool's own permissions taken away, the route answers this grant, summary and all.
+    monkeypatch.setitem(TOOLS, "list_applications", replace(TOOLS["list_applications"], permissions=(Permission.MCP_CONNECT,)))
+    answered = await _call(mcp_env["client"], token["token"], "list_applications", {"q": "Alpha"})
+    assert answered.get("isError") is not True, answered
+    assert answered["structuredContent"]["data"]["items"] == rows
+
+
 @pytest.mark.parametrize(
     ("name", "arguments", "scopes", "words"),
     [
