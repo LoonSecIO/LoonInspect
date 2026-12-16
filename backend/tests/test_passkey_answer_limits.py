@@ -324,10 +324,16 @@ class _NoDatabase:
 async def test_the_sign_in_route_answers_400_with_the_sentence_before_its_first_query(monkeypatch, handed_to_fido2) -> None:
     """The route as a browser reaches it, with a session that fails any use: the answer is refused first."""
     from app.api import passkeys as route
+    from app.core import audit
     from app.core.database import get_db
 
-    recorded: list[tuple[str, dict]] = []
-    monkeypatch.setattr(route, "audit", lambda action, **fields: recorded.append((str(action), fields)))
+    # The records as the audit trail is handed them, kept here rather than in a file.
+    recorded: list[dict] = []
+    trail = logging.getLogger("tests.passkey_answer_limits.trail")
+    trail.handlers, trail.propagate = [logging.Handler()], False
+    trail.handlers[0].emit = lambda record: recorded.append(json.loads(record.getMessage()))
+    trail.setLevel(logging.INFO)
+    monkeypatch.setattr(audit, "_audit_logger", lambda tenant_key: trail)
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[get_db] = _NoDatabase
@@ -341,5 +347,5 @@ async def test_the_sign_in_route_answers_400_with_the_sentence_before_its_first_
             tracemalloc.stop()
     assert (answered.status_code, answered.json()["detail"]) == (400, passkeys.UNREADABLE)
     assert handed_to_fido2 == []
-    assert [(action, fields["reason"]) for action, fields in recorded] == [("auth.passkey.refused", "unreadable")]
+    assert [(record["action"], record["metadata"]["reason"]) for record in recorded] == [("auth.passkey.refused", "unreadable")]
     assert peak < 8 * MIB, f"{peak:,} bytes held on the way to the refusal"
