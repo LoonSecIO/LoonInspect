@@ -94,7 +94,8 @@ class ProviderDefaults:
     model: str
     # none | optional | required — what the key field means for this entry.
     key: str
-    # Sent as OpenAI's ``reasoning_effort`` when set. Ollama honours it and the local
+    # Sent as OpenAI's ``reasoning_effort`` or mapped to Anthropic's ``output_config.effort``
+    # for supported models when set. Ollama honours it and the local
     # thinking models otherwise spend their whole budget thinking and answer with
     # empty content (measured 2026-09-05: qwen3.5:2b-mlx, 1024 tokens, no content).
     reasoning_effort: str | None

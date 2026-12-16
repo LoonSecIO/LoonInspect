@@ -11,6 +11,8 @@ sent to the live API. These are the rules as the documentation stood on 2026-11-
   left out. Fable 5.x, Opus 5.5 and Sonnet 5.5 refuse ``{"type": "disabled"}`` and
   ``budget_tokens``. Thinking counts against ``max_tokens``. Its text is omitted by default,
   so the block arrives with an empty string and a signature.
+- Effort (#1159, checked 2026-12-16) belongs in output_config. The stand-in checks
+  the card's supported effort levels and rejects effort on both Haiku 4.5 IDs.
 - A declined request returns HTTP 200 with ``stop_reason: "refusal"``. ``stop_details``
   may name a category or may be null. The content is empty, or holds the text written
   before the decline.
@@ -28,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -128,6 +131,12 @@ def stand_in(*, thought: int = THOUGHT, decline: str | None = None, details: dic
         for name in ("temperature", "top_p", "top_k"):
             if name in body and (model in NO_SAMPLING or (model in DEFAULT_SAMPLING_ONLY and body[name] != 1)):
                 return _error(400, "invalid_request_error", f"{name} is not supported on this model")
+        if "reasoning_effort" in body:
+            return _error(400, "invalid_request_error", "unexpected field reasoning_effort")
+        if "output_config" in body:
+            effort = body["output_config"].get("effort")
+            if model in HAIKU_4_5 or effort not in {"low", "medium", "high", "xhigh", "max"}:
+                return _error(400, "invalid_request_error", "unsupported effort")
         thinking = body.get("thinking") or {}
         if model in ALWAYS_THINKS and (thinking.get("type") == "disabled" or "budget_tokens" in thinking):
             return _error(400, "invalid_request_error", "thinking cannot be disabled or budgeted on this model")
@@ -172,6 +181,29 @@ async def test_every_model_answers_at_every_callers_budget(model, budget):
     assert result.content == ANSWER
     assert sent[0]["max_tokens"] == budget + ANTHROPIC_THINKING_TOKENS
     assert {"temperature", "top_p", "top_k", "thinking", "output_config"}.isdisjoint(sent[0])
+
+
+@pytest.mark.parametrize("model", OFFERED + UNLISTED + ("claude-opus-4-5-20251101", "claude-sonnet-4-6"))
+@pytest.mark.parametrize(
+    "saved,expected", [("none", "low"), ("minimal", "low"), ("low", "low"), ("medium", "medium"), ("high", "high")]
+)
+async def test_saved_effort_on_the_messages_wire(model, saved, expected):
+    handler, sent = stand_in()
+    req = replace(_request(model), reasoning_effort=saved, system="Answer briefly.")
+    assert (await _complete(handler, req)).outcome == OUTCOME_ANSWERED
+    _, _, original = build_request(Wire.anthropic_messages, replace(req, reasoning_effort=None))
+    assert "output_config" not in original
+    if model not in HAIKU_4_5:
+        original["output_config"] = {"effort": expected}
+    assert sent == [original]
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-4-5", "claude-opus-5-custom", "my-gateway"])
+def test_unrecognised_or_unsupported_model_keeps_its_request(model):
+    req = _request(model)
+    assert build_request(Wire.anthropic_messages, replace(req, reasoning_effort="high")) == build_request(
+        Wire.anthropic_messages, req
+    )
 
 
 async def test_the_test_boxs_default_temperature_is_not_sent_either():
