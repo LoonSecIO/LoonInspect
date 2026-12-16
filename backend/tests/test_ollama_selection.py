@@ -4,6 +4,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+from app.ai.adapters import MAX_MODEL_ID_CHARS, discover_ollama
 from app.ai.providers import Provider
 from app.core.ollama import select_model, validate_policy
 
@@ -57,6 +58,30 @@ async def test_selection_and_capability(loaded, preferences, fallback, model, re
     assert selection["installed"] == ["embed", "gemma", "qwen"] and selection["loaded"] == sorted(loaded)
 
 
+@pytest.mark.parametrize("valid", [None, "team/model:tag", "x" * MAX_MODEL_ID_CHARS])
+async def test_discovery_skips_non_plain_names_without_asking_for_a_rewritten_model(valid):
+    rejected = ["bad\nmodel", "hidden\u200b", "[INST]", "  ", "x" * (MAX_MODEL_ID_CHARS + 1)]
+    accepted = [valid] if valid else []
+    asked = []
+
+    def handler(request):
+        if request.url.path in {"/api/ps", "/api/tags"}:
+            return httpx.Response(200, json={"models": [{"name": name} for name in rejected + accepted]})
+        assert request.url.path == "/api/show"
+        asked.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json={"capabilities": ["completion"]})
+
+    result = await discover_ollama(
+        "http://localhost/v1",
+        {"preferences": rejected, "fallback": rejected[0]},
+        preview=True,
+        transport=httpx.MockTransport(handler),
+    )
+    assert result["installed"] == result["loaded"] == asked == accepted
+    assert result["model"] == valid
+    assert result["reason"] == ("loaded" if valid else "no_compatible_loaded")
+
+
 async def test_unreachable_endpoint_and_pinned_default(monkeypatch):
     async def gate(*args, **kwargs):
         pass
@@ -79,8 +104,8 @@ async def test_unreachable_endpoint_and_pinned_default(monkeypatch):
     }
     assert (await select_model(None, policy=None, **args))["model"] == "qwen"
     assert not calls
-    for fallback in (None, "qwen"):
+    for fallback, expected in ((None, None), ("qwen", "qwen"), ("qwen\nother", None)):
         result = await select_model(None, policy={"preferences": [], "fallback": fallback}, **args)
-        assert result["model"] == fallback and result["reason"].startswith("discovery_failed")
+        assert result["model"] == expected and result["reason"].startswith("discovery_failed")
     with pytest.raises(HTTPException):
         validate_policy(Provider.apple_fm, args["base"], {"preferences": []})

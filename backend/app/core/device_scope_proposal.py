@@ -14,6 +14,7 @@ from app.ai.providers import HostReach, Provider
 from app.api.ai import judged_endpoint
 from app.api.changes_prompt import chosen_config
 from app.core.ai import AIRefused, require_ai
+from app.core.ai_model_names import display_model_name
 from app.core.ai_usage import accepted, recorder
 from app.core.audit import audit
 from app.core.device_scope import scoped_devices
@@ -202,7 +203,7 @@ async def propose_scope(db, payload, options):
     common = {
         "provider": provider.value,
         "model": model,
-        "reportedModel": result.model,
+        "reportedModel": display_model_name(result.model),
         "latencyMs": int((time.monotonic() - started) * 1000),
     }
     try:

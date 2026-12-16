@@ -25,6 +25,33 @@ from tests.test_identity_resolution_db import _client
 URL = "/api/explain"
 
 
+async def test_explain_counts_anthropic_thinking_before_sending_evidence(db, admin, click, monkeypatch):  # noqa: F811
+    from tests.test_changes_prompt_db import KEY
+
+    target, _ = click
+    model = "claude-fable-5-2"
+    card = {"model": model, "baseUrl": "https://api.anthropic.com", "apiKey": KEY}
+    assert (await admin.put("/api/system/ai/configs/anthropic", json=card)).status_code == 200
+    options = {"enabled": True, "provider": "anthropic", "sources": ["change_log"]}
+    assert (await admin.put(URL + "/settings", json=options)).status_code == 200
+    posted = []
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": model, "max_input_tokens": window})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={"model": model, "stop_reason": "refusal", "content": []})
+
+    monkeypatch.setattr(explain, "transport_override", httpx.MockTransport(respond))
+    window = 12_000
+    answer = (await admin.post(URL, json=target)).json()
+    assert answer["reason"] == "budget_exhausted" and answer["facts"] and not posted
+    window = 32_768
+    await admin.post(URL, json=target)
+    (payload,) = posted
+    assert payload["max_tokens"] == 12_200
+
+
 async def test_pinned_ollama_explains_a_script_ea_using_eligible_facts(db, admin, connection, click, monkeypatch):  # noqa: F811
     _, recorder = click
     model = "fixture:27b"
