@@ -106,6 +106,17 @@ def ollama_memory_state():
     assert ollama._unloading is None, "a test left background work waiting on an Ollama unload"
 
 
+@pytest.fixture(autouse=True)
+def held_audit_runs():
+    """Repeated refusals are counted per process (`app.core.audit.audit_repeated`), so a refusal in one test would
+    otherwise be counted, not written, in the next. Every test starts and ends with none held."""
+    from app.core import audit
+
+    audit.forget_held_runs()
+    yield
+    audit.forget_held_runs()
+
+
 @pytest.fixture
 def encryption_key(monkeypatch: pytest.MonkeyPatch) -> str:
     """A valid Fernet key installed on the live settings object.

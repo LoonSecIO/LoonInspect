@@ -12,7 +12,10 @@ around them, each refusal with its sentence (docs/troubleshooting.md §52):
 - the challenge (trap 4): a `passkey_challenges` row that the first answer deletes, never a token a second
   answer could redeem too, because a synced passkey's signature counter stays at zero;
 - the credential id (trap 3): kept whole, up to the 1,023 bytes WebAuthn allows, and refused past it;
-- user verification on every ceremony, which is what lets a passkey alone sign in (default 1).
+- user verification on every ceremony, which is what lets a passkey alone sign in (default 1);
+- the answer itself, before fido2 reads any of it: each part fido2 reads is base64url text of at most 16 KiB once
+  decoded (`MAX_ANSWER_PART_BYTES`), and an attestation object is a map whose fields are the types WebAuthn gives
+  them. Anything else is the one unreadable refusal.
 
 The routes are app.api.passkeys, and app.api.accounts for an administrator's removal; the policy gate that
 counts a passkey sign-in as the second factor is app.core.mfa.
@@ -35,7 +38,7 @@ from urllib.parse import urlsplit
 from fido2 import cbor
 from fido2.cose import ES256, RS256, CoseKey, EdDSA
 from fido2.server import Fido2Server
-from fido2.utils import websafe_encode
+from fido2.utils import websafe_decode, websafe_encode
 from fido2.webauthn import (
     Aaguid,
     AttestationConveyancePreference,
@@ -68,6 +71,17 @@ SIGN_IN = "sign-in"
 REGISTER = "register"
 CHALLENGE_TTL_SECONDS = 300
 MAX_CREDENTIAL_ID_BYTES = 1023
+# The most one part of a browser's answer may hold once decoded: its client data, authenticator data, signature, user
+# handle, attestation object or credential id. Browsers and authenticators write a few hundred bytes of each, a few
+# kilobytes for an attestation statement, and a credential id of at most 1,023 bytes; one a little longer still meets
+# `too_long`'s sentence. The parts arrive as base64url text, so the limit is kept in characters, padding allowed.
+MAX_ANSWER_PART_BYTES = 16 * 1024
+MAX_ANSWER_PART_CHARACTERS = 4 * -(-MAX_ANSWER_PART_BYTES // 3)
+# The parts of an answer fido2 reads, as `PublicKeyCredential.toJSON()` writes them, and whether a browser always sends
+# each. The rest of an answer (`authenticatorAttachment`, `clientExtensionResults`, and a registration's `transports`,
+# `publicKey` and `authenticatorData`) is left out of what fido2 is handed: nothing reads those from fido2's result.
+_SIGN_IN_PARTS = {"clientDataJSON": True, "authenticatorData": True, "signature": True, "userHandle": False}
+_REGISTRATION_PARTS = {"clientDataJSON": True, "attestationObject": True}
 # The longest a host name can be, and so a relying-party id: what the `rp_id` columns hold.
 MAX_HOST_LENGTH = 253
 MAX_NAME_LENGTH = 64
@@ -359,13 +373,72 @@ def _as_json(options: Mapping[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(dict(options)))["publicKey"]
 
 
-def _parse(kind: type[RegistrationResponse] | type[AuthenticationResponse], credential: Mapping[str, Any]):
-    # Whatever fido2 cannot read, a missing field, bad base64 or CBOR, a wrong type, is one refusal.
+class _Unreadable(Exception):
+    """The part of an answer that is not what a browser writes there, by its path in the answer."""
+
+    def __init__(self, part: str):
+        super().__init__(part)
+        self.part = part
+
+
+def _text(parent: Mapping[str, Any], key: str, where: str = "") -> str:
+    value = parent.get(key)
+    if not isinstance(value, str) or len(value) > MAX_ANSWER_PART_CHARACTERS:
+        raise _Unreadable(where + key)
+    return value
+
+
+def _check_attestation_object(text: str) -> None:
+    """An attestation object is a CBOR map of `fmt` (text), `attStmt` (a map) and `authData` (bytes), and one whose
+    fields are not those types is unreadable before fido2 reads it. Decoded here once more than fido2 does; the part
+    is within the limit, so that costs a few milliseconds at most."""
     try:
-        return kind.from_dict(credential)
+        statement = cbor.decode(websafe_decode(text))
+    except Exception:
+        raise _Unreadable("response.attestationObject") from None
+    if not (
+        isinstance(statement, Mapping)
+        and isinstance(statement.get("fmt"), str)
+        and isinstance(statement.get("attStmt"), Mapping)
+        and isinstance(statement.get("authData"), bytes)
+    ):
+        raise _Unreadable("response.attestationObject")
+
+
+def _within_limits(
+    kind: type[RegistrationResponse] | type[AuthenticationResponse], credential: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The answer as fido2 is handed it: the parts fido2 reads, each base64url text within MAX_ANSWER_PART_CHARACTERS,
+    and nothing else of it. A part that is not text, or is longer, names itself in the `_Unreadable` it raises."""
+    if not isinstance(credential, Mapping):
+        raise _Unreadable("credential")
+    response = credential.get("response")
+    if not isinstance(response, Mapping):
+        raise _Unreadable("response")
+    answer: dict[str, Any] = {"rawId": _text(credential, "rawId")}
+    for key in ("id", "type"):
+        if credential.get(key) is not None:
+            answer[key] = _text(credential, key)
+    parts = _SIGN_IN_PARTS if kind is AuthenticationResponse else _REGISTRATION_PARTS
+    answer["response"] = {
+        key: _text(response, key, "response.") for key, always in parts.items() if always or response.get(key) is not None
+    }
+    if kind is RegistrationResponse:
+        _check_attestation_object(answer["response"]["attestationObject"])
+    return answer
+
+
+def _parse(kind: type[RegistrationResponse] | type[AuthenticationResponse], credential: Mapping[str, Any]):
+    """fido2's reading of a browser's answer, held to `_within_limits` first. Whatever either refuses, a part that is
+    not text or is past the limit, a missing field, bad base64 or CBOR, a wrong type, is one refusal. The route logs
+    each refusal with its reason; this DEBUG line adds which part, or which error, made the answer unreadable."""
+    try:
+        return kind.from_dict(_within_limits(kind, credential))
+    except _Unreadable as unreadable:
+        logger.debug("passkey answer unreadable", extra={"part": unreadable.part})
     except Exception as exc:
-        logger.info("passkey answer unreadable", extra={"error": type(exc).__name__})
-        raise PasskeyRefused(400, UNREADABLE, "unreadable") from None
+        logger.debug("passkey answer unreadable", extra={"error": type(exc).__name__})
+    raise PasskeyRefused(400, UNREADABLE, "unreadable")
 
 
 def subject_for(credential_id: bytes) -> str:

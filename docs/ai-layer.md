@@ -7,6 +7,29 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## Changed (2026-12-15): the models the Anthropic card lists, and its retention line
+
+Kyle answered two of the questions in #1145's pull request on 2026-12-15:
+
+- **The card lists the current generation as well.** `ANTHROPIC_MODELS` in
+  `backend/app/ai/providers.py` reads, each family newest first: `claude-fable-5-2` (the
+  default), `claude-fable-5-1`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`,
+  `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5`. Every earlier entry stays.
+  - The three new models think when `thinking` is left out, so the 12,000 tokens of room
+    below apply to them. Sonnet 5.5 and Haiku 5.5 refuse any sampling value but the default,
+    and the wire sends none.
+  - Haiku 4.5 is listed by its alias, `claude-haiku-4-5`, instead of
+    `claude-haiku-4-5-20251001`. A card saved with the dated id keeps it.
+- **The Anthropic card has a second line:** "Claude Fable 5.1 and 5.2 need Anthropic's 30-day
+  data retention. If your organization is under zero data retention, choose another model."
+  It is in English and German. Of the listed models, Anthropic documents the 30-day
+  requirement for those two only. An organization under zero data retention gets
+  `400 invalid_request_error` from them on every request
+  ([troubleshooting §54](troubleshooting.md#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)).
+
+None of this was sent to the live API. `backend/tests/test_anthropic_wire.py` runs every
+listed model, and the dated Haiku id, against the stand-in described below.
+
 ## Fixed (2026-12-14, #1145): what the Anthropic wire sends
 
 The `anthropic_messages` wire (`backend/app/ai/adapters.py`) sends `x-api-key`,
@@ -603,7 +626,7 @@ card comes back as saved, never as defaults, and the panel keeps the unsaved cas
   | --- | --- | --- | --- | --- | --- |
   | `apple_fm` | `openai_chat` via the shim | the Mac host | `http://{host}:11535/v1` | `apple-foundation-model` | none |
   | `openai_compatible` | `openai_chat` | the Mac host by default (Ollama); or anywhere: OpenAI itself, a gateway, LM Studio, vLLM | `http://{host}:11434/v1` (Ollama); `https://api.openai.com/v1` for OpenAI | `qwen3.5:2b-mlx` (2.9 GiB pull, chosen 2026-09-05 so repeated test sends stop loading the 17.7 GiB `qwen3.8:27b-mlx`; always the `-mlx` tag on Apple Silicon) | optional, bearer |
-  | `anthropic` | `anthropic_messages` | Anthropic | `https://api.anthropic.com` | `claude-fable-5-2` since 2026-12-14, #1145 (also `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, `claude-haiku-4-5-20251001`) | required, `x-api-key` |
+  | `anthropic` | `anthropic_messages` | Anthropic | `https://api.anthropic.com` | `claude-fable-5-2` since 2026-12-14, #1145 (also, since 2026-12-15, `claude-fable-5-1`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5`) | required, `x-api-key` |
 
   "Any others" is the `openai_compatible` entry. A new entry is added only for a different
   wire, as Anthropic has; a different default URL is not a new entry.
