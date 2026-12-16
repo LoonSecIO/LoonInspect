@@ -6,7 +6,9 @@ import Foundation
 /// `defaults write`, by a person or a script, manages nothing, and `shell.log` says it was ignored. A managed setting
 /// wins over the app's menu items, its preferences and its environment. What the backend needs of one reaches it
 /// through the environment the shell starts it with, as Check for Updates Daily reaches it as UPDATE_CHECK
-/// (`Supervisor.updateCheck`). Each key is one entry of `keys`, so a later managed key is one more entry there.
+/// (`Supervisor.updateCheck`). Each key is one entry of `keys`, so a later managed key is one more entry there. A
+/// reading also says whether only an administrator can replace this copy of the app (`AppCopy`), which takes updates
+/// out of the app's hands as a profile's MDM does.
 enum ManagedSettings {
     /// The domain a profile's payload names (its PayloadType), and the app's bundle identifier.
     static let domain = "io.loonsec.looninspect"
@@ -43,9 +45,17 @@ enum ManagedSettings {
         var values: [String: String] = [:]
         /// One line for `shell.log` for each key: forced and to what, ignored and why, or set by no profile.
         var lines: [String] = []
+        /// Why only an administrator can replace this copy of the app, as an update replaces it (`AppCopy`), or nil
+        /// when the account running it can.
+        var administrator: String? = nil
 
-        /// A profile sets UpdateAuthority to MDM: no check, download or install from the app.
-        var updatesManaged: Bool { values[ManagedSettings.updateAuthority] == "MDM" }
+        /// No check, download or install from the app: a profile sets UpdateAuthority to MDM, or only an administrator
+        /// can replace this copy, and that administrator installs its updates.
+        var updatesManaged: Bool { values[ManagedSettings.updateAuthority] == "MDM" || administrator != nil }
+
+        /// What the app says about who updates it, when only an administrator can replace this copy and no profile
+        /// manages updates: why. Nil while a profile manages updates, whose words come first.
+        var updatesByAdministrator: String? { values[ManagedSettings.updateAuthority] == "MDM" ? nil : administrator }
 
         /// What these settings tell the backend: merged over everything else its environment holds.
         var backendEnvironment: [String: String] {
@@ -57,9 +67,13 @@ enum ManagedSettings {
         }
     }
 
-    /// Reads every key through `preferences`: the system's (`SystemManagedPreferences.read`) in the app, a fake in the
-    /// shell's tests.
-    static func read(_ preferences: (String) -> Read) -> Settings {
+    /// The reading the app acts on, at launch and at each question after it: the profile's keys as CFPreferences has
+    /// them, and this copy of the app as the file system has it.
+    static func system() -> Settings { read(SystemManagedPreferences.read, copy: { AppCopy.administrator() }) }
+
+    /// Reads every key through `preferences`, and through `copy` why only an administrator can replace this copy: the
+    /// system's (`system()`) in the app, fakes in the shell's tests.
+    static func read(_ preferences: (String) -> Read, copy: () -> String? = { nil }) -> Settings {
         var settings = Settings()
         for key in keys {
             let found = preferences(key.name)
@@ -83,6 +97,12 @@ enum ManagedSettings {
                     + "value in the profile (docs/troubleshooting.md §51)")
             }
         }
+        if let why = copy() {
+            settings.administrator = why
+            settings.lines.append("managed settings: \(why), so an administrator installs its updates, and LoonInspect "
+                + "checks for, downloads and installs nothing itself. ls -ld on the app and on its folder shows their owner "
+                + "and mode (docs/macos-app.md, A copy only an administrator can replace)")
+        }
         return settings
     }
 
@@ -96,6 +116,51 @@ enum ManagedSettings {
         guard let value else { return "nothing" }
         if let text = value as? String { return "'\(printable(text))'" }
         return "a value that is not text (\(printable(String(describing: value))))"
+    }
+}
+
+/// Whether the account running LoonInspect can replace this copy of it, as an in-app update replaces it (#1115). A
+/// copy it cannot replace was put there by an administrator, from the release's disk image or through the organization's
+/// device management, and is updated the same way: LoonInspect does not start its updater for it, and never asks for
+/// an administrator's approval to replace itself. Read at launch, and again at each Check for Updates…, before an update
+/// is downloaded, at Ready to Install and at the quit.
+enum AppCopy {
+    /// The receipt the package for managed Macs leaves (`macos/scripts/build-mgmt-pkg.sh`, `--identifier`).
+    static let receipts = ["/var/db/receipts/io.loonsec.looninspect.managed.plist",
+                           "/var/db/receipts/io.loonsec.looninspect.managed.bom"]
+
+    /// Why only an administrator can replace the copy at `bundle`, or nil when `account` can: the copy belongs to
+    /// another account, the account cannot change it or the folder it is in, or the package for managed Macs installed
+    /// it. A copy that cannot be read counts as one only an administrator can replace. A copy on a read-only volume,
+    /// such as the release's disk image, or the read-only place macOS runs a downloaded app from until it is moved, is
+    /// nil here: Sparkle refuses to update either one, and its sentence on LoonInspect's sheet says to move the app to
+    /// Applications.
+    static func administrator(bundle: URL = Bundle.main.bundleURL, account: uid_t = getuid(),
+                              receipts: [String] = receipts) -> String? {
+        let path = bundle.path, folder = bundle.deletingLastPathComponent().path
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            return "LoonInspect at \(path) could not be read (\(String(cString: strerror(errno))))"
+        }
+        var volume = statfs()
+        if statfs(path, &volume) == 0, volume.f_flags & UInt32(MNT_RDONLY) != 0 { return nil }
+        if info.st_uid != account {
+            return "LoonInspect at \(path) belongs to \(name(info.st_uid)), not to the account running it"
+        }
+        if access(path, W_OK) != 0 { return "LoonInspect at \(path) cannot be changed by the account running it" }
+        if access(folder, W_OK) != 0 {
+            return "the folder LoonInspect is in, \(folder), cannot be changed by the account running it"
+        }
+        if let receipt = receipts.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            return "the package for managed Macs installed LoonInspect on this Mac (its receipt \(receipt) is there)"
+        }
+        return nil
+    }
+
+    /// An account as a line names it: its short name with its number, or the number alone.
+    static func name(_ uid: uid_t) -> String {
+        guard let entry = getpwuid(uid) else { return "the account numbered \(uid)" }
+        return "\(String(cString: entry.pointee.pw_name)) (\(uid))"
     }
 }
 

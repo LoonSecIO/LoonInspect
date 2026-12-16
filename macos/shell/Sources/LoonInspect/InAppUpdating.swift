@@ -596,7 +596,19 @@ enum InAppUpdate {
         waiting.map { answerOpen ? .cancelled($0.build) : .underway($0.build) }
     }
 
-    static func droppedLine(_ dropped: Dropped, this: Build) -> String {
+    /// `why`: only an administrator can replace this copy now (`ManagedSettings.Settings.updatesByAdministrator`), in
+    /// place of a profile.
+    static func droppedLine(_ dropped: Dropped, this: Build, why: String? = nil) -> String {
+        if let why {
+            switch dropped {
+            case .cancelled(let build):
+                return "in-app update: \(why), so \(build), downloaded and waiting for the quit, was cancelled before it "
+                    + "was installed; \(this) stays installed, and an administrator installs updates"
+            case .underway(let build):
+                return "in-app update: \(why), and \(build) is installed at the quit all the same: Install and Relaunch "
+                    + "was answered before that changed, and an installer stopped midway could leave the app half replaced"
+            }
+        }
         switch dropped {
         case .cancelled(let build):
             return "in-app update: a configuration profile sets UpdateAuthority to MDM, so \(build), downloaded and waiting "
@@ -651,4 +663,60 @@ enum InAppUpdate {
     /// Why a request from the window's page, or Install in Sparkle's window, asked nothing more.
     static let managedReason = "a configuration profile sets UpdateAuthority to MDM, so the organization manages updates and "
         + "LoonInspect's own sheet says so"
+
+    // MARK: - a copy only an administrator can replace (#1115)
+
+    // `why` is `ManagedSettings.Settings.updatesByAdministrator`: the copy belongs to another account, cannot be changed
+    // by the account running it, or came from the package for managed Macs. Each of these stands in for the profile's
+    // words above while no profile manages updates.
+
+    /// LoonInspect's own sheet, in place of any check: why, the version installed, and how an administrator installs a
+    /// newer one.
+    static func administratorSheet(this: Build, why: String) -> Sheet {
+        Sheet(title: "An administrator updates LoonInspect", message: "\(sentence(why)), so LoonInspect does not check for, "
+            + "download or install updates itself: an administrator installs them. This is \(this). For a newer version, "
+            + "ask whoever manages this Mac to install it, with the release's disk image or through your organization's "
+            + "device management.", failure: false)
+    }
+
+    /// The sheet once the account running LoonInspect can replace a copy that only an administrator could replace at
+    /// launch: the updater was not started at this launch.
+    static func noLongerAdministeredSheet(this: Build) -> Sheet {
+        Sheet(title: "LoonInspect can update itself again", message: "When LoonInspect opened, only an administrator could "
+            + "replace it on this Mac, and the account running it now can. Quit and reopen LoonInspect, then choose Check "
+            + "for Updates… again. This is \(this).", failure: false)
+    }
+
+    /// The line a launch gets in place of the updater's ready line.
+    static func administratorOffLine(_ why: String) -> String {
+        "in-app update: off. \(sentence(why)), so an administrator installs LoonInspect's updates on this Mac: the updater "
+            + "was not started, its feed is not read, and nothing is downloaded or installed. Check for Updates… says so, "
+            + "and Check for Updates Daily still tells the backend what it says (docs/macos-app.md, Updates)"
+    }
+
+    /// The lines for a copy that comes to need an administrator, or stops needing one, while LoonInspect runs.
+    static func administratorNowLine(_ why: String) -> String {
+        "in-app update: while LoonInspect runs, \(why). Check for Updates…, from the menu or the window's page, now says an "
+            + "administrator installs updates, and nothing is downloaded or installed from here"
+    }
+
+    static func administratorGoneLine(updaterStarted: Bool) -> String {
+        "in-app update: the account running LoonInspect can replace it again, and "
+            + (updaterStarted ? "Check for Updates… reads the signed feed again"
+                : "Check for Updates… reads the signed feed from the next launch: the updater was not started at this one")
+    }
+
+    /// The capability line: the page is told false.
+    static func administratorCapabilityLine(_ why: String) -> String {
+        "in-app update: the window's page is told it cannot install updates (\(pageCapability) false), because \(why); "
+            + "an administrator installs them"
+    }
+
+    /// Why a request from the window's page, or Install in Sparkle's window, asked nothing more.
+    static func administratorReason(_ why: String) -> String {
+        "\(why), so an administrator installs updates and LoonInspect's own sheet says so"
+    }
+
+    /// A reason at the start of a sentence.
+    private static func sentence(_ why: String) -> String { why.prefix(1).uppercased() + why.dropFirst() }
 }

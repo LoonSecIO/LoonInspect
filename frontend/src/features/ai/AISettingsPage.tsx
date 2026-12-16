@@ -599,6 +599,11 @@ export function AISettingsPage() {
               {candidate === "apple_fm" && appleSavedOnly && (
                 <span className="text-xs text-muted-foreground">{t.ai.appleCardSavedOnly}</span>
               )}
+              {/* Fable 5.1 and 5.2 answer an organization under zero data retention with 400
+                  on every request, so the card says so up front (Kyle, 2026-12-15). */}
+              {candidate === "anthropic" && (
+                <span className="text-xs text-muted-foreground">{t.ai.anthropicCardRetention}</span>
+              )}
             </label>
           ))}
         </div>

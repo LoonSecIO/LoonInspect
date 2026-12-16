@@ -8,6 +8,7 @@ import type { AuthUser } from "@/features/auth/types";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { McpSettingsPage } from "./McpSettingsPage";
 import type { McpSettings } from "./api";
+import { mcpEnglish, mcpGerman } from "./copy";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("@/config/api", async importOriginal => ({ ...await importOriginal<typeof import("@/config/api")>(), apiRequest: request }));
@@ -89,6 +90,19 @@ describe("AI connection settings", () => {
     expect(screen.getByLabelText("Read devices and inventory changes (also attributes and groups)")).toBeTruthy();
     expect(screen.queryByLabelText("Start device inventory refreshes")).toBeNull();
     expect(screen.queryByLabelText("Read system health")).toBeNull();
+  });
+
+  it("names group definitions and saved patch plans in the consent paragraph, in English and German", async () => {
+    open();
+    const english = await screen.findByText(mcpEnglish.disclosure);
+    expect(english.textContent).toContain("group definitions");
+    expect(english.textContent).toContain("saved patch plans");
+    cleanup();
+    window.localStorage.setItem("locale", "de");
+    open();
+    const german = await screen.findByText(mcpGerman.disclosure);
+    expect(german.textContent).toContain("Gruppendefinitionen");
+    expect(german.textContent).toContain("gespeicherte Patch-Pläne");
   });
 
   it("checks the token for this organization and distinguishes discovery from client reachability", async () => {
