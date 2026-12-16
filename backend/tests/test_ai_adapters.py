@@ -61,11 +61,26 @@ from app.core.egress import (
     inference_blocked_reason,
     validate_inference_base_url,
 )
+from app.core.redact import REDACTED, redact
 
 KEY = "sk-never-to-be-seen-again"
 REQ = CompletionRequest(base_url="http://host.docker.internal:11434/v1", model="qwen3.5:2b-mlx", prompt="Tell me a joke.")
 
 # --- request shapes -----------------------------------------------------------------------
+
+
+def test_request_repr_omits_api_key():
+    request = replace(REQ, api_key=KEY)
+    assert KEY not in repr(request)
+    assert build_request(Wire.anthropic_messages, request)[1]["x-api-key"] == KEY
+
+
+@pytest.mark.parametrize("header", ["x-api-key", "X-Api-Key", "X-API-KEY"])
+def test_redact_api_key_header_preserves_inventory_keys(header):
+    assert redact({"headers": {header: KEY}, "key": "inventory"}) == {
+        "headers": {header: REDACTED},
+        "key": "inventory",
+    }
 
 
 def test_openai_request_is_the_documented_shape_and_carries_nothing_extra():
