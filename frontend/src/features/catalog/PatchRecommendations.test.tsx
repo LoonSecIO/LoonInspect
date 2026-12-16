@@ -144,6 +144,23 @@ it("labels each build, source and investigation in the expanded evidence", () =>
   expect(orphan.detail).toContain("Open review items at plan creation");
 });
 
+// docs/ai-threat-model.md T4 (#1143). The server stores only step numbers; the page is held to them too.
+it("marks a step by its number alone, in the page's own words, whatever the stored priorities hold", () => {
+  const stored = { viewer: [3, "<img src=x onerror=alert(1)>", "[2](https://example.invalid/step)", 9], other: [1] } as unknown as Record<string, number[]>;
+  show([app("Viewer"), app("Editor")], { detail: "", ai: { status: "completed", provider: "openai_compatible", detail: "", priorities: stored } });
+  const steps = (name: string) => [...row(name).item.querySelectorAll("details > div ol > li")];
+  expect(steps("Viewer").map(li => li.textContent)).toEqual(["Verify identity", "Pilot", "RecoverAI review priority"]);
+  expect(steps("Editor").map(li => li.textContent)).toEqual(["Verify identity", "Pilot", "Recover"]);
+  const mark = steps("Viewer")[2].querySelector("span")!;
+  expect([mark.textContent, mark.children.length]).toEqual(["AI review priority", 0]);
+  expect(document.querySelector("img")).toBeNull();
+  expect([...document.querySelectorAll("a")].map(a => a.getAttribute("href") ?? "").filter(href => href.includes("example.invalid"))).toEqual([]);
+  cleanup();
+  localStorage.setItem("locale", "de");
+  show([app("Viewer")], { detail: "", ai: { status: "completed", provider: "openai_compatible", detail: "", priorities: { viewer: [1] } } });
+  expect(steps("Viewer").map(li => li.textContent)).toEqual(["Verify identityKI-Prüfpriorität", "Pilot", "Recover"]);
+});
+
 it("words each Installomator result in German and names its link by whether a label exists", () => {
   localStorage.setItem("locale", "de");
   const cases = [["Alpha", "candidate", "Label-Kandidat", "Installomator-Label öffnen"],
