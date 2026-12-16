@@ -63,6 +63,13 @@ before marking removal complete. No resident service is installed.
 
 Managed uninstall leaves personal copies, local accounts, database files, Keychain items,
 preferences, logs and exports in place. It removes the managed directories only if empty.
+
+Managed uninstall removes the app through the folder it verified. It opens
+`/Applications/LoonInspect.app` once and removes each entry relative to the folder that holds it,
+so a link inside the app is removed as a link and what the link names stays. If that path names
+anything other than the verified folder when removal starts, nothing is removed and the tool exits 65.
+If the folder moves while its files are being removed, the tool stops with exit 74 and removes
+nothing outside the app. The emptied folder stays wherever it was moved.
 Reinstall to reopen the same instance. The separate interactive
 `LoonInspect-Uninstall` permanently resets one user's data. Never run that helper through MDM.
 
