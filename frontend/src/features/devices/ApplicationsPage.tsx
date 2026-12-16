@@ -1,5 +1,9 @@
+import { ScopeBar } from "./ScopeBar";
+import { useDeviceScopeBar } from "./useDeviceScopeBar";
+import { AppliedScope } from "./InventoryPanel";
+import { inventoryCopy } from "./inventoryCopy";
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useSearchParams } from "react-router";
+import { NavLink, Outlet, useLocation, useSearchParams } from "react-router";
 import { listConnections } from "@/features/mdm/api";
 import { listFeatureFlags } from "@/features/settings/api";
 import { useFlagGate } from "@/features/settings/flagStore";
@@ -15,8 +19,12 @@ const tabStateClasses = (isActive: boolean) =>
     : "border-transparent text-muted-foreground hover:text-foreground";
 
 export function ApplicationsPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const { pathname } = useLocation();
   const [params] = useSearchParams();
+  const filter = useDeviceScopeBar();
+  const raw = params.get("deviceScope");
+  const scopeQuery = raw === null ? "" : new URLSearchParams({ deviceScope: raw }).toString();
   const [hasJamfProCapability, setHasJamfProCapability] = useState(false);
   const [jamfPatchFlagEnabled, setJamfPatchFlagEnabled] = useState(false);
 
@@ -62,7 +70,6 @@ export function ApplicationsPage() {
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.applications.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.applications.title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{t.applications.description}</p>
       </div>
 
       <div className="flex flex-wrap gap-4 border-b">
@@ -72,12 +79,12 @@ export function ApplicationsPage() {
         <NavLink to={patchPlanHref(params)} className={({ isActive }) => cn(tabClasses, tabStateClasses(isActive))}>
           {t.applications.tabPatchPlans}
         </NavLink>
-        <NavLink to="/devices/applications/catalog" className={({ isActive }) => cn(tabClasses, tabStateClasses(isActive))}>
+        <NavLink to={{ pathname: "/devices/applications/catalog", search: scopeQuery }} className={({ isActive }) => cn(tabClasses, tabStateClasses(isActive))}>
           {t.catalog.tabLabel}
         </NavLink>
         {jamfPatchEnabled && (
           <NavLink
-            to="/devices/applications/jamf-patch"
+            to={{ pathname: "/devices/applications/jamf-patch", search: scopeQuery }}
             className={({ isActive }) => cn(tabClasses, tabStateClasses(isActive))}
           >
             {t.jamfPatch.tabLabel}
@@ -93,7 +100,17 @@ export function ApplicationsPage() {
         )}
       </div>
 
-      <Outlet />
+      {/* A device filter no tab can read is refused in the tab's place, under the section's own
+          heading and tabs, so the page still says where it is (#1072). The sidebar keeps a
+          malformed filter on purpose, and this is where it lands. */}
+      {filter.scope === null ? <ScopeBar filter={filter} total={null} /> : <>
+        {/* Not on the Catalog, whose own filter editor already shows the device filter (#1072). */}
+        {pathname !== "/devices/applications" && pathname !== "/devices/applications/catalog" &&
+          !pathname.startsWith("/devices/applications/fleet-catalog") &&
+          <AppliedScope note={pathname.startsWith("/devices/applications/jamf-patch") ? inventoryCopy[locale].whole :
+            inventoryCopy[locale].recordScope} />}
+        <Outlet />
+      </>}
     </section>
   );
 }

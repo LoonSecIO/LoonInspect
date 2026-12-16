@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.providers import Provider
 from app.api.changes_prompt import prompt_status
 from app.core.audit import audit
-from app.core.auth import Principal, current_principal, require
+from app.core.auth import MCP_DISPATCH_MARKER, Principal, current_principal, require
 from app.core.database import bound_tenant_id, get_db
 from app.core.device_scope import parse_scope, scoped_devices
 from app.core.device_scope_proposal import propose_scope
@@ -118,11 +118,14 @@ async def build_plan(
     return result
 
 
-async def load_plan(db, plan_id):
+async def load_plan(db, plan_id, *, settle: bool = True):
+    """Load one plan. With `settle`, an investigation marked running for more than six minutes
+    is recorded as interrupted first, which moves the revision on."""
     plan = await db.get(ApplicationPatchPlan, plan_id)
     if plan is None:
         raise HTTPException(404, "This patch plan is not available in this organization. Open a saved plan or build a new one.")
-    if plan.research_status == "running" and plan.research_started_at < datetime.now(UTC) - timedelta(minutes=6):
+    stopped = plan.research_status == "running" and plan.research_started_at < datetime.now(UTC) - timedelta(minutes=6)
+    if settle and stopped:
         await db.execute(
             update(ApplicationPatchPlan)
             .where(
@@ -142,8 +145,11 @@ async def load_plan(db, plan_id):
 
 
 @router.get("/{plan_id}")
-async def read_plan(plan_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> dict:
-    return plan_output(await load_plan(db, plan_id))
+async def read_plan(plan_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
+    # An AI connection's tools only read. A read made for one leaves a stopped investigation as
+    # stored, and the plan is settled the next time it is opened in the app.
+    for_assistant = request.scope.get("looninspect.mcp_dispatch") is MCP_DISPATCH_MARKER
+    return plan_output(await load_plan(db, plan_id, settle=not for_assistant))
 
 
 @router.get("/{plan_id}/pdf")
