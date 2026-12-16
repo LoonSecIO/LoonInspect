@@ -4587,7 +4587,10 @@ Start in **Settings → AI connections**, with the intended organization selecte
    the authenticated `/mcp` request to the app. LoonInspect has no MCP OAuth sign-in flow.
 8. **A tool is missing, unavailable, or its arguments are invalid.** Recheck the token's
    selected capabilities and its owner's current role. Discovery hides tools outside
-   that grant. Reconnect after changing access. For argument errors, use the tool's
+   that grant. A tool whose answer carries findings also needs **Read vulnerability
+   findings**: with **Read applications and patch catalog** but not that one, a connection
+   is offered no `list_applications`, `get_application` or `search_catalog`. Reconnect after
+   changing access. For argument errors, use the tool's
    published schema: integer IDs and page sizes, dates with timezones, and returned app
    hashes or job IDs. Inventory sweep results use `jobID`; polling tools accept `job_id`.
    An MCP-only credential used against a normal REST URL is deliberately refused.
@@ -4697,6 +4700,51 @@ Start in **Settings → AI connections**, with the intended organization selecte
   and inference consent in **Settings → Data Sharing**. For Ollama, use its endpoint
   ending in `/v1`. Retry the investigation after fixing the provider. The plan retains
   its source evidence when AI cannot select valid review priorities.
+- **Investigation says *AI review priorities were not requested, and nothing from this
+  plan was sent to the AI provider*:**
+  the sentence under **Investigation** gives one of five reasons, and the PDF prints it as
+  *Result* under **Investigation and AI provenance**. It speaks for the AI provider only.
+  The page starts the Installomator check in the same investigation, and by the time the
+  AI step is refused that check has asked GitHub for a label derived from each
+  application's name. Its findings are listed with the plan. If the sentence goes on
+  *the evidence for this
+  plan's … applications is … bytes*, the plan is larger than the selected model's input
+  limit allows. LoonInspect counts one token for each byte, keeps room for its
+  instructions and the reply, and sends a plan whole or not at all. Build a plan with
+  fewer applications, or select a model with a larger input limit in **Settings → AI**,
+  then investigate again. Apple's on-device model on macOS 26 has 4,096 tokens, which
+  leaves room for one application at most and for none that has a catalog source; use
+  another provider for this step. If it goes on
+  *LoonInspect could not verify the selected model's input limit*, follow §13,
+  *Verifying a model’s context limit*. With Ollama, load the selected model and retry. For
+  Apple's on-device model, check the macOS release LoonInspect has for the Mac that runs
+  it. For any other model, enter its verified context limit in **Settings → AI**. The
+  other two reasons are about the request that reads that limit: before it sends a plan,
+  an investigation asks the provider for a pinned model's input limit, and that short
+  request counts as an AI request from the account that started the investigation. If
+  the sentence goes on *another AI request from the account that started this
+  investigation was still running*, that account had a question with the model for the
+  whole 60 seconds the investigation waited: an **Explain this** panel, a group proposal,
+  a Prompt bar question in another tab, or a script using one of the account's API
+  tokens (§11 has the same limit for a question). Wait for that answer, then investigate
+  again. If it goes on *that request had no answer in time*, the provider did not answer
+  within a few seconds, or two other AI requests were running, which is as many as
+  LoonInspect sends at a time. This one is not repeated. Wait for other investigations
+  and inventory summaries to finish, then investigate again; if nothing else is running,
+  send a test prompt in **Settings → AI**. If it goes on *the selected provider's card
+  in Settings > AI was saved again or removed while this investigation was running*, an
+  administrator pressed **Save** or **Remove** on that provider's card after the
+  investigation had read it. The investigation reads the card again after each wait for
+  the account's other request and once more before it sends the plan. A card that is not
+  the one it read stops it, because the settings it holds may name an endpoint or a key
+  that was just replaced. Check the card in **Settings → AI**, then investigate again.
+  In every case the
+  plan and any Installomator findings are unchanged, and the share log on
+  **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
+  because none of the plan went to the AI provider. It can show an `ai_model_listing` or
+  `ollama_model_discovery` row for the model's address from the same moment: that is
+  LoonInspect asking the provider for the model's input limit or its loaded models, and it
+  lists no fields because it carries no fleet data.
 - **Investigation is interrupted, fails or cannot start:** the application permits two
   concurrent investigations per organization and bounds each to five minutes. Wait for
   a running job to finish. After a restart, reload the plan; after six minutes it marks
@@ -6536,7 +6584,7 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 
 1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`.
 2. **HTTP 400 on every request.** Check two things, in this order:
-   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400. Update the build.
+   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Sonnet 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
    - **Your Anthropic organization's data retention.** Claude Fable 5.1 and 5.2 need Anthropic's 30-day retention, so an organization under zero data retention gets `400 invalid_request_error` from them on every request. Choose a model on the card that is not a Fable model, such as `claude-opus-5`, and save.
 
    If the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
@@ -6547,7 +6595,7 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
    - The test box's advice to set reasoning effort to none does not apply here: the saved reasoning effort is not sent to Anthropic yet.
    - Ask a narrower question.
-   - If ordinary questions run out every time, choose `claude-haiku-4-5-20251001` on the card. It does not think unless asked.
+   - If ordinary questions run out every time, choose `claude-haiku-4-5` on the card. It does not think unless asked; `claude-haiku-5-5` does.
    - A feature that waits 30 seconds, such as an explanation or a Prompt bar question, may time out instead. AI Activity then reads *Request timed out*. The cause and the fix are the same.
 
 **AH.** On a build with #1145, with an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):

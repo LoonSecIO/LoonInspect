@@ -11,11 +11,14 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import update
 
-from app.ai.adapters import OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
+from app.ai.adapters import MAX_MODEL_ID_CHARS, OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
+from app.ai.changes_prompt import plain_text
+from app.ai.explain_evidence import _bounded
 from app.ai.providers import HostReach, Provider
-from app.api.ai import judged_endpoint
+from app.api.ai import judged_endpoint, selected_window
 from app.api.changes_prompt import chosen_config
 from app.core.ai import AIRefused, require_ai
+from app.core.ai_configs import saved_config
 from app.core.ai_usage import accepted, recorder
 from app.core.database import session_for_tenant
 from app.core.ollama import select_model, selected
@@ -31,7 +34,119 @@ SYSTEM = (
     "Each integer identifies a supplied rollout step. Prioritize identity and source verification for ambiguous or "
     "missing evidence, and pilot/verification for established catalog matches. Do not invent apps, steps or coverage."
 )
+MAX_REPLY_TOKENS = 1800
+# What the request needs beside the instructions and the data: the reply, and the 512 tokens Explain
+# keeps for a provider's chat framing (app.api.explain.RESERVE_TOKENS).
+RESERVE_TOKENS = MAX_REPLY_TOKENS + 512
+# A fact's keys, each with the name the share log gives it. `build_prompt` writes these keys and no
+# others, and the gate is told these names and no others (docs/ai-threat-model.md P6).
+FACT_FIELDS = {
+    "appHash": "app_hash",
+    "name": "application_name",
+    "bundleId": "bundle_id",
+    "devices": "device_counts",
+    "versions": "installed_versions",
+    "options": "catalog_options",
+    "steps": "rollout_steps",
+}
+DISCLOSED_FIELDS = tuple(FACT_FIELDS.values())
+# What leaves of each installed build and each catalog option, as `build_snapshot` saves them.
+VERSION_KEYS = ("version", "shortVersion", "devices", "relation", "patchEvaluatedAt")
+OPTION_KEYS = ("source", "status", "title", "reference", "targetVersion", "url", "observedAt", "sourceRevision", "detail")
+# How every refusal opens. The words speak for the AI provider and no further: an investigation that also checks
+# Installomator has by then asked GitHub for a label derived from each application's name. Reading the model's
+# input limit is an exchange with the provider too, so they promise only what holds: none of the plan went to it.
+NOT_SENT = "AI review priorities were not requested, and nothing from this plan was sent to the AI provider: "
+WINDOW_UNKNOWN = (
+    NOT_SENT + "LoonInspect could not verify the selected model's input limit, so it cannot tell whether this plan "
+    "fits. If you use Ollama, load the selected model and retry. Otherwise check the connection in Settings > AI; "
+    "for a model that is not Apple's, you can enter its verified context limit there. The source-backed plan is "
+    "unchanged."
+)
+# A pinned model's input limit is read from the provider, and that read counts as the requesting account's one
+# AI request. How long an investigation waits for the account's other request, and how often it asks again.
+LIMIT_WAIT_SECONDS = 60
+LIMIT_RETRY_SECONDS = 3
+LIMIT_ASKS_FIRST = NOT_SENT + "before it sends a plan, LoonInspect asks the provider for the selected model's input limit, and "
+LIMIT_ACCOUNT_BUSY = (
+    LIMIT_ASKS_FIRST + f"for {LIMIT_WAIT_SECONDS} seconds it could not ask, because another AI request from the account "
+    "that started this investigation was still running. Each account gets one AI request at a time. Wait for that "
+    "answer (it may be in another tab, an Explain this panel, a group proposal, or a script using one of the "
+    "account's API tokens), then retry. The source-backed plan is unchanged."
+)
+LIMIT_NO_ANSWER = (
+    LIMIT_ASKS_FIRST + "that request had no answer in time. Either the provider is slow or not answering, or two other "
+    "AI requests were running, which is as many as LoonInspect sends at a time. Wait for other investigations and "
+    "inventory summaries to finish, then retry. If nothing else is running, send a test prompt in Settings > AI. "
+    "The source-backed plan is unchanged."
+)
+# Save stamps a card every time and Remove deletes it. A run that finds another stamp, or no card, stops here.
+SETTINGS_CHANGED = (
+    NOT_SENT + "the selected provider's card in Settings > AI was saved again or removed while this investigation was "
+    "running, and LoonInspect does not go on with the settings it read before that. Check the card, then retry. "
+    "The source-backed plan is unchanged."
+)
 transport_override = None
+
+
+class ResearchRefused(Exception):
+    """The plan was not sent to a model, and the sentence says why and what to check."""
+
+
+def _model_name(value):
+    """A model's name as it may be stored, shown on the page and printed in the PDF: one plain line of at most
+    MAX_MODEL_ID_CHARS characters. An endpoint chooses the name a reply carries, and with a loaded-model policy
+    its model list supplies the name that is asked for too."""
+    return (plain_text(value)[:MAX_MODEL_ID_CHARS] or None) if isinstance(value, str) else None
+
+
+def _leaving(value):
+    """A saved value as it may leave. Text is one plain line without a model's control tokens or
+    angle brackets, at most MAX_FIELD_CHARS long and ending in an ellipsis when cut (P3: the
+    bound Explain gives a fact). A count or a null leaves as it is."""
+    if value is None or isinstance(value, int):
+        return value
+    return _bounded(value if isinstance(value, str) else str(value))
+
+
+def _rows(rows, keys):
+    return [{key: _leaving(row[key]) for key in keys if key in row} for row in rows]
+
+
+def build_prompt(applications, *, context_tokens):
+    """The data block for a plan's applications, or a refusal when it cannot fit the model.
+
+    Names, bundle identifiers and versions are chosen on a Mac, and titles and revisions by a public
+    catalog, so every string is cleaned and capped on the way out, the step sentences included: they
+    were written with the app's name in them. The block is counted with the instructions at one
+    token for each UTF-8 byte against the model's input limit less RESERVE_TOKENS, as Explain counts
+    its evidence. A reply must name every application, so a plan that does not fit is refused whole
+    and never cut."""
+    facts = []
+    for app in applications:
+        fact = {
+            "appHash": _leaving(app["appHash"]),
+            "name": _leaving(app["name"]),
+            "bundleId": _leaving(app["bundleId"]),
+            "devices": _leaving(app["devices"]),
+            "versions": _rows(app["versions"], VERSION_KEYS),
+            "options": _rows(source_options(app["options"]), OPTION_KEYS),
+            "steps": [_leaving(step) for step in app["steps"]],
+        }
+        facts.append({key: fact[key] for key in FACT_FIELDS})
+    prompt = json.dumps(facts, ensure_ascii=False, separators=(",", ":"))
+    size, available = len(prompt.encode()), context_tokens - RESERVE_TOKENS - len(SYSTEM.encode())
+    if size > available:
+        # A plan of one application cannot be made smaller, so the sentence does not suggest it.
+        remedy = "Build a plan with fewer applications, or select" if len(facts) > 1 else "Select"
+        raise ResearchRefused(
+            NOT_SENT + "the evidence for this plan's "
+            f"{len(facts)} application{'' if len(facts) == 1 else 's'} is {size:,} bytes, and the selected model's "
+            f"input limit of {context_tokens:,} tokens leaves room for {max(available, 0):,} (LoonInspect counts one "
+            f"token for each byte and keeps room for its instructions and the reply). {remedy} a model with a larger "
+            "input limit in Settings > AI, then retry. The source-backed plan is unchanged."
+        )
+    return prompt
 
 
 def parse_priorities(raw, app_hashes):
@@ -142,8 +257,52 @@ async def investigate_installomator(apps):
     return results
 
 
+async def _still_saved(db, config):
+    """Stop unless the provider's card is still the one this run read.
+
+    A card with another stamp, or no card, means an administrator no longer stands behind the endpoint, key
+    and model in hand, and they may name a place that was just replaced. Explain makes the same check before it
+    sends (app.api.explain.complete_click). The read's transaction ends here, because what follows may wait for
+    the provider."""
+    latest = await saved_config(db, Provider(config.provider))
+    await db.commit()
+    if latest is None or latest.updated_at != config.updated_at:
+        raise ResearchRefused(SETTINGS_CHANGED)
+
+
+async def _input_limit(db, config, selection, base, destination, host):
+    """The selected model's input limit in tokens, or None when it cannot be verified.
+
+    For a pinned model the limit is read from the provider, a short exchange that the adapter counts as the
+    requesting account's one AI request. While that account has another request running, the adapter refuses
+    at once and holds nothing. An investigation runs in the background and can wait, as its model call does,
+    so it asks again until LIMIT_WAIT_SECONDS have passed. Nothing is open on the database while it waits:
+    `ai_priorities` ended the card's read before this. After each wait the card is read again, so a card that
+    was saved again or removed is not asked with the settings read before. A read that is not answered in time
+    is not repeated, because every try holds the account's turn for as long as it waits. Each end has its own
+    sentence."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LIMIT_WAIT_SECONDS
+    while True:
+        try:
+            return await selected_window(db, config, selection, base, destination, host, transport_override)
+        except AdapterError as exc:
+            if exc.kind == "timeout":
+                raise ResearchRefused(LIMIT_NO_ANSWER) from exc
+            if exc.kind != "busy":
+                raise
+            if loop.time() >= deadline:
+                raise ResearchRefused(LIMIT_ACCOUNT_BUSY) from exc
+        await asyncio.sleep(LIMIT_RETRY_SECONDS)
+        await _still_saved(db, config)
+
+
 async def ai_priorities(db, snapshot, requested_provider):
     config = await chosen_config(db, Provider(requested_provider))
+    # End the card read's transaction before any wait for model capacity, as Explain does. Selecting a loaded
+    # model and reading the input limit each wait for the provider, and a run that waits must hold no pooled
+    # connection.
+    await db.commit()
     provider = Provider(config.provider)
     wire, base, destination, host = await judged_endpoint(
         provider,
@@ -163,40 +322,21 @@ async def ai_priorities(db, snapshot, requested_provider):
         transport=transport_override,
     )
     model = selected(selection)
-    await require_ai(
-        db,
-        feature=FEATURE,
-        destination=destination,
-        fields=[
-            "application_name",
-            "app_hash",
-            "bundle_id",
-            "installed_versions",
-            "catalog_options",
-            "device_counts",
-            "rollout_steps",
-        ],
-        model=model,
-    )
-    facts = [
-        {
-            "appHash": a["appHash"],
-            "name": a["name"],
-            "bundleId": a["bundleId"],
-            "devices": a["devices"],
-            "versions": a["versions"],
-            "options": source_options(a["options"]),
-            "steps": a["steps"],
-        }
-        for a in snapshot["applications"]
-    ]
-    prompt = json.dumps(facts, ensure_ascii=False)
+    window = await _input_limit(db, config, selection, base, destination, host)
+    # Selection and the limit read may each have waited, so the card is read again here, as late as it can be
+    # before the gate. It comes before the limit is judged: that answer was for the settings in hand.
+    await _still_saved(db, config)
+    if window is None:
+        raise ResearchRefused(WINDOW_UNKNOWN)
+    # Built before the gate: a plan that is refused here is never sent, so the share log gets no row for it.
+    prompt = build_prompt(snapshot["applications"], context_tokens=window)
+    await require_ai(db, feature=FEATURE, destination=destination, fields=DISCLOSED_FIELDS, model=model)
     request = CompletionRequest(
         base_url=base,
         model=model,
         prompt=prompt,
         system=SYSTEM,
-        max_tokens=1800,
+        max_tokens=MAX_REPLY_TOKENS,
         temperature=0,
         api_key=config.api_key_encrypted,
         host_header=host,
@@ -208,13 +348,14 @@ async def ai_priorities(db, snapshot, requested_provider):
         ),
     )
     result = await complete(wire, request, timeout_seconds=120, transport=transport_override)
-    priorities = parse_priorities(result.content, [a["appHash"] for a in facts]) if result.outcome == OUTCOME_ANSWERED else None
+    app_hashes = [a["appHash"] for a in snapshot["applications"]]
+    priorities = parse_priorities(result.content, app_hashes) if result.outcome == OUTCOME_ANSWERED else None
     await accepted(result, "completed" if priorities else "unusable")
     return {
         "status": "completed" if priorities else "unusable",
         "provider": provider.value,
-        "requestedModel": model,
-        "reportedModel": result.model,
+        "requestedModel": _model_name(model),
+        "reportedModel": _model_name(result.model),
         "completedAt": datetime.now(UTC).isoformat(),
         "promptSha256": checksum({"system": SYSTEM, "prompt": prompt}),
         "priorities": priorities or {},
@@ -246,6 +387,9 @@ async def run_research(tenant_id, plan_id, started_at, provider, installomator):
                     try:
                         result["ai"] = await ai_priorities(db, snapshot, provider)
                         await db.commit()
+                    except ResearchRefused as refused:
+                        await db.rollback()
+                        result["ai"] = {"status": "unavailable", "provider": provider, "detail": str(refused)}
                     except (HTTPException, AIRefused, AdapterError, ValueError):
                         await db.rollback()
                         result["ai"] = {

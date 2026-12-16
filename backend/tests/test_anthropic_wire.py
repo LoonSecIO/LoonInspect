@@ -74,10 +74,11 @@ THINKS_UNASKED = {
 }
 ALWAYS_THINKS = {"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-sonnet-5-5"}
 
-# What the card offers, and the current generation it does not list yet (a question in the
-# pull request). Typed into the model field by hand, those must work too.
+# What the card offers, and what it no longer lists. Haiku 4.5's dated id was listed until the
+# list moved to its alias (2026-12-15). A card saved with it keeps it, so it must work too.
 OFFERED = tuple(dict.fromkeys((DEFAULTS[Provider.anthropic].model, *ANTHROPIC_MODELS)))
-UNLISTED = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+UNLISTED = ("claude-haiku-4-5-20251001",)
+HAIKU_4_5 = {"claude-haiku-4-5", "claude-haiku-4-5-20251001"}
 # Every caller's answer budget: summaries 180; Change Detection, vulnerability questions, fleet
 # briefings, explanations and patch-policy drafting 200; exclusion ranking 768; the test box
 # 1024 by default and 4096 at most; patch-plan research 1800; device-filter proposals 3000.
@@ -174,11 +175,11 @@ def test_the_body_before_this_fix_is_refused_or_cut_off(model):
     _, headers, body = build_request(Wire.anthropic_messages, _request(model))
     before = {**body, "max_tokens": 200, "temperature": 0}
     reply = handler(httpx.Request("POST", BASE + "/v1/messages", headers=headers, json=before))
-    if model in NO_SAMPLING:
+    if model in HAIKU_4_5:
+        assert reply.status_code == 200  # Haiku 4.5 still takes a temperature
+    else:
         assert reply.status_code == 400
         assert reply.json()["error"]["message"] == "temperature is not supported on this model"
-    else:
-        assert reply.status_code == 200  # Haiku 4.5 still takes a temperature
     del before["temperature"]
     reply = handler(httpx.Request("POST", BASE + "/v1/messages", headers=headers, json=before))
     assert reply.status_code == 200
@@ -194,15 +195,26 @@ def test_the_openai_wire_still_sends_the_callers_temperature():
     assert body["max_tokens"] == 200
 
 
-def test_the_default_model_is_fable_5_2_and_the_rest_of_the_list_stands():
+def test_the_default_is_fable_5_2_and_the_list_adds_the_5_5_models_and_haikus_alias():
     assert DEFAULTS[Provider.anthropic].model == "claude-fable-5-2"
     assert ANTHROPIC_MODELS == (
         "claude-fable-5-2",
         "claude-fable-5-1",
+        "claude-opus-5-5",
         "claude-opus-5",
+        "claude-sonnet-5-5",
         "claude-sonnet-5",
-        "claude-haiku-4-5-20251001",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5",
     )
+
+
+def test_the_stand_in_has_rules_for_every_model_it_is_asked_about():
+    """The stand-in treats a model it has no rules for as Haiku 4.5, which takes every parameter
+    and thinks only when asked. A model added to the list without rules here would be tested as
+    Haiku 4.5, so each one is named in the rules or is Haiku 4.5."""
+    for model in OFFERED + UNLISTED:
+        assert model in NO_SAMPLING | DEFAULT_SAMPLING_ONLY | HAIKU_4_5, model
 
 
 # --- thinking that eats the budget -------------------------------------------------------------
