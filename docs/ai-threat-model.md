@@ -117,7 +117,8 @@ mechanisms that make it hold against §1.
 - **P5. Model output crosses none of these lines:** the database (unless a ruling adds a
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
-  tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138).
+  tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
+  2026-12-16, #1169).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -125,10 +126,11 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138).
+  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16, #1169).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
-  over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138).
+  over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
+  2026-12-16, #1169).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
   asked. For an agent, see §9 (2026-12-14, #1136).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
@@ -347,6 +349,49 @@ agent has shipped; the agent's core (#1169) is the first work they shape.
   commits. The question set and its expected answers become that work's tests. The tag
   `spike-agent-tool-calls-2026-12` keeps the spike branch's last commit, so the finding's rerun
   steps still resolve after the branch's deletion.
+
+Kyle, 2026-12-16, on the three questions the agent's core (#1169) left open. These rulings
+amend the 2026-12-14 and 2026-12-15 entries above where they say so, for the agent alone. The
+2026-12-14 entry lets the model call the tools marked read-only but does not require offering
+all of them, and the P8 ruling below sets which the agent offers. No agent has shipped.
+
+- **P5, facts that are not about a Mac.** A fact cites the call, the record and the field, in
+  place of the call, the Mac and the field. A record is whatever the tool result names, such
+  as a Mac, a connection, an inventory run, a vulnerability, an application or one of its
+  builds. A call that reads one thing, such as the instance's status, the vulnerability
+  corpus's date or the delivery queue, is its own record. Code writes the value and names the
+  record the way the product's pages do: a Mac by its hostname, a connection by its name, an
+  inventory run by its connection and start time. A count cites a filtered list's `total` or a
+  count that a record holds, never the rows the model saw, because the data block can drop
+  rows to fit its cap. A reason, such as why an inventory run failed or why events are held,
+  cites the field that holds it, and code writes that field's text. In the spike's question
+  set, q08, q09, q14, q15, q20 to q23 and q27 answer from records that name no Mac; q01, q08,
+  q12, q13 and q27 answer with a count; and q23 and q27 answer with a reason.
+- **P7, the 60 seconds.** A run's 60 seconds count only the product's working time. This
+  amends the wall-time cap, which the 2026-12-14 entry named and the 2026-12-15 entry set at
+  60 seconds. The clock runs from the person sending a question or a typed follow-up until its
+  answer shows, and stops while an answer waits for the person. Each model call has the
+  product's 120 seconds or what is left of those 60 seconds, whichever is less. The 2026-12-14
+  entry counts a follow-up against the run's caps, so the other three hold for the whole run,
+  its first question and every follow-up together: 8 model calls, 16 tool calls and 100,000
+  input tokens. The spike's median answer took 2 model calls, and 14 seconds on the 27B
+  model, so the call cap and the clock each allow about four questions a run; each follow-up
+  resends the conversation, so the token cap may end a run sooner. Once a cap is spent, the
+  person starts a new run, which begins without the old conversation. Typed follow-ups are not
+  part of the core (#1169).
+- **P8, the tools offered.** Of the tools marked read-only, the agent offers only those listed
+  in code, as its models are listed. The list starts with the 22 tools the spike measured the
+  caps on. They are all the read-only tools on `main` on 2026-12-16 except the nine that #1137
+  added after the spike branched from `main`: `list_attributes`, `get_attribute_breakdown`,
+  `get_attribute_history`, `list_groups`, `get_group`, `list_patch_plans`, `get_patch_plan`,
+  `list_patch_delay_apps` and `get_patch_delay_comparison`. Offered, the nine's descriptions
+  alone would add 3,547 characters to every model call, and each of the 35B model's right
+  answers to q24, with the loop written here and thinking off, already used 88,526 of the
+  90,000 input tokens the token check allows. A tool joins the list only after questions that
+  use it join the question set and after the set has been run again on each listed model with
+  the tool offered, with every right answer within the caps. #1169 requires the question set
+  to be run again with the listed tools before the core ships. On that run or any later one,
+  if right answers no longer fit within the caps, the caps come back to Kyle.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
