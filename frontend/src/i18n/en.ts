@@ -3021,12 +3021,17 @@ export const en = {
       empty: "Empty reply",
       budget_exhausted_thinking: "Budget exhausted while thinking",
       refused: "Declined by the provider",
+      context_window_exceeded: "Context window exceeded",
       error: "Failed"
     },
     budgetExhaustedHelp:
       "The model spent its whole token budget thinking and never answered. Set reasoning effort to none, or raise the budget.",
     refusedHelp:
       "Anthropic declined this request, and nothing the model wrote was kept. Security facts about a fleet can set off its safety check. Sending it again to the same model is not the fix; troubleshooting.md §54 names the model to try instead.",
+    // Anthropic's model_context_window_exceeded stop: the request and the reply filled the
+    // model's context window before it finished (Kyle, 2026-12-15).
+    contextWindowHelp:
+      "The request and the reply filled the model's context window before it finished, so nothing the model wrote was kept. Ask about less at once, or choose a model with a larger window; troubleshooting.md §54 has the steps.",
     reasoning: "Reasoning (collapsed)",
     destination: "Destination",
     latency: "Latency",

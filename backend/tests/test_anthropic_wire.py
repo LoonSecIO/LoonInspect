@@ -14,9 +14,14 @@ sent to the live API. These are the rules as the documentation stood on 2026-11-
 - A declined request returns HTTP 200 with ``stop_reason: "refusal"``. ``stop_details``
   may name a category or may be null. The content is empty, or holds the text written
   before the decline.
+- A reply that fills the model's context window returns HTTP 200 with
+  ``stop_reason: "model_context_window_exceeded"``. That is not ``max_tokens``, the cap the
+  request asked for. The content holds whatever was written by then.
 
 The stand-in spends ``THOUGHT`` tokens thinking before it answers. That number is an
 assumption: the live spend varies with the question and the effort, and nobody measured it.
+Its context window is whatever a test passes, far below the real 1,000,000 or 200,000
+tokens, so that a short question can reach it.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from app.ai.adapters import (
     ANTHROPIC_THINKING_TOKENS,
     OUTCOME_ANSWERED,
     OUTCOME_BUDGET_EXHAUSTED_THINKING,
+    OUTCOME_CONTEXT_WINDOW_EXCEEDED,
     OUTCOME_EMPTY,
     OUTCOME_REFUSED,
     AdapterError,
@@ -40,7 +46,7 @@ from app.ai.adapters import (
     parse_response,
 )
 from app.ai.providers import ANTHROPIC_MODELS, DEFAULTS, Provider, Wire
-from app.core.ai_activity import FAILURES, OUTCOMES
+from app.core.ai_activity import FAILURES, OUTCOMES, UNUSABLE_REPLIES, shown_outcome
 
 KEY = "sk-never-to-be-seen-again"
 BASE = "https://api.anthropic.com"
@@ -50,6 +56,8 @@ ANSWER_TOKENS = 6
 PARTIAL = "Two Macs mi"
 EXPLANATION = "stand-in explanation, upstream text"
 THOUGHT = 4_000
+# What the stand-in reports the question took.
+INPUT_TOKENS = 120
 
 NO_SAMPLING = {
     "claude-fable-5-2",
@@ -98,15 +106,16 @@ def _reply(model: str, content: list, stop: str, output: int, details: dict | No
         "content": content,
         "stop_reason": stop,
         "stop_sequence": None,
-        "usage": {"input_tokens": 120, "output_tokens": output},
+        "usage": {"input_tokens": INPUT_TOKENS, "output_tokens": output},
     }
     if stop == "refusal":
         body["stop_details"] = details
     return httpx.Response(200, json=body)
 
 
-def stand_in(*, thought: int = THOUGHT, decline: str | None = None, details: dict | None = None):
-    """A handler answering as the documentation says, and the bodies it was sent."""
+def stand_in(*, thought: int = THOUGHT, decline: str | None = None, details: dict | None = None, window: int | None = None):
+    """A handler answering as the documentation says, and the bodies it was sent. ``window`` is
+    the model's context window in tokens: the question and the reply together, at most."""
     sent: list[dict] = []
     details = details if details is not None else {"type": "refusal", "category": "cyber", "explanation": EXPLANATION}
 
@@ -129,6 +138,12 @@ def stand_in(*, thought: int = THOUGHT, decline: str | None = None, details: dic
             return _reply(model, [], "refusal", 0, details)
         if decline == "partway":
             return _reply(model, [*blocks, {"type": "text", "text": PARTIAL}], "refusal", spent + 3, details)
+        if window is not None and window - INPUT_TOKENS < min(spent + ANSWER_TOKENS, body["max_tokens"]):
+            # The window filled before the answer was finished and before the cap: whatever
+            # was written by then, thinking first.
+            written = window - INPUT_TOKENS
+            text = [{"type": "text", "text": PARTIAL}] if written > spent else []
+            return _reply(model, [*blocks, *text], "model_context_window_exceeded", written)
         if spent + ANSWER_TOKENS > body["max_tokens"]:
             # The cap arrived first: everything written so far, which is thinking alone.
             return _reply(model, blocks, "max_tokens", body["max_tokens"])
@@ -313,3 +328,98 @@ async def test_what_the_stand_in_refuses_is_still_an_http_status_failure():
     assert excinfo.value.kind == "http_status"
     assert excinfo.value.status == 400
     assert "not supported on this model" not in excinfo.value.message
+
+
+# --- the context window ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("model", "window", "written"),
+    [
+        ("claude-fable-5-2", INPUT_TOKENS + THOUGHT + 3, ["thinking", "text"]),
+        ("claude-fable-5-2", INPUT_TOKENS + 1_000, ["thinking"]),
+        ("claude-haiku-4-5", INPUT_TOKENS + 3, ["text"]),
+    ],
+    ids=["partway-through-the-answer", "while-thinking", "a-model-that-does-not-think"],
+)
+async def test_a_full_context_window_is_its_own_outcome_and_keeps_none_of_the_text(model, window, written, caplog):
+    handler, _ = stand_in(window=window)
+    replies: list[dict] = []
+
+    def recorded(request: httpx.Request) -> httpx.Response:
+        reply = handler(request)
+        replies.append(json.loads(reply.content))
+        return reply
+
+    with caplog.at_level(logging.INFO, logger="app.ai.adapters"):
+        result = await _complete(recorded, _request(model))
+    # What the stand-in wrote before the window filled, so the test shows what was dropped.
+    assert [block["type"] for block in replies[0]["content"]] == written
+    assert result.outcome == OUTCOME_CONTEXT_WINDOW_EXCEEDED
+    assert result.content == ""
+    assert result.reasoning is None
+    assert result.finish_reason == "model_context_window_exceeded"
+    assert result.refusal_category is None
+    # The usage the reply reports is kept, for AI Activity's token counts.
+    assert (result.input_tokens, result.completion_tokens) == (INPUT_TOKENS, window - INPUT_TOKENS)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert (
+        "api.anthropic.com stopped at the model's context window (model_context_window_exceeded; input tokens: 120)"
+        in warnings[0]
+    )
+    assert "docs/troubleshooting.md §54" in warnings[0]
+    for secret in (KEY, PARTIAL, "zebra 4242"):
+        assert secret not in caplog.text
+        assert secret not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        [],
+        [{"type": "thinking", "thinking": "", "signature": "s"}],
+        [{"type": "thinking", "thinking": "a summarised thought", "signature": "s"}, {"type": "text", "text": PARTIAL}],
+        [{"type": "redacted_thinking", "data": "opaque"}, {"type": "text", "text": PARTIAL}],
+    ],
+    ids=["nothing", "thinking", "thinking-and-text", "redacted-thinking-and-text"],
+)
+def test_the_window_stop_is_never_read_as_an_answer_or_a_spent_budget(content):
+    """``max_tokens`` with thinking alone reads ``budget_exhausted_thinking``, and its fix is a
+    narrower question. A full window is a different fix, so it never reads as either."""
+    reply = {"content": content, "stop_reason": "model_context_window_exceeded", "usage": {"output_tokens": 900}}
+    result = parse_response(Wire.anthropic_messages, reply)
+    assert (result.outcome, result.content, result.reasoning) == (OUTCOME_CONTEXT_WINDOW_EXCEEDED, "", None)
+    assert result.finish_reason == "model_context_window_exceeded"
+
+
+async def test_a_full_window_without_usage_still_names_the_next_check(caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = {"model": "claude-fable-5-2", "content": [], "stop_reason": "model_context_window_exceeded"}
+        return httpx.Response(200, json=body)
+
+    with caplog.at_level(logging.WARNING, logger="app.ai.adapters"):
+        result = await _complete(handler, _request("claude-fable-5-2"))
+    assert result.outcome == OUTCOME_CONTEXT_WINDOW_EXCEEDED
+    assert result.input_tokens is None
+    assert "(model_context_window_exceeded; input tokens: not reported)" in caplog.text
+    assert "docs/troubleshooting.md §54" in caplog.text
+
+
+def test_ai_activity_counts_a_full_context_window_as_an_unusable_reply_with_its_own_words():
+    assert OUTCOMES[OUTCOME_CONTEXT_WINDOW_EXCEEDED] == "Context window exceeded"
+    assert OUTCOME_CONTEXT_WINDOW_EXCEEDED in FAILURES
+    # Every way an answer can fail to arrive on this wire counts as an unusable reply.
+    assert {OUTCOME_EMPTY, OUTCOME_BUDGET_EXHAUSTED_THINKING, OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED} <= (
+        UNUSABLE_REPLIES
+    )
+
+
+@pytest.mark.parametrize("stop", [OUTCOME_CONTEXT_WINDOW_EXCEEDED, OUTCOME_REFUSED])
+def test_ai_activity_shows_the_models_stop_over_a_features_unusable(stop):
+    # Explain and the test box record such a run as unusable; AI Activity still shows the stop.
+    assert shown_outcome("unusable", stop) == shown_outcome(None, stop) == stop
+    # Every other outcome keeps the feature's verdict, as before.
+    assert shown_outcome("unusable", OUTCOME_EMPTY) == shown_outcome("unusable", OUTCOME_BUDGET_EXHAUSTED_THINKING) == "unusable"
+    assert shown_outcome("completed", OUTCOME_ANSWERED) == "completed"
+    assert shown_outcome(None, "timeout") == "timeout"

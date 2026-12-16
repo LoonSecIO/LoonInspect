@@ -55,6 +55,7 @@ OUTCOMES = {
     "empty": "Empty reply",
     "budget_exhausted_thinking": "Token budget exhausted before an answer",
     "refused": "Declined by the provider",
+    "context_window_exceeded": "Context window exceeded",
     "failed": "Failed",
     "http_status": "Legacy HTTP refusal",
     "unreachable": "Legacy connection failure",
@@ -82,9 +83,30 @@ FAILURES = {
     "empty",
     "budget_exhausted_thinking",
     "refused",
+    "context_window_exceeded",
     "unusable",
     "unsupported",
 }
+# The final outcomes that count as an unusable reply: one came back, and it could not be used.
+UNUSABLE_REPLIES = frozenset(
+    {"unusable", "unsupported", "empty", "budget_exhausted_thinking", "refused", "context_window_exceeded", "malformed"}
+)
+# The stops a model reports in place of an answer. A feature such as Explain or the test box
+# records that run as unusable, but AI Activity groups and filters it by the stop, because the
+# stop names the next step (Kyle, 2026-12-16). It still counts as failed and as unusable.
+MODEL_STOPS = ("refused", "context_window_exceeded")
+
+
+def shown_outcome(work_outcome, outcome):
+    """The outcome AI Activity groups and filters an attempt by: the model's stop, else the feature's verdict."""
+    return outcome if outcome in MODEL_STOPS else work_outcome or outcome
+
+
+def _shown_outcome_column():
+    # shown_outcome, in SQL: the outcome filter and the live totals must read attempts the same way.
+    return case((Attempt.outcome.in_(MODEL_STOPS), Attempt.outcome), else_=func.coalesce(Attempt.work_outcome, Attempt.outcome))
+
+
 RAW = (
     "attempts",
     "answered",
@@ -269,7 +291,7 @@ async def historical_groups(db, start, end):
             mirror[value] += row[value]
             mirror[report] += row[value + "_reports"]
         raw = zero()
-        n, final = row["events"], row["work_outcome"] or row["outcome"]
+        n, final = row["events"], shown_outcome(row["work_outcome"], row["outcome"])
         raw.update(
             attempts=n,
             detailedAttempts=n,
@@ -279,9 +301,7 @@ async def historical_groups(db, start, end):
             failed=n if row["outcome"] in FAILURES or final in FAILURES else 0,
             usefulReports=n if row["work_outcome"] or row["outcome"] != "answered" else 0,
             usefulResults=n if row["work_outcome"] == "completed" else 0,
-            unusable=n
-            if final in ("unusable", "unsupported", "empty", "budget_exhausted_thinking", "refused", "malformed")
-            else 0,
+            unusable=n if final in UNUSABLE_REPLIES else 0,
             waitingTimeouts=n if row["outcome"] == "waiting_timeout" else 0,
             retries=row["retries"],
             fallbacks=row["fallbacks"],
@@ -366,7 +386,7 @@ async def historical_work(db, start, end, filters):
         model = filters["model"]
         attempt_conditions.append(or_(Attempt.requested == model, Attempt.reported == model))
     if filters.get("outcome"):
-        attempt_conditions.append(func.coalesce(Attempt.work_outcome, Attempt.outcome) == filters["outcome"])
+        attempt_conditions.append(_shown_outcome_column() == filters["outcome"])
     if filters.get("model") or filters.get("outcome"):
         direct = []
         if filters.get("model"):
@@ -666,7 +686,7 @@ async def live_report(db):
     ).all()
     work_counts = dict(finished)
     completed = work_counts.get("completed", 0) + work_counts.get("cached", 0)
-    attempt_outcome = func.coalesce(Attempt.work_outcome, Attempt.outcome)
+    attempt_outcome = _shown_outcome_column()
     attempts = dict(
         (
             await db.execute(

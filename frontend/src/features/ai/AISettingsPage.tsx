@@ -882,6 +882,9 @@ export function AISettingsPage() {
             <p className="text-sm text-muted-foreground">{t.ai.budgetExhaustedHelp}</p>
           )}
           {result.outcome === "refused" && <p className="text-sm text-muted-foreground">{t.ai.refusedHelp}</p>}
+          {result.outcome === "context_window_exceeded" && (
+            <p className="text-sm text-muted-foreground">{t.ai.contextWindowHelp}</p>
+          )}
           {result.error && (
             <p className="text-sm text-destructive">
               {result.error.kind}
