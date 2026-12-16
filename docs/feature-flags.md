@@ -6,6 +6,8 @@ v1.2.0 gate ruled 2026-11-19 (#813); v1.3.0 gate recorded 2026-11-23 (#867); `pa
 promoted and removed between gates, 2026-11-24; the v1.4.0 gate ruled 2026-11-27 (#946);
 Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30. The v1.5.1 and v1.5.2 patches carry those verdicts forward;
 Kyle ruled to keep all 21 for v1.6.0 on 2026-12-10, and for v1.6.1 on 2026-12-12**.
+The [v1.7.0 gate](#the-v170-gate) carries those 21 forward for review on 2026-12-16.
+The two new update controls were ruled permanent on 2026-12-15 (#1166).
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -225,17 +227,24 @@ and the Mac app's update preference. No control was added, removed or re-default
 the fixes reads a flag. All 21 keep the defaults, reasons and retirement decisions in
 [the v1.5.0 table](#the-v150-gate). No default flipped.
 
-## Added after the v1.6.1 gate, not ruled
+## The v1.7.0 gate
 
-LoonInspect.app's managed updates (#1115) add one control an organization sets, and the setting
-that carries it to the backend. Neither is ruled; the next gate rules them. The recommendation for
-both is **keep, permanent**: an organization that installs the app's updates with its MDM needs the
-app to check for, download and install nothing, and the backend to ask nothing.
+The 2026-12-16 inventory has 23 controls. The 13 boolean settings in `core/config.py`,
+five registry keys in `core/feature_flags.py`, `DATABASE_MODE`, `INSTANCE_KIND` and
+**Check for Updates Daily** retain their v1.6.1 defaults. For review, carry forward all
+21 **keep** verdicts, reasons and retirement conditions in [the v1.5.0 table](#the-v150-gate).
+No control is promoted or removed.
 
-| Switch | Kind | Born in | Default | Recommended verdict | Kill release |
-| --- | --- | --- | --- | --- | --- |
-| **UpdateAuthority** (a configuration profile's key in `io.loonsec.looninspect`) | operator switch, owned by the organization's MDM | #1115 | not set, which is `App` | **keep, permanent**: `MDM` hands the app's updates to the organization. The updater is never started, Check for Updates Daily is held off, and the backend is told the setting below. Only a profile's forced value counts. `defaults write` sets nothing, so a person cannot turn it on or off on a managed Mac | never |
-| `UPDATE_AUTHORITY` | identity of who installs updates, a setting in `core/config.py` | #1115 | `app` | **keep, permanent**: the shell sets `mdm` from the profile above and never from its own environment, with `UPDATE_CHECK=false`. With `mdm` the check asks nothing, whatever `UPDATE_CHECK` says, and the status reads `managed`. `docker-compose.yml` does not pass it, so a container is `app` | never |
+The [December 15 ruling on #1166](https://github.com/LoonSecIO/LoonInspect/issues/1166#issuecomment-7753737083)
+keeps both managed update controls from #1115 permanently.
+
+| Control | Default | v1.7.0 verdict and reason | Retirement |
+| --- | --- | --- | --- |
+| `UpdateAuthority` in the Mac profile for `io.loonsec.looninspect` | Unset, equivalent to `App` | **Keep**. A profile can force `MDM` so IT handles updates and the app stops checking, downloading and installing them. | Permanent |
+| `UPDATE_AUTHORITY` in the backend | `app` | **Keep**. The Mac shell passes `mdm` and `UPDATE_CHECK=false` when the profile gives IT control. The backend skips its check and reports `managed`. | Permanent |
+
+The app also leaves replacement to an administrator when the user cannot replace the
+installed copy (#1173). That decision depends on the installation and adds no switch.
 
 ## Explain (#984)
 
@@ -282,4 +291,5 @@ release flag inventory, like other stored customer controls.
 | 2026-11-30 | Kyle confirmed the final v1.5.0 release verdict in the release conversation. Keep the existing defaults for all 21 controls. |
 | 2026-12-10 | The v1.6.0 gate as ruled in the release conversation ("Keep all 21 flags", #1112): the inventory is unchanged since v1.5.1, `OLLAMA_MEMORY_GROWTH_LIMIT_GIB` is a number and in-app update is decided by the build, so neither is a switch. All 21 keep their defaults. No default flipped. |
 | 2026-12-12 | The v1.6.1 gate as ruled in the release conversation ("Keep all 21 flags"): the inventory is unchanged since v1.6.0, and the three fixes (#1106, #1107, #1120) read no flag. All 21 keep their defaults. No default flipped. |
-| 2026-12-15 | A configuration profile's **UpdateAuthority** and `UPDATE_AUTHORITY` added (#1115), after the v1.6.1 gate, each recommended keep, permanent. Not ruled; the next gate rules them. No default flipped. |
+| 2026-12-15 | #1115 introduced `UpdateAuthority` and `UPDATE_AUTHORITY`. The ruling on #1166 keeps both permanently. |
+| 2026-12-16 | The v1.7.0 inventory has 23 controls. The release candidate carries forward all 21 earlier defaults and retirement conditions for review. |
