@@ -480,18 +480,48 @@ def test_a_tool_that_discloses_vulnerability_assessments_asks_for_the_vulnerabil
     """A grant picks its scopes one by one, so one without `vuln:read` must not receive vulnerability
     evidence, whichever route a tool reads. Most of those routes do not ask for it themselves."""
     naming = {name for name, spec in TOOLS.items() if "vulnerability assessments" in spec.disclosure}
-    assert {"get_patch_plan", "get_application", "get_device"} <= naming
+    assert {"get_patch_plan", "get_application", "get_device", "list_applications"} <= naming
     assert all(Permission.VULN_READ in TOOLS[name].permissions for name in naming)
+
+
+async def test_list_applications_hands_on_each_applications_finding_summary():
+    """Why the tool asks for `vuln:read` when its route asks for `app:read` alone: every application
+    the route lists carries its finding summary, and the tool passes the route's answer on whole."""
+    summary = {
+        "assessment": "partial",
+        "counts": {"critical": 1, "high": 2, "medium": 0, "low": 0, "total": 3},
+        "assessedDeviceCount": 2,
+        "devicesWithUnknownBuilds": 1,
+        "assessedBuildCount": 2,
+        "unknownBuildCount": 1,
+        "averagePerAssessedDevice": 1.5,
+    }
+    answer = {
+        "items": [{"appHash": APP, "name": "Firefox", "deviceCount": 3, "vulnerabilities": summary}],
+        "total": 1,
+        "corpusAsOf": "2026-12-01T00:00:00+00:00",
+        "corpusRelease": "release-1",
+        "page": 1,
+        "pageSize": 50,
+    }
+    result = await TOOLS["list_applications"].execute({"q": "Firefox"}, AsyncMock(return_value=answer))
+    assert result["items"][0]["vulnerabilities"] == summary
+    assert (result["corpusAsOf"], result["corpusRelease"]) == (answer["corpusAsOf"], answer["corpusRelease"])
+    spec = TOOLS["list_applications"]
+    assert set(spec.permissions) == {Permission.APP_READ, Permission.VULN_READ}
+    assert {"vulnerability assessments", "corpus date and release"} <= set(spec.disclosure)
 
 
 @pytest.mark.parametrize(
     ("name", "missing"),
-    [(name, permission) for name in PLAN_ATTRIBUTE_GROUP_TOOLS for permission in TOOLS[name].permissions],
+    [(name, permission) for name in (*PLAN_ATTRIBUTE_GROUP_TOOLS, "list_applications") for permission in TOOLS[name].permissions],
     ids=lambda value: getattr(value, "value", value),
 )
 async def test_a_grant_without_the_permission_is_not_offered_the_tool_and_cannot_run_it(monkeypatch, name, missing):
     """Every other MCP scope held, the one this tool names withheld. The server neither lists the
-    tool nor reaches the API with it; `test_mcp_db.py` shows the route refusing on its own."""
+    tool nor reaches the API with it. Where the route asks for that permission too, `test_mcp_db.py`
+    shows the route refusing on its own. Where it does not (`vuln:read` for `get_patch_plan` and
+    `list_applications`), this check is the only one, and `test_mcp_db.py` shows the route answering."""
     tenant_id = uuid4()
     principal = Principal(
         account=SimpleNamespace(id="owner", email="operator@example.test", tenant_id=tenant_id),
