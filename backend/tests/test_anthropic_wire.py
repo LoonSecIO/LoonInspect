@@ -46,7 +46,7 @@ from app.ai.adapters import (
     parse_response,
 )
 from app.ai.providers import ANTHROPIC_MODELS, DEFAULTS, Provider, Wire
-from app.core.ai_activity import FAILURES, OUTCOMES, UNUSABLE_REPLIES
+from app.core.ai_activity import FAILURES, OUTCOMES, UNUSABLE_REPLIES, shown_outcome
 
 KEY = "sk-never-to-be-seen-again"
 BASE = "https://api.anthropic.com"
@@ -413,3 +413,13 @@ def test_ai_activity_counts_a_full_context_window_as_an_unusable_reply_with_its_
     assert {OUTCOME_EMPTY, OUTCOME_BUDGET_EXHAUSTED_THINKING, OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED} <= (
         UNUSABLE_REPLIES
     )
+
+
+@pytest.mark.parametrize("stop", [OUTCOME_CONTEXT_WINDOW_EXCEEDED, OUTCOME_REFUSED])
+def test_ai_activity_shows_the_models_stop_over_a_features_unusable(stop):
+    # Explain and the test box record such a run as unusable; AI Activity still shows the stop.
+    assert shown_outcome("unusable", stop) == shown_outcome(None, stop) == stop
+    # Every other outcome keeps the feature's verdict, as before.
+    assert shown_outcome("unusable", OUTCOME_EMPTY) == shown_outcome("unusable", OUTCOME_BUDGET_EXHAUSTED_THINKING) == "unusable"
+    assert shown_outcome("completed", OUTCOME_ANSWERED) == "completed"
+    assert shown_outcome(None, "timeout") == "timeout"

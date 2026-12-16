@@ -28,9 +28,18 @@ Kyle answered the other two questions in #1145's pull request on 2026-12-15:
   AI Activity counts it as a failure and an unusable reply, "Context window exceeded". The
   test box shows the same label, with a line on what to do next, in English and German.
 
+- **AI Activity names the stop for every feature.** Explain and the test box
+  record a reply they cannot use as `unusable`. That hid both stops: AI Activity read the
+  feature's verdict first, so a full window and a refusal each showed as "Unusable reply".
+  It now groups and filters by the model's stop: "Context window exceeded" or "Declined by
+  the provider". The run still counts as failed and unusable. Other outcomes keep the
+  feature's verdict (Kyle, 2026-12-16).
+
 None of this was sent to the live API. `backend/tests/test_anthropic_wire.py` gives the
 stand-in a context window far smaller than the real ones, and fills it partway through an
 answer, while the model is thinking, and on a model that does not think.
+`backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
+the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
 
 ## Changed (2026-12-15): the models the Anthropic card lists, and its retention line
 
