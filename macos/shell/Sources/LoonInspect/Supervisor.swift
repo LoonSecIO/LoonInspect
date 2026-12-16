@@ -643,9 +643,10 @@ final class Supervisor: @unchecked Sendable {
 
     // MARK: - settings a configuration profile manages (#1115)
 
-    /// What a configuration profile sets for this app now, read again at each call: at each backend start, and when
-    /// the window asks (at launch, when a person asks for an update, at the quit, and when the preferences change).
-    func managedSettings() -> ManagedSettings.Settings { ManagedSettings.read(SystemManagedPreferences.read) }
+    /// What a configuration profile sets for this app now, and whether only an administrator can replace this copy,
+    /// read again at each call: at each backend start, and when the window asks (at launch, when a person asks for an
+    /// update, at the quit, and when the preferences change).
+    func managedSettings() -> ManagedSettings.Settings { ManagedSettings.system() }
 
     /// Calls `changed` when a profile's UpdateAuthority may have changed, as KVO tells it for Check for Updates Daily.
     /// Whether macOS tells a running app of a profile installed or removed is not something this shell controls, so

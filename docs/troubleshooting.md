@@ -6539,7 +6539,7 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 
 1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`.
 2. **HTTP 400 on every request.** Check two things, in this order:
-   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400. Update the build.
+   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Sonnet 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
    - **Your Anthropic organization's data retention.** Claude Fable 5.1 and 5.2 need Anthropic's 30-day retention, so an organization under zero data retention gets `400 invalid_request_error` from them on every request. Choose a model on the card that is not a Fable model, such as `claude-opus-5`, and save.
 
    If the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
@@ -6550,7 +6550,7 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
    - The test box's advice to set reasoning effort to none does not apply here: the saved reasoning effort is not sent to Anthropic yet.
    - Ask a narrower question.
-   - If ordinary questions run out every time, choose `claude-haiku-4-5-20251001` on the card. It does not think unless asked.
+   - If ordinary questions run out every time, choose `claude-haiku-4-5` on the card. It does not think unless asked; `claude-haiku-5-5` does.
    - A feature that waits 30 seconds, such as an explanation or a Prompt bar question, may time out instead. AI Activity then reads *Request timed out*. The cause and the fix are the same.
 
 **AH.** On a build with #1145, with an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):

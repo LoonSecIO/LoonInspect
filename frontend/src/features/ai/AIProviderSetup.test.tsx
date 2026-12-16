@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
@@ -11,19 +11,20 @@ vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
 vi.mock("@/features/settings/flagStore", () => ({ useFeatureFlagStore: () => true }));
 vi.mock("./AIActivityEntry", () => ({ AIActivityEntry: () => null }));
 vi.mock("./ExplainSettingsCard", () => ({ ExplainSettingsCard: () => null }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem("locale"); });
 
 const apple = { provider: "apple_fm", baseUrl: "http://127.0.0.1:1976/v1", model: "system", key: "none" };
 const compatible = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", model: "initial", key: "optional" };
+const anthropic = { provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-fable-5-2", key: "required" };
 const summary = { enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" };
 
 const modelList = (ids: string[]) => ({ models: ids.map(id => ({ id })), latencyMs: 10, error: null });
-function setup(list = async () => modelList(["other-model"])) {
+function setup(list = async () => modelList(["other-model"]), entries = [apple, compatible]) {
   const configs: unknown[] = [];
   const reads: Record<string, unknown> = {
     "/system/data-sharing": { aiInference: true },
     "/system/ai/host": { runtime: "mac_app", hostOs: "macos", appleSilicon: true, evidence: {} },
-    "/system/ai/providers": { entries: [apple, compatible].map(e => ({ ...e, models: [e.model], usesHostReach: false })), reasoningEfforts: [] },
+    "/system/ai/providers": { entries: entries.map(e => ({ ...e, models: [e.model], usesHostReach: false })), reasoningEfforts: [] },
     "/system/ai/configs": { configs }, "/inventory-summaries/settings": summary
   };
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
@@ -83,4 +84,20 @@ it("keeps an empty listing editable and discards a late reply from the previous 
   expect(screen.queryByText("previous-model")).toBeNull();
   fireEvent.change(screen.getByLabelText("Model", { exact: true }), { target: { value: "manual-id" } });
   expect(screen.getByDisplayValue("manual-id")).toBeTruthy();
+});
+
+it("says on the Anthropic card, and on no other, that Fable 5.1 and 5.2 need 30-day retention", async () => {
+  const card = (name: RegExp) => screen.getByRole("radio", { name }).closest("label") as HTMLElement;
+  const readCards = async (note: RegExp) => {
+    await screen.findByDisplayValue(apple.baseUrl);
+    expect(within(card(/^Anthropic/)).getByText(note)).toBeTruthy();
+    expect(within(card(/^OpenAI-/)).queryByText(note)).toBeNull();
+    expect(within(card(/^Apple Foundation Models/)).queryByText(note)).toBeNull();
+  };
+  setup(undefined, [apple, compatible, anthropic]);
+  await readCards(/^Claude Fable 5\.1 and 5\.2 need Anthropic's 30-day data retention\./);
+  cleanup();
+  localStorage.setItem("locale", "de");
+  setup(undefined, [apple, compatible, anthropic]);
+  await readCards(/^Claude Fable 5\.1 und 5\.2 setzen die 30-tägige Datenaufbewahrung von Anthropic voraus\./);
 });
