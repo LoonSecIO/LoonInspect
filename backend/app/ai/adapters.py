@@ -33,6 +33,8 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   think unasked, and thinking counts against ``max_tokens``, so the request adds
   ``ANTHROPIC_THINKING_TOKENS`` to the caller's answer budget. A ``refusal`` stop is its own outcome, ``refused``, and
   keeps none of the text. This is from Anthropic's documentation, not a live call (#1145).
+  A ``model_context_window_exceeded`` stop is handled the same way, as ``context_window_exceeded``:
+  the model's context window filled before it finished (Kyle, 2026-12-15).
 - **The key never appears anywhere but the wire.** Not in an exception, not in a log
   line, not in the reply. Errors describe the response, never the request.
 - **Failures expose status and next checks, never upstream text.** An error body or
@@ -113,6 +115,16 @@ OUTCOME_BUDGET_EXHAUSTED_THINKING = "budget_exhausted_thinking"
 # Anthropic declined the request, by its safety classifiers or the model itself: HTTP 200 with
 # ``stop_reason: "refusal"`` (#1145).
 OUTCOME_REFUSED = "refused"
+# Anthropic stopped because the request and the reply together filled the model's context
+# window: HTTP 200 with ``stop_reason: "model_context_window_exceeded"``. Not the caller's
+# ``max_tokens``, which reads ``length`` (Kyle, 2026-12-15).
+OUTCOME_CONTEXT_WINDOW_EXCEEDED = "context_window_exceeded"
+# Anthropic's stop reasons that end a reply without an answer, each its own outcome. None of
+# the text written before the stop is kept (``parse_response``).
+_STOPS_WITHOUT_ANSWER = {
+    "refusal": OUTCOME_REFUSED,
+    "model_context_window_exceeded": OUTCOME_CONTEXT_WINDOW_EXCEEDED,
+}
 
 # Room for thinking on Anthropic's wire, added to the caller's answer budget (#1145).
 # Thinking counts against ``max_tokens`` and runs unasked on most current models. With
@@ -361,11 +373,12 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         tokens = usage.get("output_tokens")
         reasoning = thinking or None
-        if stop_reason == "refusal":
-            # Declined before writing or partway through. Partial text is not an answer,
-            # and a caller that reads content without checking the outcome must find none.
+        if stop_reason in _STOPS_WITHOUT_ANSWER:
+            # Declined, or stopped at the context window, before writing or partway through.
+            # Partial text is not an answer, and a caller that reads content without checking
+            # the outcome must find none.
             return CompletionResult(
-                outcome=OUTCOME_REFUSED,
+                outcome=_STOPS_WITHOUT_ANSWER[stop_reason],
                 content="",
                 reasoning=None,
                 model=payload.get("model") if isinstance(payload.get("model"), str) else None,
@@ -374,7 +387,7 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
                 input_tokens=measurement(usage.get("input_tokens")),
                 cached_tokens=measurement(usage.get("cache_read_input_tokens")),
                 provider_ms=provider_time(payload),
-                refusal_category=_refusal_category(payload.get("stop_details")),
+                refusal_category=_refusal_category(payload.get("stop_details")) if stop_reason == "refusal" else None,
             )
         return CompletionResult(
             outcome=_outcome(content, reasoning, finish_reason, thought=thought),
@@ -760,6 +773,16 @@ async def _complete_unmetered(
             "Sending it again to the same model is not the fix (docs/troubleshooting.md §54)",
             httpx.URL(url).host,
             result.refusal_category or "none given",
+        )
+    elif result.outcome == OUTCOME_CONTEXT_WINDOW_EXCEEDED:
+        # Also a 200 that answers nothing. The input count shows how much of the window the
+        # request took; nothing the model wrote reaches the log.
+        logger.warning(
+            "ai wire: %s stopped at the model's context window (model_context_window_exceeded; input tokens: %s), "
+            "and nothing it wrote was kept. Ask about less at once, or choose a model with a larger window "
+            "(docs/troubleshooting.md §54)",
+            httpx.URL(url).host,
+            result.input_tokens if result.input_tokens is not None else "not reported",
         )
     return result
 

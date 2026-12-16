@@ -58,7 +58,7 @@ class AITestOut(BaseModel):
     wire: Wire
     destination: str
     model: str | None
-    # answered | empty | budget_exhausted_thinking | refused | error
+    # answered | empty | budget_exhausted_thinking | refused | context_window_exceeded | error
     outcome: str
     content: str
     reasoning: str | None

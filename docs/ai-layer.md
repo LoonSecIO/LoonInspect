@@ -7,6 +7,31 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## Changed (2026-12-15): a full context window is its own outcome
+
+Kyle answered the other two questions in #1145's pull request on 2026-12-15:
+
+- **No server-side fallbacks.** A declined request is not sent on to another model, because
+  the data would go to a model the operator didn't choose. Nothing changes in code.
+- **Anthropic's `model_context_window_exceeded` stop is mapped.** It means the request and
+  the reply together filled the model's context window: 200,000 tokens on
+  `claude-haiku-4-5`, 1,000,000 on the other listed models. It is not `max_tokens`, the cap
+  the request asked for, which still reads `length`. The adapter handles it the way it
+  handles a refusal:
+  - the outcome is `context_window_exceeded`, and any partial text and thinking are
+    dropped, so a caller that reads `content` without checking the outcome finds nothing;
+  - the usage the reply reports is kept, for AI Activity's token counts;
+  - one warning names the request's input tokens and
+    [troubleshooting §54](troubleshooting.md#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking),
+    and nothing the model wrote reaches the log.
+
+  AI Activity counts it as a failure and an unusable reply, "Context window exceeded". The
+  test box shows the same label, with a line on what to do next, in English and German.
+
+None of this was sent to the live API. `backend/tests/test_anthropic_wire.py` gives the
+stand-in a context window far smaller than the real ones, and fills it partway through an
+answer, while the model is thinking, and on a model that does not think.
+
 ## Changed (2026-12-15): the models the Anthropic card lists, and its retention line
 
 Kyle answered two of the questions in #1145's pull request on 2026-12-15:
@@ -508,7 +533,8 @@ What ships, where it lives, and what was proven against it.
 `["prompt_text"]`, row committed first) → adapter with a 120 s timeout → reply
 `{outcome, content, reasoning?, model, finishReason, completionTokens, latencyMs, error?}`.
 `outcome` is `answered` | `empty` | `budget_exhausted_thinking` | `refused` (Anthropic declined,
-since #1145) | `error`. Refusals are HTTP
+since #1145) | `context_window_exceeded` (Anthropic's context window filled, since
+2026-12-15) | `error`. Refusals are HTTP
 errors with the gate's own sentence (409), the URL rule's reason (422), or the reach table's
 "not yet" (400); an upstream failure is a 200 with `outcome: "error"` and a bounded message,
 because the attempt is on record either way.

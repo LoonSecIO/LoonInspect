@@ -55,6 +55,7 @@ OUTCOMES = {
     "empty": "Empty reply",
     "budget_exhausted_thinking": "Token budget exhausted before an answer",
     "refused": "Declined by the provider",
+    "context_window_exceeded": "Context window exceeded",
     "failed": "Failed",
     "http_status": "Legacy HTTP refusal",
     "unreachable": "Legacy connection failure",
@@ -82,9 +83,14 @@ FAILURES = {
     "empty",
     "budget_exhausted_thinking",
     "refused",
+    "context_window_exceeded",
     "unusable",
     "unsupported",
 }
+# The final outcomes that count as an unusable reply: one came back, and it could not be used.
+UNUSABLE_REPLIES = frozenset(
+    {"unusable", "unsupported", "empty", "budget_exhausted_thinking", "refused", "context_window_exceeded", "malformed"}
+)
 RAW = (
     "attempts",
     "answered",
@@ -279,9 +285,7 @@ async def historical_groups(db, start, end):
             failed=n if row["outcome"] in FAILURES or final in FAILURES else 0,
             usefulReports=n if row["work_outcome"] or row["outcome"] != "answered" else 0,
             usefulResults=n if row["work_outcome"] == "completed" else 0,
-            unusable=n
-            if final in ("unusable", "unsupported", "empty", "budget_exhausted_thinking", "refused", "malformed")
-            else 0,
+            unusable=n if final in UNUSABLE_REPLIES else 0,
             waitingTimeouts=n if row["outcome"] == "waiting_timeout" else 0,
             retries=row["retries"],
             fallbacks=row["fallbacks"],

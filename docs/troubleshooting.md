@@ -6532,9 +6532,9 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 - It leaves 12,000 tokens of room for thinking above the feature's own answer budget.
 - A refusal is reported as an outcome of its own.
 
-[The AI layer](ai-layer.md#fixed-2026-12-14-1145-what-the-anthropic-wire-sends) shows the request as sent. Three things can still stop an answer. Step 1 tells you which one you have.
+[The AI layer](ai-layer.md#fixed-2026-12-14-1145-what-the-anthropic-wire-sends) shows the request as sent. Four things can still stop an answer. Step 1 tells you which one you have.
 
-1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`.
+1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, *Context window exceeded*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`. A full context window adds one too: `api.anthropic.com stopped at the model's context window (model_context_window_exceeded; input tokens: …)`.
 2. **HTTP 400 on every request.** Check two things, in this order:
    - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Sonnet 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
    - **Your Anthropic organization's data retention.** Claude Fable 5.1 and 5.2 need Anthropic's 30-day retention, so an organization under zero data retention gets `400 invalid_request_error` from them on every request. Choose a model on the card that is not a Fable model, such as `claude-opus-5`, and save.
@@ -6549,6 +6549,11 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
    - Ask a narrower question.
    - If ordinary questions run out every time, choose `claude-haiku-4-5` on the card. It does not think unless asked; `claude-haiku-5-5` does.
    - A feature that waits 30 seconds, such as an explanation or a Prompt bar question, may time out instead. AI Activity then reads *Request timed out*. The cause and the fix are the same.
+5. ***Context window exceeded*.** The request and the model's reply together filled the model's context window, so the model stopped before it finished. Nothing it wrote was kept, and the feature reports no answer. This is not the feature's budget running out; that reads *Budget exhausted while thinking* (step 4).
+   - The warning's `input tokens` count is how much of the window the request itself took.
+   - `claude-haiku-4-5` has a window of 200,000 tokens, and every other model on the card has 1,000,000. On `claude-haiku-4-5`, choose another model on the card, and save.
+   - On a 1,000,000-token model, report it (§8): the build, the card's model, the feature, and the warning line with its time.
+   - Sending the same request to the same model again fills the window the same way.
 
 **AH.** On a build with #1145, with an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):
 
