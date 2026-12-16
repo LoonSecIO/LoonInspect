@@ -133,6 +133,33 @@ _STOPS_WITHOUT_ANSWER = {
 # request (the test box's 4096) comes to 16,096: Anthropic's guidance is to stream above
 # about 16,000 output tokens, and this module does not stream.
 ANTHROPIC_THINKING_TOKENS = 12_000
+# Anthropic's effort availability table (2026-12-16, #1159). A card can also hold
+# a typed model ID. Do not infer support from the family or send new fields to
+# unknown endpoints. In particular Haiku 4.5 rejects effort under both of its IDs.
+_ANTHROPIC_EFFORT_MODELS = frozenset(
+    {
+        "claude-fable-5-2",
+        "claude-fable-5-1",
+        "claude-fable-5",
+        "claude-mythos-5-2",
+        "claude-mythos-5-1",
+        "claude-mythos-5",
+        "claude-mythos-preview",
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+        "claude-opus-4-6",
+        "claude-opus-4-5",
+        "claude-opus-4-5-20251101",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5",
+        "claude-sonnet-4-6",
+        "claude-haiku-5-5",
+    }
+)
+# Low is the least effort available. It does not disable thinking.
+_ANTHROPIC_EFFORT = {"none": "low", "minimal": "low", "low": "low", "medium": "medium", "high": "high"}
 # What a refusal's category may look like when kept: a bare token such as ``cyber``.
 _REFUSAL_CATEGORY = re.compile(r"[a-z][a-z_]{0,39}")
 
@@ -146,8 +173,7 @@ class CompletionRequest:
     background: bool = False
     minimum_interval: float = 0
     api_key: str | None = None
-    # OpenAI's ``reasoning_effort``; sent only when set, because a server that does
-    # not know the field may refuse the whole request rather than ignore it.
+    # The card's value. Each wire translates it only when explicitly set.
     reasoning_effort: str | None = None
     max_tokens: int = 1024
     temperature: float = 0.7
@@ -252,6 +278,10 @@ def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, st
             "max_tokens": req.max_tokens + ANTHROPIC_THINKING_TOKENS,
             "messages": [user],
         }
+        if req.reasoning_effort and req.model in _ANTHROPIC_EFFORT_MODELS:
+            effort = _ANTHROPIC_EFFORT.get(req.reasoning_effort)
+            if effort:
+                body["output_config"] = {"effort": effort}
         if req.system:
             # The Messages API has no system role; the instructions are a field of their own.
             body["system"] = req.system

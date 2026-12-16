@@ -6593,8 +6593,8 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
    - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and it names `claude-opus-5` and `claude-opus-4-8` as the targets.
    - Choose `claude-opus-5` on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
 4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
-   - The test box's advice to set reasoning effort to none does not apply here: the saved reasoning effort is not sent to Anthropic yet.
-   - Ask a narrower question.
+   - Ask a narrower question. On a supported Claude model, set **Reasoning effort** to `low` and try **Send** again. Save the card to apply the choice to features that use it.
+   - `none` and `minimal` also request `low`. Claude may still think. Haiku 4.5 does not take an effort setting. Choose **Endpoint default** to leave the choice to the model.
    - If ordinary questions run out every time, choose `claude-haiku-4-5` on the card. It does not think unless asked; `claude-haiku-5-5` does.
    - A feature that waits 30 seconds, such as an explanation or a Prompt bar question, may time out instead. AI Activity then reads *Request timed out*. The cause and the fix are the same.
 5. ***Context window exceeded*.** The request and the model's reply together filled the model's context window, so the model stopped before it finished. Nothing it wrote was kept, and the feature reports no answer. This is not the feature's budget running out; that reads *Budget exhausted while thinking* (step 4).

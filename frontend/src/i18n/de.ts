@@ -2931,6 +2931,10 @@ export const de: Translations = {
       context_window_exceeded: "Kontextfenster überschritten",
       error: "Fehlgeschlagen"
     },
+    anthropicEffortHelp:
+      "Bei unterstützten Claude-Modellen entsprechen none und minimal der Stufe low. Das Modell kann weiterhin nachdenken. Für Haiku 4.5 hat die Einstellung keine Wirkung.",
+    anthropicBudgetHelp:
+      "Claude hat das Token-Budget beim Nachdenken aufgebraucht. Grenzen Sie die Frage ein oder stellen Sie bei einem unterstützten Modell den Denkaufwand auf low. Senden Sie die Anfrage erneut.",
     budgetExhaustedHelp:
       "Das Modell hat sein gesamtes Token-Budget mit Nachdenken verbraucht und nie geantwortet. Denkaufwand auf none setzen oder das Budget erhöhen.",
     refusedHelp:

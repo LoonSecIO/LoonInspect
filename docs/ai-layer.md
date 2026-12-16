@@ -94,10 +94,24 @@ What changed, and why:
     one, refuses a reply over 700 characters.
   - The largest request, the test box at 4096, comes to 16,096. Anthropic's guidance is to
     stream above about 16,000 output tokens, and this adapter does not stream.
-  - The request sends no `thinking` or `output_config.effort`. Haiku 4.5 refuses effort, and
-    sending the saved reasoning effort to Anthropic is a follow-up. Until then a model thinks
-    at its default effort, which for Fable 5.2 is `high`. A feature that waits 30 seconds
-    (explanations and the Prompt bars) may time out before it answers.
+- **Reasoning effort on the Anthropic card (#1159).** The saved card and the test box
+  use the same mapping. The request leaves `thinking` alone. On supported models
+  `output_config.effort` controls how much work the model does. Lower effort can help
+  an explanation or a Prompt bar question fit its 30-second deadline. Even at `low`
+  the model can still think.
+
+  | Model on the card | Endpoint default | `none` | `minimal` | `low` | `medium` | `high` |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Fable 5.2 and 5.1, Opus 5, Sonnet 5.5 and 5 | omit | low | low | low | medium | high |
+  | Opus 5.5 and Haiku 5.5 | omit | low | low | low | medium | high |
+  | Haiku 4.5, including `claude-haiku-4-5-20251001` | omit | omit | omit | omit | omit | omit |
+
+  Omit means the request carries no `output_config`. The first row defaults to `high`
+  and the second to `medium`. Typed IDs for Fable 5, Mythos 5.2, 5.1, 5 and Preview,
+  Opus 4.8 through 4.5 (including `claude-opus-4-5-20251101`) and Sonnet 4.6 use
+  the first row. Unrecognized IDs keep the endpoint default for every setting.
+  This follows [Anthropic’s effort table](https://platform.claude.com/docs/en/build-with-claude/effort#availability)
+  as checked on December 16, 2026. Tests exercise an offline stand-in.
 - **A reply cut off while thinking reads `budget_exhausted_thinking`.** Current models omit
   thinking text by default: the block comes back with an empty string and a signature. The
   outcome now depends on the block being present, not on its text, so this case is no longer
