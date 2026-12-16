@@ -81,8 +81,8 @@ class InAppUpdateWiringTests(unittest.TestCase):
         statements = [line.strip() for line in action.splitlines() if line.strip()]
         self.assertEqual([line for line in statements if line.startswith(("guard ", "if ", "return"))], [
             "guard !quitting else { return }",
-            "if manageUpdates() { return showUpdateSheet(InAppUpdate.managedSheet(this: thisBuild), answered: {}) }",
-            "if !updaterStarted { return showUpdateSheet(InAppUpdate.noLongerManagedSheet(this: thisBuild), answered: {}) }",
+            "if manageUpdates() { return showUpdateSheet(whoUpdatesSheet, answered: {}) }",
+            "if !updaterStarted { return showUpdateSheet(noLongerSheet, answered: {}) }",
             "guard updater.canCheck else { return }",
         ])
         self.assertEqual(statements[-1], "updater.checkForUpdates()")
@@ -90,7 +90,7 @@ class InAppUpdateWiringTests(unittest.TestCase):
         # once, at launch.
         manage = body(self.app, "private func manageUpdates(atQuit: Bool = false) -> Bool {")
         self.assertIn("let managed = supervisor.managedSettings()", manage)
-        self.assertEqual(re.findall(r"return [^}\n]+", manage), ["return updatesManaged ", "return updatesManaged"])
+        self.assertEqual(re.findall(r"return [^}\n]+", manage), ["return updatesManaged", "return updatesManaged"])
         self.assertEqual(re.findall(r"(?<!var )(?<![A-Za-z0-9_.])updatesManaged = (.+)", self.app), ["managed.updatesManaged"] * 2)
         self.assertEqual(re.findall(r"(?<!var )(?<![A-Za-z0-9_.])updaterStarted = (.+)", self.app), ["true"])
         self.assertIn("var canCheck: Bool { updater?.canCheckForUpdates == true }", self.sparkle)
