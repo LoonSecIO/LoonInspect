@@ -3,14 +3,16 @@
 Explain and the test box in Settings > AI record a reply they cannot use as ``unusable``. When
 Anthropic stopped the reply itself, with ``refusal`` or ``model_context_window_exceeded``, AI
 Activity groups and filters the run by that stop, and still counts it as failed and as unusable
-(Kyle, 2026-12-16). Each test records one real run through the feature, against a stand-in for
-Anthropic's endpoint, then reads AI Activity back. Needs Postgres, so it is gated on
+(Kyle, 2026-12-16). Its logical work follows: the outcome filter counts that work under the
+stop, never under ``unusable``. Each test records real runs through the feature, against a
+stand-in for Anthropic's endpoint, then reads AI Activity back. Needs Postgres, so it is gated on
 RUN_DB_TESTS like its siblings.
 """
 
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import UTC, datetime
 
 import httpx
@@ -22,6 +24,7 @@ from app.ai.explain_evidence import Evidence, Fact
 from app.ai.providers import Provider, Wire
 from app.core.ai_activity import OUTCOMES, activity_report
 from app.core.ai_configs import save_config, saved_config
+from app.core.ai_usage import work_event
 from app.core.explain_completion import complete_explain
 from app.models.schema import AIProviderConfig, AIUsageAttempt, AIUsageDaily, AIUsageWork
 from tests.test_ai_test_box_db import ADMIN, KEY, Recorder, _body, _reset, _switches, accounts, client, pytestmark  # noqa: F401
@@ -36,8 +39,8 @@ STOPS = {
 }
 
 
-def _stopped(outcome: str) -> dict:
-    """Anthropic's reply when the model stopped partway, with part of an answer written."""
+def _reply(**stop) -> dict:
+    """Anthropic's reply with part of an answer written, ended by ``stop``."""
     return {
         "id": "msg_stand_in",
         "type": "message",
@@ -46,8 +49,23 @@ def _stopped(outcome: str) -> dict:
         "content": [{"type": "text", "text": "The count was"}],
         "stop_sequence": None,
         "usage": {"input_tokens": 120, "output_tokens": 4},
-        **STOPS[outcome],
+        **stop,
     }
+
+
+def _stopped(outcome: str) -> dict:
+    """Anthropic's reply when the model stopped partway."""
+    return _reply(**STOPS[outcome])
+
+
+def _unusable() -> dict:
+    """An ordinary unusable reply: the model finished, but with prose where Explain needs its JSON."""
+    return _reply(stop_reason="end_turn")
+
+
+def _counts(report: dict) -> tuple[int, int, int]:
+    """Attempts, then logical work: arrivals, and the work that failed."""
+    return report["totals"]["attempts"], report["work"]["arrivals"], report["work"]["failed"]
 
 
 async def _forget_runs(db) -> None:
@@ -107,34 +125,85 @@ async def _assert_shown_by_its_stop(db, feature: str, outcome: str) -> None:
     assert (await activity_report(db, today, today, purpose=feature, outcome="unusable"))["state"] == "no_matches"
 
 
-@pytest.mark.parametrize("outcome", sorted(STOPS))
-async def test_an_explanation_the_model_stopped_shows_the_stop_in_ai_activity(db, runs, anthropic_card, outcome):
+async def _explain(db, card, body: dict) -> str:
+    """One Explain run against a stand-in endpoint that answers with ``body``; Explain's result."""
     count = Fact("count", "Count", "7", model_eligible=True)
     rendered = Evidence((count,), frozenset({"count"})).for_model(context_tokens=2048, reserve_tokens=512)
 
     async def evidence():
         return rendered
 
-    endpoint = Recorder(body=_stopped(outcome))
+    endpoint = Recorder(body=body)
     async with asyncio.timeout(5) as deadline:
         result = await complete_explain(
             db,
             evidence,
             provider=Provider.anthropic,
             wire=Wire.anthropic_messages,
-            base=anthropic_card.base_url,
-            destination=anthropic_card.base_url,
+            base=card.base_url,
+            destination=card.base_url,
             host=None,
-            model=anthropic_card.model,
+            model=card.model,
             key=KEY,
-            config=anthropic_card,
+            config=card,
             fallback=False,
             deadline=deadline,
             transport=httpx.MockTransport(endpoint),
         )
-    assert result == "unusable_reply"
     assert len(endpoint.requests) == 1
+    return result
+
+
+@pytest.mark.parametrize("outcome", sorted(STOPS))
+async def test_an_explanation_the_model_stopped_shows_the_stop_in_ai_activity(db, runs, anthropic_card, outcome):
+    assert await _explain(db, anthropic_card, _stopped(outcome)) == "unusable_reply"
     await _assert_shown_by_its_stop(db, "explain", outcome)
+
+
+@pytest.mark.parametrize("outcome", sorted(STOPS))
+async def test_the_unusable_filter_counts_no_work_the_model_stopped(db, runs, anthropic_card, outcome):
+    # One ordinary unusable reply and one run the model stopped. Explain records both runs' work as
+    # unusable; the stopped run's attempt shows the stop, and its work must follow the attempt.
+    assert await _explain(db, anthropic_card, _unusable()) == "unusable_reply"
+    assert await _explain(db, anthropic_card, _stopped(outcome)) == "unusable_reply"
+    await db.rollback()
+    attempts = (
+        await db.execute(select(AIUsageAttempt.outcome, AIUsageAttempt.work_outcome).where(AIUsageAttempt.feature == "explain"))
+    ).all()
+    assert sorted(map(tuple, attempts)) == sorted([("answered", "unusable"), (outcome, "unusable")])
+    assert (await db.scalars(select(AIUsageWork.outcome).where(AIUsageWork.feature == "explain"))).all() == ["unusable"] * 2
+    today = datetime.now(UTC).date()
+    for filters, counts in (
+        ({}, (2, 2, 2)),
+        ({"outcome": "unusable"}, (1, 1, 1)),
+        ({"outcome": outcome}, (1, 1, 1)),
+        ({"model": MODEL}, (2, 2, 2)),
+        ({"model": MODEL, "outcome": "unusable"}, (1, 1, 1)),
+        ({"model": MODEL, "outcome": outcome}, (1, 1, 1)),
+        ({"model": "claude-opus-5-5", "outcome": "unusable"}, (0, 0, 0)),
+    ):
+        report = await activity_report(db, today, today, purpose="explain", **filters)
+        assert _counts(report) == counts, filters
+
+
+async def test_work_with_no_attempts_still_matches_by_its_own_outcome(db, runs, anthropic_card):
+    # Work can end with no attempt, as an inventory summary dropped from the queue does. Its own
+    # outcome is all the filter has to go by, so dropping the stopped run's work must keep it.
+    await work_event(
+        db, uuid.uuid4(), "explain", Provider.anthropic, "unusable", datetime.now(UTC), config=anthropic_card, requested=MODEL
+    )
+    await db.commit()
+    assert await _explain(db, anthropic_card, _stopped("context_window_exceeded")) == "unusable_reply"
+    await db.rollback()
+    today = datetime.now(UTC).date()
+    for filters, counts in (
+        ({"outcome": "unusable"}, (0, 1, 1)),
+        ({"model": MODEL, "outcome": "unusable"}, (0, 1, 1)),
+        ({"outcome": "context_window_exceeded"}, (1, 1, 1)),
+        ({}, (1, 2, 2)),
+    ):
+        report = await activity_report(db, today, today, purpose="explain", **filters)
+        assert _counts(report) == counts, filters
 
 
 @pytest.mark.parametrize("outcome", sorted(STOPS))

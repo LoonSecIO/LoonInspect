@@ -392,7 +392,12 @@ async def historical_work(db, start, end, filters):
         if filters.get("model"):
             direct.append(Work.requested == filters["model"])
         if filters.get("outcome"):
-            direct.append(Work.outcome == filters["outcome"])
+            # A run the model stopped keeps the feature's verdict on its work (Explain and the test box
+            # say unusable), while its attempt shows the stop. Such work matches through its attempts
+            # only, so a stop filter finds it and the verdict's filter does not. Work with no attempts
+            # has only its own outcome to match by.
+            stopped = exists(select(Attempt.id).where(Attempt.work_id == Work.id, Attempt.outcome.in_(MODEL_STOPS)))
+            direct.extend((Work.outcome == filters["outcome"], ~stopped))
         conditions.append(or_(and_(*direct), exists(select(Attempt.id).where(*attempt_conditions))))
     rows = (
         await db.execute(
