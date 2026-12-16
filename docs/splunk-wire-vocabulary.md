@@ -568,3 +568,25 @@ inventory-derived integer `matched_devices`, `unusable` adds integer `latency_ms
 model response, device identifiers or generated filter. The AI disclosure log records
 feature `device_scope_proposal` with fields `query_text`, `current_device_scope`,
 `connection_names`, `group_names_and_ids`, `extension_attribute_names_and_ids`.
+
+### Repeated sign-in refusal audit actions
+
+The audit vocabulary adds `auth.passkey.refused.repeated` and `auth.login.blocked.repeated`. Each closes a run of
+the same refusal. The run's first refusal is still an `auth.passkey.refused` or `auth.login.blocked` event, with its
+shape unchanged.
+
+- **Passkey sign-in.** A refusal that names no account runs for a minute per `reason`.
+- **Locked password sign-in.** A sign-in refused while its `(identifier, address)` pair is locked runs until the
+  lock ends.
+
+The closing event carries the last refusal's metadata plus these keys:
+
+- `repeated` (integer): how many refusals came after the first;
+- `first_repeat_at` and `last_repeat_at` (ISO 8601 UTC strings);
+- `several_addresses` (boolean): when it is true, `ip` is null;
+- `several_keys` (boolean): when it is true, the event carries no target and none of the refusals' metadata.
+
+These refusals are no longer one event each when they repeat. A count of them is the number of first events plus the
+sum of `repeated`, and an alert on events per minute counts runs rather than attempts. A passkey refusal that names
+an account (`counter_went_backwards`), and every other action, keeps one event per occurrence. Existing event
+families, envelopes and posture keys keep their meanings.

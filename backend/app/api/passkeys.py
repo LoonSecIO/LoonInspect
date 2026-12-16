@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import _account_out, _clear_failures, _client_ip, _get_attempt, _record_failure
 from app.core import mfa, passkeys
-from app.core.audit import AuditAction, audit
+from app.core.audit import AuditAction, audit, audit_repeated
 from app.core.auth import (
     Principal,
     act_as_tenant,
@@ -101,15 +101,23 @@ async def sign_in(
         account, identity = await passkeys.finish_sign_in(db, request, payload.credential)
     except PasskeyRefused as refused:
         await db.rollback()
-        logger.warning("passkey sign-in refused", extra={"reason": refused.reason, "client_ip": ip, "detail": refused.detail})
-        audit(
-            AuditAction.PASSKEY_REFUSED,
-            outcome="failure",
-            target_type="account" if refused.account_id else None,
-            target_id=refused.account_id,
-            reason=refused.reason,
-            **({"passkey_id": refused.passkey_id} if refused.passkey_id else {}),
-        )
+        passkey = {"passkey_id": refused.passkey_id} if refused.passkey_id else {}
+        if refused.account_id:
+            audit(
+                AuditAction.PASSKEY_REFUSED,
+                outcome="failure",
+                target_type="account",
+                target_id=refused.account_id,
+                reason=refused.reason,
+                **passkey,
+            )
+            written = True
+        else:
+            # A refusal that names no account can come again at once from anyone who reaches the page: the first in a
+            # minute is written and logged, the rest are counted into one record after it (app.core.audit).
+            written = audit_repeated(AuditAction.PASSKEY_REFUSED, key=refused.reason, reason=refused.reason, **passkey)
+        if written:
+            logger.warning("passkey sign-in refused", extra={"reason": refused.reason, "client_ip": ip, "detail": refused.detail})
         raise _refusal(refused) from None
 
     now = datetime.now(UTC)
