@@ -440,8 +440,12 @@ update key are stamped into the bundle's `Info.plist` from `macos/update-feed.co
 archive is verified before it is unpacked) and `SUSignedFeedFailureExpirationInterval` 0 (a feed
 that fails its signature is never taken in a reduced form, however long it has failed). The feed
 is the shell's own answer to Sparkle, never a `SUFeedURL` in the app's preferences, which the
-shell removes unread. So whoever serves the feed can refuse to answer, and cannot offer anything
-the key did not sign. While the committed key is empty, as it was before 1.6.0, a build
+shell removes unread. So, in a copy that updates itself, whoever serves the feed can refuse to
+answer, and cannot offer anything the key did not sign. A copy that only an administrator can
+replace, like one whose updates a profile manages, reads no feed and installs nothing itself:
+what is installed there is what its administrator installs
+([A copy only an administrator can replace](#a-copy-only-an-administrator-can-replace)).
+While the committed key is empty, as it was before 1.6.0, a build
 carries neither line, has no menu item, and says so: *in-app update: off. This build carries no
 update feed address (SUFeedURL) and no update signing key (SUPublicEDKey)…*. A release candidate
 is read only when `UPDATE_FEED_URL` in the app's own environment names its feed, as
