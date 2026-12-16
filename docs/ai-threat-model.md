@@ -117,7 +117,7 @@ mechanisms that make it hold against §1.
 - **P5. Model output crosses none of these lines:** the database (unless a ruling adds a
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
-  tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136).
+  tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -125,10 +125,10 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path. For an agent, see §9 (2026-12-14, #1136).
+  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
-  over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136).
+  over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
   asked. For an agent, see §9 (2026-12-14, #1136).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
@@ -308,6 +308,45 @@ spike (#1138) is the first work they allow.
 What stays out: the tools that are not read-only, until their own ruling, and every principle
 not named here, which stands as written, P1, P4, P6 and P10 among them, with the existing limits
 on where fleet data may go.
+
+Kyle, 2026-12-15, on the finding of the agent tool-call spike (#1138,
+`docs/spikes/agent-tool-calls.md`). These rulings set the caps the 2026-12-14 entry above left
+to the spike's measurements, and amend that entry where they say so, for the agent alone. No
+agent has shipped; the agent's core (#1169) is the first work they shape.
+
+- **The loop is written here.** The agent's loop is the product's own code, not Pydantic AI or
+  another agent framework. The spike's Pydantic AI loop kept a share-log row before every send
+  only once its SDKs' retries, its HTTP clients and its daily update check were replaced or
+  turned off, and it rewrote requests on the way out. The loop renders the tool definitions one
+  way, as the spike measured them, `title` keys included, and a test holds that rendering: with
+  only the `title` keys stripped, the 35B model failed q01 in all three runs, which it had
+  answered in all three.
+- **P7, the caps.** A run makes at most 8 model calls and 16 tool calls, sends at most 100,000
+  input tokens summed over its calls, and takes at most 60 seconds. Each call has the product's
+  120 seconds or what is left of the run, whichever is less. The token cap is checked before
+  each call on an estimate, and the check stops 10,000 tokens short of the cap, because the
+  spike's estimate fell short by up to 6,057 tokens. The tool-call cap is a fourth cap beside
+  the entry's three: in process, nothing else bounds the tool calls a run makes.
+- **Which models.** The agent runs only on models listed in code, each measured with the
+  spike's question set: today the two mid-size models the spike measured on Ollama, qwen4
+  35B-A3B and qwen3.8 27B. Any other model is refused, with the reason. Apple's on-device model
+  stays out of the agent entirely, including the one-step role #1138 gave it in the spike.
+- **P5, how an answer is checked.** The agent's answer gets a check of its own, and
+  `checked_reply` stays as it is for the one-sentence features. Each fact in an answer cites a
+  tool result: the call, the Mac and the field. Code writes the value and that Mac's hostname
+  from the citation. A status or an absence is cited the same way: "it failed" cites the failed
+  run's record, and "there are none" the empty result. The model's own words are only the
+  likely cause the entry above allows, labelled as the model's, and they may not repeat a tool
+  value at length. The entry above has code fill every number in a finding; for an answer, code
+  writes every fact. The 2B model's wrong answers in the spike are the new check's first tests.
+- **The Anthropic route.** The agent stays off on the Anthropic route until the question set has
+  been run and measured there, which needs a key, provided when Kyle chooses. The one-shot
+  features on that route are unchanged.
+- **Outcome.** Implementation, under `BRANCHING.md` §3.1: the agent's core is built on an
+  `inspect-NNNN/` branch cut fresh from `main`, carrying the spike's knowledge and none of its
+  commits. The question set and its expected answers become that work's tests. The tag
+  `spike-agent-tool-calls-2026-12` keeps the spike branch's last commit, so the finding's rerun
+  steps still resolve after the branch's deletion.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 

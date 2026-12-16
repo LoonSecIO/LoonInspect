@@ -8,9 +8,10 @@ review-date: 2026-12-18
 # Agent tool calls over the MCP read tools
 
 A spike for [#1138](https://github.com/LoonSecIO/LoonInspect/issues/1138), on the 1.7.0
-milestone. The branch is `spike/agent-tool-calls`; its code is a harness and is never
+milestone. The branch was `spike/agent-tool-calls`; its code is a harness and is never
 merged ([BRANCHING.md](../BRANCHING.md) §3.1). Only this finding merges, through a `docs/`
-branch.
+branch. The branch was deleted on 2026-12-15, and the tag `spike-agent-tool-calls-2026-12`
+keeps its last commit.
 
 It works inside the rulings of 2026-12-14 for an agent (#1136, recorded in
 [ai-threat-model.md](../ai-threat-model.md) §9): only the tools marked read-only in
@@ -27,6 +28,14 @@ narrowed, and the adapter gap marked fixed.
 **Yes with a mid-size model run locally; no with a small one or with Apple's on-device model.
 Write the loop here, not on Pydantic AI.**
 The Anthropic route was not run: Kyle decided against providing a key for this spike.
+
+**Outcome, 2026-12-15: Implementation (§3.1).** Kyle ruled on this finding that day, and
+[ai-threat-model.md](../ai-threat-model.md) §9 records the rulings in full. In short: the loop
+is written here; a run makes at most 8 model calls and 16 tool calls, sends at most 100,000
+input tokens and takes at most 60 seconds; the agent runs only on models measured with this
+question set and listed in code, and never on Apple's on-device model; its answers get a check
+of their own; and it stays off on the Anthropic route until that route is measured. The
+agent's core is #1169.
 
 - **qwen4 35B-A3B on Ollama** (a mixture of experts, 3B parameters active, 4-bit) answered 79
   of 84 runs right with the loop written here and 76 of 84 with Pydantic AI's, in a median of
@@ -141,10 +150,10 @@ So, for the local models measured:
 - **60 seconds a run**, and for each call the product's 120 seconds or what is left of the
   run, whichever is less. The slowest single call in a right answer took 32 seconds, on the
   27B.
-- **A tool-call cap as well, which the ruling does not name: 16 a run.** No right answer in the
-  primary runs made more than 9, nor more than 3 in one step, while the runaways made up to 62
-  a run and 18 in one step. In process, nothing else bounds them: the MCP server's 60 calls a
-  minute applies only to its HTTP path.
+- **A tool-call cap as well, which the 2026-12-14 ruling does not name: 16 a run.** No right
+  answer in the primary runs made more than 9, nor more than 3 in one step, while the runaways
+  made up to 62 a run and 18 in one step. In process, nothing else bounds them: the MCP
+  server's 60 calls a minute applies only to its HTTP path.
 
 These are for the local models measured. For a hosted model the token cap is also a spend
 cap, and with the Anthropic route not run, those numbers are unmeasured.
@@ -434,9 +443,10 @@ Seven tools were never needed and so were not exercised on purpose: `get_device_
 
 ## How to rerun
 
-The harness is on `spike/agent-tool-calls` at `d95a9758` until that branch is deleted under
-§3.1, with every run's results beside it in `results/`, one JSON line per answer holding its
-full trail of calls. `seed.py` builds the instance from `fleet.py`. `run.py` runs the question
+The harness is at the tag `spike-agent-tool-calls-2026-12`, the last commit of the deleted
+`spike/agent-tool-calls`; the harness and its results there are as they were at `d95a9758`.
+Every run's results are in `results/`, one JSON line per answer holding its full trail of
+calls. `seed.py` builds the instance from `fleet.py`. `run.py` runs the question
 set on one route with one loop, `report.py` prints the tables above and `caps.py` the cap table,
 both on the code's verdicts; the read figures apply the eight verdicts under the results table.
 `anthropic_pass.sh`, `stub_anthropic.py` and `probe_temperature.py` are the Anthropic pass, its

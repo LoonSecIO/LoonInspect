@@ -11,6 +11,8 @@ python3 "$macos/tests/test_mgmt.py"
 python3 "$macos/tests/test_build_number.py"
 # What build-app.sh stamps into Info.plist for each state of macos/update-feed.conf (#1087).
 python3 "$macos/tests/test_update_feed_stamp.py"
+# Where the shell wires in-app update, which the window harness shows only on a Mac with a window session (#1087).
+python3 "$macos/tests/test_in_app_update_wiring.py"
 swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/shell/Sources/LoonInspect/ExportDestination.swift" \
   "$macos/tests/test_exports.swift" -o "$scratch/exports"
