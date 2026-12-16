@@ -3024,6 +3024,10 @@ export const en = {
       context_window_exceeded: "Context window exceeded",
       error: "Failed"
     },
+    anthropicEffortHelp:
+      "On supported Claude models, none and minimal both request low effort. The model can still think. Haiku 4.5 ignores this setting.",
+    anthropicBudgetHelp:
+      "Claude spent its token budget thinking. Ask a narrower question or set Reasoning effort to low on a supported model, then send again.",
     budgetExhaustedHelp:
       "The model spent its whole token budget thinking and never answered. Set reasoning effort to none, or raise the budget.",
     refusedHelp:

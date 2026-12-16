@@ -815,6 +815,9 @@ export function AISettingsPage() {
                 </option>
               ))}
             </select>
+            {provider === "anthropic" && (
+              <span className="block text-xs text-muted-foreground">{t.ai.anthropicEffortHelp}</span>
+            )}
           </label>
         )}
         <label className="space-y-1 text-sm md:col-span-2">
@@ -879,7 +882,9 @@ export function AISettingsPage() {
             </span>
           </div>
           {result.outcome === "budget_exhausted_thinking" && (
-            <p className="text-sm text-muted-foreground">{t.ai.budgetExhaustedHelp}</p>
+            <p className="text-sm text-muted-foreground">
+              {result.wire === "anthropic_messages" ? t.ai.anthropicBudgetHelp : t.ai.budgetExhaustedHelp}
+            </p>
           )}
           {result.outcome === "refused" && <p className="text-sm text-muted-foreground">{t.ai.refusedHelp}</p>}
           {result.outcome === "context_window_exceeded" && (
