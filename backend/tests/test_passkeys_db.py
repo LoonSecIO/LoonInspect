@@ -475,7 +475,7 @@ async def test_passkey_setup_uses_the_current_factors_under_optional_enrolment(p
         assert (await first.get(MINE)).json() == []
 
 
-async def test_password_change_checks_for_recent_sign_in_with_an_existing_factor(people):
+async def test_password_change_checks_for_recent_sign_in_with_an_existing_factor(people, audited):
     key, _ = await _enrolled(VIEWER)
     async with _client() as owner:
         assert (await _sign_in(owner, VIEWER)).status_code == 200
@@ -483,6 +483,8 @@ async def test_password_change_checks_for_recent_sign_in_with_an_existing_factor
         refused = await owner.post("/api/auth/change-password", json=request)
         assert refused.status_code == 403
         assert refused.json()["detail"] == RECENT_FACTOR_REQUIRED
+        reasons = [r["metadata"]["reason"] for r in audited if r["action"] == "account.password.changed"]
+        assert reasons == ["recent_factor_required"]
         assert (await _passkey_sign_in(owner, key)).status_code == 200
         assert (await owner.post("/api/auth/change-password", json=request)).status_code == 204
 

@@ -595,4 +595,7 @@ families, envelopes and posture keys keep their meanings.
 
 A password change refused during the sign-in wait emits `account.password.changed` with
 `outcome` set to `failure` and `metadata.reason` set to `locked`. An incorrect current password
-keeps the existing `current_password_incorrect` reason.
+keeps the existing `current_password_incorrect` reason. A request that needs a fresh sign-in
+with an existing factor records `recent_factor_required`. A session that ends during the
+change records `session_ended`. A concurrent password change, reset or disable keeps the
+existing `contained_in_flight` reason.

@@ -744,24 +744,22 @@ async def change_password(
     # Count against the same address as sign-in even after switching organizations. Reuse
     # the request connection. The credential check below restores the home tenant for the write.
     account = principal.account
+
+    def audit_failure(reason: str) -> None:
+        audit(AuditAction.PASSWORD_CHANGED, outcome="failure", target_type="account", target_id=account.id, reason=reason)
+
     ip = _client_ip(request)
     await rebind_tenant(db, IDENTITY_RESOLUTION_TENANT_ID)
     attempt = await _get_attempt(db, account.email, ip)
     locked_until = as_utc(attempt.locked_until) if attempt else None
     if locked_until is not None and locked_until > datetime.now(UTC):
-        audit(AuditAction.PASSWORD_CHANGED, outcome="failure", target_type="account", target_id=account.id, reason="locked")
+        audit_failure("locked")
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many failed attempts. Try again later.")
 
     identity = next((row for row in account.identities if row.provider == "local"), None)
     if identity is None or not verify_password(identity.secret_hash, payload.current_password):
         await _record_failure(db, account.email, ip)
-        audit(
-            AuditAction.PASSWORD_CHANGED,
-            outcome="failure",
-            target_type="account",
-            target_id=principal.account.id,
-            reason="current_password_incorrect",
-        )
+        audit_failure("current_password_incorrect")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
 
     new_hash = hash_password(payload.new_password)
@@ -771,10 +769,19 @@ async def change_password(
     try:
         await authorize_factor_change(db, principal)
     except HTTPException as exc:
+        if exc.status_code == status.HTTP_403_FORBIDDEN:
+            audit_failure("recent_factor_required")
+            raise
         if exc.status_code != status.HTTP_401_UNAUTHORIZED:
             raise
-        # The account or session changed during the password check. Preserve the
-        # existing conflict response for the losing side of an administrator reset.
+        # The account was refreshed under lock. If it is unchanged, only the
+        # session ended, for example when the user signed out in another tab.
+        if account.status == "active" and account.credential_generation == checked_generation:
+            audit_failure("session_ended")
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Your password was not changed because this session ended. Sign in again and retry the change.",
+            ) from None
         generation = None
     else:
         generation = await next_credential_generation(db, account.id, expected=checked_generation)
@@ -785,13 +792,7 @@ async def change_password(
             "around it say which",
             extra={"account_id": principal.account.id},
         )
-        audit(
-            AuditAction.PASSWORD_CHANGED,
-            outcome="failure",
-            target_type="account",
-            target_id=principal.account.id,
-            reason="contained_in_flight",
-        )
+        audit_failure("contained_in_flight")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(

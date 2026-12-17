@@ -287,7 +287,7 @@ async def test_a_password_change_in_flight_does_not_replace_an_administrators_re
         assert await _contain("reset", people) == 204
         gate.release.set()
         changed = await changing
-    assert changed.status_code == 409 and "Your password was not changed" in changed.json()["detail"], changed.text
+    assert changed.status_code == 409 and "changed or reset elsewhere" in changed.json()["detail"], changed.text
     async with _client() as later:
         assert (await _sign_in(later, people.owner, THEIRS)).status_code == 401
         assert (await _sign_in(later, people.owner, NEW)).status_code == 200
@@ -306,11 +306,36 @@ async def test_two_password_changes_in_one_session_cannot_both_use_the_old_passw
             winner = await own.post("/api/auth/change-password", json={"currentPassword": OLD, "newPassword": NEW})
         finally:
             gate.release.set()
-        assert (await earlier).status_code == 409
+        refused = await earlier
+        assert refused.status_code == 409 and "changed or reset elsewhere" in refused.json()["detail"]
         assert winner.status_code == 204
     async with _client() as later:
         assert (await _sign_in(later, people.owner, THEIRS)).status_code == 401
         assert (await _sign_in(later, people.owner, NEW)).status_code == 200
+
+
+async def test_signing_out_during_a_password_change_asks_for_a_new_session(people, hold, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.api import auth as auth_module
+
+    recorded = Mock(wraps=auth_module.audit)
+    monkeypatch.setattr(auth_module, "audit", recorded)
+
+    async with _client() as own:
+        assert (await _sign_in(own, people.owner)).status_code == 200
+        gate = hold(auth_module, "authorize_factor_change")
+        changing = asyncio.create_task(own.post("/api/auth/change-password", json={"currentPassword": OLD, "newPassword": NEW}))
+        await asyncio.wait_for(gate.reached.wait(), 10)
+        try:
+            assert (await own.post("/api/auth/logout")).status_code == 204
+        finally:
+            gate.release.set()
+        refused = await changing
+        assert refused.status_code == 409
+        assert "session ended" in refused.json()["detail"]
+        assert recorded.call_args.kwargs["reason"] == "session_ended"
+        assert (await _sign_in(own, people.owner, OLD)).status_code == 200
 
 
 async def test_a_second_step_begun_before_a_reset_does_not_finish_after_it(people):

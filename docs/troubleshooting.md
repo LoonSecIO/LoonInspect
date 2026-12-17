@@ -5957,6 +5957,10 @@ A script or an AI client reads the same list: `GET /api/devices/{id}/history/poi
 
 ## 46. "A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"
 
+If the message says **this session ended**, sign in again and retry the change. A sign-out, an
+expired session or switching organizations can end the session while the form is saving. The
+password stays the same and the audit reason is `session_ended`.
+
 Disabling an account, an administrator's password reset (both on **Settings › Accounts**) and a
 password change on **My Account** end every credential the account holds, including the ones being made
 at that moment: a sign-in still checking the old password, an API token being created, a switch to
