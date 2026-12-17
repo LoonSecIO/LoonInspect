@@ -4836,9 +4836,11 @@ See [Application patch plans](application-patch-plans.md) for the complete workf
    [retention (§24)](#24-the-change-log-keeps-growing-with-change_log_retention_days-set-or-the-changes-page-lost-history)
    if the expected period has no retained change rows. “Changed to” includes downgrades.
 6. **A query fails to load.** Its error replaces the result counts, so an unavailable query
-   does not read as zero changes. Correct the field/time message or retry loading the page.
-   If valid filters still fail, report the visible error, app version and a synthetic example;
-   remove personal values from the shared query before posting it publicly.
+   does not read as zero changes. On **Changes** and **Installed Apps**, check the server
+   message and your connection. **Retry** loads the same page with your search and filters
+   intact. **Previous** and **Next** still work when a page in that direction is known.
+   If valid filters still fail, report the visible error, app version and a synthetic example.
+   Remove personal values from the shared query before posting it publicly.
 
 
 ## Patch Plans navigation and unsaved review notes

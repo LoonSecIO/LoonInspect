@@ -1,5 +1,5 @@
 import { AppliedScope, InventoryPanel } from "./InventoryPanel";
-import { corpusLine, inventoryCopy } from "./inventoryCopy";
+import { corpusLine, inventoryCopy, pageLoadError } from "./inventoryCopy";
 import { resultsState } from "./inventoryNavigation";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -8,7 +8,7 @@ import { useHasPermission } from "@/features/auth/store";
 import { DeviceScopeBuilder } from "@/features/catalog/DeviceScopeBuilder";
 import { applicationFilters, patchPlanHref } from "@/features/catalog/patchPlanNavigation";
 import { defaultScope } from "@/features/catalog/patchPlanTypes";
-import { ApiError } from "@/config/api";
+import { InventoryPager } from "./InventoryPager";
 import { ApplicationRiskCells } from "./ApplicationRiskCells";
 import { Input } from "@/components/ui/input";
 import { PATCH_STATE_COLORS } from "@/features/catalog/patchState";
@@ -70,7 +70,8 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
   const [loaded, setLoaded] = useState<{ queryKey: string; response: ApplicationListResponse; statuses: MdmSyncStatus[] | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(q);
-  const loadDependencies = [q, deviceScope, t, queryKey, page, applicationScope, hasKev, severityKey] as const;
+  const [reloadToken, setReloadToken] = useState(0);
+  const loadDependencies = [q, deviceScope, t, queryKey, page, applicationScope, hasKev, severityKey, reloadToken, locale] as const;
   const [loadInputs, setLoadInputs] = useState(loadDependencies);
   if (loadDependencies.some((input, index) => input !== loadInputs[index])) {
     setLoadInputs(loadDependencies);
@@ -108,12 +109,12 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
         setError(null);
       })
       .catch(e => {
-        if (!cancelled) setError(e instanceof ApiError && typeof e.detail === "string" ? e.detail : t.applications.errorLoading);
+        if (!cancelled) setError(pageLoadError(e, t.applications.errorLoading, locale));
       });
     return () => {
       cancelled = true;
     };
-  }, [q, deviceScope, t, queryKey, page, applicationScope, hasKev, severityKey]);
+  }, [q, deviceScope, t, queryKey, page, applicationScope, hasKev, severityKey, reloadToken, locale]);
 
   const current = loaded && loaded.queryKey === queryKey ? loaded : null;
   const loading = current === null && error === null;
@@ -155,10 +156,8 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
         {selected.length > 50 && <p role="status" className="text-sm">{c.limit}</p>}
       </div>}
 
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
       <div className="overflow-x-auto rounded-lg border bg-card" role="region" tabIndex={0} aria-label={t.applications.title}>
-        <table className="w-full text-sm">
+        <table className="w-full text-sm" aria-busy={loading || undefined}>
           <thead className="border-b bg-muted/30 text-left text-muted-foreground">
             <tr>
               {canPlan && <th className="px-4 py-2 font-medium">{t.nav.patchPlans}</th>}
@@ -222,11 +221,18 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
         </table>
       </div>
 
-      {current && <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">{c.page} {page}</p>
-        <div className="flex gap-2"><Button variant="outline" disabled={page <= 1} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("page", String(page - 1)); return next; })}>{t.devices.previous}</Button>
-          <Button variant="outline" disabled={page * current.response.pageSize >= current.response.total} onClick={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("page", String(page + 1)); return next; })}>{t.devices.next}</Button></div>
-      </div>}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground" aria-live="polite">{current && `${c.page} ${page}`}</p>
+        {error && <p role="alert" className="mr-auto text-sm text-destructive">{error}</p>}
+        <InventoryPager page={page} loading={loading} layout="buttons"
+          totalPages={current ? Math.max(1, Math.ceil(current.response.total / current.response.pageSize)) : 0}
+          retry={error ? () => setReloadToken(value => value + 1) : undefined}
+          onPageChange={to => {
+            const next = new URLSearchParams(searchParams);
+            next.set("page", String(to));
+            setSearchParams(next, { state: location.state });
+          }} />
+      </div>
     </section>
   );
 }

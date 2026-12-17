@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError } from "@/config/api";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ApplicationsOverviewPage } from "./ApplicationsOverviewPage";
 import { listApplications } from "./applicationsApi";
@@ -71,4 +72,67 @@ it("says in its help that a CVE in several builds counts in each", () => {
   render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /></LocaleProvider></MemoryRouter>);
   expect(screen.getByText(inventoryCopy.en.riskHelp).textContent).toContain("A CVE in several builds counts in each.");
   expect(inventoryCopy.de.riskHelp).toContain("Eine CVE in mehreren Builds zählt für jeden Build.");
+});
+
+it("keeps the Installed Apps pager focused and retries the same search after a failed Next", async () => {
+  const search = "?q=GitHub&severity=high&hasKev=true";
+  render(<MemoryRouter initialEntries={["/devices/applications" + search]}>
+    <LocaleProvider><ApplicationsOverviewPage /><Location /></LocaleProvider>
+  </MemoryRouter>);
+  await screen.findByText("GitHub Desktop.app");
+  const next = screen.getByRole("button", { name: "Next" });
+  const previous = screen.getByRole("button", { name: "Previous" });
+  expect(previous.getAttribute("aria-disabled")).toBe("true");
+  let fail!: (error: Error) => void;
+  list.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  next.focus();
+  fireEvent.click(next);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(document.activeElement).toBe(next);
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  expect(previous.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(next);
+  expect(list).toHaveBeenCalledTimes(2);
+
+  fail(new TypeError("offline"));
+  expect((await screen.findByRole("alert")).textContent).toContain(inventoryCopy.en.noResponse);
+  expect(screen.queryByText("GitHub Desktop.app")).toBeNull();
+  expect(screen.queryByText(/^Page \d+/)).toBeNull();
+  expect(document.activeElement).toBe(next);
+  expect(previous.hasAttribute("aria-disabled")).toBe(false);
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByText("GitHub Desktop.app");
+  expect(list.mock.calls[2]).toEqual(list.mock.calls[1]);
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, q: "GitHub", severities: ["high"], hasKev: true }));
+  expect(document.activeElement).toBe(previous);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect((screen.getByLabelText(inventoryCopy.en.name) as HTMLInputElement).value).toBe("GitHub");
+
+  next.focus();
+  fireEvent.click(next);
+  await screen.findByText("Page 3");
+  expect(document.activeElement).toBe(next);
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(next);
+  expect(list).toHaveBeenCalledTimes(4);
+});
+
+it("offers a localized Retry before any page count is known", async () => {
+  localStorage.setItem("locale", "de");
+  list.mockRejectedValueOnce(new ApiError(503, null));
+  render(<MemoryRouter initialEntries={["/devices/applications?q=GitHub"]}>
+    <LocaleProvider><ApplicationsOverviewPage /></LocaleProvider>
+  </MemoryRouter>);
+  expect((await screen.findByRole("alert")).textContent).toContain(inventoryCopy.de.refused(503));
+  const next = screen.getByRole("button", { name: de.devices.next });
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  const retry = screen.getByRole("button", { name: inventoryCopy.de.retry });
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByText("Seite 1");
+  expect(list.mock.calls[1]).toEqual(list.mock.calls[0]);
+  expect(document.activeElement).toBe(next);
+  expect(next.hasAttribute("aria-disabled")).toBe(false);
 });

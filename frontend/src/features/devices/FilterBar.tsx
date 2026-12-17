@@ -1,3 +1,4 @@
+import { startTransition, useOptimistic } from "react";
 import { inventoryCopy } from "./inventoryCopy";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
 import type { DeviceFilters, VersionOperator } from "@/features/devices/types";
@@ -40,8 +41,20 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
   const more = [filters.osVersion, filters.site, filters.building, filters.department, filters.managed, filters.supervised].filter(v => v !== undefined).length;
   const disclosure = useStickyOpen(more > 0);
 
+  // The router applies URL changes in a transition. Echo each edit immediately so
+  // React cannot restore the previous URL's value between two fast keystrokes.
+  // The URL remains authoritative once the navigation settles, including on Back.
+  const [draft, setDraft] = useOptimistic(filters);
   function update(patch: Partial<DeviceFilters>) {
-    onChange({ ...filters, ...patch, page: 1 });
+    const next = { ...draft, ...patch, page: 1 };
+    if ("q" in patch || "site" in patch) {
+      startTransition(() => {
+        setDraft(next);
+        onChange(next);
+      });
+    } else {
+      onChange(next);
+    }
   }
 
   return (
@@ -53,7 +66,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           placeholder={t.devices.searchPlaceholder}
           data-page-search=""
           maxLength={FILTER_TEXT_MAX}
-          value={filters.q ?? ""}
+          value={draft.q ?? ""}
           onChange={(e) => update({ q: e.target.value || undefined })}
         />
         {/* The one control over `?includeDeparted=true` (#475): off by default, and visible. */}
@@ -100,7 +113,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
             className={inputClasses}
             placeholder={t.devices.sitePlaceholder}
             maxLength={FILTER_TEXT_MAX}
-            value={filters.site ?? ""}
+            value={draft.site ?? ""}
             onChange={(e) => update({ site: e.target.value || undefined })}
           />
           <input
