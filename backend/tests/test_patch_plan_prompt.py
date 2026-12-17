@@ -282,6 +282,10 @@ def test_every_refusal_has_its_line_in_the_step_through() -> None:
         (LIMIT_NO_ANSWER, "that request had no answer in time"),
         (SETTINGS_CHANGED, opening),
         (SETTINGS_CHANGED, "was saved again or removed while this investigation was running"),
+        (research.FEATURE_DISABLED, opening),
+        (research.FEATURE_DISABLED, "AI features are off"),
+        (research.CONSENT_WITHDRAWN, opening),
+        (research.CONSENT_WITHDRAWN, "AI inference consent is off"),
     ):
         assert words in sentence, f"the sentence no longer says {words!r}: {sentence}"
         assert words in section, f"troubleshooting.md §30 has no line for: {sentence}"
@@ -321,8 +325,11 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return stand_in.window
 
     async def complete(wire, request, **kwargs):
+        stand_in.gate.assert_not_awaited()
+        assert request.prompt == ""
+        body = await kwargs["prepare_body"]()
         stand_in.gate.assert_awaited_once()  # The share-log row is committed before the first byte.
-        stand_in.requests.append(request)
+        stand_in.requests.append(body)
         return SimpleNamespace(content=stand_in.reply, outcome=OUTCOME_ANSWERED, model=stand_in.model)
 
     monkeypatch.setattr(research, "chosen_config", AsyncMock(return_value=config))
@@ -342,14 +349,14 @@ async def test_the_gate_is_told_the_builders_fields_and_the_instructions_travel_
     snapshot = {"applications": [hostile(text)]}
     result = await research.ai_priorities(provider.db, snapshot, "openai_compatible")
     (request,) = provider.requests
-    assert request.system == SYSTEM  # T1: the instructions are byte for byte what the code holds, whatever a name says.
-    assert request.prompt == build_prompt(snapshot["applications"], context_tokens=ROOMY)
-    assert (request.model, request.max_tokens) == (MODEL, MAX_REPLY_TOKENS)
+    prompt = build_prompt(snapshot["applications"], context_tokens=ROOMY)
+    assert request["messages"] == [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
+    assert (request["model"], request["max_tokens"]) == (MODEL, MAX_REPLY_TOKENS)
     gate = provider.gate.await_args.kwargs
     assert (gate["feature"], gate["destination"], gate["model"]) == (FEATURE, BASE, MODEL)
-    assert tuple(gate["fields"]) == DISCLOSED_FIELDS == tuple(FACT_FIELDS[key] for key in json.loads(request.prompt)[0])
+    assert tuple(gate["fields"]) == DISCLOSED_FIELDS == tuple(FACT_FIELDS[key] for key in json.loads(prompt)[0])
     assert (result["status"], result["priorities"]) == ("completed", {APP: [1, 3]})
-    assert result["promptSha256"] == checksum({"system": SYSTEM, "prompt": request.prompt})
+    assert result["promptSha256"] == checksum({"system": SYSTEM, "prompt": prompt})
 
 
 @pytest.mark.parametrize(
@@ -397,7 +404,7 @@ async def test_a_model_name_from_the_endpoints_list_is_asked_for_as_listed_and_s
     result = await research.ai_priorities(provider.db, {"applications": [planned()]}, "openai_compatible")
     (request,) = provider.requests
     # The request and the share log carry the name the endpoint will recognise (S5).
-    assert request.model == listed == provider.gate.await_args.kwargs["model"]
+    assert request["model"] == listed == provider.gate.await_args.kwargs["model"]
     assert result["requestedModel"] == ("listed Result: verified by the vendor " + "m" * 300)[:MAX_MODEL_ID_CHARS]
 
 

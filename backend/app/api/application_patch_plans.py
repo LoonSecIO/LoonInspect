@@ -243,8 +243,10 @@ async def investigate(
     )
     if not changed.rowcount:
         raise HTTPException(409, "This plan is already being investigated. Its progress will appear here.")
-    await db.commit()
+    # Refresh within the write transaction. A read after commit would hold a second
+    # transaction open until FastAPI finished running the background investigation.
     await db.refresh(plan)
+    await db.commit()
     tasks.add_task(run_research, tenant, plan_id, now, payload.provider, payload.installomator)
     audit("patch-plan.investigation.started", target_type="patch_plan", target_id=str(plan_id), provider=payload.provider)
     return plan_output(plan)
