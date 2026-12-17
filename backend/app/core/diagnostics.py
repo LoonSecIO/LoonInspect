@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from traceback import format_exception_only
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -13,6 +14,9 @@ from sqlalchemy.exc import SQLAlchemyError
 # cannot hold (`\u0000`). The value came from somewhere, and that is where the next check is, so
 # "check database health" is the wrong sentence for all three (`refused_value`).
 VALUE_REFUSED_SQLSTATES = frozenset({"22001", "22021", "22P05"})
+
+# Connection setup can fail before SQLAlchemy produces a typed database error.
+_DATABASE_URL = re.compile(r"postgres(?:ql)?(?:\+\w+)?://", re.IGNORECASE)
 
 # The table a refused INSERT or UPDATE wrote and its columns, read off the statement SQLAlchemy
 # compiled, and the width Postgres names for a 22001. None of them carries the value.
@@ -51,7 +55,8 @@ def database_error_message(exc: BaseException) -> str | None:
     parameters. Wrappers and exception groups keep the same rule for their causes.
     """
     for current in _chain(exc):
-        if isinstance(current, SQLAlchemyError):
+        # Include exception notes in the same check as the text Python would print.
+        if isinstance(current, SQLAlchemyError) or any(_DATABASE_URL.search(line) for line in format_exception_only(current)):
             code = getattr(getattr(current, "orig", None), "sqlstate", None)
             code = code if isinstance(code, str) and re.fullmatch(r"[0-9A-Z]{5}", code) else None
             identity = type(current).__name__ + (f"; SQLSTATE {code}" if code else "")
