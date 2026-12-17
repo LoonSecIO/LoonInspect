@@ -8,6 +8,7 @@ Kyle ruled to keep all 21 existing defaults for v1.5.0 on 2026-11-30. The v1.5.1
 Kyle ruled to keep all 21 for v1.6.0 on 2026-12-10, and for v1.6.1 on 2026-12-12**.
 The [v1.7.0 gate](#the-v170-gate) carries those 21 forward for review on 2026-12-16.
 The two new update controls were ruled permanent on 2026-12-15 (#1166).
+The [v1.7.1 gate](#the-v171-gate) carries forward all 23 controls unchanged.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -246,6 +247,18 @@ keeps both managed update controls from #1115 permanently.
 The app also leaves replacement to an administrator when the user cannot replace the
 installed copy (#1173). That decision depends on the installation and adds no switch.
 
+## The v1.7.1 gate
+
+The 2026-12-17 comparison with v1.7.0 found no new or removed switches. For review,
+**keep** all 23 controls with their existing defaults. This maintenance release
+requires no change to how operators enable features or manage updates.
+
+- The 13 boolean settings in `core/config.py`, five keys in `core/feature_flags.py`,
+  `DATABASE_MODE`, `INSTANCE_KIND` and **Check for Updates Daily** retain the reasons
+  and retirement conditions in [the v1.5.0 table](#the-v150-gate).
+- The two permanent controls, `UpdateAuthority` and `UPDATE_AUTHORITY`, retain the
+  defaults and reasons in [the v1.7.0 gate](#the-v170-gate).
+
 ## Explain (#984)
 
 Generating a model answer requires the organization's `ai_features` flag, AI-inference consent,
@@ -293,3 +306,4 @@ release flag inventory, like other stored customer controls.
 | 2026-12-12 | The v1.6.1 gate as ruled in the release conversation ("Keep all 21 flags"): the inventory is unchanged since v1.6.0, and the three fixes (#1106, #1107, #1120) read no flag. All 21 keep their defaults. No default flipped. |
 | 2026-12-15 | #1115 introduced `UpdateAuthority` and `UPDATE_AUTHORITY`. The ruling on #1166 keeps both permanently. |
 | 2026-12-16 | The v1.7.0 inventory has 23 controls. The release candidate carries forward all 21 earlier defaults and retirement conditions for review. |
+| 2026-12-17 | The v1.7.1 candidate carries all 23 controls forward for review with no change to defaults or retirement conditions. |
