@@ -53,6 +53,17 @@ daily severity counts and complete-data dates. The bundled view offers no scalin
 policy definitions or planning link. Schema 3 records each delay in `install_delay_days`.
 Schema 2 used a different day count and is refused ([troubleshooting.md](troubleshooting.md) §22 step 4).
 
+## When a comparison is busy
+
+Requests for the same calculation share their result, including the initial two-year
+comparison on publication dates. Each server process runs up to two distinct calculations
+at once. Each account can start one at a time. The server releases the database connection
+while calculating and waits up to 30 seconds per calculation. It keeps recent results in
+memory, budgeting 64 MiB for comparisons and 4 MiB for date windows.
+
+If the app list or comparison returns HTTP 503, wait five seconds and reload. A calculation
+may still be finishing after you leave the page. See [troubleshooting §33](troubleshooting.md#33-a-patch-policy-walk-is-refused-or-jamf-or-fleet-cannot-date-it).
+
 ## Policy definitions
 
 Status: **built**, 2026-11-28 (#954), on the day-walk only, as ruled that day. A policy people hold

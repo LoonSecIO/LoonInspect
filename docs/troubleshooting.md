@@ -3129,7 +3129,8 @@ the step says so.
    replaces all ten. With neither phone nor codes, another
    administrator removes the factor (step 7; a password reset does not), or reportable **X**.
 4. ***Too many failed attempts.*** Wrong codes count against the same lockout as wrong
-   passwords, for the same address and client. Wait it out; nothing to reset. They also count
+   passwords, for the same address and client. Incorrect current passwords on **Change password**
+   and **Add a passkey** count toward the same wait. Wait for it to end and try again. Wrong codes also count
    against the account from every address together: refused from another network too, or a
    `second step locked for an hour` line in the container log, is that lock, and §44 is its path.
 5. ***Your administrator requires two-step sign-in for this account.*** Every page opens My
@@ -5177,6 +5178,13 @@ LoonSec's data does not walk, the totals that disagreed). The words
 below are those reasons. Nothing a walk reads is written, so no container log line accompanies a
 refusal: the sentence is the whole report.
 
+**HTTP 503 while reading the app list or a walk.** Wait five seconds and reload once.
+If the page shows bundled examples, those examples do not describe the selected app.
+A busy calculation can finish while you wait. If the calculation took too long, try the
+two-year window for a single source. If the error repeats, report the app, source,
+window and build from Settings › Support. The API's `detail` distinguishes a busy
+instance from a calculation that exceeded its time limit. Neither changes the stored feed.
+
 1. **A sentence from §32** (*…does not share data with LoonSec…*, *…has not arrived…*, a refused
    copy with none held). The walk needs the copy §32 is about; follow that path first. The walk's
    own `algorithm_unknown` is the one case of a copy held that this build cannot walk:
@@ -5956,6 +5964,10 @@ A script or an AI client reads the same list: `GET /api/devices/{id}/history/poi
 
 ## 46. "A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"
 
+If the message says **this session ended**, sign in again and retry the change. A sign-out, an
+expired session or switching organizations can end the session while the form is saving. The
+password stays the same and the audit reason is `session_ended`.
+
 Disabling an account, an administrator's password reset (both on **Settings › Accounts**) and a
 password change on **My Account** end every credential the account holds, including the ones being made
 at that moment: a sign-in still checking the old password, an API token being created, a switch to
@@ -6487,7 +6499,9 @@ check the reason in `docker compose logs app --since 30m`.
     not, and is held on My Account with §20 step 5's sentence. With no enrolled factor, *Passkeys* says
     ***If you already use an authenticator code, sign out and sign in with it. Otherwise, you can add your first passkey here.*** With a passkey already listed, the message is
     ***Sign out and sign in with your existing passkey.*** Open its listed host to sign in.
-    ***Two-step sign-in is required for this account.*** Sign in with an existing passkey, authenticator code
+    ***Confirm this change with a recent sign-in.*** If you already have a passkey or authenticator, this
+    check applies to password and sign-in method changes even when two-step enrolment is optional, including
+    for break-glass accounts. Sign in with an existing passkey, authenticator code
     or recovery code and complete the change within five minutes. If that time expires while the browser is
     open, sign in again and restart **Add a passkey**. If the only factor is lost, another administrator can
     reset it from **Settings › Accounts** after verifying the account owner's identity.

@@ -437,7 +437,8 @@ async def tenants():
 
 @asynccontextmanager
 async def _client(tenant: dict | None):
-    """Signed in as `tenant`'s admin with a session minted in its tenant, or signed out for None."""
+    """Use the seeded admin's passkey so the sweep reaches credential handlers, or sign out for None."""
+    from app.core import passkeys
     from app.core.auth import create_session
     from app.core.database import session_for_tenant
     from app.models.schema import Account
@@ -445,7 +446,13 @@ async def _client(tenant: dict | None):
     cookies, headers = {}, {}
     if tenant is not None:
         async with session_for_tenant(tenant["tenant_id"]) as db:
-            session, raw = await create_session(db, await db.get(Account, tenant["account_id"]), identity_id=None)
+            session, raw = await create_session(
+                db,
+                await db.get(Account, tenant["account_id"]),
+                identity_id=None,
+                auth_method=passkeys.METHOD,
+                factor_verified_at=datetime.now(UTC),
+            )
             cookies, headers = {"loon_session": raw}, {"X-CSRF-Token": session.csrf_token}
             await db.commit()
     # The status a client sees, a crash included: the app's own "request failed" log line carries the traceback.

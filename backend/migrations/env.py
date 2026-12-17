@@ -27,8 +27,6 @@ config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", settings.database_url)
-
 target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,
@@ -49,9 +47,8 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
     context.configure(
-        url=url,
+        url=settings.database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -124,6 +121,9 @@ async def run_async_migrations() -> None:
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
+        # Pass the URL directly in both modes. Percent escapes belong to the URL parser,
+        # while Alembic's INI parser treats percent signs as interpolation markers.
+        url=settings.database_url,
         poolclass=pool.NullPool,
     )
 
