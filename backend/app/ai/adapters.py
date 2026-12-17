@@ -172,7 +172,7 @@ class CompletionRequest:
     serial: bool = False
     background: bool = False
     minimum_interval: float = 0
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
     # The card's value. Each wire translates it only when explicitly set.
     reasoning_effort: str | None = None
     max_tokens: int = 1024

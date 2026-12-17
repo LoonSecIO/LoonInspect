@@ -222,14 +222,20 @@ one with 131,072 all fifty. A model whose input limit cannot be verified is sent
 the plan either. For a pinned model LoonInspect asks the provider for that limit first. That
 request counts as an AI request from the account that started the investigation: while the
 account has another one running, the investigation waits up to 60 seconds for it. It does
-not wait for a provider that is slow to answer. After each such wait, and once more before
-the plan is sent, LoonInspect reads the provider's card again. If the card was saved again
-or removed in the meantime, the AI step stops and the plan is not sent, because the settings
-it read may name an endpoint or a key that was just replaced. A plan that is refused gets no
-`application_patch_plan` row in the share log; asking for a model's limit is a
-row of its own that lists no fields. Each refusal speaks for the AI provider only. When the
-investigation also checks Installomator, as the page's always does, that check runs first
-and has by then asked GitHub for a label derived from each application's name.
+not wait for a provider that is slow to answer. The request that starts the investigation
+releases its database connection before background work begins.
+
+After each wait for the account's other request, and again when a model slot opens,
+LoonInspect checks the selected provider's card. Saving or removing that card stops the
+AI step. Check the current settings and retry to use a replacement model or endpoint.
+Changes to another provider's card leave the selected provider in place. LoonInspect
+also checks **AI features** and **AI inference** consent when the slot opens.
+If either is off, the result names the setting an administrator needs to check.
+AI Activity counts a stopped attempt as failed work. The share log records an
+`application_patch_plan` row only after these checks pass and before sending the plan.
+Asking for a model's limit has its own row that lists no fields. Each refusal speaks for
+the AI provider only. An Installomator check runs first and asks GitHub for a label
+derived from each application's name.
 [Troubleshooting §30](troubleshooting.md#30-installed-application-patch-plans) has each
 refusal.
 

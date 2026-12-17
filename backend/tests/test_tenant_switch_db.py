@@ -147,7 +147,7 @@ async def test_a_switch_is_a_new_session_that_acts_for_the_target_and_sees_only_
     assert "second tenant's jamf" not in names
 
 
-async def test_either_tenants_policy_requires_recent_proof_for_a_replacement(admin, db, second_tenant) -> None:
+async def test_account_changes_require_recent_proof_after_switching_tenants(admin, db, second_tenant) -> None:
     from app.core.auth import RECENT_FACTOR_REQUIRED
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.models.schema import AuthIdentity, Tenant
@@ -166,13 +166,36 @@ async def test_either_tenants_policy_requires_recent_proof_for_a_replacement(adm
         switched = await admin.post("/api/auth/switch-tenant", json={"tenantId": str(second_tenant)})
         assert switched.status_code == 200
         admin.headers["X-CSRF-Token"] = admin.cookies["loon_csrf"]
-        for home.mfa_required, acting.mfa_required in (("admins", "off"), ("off", "admins")):
+        for home.mfa_required, acting.mfa_required in (("admins", "off"), ("off", "admins"), ("off", "off")):
             await db.commit()
             refused = await admin.post(options_url, json=password)
             assert (refused.status_code, refused.json()["detail"]) == (403, RECENT_FACTOR_REQUIRED)
+        change = await admin.post("/api/auth/change-password", json={**password, "newPassword": ADMIN[1]})
+        assert change.status_code == 403
+        assert change.json()["detail"] == RECENT_FACTOR_REQUIRED
     finally:
         home.mfa_required, acting.mfa_required = original_policies
         await db.execute(delete(AuthIdentity).where(AuthIdentity.id == added.json()["id"]))
+        await db.commit()
+
+
+async def test_switched_password_checks_share_the_sign_in_wait(admin, db, second_tenant, monkeypatch):
+    from app.api import auth as auth_api
+    from app.models.schema import LoginAttempt
+
+    monkeypatch.setattr(auth_api, "_LOCKOUT_THRESHOLD", 1)
+    switched = await admin.post("/api/auth/switch-tenant", json={"tenantId": str(second_tenant)})
+    assert switched.status_code == 200
+    admin.headers["X-CSRF-Token"] = admin.cookies["loon_csrf"]
+    try:
+        change = await admin.post("/api/auth/change-password", json={"currentPassword": "wrong", "newPassword": ADMIN[1]})
+        assert change.status_code == 401
+        options = await admin.post("/api/auth/passkeys/options", json={"currentPassword": ADMIN[1]})
+        assert options.status_code == 429
+        sign_in = await admin.post("/api/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]})
+        assert sign_in.status_code == 429
+    finally:
+        await db.execute(delete(LoginAttempt).where(LoginAttempt.identifier == ADMIN[0]))
         await db.commit()
 
 

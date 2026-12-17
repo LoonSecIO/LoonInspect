@@ -8,6 +8,7 @@ const email = 'browser-smoke@example.com';
 const password = process.env.SMOKE_ADMIN_PASSWORD;
 const LOCAL = 'http://localhost:8001';
 const NAME = 'Chromium virtual authenticator';
+const USB_NAME = 'Disposable USB key';
 
 let errors;
 
@@ -53,6 +54,20 @@ async function signOut(page) {
   // Leave the SPA before expiring its session via the API, so outstanding page reads finish with their session.
   await page.goto('/api/auth/status');
   expect((await page.request.post('/api/auth/logout')).status()).toBe(204);
+}
+
+// Each test starts with the shared account's first passkey. Remove only the one this test signed in with,
+// while its verified session is fresh. Removal ends that session, so leave the SPA first as in signOut.
+async function removeTestPasskey(page, name) {
+  await page.goto('/api/auth/status');
+  const keys = await (await page.request.get('/api/auth/passkeys')).json();
+  expect(keys).toEqual([expect.objectContaining({ name, host: 'localhost', lastUsedAt: expect.any(String) })]);
+  const csrf = (await page.context().cookies(LOCAL)).find(cookie => cookie.name === 'loon_csrf');
+  expect(csrf).toBeDefined();
+  const removed = await page.request.delete(`/api/auth/passkeys/${keys[0].id}`, {
+    headers: { 'X-CSRF-Token': csrf.value },
+  });
+  expect(removed.status()).toBe(204);
 }
 
 function passkeySection(page) {
@@ -118,6 +133,7 @@ test.describe('at http://localhost', () => {
     // Two signatures, each over its own challenge: this authenticator's counter climbs, and both counts were taken.
     const after = await devtools.send('WebAuthn.getCredentials', { authenticatorId });
     expect(after.credentials[0].signCount).toBeGreaterThanOrEqual(2);
+    await removeTestPasskey(page, NAME);
   });
 
   test('a verified external USB key works through the explicit registration and sign-in buttons', async ({ page, context }) => {
@@ -141,11 +157,12 @@ test.describe('at http://localhost', () => {
     await signInWithPassword(page);
     await page.goto('/settings/my-account');
     const section = passkeySection(page);
+    await expect(section.getByText('No passkeys yet.')).toBeVisible();
     await section.getByRole('button', { name: 'Add a passkey' }).click();
-    await section.locator('#passkeyName').fill('Disposable USB key');
+    await section.locator('#passkeyName').fill(USB_NAME);
     await section.locator('#passkeyPassword').fill(password);
     await section.locator('form').getByRole('button', { name: 'Add a passkey' }).click();
-    await expect(section.getByText('Disposable USB key', { exact: true })).toBeVisible();
+    await expect(section.getByText(USB_NAME, { exact: true })).toBeVisible();
     await signOut(page);
     await page.goto('/login');
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
@@ -153,6 +170,7 @@ test.describe('at http://localhost', () => {
     const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
     expect(credentials).toHaveLength(1);
     expect(credentials[0].signCount).toBeGreaterThan(0);
+    await removeTestPasskey(page, USB_NAME);
   });
 });
 
