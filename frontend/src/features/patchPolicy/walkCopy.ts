@@ -46,9 +46,13 @@ const TRIGGER_DE: Record<string, { what: string; fact: string }> = {
   critical_or_high: { what: "eine hohe oder kritische CVE", fact: "sie laut den Daten von LoonSec zuerst als hoch oder kritisch bewertet wurde" }
 };
 
+const retryComparison =
+  "The Patch Policy calculation is busy or took too long (HTTP 503). Wait five seconds and reload. If this repeats, see troubleshooting.md §33.";
+
 export const walkEnglish = {
   appsLoading: "Reading LoonSec's patch-policy data on this instance…",
   appsFailed: (status: number | null) =>
+    status === 503 ? `${retryComparison} The page is showing bundled examples.` :
     `The state of LoonSec's patch-policy data could not be read from this instance (${answered(status)}), so this page shows the reference replays that ship with this build. That is a failed read, not missing data: reload, and if it holds, see troubleshooting.md §22 step 11.`,
   /** The page without LoonSec's data (ruled 2026-11-24): the feed's own sentence, then what is shown instead. */
   fallback: (feedSentence: string) =>
@@ -201,6 +205,7 @@ export const walkEnglish = {
   /** `track` is the track's label, which already begins with the app's name. */
   walkLoading: (track: string, source: string) => `Walking ${track} over ${source}…`,
   walkFailed: (status: number | null) =>
+    status === 503 ? retryComparison :
     `The walk could not be read from this instance (${answered(status)}). That is a failed read, not a refusal: reload, and if it holds, report it with the build from Settings › Support (troubleshooting.md §33 step 10).`,
   walkUnreadable: (what: string) =>
     `This instance answered with a walk this page cannot draw (${what}). Reload once: a page left open across an update reads an answer its build no longer serves. If it reads the same, report it with the build (troubleshooting.md §33 step 10, state AE).`,
@@ -424,9 +429,13 @@ export type WalkCopy = typeof walkEnglish;
 const mehrzahl = (count: number, one: string, many: string) => (count === 1 ? one : many);
 const beantwortet = (status: number | null) => (status === null ? "keine Antwort" : `HTTP ${status}`);
 
+const erneutVersuchen =
+  "Die Berechnung der Patch-Policy ist ausgelastet oder hat zu lange gedauert (HTTP 503). Warten Sie fünf Sekunden und laden Sie die Seite neu. Falls dies erneut auftritt, siehe troubleshooting.md §33.";
+
 export const walkGerman: WalkCopy = {
   appsLoading: "Die Patch-Policy-Daten von LoonSec auf dieser Instanz werden gelesen…",
   appsFailed: (status: number | null) =>
+    status === 503 ? `${erneutVersuchen} Die Seite zeigt mitgelieferte Beispiele.` :
     `Der Stand der Patch-Policy-Daten von LoonSec konnte von dieser Instanz nicht gelesen werden (${beantwortet(status)}); diese Seite zeigt daher die Referenz-Replays, die mit diesem Build ausgeliefert werden. Das ist ein fehlgeschlagener Lesevorgang, kein Fehlen von Daten: Laden Sie neu; bleibt es dabei, siehe troubleshooting.md §22 Schritt 11.`,
   fallback: (feedSentence: string) =>
     `${feedSentence} Solange diese Instanz die Daten von LoonSec nicht hält, zeigt diese Seite stattdessen die Referenz-Replays, die mit diesem Build ausgeliefert werden: Jedes nennt die öffentliche Release-Quelle seiner Daten und zählt jede CVE ab ihrem Veröffentlichungsdatum bei NVD (troubleshooting.md §22 Schritt 11).`,
@@ -569,6 +578,7 @@ export const walkGerman: WalkCopy = {
     `Über ${source} wird für diesen Track nichts nachgespielt: Der Grund steht oben unter der Auswahl. Wählen Sie eine andere Quelle oder einen anderen Track.`,
   walkLoading: (track: string, source: string) => `${track} wird über ${source} nachgespielt…`,
   walkFailed: (status: number | null) =>
+    status === 503 ? erneutVersuchen :
     `Der Durchlauf konnte von dieser Instanz nicht gelesen werden (${beantwortet(status)}). Das ist ein fehlgeschlagener Lesevorgang, keine Ablehnung: Laden Sie neu; bleibt es dabei, melden Sie es mit dem Build aus Einstellungen › Support (troubleshooting.md §33 Schritt 10).`,
   walkUnreadable: (what: string) =>
     `Diese Instanz hat mit einem Durchlauf geantwortet, den diese Seite nicht darstellen kann (${what}). Laden Sie einmal neu: Eine Seite, die über ein Update hinweg offen blieb, liest eine Antwort, die ihr Build nicht mehr liefert. Lautet es gleich, melden Sie es mit dem Build (troubleshooting.md §33 Schritt 10, Zustand AE).`,
