@@ -184,7 +184,7 @@ def test_non_database_diagnostics_remain_actionable():
 
 @pytest.mark.parametrize("formatter", [JsonFormatter, ConsoleFormatter])
 @pytest.mark.parametrize("phase", ["startup", "shutdown"])
-@pytest.mark.parametrize("wrapped", ["direct", "cause", "group", "non_database"])
+@pytest.mark.parametrize("wrapped", ["direct", "cause", "group", "url", "url_note", "non_database"])
 async def test_lifespan_database_failures_are_safe_before_uvicorn_formats_them(formatter, phase, wrapped, monkeypatch):
     from app import main
 
@@ -203,6 +203,13 @@ async def test_lifespan_database_failures_are_safe_before_uvicorn_formats_them(f
     def fail():
         if wrapped == "non_database":
             raise ValueError(unrelated_message)
+        if wrapped in {"url", "url_note"}:
+            url = f"postgresql+asyncpg://{SECRET}@db.example.invalid/inventory"
+            if wrapped == "url":
+                raise ValueError(f"Invalid connection setting: {url}")
+            cause = ValueError("Connection failed")
+            cause.add_note(url)
+            raise ExceptionGroup(PROMPT, [cause])
         try:
             raise database_failure()
         except StatementError as exc:
@@ -238,7 +245,10 @@ async def test_lifespan_database_failures_are_safe_before_uvicorn_formats_them(f
         assert "The database operation failed" not in rendered
     else:
         assert f"Application {phase} failed." in rendered
-        assert "StatementError; SQLSTATE 22001" in rendered
+        if wrapped in {"url", "url_note"}:
+            assert "ValueError" in rendered and "db.example.invalid" not in rendered
+        else:
+            assert "StatementError; SQLSTATE 22001" in rendered
         assert "Check database health" in rendered
         assert "Database failure stack (values withheld)" in rendered
         assert "test_database_diagnostics.py" in rendered

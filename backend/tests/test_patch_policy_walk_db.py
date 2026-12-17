@@ -806,3 +806,60 @@ async def test_calendar_query_preserves_reference_and_aligns_planning_views(db, 
     refused = await _walk(viewer, 409, **args, calendar="published", stop="critical-only")
     assert refused["reason"] == walk.REFUSED_REQUEST
     await _walk(viewer, 422, **args, calendar="other")
+
+
+@pytest.mark.parametrize("path", ["/api/patch-policy/apps", "/api/patch-policy/walk?app=wireshark"])
+async def test_catalog_reads_return_the_connection_before_calculating(held, viewer, monkeypatch, path):  # noqa: F811
+    read_feed, calculate = feed.feed_view, views._walked
+    observations = []
+    session = None
+
+    async def reading(db, *args, **kwargs):
+        nonlocal session
+        session = db
+        return await read_feed(db, *args, **kwargs)
+
+    async def checking(*args, **kwargs):
+        observations.append(session.in_transaction())
+        return await calculate(*args, **kwargs)
+
+    monkeypatch.setattr(feed, "feed_view", reading)
+    monkeypatch.setattr(views, "_walked", checking)
+    response = await viewer.get(path)
+    assert response.status_code == 200
+    assert observations and not any(observations)
+
+
+@pytest.mark.parametrize("path", ["/api/patch-policy/apps", "/api/patch-policy/walk?app=wireshark"])
+async def test_capacity_failure_is_retryable_and_leaves_parity_unjudged(held, viewer, monkeypatch, path):  # noqa: F811
+    from app.core import patch_policy_work as work
+
+    observed = []
+
+    async def busy(*args, **kwargs):
+        observed.append(work.reader.get())
+        raise work.Unavailable("Patch Policy is busy. Wait a few seconds and reload the page.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(views, "_walked", busy)
+        response = await viewer.get(path)
+    assert response.status_code == 503 and response.headers["Retry-After"] == "5"
+    assert "busy" in response.json()["detail"]
+    assert observed[0] and work.reader.get() is None
+    assert not views._parity
+    assert (await viewer.get(path)).status_code == 200
+
+
+async def test_first_app_list_warms_the_planning_default(held, viewer, monkeypatch):  # noqa: F811
+    response = await viewer.get("/api/patch-policy/apps")
+    assert response.status_code == 200
+    apps = response.json()["apps"]
+    choice = next(
+        (app["app"], source) for source in ("jamf", "fleet", "public") for app in apps if app["sources"][source]["available"]
+    )
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The first comparison should already be available")
+
+    monkeypatch.setattr(walk, "walk", unexpected)
+    await _walk(viewer, app=choice[0], source=choice[1], calendar="published")

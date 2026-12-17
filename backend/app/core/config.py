@@ -26,7 +26,8 @@ _TLS_MODES = frozenset({"require", "verify-ca", "verify-full"})
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Validation can fail at import, before the application's log formatters are installed.
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True)
 
     device_export_row_cap: int = Field(default=100_000, ge=1)
     # GiB an Ollama model on its MLX runner may grow past its starting size (its installed
@@ -378,10 +379,7 @@ class Settings(BaseSettings):
     def _require_asyncpg(cls, value: str) -> str:
         if value.startswith("postgresql+asyncpg://"):
             return value
-        raise ValueError(
-            "database_url must be a postgresql+asyncpg:// URL. SQLite is no longer "
-            f"supported (see #29); got {value.split('://', 1)[0]!r}"
-        )
+        raise ValueError("database_url must be a postgresql+asyncpg:// URL. SQLite is no longer supported (see #29).")
 
     @model_validator(mode="after")
     def _external_asks_for_tls(self) -> Settings:
