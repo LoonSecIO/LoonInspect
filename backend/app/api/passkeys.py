@@ -35,9 +35,10 @@ from app.core.auth import (
     set_session_cookies,
 )
 from app.core.context import Actor
-from app.core.database import get_db
+from app.core.database import get_db, rebind_tenant
 from app.core.passkeys import PasskeyRefused
 from app.core.security import verify_password
+from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID
 from app.models.schema import AuthIdentity
 from app.schemas.auth import AccountOut
 from app.schemas.passkeys import PasskeyAddRequest, PasskeyOptionsOut, PasskeyOptionsRequest, PasskeyOut, PasskeySignInRequest
@@ -178,6 +179,7 @@ async def registration_options(
     account = principal.account
     address = _address(request)
     ip, now = _client_ip(request), datetime.now(UTC)
+    await rebind_tenant(db, IDENTITY_RESOLUTION_TENANT_ID)
     attempt = await _get_attempt(db, account.email, ip)
     if attempt is not None and attempt.locked_until is not None and as_utc(attempt.locked_until) > now:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many failed attempts. Try again later.")
@@ -187,6 +189,7 @@ async def registration_options(
         logger.warning("passkey not started: the current password was wrong", extra={"account_id": account.id, "client_ip": ip})
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
     await _clear_failures(db, account.email, ip)
+    await db.flush()
     # The challenge, like the passkey it leads to, lives with the account at home (#36): the same tenant for every
     # session that never switched, which is every session on every pod today.
     await authorize_factor_change(db, principal)

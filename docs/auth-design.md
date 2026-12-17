@@ -515,12 +515,14 @@ passkey does not: the policy is about how a session signed in, and the literal a
 be met by adding a passkey and never using it. The TOTP check likewise reads the session method.
 Only the session confirming enrolment or signing in with a code or recovery code gains that verification. A held session reaches the passkey list and **Add a passkey**
 (`_ENROLMENT_EXACT`). A person with no enrolled factor can set up their first one there. Once an
-account has a passkey or confirmed authenticator under mandatory MFA, changing its factors requires
+account has a passkey or confirmed authenticator, changing its password or factors requires
 a sign-in with an existing passkey, authenticator code or recovery code within the last five minutes.
 The server checks before issuing registration options and again when saving. The session records the
 verification time at sign-in. Tenant switching locks the home account and source session in that order,
 checks that the session is active and unexpired, and carries its verification time into the new session.
-The locks are held until rotation commits. Only a new sign-in with an existing factor renews the five-minute window. Either the home or acting tenant can require the check.
+The locks are held until rotation commits. Only a new sign-in with an existing factor renews the five-minute window. The check applies even when
+enrolment is optional, including for break-glass accounts. Incorrect current passwords on My Account
+count against the same account and client address as sign-in.
 A person who lost their only factor needs another administrator to reset it.
 
 **Removal.** On My Account a person removes one passkey, and every session it signed in ends, this one included
