@@ -135,6 +135,10 @@ async def regenerate_recovery_codes(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This account has no second factor. Set one up first.")
     ip, now = _client_ip(request), datetime.now(UTC)
     account_locked = HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=_SECOND_STEP_LOCKED)
+    # Finish the browser read before opening the counts session. A commit returns the connection
+    # while keeping the identity attached for the eventual write. _count_answer commits its own
+    # transaction before the write below, and only then do the counts need a connection again.
+    await db.commit()
     # The counts are the sign-in step's own rows, in the tenant every sign-in is resolved in,
     # whichever tenant this session has switched to: one budget for the account, not one per tenant.
     async with session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as counts:
