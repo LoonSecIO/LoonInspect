@@ -30,6 +30,7 @@ from app.core.auth import (
     Principal,
     account_for_session,
     as_utc,
+    authorize_factor_change,
     clear_session_cookies,
     create_session,
     current_principal,
@@ -43,12 +44,13 @@ from app.core.auth import (
 )
 from app.core.bootstrap import account_count, consume_claim_token, create_account, get_claim_token
 from app.core.context import Actor
-from app.core.database import get_db
+from app.core.database import get_db, rebind_tenant
 from app.core.permissions import Permission, permissions_for
 from app.core.security import hash_password, tokens_equal, verify_password
 from app.core.sharing import record_setup_choice
+from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID
 from app.core.version import get_app_version
-from app.models.schema import Account, ApiToken, AuthIdentity, LoginAttempt, Tenant, UserSession
+from app.models.schema import Account, ApiToken, LoginAttempt, Tenant, UserSession
 from app.schemas.accounts import PasswordChangeRequest
 from app.schemas.auth import (
     AccountOut,
@@ -727,6 +729,7 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> Respon
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
 async def change_password(
     payload: PasswordChangeRequest,
+    request: Request,
     principal: Principal = Depends(current_principal),
     db: AsyncSession = Depends(get_db),
 ) -> None:
@@ -738,12 +741,20 @@ async def change_password(
             detail="Password changes require a signed-in browser session",
         )
 
-    result = await db.execute(
-        select(AuthIdentity).where(AuthIdentity.account_id == principal.account.id, AuthIdentity.provider == "local")
-    )
-    identity = result.scalar_one_or_none()
+    # Count against the same address as sign-in even after switching organizations. Reuse
+    # the request connection. The credential check below restores the home tenant for the write.
+    account = principal.account
+    ip = _client_ip(request)
+    await rebind_tenant(db, IDENTITY_RESOLUTION_TENANT_ID)
+    attempt = await _get_attempt(db, account.email, ip)
+    locked_until = as_utc(attempt.locked_until) if attempt else None
+    if locked_until is not None and locked_until > datetime.now(UTC):
+        audit(AuditAction.PASSWORD_CHANGED, outcome="failure", target_type="account", target_id=account.id, reason="locked")
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many failed attempts. Try again later.")
 
+    identity = next((row for row in account.identities if row.provider == "local"), None)
     if identity is None or not verify_password(identity.secret_hash, payload.current_password):
+        await _record_failure(db, account.email, ip)
         audit(
             AuditAction.PASSWORD_CHANGED,
             outcome="failure",
@@ -754,15 +765,20 @@ async def change_password(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect")
 
     new_hash = hash_password(payload.new_password)
-    # First write, and conditional: the account moves to its next credential generation only
-    # from the one this session authenticated at. An administrator's reset, a disable or
-    # another change that committed since then has already moved it, and this change — which
-    # checked a password that is no longer the account's — is refused rather than written
-    # over the reset. One that commits after this line waits on the account row and writes
-    # its own password last.
-    generation = await next_credential_generation(db, principal.account.id, expected=principal.session.credential_generation)
+    # Keep the generation from the password check. The account and session are
+    # refreshed under lock before the conditional write.
+    checked_generation = principal.session.credential_generation
+    try:
+        await authorize_factor_change(db, principal)
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_401_UNAUTHORIZED:
+            raise
+        # The account or session changed during the password check. Preserve the
+        # existing conflict response for the losing side of an administrator reset.
+        generation = None
+    else:
+        generation = await next_credential_generation(db, account.id, expected=checked_generation)
     if generation is None:
-        # Nothing was written: the conditional UPDATE matched no row.
         logger.warning(
             "password change refused: the account's password was reset or changed, or the account disabled, while "
             "this change was in flight; nothing was written, and the audit trail's password and account events "

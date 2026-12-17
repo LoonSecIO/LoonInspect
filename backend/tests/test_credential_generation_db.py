@@ -293,6 +293,26 @@ async def test_a_password_change_in_flight_does_not_replace_an_administrators_re
         assert (await _sign_in(later, people.owner, NEW)).status_code == 200
 
 
+async def test_two_password_changes_in_one_session_cannot_both_use_the_old_password(people, hold):
+    """Refreshing the surviving session under lock must not refresh the password check."""
+    from app.api import auth as auth_module
+
+    async with _client() as own:
+        assert (await _sign_in(own, people.owner)).status_code == 200
+        gate = hold(auth_module, "authorize_factor_change")
+        earlier = asyncio.create_task(own.post("/api/auth/change-password", json={"currentPassword": OLD, "newPassword": THEIRS}))
+        await asyncio.wait_for(gate.reached.wait(), 10)
+        try:
+            winner = await own.post("/api/auth/change-password", json={"currentPassword": OLD, "newPassword": NEW})
+        finally:
+            gate.release.set()
+        assert (await earlier).status_code == 409
+        assert winner.status_code == 204
+    async with _client() as later:
+        assert (await _sign_in(later, people.owner, THEIRS)).status_code == 401
+        assert (await _sign_in(later, people.owner, NEW)).status_code == 200
+
+
 async def test_a_second_step_begun_before_a_reset_does_not_finish_after_it(people):
     """The password step's challenge carries the generation it was issued under: after a reset,
     a valid code with it is refused, and the new password's challenge takes the same code."""

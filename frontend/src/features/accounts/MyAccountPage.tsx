@@ -43,9 +43,8 @@ export function MyAccountPage() {
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         setError(t.myAccount.wrongCurrent);
-      } else if (caught instanceof ApiError && caught.status === 409) {
-        // The password was changed or reset elsewhere, or the account disabled, while this
-        // change was in flight; the server's sentence says so and what to do next.
+      } else if (caught instanceof ApiError && [403, 409, 429].includes(caught.status)) {
+        // The server explains when to sign in again, when another change won, or when to wait.
         setError(caught.detail ?? t.myAccount.errorChanging);
       } else {
         setError(t.myAccount.errorChanging);

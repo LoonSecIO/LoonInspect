@@ -590,3 +590,9 @@ These refusals are no longer one event each when they repeat. A count of them is
 sum of `repeated`, and an alert on events per minute counts runs rather than attempts. A passkey refusal that names
 an account (`counter_went_backwards`), and every other action, keeps one event per occurrence. Existing event
 families, envelopes and posture keys keep their meanings.
+
+### Password changes on My Account
+
+A password change refused during the sign-in wait emits `account.password.changed` with
+`outcome` set to `failure` and `metadata.reason` set to `locked`. An incorrect current password
+keeps the existing `current_password_incorrect` reason.
