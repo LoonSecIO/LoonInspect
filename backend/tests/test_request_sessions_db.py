@@ -3,19 +3,21 @@
 
 import os
 import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.auth import _EVERY_ADDRESS
 from app.core import database, mfa
 from app.core.feature_flags import AI_FEATURES_FLAG
-from app.core.tenancy import OPERATIONAL_TENANT_ID
+from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID, OPERATIONAL_TENANT_ID
 from app.mcp.policy import MCP_ACCESS_FLAG
-from app.models.schema import ApiToken, AuthIdentity, FeatureFlag
+from app.models.schema import ApiToken, AuthIdentity, FeatureFlag, LoginAttempt
 from tests.test_mcp_db import _flag, _mint
-from tests.test_second_step_budget_db import _new_codes, _second_step_rows, _signed_in, _wrong, enrolled  # noqa: F401
+from tests.test_second_step_budget_db import EMAIL, LOCKED, _new_codes, _second_step_rows, _signed_in, _wrong, enrolled  # noqa: F401
 from tests.test_tenant_switch_db import accounts, admin, second_tenant  # noqa: F401
 
 pytestmark = [
@@ -51,6 +53,24 @@ async def test_new_recovery_codes_share_one_connection_with_their_counts(enrolle
     async with database.session_for_tenant(OPERATIONAL_TENANT_ID) as saved:
         factor = await saved.scalar(select(AuthIdentity).filter_by(account_id=account_id, provider=mfa.PROVIDER))
         assert mfa.consume_recovery_code(factor, fresh.json()["recoveryCodes"][0])
+
+
+@pytest.mark.parametrize(
+    ("scope", "message"),
+    [("192.0.2.50", "Too many failed attempts"), (_EVERY_ADDRESS, LOCKED)],
+)
+async def test_recovery_code_wait_returns_the_only_connection(enrolled, one_connection, scope, message):
+    _, totp = enrolled
+    address = "192.0.2.50"
+    cookies = await _signed_in(totp, address)
+    async with database.session_for_tenant(IDENTITY_RESOLUTION_TENANT_ID) as db:
+        db.add(LoginAttempt(identifier=EMAIL, ip=scope, locked_until=datetime.now(UTC) + timedelta(minutes=5)))
+        await db.commit()
+
+    refused = await _new_codes(cookies, totp.at(int(time.time()) + 30), address)
+    assert refused.status_code == 429
+    assert message in refused.json()["detail"]
+    # The fixture checks the pool at teardown, including on these early returns.
 
 
 async def test_mcp_connection_check_uses_one_connection_across_organizations(admin, db, second_tenant, one_connection):
