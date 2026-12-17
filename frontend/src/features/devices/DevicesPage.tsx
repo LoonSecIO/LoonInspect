@@ -4,10 +4,10 @@ import { resultsLink, resultsState } from "./inventoryNavigation";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { deviceTarget } from "@/features/explain/useExplainable";
 import { defaultScope, scopeJson } from "@/features/catalog/deviceScope";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ApiError } from "@/config/api";
-import { Button } from "@/components/ui/button";
+import { InventoryPager } from "./InventoryPager";
 import { LoonLoading } from "@/components/icons/LoonLoading";
 import { ScopeBar } from "./ScopeBar";
 import { useDeviceScopeBar } from "./useDeviceScopeBar";
@@ -196,31 +196,6 @@ function refusalSentence(caught: unknown): string | null {
   return typeof detail === "string" && detail ? detail : null;
 }
 
-// What moves the page under the operator's own hand while the next page loads (#1135): the
-// wheel, a touch drag, a pointer press (a scrollbar dragged) and the keys that scroll.
-const OPERATOR_MOVES = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
-const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "]);
-
-/** Whether this input can have moved the page. A key counts only if it scrolls and is not
- *  pressed in a field, where it moves the caret, nor (Space) on a button, which it presses. */
-function movesPage(event: Event): boolean {
-  if (!(event instanceof KeyboardEvent)) return true;
-  if (!SCROLL_KEYS.has(event.key)) return false;
-  const field = "input, textarea, select, [contenteditable]";
-  return !(event.target instanceof Element && event.target.closest(event.key === " " ? field + ", button, summary, [role=button]" : field));
-}
-
-/** Whether the browser rings this element's focus: it does after the keyboard, and the
- *  operator follows the ring; it does not after a mouse press, where they follow the pointer.
- *  An engine that cannot read `:focus-visible` throws, and is answered as `:focus` would be. */
-function ringed(element: Element): boolean {
-  try {
-    return element.matches(":focus-visible");
-  } catch {
-    return true;
-  }
-}
-
 export function DeviceTable({ query, onPageChange, extraColumn, groupKey, actions }: DeviceTableProps) {
   const { t, locale } = useLocale();
   const c = inventoryCopy[locale];
@@ -301,54 +276,6 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
   // one of them stops spanning it.
   const markTarget = (device: Device, key?: string) => !loading && key ? deviceTarget(device, key, scopeJson(filters.deviceScope ?? defaultScope)) : null;
   const columns = 8 + Number(corpusAsOf !== null) + Number(extraColumn !== undefined);
-  // A page button with nowhere to go yet (`idle`) ignores a press and stays focusable; see
-  // the pager below. Once the answer is in, the one still holding the focus is brought back
-  // into view: the new page can be longer than the last (off the short last page), and rows
-  // grow again when their Explain marks return, so the button can land below the fold even
-  // though the rows stayed in place while it loaded. Only when the page moved it, though:
-  // the focus is ringed (a keyboard press, whose ring the operator follows) and the operator
-  // has not moved the page since the press. After a mouse press, or a scroll away, the view
-  // stays where they put it. The moves are heard for as long as the table is mounted, and a
-  // press forgets the ones before it: heard only while the page loaded, a move made before
-  // the press rendered was missed, and the view still jumped back.
-  const pager = useRef<HTMLDivElement>(null);
-  const moved = useRef(false);
-  useEffect(() => {
-    const notice = (event: Event) => { if (movesPage(event)) moved.current = true; };
-    for (const type of OPERATOR_MOVES) window.addEventListener(type, notice, { capture: true, passive: true });
-    return () => { for (const type of OPERATOR_MOVES) window.removeEventListener(type, notice, { capture: true }); };
-  }, []);
-  useLayoutEffect(() => {
-    const focused = document.activeElement;
-    if (!loading && !moved.current && focused instanceof HTMLElement && pager.current?.contains(focused) && ringed(focused)) {
-      focused.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [loading]);
-  // A press idles the pager at once, until the table renders again. `idle` says so only a
-  // render later, and a Chromium double-click lands both presses before the router renders
-  // the first: each pushed its own history entry. Back frees it too: pressed before the page
-  // came, it can leave nothing to render. The router takes the push and the pop together,
-  // arrives where it already is (a page it reached by loading, Back or Forward), and renders
-  // nothing below it, so a pager waiting for a render ignored every press after.
-  const pressed = useRef(false);
-  useLayoutEffect(() => { pressed.current = false; });
-  useEffect(() => {
-    const free = () => { pressed.current = false; };
-    window.addEventListener("popstate", free);
-    return () => window.removeEventListener("popstate", free);
-  }, []);
-  const pageButton = (label: string, to: number, idle: boolean) => (
-    <Button variant="outline" size="sm" className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-      aria-disabled={idle || undefined} onClick={() => {
-        if (idle || pressed.current) return;
-        pressed.current = true;
-        moved.current = false;
-        onPageChange(to);
-      }}>
-      {label}
-    </Button>
-  );
-
   return (
     <>
       {actions?.({ corpusAsOf, total: loading || error ? null : total, loading }, filters)}
@@ -484,11 +411,7 @@ export function DeviceTable({ query, onPageChange, extraColumn, groupKey, action
               <span className="text-xs">{t.common.computersOnlyScope}</span>
             </>}
           </div>
-          <div ref={pager} className="flex flex-wrap gap-2">
-            {pageButton(t.devices.previous, page - 1, loading || page <= 1)}
-            <span className="self-center">{!loading && t.devices.pageOf(page, totalPages)}</span>
-            {pageButton(t.devices.next, page + 1, loading || page >= totalPages)}
-          </div>
+          <InventoryPager page={page} totalPages={totalPages} loading={loading} onPageChange={onPageChange} />
         </div>
       )}
     </>

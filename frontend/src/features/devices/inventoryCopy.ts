@@ -1,9 +1,14 @@
+import { ApiBodyError, ApiError } from "@/config/api";
 import type { Translations } from "@/i18n/en";
 import type { Locale } from "@/i18n/LocaleContext";
 import { formatCorpusDate } from "@/features/vulnerabilities/types";
 
 export const inventoryCopy = {
   en: {
+    retry: "Retry",
+    noResponse: "No response from the server. Check the connection and retry.",
+    unreadable: "The server response could not be read. Retry this page.",
+    refused: (status: number) => `The server returned HTTP ${status}. Check the filters and retry.`,
     filters: "More filters", inventory: "Last inventory", missing: "Not reported", results: "Back to results", allAttributes: "All attributes",
     corpusCheck: "Check the sharing tier and the last exchange in Settings › Data Sharing.", release: "release", record: "Device sections", history: "History",
     read: "Last read", newest: "Latest observation on this page", edit: "Edit device filter", appFilters: "Application filters",
@@ -33,6 +38,10 @@ export const inventoryCopy = {
     groups: (n: number) => `${n.toLocaleString("en")} ${n === 1 ? "group" : "groups"}`
   },
   de: {
+    retry: "Erneut versuchen",
+    noResponse: "Keine Antwort vom Server. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+    unreadable: "Die Serverantwort konnte nicht gelesen werden. Laden Sie diese Seite erneut.",
+    refused: (status: number) => `Der Server meldet HTTP ${status}. Prüfen Sie die Filter und versuchen Sie es erneut.`,
     filters: "Weitere Filter", inventory: "Letzte Inventur", missing: "Nicht gemeldet", results: "Zurück zu den Ergebnissen", allAttributes: "Alle Attribute",
     corpusCheck: "Prüfen Sie unter Einstellungen › Datenfreigabe die Freigabestufe und den letzten Austausch.", release: "Release", record: "Gerätebereiche", history: "Verlauf",
     read: "Zuletzt gelesen", newest: "Letzte Beobachtung auf dieser Seite", edit: "Gerätefilter bearbeiten", appFilters: "Anwendungsfilter",
@@ -75,4 +84,10 @@ export function corpusLine(t: Translations, locale: Locale, corpusAsOf: string |
   if (!corpusAsOf) return `${t.vulnerabilities.corpusHeadingNone}. ${c.corpusCheck}`;
   const dated = t.vulnerabilities.corpusHeading(formatCorpusDate(corpusAsOf.slice(0, 10), locale));
   return release ? `${dated} · ${c.release} ${release}` : dated;
+}
+
+export function pageLoadError(failure: unknown, title: string, locale: Locale): string {
+  const copy = inventoryCopy[locale];
+  if (failure instanceof ApiError) return failure.detail || `${title} ${copy.refused(failure.status)}`;
+  return `${title} ${failure instanceof ApiBodyError ? copy.unreadable : copy.noResponse}`;
 }
