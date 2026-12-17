@@ -42,6 +42,25 @@ def test_external_mode_refuses_a_url_that_could_fall_back_to_plain_text(query):
     assert "append ?ssl=require" in str(refused.value)
 
 
+@pytest.mark.parametrize(
+    ("url", "guidance"),
+    [
+        (URL, "append ?ssl=require"),
+        (URL.replace("postgresql+asyncpg", "postgres"), "postgresql+asyncpg://"),
+        (URL.split("://", 1)[1], "postgresql+asyncpg://"),
+    ],
+    ids=["external-tls", "unsupported-scheme", "no-scheme"],
+)
+def test_startup_settings_errors_keep_guidance_without_echoing_inputs(url, guidance):
+    with pytest.raises(ValidationError) as refused:
+        make(database_mode="external", database_url=url)
+    for message in (str(refused.value), repr(refused.value)):
+        assert guidance in message
+        assert "input_value=" not in message
+        assert "secret" not in message
+        assert "db.example" not in message
+
+
 def test_the_libpq_spelling_is_named_rather_than_silently_ignored():
     # asyncpg's connect() has no `sslmode`; SQLAlchemy would raise a TypeError at the first
     # connection, long after the operator stopped reading the log.
