@@ -33,10 +33,10 @@ Every refusal's sentence is walked in docs/troubleshooting.md §33.
 
 from __future__ import annotations
 
-import asyncio
 import math
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import patch_policy_feed as feed
 from app.core import patch_policy_timelines as timelines
 from app.core import patch_policy_walk as walk
+from app.core import patch_policy_work as work
 
 PAGE_SIZE = 200
 # The walk's own `join` definition (pinned in `patch_policy_walk`) predates `other_channels`: it says
@@ -65,20 +66,13 @@ CHECK_UNCHECKED = "unchecked_window"
 # The refusal when no window of the app has published totals this build matched.
 REFUSED_UNCHECKED = "unchecked"
 
-# A refusal as it is kept: its reason, sentence and detail. The exception itself is not kept, so
-# raising it again never lengthens a traceback that holds the walk's frames.
-_Refusal = tuple[str, str, dict[str, Any]]
-# The walks kept in this process, by `input_id`. A Chrome-sized walk is several megabytes, and a
-# page asks for the same few again and again as the slider and the toggle move.
-_WALKS_KEPT = 8
-_walks: OrderedDict[str, dict[str, Any] | _Refusal] = OrderedDict()
+# Keep full results and small date windows in separate byte budgets.
+_walks = work.Cache(entries=8, budget=64 * 1024 * 1024)
+_windows = work.Cache(entries=128, budget=4 * 1024 * 1024)
 # Each app's parity, by (doc_id, app): per (track, years), what `_Judged` holds; never a whole
 # walk. Small, and `GET /api/patch-policy/apps` asks for every app's on each load.
 _PARITY_KEPT = 1024
 _parity: OrderedDict[tuple[str, str], _Parity] = OrderedDict()
-# The windows `GET /api/patch-policy/apps` reports, by `input_id`.
-_WINDOWS_KEPT = 128
-_windows: OrderedDict[str, dict[str, Any] | _Refusal] = OrderedDict()
 
 
 class Refused(Exception):
@@ -107,23 +101,6 @@ def _remember(cache: OrderedDict, key: Any, value: Any, kept: int) -> None:
         cache.popitem(last=False)
 
 
-async def _memoised(cache: OrderedDict, kept: int, key: str, compute: Any, /, *args: Any, **kwargs: Any) -> dict[str, Any]:
-    """`compute(*args, **kwargs)` off the event loop, once per `key`. A refusal is remembered as
-    its words and raised afresh: the same inputs refuse the same way."""
-    held = cache.get(key)
-    if held is None:
-        try:
-            held = await asyncio.to_thread(compute, *args, **kwargs)
-        except walk.WalkRefused as refused:
-            held = (refused.reason, refused.sentence, refused.detail)
-        _remember(cache, key, held, kept)
-    else:
-        cache.move_to_end(key)
-    if isinstance(held, tuple):
-        raise walk.WalkRefused(*held)
-    return held
-
-
 async def _walked(
     document: Mapping[str, Any],
     *,
@@ -137,18 +114,11 @@ async def _walked(
     """`patch_policy_walk.walk`, memoised by its `input_id`."""
     data = timeline.walk_input()
     key = walk.input_id(document, app=app, track=track, timeline=data, years=years, common=common, calendar=calendar)
-    return await _memoised(
-        _walks,
-        _WALKS_KEPT,
+    return await _walks.read(
         key,
-        walk.walk,
-        document,
-        app=app,
-        track=track,
-        timeline=data,
-        years=years,
-        common=common,
-        calendar=calendar,
+        lambda check: walk.walk(
+            document, app=app, track=track, timeline=data, years=years, common=common, calendar=calendar, checkpoint=check
+        ),
     )
 
 
@@ -158,17 +128,8 @@ async def _window(
     """`patch_policy_walk.window_for`, memoised: the window one timeline allows, without walking."""
     data = timeline.walk_input()
     key = walk.input_id(document, app=app, track=track, timeline=data, years=years, calendar=calendar)
-    return await _memoised(
-        _windows,
-        _WINDOWS_KEPT,
-        key,
-        walk.window_for,
-        document,
-        app=app,
-        track=track,
-        timeline=data,
-        years=years,
-        calendar=calendar,
+    return await _windows.read(
+        key, lambda _: walk.window_for(document, app=app, track=track, timeline=data, years=years, calendar=calendar)
     )
 
 
@@ -415,6 +376,8 @@ async def walk_view(
     except walk.WalkRefused as refused:
         raise Refused(refused.reason, refused.sentence, facts=refused.detail) from None
     track_id = str(track_row["track"])
+    catalogs = await _read(db, _bundles(app_row), [source] if align != ALIGN_COMMON else list(timelines.SOURCES))
+    await db.reset()  # all inputs are detached values before the first parity check
 
     try:
         check = check_for(
@@ -423,7 +386,6 @@ async def walk_view(
     except Refused as refused:
         refused.source = source
         raise
-    catalogs = await _read(db, _bundles(app_row), [source] if align != ALIGN_COMMON else list(timelines.SOURCES))
     timeline: timelines.Timeline | None = None
     try:
         timeline = _timeline(document, app, track_id, source, catalogs)
@@ -545,7 +507,35 @@ async def app_sources(db: AsyncSession, document: Mapping[str, Any]) -> dict[str
         bundles |= _bundles(app_row)
     jamf = await timelines.read_jamf(db, bundles)
     fleet = await timelines.read_fleet(db, bundles)
-    return await sources_of(document, jamf, fleet)
+    await db.reset()
+    first_read = any((str(document.get("doc_id")), str(row["app"])) not in _parity for row in apps)
+    sources = await sources_of(document, jamf, fleet)
+    if first_read:
+        await _warm_default(document, apps, sources, _Catalogs(jamf, fleet))
+    return sources
+
+
+async def _warm_default(
+    document: Mapping[str, Any],
+    apps: Sequence[Mapping[str, Any]],
+    sources: Mapping[str, Any],
+    catalogs: _Catalogs,
+) -> None:
+    """The page first opens the first dated default track, preferring Jamf then Fleet, on publication dates."""
+    for source in (timelines.JAMF, timelines.FLEET, timelines.PUBLIC):
+        for row in apps:
+            app = row["app"]
+            tracks = row["tracks"]
+            if not tracks:
+                continue
+            chosen = next((t for t in tracks if t.get("default") is True), tracks[0])["track"]
+            candidates = sources[app][source]["tracks"]
+            if not any(t["track"] == chosen and t["available"] for t in candidates):
+                continue
+            with suppress(work.Unavailable, timelines.Unavailable, walk.WalkRefused):
+                timeline = _timeline(document, app, chosen, source, _for_app(catalogs, row))
+                await _walked(document, app=app, track=chosen, timeline=timeline, years=walk.DEFAULT_YEARS, calendar="published")
+            return
 
 
 async def sources_of(
