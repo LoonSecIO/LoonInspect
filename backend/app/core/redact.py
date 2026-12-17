@@ -25,6 +25,7 @@ _SECRET_KEY_TOKENS = frozenset(
         "token",
         "credential",
         "api_key",
+        "x-api-key",
         "apikey",
         "authorization",
         "private_key",
