@@ -4702,7 +4702,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
   its source evidence when AI cannot select valid review priorities.
 - **Investigation says *AI review priorities were not requested, and nothing from this
   plan was sent to the AI provider*:**
-  the sentence under **Investigation** gives one of five reasons, and the PDF prints it as
+  the sentence under **Investigation** explains why, and the PDF prints it as
   *Result* under **Investigation and AI provenance**. It speaks for the AI provider only.
   The page starts the Installomator check in the same investigation, and by the time the
   AI step is refused that check has asked GitHub for a label derived from each
@@ -4718,8 +4718,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
   *LoonInspect could not verify the selected model's input limit*, follow §13,
   *Verifying a model’s context limit*. With Ollama, load the selected model and retry. For
   Apple's on-device model, check the macOS release LoonInspect has for the Mac that runs
-  it. For any other model, enter its verified context limit in **Settings → AI**. The
-  other two reasons are about the request that reads that limit: before it sends a plan,
+  it. For any other model, enter its verified context limit in **Settings → AI**. Two
+  messages concern the request that reads that limit. Before it sends a plan,
   an investigation asks the provider for a pinned model's input limit, and that short
   request counts as an AI request from the account that started the investigation. If
   the sentence goes on *another AI request from the account that started this
@@ -4734,11 +4734,14 @@ Start in **Settings → AI connections**, with the intended organization selecte
   send a test prompt in **Settings → AI**. If it goes on *the selected provider's card
   in Settings > AI was saved again or removed while this investigation was running*, an
   administrator pressed **Save** or **Remove** on that provider's card after the
-  investigation had read it. The investigation reads the card again after each wait for
-  the account's other request and once more before it sends the plan. A card that is not
-  the one it read stops it, because the settings it holds may name an endpoint or a key
-  that was just replaced. Check the card in **Settings → AI**, then investigate again.
-  In every case the
+  investigation had read it. The investigation checks the card after waiting for the
+  account's other request and again when a model slot opens. Check the selected model
+  and endpoint in **Settings → AI**, then investigate again. If the message says
+  *AI features are off*, ask an administrator to check **Settings → Feature Flags**.
+  If it says *AI inference consent is off*, ask an administrator to check
+  **Settings → Data Sharing**. Retry only if both settings allow AI.
+  A stopped request can count as failed work in **AI Activity** even though the
+  provider received no plan. In every case the
   plan and any Installomator findings are unchanged, and the share log on
   **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
   because none of the plan went to the AI provider. It can show an `ai_model_listing` or

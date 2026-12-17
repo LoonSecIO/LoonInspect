@@ -173,8 +173,10 @@ async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkey
     monkeypatch.setattr(patch_plan_research, "require_ai", consent)
 
     async def complete(wire, request, **kwargs):
+        consent.assert_not_awaited()
+        body = await kwargs["prepare_body"]()
         consent.assert_awaited_once()
-        captured.append(request.prompt)
+        captured.append(body["messages"][-1]["content"])
         return SimpleNamespace(content=json.dumps({APP: [1]}), outcome=OUTCOME_ANSWERED, model="synthetic")
 
     monkeypatch.setattr(patch_plan_research, "complete", complete)
