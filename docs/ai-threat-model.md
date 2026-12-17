@@ -118,7 +118,7 @@ mechanisms that make it hold against §1.
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
   tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16, #1169).
+  2026-12-16 and 2026-12-17, #1169).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -130,7 +130,7 @@ mechanisms that make it hold against §1.
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
   over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16, #1169).
+  2026-12-16 and 2026-12-17, #1169).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
   asked. For an agent, see §9 (2026-12-14, #1136).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
@@ -392,6 +392,19 @@ all of them, and the P8 ruling below sets which the agent offers. No agent has s
   the tool offered, with every right answer within the caps. #1169 requires the question set
   to be run again with the listed tools before the core ships. On that run or any later one,
   if right answers no longer fit within the caps, the caps come back to Kyle.
+
+Kyle, 2026-12-17, on the two points the 2026-12-16 rulings left open (#1169). These rulings
+amend the 2026-12-14 and 2026-12-15 entries above where they say so, for the agent alone. No
+agent has shipped.
+
+- **P5, "there are none".** "There are none" cites a `total` of 0, or a count of 0 that a
+  record holds, and never an empty page: a page past a list's end is empty whatever the list's
+  `total`. This amends the 2026-12-15 entry, which has "there are none" cite the empty result.
+- **P8, a read-only tool not on the list.** A call that names a read-only tool that the
+  2026-12-16 entry's list leaves out is refused and never reaches the dispatch. The model gets
+  the refusal as that call's result, just as the spike's bridge answered `unknown_tool` for any
+  tool it had not listed. This narrows the 2026-12-14 entry, which lets the model call the
+  tools marked read-only.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
