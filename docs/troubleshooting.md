@@ -5177,6 +5177,13 @@ LoonSec's data does not walk, the totals that disagreed). The words
 below are those reasons. Nothing a walk reads is written, so no container log line accompanies a
 refusal: the sentence is the whole report.
 
+**HTTP 503 while reading the app list or a walk.** Wait five seconds and reload once.
+If the page shows bundled examples, those examples do not describe the selected app.
+A busy calculation can finish while you wait. If the calculation took too long, try the
+two-year window for a single source. If the error repeats, report the app, source,
+window and build from Settings › Support. The API's `detail` distinguishes a busy
+instance from a calculation that exceeded its time limit. Neither changes the stored feed.
+
 1. **A sentence from §32** (*…does not share data with LoonSec…*, *…has not arrived…*, a refused
    copy with none held). The walk needs the copy §32 is about; follow that path first. The walk's
    own `algorithm_unknown` is the one case of a copy held that this build cannot walk:
