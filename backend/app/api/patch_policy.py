@@ -11,14 +11,15 @@ catalogs are the ones the instance already syncs.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Literal, get_args
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import patch_policy_feed, patch_policy_views
-from app.core.auth import require
+from app.core import patch_policy_feed, patch_policy_views, patch_policy_work
+from app.core.auth import Principal, require
 from app.core.database import get_db
 from app.core.patch_policy_walk import POLICIES
 from app.core.permissions import Permission
@@ -37,7 +38,20 @@ Stop = Literal["0d", "1d", "3d", "7d", "14d", "30d", "60d", "never", "kev-only",
 assert get_args(Stop) == POLICIES  # the query's words are the walk's stops and definitions, in its order
 
 
-@router.get("/apps", response_model=PatchPolicyAppsOut, dependencies=[Depends(require(Permission.APP_READ))])
+_read_apps = require(Permission.APP_READ)
+
+
+async def _reader(principal: Principal = Depends(_read_apps)) -> AsyncIterator[None]:
+    token = patch_policy_work.reader.set(principal.account.id)
+    try:
+        yield
+    except patch_policy_work.Unavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "5"}) from exc
+    finally:
+        patch_policy_work.reader.reset(token)
+
+
+@router.get("/apps", response_model=PatchPolicyAppsOut, dependencies=[Depends(_reader)])
 async def patch_policy_apps(db: AsyncSession = Depends(get_db)) -> PatchPolicyAppsOut:
     """The feed's state, with its sentence, and every app the held copy references.
 
@@ -91,7 +105,7 @@ async def patch_policy_apps(db: AsyncSession = Depends(get_db)) -> PatchPolicyAp
     "/walk",
     response_model=PatchPolicyWalkOut,
     responses={409: {"model": PatchPolicyRefusalOut, "description": "The walk is not shown; `detail` says why."}},
-    dependencies=[Depends(require(Permission.APP_READ))],
+    dependencies=[Depends(_reader)],
 )
 async def patch_policy_walk(
     db: AsyncSession = Depends(get_db),

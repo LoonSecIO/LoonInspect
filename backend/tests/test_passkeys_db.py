@@ -65,7 +65,7 @@ async def people(tenant_ready):
                 account = (await db.execute(select(Account).where(Account.email == email))).scalars().first()
                 if account is None:
                     account, _ = await create_account(db, email=email, display_name=email, password=PASSWORD, roles=(role,))
-                account.status, ids[email] = "active", account.id
+                account.status, account.is_break_glass, ids[email] = "active", False, account.id
             # Sessions point at the identity they were minted through, so they go first.
             await db.execute(delete(UserSession).where(UserSession.account_id.in_(ids.values())))
             await db.execute(delete(ApiToken).where(ApiToken.account_id.in_(ids.values())))
@@ -115,11 +115,14 @@ async def _add(client: httpx.AsyncClient, key: SoftPasskey, name: str = "MacBook
     return await client.post(MINE, json={"name": name, "credential": answer})
 
 
-async def _enrolled(email: str, key: SoftPasskey | None = None, base: str = ORIGIN) -> tuple[SoftPasskey, str]:
-    """A passkey added to `email`'s account from a password session at `base`, which then signs out."""
+async def _enrolled(
+    email: str, key: SoftPasskey | None = None, base: str = ORIGIN, *, existing: SoftPasskey | None = None
+) -> tuple[SoftPasskey, str]:
+    """Add a passkey, signing in with an existing one when adding a spare."""
     key = key or SoftPasskey()
     async with _client(base) as client:
-        assert (await _sign_in(client, email)).status_code == 200
+        signed = await _passkey_sign_in(client, existing, base) if existing else await _sign_in(client, email)
+        assert signed.status_code == 200
         added = await _add(client, key, origin=base)
         assert added.status_code == 201, added.text
         await client.post("/api/auth/logout")
@@ -160,11 +163,6 @@ async def test_add_a_passkey_with_the_password_then_sign_in_with_the_passkey_alo
         body = added.json()
         assert (body["name"], body["host"], body["lastUsedAt"]) == ("MacBook Pro", HOST, None)
         assert (await client.get(MINE)).json() == [body]
-        # A second registration excludes the passkey this account already has here, and the same one is not added twice.
-        again = (await client.post(f"{MINE}/options", json={"currentPassword": PASSWORD})).json()["publicKey"]
-        assert [descriptor["id"] for descriptor in again["excludeCredentials"]] == [b64(key.credential_id)]
-        twice = await client.post(MINE, json={"name": "Again", "credential": key.create(again, origin=ORIGIN)})
-        assert (twice.status_code, twice.json()["detail"]) == (409, passkeys.ALREADY_ADDED)
         await client.post("/api/auth/logout")
 
     async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
@@ -182,6 +180,11 @@ async def test_add_a_passkey_with_the_password_then_sign_in_with_the_passkey_alo
         assert (signed.json()["email"], signed.json()["mfaEnrolmentRequired"]) == (ADMIN, False)
         assert (await client.get("/api/auth/me")).status_code == 200
         assert (await client.get(MINE)).json()[0]["lastUsedAt"] is not None
+        # A second registration excludes the passkey this account already has here, and the same one is not added twice.
+        again = (await client.post(f"{MINE}/options", json={"currentPassword": PASSWORD})).json()["publicKey"]
+        assert [descriptor["id"] for descriptor in again["excludeCredentials"]] == [b64(key.credential_id)]
+        twice = await client.post(MINE, json={"name": "Again", "credential": key.create(again, origin=ORIGIN)})
+        assert (twice.status_code, twice.json()["detail"]) == (409, passkeys.ALREADY_ADDED)
     newest = (await _sessions(people[ADMIN]))[-1]
     assert (newest.auth_method, newest.identity_id) == (passkeys.METHOD, body["id"])
 
@@ -416,7 +419,9 @@ async def test_a_removed_passkey_signs_nobody_in_and_the_sessions_it_signed_in_e
     async with _client() as owner:
         await _sign_in(owner, ADMIN)
         phone = (await _add(owner, phone_key, name="Phone")).json()["id"]
+        assert (await _passkey_sign_in(owner, phone_key)).status_code == 200
         assert (await _add(owner, laptop_key, name="Laptop")).status_code == 201
+        assert (await _passkey_sign_in(owner, laptop_key)).status_code == 200
         async with _client() as on_phone, _client() as on_laptop, _client() as viewer:
             assert (await _passkey_sign_in(on_phone, phone_key)).status_code == 200
             assert (await _passkey_sign_in(on_laptop, laptop_key)).status_code == 200
@@ -447,6 +452,56 @@ async def test_a_disabled_accounts_passkey_is_refused_exactly_as_one_nobody_hold
     assert disabled.status_code == stranger.status_code == 401
     assert disabled.content == stranger.content
     assert disabled.json() == {"detail": passkeys.NOT_ACCEPTED}
+
+
+@pytest.mark.parametrize("break_glass", [False, True])
+async def test_passkey_setup_uses_the_current_factors_under_optional_enrolment(people, break_glass):
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        await db.execute(update(Account).where(Account.id == people[ADMIN]).values(is_break_glass=break_glass))
+        await db.commit()
+    async with _client() as first, _client() as other:
+        for client in (first, other):
+            assert (await _sign_in(client, ADMIN)).status_code == 200
+        options = await first.post(f"{MINE}/options", json={"currentPassword": PASSWORD})
+        assert options.status_code == 200
+        enrol = await other.post("/api/auth/mfa/enrol")
+        confirmed = await other.post("/api/auth/mfa/confirm", json={"code": pyotp.TOTP(enrol.json()["secret"]).now()})
+        assert confirmed.status_code == 200
+        answer = SoftPasskey().create(options.json()["publicKey"], origin=ORIGIN)
+        saved = await first.post(MINE, json={"name": "Spare", "credential": answer})
+        assert (saved.status_code, saved.json()["detail"]) == (403, RECENT_FACTOR_REQUIRED)
+        again = await first.post(f"{MINE}/options", json={"currentPassword": PASSWORD})
+        assert (again.status_code, again.json()["detail"]) == (403, RECENT_FACTOR_REQUIRED)
+        assert (await first.get(MINE)).json() == []
+
+
+async def test_password_change_checks_for_recent_sign_in_with_an_existing_factor(people, audited):
+    key, _ = await _enrolled(VIEWER)
+    async with _client() as owner:
+        assert (await _sign_in(owner, VIEWER)).status_code == 200
+        request = {"currentPassword": PASSWORD, "newPassword": PASSWORD}
+        refused = await owner.post("/api/auth/change-password", json=request)
+        assert refused.status_code == 403
+        assert refused.json()["detail"] == RECENT_FACTOR_REQUIRED
+        reasons = [r["metadata"]["reason"] for r in audited if r["action"] == "account.password.changed"]
+        assert reasons == ["recent_factor_required"]
+        assert (await _passkey_sign_in(owner, key)).status_code == 200
+        assert (await owner.post("/api/auth/change-password", json=request)).status_code == 204
+
+
+async def test_password_change_respects_the_sign_in_wait_and_records_it(people, audited, monkeypatch):
+    from app.api import auth as auth_api
+
+    monkeypatch.setattr(auth_api, "_LOCKOUT_THRESHOLD", 1)
+    async with _client() as owner:
+        assert (await _sign_in(owner, VIEWER)).status_code == 200
+        request = {"currentPassword": "incorrect", "newPassword": PASSWORD}
+        assert (await owner.post("/api/auth/change-password", json=request)).status_code == 401
+        request["currentPassword"] = PASSWORD
+        assert (await owner.post("/api/auth/change-password", json=request)).status_code == 429
+        assert (await _sign_in(owner, VIEWER)).status_code == 429
+    reasons = [r["metadata"]["reason"] for r in audited if r["action"] == "account.password.changed"]
+    assert reasons == ["current_password_incorrect", "locked"]
 
 
 async def test_mandatory_mfa_allows_a_held_session_to_add_only_its_first_factor(people):
@@ -502,11 +557,11 @@ async def test_existing_passkey_proof_expires_between_options_and_save(people):
 
 
 async def test_a_newly_required_factor_is_checked_at_save(people):
-    _, original = await _enrolled(VIEWER)
     async with _client() as client:
         await _sign_in(client, VIEWER)
         options = await client.post(f"{MINE}/options", json={"currentPassword": PASSWORD})
         assert options.status_code == 200
+        _, original = await _enrolled(VIEWER)
         await _set_policy("everyone")
         credential = SoftPasskey().create(options.json()["publicKey"], origin=ORIGIN)
         refused = await client.post(MINE, json={"name": "Spare", "credential": credential})
@@ -598,7 +653,7 @@ async def test_assertion_and_admin_reset_hold_the_enrolment_lock_until_the_sessi
 
 async def test_an_administrator_removes_every_passkey_of_another_account_and_every_session_it_has(people, audited):
     key, _ = await _enrolled(VIEWER)
-    await _enrolled(VIEWER, SoftPasskey())
+    await _enrolled(VIEWER, existing=key)
     async with _client() as by_passkey, _client() as by_password, _client() as admin:
         assert (await _passkey_sign_in(by_passkey, key)).status_code == 200
         assert (await _sign_in(by_password, VIEWER)).status_code == 200
@@ -634,6 +689,7 @@ async def test_a_credential_id_is_kept_whole_up_to_1023_bytes_and_refused_with_a
     async with _client() as client:
         await _sign_in(client, ADMIN)
         assert (await _add(client, longest, name="Longest")).status_code == 201
+        assert (await _passkey_sign_in(client, longest)).status_code == 200
         refused = await _add(client, SoftPasskey(credential_id=os.urandom(1024)), name="Too long")
         assert (refused.status_code, refused.json()["detail"]) == (422, passkeys.too_long(1024))
         assert "1,024 bytes" in refused.json()["detail"] and "1,023" in refused.json()["detail"]
@@ -655,7 +711,7 @@ async def test_a_credential_id_is_kept_whole_up_to_1023_bytes_and_refused_with_a
 
 async def test_a_security_keys_counter_has_to_climb_and_a_synced_passkeys_zero_never_does(people, audited):
     security_key, _ = await _enrolled(ADMIN, SoftPasskey(synced=False))
-    synced, _ = await _enrolled(ADMIN)
+    synced, _ = await _enrolled(ADMIN, existing=security_key)
     async with _client() as client:
         for _ in range(2):
             assert (await _passkey_sign_in(client, security_key)).status_code == 200
@@ -689,7 +745,7 @@ async def test_an_unanswered_challenge_is_swept_when_the_next_of_its_purpose_is_
 
 
 async def _contain(admin: httpx.AsyncClient, owner: httpx.AsyncClient, account_id: str, how: str) -> httpx.Response:
-    """One containment, by an administrator's browser or by the owner's own password session. The password is set
+    """One containment, by an administrator's browser or by the owner's own verified session. The password is set
     to the one it was, so the next test signs in as before: what ends credentials is the act, not the new value."""
     if how == "disable":
         return await admin.patch(f"/api/accounts/{account_id}", json={"status": "disabled"})
@@ -736,11 +792,13 @@ async def test_a_disable_a_reset_and_a_password_change_end_a_passkey_session(peo
     async with _client() as by_passkey, _client() as admin, _client() as owner:
         assert (await _passkey_sign_in(by_passkey, key)).status_code == 200
         assert (await _sign_in(admin, ADMIN)).status_code == 200
-        assert (await _sign_in(owner, VIEWER)).status_code == 200
+        assert (await _passkey_sign_in(owner, key)).status_code == 200
         before, _ = await _generations(people[VIEWER])
         contained = await _contain(admin, owner, people[VIEWER], how)
         assert contained.status_code in (200, 204), contained.text
         assert (await by_passkey.get("/api/auth/me")).status_code == 401
+        if how == "change":
+            assert (await owner.post("/api/auth/logout")).status_code == 204
         after, live = await _generations(people[VIEWER])
         assert after == before + 1 and live == {}
         if how == "disable":
@@ -781,7 +839,7 @@ async def test_a_containment_that_waits_on_a_passkey_sign_in_ends_the_session_it
     create_session = passkeys_api.create_session
     async with _client() as by_passkey, _client() as admin, _client() as owner:
         assert (await _sign_in(admin, ADMIN)).status_code == 200
-        assert (await _sign_in(owner, VIEWER)).status_code == 200
+        assert (await _passkey_sign_in(owner, key)).status_code == 200
         pending: list[asyncio.Task] = []
 
         async def create(db, account, **kwargs):
@@ -806,6 +864,8 @@ async def test_a_containment_that_waits_on_a_passkey_sign_in_ends_the_session_it
         contained = await pending[0]
         assert contained.status_code in (200, 204), contained.text
         assert (await by_passkey.get("/api/auth/me")).status_code == 401
+        if how == "change":
+            assert (await owner.post("/api/auth/logout")).status_code == 204
         assert (await _generations(people[VIEWER]))[1] == {}
 
 
@@ -840,7 +900,7 @@ async def test_a_passkey_sign_in_is_not_held_by_a_locked_second_step_and_leaves_
 
     key, _ = await _enrolled(VIEWER)
     async with _client() as client:
-        await _sign_in(client, VIEWER)
+        assert (await _passkey_sign_in(client, key)).status_code == 200
         totp = pyotp.TOTP((await client.post("/api/auth/mfa/enrol")).json()["secret"])
         assert (await client.post("/api/auth/mfa/confirm", json={"code": totp.now()})).status_code == 200
     await _set_policy("everyone")
@@ -875,7 +935,7 @@ async def test_an_administrators_password_reset_removes_every_passkey_and_audits
     added. Every passkey of the account goes with its sessions and tokens; the owner signs in with the new password
     and adds theirs again."""
     key, _ = await _enrolled(VIEWER)
-    other, _ = await _enrolled(VIEWER, SoftPasskey())
+    other, _ = await _enrolled(VIEWER, existing=key)
     async with _client() as admin:
         await _sign_in(admin, ADMIN)
         assert {r["email"]: r["passkeys"] for r in (await admin.get("/api/accounts")).json()}[VIEWER] == 2

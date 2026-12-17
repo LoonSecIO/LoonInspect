@@ -173,6 +173,12 @@ async def test_a_reset_account_that_was_never_locked_signs_in_with_the_right_cod
 async def test_the_lock_holds_for_an_account_no_administrator_has_reset(accounts):
     owner, other = await accounts("viewer", factor=True), await accounts("viewer", factor=True)
     admin = await accounts("admin")
+    first = await _sign_in(owner.client, owner.email)
+    proof = await owner.client.post(
+        "/api/auth/login/mfa", json={"challenge": first.json()["challenge"], "code": owner.totp.now()}
+    )
+    assert proof.status_code == 200
+    owner.client.headers["X-CSRF-Token"] = owner.client.cookies["loon_csrf"]
     await _lock(owner)
     await _lock(other)
 
@@ -194,7 +200,7 @@ async def test_the_lock_holds_for_an_account_no_administrator_has_reset(accounts
     assert await still_locked(OLD, "198.51.100.33")
 
     # The owner's own change, from the session signed in before the lock, does not end it: that
-    # takes a session and the current password, not another administrator.
+    # takes a recently verified session and the current password, not another administrator.
     changed = await owner.client.post("/api/auth/change-password", json={"currentPassword": OLD, "newPassword": NEW})
     assert changed.status_code == 204, changed.text
     assert await still_locked(NEW, "198.51.100.34")
