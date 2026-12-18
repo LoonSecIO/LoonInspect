@@ -118,7 +118,7 @@ mechanisms that make it hold against §1.
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
   tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16 and 2026-12-17, #1169).
+  2026-12-16, 2026-12-17 and 2026-12-18, #1169).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -126,13 +126,14 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16, #1169).
+  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16 and
+  2026-12-18, #1169).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
   over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16 and 2026-12-17, #1169).
+  2026-12-16, 2026-12-17 and 2026-12-18, #1169).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
-  asked. For an agent, see §9 (2026-12-14, #1136).
+  asked. For an agent, see §9 (2026-12-14, #1136; 2026-12-18, #1169).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
 
 ## 6. The tests each slot ships with, and the ones that guard the whole layer
@@ -405,6 +406,67 @@ agent has shipped.
   the refusal as that call's result, just as the spike's bridge answered `unknown_tool` for any
   tool it had not listed. This narrows the 2026-12-14 entry, which lets the model call the
   tools marked read-only.
+
+Kyle, 2026-12-18, on the always-on design (#1169): how a run calls tools as the person who
+asked, what starts a standing order's run, and what bounds an order and its findings. These
+rulings shape the 1.8.0 release, and the cuts among them are for that release alone, as the
+end of this entry says. They amend the 2026-12-14 entry above where they say so, for the agent
+alone, and settle the two points its P9 ruling left to this design: who else sees a finding,
+and whether an order expires. No agent has shipped.
+
+- **P8, calling a tool as the person who asked.** Each run gets its own short-lived API token,
+  and every tool call goes through the API's existing token sign-in. On every call that path
+  already checks that the account is active, that its password has not changed since the token
+  was made, and what roles the person holds in that tenant today. The token carries read
+  scopes only, expires in minutes, is never returned by any API, is revoked when the run ends,
+  and stays out of the person's token list and counts. This is how the in-process dispatch of
+  the 2026-12-14 entry's P8 ruling acts for the person asking. A new trusted path that hands
+  the API an identity with no token was not chosen. The token's exact shape is still open: the
+  work that builds it proposes the shape and gets a security review of its own, and Kyle
+  confirms the shape before it is built.
+- **P7, what starts a standing order's run.** The schedule only. The 2026-12-14 entry lets an
+  event queue a run for a standing order that asked for it; that is cut from 1.8.0, and no
+  event starts a run in this release.
+- **P7, how often.** Once every 24 hours, fixed. The 2026-12-14 entry gives a standing order a
+  minimum interval between its runs, fixed in code; this fixes the interval itself at 24 hours.
+  If the instance was off when a run was due, it makes one run at the next start, never a
+  backlog.
+- **P9, who sees a finding.** Its author alone, as the 2026-12-14 entry's P9 ruling had it in
+  the interim. An administrator sees that an order exists, with its author, its question, its
+  state and its last outcome, and can stop it, but never sees its findings. This settles the
+  first point that ruling waited on.
+- **P9, expiry.** An order expires 30 days after it was made or renewed, and its author renews
+  it with one press. This settles the second point.
+- **P7, how many, and the budget.** At most 3 active orders for each person and 10 for each
+  tenant. The tenant's daily token budget, which the 2026-12-14 entry fixes in code, is not set
+  now: the agent's measurement run proposes it from real figures, and Kyle rules it before the
+  agent's worker is merged.
+- **P9, what stops an order.** Its author losing their grants or their account, as already
+  ruled: the 2026-12-14 entry's P9 ruling checks the grants on each run, and the token sign-in
+  above refuses a token whose account is not active. In addition, three runs in a row with no
+  checked answer pause it, with the reason shown.
+- **P9, what may become an order.** Only a question that has just produced a checked answer:
+  one that passed the check the 2026-12-15 entry gives the agent's answer.
+- **P5, how long findings are kept.** The latest 30 for each order, deleted with the order. A
+  run whose answer fails the check stores its outcome and no finding.
+- **P5, leaving the product.** In 1.8.0 a finding does not leave the product. The 2026-12-14
+  entry's P5 ruling lets a finding leave as an `advisory: true` event to a destination the
+  tenant opts into, the one exception its P9 ruling makes to a finding going to its author
+  alone. Advisory events to a destination and notifications are both cut from 1.8.0, so a
+  finding is read on the page or not at all.
+- **The switches.** Three layers: the existing AI switch and consent (P6); one new flag for the
+  agent as a whole, so it can be turned off; and one tenant setting an administrator turns on
+  for standing orders, as the 2026-12-14 entry's P9 ruling has it. The new flag adds a row to
+  the release's feature-flag gate.
+- **The name on the page.** A plain word such as "Ask" for 1.8.0. A product name waits for the
+  redesign.
+- **The Mac app.** The agent runs only while the app is open and awake, and the page says so. A
+  run cut off by quitting is recorded as interrupted and asked once at the next start. A login
+  item that keeps the agent running while the app is closed is cut from 1.8.0.
+
+The cuts here are for the 1.8.0 release, not permanent rules: no event starts a run, no finding
+leaves the product, and no login item keeps the Mac app's agent running. Two points stay open
+and come back to Kyle: the run token's exact shape, and the value of the daily token budget.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
