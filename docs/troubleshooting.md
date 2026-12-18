@@ -4697,58 +4697,52 @@ Start in **Settings → AI connections**, with the intended organization selecte
   name-derived label can be an alias; search the upstream project and review its script.
   The investigation records a pinned source revision and never executes that script.
 - **AI is unavailable or returns an unusable result:** open **Settings → AI**, check the
-  enabled provider and loaded model, then send a test prompt. Check the AI feature flag
-  and inference consent in **Settings → Data Sharing**. For Ollama, use its endpoint
-  ending in `/v1`. Retry the investigation after fixing the provider. The plan retains
-  its source evidence when AI cannot select valid review priorities.
+  enabled provider and loaded model, then send a test prompt. Check **AI features** in
+  **Settings → Feature Flags** and inference consent in **Settings → Data Sharing**.
+  For Ollama, use its endpoint ending in `/v1`. Retry after fixing the provider. The
+  plan retains its source evidence when AI cannot select valid review priorities.
 - **Investigation says *AI review priorities were not requested, and nothing from this
   plan was sent to the AI provider*:**
-  the sentence under **Investigation** explains why, and the PDF prints it as
-  *Result* under **Investigation and AI provenance**. It speaks for the AI provider only.
-  The page starts the Installomator check in the same investigation, and by the time the
-  AI step is refused that check has asked GitHub for a label derived from each
-  application's name. Its findings are listed with the plan. If the sentence goes on
-  *the evidence for this
-  plan's … applications is … bytes*, the plan is larger than the selected model's input
-  limit allows. LoonInspect counts one token for each byte, keeps room for its
-  instructions and the reply, and sends a plan whole or not at all. Build a plan with
-  fewer applications, or select a model with a larger input limit in **Settings → AI**,
-  then investigate again. Apple's on-device model on macOS 26 has 4,096 tokens, which
-  leaves room for one application at most and for none that has a catalog source; use
-  another provider for this step. If it goes on
-  *LoonInspect could not verify the selected model's input limit*, follow §13,
-  *Verifying a model’s context limit*. With Ollama, load the selected model and retry. For
-  Apple's on-device model, check the macOS release LoonInspect has for the Mac that runs
-  it. For any other model, enter its verified context limit in **Settings → AI**. Two
-  messages concern the request that reads that limit. Before it sends a plan,
-  an investigation asks the provider for a pinned model's input limit, and that short
-  request counts as an AI request from the account that started the investigation. If
-  the sentence goes on *another AI request from the account that started this
-  investigation was still running*, that account had a question with the model for the
-  whole 60 seconds the investigation waited: an **Explain this** panel, a group proposal,
-  a Prompt bar question in another tab, or a script using one of the account's API
-  tokens (§11 has the same limit for a question). Wait for that answer, then investigate
-  again. If it goes on *that request had no answer in time*, the provider did not answer
-  within a few seconds, or two other AI requests were running, which is as many as
-  LoonInspect sends at a time. This one is not repeated. Wait for other investigations
-  and inventory summaries to finish, then investigate again; if nothing else is running,
-  send a test prompt in **Settings → AI**. If it goes on *the selected provider's card
-  in Settings > AI was saved again or removed while this investigation was running*, an
-  administrator pressed **Save** or **Remove** on that provider's card after the
-  investigation had read it. The investigation checks the card after waiting for the
-  account's other request and again when a model slot opens. Check the selected model
-  and endpoint in **Settings → AI**, then investigate again. If the message says
-  *AI features are off*, ask an administrator to check **Settings → Feature Flags**.
-  If it says *AI inference consent is off*, ask an administrator to check
-  **Settings → Data Sharing**. Retry only if both settings allow AI.
-  A stopped request can count as failed work in **AI Activity** even though the
-  provider received no plan. In every case the
-  plan and any Installomator findings are unchanged, and the share log on
-  **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
-  because none of the plan went to the AI provider. It can show an `ai_model_listing` or
-  `ollama_model_discovery` row for the model's address from the same moment: that is
-  LoonInspect asking the provider for the model's input limit or its loaded models, and it
-  lists no fields because it carries no fleet data.
+  read the reason under **Investigation** or under **Investigation and AI provenance** in
+  the PDF. When started from the page, the separate Installomator check has already asked
+  GitHub for a label derived from each application's name. Its findings stay with the plan.
+  - If you see *the evidence for this plan's … applications is … bytes*, the full plan will
+    not fit. LoonInspect counts one token per byte and reserves room for instructions,
+    framing and the requested reply, including thinking on Anthropic. Build a plan with
+    fewer applications or select a model with a larger input limit in **Settings → AI**.
+  - *LoonInspect could not verify the selected model's input limit* means the model's
+    capacity is unknown. Follow §13, *Verifying a model’s context limit*. Load the
+    selected Ollama model or confirm the host macOS version for Apple's on-device model.
+    For other models, enter the verified context limit in **Settings → AI**.
+  - If *another AI request from the account that started this investigation was still running*,
+    Ollama's loaded-model check could not use this account's turn. Wait for the
+    other request, including one in another tab or a script, then retry.
+  - The words *that request had no answer in time* refer to a pinned model's background input-limit
+    check. It waits up to 60 seconds for one of two slots and gives each provider request
+    five seconds to answer. Wait for other investigations and inventory summaries to
+    finish. If neither is running, send a test prompt in **Settings → AI**.
+  - If the *selected provider's card in Settings > AI was saved again or removed while
+    this investigation was running*, check the selected provider in **Settings → AI**
+    before retrying.
+  - If *AI features are off*, ask an administrator to check **Settings → Feature Flags**.
+    If *AI inference consent is off*, ask an administrator to check **Settings → Data Sharing**.
+    The investigation checks both settings again when a slot opens. Retry only if both allow AI.
+
+  In each case the share log has no `application_patch_plan` row for this attempt.
+  An `ai_model_listing` or `ollama_model_discovery` entry covers model metadata only.
+  AI Activity can count a call stopped before sending as failed work.
+- **An Ollama model is missing from the list in Settings → AI.** If the server log says
+  *Ollama discovery skipped* entries, check that each model ID is a single plain line of
+  at most 200 characters without extra whitespace, hidden characters or model control
+  tokens. Load an eligible model or select a valid fallback in **Settings → AI**.
+- **The model reached its reply token limit** before returning valid priorities. No
+  partial priorities were saved. Try fewer applications if possible or choose another
+  model in **Settings → AI**.
+- **The provider stopped before returning priorities.** The original plan remains usable.
+  If *the provider declined the request*, review the evidence directly or choose another
+  approved model. If *the model used its reply budget while thinking*, try a lower
+  reasoning effort where supported. If *the model reached its context limit*, select a
+  larger window or investigate fewer applications. See §54 for the AI Activity outcomes.
 - **Investigation is interrupted, fails or cannot start:** the application permits two
   concurrent investigations per organization and bounds each to five minutes. Wait for
   a running job to finish. After a restart, reload the plan; after six minutes it marks

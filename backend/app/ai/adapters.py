@@ -70,6 +70,7 @@ import httpx
 
 from app.ai import host_detect
 from app.ai.providers import Wire
+from app.core.ai_model_names import MAX_MODEL_ID_CHARS, valid_ollama_name
 from app.core.context import get_actor
 from app.core.outbound_errors import http_failure, transport_failure
 
@@ -78,6 +79,9 @@ logger = logging.getLogger(__name__)
 ANTHROPIC_VERSION = "2023-06-01"
 # Wall clock for one whole exchange, including waiting for a slot.
 DEFAULT_TIMEOUT_SECONDS = 120.0
+# Background model-limit reads may wait longer for a slot, never longer for a reply.
+BACKGROUND_WINDOW_WAIT_SECONDS = 60
+WINDOW_TIMEOUT_SECONDS = 5
 _CONNECT_TIMEOUT_SECONDS = 10.0
 # Per chunk. The total above is the real bound; this only stops a stalled socket sooner.
 _READ_TIMEOUT_SECONDS = 60.0
@@ -107,7 +111,6 @@ LISTENER_UNCHECKED = (
 # A name the Mac app must resolve to learn whether it means loopback; a dead resolver costs this.
 _RESOLVE_SECONDS = 2.0
 MAX_MODELS_LISTED = 500
-MAX_MODEL_ID_CHARS = 200
 
 OUTCOME_ANSWERED = "answered"
 OUTCOME_EMPTY = "empty"
@@ -128,7 +131,7 @@ _STOPS_WITHOUT_ANSWER = {
 
 # Room for thinking on Anthropic's wire, added to the caller's answer budget (#1145).
 # Thinking counts against ``max_tokens`` and runs unasked on most current models. With
-# only a feature's 180 to 3000 tokens, a reply can stop at the cap before its first word.
+# only a feature's answer budget, a reply can stop at the cap before its first word.
 # Added, not shared, so a feature's budget still means room for its answer. The largest
 # request (the test box's 4096) comes to 16,096: Anthropic's guidance is to stream above
 # about 16,000 output tokens, and this module does not stream.
@@ -251,6 +254,11 @@ def _headers(wire: Wire, api_key: str | None, host_header: str | None = None) ->
     return headers
 
 
+def thinking_tokens(wire: Wire) -> int:
+    """Extra output space to count in both the input check and the outgoing request."""
+    return ANTHROPIC_THINKING_TOKENS if wire is Wire.anthropic_messages else 0
+
+
 def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, str], dict[str, Any]]:
     """The URL, headers and JSON body of a completion. Pure, and the one place either
     request shape is written down."""
@@ -275,7 +283,7 @@ def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, st
         # one, such as Haiku 4.5, now samples at its default rather than the caller's 0.
         body = {
             "model": req.model,
-            "max_tokens": req.max_tokens + ANTHROPIC_THINKING_TOKENS,
+            "max_tokens": req.max_tokens + thinking_tokens(wire),
             "messages": [user],
         }
         if req.reasoning_effort and req.model in _ANTHROPIC_EFFORT_MODELS:
@@ -489,9 +497,8 @@ async def _account_turn(*, background: bool = False):
 
     The account is the authenticated caller (``app.core.context``): a browser session and the
     account's API tokens share one count. Work with no account (the scheduler, the inventory
-    summary worker) and background completions (``CompletionRequest.background``, which the
-    Apple lane already lets interactive calls overtake) are not counted; the two slots still
-    bound them."""
+    summary worker), background completions and their background input-limit reads are
+    not counted. The two slots still bound them."""
     if _turn_taken.get():
         yield
         return
@@ -579,6 +586,7 @@ async def _request(
     json_body: dict[str, Any] | None = None,
     transport: httpx.AsyncBaseTransport | None,
     timeout_seconds: float,
+    background_slot_deadline: float | None = None,
     connect_ip: str | None = None,
     admit_metadata: Callable[[], Awaitable[None]] | None = None,
     on_dispatch: Callable[[], None] | None = None,
@@ -586,9 +594,14 @@ async def _request(
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
     limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
+    loop = asyncio.get_running_loop()
+    waiting = background_slot_deadline is not None
     try:
-        async with asyncio.timeout(timeout_seconds):
-            async with _account_turn(), _wire_slots():
+        async with asyncio.timeout_at(background_slot_deadline if waiting else loop.time() + timeout_seconds) as deadline:
+            async with _account_turn(background=waiting), _wire_slots():
+                if waiting:
+                    waiting = False
+                    deadline.reschedule(loop.time() + timeout_seconds)
                 # Asked holding the slot, so the answer is as fresh as it can be when the request
                 # leaves; before the body is built, so a refusal has built and sent nothing.
                 connect_ip = await _proven_listener(url, connect_ip)
@@ -624,6 +637,8 @@ async def _request(
                             body=b"".join(chunks),
                         )
     except TimeoutError as exc:
+        if waiting:
+            raise AdapterError("timeout", "no AI request slot became available in time") from exc
         raise AdapterError("timeout", f"no complete reply within {timeout_seconds:g} s") from exc
     except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
         raise AdapterError("timeout", f"the endpoint stalled ({type(exc).__name__})") from exc
@@ -838,18 +853,24 @@ def positive_window(value):
     return value if type(value) is int and value > 0 else None
 
 
-async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False):
+async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False, background=False):
     """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
     if wire is Wire.anthropic_messages and model in {".", ".."}:
         return None
 
+    # The optional Ollama probe and the models endpoint share one deadline for capacity.
+    slot_deadline = asyncio.get_running_loop().time() + BACKGROUND_WINDOW_WAIT_SECONDS if background else None
+
     async def metadata(url, api_key):
+        if slot_deadline is not None and asyncio.get_running_loop().time() >= slot_deadline:
+            raise AdapterError("timeout", "no AI request slot became available in time")
         reply = await _request(
             "GET",
             url,
             headers=_headers(wire, api_key, host),
             transport=transport,
-            timeout_seconds=5,
+            timeout_seconds=WINDOW_TIMEOUT_SECONDS,
+            background_slot_deadline=slot_deadline,
             admit_metadata=admit_metadata,
         )
         return _json_or_raise(reply)
@@ -911,15 +932,25 @@ async def discover_ollama(
             raise AdapterError("malformed", "Ollama discovery returned an unexpected response.")
         return payload
 
-    def models(payload):
-        entries = payload.get("models")
+    async def models(path):
+        entries = (await fetch(path)).get("models")
         if not isinstance(entries, list):
             raise AdapterError("malformed", "Ollama did not return its model list.")
-        return {
-            entry["name"]: entry
-            for entry in entries[:MAX_MODELS_LISTED]
-            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and 0 < len(entry["name"]) <= MAX_MODEL_ID_CHARS
-        }
+        eligible = {}
+        skipped = 0
+        for entry in entries[:MAX_MODELS_LISTED]:
+            if isinstance(entry, dict) and valid_ollama_name(entry.get("name")):
+                eligible[entry["name"]] = entry
+            else:
+                skipped += 1
+        if skipped:
+            logger.warning(
+                "Ollama discovery skipped %d entries with invalid model IDs from %s. "
+                "Check model names in Settings > AI (troubleshooting §30).",
+                skipped,
+                path,
+            )
+        return eligible
 
     async def compatible(name):
         try:
@@ -933,8 +964,8 @@ async def discover_ollama(
 
     try:
         async with asyncio.timeout(15):
-            running = models(await fetch("/api/ps"))
-            installed = models(await fetch("/api/tags")) if preview else {}
+            running = await models("/api/ps")
+            installed = await models("/api/tags") if preview else {}
             ordered = dict.fromkeys([*policy.get("preferences", []), *sorted(running)])
             response = {
                 "model": None,
@@ -951,7 +982,7 @@ async def discover_ollama(
                         response["contextTokens"] = window
                     return {**response, "model": name, "digest": entry.get("digest"), "reason": "loaded"}
             fallback = policy.get("fallback")
-            if fallback and fallback not in running and await compatible(fallback):
+            if valid_ollama_name(fallback) and fallback not in running and await compatible(fallback):
                 return {**response, "model": fallback, "digest": installed.get(fallback, {}).get("digest"), "reason": "fallback"}
             return response
     except TimeoutError as exc:

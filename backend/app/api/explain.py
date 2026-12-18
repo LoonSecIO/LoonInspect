@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError
+from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError, thinking_tokens
 from app.ai.changes_prompt import CALL_TIMEOUT_SECONDS
 from app.ai.explain_evidence import KINDS, EvidenceKind, Source, build_evidence, disclosure_by_source
 from app.ai.providers import Provider
@@ -233,7 +233,7 @@ async def complete_click(db, answer, deadline, refresh):
         if fresh.provider != provider or latest is None or latest.updated_at != config.updated_at:
             raise FactsOnly("unreachable")
         answer.omittedFacts = sum(fact.model_eligible for fact in evidence.facts)
-        rendered = evidence.for_model(context_tokens=window, reserve_tokens=RESERVE_TOKENS)
+        rendered = evidence.for_model(context_tokens=window, reserve_tokens=RESERVE_TOKENS + thinking_tokens(wire))
         answer.omittedFacts = json.loads(rendered.data)["omitted"]
         if not rendered.fields:
             raise FactsOnly("budget_exhausted" if answer.omittedFacts else None)

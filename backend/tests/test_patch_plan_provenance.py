@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app.ai.adapters import OUTCOME_ANSWERED
+from app.ai.adapters import MAX_MODEL_ID_CHARS, OUTCOME_ANSWERED
 from app.ai.providers import Wire
 from app.core import patch_plan_pdf, patch_plan_research, patch_plans
 from app.core.provenance import source_url
@@ -131,7 +131,16 @@ def test_redaction_targets_named_urls_only_and_keeps_safe_report_checksums():
 
 def test_pdf_render_boundary_removes_historical_urls_and_uses_the_same_display_digest(monkeypatch):
     plan = saved_plan()
+    # The first read caps a legacy name on a space. Preparing it for the PDF must keep the same digest.
+    prefix = "m" * (MAX_MODEL_ID_CHARS - 1)
+    stored = {"status": "completed", "promptSha256": "a" * 64, "priorities": {APP: [1, 3]}}
+    plan.research["ai"] = {**stored, "requestedModel": "requested\nmodel\u200b", "reportedModel": prefix + " hidden tail"}
+    original = deepcopy(vars(plan))
     safe = patch_plans.plan_output(plan)
+    assert safe["research"]["ai"] == {**stored, "requestedModel": "requested model", "reportedModel": prefix}
+    assert safe["revision"] == plan.revision
+    assert patch_plans.report_presentation(safe) == safe
+    assert vars(plan) == original
     raw_report = {**safe, "snapshot": plan.snapshot, "research": plan.research, "sha256": "stale-raw-digest"}
     paragraphs = []
     real_paragraph = patch_plan_pdf.Paragraph
@@ -145,7 +154,37 @@ def test_pdf_render_boundary_removes_historical_urls_and_uses_the_same_display_d
     rendered_text = "\n".join(paragraphs)
     assert SECRET not in rendered_text and "stale-raw-digest" not in rendered_text
     assert SAFE_URL in rendered_text and safe["sha256"] in rendered_text
+    assert "Requested model: requested model" in rendered_text and f"Reported model: {prefix}" in rendered_text
+    assert "hidden tail" not in rendered_text
     assert SECRET in json.dumps(raw_report), "rendering must not rewrite a held snapshot"
+
+
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        ("refused", "Provider declined the request"),
+        ("budget_exhausted_thinking", "Reply budget used while thinking"),
+        ("context_window_exceeded", "Model context limit reached"),
+    ],
+)
+def test_pdf_names_the_provider_stop_without_changing_the_saved_status(monkeypatch, status, label):
+    plan = saved_plan()
+    detail = patch_plan_research.STOP_DETAILS[status]
+    plan.research["ai"] = {"status": status, "detail": detail}
+    report = patch_plans.plan_output(plan)
+    paragraphs = []
+    paragraph = patch_plan_pdf.Paragraph
+
+    def capture(text, *args, **kwargs):
+        paragraphs.append(text)
+        return paragraph(text, *args, **kwargs)
+
+    monkeypatch.setattr(patch_plan_pdf, "Paragraph", capture)
+    assert patch_plan_pdf.render_pdf(report).startswith(b"%PDF")
+    rendered = "\n".join(paragraphs)
+    assert f"AI status: {label}" in rendered and f"AI status: {status}" not in rendered
+    assert "source-backed plan is unchanged" in rendered
+    assert report["research"]["ai"] == plan.research["ai"] == {"status": status, "detail": detail}
 
 
 async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkeypatch):
@@ -184,7 +223,7 @@ async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkey
     result = await patch_plan_research.ai_priorities(db, plan.snapshot, "openai_compatible")
     assert result["status"] == "completed"
     assert SECRET not in captured[0] and SAFE_URL in captured[0]
-    assert json.loads(captured[0])[0]["options"][0]["reference"] == "title"
+    assert json.loads(captured[0])["applications"][0]["options"][0]["reference"] == "title"
     assert SECRET in json.dumps(plan.snapshot)
 
 
