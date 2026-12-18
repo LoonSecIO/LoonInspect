@@ -161,7 +161,7 @@ export function ApplicationRecordPage() {
         )}
       </p>
 
-      <CorpusBanner corpusAsOf={current.value.corpusAsOf} t={t} />
+      <CorpusBanner corpusAsOf={current.value.corpusAsOf} t={t} locale={locale} />
 
       <section className="space-y-2">
         <h3 className="text-lg font-semibold">{tr.spreadHeading}</h3>
@@ -198,7 +198,7 @@ export function ApplicationRecordPage() {
                   </td>
                   <td className="px-4 py-2 tabular-nums">{row.deviceCount}</td>
                   <td className="px-4 py-2">
-                    <PatchAnswerCell answer={row} t={t} showTitles />
+                    <PatchAnswerCell answer={row} t={t} locale={locale} showTitles />
                   </td>
                   <td className="px-4 py-2">
                     <LatestCell answer={row} t={t} />
@@ -207,7 +207,7 @@ export function ApplicationRecordPage() {
                     {/* Legal here and only here: each row is one build at key_full grain.
                         Which is also what makes the update line legal (#482): the target is
                         THIS build's, formed from its own name and the release Jamf names. */}
-                    <AssessmentCell vuln={row.vuln} t={t} row={row} />
+                    <AssessmentCell vuln={row.vuln} t={t} locale={locale} row={row} />
                   </td>
                   <td className="px-4 py-2">{formatDay(row.firstSeenAt)}</td>
                   <td className="px-4 py-2">{formatDay(row.lastSeenAt)}</td>

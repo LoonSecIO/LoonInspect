@@ -216,6 +216,7 @@ export function JamfPatchDetailPage() {
                               <AssessmentCell
                                 vuln={title.versionVulns[row.version] ?? { assessment: "unknown_app", corpusAsOf }}
                                 t={t}
+                                locale={locale}
                               />
                             </td>
                           )}
@@ -233,7 +234,7 @@ export function JamfPatchDetailPage() {
                 <p className="text-sm text-muted-foreground">
                   {corpusAsOf === null
                     ? t.jamfPatch.detail.vulnerabilityOff
-                    : t.jamfPatch.detail.vulnerabilityGrain(formatCorpusDate(corpusAsOf))}
+                    : t.jamfPatch.detail.vulnerabilityGrain(formatCorpusDate(corpusAsOf, locale))}
                 </p>
               </>
             )}

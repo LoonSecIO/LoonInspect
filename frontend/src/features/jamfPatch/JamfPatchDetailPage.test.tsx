@@ -35,6 +35,14 @@ async function open() {
   return within(screen.getByRole("table")).getAllByRole("row").slice(1).map(row => [...(row as HTMLTableRowElement).cells].map(cell => cell.textContent));
 }
 
+it.each([["en", en, "11/28/2026"], ["de", de, "28.11.2026"]] as const)("dates each version and its corpus note in %s", async (language, t, date) => {
+  locale.current = language;
+  api.getJamfPatchTitle.mockResolvedValue({ ...title, corpusAsOf: "2026-11-28" });
+  await open();
+  expect(screen.getAllByText(t.vulnerabilities.notInCorpusOf(date))).toHaveLength(2);
+  expect(screen.getByText(t.jamfPatch.detail.vulnerabilityGrain(date))).toBeTruthy();
+});
+
 it("dates a build out by its days limit in German, in its table row and its chart tooltip alike", async () => {
   locale.current = "de";
   const sentence = "Außerhalb der Richtlinie seit 10.11.2026: eine neuere Version ist seit 45 Tagen geführt (Grenze 30)";

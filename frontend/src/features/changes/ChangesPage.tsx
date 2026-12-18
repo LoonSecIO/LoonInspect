@@ -249,8 +249,8 @@ export function ChangesPage() {
     const of: Partial<Record<keyof ChangeFilters, (value: string) => string>> = {
       attributeKey: value => t.nav.attributes + ": " + value,
       deviceScope: () => t.scopeBar.title,
-      since: (value) => tc.sinceChip(new Date(value).toLocaleString()),
-      until: (value) => `${tc.historical.end}: ${new Date(value).toLocaleString()}`,
+      since: (value) => tc.sinceChip(new Date(value).toLocaleString(locale)),
+      until: (value) => `${tc.historical.end}: ${new Date(value).toLocaleString(locale)}`,
       trigger: (value) => words.trigger(tc.triggers[value] ?? value),
       changeId: value => t.nav.changes + " #" + value,
       spanId: () => words.span,
@@ -273,7 +273,7 @@ export function ChangesPage() {
       chips.push({ key: "subjectKind", label: `${tc.historical.subjectKind}: ${tc.historical.subjectKinds[filters.subjectKind] ?? filters.subjectKind}` });
     }
     return chips;
-  }, [filters, tc, t, departmentNames, userFilter, scopeInPanel]);
+  }, [filters, tc, t, locale, departmentNames, userFilter, scopeInPanel]);
 
   const sectionLabels = useMemo(
     () => ({

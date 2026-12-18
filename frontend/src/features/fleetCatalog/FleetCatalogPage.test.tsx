@@ -14,10 +14,10 @@ import type { FleetCatalog, FleetCatalogState, FleetCatalogTitle, FleetTitleHist
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 
-vi.mock("@/i18n/LocaleContext", async () => {
-  const { en: t } = await import("@/i18n/en");
-  return { useLocale: () => ({ t, locale: "en" }) };
-});
+const language = vi.hoisted(() => ({ current: "en" as "en" | "de" }));
+vi.mock("@/i18n/LocaleContext", () => ({
+  useLocale: () => ({ t: language.current === "de" ? de : en, locale: language.current })
+}));
 
 const api = vi.hoisted(() => ({
   getFleetCatalog: vi.fn(),
@@ -120,6 +120,7 @@ async function open(answer: FleetCatalog) {
 }
 
 beforeEach(() => {
+  language.current = "en";
   refreshed.mockReset();
   permission.held = true;
   api.getFleetCatalog.mockReset();
@@ -130,6 +131,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the Fleet catalog tab", () => {
+  it.each(["en", "de"] as const)("dates the catalog read and version change in %s", async locale => {
+    language.current = locale;
+    await open(catalog());
+    expect(screen.getByRole("status").textContent).toContain(new Date(READ.checkedAt!).toLocaleString(locale));
+    expect(screen.getByText("Alpha").closest("tr")?.textContent).toContain(new Date(ALPHA.versionChangedAt!).toLocaleString(locale));
+  });
+
   it("says the catalog has not been read yet, which is not an empty catalog, and offers the check", async () => {
     await open(catalog({ state: null, items: [], total: 0, installedTitles: 0 }));
 

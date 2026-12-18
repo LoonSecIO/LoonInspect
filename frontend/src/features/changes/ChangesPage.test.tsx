@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ExplainMenuProvider } from "@/features/explain/ExplainMenu";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
@@ -41,6 +42,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); vi.resetAllMocks(); });
 
 describe("Changes deterministic filters", () => {
+  it.each(["en", "de"])("formats both time filters in %s", async locale => {
+    localStorage.setItem("locale", locale);
+    const words = (locale === "de" ? de : en).changes;
+    const since = row.observedAt, until = row.collectedAt;
+    open("?" + new URLSearchParams({ since, until }));
+    expect(await screen.findByText(words.sinceChip(new Date(since).toLocaleString(locale)))).toBeTruthy();
+    expect(screen.getByText(words.historical.end + ": " + new Date(until).toLocaleString(locale))).toBeTruthy();
+  });
+
   it("answers exact OS changed-to with AI disabled, local bounds, evidence, counts and browser history", async () => {
     open("?artifact=Synthetic+App&level=low&spanId=synthetic-link");
     await screen.findByRole("option", { name: "Operating system" });

@@ -7,17 +7,17 @@ import { useIntelligenceStore } from "@/features/system/intelligenceStore";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
-import { formatCorpusDate } from "./types";
 import { CorpusBanner } from "./AppAssessment";
 
 vi.mock("@/features/auth/store", () => ({ useHasPermission: vi.fn() }));
 afterEach(() => { cleanup(); useIntelligenceStore.setState({ enabled: false, receipts: false }); });
 
 describe.each([en, de])("vulnerability access guidance", t => {
+  const locale = t === de ? "de" : "en";
   function show(date: string | null, canReadSettings: boolean) {
     vi.mocked(useHasPermission).mockReturnValue(canReadSettings);
-    window.localStorage.setItem("locale", t === de ? "de" : "en");
-    render(<MemoryRouter><LocaleProvider><CorpusBanner corpusAsOf={date} t={t} /></LocaleProvider></MemoryRouter>);
+    window.localStorage.setItem("locale", locale);
+    render(<MemoryRouter><LocaleProvider><CorpusBanner corpusAsOf={date} t={t} locale={locale} /></LocaleProvider></MemoryRouter>);
     if (!date) fireEvent.click(screen.getByText(t.vulnerabilities.whySummary));
   }
 
@@ -45,7 +45,7 @@ describe.each([en, de])("vulnerability access guidance", t => {
 
   it("shows a dated assessment without setup instructions once data is available", () => {
     show("2026-11-28", true);
-    expect(screen.getByText(t.vulnerabilities.corpusHeading(formatCorpusDate("2026-11-28")))).toBeTruthy();
+    expect(screen.getByText(t.vulnerabilities.corpusHeading(locale === "de" ? "28.11.2026" : "11/28/2026"))).toBeTruthy();
     expect(screen.queryByText(t.vulnerabilities.whySummary)).toBeNull();
   });
 });
