@@ -6,14 +6,20 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
   way the product's pages do: a Mac by its hostname, a connection by its name, an inventory run by
   its connection and start time.
 - A count cites a filtered list's `total` or a count a record holds, never the rows the model saw.
-- "There are none" cites a `total` of 0 or a count of 0 a record holds, never an empty page.
+- "There are none" cites a `total` of 0 or a count of 0 a record holds, never an empty page. A
+  zero whose record says how much it covers (Macs with apps outside the corpus, builds a capped
+  list left out) is written with that coverage, or refused when the record does not hold it.
 - A reason cites the field that holds it, and code writes that field's text.
 - The model's own words are only a likely cause, kept apart and marked as the model's. They hold
-  no number, because code writes every number, and repeat no tool value at length.
+  no number, because code writes every number, and repeat no tool value at length. The one token
+  with a digit they may hold is a Mac's hostname or serial number that a tool result holds.
 - Anything else is refused, and the refusal names its reason.
 
 A model proposes an answer as one JSON object, `ProposedAnswer`. `check_answer` reads it against
 the run's `ToolResult`s and returns a `CheckedAnswer`. No model call, no database, no network.
+A written fact's `text` holds tool values and the product's field names only; the call it came
+from, with the model's arguments, travels apart in `source` as escaped JSON. A refusal's message
+holds none of the model's words.
 `checked_reply` in `app/summaries/evidence.py` is the one-sentence features' check and stays theirs.
 """
 
@@ -54,6 +60,7 @@ Reason = Literal[
     "not_zero",
     "empty_page",
     "not_a_reason",
+    "unqualified_zero",
     "cause_too_long",
     "cause_not_plain",
     "cause_has_number",
@@ -128,7 +135,10 @@ class WrittenFact(BaseModel):
     record: str  # the record's name, as code wrote it
     field: str
     value: str | int | float | bool
-    text: str  # the line code wrote
+    # What a zero leaves out, from the same record: field -> value, written into `text` too.
+    coverage: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    text: str  # the line code wrote: tool values and field names, never the model's words
+    source: str  # the call it came from, its arguments as escaped JSON: "call 2: list_runs {...}"
     call: int
     tool: str
     arguments: dict[str, Any]
@@ -167,7 +177,8 @@ class _Refused(Exception):
 
 # What each record is, how a citation finds it, what it counts and which field holds a reason.
 # `keys` find a record by its name (compared without case), `ids` by its identifier exactly.
-# A count path ending in `*` takes any one more key.
+# A count path ending in `*` takes any one more key. `coverage` maps a count whose zero is not a
+# clean bill on its own to the fields of the same record that say what it leaves out.
 _KINDS: dict[str, dict[str, Any]] = {
     "mac": {
         "keys": ("hostname", "serialNumber"),
@@ -178,6 +189,11 @@ _KINDS: dict[str, dict[str, Any]] = {
             "pagination.apps.total",
             "pagination.extensionAttributes.total",
         ),
+        # A Mac whose apps are all outside the corpus has none with findings (DeviceVulnAppsOut).
+        "coverage": {
+            "vulnApps.withFindings": ("vulnApps.outsideCorpus",),
+            "vulnApps.onKev": ("vulnApps.outsideCorpus",),
+        },
     },
     "app": {
         "keys": ("name", "bundleId"),
@@ -200,6 +216,10 @@ _KINDS: dict[str, dict[str, Any]] = {
             "vulnerabilities.unknownBuildCount",
             "vulnerabilities.counts.*",
         ),
+        # Known findings per assessed build (ApplicationRisk): unassessed builds count nothing.
+        "coverage": {
+            "vulnerabilities.counts.*": ("vulnerabilities.assessment", "vulnerabilities.devicesWithUnknownBuilds"),
+        },
     },
     "build": {
         "keys": ("version", "shortVersion"),
@@ -215,6 +235,12 @@ _KINDS: dict[str, dict[str, Any]] = {
     "vulnerability": {
         "call": True,
         "counts": ("truncatedBuilds", "detected.devicesOpen", "detected.devicesEver", "buildsPagination.total"),
+        # A capped id list leaves builds named nowhere; the caveat rides an empty answer too.
+        "coverage": {
+            "buildsPagination.total": ("truncatedBuilds",),
+            "detected.devicesOpen": ("truncatedBuilds",),
+            "detected.devicesEver": ("truncatedBuilds",),
+        },
     },
     "corpus": {"call": True},
     "instance": {"call": True, "reasons": ("updates.reason",)},
@@ -247,14 +273,18 @@ _SITES: dict[str, dict[str, str]] = {
     "get_posture": {"": "list", "items": "metric"},
 }
 
-_NUMBER = re.compile(r"(?<![\w-])\d+(?:[.,:]\d+)*(?![\w-])")
+_DIGITS = re.compile(r"\S*\d\S*")
+_EDGES = "\"'`()[]{}<>.,;:!?*\u2018\u2019\u201c\u201d"
+_MAC_NAMES = ("hostname", "serialNumber", "deviceLabel", "subjectLabel")
 _NUMBER_WORD = re.compile(
-    r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
+    r"\b(?:zero|one|two|twice|thrice|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
     r"|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?"
     r"|dozens?)\b",
     re.IGNORECASE,
 )
 _WORD = re.compile(r"[^\W_]+")
+# The answer's own key names: a refusal names where the shape broke with these and list places only.
+_SHAPE_KEYS = frozenset({"facts", "likely_cause", "kind", "cites", "says", "call", "record", "within", "field"})
 
 
 def check_answer(proposed: str, results: Sequence[ToolResult]) -> CheckedAnswer:
@@ -292,14 +322,20 @@ def _parse(proposed: str) -> ProposedAnswer:
 
     try:
         data = json.loads(proposed, object_pairs_hook=unique)
-    except ValueError as exc:
+    except ValueError as exc:  # the decoder's own words: a position, never the text
         raise _Refused("unparsable", f"The answer is not one JSON object in the answer's shape: {exc}.") from None
+    except RecursionError:
+        raise _Refused("unparsable", "The answer is not one JSON object in the answer's shape: it nests too deep.") from None
     try:
         return ProposedAnswer.model_validate(data)
     except ValidationError as exc:
-        # The location and the rule only: the input is the model's, and it stays out of the message.
+        # The location and the rule only: the input is the model's, and so is a key the shape does
+        # not have, so both stay out of the message.
         first = exc.errors()[0]
-        where = ".".join(str(part) for part in first["loc"]) or "the answer"
+        parts = [
+            part if isinstance(part, int) or part in _SHAPE_KEYS else "(a key the shape does not have)" for part in first["loc"]
+        ]
+        where = ".".join(str(part) for part in parts) or "the answer"
         raise _Refused("unparsable", f"The answer is not in the answer's shape at {where}: {first['msg']}.") from None
 
 
@@ -314,11 +350,20 @@ def _connection_names(results: Any) -> dict[Any, str]:
     return names
 
 
-def _describe(result: ToolResult) -> str:
-    if not result.arguments:
-        return result.tool
-    shown = ", ".join(f"{key}={_text(value)}" for key, value in sorted(result.arguments.items()))
-    return f"{result.tool} with {shown}"
+def _source(result: ToolResult) -> str:
+    """The call a fact came from. Its arguments are the model's, so they travel as escaped JSON,
+    apart from the fact's text: two filters stay two, and no argument can start a line."""
+    return f"call {result.call}: {result.tool} {json.dumps(result.arguments, sort_keys=True, ensure_ascii=True)}"
+
+
+def _identity(identity: Any) -> str:
+    """An entry's identity as the Changes page reads it (features/changes/render.ts, identityOf)."""
+    if not isinstance(identity, dict):
+        return ""
+    for key in ("name", "username", "groupId", "profileIdentifier", "definitionId", "commonName"):
+        if identity.get(key) is not None:
+            return str(identity[key])
+    return " ".join(str(value) for value in identity.values())
 
 
 def _text(value: Any) -> str:
@@ -340,7 +385,9 @@ def _name(kind: str, record: dict, outer: dict | None, result: ToolResult, names
     if kind == "mac":
         return str(record.get("hostname"))
     if kind in ("app", "attribute"):
-        return f"{record.get('name')} on {outer.get('hostname') if outer else None}"
+        # The device page shows an unnamed attribute by its definition ID (DevicePage.tsx).
+        label = record.get("name") or f"{record.get('definitionId')} (no name)"
+        return f"{label} on {outer.get('hostname') if outer else None}"
     if kind == "build":
         return f"{record.get('name')} {record.get('version')}"
     if kind == "run":
@@ -353,14 +400,18 @@ def _name(kind: str, record: dict, outer: dict | None, result: ToolResult, names
             )
         return f"the {connection} run started {record.get('startedAt')}"
     if kind == "change":
+        # The row's id keeps the citation stable, and the field or entry tells apart two changes to
+        # one Mac's section seen at once, as the Changes page's What column does (render.ts, whatOf).
         subject = record.get("subjectLabel") or record.get("subjectId")
-        return f"{subject}: {record.get('section')} change observed {record.get('observedAt')}"
+        what = record.get("field") or record.get("entryLabel") or _identity(record.get("entryIdentity"))
+        section = f"{record.get('section')} {what}" if what else str(record.get("section"))
+        return f"change {record.get('id')} on {subject} ({section}, observed {record.get('observedAt')})"
     if kind == "alert":
         return f"{record.get('appName')} alert on {record.get('deviceLabel')}"
     if kind == "metric":
         return f"{record.get('key')} captured {record.get('capturedAt')}"
     if kind == "vulnerability":
-        return str(result.arguments.get("finding_id"))
+        return str(result.arguments.get("finding_id"))  # the tool's FindingID validated it
     if kind == "corpus":
         return "the vulnerability corpus"
     if kind == "instance":
@@ -369,7 +420,7 @@ def _name(kind: str, record: dict, outer: dict | None, result: ToolResult, names
         return "SIEM delivery"
     if kind in ("connection", "application"):
         return str(record.get("name"))
-    return _describe(result)  # a list, named by its call
+    return f"{result.tool} (call {result.call})"  # a list, named by its call; `source` holds the filters
 
 
 def _locate(citation: Citation, result: ToolResult, names: dict[Any, str]) -> tuple[str, dict, str]:
@@ -486,26 +537,51 @@ def _write(fact: ProposedFact, calls: dict[int, ToolResult], names: dict[Any, st
         raise _Refused("not_a_reason", f"{citation.field} is not a field that holds a reason.")
     if fact.says is not None and not _agrees(fact.says, value):
         raise _Refused("mismatch", f"The fact's value is not what {citation.field} holds in the cited record.")
+    coverage = _coverage(spec, record, citation.field, value)
     shown = _text(value)
+    held = "; ".join(f"{field} is {_text(item)}" for field, item in coverage.items())
     lines = {
-        "value": f"{name}: {citation.field} is {shown}",
-        "count": f"{name}: {citation.field} {shown}",
-        "none": f"{name}: none ({citation.field} is 0)",
+        "value": f"{name}: {citation.field} is {shown}" + (f" ({held})" if held else ""),
+        "count": f"{name}: {citation.field} {shown}" + (f" ({held})" if held else ""),
+        "none": f"{name}: none ({citation.field} is 0" + (f"; {held}" if held else "") + ")",
         "reason": f"{name}: {citation.field}: {shown}",
     }
-    text = lines[fact.kind]
-    if not spec.get("call"):
-        text += f" (from {_describe(result)})"
     return WrittenFact(
         kind=fact.kind,
         record=name,
         field=citation.field,
         value=value,
-        text=text,
+        coverage=coverage,
+        text=lines[fact.kind],
+        source=_source(result),
         call=result.call,
         tool=result.tool,
         arguments=result.arguments,
     )
+
+
+def _coverage(spec: dict, record: dict, path: str, value: Any) -> dict[str, str | int | float | bool]:
+    """For a zero that is not a clean bill on its own, the record's fields that say what it leaves
+    out. A zero whose record does not hold them is refused: it would read as a clean bill."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value != 0:
+        return {}
+    held: dict[str, str | int | float | bool] = {}
+    for pattern, fields in spec.get("coverage", {}).items():
+        if not _matches(path, (pattern,)):
+            continue
+        for field in fields:
+            try:
+                item = _field(record, field)
+            except _Refused:
+                item = None
+            if item is None or isinstance(item, dict | list):
+                raise _Refused(
+                    "unqualified_zero",
+                    f"{path} is 0, but the cited record does not hold {field}, which says what that zero leaves "
+                    "out; without it a zero reads as a clean bill.",
+                )
+            held[field] = item
+    return held
 
 
 def _agrees(says: str, value: str | int | float | bool) -> bool:
@@ -526,18 +602,16 @@ def _agrees(says: str, value: str | int | float | bool) -> bool:
 
 
 def _same_time(says: str, held: str) -> bool:
+    """A time that cannot be held in UTC, such as the year 1 an hour east of it, agrees with nothing."""
     try:
         moment = datetime.fromisoformat(held)
-    except ValueError:
-        return False
-    moment = moment.astimezone(UTC) if moment.tzinfo else moment
-    try:
+        moment = moment.astimezone(UTC) if moment.tzinfo else moment
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", says):
             return date.fromisoformat(says) == moment.date()
         other = datetime.fromisoformat(says)
-    except ValueError:
+        other = other.astimezone(UTC) if other.tzinfo else other
+    except (ValueError, OverflowError):
         return False
-    other = other.astimezone(UTC) if other.tzinfo else other
     return (other.tzinfo is None) == (moment.tzinfo is None) and other.replace(microsecond=0) == moment.replace(microsecond=0)
 
 
@@ -550,11 +624,16 @@ def _cause(text: str | None, results: Any) -> LikelyCause | None:
     text = " ".join(text.split())
     if len(text) > CAUSE_CHARS:
         raise _Refused("cause_too_long", f"The likely cause is {len(text)} characters; the most is {CAUSE_CHARS}.")
-    words = _WORD.findall(text.casefold())
-    if _NUMBER.search(text) or _NUMBER_WORD.search(text):
+    held = [result.result for result in results if result.ok]
+    macs = {name.casefold() for name in _mac_names(held)}
+    for token in _DIGITS.findall(text):
+        core = re.sub(r"['\u2019]s$", "", token.strip(_EDGES)).strip(_EDGES)
+        if core.casefold() not in macs:
+            raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
+    if _NUMBER_WORD.search(text):
         raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
-    runs = _runs(words)
-    for value in _strings([result.result for result in results if result.ok]):
+    runs = _runs(_WORD.findall(text.casefold()))
+    for value in _strings(held):
         if runs.intersection(_runs(_WORD.findall(value.casefold()))):
             raise _Refused(
                 "cause_repeats_tool_value",
@@ -562,6 +641,19 @@ def _cause(text: str | None, results: Any) -> LikelyCause | None:
                 "what a tool returned; the model's words may not.",
             )
     return LikelyCause(text=text)
+
+
+def _mac_names(value: Any) -> list[str]:
+    """Every Mac's hostname and serial number the results hold: the names a likely cause may use."""
+    if isinstance(value, dict):
+        return [
+            name
+            for key, item in value.items()
+            for name in ([item] if key in _MAC_NAMES and isinstance(item, str) else _mac_names(item))
+        ]
+    if isinstance(value, list):
+        return [name for item in value for name in _mac_names(item)]
+    return []
 
 
 def _runs(words: list[str]) -> set[tuple[str, ...]]:

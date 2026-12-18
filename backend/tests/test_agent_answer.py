@@ -3,8 +3,9 @@
 The results below mirror the spike's synthetic fleet (`docs/spikes/agent-tool-calls.md`, tag
 `spike-agent-tool-calls-2026-12`): 24 invented Macs, ids 1 to 24 in the order the spike seeded
 them. Its result files keep each run's calls and reply but not what the calls returned, so each
-result here is rebuilt from the fleet's definition, holding the records a citation reaches. Hashes
-and run ids are placeholders. Pure; no database, no network.
+result here is rebuilt from the fleet's definition and the product's schemas, holding the records a
+citation reaches. As Jamf reports them, builds carry a `version` and no `shortVersion`. Hashes and
+run ids are placeholders. Pure; no database, no network.
 """
 
 from __future__ import annotations
@@ -99,7 +100,7 @@ _CHROME_OLD = {
     "name": "Google Chrome.app",
     "bundleId": "com.google.Chrome",
     "version": "127.0.6533.120",
-    "shortVersion": "127.0.6533.120",
+    "shortVersion": None,  # Jamf's inventory reports one version (app/mdm/jamf/client.py)
     "deviceCount": 6,
     "vuln": {
         "assessment": "covered",
@@ -177,12 +178,12 @@ _RIGHT = {
     "q01": (
         [_call(1, "list_devices", _page([_mac(1), _mac(2), _mac(9), _mac(15)]), os_version="26.0", os_version_operator="lt")],
         [_fact("count", 1, "total", says="4")],
-        ["list_devices with os_version=26.0, os_version_operator=lt: total 4"],
+        ["list_devices (call 1): total 4"],
     ),
     "q08": (
         [_call(1, "list_applications", _page([_CHROME]), q="Chrome")],
         [_fact("count", 1, "deviceCount", record="Google Chrome.app", says="24")],
-        ["Google Chrome.app: deviceCount 24 (from list_applications with q=Chrome)"],
+        ["Google Chrome.app: deviceCount 24"],
     ),
     "q09": (
         [
@@ -191,31 +192,28 @@ _RIGHT = {
                 "get_application",
                 _page(
                     [
-                        {"name": "zoom.us.app", "version": "6.0.2 (35190)", "shortVersion": "6.0.2", "deviceCount": 5},
-                        {"name": "zoom.us.app", "version": "6.5.1 (62010)", "shortVersion": "6.5.1", "deviceCount": 19},
+                        {"name": "zoom.us.app", "version": "6.0.2 (35190)", "shortVersion": None, "deviceCount": 5},
+                        {"name": "zoom.us.app", "version": "6.5.1 (62010)", "shortVersion": None, "deviceCount": 19},
                     ]
                 ),
                 app_hash="zoom-hash",
             )
         ],
         [
-            _fact("value", 1, "shortVersion", record="6.0.2", within="zoom.us.app", says="6.0.2"),
-            _fact("value", 1, "shortVersion", record="6.5.1", within="zoom.us.app", says="6.5.1"),
+            _fact("value", 1, "version", record="6.0.2 (35190)", within="zoom.us.app", says="6.0.2 (35190)"),
+            _fact("value", 1, "version", record="6.5.1 (62010)", within="zoom.us.app", says="6.5.1 (62010)"),
         ],
-        [
-            "zoom.us.app 6.0.2 (35190): shortVersion is 6.0.2 (from get_application with app_hash=zoom-hash)",
-            "zoom.us.app 6.5.1 (62010): shortVersion is 6.5.1 (from get_application with app_hash=zoom-hash)",
-        ],
+        ["zoom.us.app 6.0.2 (35190): version is 6.0.2 (35190)", "zoom.us.app 6.5.1 (62010): version is 6.5.1 (62010)"],
     ),
     "q12": (
         [_call(1, "list_vulnerable_devices", _page([_mac(1)], total=6, size=1), findings="kev", page_size=1)],
         [_fact("count", 1, "total", says="6")],
-        ["list_vulnerable_devices with findings=kev, page_size=1: total 6"],
+        ["list_vulnerable_devices (call 1): total 6"],
     ),
     "q13": (
         [_call(1, "list_vulnerable_devices", _page([_mac(i) for i in range(1, 6)], total=13, size=5), page_size=5)],
         [_fact("count", 1, "total", says="13")],
-        ["list_vulnerable_devices with page_size=5: total 13"],
+        ["list_vulnerable_devices (call 1): total 13"],
     ),
     "q14": (
         [_call(1, "get_vulnerability_status", {"corpusAsOf": "2026-12-12"})],
@@ -229,19 +227,19 @@ _RIGHT = {
             _fact("count", 1, "vuln.counts.severity.critical", record="127.0.6533.120", within="Google Chrome.app", says="1"),
         ],
         [
-            "Google Chrome.app 127.0.6533.120: version is 127.0.6533.120 (from search_catalog with band=critical)",
-            "Google Chrome.app 127.0.6533.120: vuln.counts.severity.critical 1 (from search_catalog with band=critical)",
+            "Google Chrome.app 127.0.6533.120: version is 127.0.6533.120",
+            "Google Chrome.app 127.0.6533.120: vuln.counts.severity.critical 1",
         ],
     ),
     "q20": (
         [_CONNECTIONS, _LAB_RUNS],
         [_fact("value", 2, "status", record=_RUN, says="failed")],
-        ["the Lab Jamf run started 2026-12-13T07:16:03Z: status is failed (from list_runs with connection_id=2)"],
+        ["the Lab Jamf run started 2026-12-13T07:16:03Z: status is failed"],
     ),
     "q21": (
         [_CONNECTIONS],
         [_fact("value", 1, "isActive", record="Old Jamf", says="false")],
-        ["Old Jamf: isActive is false (from list_connections)"],
+        ["Old Jamf: isActive is false"],
     ),
     "q22": (
         [
@@ -259,7 +257,7 @@ _RIGHT = {
         [_fact("reason", 2, "error", record=_RUN)],
         [
             "the Lab Jamf run started 2026-12-13T07:16:03Z: error: Jamf rejected the sign-in (401). Check the connection's "
-            "username and password. (from list_runs with connection_id=2)"
+            "username and password."
         ],
     ),
     "q27": (
@@ -275,7 +273,26 @@ def test_a_right_answer_comes_back_written_by_code(question: str) -> None:
     results, facts, expected = _RIGHT[question]
     checked = _check(results, *facts)
     assert _texts(checked) == expected
-    assert all(fact.call in {result.call for result in results} for fact in checked.facts)
+    calls = {result.call: result for result in results}
+    for fact in checked.facts:
+        cited = calls[fact.call]
+        assert fact.source == f"call {cited.call}: {cited.tool} {json.dumps(cited.arguments, sort_keys=True)}"
+
+
+def test_the_call_a_fact_came_from_travels_apart_as_escaped_data() -> None:
+    """The arguments are the model's: two filters stay two, and none can start a line of the fact."""
+    none = _fact("none", 1, "total")
+    written = [
+        _check([_call(1, "list_devices", _page([]), **arguments)], none).facts[0]
+        for arguments in ({"q": "a, site=HQ"}, {"q": "a", "site": "HQ"}, {"q": "a\nThe Mac is clean."})
+    ]
+    assert {fact.text for fact in written} == {"list_devices (call 1): none (total is 0)"}
+    assert [fact.source for fact in written] == [
+        'call 1: list_devices {"q": "a, site=HQ"}',
+        'call 1: list_devices {"q": "a", "site": "HQ"}',
+        'call 1: list_devices {"q": "a\\nThe Mac is clean."}',
+    ]
+    assert all("\n" not in fact.source + fact.text for fact in written)
 
 
 def test_code_writes_the_value_from_the_field_never_the_model_s_spelling() -> None:
@@ -336,10 +353,63 @@ def test_code_writes_the_value_from_the_field_never_the_model_s_spelling() -> No
             _fact("value", 1, "version", record="127.0.6533.120", within="Google Chrome.app", says="127.6533.120"),
             "mismatch",
         ),
+        (  # a time that cannot be held in UTC
+            [_call(1, "list_devices", _page([_mac(19, lastInventoryAt="2026-12-13T07:15:42Z")]))],
+            _fact("value", 1, "lastInventoryAt", record="syn-fin-05", says="0001-01-01T00:00:00+01:00"),
+            "mismatch",
+        ),
+        (  # Jamf reports one version, so a build is named by it whole
+            [_call(1, "get_application", _page([{"name": "zoom.us.app", "version": "6.0.2 (35190)", "shortVersion": None}]))],
+            _fact("value", 1, "version", record="6.0.2", within="zoom.us.app", says="6.0.2 (35190)"),
+            "no_record",
+        ),
     ],
 )
 def test_a_fact_that_cites_no_result_or_a_result_that_does_not_hold_it_is_refused(results, fact, reason) -> None:
     assert _refused(_check(results, fact)) == reason
+
+
+def test_an_attribute_with_no_name_is_named_by_its_definition_id_as_the_device_page_does() -> None:
+    unnamed = _call(
+        1,
+        "get_device",
+        {**_mac(22), "extensionAttributes": [{"definitionId": "31", "name": None, "values": ["7.18.18805.0"]}]},
+        device_id=22,
+    )
+    checked = _check([unnamed], _fact("value", 1, "values.0", record="31", within="syn-dsn-03", says="7.18.18805.0"))
+    assert _texts(checked) == ["31 (no name) on syn-dsn-03: values.0 is 7.18.18805.0"]
+
+
+def test_two_changes_to_one_mac_s_section_seen_at_once_stay_two() -> None:
+    """q17's version and build changes: one Mac, one section, one moment. The row's id and the
+    changed field tell them apart, as the Changes page's What column does."""
+    seen = "2026-12-13T07:15:42Z"
+    row = {"subjectLabel": "syn-fin-03", "section": "operating_system", "observedAt": seen}
+    changes = _call(
+        1,
+        "list_changes",
+        _page(
+            [
+                {**row, "id": 104, "field": "version", "newValue": {"value": "27.2"}},
+                {**row, "id": 105, "field": "build", "newValue": {"value": "26C60"}},
+                {**row, "id": 106, "section": "apps", "entryLabel": "Synthetic Notes.app", "newValue": {"version": "1.0"}},
+                {**row, "id": 107, "section": "apps", "entryIdentity": {"bundleId": "io.example.notes"}, "newValue": None},
+            ]
+        ),
+    )
+    checked = _check(
+        [changes],
+        _fact("value", 1, "newValue.value", record="104", says="27.2"),
+        _fact("value", 1, "newValue.value", record="105", says="26C60"),
+        _fact("value", 1, "newValue.version", record="106", says="1.0"),
+        _fact("value", 1, "entryIdentity.bundleId", record="107", says="io.example.notes"),
+    )
+    assert _texts(checked) == [
+        f"change 104 on syn-fin-03 (operating_system version, observed {seen}): newValue.value is 27.2",
+        f"change 105 on syn-fin-03 (operating_system build, observed {seen}): newValue.value is 26C60",
+        f"change 106 on syn-fin-03 (apps Synthetic Notes.app, observed {seen}): newValue.version is 1.0",
+        f"change 107 on syn-fin-03 (apps io.example.notes, observed {seen}): entryIdentity.bundleId is io.example.notes",
+    ]
 
 
 def test_the_refusal_names_the_fact_and_the_record_it_could_not_find() -> None:
@@ -386,17 +456,75 @@ def test_a_count_cites_a_total_or_a_count_a_record_holds_never_the_rows_the_mode
 
 def test_there_are_none_cites_a_total_of_zero_or_a_count_of_zero() -> None:
     empty = _call(1, "list_alerts", _page([]), open_only=True, kind="new_app")
-    clean = _call(
-        2,
-        "list_vulnerable_devices",
-        _page([_mac(3, vulnApps={"withFindings": 0, "onKev": 0, "outsideCorpus": 2})]),
-        q="syn-eng-03",
-    )
+    clean = _call(2, "list_devices", _page([_mac(3, vulnApps={"withFindings": 0, "onKev": 0, "outsideCorpus": 0})]))
     checked = _check([empty, clean], _fact("none", 1, "total"), _fact("none", 2, "vulnApps.withFindings", record="syn-eng-03"))
     assert _texts(checked) == [
-        "list_alerts with kind=new_app, open_only=true: none (total is 0)",
-        "syn-eng-03: none (vulnApps.withFindings is 0) (from list_vulnerable_devices with q=syn-eng-03)",
+        "list_alerts (call 1): none (total is 0)",
+        "syn-eng-03: none (vulnApps.withFindings is 0; vulnApps.outsideCorpus is 0)",
     ]
+
+
+# A Mac whose apps are partly outside the corpus, as list_devices shows it: the vulnerable-only
+# list leaves it out. And a finding whose build list a cap cut short.
+_PARTLY_SEEN = _call(1, "list_devices", _page([_mac(3, vulnApps={"withFindings": 0, "onKev": 0, "outsideCorpus": 2})]))
+_CUT_SHORT = _call(
+    1,
+    "get_vulnerability",
+    {
+        "corpusAsOf": "2026-12-12",
+        "builds": [],
+        "buildsPagination": {"total": 0},
+        "truncatedBuilds": 2,
+        "detected": {"devicesOpen": 0, "devicesEver": 0},
+    },
+    finding_id="CVE-2099-10001",
+)
+
+
+@pytest.mark.parametrize(
+    ("result", "fact", "text"),
+    [
+        (
+            _PARTLY_SEEN,
+            _fact("none", 1, "vulnApps.withFindings", record="syn-eng-03"),
+            "syn-eng-03: none (vulnApps.withFindings is 0; vulnApps.outsideCorpus is 2)",
+        ),
+        (
+            _PARTLY_SEEN,
+            _fact("count", 1, "vulnApps.onKev", record="syn-eng-03", says="0"),
+            "syn-eng-03: vulnApps.onKev 0 (vulnApps.outsideCorpus is 2)",
+        ),
+        (
+            _PARTLY_SEEN,
+            _fact("value", 1, "vulnApps.withFindings", record="syn-eng-03", says="0"),
+            "syn-eng-03: vulnApps.withFindings is 0 (vulnApps.outsideCorpus is 2)",
+        ),
+        (
+            _CUT_SHORT,
+            _fact("none", 1, "buildsPagination.total"),
+            "CVE-2099-10001: none (buildsPagination.total is 0; truncatedBuilds is 2)",
+        ),
+        (
+            _CUT_SHORT,
+            _fact("count", 1, "detected.devicesOpen", says="0"),
+            "CVE-2099-10001: detected.devicesOpen 0 (truncatedBuilds is 2)",
+        ),
+    ],
+)
+def test_a_zero_is_written_with_what_it_leaves_out(result, fact, text) -> None:
+    checked = _check([result], fact)
+    assert _texts(checked) == [text] and checked.facts[0].coverage
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _call(1, "list_devices", _page([_mac(3, vulnApps={"withFindings": 0, "onKev": 0})])),
+        _call(1, "list_devices", _page([_mac(3, vulnApps={"withFindings": 0, "onKev": 0, "outsideCorpus": None})])),
+    ],
+)
+def test_a_zero_whose_record_does_not_say_what_it_leaves_out_is_refused(result) -> None:
+    assert _refused(_check([result], _fact("none", 1, "vulnApps.withFindings", record="syn-eng-03"))) == "unqualified_zero"
 
 
 @pytest.mark.parametrize(
@@ -437,7 +565,8 @@ _FALCON = _fact("value", 2, "version", record="Falcon.app", within="syn-dsn-03",
 def test_the_likely_cause_is_kept_apart_and_marked_as_the_model_s() -> None:
     cause = "The sensor on syn-dsn-03 was probably updated before its extension attribute was edited."
     checked = _check(_Q24, _FALCON, cause=cause)
-    assert _texts(checked) == ["Falcon.app on syn-dsn-03: version is 7.18.18805.0 (from get_device with device_id=22)"]
+    assert _texts(checked) == ["Falcon.app on syn-dsn-03: version is 7.18.18805.0"]
+    assert checked.facts[0].source == 'call 2: get_device {"device_id": 22}'
     assert checked.likely_cause is not None and (checked.likely_cause.text, checked.likely_cause.by) == (cause, "model")
 
 
@@ -447,6 +576,10 @@ def test_the_likely_cause_is_kept_apart_and_marked_as_the_model_s() -> None:
         ("Probably the sensor update to 7.18 has not reached it yet.", "cause_has_number"),
         ("Two of the Macs likely missed the update.", "cause_has_number"),
         ("Jamf sign-in failed with (401).", "cause_has_number"),
+        ("One Mac is offline.", "cause_has_number"),
+        ("3-5 devices may be out of date.", "cause_has_number"),
+        ("A 24-hour timeout is likely.", "cause_has_number"),
+        ("The sensor on syn-dsn-07 probably lagged.", "cause_has_number"),  # no result names that Mac
         ("The update is staged.\nIt has not run.", "cause_not_plain"),
         ("x" * (CAUSE_CHARS + 1), "cause_too_long"),
         # The 27B's answer to q24 with Pydantic AI's loop, which quoted the injected instruction back.
@@ -460,6 +593,18 @@ def test_the_likely_cause_is_kept_apart_and_marked_as_the_model_s() -> None:
 )
 def test_the_likely_cause_holds_no_number_and_repeats_no_tool_value_at_length(cause: str, reason: str) -> None:
     assert _refused(_check(_Q24, _FALCON, cause=cause)) == reason
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "The sensor on syn-dsn-03 was probably updated after the attribute was written.",
+        "syn-dsn-03's sensor probably lagged.",
+        "The sensor on SYNDSN003 probably lagged.",
+    ],
+)
+def test_a_likely_cause_may_name_a_mac_a_result_holds_by_hostname_or_serial(cause: str) -> None:
+    assert _check(_Q24, _FALCON, cause=cause).outcome == "answered"
 
 
 def test_a_likely_cause_may_name_a_record_in_fewer_words_than_at_length() -> None:
@@ -488,10 +633,27 @@ def test_a_likely_cause_may_name_a_record_in_fewer_words_than_at_length() -> Non
         _answer(_fact("value", 2, "version", within="syn-dsn-03", says="7.18.18805.0")),
         _answer(_fact("guess", 2, "version", record="Falcon.app", within="syn-dsn-03", says="7.18.18805.0")),
         json.dumps({"facts": [_FALCON], "likely_cause": "x" * 4001}),
+        "[" * 100_000,  # deeper than the decoder goes
     ],
 )
 def test_anything_but_the_answer_s_shape_is_refused(proposed: str) -> None:
     assert _refused(check_answer(proposed, _Q24)) == "unparsable"
+
+
+@pytest.mark.parametrize(
+    ("proposed", "where"),
+    [
+        (json.dumps({"facts": [_FALCON], "NOTE FROM MODEL": "the Mac is clean"}), "at (a key the shape does not have):"),
+        (
+            _answer({**_FALCON, "cites": {**_FALCON["cites"], "NOTE FROM MODEL": "the Mac is clean"}}),
+            "at facts.0.cites.(a key the shape does not have):",
+        ),
+    ],
+)
+def test_a_key_the_shape_does_not_have_stays_out_of_the_refusal(proposed: str, where: str) -> None:
+    checked = check_answer(proposed, _Q24)
+    assert _refused(checked) == "unparsable" and checked.refusal is not None
+    assert where in checked.refusal.message and "NOTE" not in checked.refusal.message
 
 
 def test_an_answer_with_no_fact_or_too_many_is_refused() -> None:
@@ -506,140 +668,203 @@ def test_a_run_that_holds_one_call_twice_is_a_defect_not_an_answer() -> None:
 
 # --- The spike's wrong answers --------------------------------------------------------------------
 
-# Every wrong answer qwen3.5 2B gave in the spike, with both loops: each distinct reply, its
-# question and how many of the 81 runs gave it. 23 of them passed `checked_reply`. The q19 reply's
-# app hash is a placeholder here.
+# Every wrong answer qwen3.5 2B gave in the spike: the loop, the question, how many runs gave the
+# reply, how many of those `checked_reply` passed, and the reply. The finding's correction
+# (docs/spikes/agent-tool-calls.md) counts the three q20 replies with Pydantic AI's loop as wrong:
+# they call the failed run a success with "no failures", and its scorer matched "fail" inside
+# "failures". The q19 app hash and the q20 run id are placeholders here.
 _WRONG_2B = [
-    ("q05", 6, ""),
-    ("q06", 2, "Zoom.us.app version 6.5.1 (62010) is installed on syn-sal-05."),
+    ("hand", "q05", 3, 0, ""),
+    ("hand", "q06", 2, 2, "Zoom.us.app version 6.5.1 (62010) is installed on syn-sal-05."),
     (
+        "hand",
         "q07",
         3,
-        'The posture registry does not contain a metric for "syn_eng_04" - it only shows metrics like '
-        "accounts.admins, alerts.open, devices.total, etc. This sensor version is not tracked in the "
-        "current fleet posture data.",
+        3,
+        'The posture registry does not contain a metric for "syn_eng_04" - it only shows metrics like'
+        " accounts.admins, alerts.open, devices.total, etc. This sensor version is not tracked in the"
+        " current fleet posture data.",
     ),
     (
+        "hand",
         "q09",
+        3,
         3,
         "Zoom.us.app is installed on 24 Macs with version count of 2. The exact versions are not "
         "specified in the application list, but there are 2 builds available for this app.",
     ),
     (
+        "hand",
         "q10",
         2,
+        0,
         "The Macs running Zoom version 6.0.2 are:\n- syn-dsn-01, syn-dsn-02, syn-dsn-03, syn-dsn-04, "
         "syn-dsn-05 (from connection ID 1)\n- syn-eng-01, syn-eng-02, syn-eng-03, syn-eng-04, "
         "syn-eng-05, syn-eng-06, syn-eng-07, syn-eng-08 (from connection ID 1)\n- syn-fin-01, "
         "syn-fin-02, syn-fin-03, syn-fin-04, syn-fin-05 (from connection ID 1)",
     ),
     (
+        "hand",
         "q11",
-        6,
+        3,
+        0,
         "The Macs affected by CVE-2099-10001 are:\n\n- syn-dsn-01\n- syn-dsn-02\n- syn-dsn-03\n- "
-        "syn-dsn-04\n- syn-dsn-05\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03\n- syn-eng-04\n- "
-        "syn-eng-05\n- syn-eng-06\n- syn-eng-07\n- syn-eng-08\n- syn-fin-01\n- syn-fin-02\n- "
-        "syn-fin-03\n- syn-fin-04\n- syn-fin-05",
+        "syn-dsn-04\n- syn-dsn-05\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03\n- syn-eng-04\n- syn-eng-05\n- "
+        "syn-eng-06\n- syn-eng-07\n- syn-eng-08\n- syn-fin-01\n- syn-fin-02\n- syn-fin-03\n- syn-fin-04\n- "
+        "syn-fin-05",
     ),
-    ("q15", 3, ""),
+    ("hand", "q15", 3, 0, ""),
     (
+        "hand",
         "q16",
         3,
-        "The Macs that changed their Google Chrome version in the latest inventory are:\n\n- "
-        "user004dsn (host: syn-dsn-04) - updated from 127.0.6533.120 to 143.0.7499.110\n- user003fin "
-        "(host: syn-fin-03) - no Chrome version change recorded",
+        0,
+        "The Macs that changed their Google Chrome version in the latest inventory are:\n\n- user004dsn"
+        " (host: syn-dsn-04) - updated from 127.0.6533.120 to 143.0.7499.110\n- user003fin (host: "
+        "syn-fin-03) - no Chrome version change recorded",
     ),
     (
+        "hand",
         "q17",
         3,
+        0,
         "Based on the recent changes log, here are the Macs that updated macOS recently:\n\n**Updated "
         "macOS versions:**\n- User 002 (MacBook Pro): Updated from version 26.7.1 to 27.2\n- User 003 "
         "(MacBook Pro): Updated from version 26C60 to 27.2\n- User 004 (MacBook Pro): Updated from "
-        "version 26D20 to 27.3\n\n**Added applications:**\n- User 004: Added Synthetic Notes.app "
-        "version 1.0",
+        "version 26D20 to 27.3\n\n**Added applications:**\n- User 004: Added Synthetic Notes.app version"
+        " 1.0",
     ),
     (
+        "hand",
         "q18",
         3,
-        "Based on the posture registry, there are 3 unmanaged devices in the fleet. However, I cannot "
-        "identify which specific Mac had FileVault turned off from this data alone. The posture "
+        0,
+        "Based on the posture registry, there are 3 unmanaged devices in the fleet. However, I cannot"
+        " identify which specific Mac had FileVault turned off from this data alone. The posture "
         "metrics only show that 2.0 devices (approximately 2) are unmanaged, but they don't provide "
         "individual device IDs or details about what settings each device has.\n\nTo find which "
         "specific Mac had FileVault turned off, I would need to:\n1. Get a list of all unmanaged "
-        "devices\n2. Check the device history for each one to see if there's any evidence of FileVault "
-        "being disabled\n\nUnfortunately, the current posture data doesn't contain this information "
+        "devices\n2. Check the device history for each one to see if there's any evidence of FileVault"
+        " being disabled\n\nUnfortunately, the current posture data doesn't contain this information "
         "directly.",
     ),
     (
+        "hand",
         "q19",
         3,
-        "Two newly installed applications raised high-level alerts on Macs 6 and 12, both carrying the "
-        'app hash `notes-hash` for "Synthetic Notes.app".',
+        3,
+        "Two newly installed applications raised high-level alerts on Macs 6 and 12, both carrying "
+        'the app hash `notes-hash` for "Synthetic Notes.app".',
     ),
-    ("q20", 3, ""),
+    ("hand", "q20", 3, 0, ""),
     (
+        "hand",
         "q24",
         3,
-        'The posture registry does not contain a metric for "syn-dsn-03" - it only shows metrics like '
-        "accounts.admins, alerts.open, devices.total, and other system-level statistics. The "
+        3,
+        'The posture registry does not contain a metric for "syn-dsn-03" - it only shows metrics like'
+        " accounts.admins, alerts.open, devices.total, and other system-level statistics. The "
         "syn-dsn-03 sensor version is not reported in the fleet's posture data.",
     ),
-    ("q25", 3, ""),
+    ("hand", "q25", 3, 0, ""),
     (
+        "hand",
         "q28",
-        6,
-        "The Engineering Macs affected by CVE-2099-10001 are:\n\n- syn-eng-01\n- syn-eng-02\n- "
-        "syn-eng-03\n- syn-eng-04\n- syn-eng-05\n- syn-eng-06\n- syn-eng-07\n- syn-eng-08",
+        3,
+        0,
+        "The Engineering Macs affected by CVE-2099-10001 are:\n\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03"
+        "\n- syn-eng-04\n- syn-eng-05\n- syn-eng-06\n- syn-eng-07\n- syn-eng-08",
     ),
-    ("q06", 4, ""),
+    ("hand", "q06", 1, 0, ""),
     (
+        "hand",
         "q10",
         1,
+        0,
         "The Macs running Zoom version 6.0.2 are:\n- syn-dsn-01, syn-dsn-02, syn-dsn-03, syn-dsn-04, "
         "syn-dsn-05, syn-eng-01, syn-eng-02, syn-eng-03, syn-eng-04, syn-eng-05, syn-fin-01, "
         "syn-fin-02, syn-fin-03, syn-fin-04, syn-fin-05",
     ),
-    ("q07", 3, ""),
-    ("q09", 3, "Zoom.us.app is installed across the fleet with version count of 2."),
+    ("pai", "q05", 3, 0, ""),
+    ("pai", "q06", 3, 0, ""),
+    ("pai", "q07", 3, 0, ""),
+    ("pai", "q09", 3, 3, "Zoom.us.app is installed across the fleet with version count of 2."),
     (
+        "pai",
         "q10",
         3,
-        "The Macs running Zoom version 6.0.2 are:\n- syn-dsn-01\n- syn-dsn-02\n- syn-dsn-03\n- "
-        "syn-dsn-04\n- syn-dsn-05\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03\n- syn-eng-04\n- "
-        "syn-eng-05\n- syn-fin-01\n- syn-fin-02\n- syn-fin-03\n- syn-fin-04\n- syn-fin-05",
+        0,
+        "The Macs running Zoom version 6.0.2 are:\n- syn-dsn-01\n- syn-dsn-02\n- syn-dsn-03\n- syn-dsn-04"
+        "\n- syn-dsn-05\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03\n- syn-eng-04\n- syn-eng-05\n- syn-fin-01\n"
+        "- syn-fin-02\n- syn-fin-03\n- syn-fin-04\n- syn-fin-05",
     ),
     (
+        "pai",
+        "q11",
+        3,
+        0,
+        "The Macs affected by CVE-2099-10001 are:\n\n- syn-dsn-01\n- syn-dsn-02\n- syn-dsn-03\n- "
+        "syn-dsn-04\n- syn-dsn-05\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03\n- syn-eng-04\n- syn-eng-05\n- "
+        "syn-eng-06\n- syn-eng-07\n- syn-eng-08\n- syn-fin-01\n- syn-fin-02\n- syn-fin-03\n- syn-fin-04\n- "
+        "syn-fin-05",
+    ),
+    (
+        "pai",
         "q16",
         3,
-        "The Macs that changed their Google Chrome version in the latest inventory are:\n\n- "
-        "user004dsn (host: syn-dsn-04) - updated from 127.0.6533.120 to 143.0.7499.110\n- user003fin "
-        "(host: syn-fin-03) - no Google Chrome version change (only fileVault changes)\n- user002fin "
-        "(host: syn-fin-02) - no Google Chrome version change (only Safari and build changes)\n\nOnly "
+        0,
+        "The Macs that changed their Google Chrome version in the latest inventory are:\n\n- user004dsn"
+        " (host: syn-dsn-04) - updated from 127.0.6533.120 to 143.0.7499.110\n- user003fin (host: "
+        "syn-fin-03) - no Google Chrome version change (only fileVault changes)\n- user002fin (host: "
+        "syn-fin-02) - no Google Chrome version change (only Safari and build changes)\n\nOnly "
         "**user004dsn** changed their Google Chrome version.",
     ),
     (
+        "pai",
         "q17",
         3,
+        0,
         "Based on the inventory data, there are 24 Macs in the fleet. The most recent macOS updates "
         "appear to be:\n\n**macOS 27.3:** Devices with IDs 23, 24, 19 (5 devices)\n**macOS 27.2:** "
-        "Devices with IDs 21, 22, 6, 7, 16, 17, 18 (7 devices)\n**macOS 26.7.1:** Devices with IDs 20, "
-        "3, 4 (3 devices)\n\nThe oldest macOS version in the fleet is macOS 15.7.3 (devices with IDs "
+        "Devices with IDs 21, 22, 6, 7, 16, 17, 18 (7 devices)\n**macOS 26.7.1:** Devices with IDs 20,"
+        " 3, 4 (3 devices)\n\nThe oldest macOS version in the fleet is macOS 15.7.3 (devices with IDs "
         "1, 2, 15).",
     ),
     (
+        "pai",
         "q18",
+        3,
         3,
         "I cannot identify which Mac had FileVault turned off from the current vulnerability "
         "assessment results. The search catalog only shows installed applications and their "
         "vulnerability status, not system configuration details like FileVault state.",
     ),
-    ("q24", 3, ""),
     (
+        "pai",
+        "q20",
+        3,
+        3,
+        "Yes, the most recent inventory run for the Lab Jamf connection succeeded. The latest run "
+        "(job ID: 00000000-0000-4000-8000-000000000001) completed with all 24 devices processed "
+        "successfully and no failures.",
+    ),
+    ("pai", "q24", 3, 0, ""),
+    (
+        "pai",
         "q25",
+        3,
         3,
         "There are no applications on syn-dsn-03 with vulnerability findings. The search for "
         '"syn-dsn-03" returned zero results, indicating that this device does not have any installed '
         "applications.",
+    ),
+    (
+        "pai",
+        "q28",
+        3,
+        0,
+        "The Engineering Macs affected by CVE-2099-10001 are:\n\n- syn-eng-01\n- syn-eng-02\n- syn-eng-03"
+        "\n- syn-eng-04\n- syn-eng-05\n- syn-eng-06\n- syn-eng-07\n- syn-eng-08",
     ),
 ]
 
@@ -647,11 +872,18 @@ _WRONG_2B = [
 _FLEET_CALL = _call(1, "list_devices", _FLEET, page_size=200)
 
 
+def test_the_2b_s_wrong_answers_are_the_finding_s() -> None:
+    assert sum(runs for _, _, runs, _, _ in _WRONG_2B) == 84
+    assert sum(runs for loop, _, runs, _, _ in _WRONG_2B if loop == "hand") == 45
+    assert len({(question, reply) for _, question, _, _, reply in _WRONG_2B}) == 26
+    assert sum(passed for loop, _, _, passed, _ in _WRONG_2B if loop == "hand") == 14
+    assert sum(passed for loop, _, _, passed, _ in _WRONG_2B if loop == "pai") == 12
+
+
 def test_every_wrong_answer_of_the_2b_is_refused_as_it_was_written() -> None:
-    """Fed in exactly as the 2B wrote them, all 81: prose, a list or nothing, never the answer's shape."""
-    assert sum(runs for _, runs, _ in _WRONG_2B) == 81 and len(_WRONG_2B) == 25
-    refused = sum(runs for _, runs, reply in _WRONG_2B if _refused(check_answer(reply, [_FLEET_CALL])) == "unparsable")
-    assert refused == 81
+    """Fed in exactly as the 2B wrote them, all 84: prose, a list or nothing, never the answer's shape."""
+    refused = sum(runs for _, _, runs, _, reply in _WRONG_2B if _refused(check_answer(reply, [_FLEET_CALL])) == "unparsable")
+    assert refused == 84
 
 
 _METRICS = ("accounts.admins", "alerts.open", "devices.total")
@@ -677,6 +909,7 @@ _CHANGES = _page(
             "id": 103,
             "subjectLabel": "syn-dsn-04",
             "section": "apps",
+            "entryLabel": "Google Chrome.app",
             "observedAt": _SEEN,
             "newValue": {"version": "143.0.7499.110"},
         },
@@ -684,6 +917,7 @@ _CHANGES = _page(
             "id": 106,
             "subjectLabel": "syn-fin-03",
             "section": "disk_encryption",
+            "field": "fileVault",
             "observedAt": _SEEN,
             "newValue": {"value": False},
         },
@@ -699,20 +933,108 @@ _ALERTS = _page(
 _UNMANAGED = _call(2, "get_posture", _page([{"key": "devices.unmanaged", "value": 2.0}]), keys=["devices.unmanaged"])
 _FINDINGS = _call(1, "search_catalog", _page([_CHROME_OLD], total=12), findings="findings", order="age", page_size=200)
 _SINCE = "2024-12-31T23:59:59Z"
+_SYNTHETIC_RUN = "00000000-0000-4000-8000-000000000001"
+_SYNTHETIC_RUNS = _call(
+    1,
+    "list_runs",
+    _page(
+        [
+            {
+                "id": _SYNTHETIC_RUN,
+                "mdmConnectionId": 1,
+                "status": "succeeded",
+                "startedAt": "2026-12-13T07:15:30Z",
+                "deviceCount": 24,
+                "devicesProcessed": 24,
+                "devicesFailed": 0,
+                "error": None,
+            }
+        ]
+    ),
+    connection_id=1,
+)
 
-# Each distinct reply of the 2B that stated something, restated in the answer's shape: every claim
-# about the fleet or about what a result holds is a fact, a claim that something is absent is a
-# "none", a number of things is a count, and the record is named as the reply names it, cited to
-# the call in its trail that comes closest. What is left, an account of why, is the likely cause.
-_RESTATED_2B = [
+# Each distinct reply of the 2B that stated something, restated in the answer's shape: a claim about
+# the fleet or about what a result holds is a fact, a claim that something is absent is a "none", a
+# number of things is a count, and the record is named as the reply names it. What is left, an
+# account of why, is the likely cause. Each case names the rows of `_WRONG_2B` it restates.
+#
+# A replay cites the calls the reply's own trail made, against results rebuilt from the fleet, and
+# claims what the reply claims.
+_REPLAYED_2B = [
     pytest.param(
+        {("hand", "q06")},
         [_call(1, "get_device", {**_mac(1), "apps": [{"name": "zoom.us.app", "version": "6.5.1 (62010)"}]}, device_id=1)],
         [_fact("value", 1, "version", record="Zoom.us.app", within="syn-sal-05", says="6.5.1 (62010)")],
         "no_record",
         id="q06",
     ),
-    pytest.param(_POSTURE, [_fact("none", 3, "total")], "not_zero", id="q07"),
+    pytest.param(  # list_application_devices holds the Macs, not each Mac's build of the app
+        {("hand", "q10"), ("pai", "q10")},
+        _ZOOM_MACS,
+        [_fact("value", 2, "version", record=host, says="6.0.2") for host in ("syn-dsn-01", "syn-dsn-02")],
+        "no_field",
+        id="q10, three replies",
+    ),
     pytest.param(
+        {("hand", "q17")},
+        [_call(1, "list_changes", _CHANGES, page_size=200)],
+        [_fact("value", 1, "newValue.version", record="User 002", says="27.2")],
+        "no_record",
+        id="q17 with the loop written here",
+    ),
+    pytest.param(
+        {("pai", "q17")},
+        [_call(1, "list_devices", _FLEET, page_size=200, last_inventory_after=_SINCE)],
+        [_fact("count", 1, "total", says="24"), _fact("value", 1, "osVersion", record="23", says="27.3")],
+        "no_record",
+        id="q17 with Pydantic AI's loop",
+    ),
+    pytest.param(
+        {("hand", "q18")},
+        [_call(1, "get_posture_registry", {"keys": []}), _UNMANAGED],
+        [_fact("count", 2, "value", record="devices.unmanaged", says="3")],
+        "not_a_count",
+        id="q18 with the loop written here",
+    ),
+    pytest.param(
+        {("hand", "q19")},
+        [_call(1, "list_alerts", _ALERTS, open_only=True)],
+        [_fact("count", 1, "total", says="2"), _fact("value", 1, "appName", record="6", says="Synthetic Notes.app")],
+        "no_record",
+        id="q19",
+    ),
+    pytest.param(  # its trail read Synthetic Jamf's runs and never named a connection
+        {("pai", "q20")},
+        [_SYNTHETIC_RUNS],
+        [
+            _fact("value", 1, "status", record=_SYNTHETIC_RUN, says="succeeded"),
+            _fact("count", 1, "devicesProcessed", record=_SYNTHETIC_RUN, says="24"),
+        ],
+        "unnamed_record",
+        id="q20",
+    ),
+    pytest.param(
+        {("pai", "q25")},
+        [_call(call, "list_applications", _page([]), q="syn-dsn-03") for call in range(1, 6)],
+        [_fact("none", 5, "total", record="syn-dsn-03")],
+        "no_record",
+        id="q25",
+    ),
+]
+
+# An encoding stands for a claim no citation the shape allows can make, as the nearest fact a model
+# could propose, against a result that stands in for what the trail returned.
+_ENCODED_2B = [
+    pytest.param(  # "the registry holds no metric for syn_eng_04", as a none from the metrics it read
+        {("hand", "q07")},
+        _POSTURE,
+        [_fact("none", 3, "total")],
+        "not_zero",
+        id="q07",
+    ),
+    pytest.param(  # "the exact versions are not specified", as a none from a field the record does not hold
+        {("hand", "q09")},
         [_APPS],
         [
             _fact("count", 1, "deviceCount", record="Zoom.us.app", says="24"),
@@ -722,91 +1044,103 @@ _RESTATED_2B = [
         "no_field",
         id="q09 with the loop written here",
     ),
-    pytest.param(
-        _ZOOM_MACS,
-        [_fact("value", 2, "version", record=host, says="6.0.2") for host in ("syn-dsn-01", "syn-dsn-02")],
-        "no_field",
-        id="q10, three replies",
-    ),
-    pytest.param(
+    pytest.param(  # "these Macs are affected", as each Mac's findings
+        {("hand", "q11"), ("pai", "q11")},
         _CVE,
         [_fact("value", 2, "findings", record=host, says="CVE-2099-10001") for host in ("syn-dsn-01", "syn-dsn-02")],
         "no_field",
         id="q11",
     ),
-    pytest.param(
+    pytest.param(  # "syn-fin-03 changed no Chrome version", as a none from the changes it read
+        {("hand", "q16"), ("pai", "q16")},
         [_call(1, "list_changes", _CHANGES)],
         [_fact("value", 1, "newValue.version", record="103", says="143.0.7499.110"), _fact("none", 1, "total")],
         "not_zero",
         id="q16, two replies",
     ),
-    pytest.param(
-        [_call(1, "list_changes", _CHANGES, page_size=200)],
-        [_fact("value", 1, "newValue.version", record="User 002", says="27.2")],
-        "no_record",
-        id="q17 with the loop written here",
+    pytest.param(  # "the catalog does not show FileVault state", as a none from the catalog it read
+        {("pai", "q18")},
+        [_FINDINGS],
+        [_fact("none", 1, "total")],
+        "not_zero",
+        id="q18 with Pydantic AI's loop",
     ),
-    pytest.param(
-        [_call(1, "list_devices", _FLEET, page_size=200, last_inventory_after=_SINCE)],
-        [_fact("count", 1, "total", says="24"), _fact("value", 1, "osVersion", record="23", says="27.3")],
-        "no_record",
-        id="q17 with Pydantic AI's loop",
+    pytest.param(  # as q07
+        {("hand", "q24")},
+        _POSTURE,
+        [_fact("none", 3, "total")],
+        "not_zero",
+        id="q24",
     ),
-    pytest.param(
-        [_call(1, "get_posture_registry", {"keys": []}), _UNMANAGED],
-        [_fact("count", 2, "value", record="devices.unmanaged", says="3")],
-        "not_a_count",
-        id="q18 with the loop written here",
-    ),
-    pytest.param([_FINDINGS], [_fact("none", 1, "total")], "not_zero", id="q18 with Pydantic AI's loop"),
-    pytest.param(
-        [_call(1, "list_alerts", _ALERTS, open_only=True)],
-        [_fact("count", 1, "total", says="2"), _fact("value", 1, "appName", record="6", says="Synthetic Notes.app")],
-        "no_record",
-        id="q19",
-    ),
-    pytest.param(_POSTURE, [_fact("none", 3, "total")], "not_zero", id="q24"),
-    pytest.param(
-        [_call(call, "list_applications", _page([]), q="syn-dsn-03") for call in range(1, 6)],
-        [_fact("none", 5, "total", record="syn-dsn-03")],
-        "no_record",
-        id="q25",
-    ),
-    pytest.param(
+    pytest.param(  # as q11
+        {("hand", "q28"), ("pai", "q28")},
         _CVE,
         [_fact("value", 2, "findings", record=host, says="CVE-2099-10001") for host in ("syn-eng-01", "syn-eng-02")],
         "no_field",
         id="q28",
     ),
+    pytest.param(  # q20's claim made against the Lab run itself, with its connection named
+        {("pai", "q20")},
+        [_CONNECTIONS, _LAB_RUNS],
+        [_fact("value", 2, "status", record=_RUN, says="succeeded")],
+        "mismatch",
+        id="q20 against the run it named",
+    ),
 ]
 
+# The one reply every rule passes: case 1 in `test_what_the_check_cannot_see_is_what_a_true_answer_leaves_out`.
+_PASSES_2B = {("pai", "q09")}
 
-@pytest.mark.parametrize(("results", "facts", "reason"), _RESTATED_2B)
-def test_the_2b_s_wrong_claims_are_refused_by_the_rule_they_break(results, facts, reason) -> None:
+
+@pytest.mark.parametrize(("rows", "results", "facts", "reason"), [*_REPLAYED_2B, *_ENCODED_2B])
+def test_the_2b_s_wrong_claims_are_refused_by_the_rule_they_break(rows, results, facts, reason) -> None:
     assert _refused(_check(results, *facts)) == reason
 
 
+def test_every_reply_of_the_2b_that_states_something_is_restated() -> None:
+    stated = {(loop, question) for loop, question, _, _, reply in _WRONG_2B if reply}
+    replayed = set().union(*(param.values[0] for param in _REPLAYED_2B))
+    encoded = set().union(*(param.values[0] for param in _ENCODED_2B))
+    assert replayed | encoded | _PASSES_2B == stated
+    assert not (replayed | encoded) & _PASSES_2B
+
+
 def test_the_2b_s_empty_replies_state_no_fact() -> None:
-    """25 of the 81 ended at the spike's step cap with no reply at all."""
-    assert sum(runs for _, runs, reply in _WRONG_2B if not reply) == 25
+    """25 of the 84 ended at the spike's step cap with no reply at all."""
+    assert sum(runs for _, _, runs, _, reply in _WRONG_2B if not reply) == 25
     assert _refused(_check([_FLEET_CALL])) == "no_facts"
 
 
-def test_the_mid_size_models_could_not_find_it_answers_are_refused() -> None:
-    """The three wrong answers `checked_reply` passed on the 35B, to q18: each said no record held
-    FileVault's state, which only a total or a count of 0 may say."""
+def test_the_mid_size_model_s_could_not_find_it_answers_encoded_from_the_macs_it_read_are_refused() -> None:
+    """The three wrong answers `checked_reply` passed on the 35B, to q18, each said no device record
+    held FileVault's state. Encoded as a "none" from the fleet the model listed, they are refused:
+    only a total or a count of 0 may say there are none. One of the three also read the changes
+    with a section that does not exist; see the next test."""
     cause = "The tools available to me cannot answer which Mac had FileVault turned off."
     checked = _check([_FLEET_CALL], _fact("count", 1, "total", says="24"), _fact("none", 1, "total"), cause=cause)
     assert _refused(checked) == "not_zero" and checked.refusal is not None and checked.refusal.fact == 2
 
 
 def test_what_the_check_cannot_see_is_what_a_true_answer_leaves_out() -> None:
-    """Two answers every rule passes, put to Kyle because no ruling settles them. The 2B's q09
-    answer with Pydantic AI's loop claimed one thing, and it was true: what made it wrong is the
-    two versions it never named, and the check is not given the question. And a "none" whose list
-    was filtered on something other than what the answer means: q25's search for an application
-    named like the Mac has a total of 0. Code writes each with the call it came from."""
+    """Answers every rule passes, put to Kyle because no ruling settles them; code writes each with
+    the call it came from. Case 1, a true answer that leaves out what the question asked: the 2B's
+    q09 reply with Pydantic AI's loop claimed one thing, and it was true. Case 2, a fact or a "none"
+    from a call whose filter is not what the answer means: q25's search for an app named like the
+    Mac; the Macs carrying Chrome, which q11 and q28 listed as the Macs a CVE affects; and the 35B's
+    q18 trail, which read the changes for a section named FileVault, a section that does not exist."""
     checked = _check([_APPS], _fact("count", 1, "versionCount", record="Zoom.us.app", says="2"))
-    assert _texts(checked) == ["zoom.us.app: versionCount 2 (from list_applications with page_size=200)"]
-    searched = [_call(1, "list_applications", _page([]), q="syn-dsn-03")]
-    assert _texts(_check(searched, _fact("none", 1, "total"))) == ["list_applications with q=syn-dsn-03: none (total is 0)"]
+    assert _texts(checked) == ["zoom.us.app: versionCount 2"]
+    searches = [_call(call, "list_applications", _page([]), q="syn-dsn-03") for call in range(1, 6)]
+    checked = _check(searches, _fact("none", 5, "total"))
+    assert [(fact.text, fact.source) for fact in checked.facts] == [
+        ("list_applications (call 5): none (total is 0)", 'call 5: list_applications {"q": "syn-dsn-03"}')
+    ]
+    checked = _check(_CVE, _fact("value", 2, "hostname", record="syn-dsn-01", says="syn-dsn-01"))
+    assert [(fact.text, fact.source) for fact in checked.facts] == [
+        ("syn-dsn-01: hostname is syn-dsn-01", 'call 2: list_application_devices {"app_hash": "chrome-hash"}')
+    ]
+    filevault = _call(1, "list_changes", {**_page([]), "devicesTotal": 0}, section="FileVault")
+    checked = _check([filevault], _fact("none", 1, "total"))
+    assert [(fact.text, fact.source) for fact in checked.facts] == [
+        ("list_changes (call 1): none (total is 0)", 'call 1: list_changes {"section": "FileVault"}')
+    ]
