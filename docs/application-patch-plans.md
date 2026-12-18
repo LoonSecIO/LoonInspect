@@ -200,7 +200,8 @@ are sent once, with the application name and target version in each application'
 The reply can select only steps 1–7 for each supplied app. Unknown apps, repeated or invalid
 step numbers and malformed replies yield no priorities. Investigation gives separate next
 steps if a provider declines the request, runs out of room while thinking or reaches the
-model's context limit. The source evidence stays available in every case.
+model's context limit. If the reply hits its token limit before all priorities arrive,
+try fewer applications or a different model. The source evidence stays available in every case.
 
 The result records the requested and reported models, prompt hash and completion time.
 Model names appear on one line of up to 200 characters. When an older report is opened,
@@ -216,14 +217,16 @@ keep the values as inventory held them.
 
 Before sending a plan, LoonInspect checks that the model can take every application.
 It counts one token per UTF-8 byte of instructions and evidence, allows 512 tokens for
-framing and requests between 256 and 1,800 reply tokens according to plan size. An
-OpenAI-compatible card keeps the full 1,800 when reasoning is enabled or set to the
-endpoint default, since the model can use that budget for thinking. Both patch plans
-and Explain allow for Anthropic's 12,000 additional output tokens for thinking.
+framing and reserves 64 reply tokens plus 64 per application, with a minimum of 256
+and a maximum of 3,264 for 50 applications. An OpenAI-compatible card reserves at
+least 1,800 when reasoning is enabled or set to the endpoint default, since the model
+can use that budget for thinking. Both patch plans and Explain allow for Anthropic's
+12,000 additional output tokens for thinking.
 
 In the synthetic test with one installed build and one catalog option per application,
-3 applications fit a 4,096-token window, 10 fit 8,192 and all 50 fit 32,768 with
-reasoning off on an OpenAI-compatible card. Longer names and more builds reduce those counts.
+3 applications fit a 4,096-token window, 10 fit 8,192, 49 fit 32,768 and all 50 fit
+131,072 with reasoning off on an OpenAI-compatible card. These counts describe the
+input check. Longer names and more builds reduce the room available.
 If the limit is unknown or the whole plan cannot fit, Investigation explains what to
 change. No application is silently dropped to make the plan fit.
 

@@ -159,6 +159,34 @@ def test_pdf_render_boundary_removes_historical_urls_and_uses_the_same_display_d
     assert SECRET in json.dumps(raw_report), "rendering must not rewrite a held snapshot"
 
 
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        ("refused", "Provider declined the request"),
+        ("budget_exhausted_thinking", "Reply budget used while thinking"),
+        ("context_window_exceeded", "Model context limit reached"),
+    ],
+)
+def test_pdf_names_the_provider_stop_without_changing_the_saved_status(monkeypatch, status, label):
+    plan = saved_plan()
+    detail = patch_plan_research.STOP_DETAILS[status]
+    plan.research["ai"] = {"status": status, "detail": detail}
+    report = patch_plans.plan_output(plan)
+    paragraphs = []
+    paragraph = patch_plan_pdf.Paragraph
+
+    def capture(text, *args, **kwargs):
+        paragraphs.append(text)
+        return paragraph(text, *args, **kwargs)
+
+    monkeypatch.setattr(patch_plan_pdf, "Paragraph", capture)
+    assert patch_plan_pdf.render_pdf(report).startswith(b"%PDF")
+    rendered = "\n".join(paragraphs)
+    assert f"AI status: {label}" in rendered and f"AI status: {status}" not in rendered
+    assert "source-backed plan is unchanged" in rendered
+    assert report["research"]["ai"] == plan.research["ai"] == {"status": status, "detail": detail}
+
+
 async def test_ai_prompt_uses_safe_options_even_for_a_historical_snapshot(monkeypatch):
     plan = saved_plan()
     captured = []

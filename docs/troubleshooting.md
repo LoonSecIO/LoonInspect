@@ -4716,10 +4716,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
     For other models, enter the verified context limit in **Settings → AI**.
   - If *another AI request from the account that started this investigation was still running*,
     Ollama's loaded-model check could not use this account's turn. Wait for the
-    other request, including one in another tab or a script, then retry. If a model is
-    missing from the list, check that its ID is a single plain line of at most 200
-    characters without extra whitespace, hidden characters or model control tokens.
-    Load an eligible model or select a valid fallback in **Settings → AI**.
+    other request, including one in another tab or a script, then retry.
   - The words *that request had no answer in time* refer to a pinned model's background input-limit
     check. It waits up to 60 seconds for one of two slots and gives each provider request
     five seconds to answer. Wait for other investigations and inventory summaries to
@@ -4728,12 +4725,19 @@ Start in **Settings → AI connections**, with the intended organization selecte
     this investigation was running*, check the selected provider in **Settings → AI**
     before retrying.
   - If *AI features are off*, ask an administrator to check **Settings → Feature Flags**.
-    If *AI inference consent is off*, check **Settings → Data Sharing**. The investigation
-    checks both settings again when a slot opens. Retry only if both allow AI.
+    If *AI inference consent is off*, ask an administrator to check **Settings → Data Sharing**.
+    The investigation checks both settings again when a slot opens. Retry only if both allow AI.
 
   In each case the share log has no `application_patch_plan` row for this attempt.
   An `ai_model_listing` or `ollama_model_discovery` entry covers model metadata only.
   AI Activity can count a call stopped before sending as failed work.
+- **An Ollama model is missing from the list in Settings → AI.** If the server log says
+  *Ollama discovery skipped* entries, check that each model ID is a single plain line of
+  at most 200 characters without extra whitespace, hidden characters or model control
+  tokens. Load an eligible model or select a valid fallback in **Settings → AI**.
+- **The model reached its reply token limit** before returning valid priorities. No
+  partial priorities were saved. Try fewer applications if possible or choose another
+  model in **Settings → AI**.
 - **The provider stopped before returning priorities.** The original plan remains usable.
   If *the provider declined the request*, review the evidence directly or choose another
   approved model. If *the model used its reply budget while thinking*, try a lower

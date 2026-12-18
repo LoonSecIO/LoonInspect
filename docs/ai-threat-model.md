@@ -503,7 +503,9 @@ identifier, Mac count, installed builds with their version strings, Jamf Patch a
 catalog options and the target version used for rollout. Names, bundle identifiers and
 versions are device-chosen (P1). The seven code-written steps appear once in the data
 block. The name and target that used to appear in the first two steps are supplied in
-each application's facts. Catalog URLs leave without credentials, query or fragment,
+each application's facts. The share log's `rollout_steps` field covers the shared steps
+and the per-application `targetVersion` previously embedded in step 2.
+Catalog URLs leave without credentials, query or fragment,
 even from an older plan. Device names, serial numbers, users, extension attribute
 values, the device scope, vulnerability counts, review notes and Installomator
 findings stay behind.
@@ -517,8 +519,8 @@ spaces, and a value longer than 256 characters is cut and ends in an ellipsis. T
 inventory keeps its original values.
 
 Count one token per UTF-8 byte of the instructions and serialized data, including shared
-steps, plus 512 for framing. The reply allowance is 64 plus 48 per application, bounded
-to 256–1,800 tokens. OpenAI-compatible cards retain 1,800 unless reasoning is explicitly
+steps, plus 512 for framing. The reply allowance is 64 plus 64 per application, bounded
+to 256–3,264 tokens. OpenAI-compatible cards reserve at least 1,800 unless reasoning is explicitly
 off. This call and Explain both reserve the 12,000 tokens the Anthropic adapter adds
 for thinking. An unknown or insufficient window stops the AI step before the plan
 leaves. The result reads `unavailable` and gives a next check. The plan
@@ -537,7 +539,8 @@ its original prompt digest, priorities, revision and stored data. Ollama discove
 model whose identifier would change under this rule. It never calls a rewritten ID.
 When a model stops before answering, `refused`, `budget_exhausted_thinking` and
 `context_window_exceeded` preserve the reason with no priorities. Activity keeps the
-provider outcome. Only a reply that fails validation is marked unusable.
+provider outcome. If a reply stops at its token limit and fails validation, the detail
+names that limit. A complete, valid selection at the limit is accepted.
 Nothing the reply holds is executed or fetched (P8): Installomator's label is derived from the
 app name by code, and its script is read, never run.
 

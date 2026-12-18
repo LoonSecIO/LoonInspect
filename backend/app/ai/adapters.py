@@ -131,7 +131,7 @@ _STOPS_WITHOUT_ANSWER = {
 
 # Room for thinking on Anthropic's wire, added to the caller's answer budget (#1145).
 # Thinking counts against ``max_tokens`` and runs unasked on most current models. With
-# only a feature's 180 to 3000 tokens, a reply can stop at the cap before its first word.
+# only a feature's answer budget, a reply can stop at the cap before its first word.
 # Added, not shared, so a feature's budget still means room for its answer. The largest
 # request (the test box's 4096) comes to 16,096: Anthropic's guidance is to stream above
 # about 16,000 output tokens, and this module does not stream.
@@ -932,15 +932,25 @@ async def discover_ollama(
             raise AdapterError("malformed", "Ollama discovery returned an unexpected response.")
         return payload
 
-    def models(payload):
-        entries = payload.get("models")
+    async def models(path):
+        entries = (await fetch(path)).get("models")
         if not isinstance(entries, list):
             raise AdapterError("malformed", "Ollama did not return its model list.")
-        return {
-            entry["name"]: entry
-            for entry in entries[:MAX_MODELS_LISTED]
-            if isinstance(entry, dict) and valid_ollama_name(entry.get("name"))
-        }
+        eligible = {}
+        skipped = 0
+        for entry in entries[:MAX_MODELS_LISTED]:
+            if isinstance(entry, dict) and valid_ollama_name(entry.get("name")):
+                eligible[entry["name"]] = entry
+            else:
+                skipped += 1
+        if skipped:
+            logger.warning(
+                "Ollama discovery skipped %d entries with invalid model IDs from %s. "
+                "Check model names in Settings > AI (troubleshooting §30).",
+                skipped,
+                path,
+            )
+        return eligible
 
     async def compatible(name):
         try:
@@ -954,8 +964,8 @@ async def discover_ollama(
 
     try:
         async with asyncio.timeout(15):
-            running = models(await fetch("/api/ps"))
-            installed = models(await fetch("/api/tags")) if preview else {}
+            running = await models("/api/ps")
+            installed = await models("/api/tags") if preview else {}
             ordered = dict.fromkeys([*policy.get("preferences", []), *sorted(running)])
             response = {
                 "model": None,

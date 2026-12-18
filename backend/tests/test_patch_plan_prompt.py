@@ -224,7 +224,7 @@ def _typical(index: int) -> dict:
     [
         (_typical, 4_096, [3]),
         (_typical, 8_192, [10]),
-        (_typical, 32_768, [50]),
+        (_typical, 32_768, [49]),
         (_typical, 131_072, [50]),
         (_largest, 8_192, [0]),
         (_largest, 131_072, range(5, 20)),
@@ -265,7 +265,11 @@ def test_t5_the_budget_counts_utf8_bytes_escapes_included_and_refuses_one_byte_o
 
 
 def test_t5_reply_budget_scales_with_plan_size_and_stays_bounded() -> None:
-    assert 0 < reply_tokens(1) < reply_tokens(10) < reply_tokens(50) == MAX_REPLY_TOKENS == 1800
+    assert reply_tokens(1) == 256
+    assert reply_tokens(10) == 704
+    assert reply_tokens(30) == 1984
+    assert reply_tokens(36) == 2368
+    assert reply_tokens(50) == reply_tokens(51) == MAX_REPLY_TOKENS == 3264
 
 
 def test_every_refusal_has_its_line_in_the_step_through() -> None:
@@ -294,6 +298,7 @@ def test_every_refusal_has_its_line_in_the_step_through() -> None:
         (research.FEATURE_DISABLED, "AI features are off"),
         (research.CONSENT_WITHDRAWN, opening),
         (research.CONSENT_WITHDRAWN, "AI inference consent is off"),
+        (research.REPLY_LIMIT, "model reached its reply token limit"),
         (research.STOP_DETAILS["refused"], "provider declined the request"),
         (research.STOP_DETAILS["budget_exhausted_thinking"], "model used its reply budget while thinking"),
         (research.STOP_DETAILS["context_window_exceeded"], "model reached its context limit"),
@@ -342,7 +347,7 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         body = await kwargs["prepare_body"]()
         stand_in.gate.assert_awaited_once()  # The share-log row is committed before the first byte.
         stand_in.requests.append(body)
-        return SimpleNamespace(content=stand_in.reply, outcome=OUTCOME_ANSWERED, model=stand_in.model)
+        return SimpleNamespace(content=stand_in.reply, outcome=OUTCOME_ANSWERED, model=stand_in.model, finish_reason="stop")
 
     monkeypatch.setattr(research, "chosen_config", AsyncMock(return_value=config))
     monkeypatch.setattr(research, "saved_config", stand_in.reread)
@@ -441,18 +446,24 @@ async def test_anthropic_preflight_includes_exact_wire_limit(provider, monkeypat
     assert body["messages"] == [{"role": "user", "content": prompt}]
 
 
-@pytest.mark.parametrize("effort", [None, "high"])
-async def test_openai_compatible_reasoning_keeps_the_original_reply_allowance(provider, effort):
+@pytest.mark.parametrize(
+    ("count", "effort", "expected"),
+    [(1, None, 1800), (1, "high", 1800), (30, "none", 1984), (36, "none", 2368), (50, "none", 3264), (50, "high", 3264)],
+)
+async def test_openai_preflight_reserves_the_wire_limit_including_the_reasoning_floor(provider, count, effort, expected):
     provider.config.reasoning_effort = effort
-    apps = [planned()]
+    apps = [_typical(index) for index in range(count)]
+    provider.reply = json.dumps({app["appHash"]: [1, 2, 3, 4] for app in apps}, indent=2)
     prompt = build_prompt(apps, context_tokens=ROOMY)
-    provider.window = len(prompt.encode()) + len(SYSTEM.encode()) + FRAMING_TOKENS + MAX_REPLY_TOKENS - 1
+    provider.window = len(prompt.encode()) + len(SYSTEM.encode()) + FRAMING_TOKENS + expected - 1
     with pytest.raises(ResearchRefused):
         await research.ai_priorities(provider.db, {"applications": apps}, "openai_compatible")
     provider.gate.assert_not_awaited()
+    assert not provider.requests
     provider.window += 1
-    await research.ai_priorities(provider.db, {"applications": apps}, "openai_compatible")
-    assert provider.requests[0]["max_tokens"] == MAX_REPLY_TOKENS
+    result = await research.ai_priorities(provider.db, {"applications": apps}, "openai_compatible")
+    assert provider.requests[0]["max_tokens"] == expected
+    assert result["priorities"] == json.loads(provider.reply)
 
 
 @pytest.mark.parametrize("status", [429, 409])

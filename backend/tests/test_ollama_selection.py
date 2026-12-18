@@ -59,7 +59,7 @@ async def test_selection_and_capability(loaded, preferences, fallback, model, re
 
 
 @pytest.mark.parametrize("valid", [None, "team/model:tag", "x" * MAX_MODEL_ID_CHARS])
-async def test_discovery_skips_non_plain_names_without_asking_for_a_rewritten_model(valid):
+async def test_discovery_skips_non_plain_names_without_asking_for_a_rewritten_model(valid, caplog):
     rejected = ["bad\nmodel", "hidden\u200b", "[INST]", "  ", "x" * (MAX_MODEL_ID_CHARS + 1)]
     accepted = [valid] if valid else []
     asked = []
@@ -78,6 +78,11 @@ async def test_discovery_skips_non_plain_names_without_asking_for_a_rewritten_mo
         transport=httpx.MockTransport(handler),
     )
     assert result["installed"] == result["loaded"] == asked == accepted
+    skipped = [line for line in caplog.messages if "Ollama discovery skipped" in line]
+    assert len(skipped) == 2
+    for path, line in zip(("/api/ps", "/api/tags"), skipped, strict=True):
+        assert f"skipped {len(rejected)} entries with invalid model IDs from {path}" in line
+        assert "Settings > AI" in line and all(name not in line for name in rejected)
     assert result["model"] == valid
     assert result["reason"] == ("loaded" if valid else "no_compatible_loaded")
 

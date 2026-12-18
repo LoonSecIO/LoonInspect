@@ -64,6 +64,7 @@ class StandIn:
     def __init__(self) -> None:
         self.window: int | None = 32_768  # None: the model is not loaded, so Ollama reports no limit for it.
         self.content = ""
+        self.finish_reason = "stop"
         self.model: str | None = MODEL
         self.sent: list[dict] = []
         self.logged_before: list[list[dict]] = []
@@ -90,7 +91,7 @@ class StandIn:
             rows = await other.scalars(select(s.ShareLog).where(s.ShareLog.payload["feature"].astext == FEATURE))
             self.logged_before.append([row.payload for row in rows])
         self.sent.append(json.loads(request.content))
-        choice = {"message": {"content": self.content}, "finish_reason": "stop"}
+        choice = {"message": {"content": self.content}, "finish_reason": self.finish_reason}
         return httpx.Response(200, json={"model": self.model, "choices": [choice]})
 
 
@@ -254,6 +255,25 @@ async def test_an_invalid_reply_is_stored_as_unusable_with_no_priorities(
     # The question did leave, so the share log still says so, and the work closes as unusable.
     assert len(provider.sent) == 1 and await _disclosed(db) == [(DESTINATION, "sent", DISCLOSURE)]
     assert await _work(db) == [("unusable", MODEL, True)]
+
+
+@pytest.mark.parametrize("complete", [False, True])
+async def test_a_reply_at_the_token_limit_must_still_cover_every_application(db, inventory, admin, flag_off, provider, complete):
+    source, alpha, gamma = inventory
+    priorities = {alpha: [1, 2], gamma: [3, 4]}
+    provider.finish_reason = "length"
+    provider.content = json.dumps(priorities)
+    if not complete:
+        provider.content = provider.content[:-2]  # First entry intact, second cut before its closing brackets.
+    plan = await _investigated(db, admin, source, [alpha, gamma])
+    ai = plan["research"]["ai"]
+    if complete:
+        assert (ai["status"], ai["priorities"]) == ("completed", priorities)
+    else:
+        assert (ai["status"], ai["priorities"], ai["detail"]) == ("unusable", {}, research.REPLY_LIMIT)
+        assert "fewer applications" in ai["detail"] and "another model" in ai["detail"]
+    assert await _work(db) == [(ai["status"], MODEL, True)]
+    assert await _disclosed(db) == [(DESTINATION, "sent", DISCLOSURE)]
 
 
 @pytest.mark.parametrize(
