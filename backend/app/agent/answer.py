@@ -11,8 +11,11 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
   list left out) is written with that coverage, or refused when the record does not hold it.
 - A reason cites the field that holds it, and code writes that field's text.
 - The model's own words are only a likely cause, kept apart and marked as the model's. They hold
-  no number, because code writes every number, and repeat no tool value at length. The one token
-  with a digit they may hold is a Mac's hostname or serial number that a tool result holds.
+  no number, because code writes every number, and repeat no tool value at length. A number is a
+  numeral of any script or an English number word, joined to another word or not. The one token
+  with a numeral they may hold is the hostname or serial number of a Mac, read from that Mac's own
+  record (a Mac, an alert on it, a change to it), and only when it holds a letter: a group or a
+  Mac named 24 does not let a likely cause say 24.
 - Anything else is refused, and the refusal names its reason.
 
 A model proposes an answer as one JSON object, `ProposedAnswer`. `check_answer` reads it against
@@ -273,15 +276,22 @@ _SITES: dict[str, dict[str, str]] = {
     "get_posture": {"": "list", "items": "metric"},
 }
 
-_DIGITS = re.compile(r"\S*\d\S*")
 _EDGES = "\"'`()[]{}<>.,;:!?*\u2018\u2019\u201c\u201d"
-_MAC_NAMES = ("hostname", "serialNumber", "deviceLabel", "subjectLabel")
-_NUMBER_WORD = re.compile(
-    r"\b(?:zero|one|two|twice|thrice|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
-    r"|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?"
-    r"|dozens?)\b",
-    re.IGNORECASE,
+# The fields that hold a Mac's name, by the kind of record that holds them. A change names a Mac
+# only when its subject is a computer: a group's or an attribute definition's label is not a Mac's.
+_MAC_NAMED_BY = {"mac": ("hostname", "serialNumber"), "alert": ("deviceLabel",), "change": ("subjectLabel", "serialNumber")}
+# The Changes page shows a subject that is not a Mac with its kind under the label (en.ts subjectKinds).
+_SUBJECT_KINDS = {"computer_group": "computer group", "extension_attribute_definition": "extension attribute definition"}
+# English number words. A unit word counts standing alone, as one and ten begin other words
+# (OneDrive, tenant); a tens word counts at a word's start (twentyfour), a scale word anywhere (onehundred).
+_NUMBER_WORDS = frozenset(
+    {
+        *("zero", "one", "two", "twice", "thrice", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
+        *("eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"),
+    }
 )
+_TENS = ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+_SCALES = ("hundred", "thousand", "million", "billion", "dozen")
 _WORD = re.compile(r"[^\W_]+")
 # The answer's own key names: a refusal names where the shape broke with these and list places only.
 _SHAPE_KEYS = frozenset({"facts", "likely_cause", "kind", "cites", "says", "call", "record", "within", "field"})
@@ -402,7 +412,14 @@ def _name(kind: str, record: dict, outer: dict | None, result: ToolResult, names
     if kind == "change":
         # The row's id keeps the citation stable, and the field or entry tells apart two changes to
         # one Mac's section seen at once, as the Changes page's What column does (render.ts, whatOf).
+        subject_kind = record.get("subjectKind")
+        if not isinstance(subject_kind, str) or not subject_kind:
+            raise _Refused(
+                "unnamed_record", "The cited change does not say what kind of record it is about, so code cannot name it."
+            )
         subject = record.get("subjectLabel") or record.get("subjectId")
+        if subject_kind != "computer":
+            subject = f"the {_SUBJECT_KINDS.get(subject_kind, subject_kind)} {subject}"
         what = record.get("field") or record.get("entryLabel") or _identity(record.get("entryIdentity"))
         section = f"{record.get('section')} {what}" if what else str(record.get("section"))
         return f"change {record.get('id')} on {subject} ({section}, observed {record.get('observedAt')})"
@@ -624,17 +641,22 @@ def _cause(text: str | None, results: Any) -> LikelyCause | None:
     text = " ".join(text.split())
     if len(text) > CAUSE_CHARS:
         raise _Refused("cause_too_long", f"The likely cause is {len(text)} characters; the most is {CAUSE_CHARS}.")
-    held = [result.result for result in results if result.ok]
-    macs = {name.casefold() for name in _mac_names(held)}
-    for token in _DIGITS.findall(text):
+    results = [result for result in results if result.ok]
+    macs = _mac_names(results)
+    for token in text.split():
+        if not any(unicodedata.category(char).startswith("N") for char in token):
+            continue
         core = re.sub(r"['\u2019]s$", "", token.strip(_EDGES)).strip(_EDGES)
-        if core.casefold() not in macs:
+        # A token with no letter is a bare number, even where a Mac is named it.
+        if not any(char.isalpha() for char in core) or core.casefold() not in macs:
             raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
-    if _NUMBER_WORD.search(text):
+    # Compatibility forms (fullwidth, ligatures) read as the letters they stand for.
+    words = _WORD.findall(_folded(text))
+    if any(word in _NUMBER_WORDS or word.startswith(_TENS) or any(scale in word for scale in _SCALES) for word in words):
         raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
-    runs = _runs(_WORD.findall(text.casefold()))
-    for value in _strings(held):
-        if runs.intersection(_runs(_WORD.findall(value.casefold()))):
+    runs = _runs(words)
+    for value in _strings([result.result for result in results]):
+        if runs.intersection(_runs(_WORD.findall(_folded(value)))):
             raise _Refused(
                 "cause_repeats_tool_value",
                 f"The likely cause repeats {AT_LENGTH_WORDS} or more words in a row from a tool result. Code writes "
@@ -643,17 +665,26 @@ def _cause(text: str | None, results: Any) -> LikelyCause | None:
     return LikelyCause(text=text)
 
 
-def _mac_names(value: Any) -> list[str]:
-    """Every Mac's hostname and serial number the results hold: the names a likely cause may use."""
-    if isinstance(value, dict):
-        return [
-            name
-            for key, item in value.items()
-            for name in ([item] if key in _MAC_NAMES and isinstance(item, str) else _mac_names(item))
-        ]
-    if isinstance(value, list):
-        return [name for item in value for name in _mac_names(item)]
-    return []
+def _mac_names(results: Sequence[ToolResult]) -> set[str]:
+    """The hostnames and serial numbers the results hold, read from Mac records only (`_MAC_NAMED_BY`):
+    the names a likely cause may use. A key of the same name elsewhere, nested in a change's values or
+    in a tool this check cannot name, is not read."""
+    names: set[str] = set()
+    for result in results:
+        sites = _SITES.get(result.tool)
+        if sites is None or not isinstance(result.result, dict):
+            continue
+        for key, kind in sites.items():
+            rows = [result.result] if key == "" else result.result.get(key)
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict) or (kind == "change" and row.get("subjectKind") != "computer"):
+                    continue
+                names.update(row[field].casefold() for field in _MAC_NAMED_BY.get(kind, ()) if isinstance(row.get(field), str))
+    return names
+
+
+def _folded(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
 
 
 def _runs(words: list[str]) -> set[tuple[str, ...]]:
