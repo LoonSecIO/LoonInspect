@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import string
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -617,16 +618,26 @@ _NAME_COMMON = (
 )
 
 
+# The search lowers both sides one character at a time, by the database's collation: A to Z
+# alone in the C locale, more letters in others, never `ß` to `ss` or `ﬁ` to `fi`. So the whole
+# name is compared with A to Z lowered and every other character as stored, and two names counted
+# as one are lowered alike by any collation but a Turkish one, which lowers `I` to a dotless i. A Mac
+# counted is then one the search has found. A Unicode case fold counted Straße as STRASSE, which
+# the search never finds, and so could read another Mac as the only one with the name.
+_FOLD = str.maketrans(string.ascii_uppercase + "\u2019", string.ascii_lowercase + "'")
+
+
 def _folded(text: str) -> str:
-    return text.strip().replace("\u2019", "'").casefold()
+    return text.strip().translate(_FOLD)
 
 
 async def _device_named(name: str, request: ApiRequest) -> int:
-    """The ID of the one current Mac whose hostname or serial number is `name`, ignoring case.
+    """The ID of the one current Mac whose hostname or serial number is `name`, ignoring A to Z's case.
     None, two, or more than the pages read hold, is a refusal: never the first of several."""
     wanted = _folded(name)
     needle = max(_NOT_LITERAL.split(name), key=len).strip()
-    if not needle:
+    # Postgres stores no NUL, so no hostname or serial number holds one, and the search fails on it.
+    if not needle or "\x00" in name:
         raise APIError(404, _NAME_MISSING)
     matches: set[int] = set()
     for page in range(1, _NAME_PAGES + 1):

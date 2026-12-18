@@ -29,7 +29,7 @@ from app.core.permissions import Permission
 from app.mcp import server
 from app.mcp.dispatch import APIError
 from app.mcp.policy import ALLOWED_SCOPES
-from app.mcp.tools import TOOLS, WALK_PAGE_SIZE, WALK_PAGES, WALK_ROWS, AttributeKey, PatchDelayComparison
+from app.mcp.tools import TOOLS, WALK_PAGE_SIZE, WALK_PAGES, WALK_ROWS, AttributeKey, PatchDelayComparison, _folded
 from app.mdm.jamf.contract import DEFINITION_SECTION, SECTIONS
 from app.schemas.patch_policy import PatchPolicyWalkOut
 
@@ -223,7 +223,7 @@ async def test_a_second_mac_with_the_name_on_a_later_page_of_the_search_is_found
     assert request.await_args_list[1] == call("GET", "/api/devices", params={"q": "kiosk", "page": 2, "pageSize": 200})
 
 
-@pytest.mark.parametrize("name", ["syn-sal-05", "''", "\u2019"])
+@pytest.mark.parametrize("name", ["syn-sal-05", "''", "\u2019", "syn-sal-05\x00"])
 async def test_a_name_no_current_mac_has_whole_is_refused_and_says_where_to_look(name):
     request = AsyncMock(return_value=_devices((9, "syn-sal-050", "SYNSAL050")))
     with pytest.raises(APIError) as refused:
@@ -232,6 +232,14 @@ async def test_a_name_no_current_mac_has_whole_is_refused_and_says_where_to_look
     assert str(refused.value).startswith("No current Mac has this hostname or serial number.")
     assert "include_departed=true" in str(refused.value)
     assert request.await_count == (1 if name == "syn-sal-05" else 0)
+
+
+def test_a_name_is_compared_with_only_a_to_z_and_the_typographic_apostrophe_folded():
+    # The search lowers a name in the database, which never takes ß for ss or ﬁ for fi. A
+    # comparison that folded more would count Macs the search never found.
+    assert _folded(" Kyle\u2019s MAC-01 ") == "kyle's mac-01"
+    others = (chr(n) for n in range(0x80, 0x10000) if not 0xD800 <= n <= 0xDFFF and n != 0x2019)
+    assert [c for c in others if not c.isspace() and _folded(c) != c] == []
 
 
 async def test_a_name_too_common_to_look_up_whole_is_refused_even_when_a_read_page_holds_it():

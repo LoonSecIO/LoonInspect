@@ -510,6 +510,74 @@ async def test_a_mac_is_read_by_its_name_and_a_name_two_macs_share_is_refused(mc
     assert all("serial numbers" in row.payload["fields"] and prefix not in json.dumps(row.payload) for row in rows)
 
 
+async def test_a_name_is_read_only_when_the_search_found_every_mac_the_comparison_counts(mcp_env):
+    """The device search lowers a name with the database, one character at a time; the name is then
+    compared whole in Python. A Mac the comparison counts as the same name but the search never
+    found would let another be read as the only Mac with it. Each answer is checked against the
+    comparison run over the whole organization, not over what the search found."""
+    from app.core.database import session_for_tenant
+    from app.mcp.tools import _folded
+    from app.models.schema import Device
+
+    token = await _mint(mcp_env["browser"])
+    client, raw, prefix = mcp_env["client"], token["token"], mcp_env["prefix"]
+    # Names a Unicode case fold calls one and Postgres's ILIKE does not, or the other way round:
+    # the sharp s, the capital sharp s, a final sigma, a ligature, the micro sign beside mu, an
+    # accented capital, and two apostrophes that are one name.
+    hostnames = [
+        "Straße", "Strasse", "STRA\u1e9eE", "ΟΔΟΣ", "οδος", "\ufb01le", "file",
+        "\u00b5lab", "\u03bclab", "CAFÉ", "café", "Kyle\u2019s Mac", "KYLE's mac",
+    ]  # fmt: skip
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        seeded = [
+            Device(
+                mdm_provider="jamf",
+                external_id=f"{prefix}-fold-{n}",
+                serial_number=f"mcp-serial-fold-{n}-{prefix}",
+                hostname=f"{prefix}-{hostname}",
+                platform="macos",
+            )
+            for n, hostname in enumerate(hostnames)
+        ]
+        db.add_all(seeded)
+        await db.commit()
+        ids = {hostname: device.id for hostname, device in zip(hostnames, seeded, strict=True)}
+    try:
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            fleet = (await db.scalars(select(Device))).all()
+        missing, shared = (
+            "No current Mac has this hostname or serial number.",
+            "More than one current Mac has this hostname or serial number.",
+        )
+
+        def counted(name):
+            wanted = _folded(f"{prefix}-{name}")
+            same = [d.id for d in fleet if wanted in (_folded(d.hostname), _folded(d.serial_number))]
+            return same[0] if len(same) == 1 else shared if same else missing
+
+        async def read(name):
+            result = await _call(client, raw, "get_device", {"name": f"{prefix}-{name}"})
+            if result.get("isError"):
+                return result["structuredContent"]["error"].split(" Check")[0].split(" List")[0]
+            return result["structuredContent"]["data"]["id"]
+
+        # The last is a NUL, which Postgres cannot store and its search fails on: no Mac has it.
+        typed = [
+            "STRASSE", "strasse", "STRAßE", "stra\u1e9ee", "οδοσ", "FILE", "\ufb01LE",
+            "\u00b5LAB", "\u039cLAB", "Café", "file\x00",
+        ]  # fmt: skip
+        answers = {name: await read(name) for name in [*hostnames, *typed, "kyle's MAC"]}
+        assert answers == {name: counted(name) for name in answers}
+        # The collision found in review: STRASSE is Strasse, and Straße is a Mac of its own.
+        assert answers["STRASSE"] == ids["Strasse"] and answers["Straße"] == ids["Straße"]
+        assert answers["FILE"] == ids["file"] and answers["Café"] == ids["café"]
+        assert answers["kyle's MAC"] == shared and answers["file\x00"] == missing
+    finally:
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            await db.execute(delete(Device).where(Device.id.in_(ids.values())))
+            await db.commit()
+
+
 async def test_list_changes_takes_a_section_by_its_name_and_refuses_any_other(mcp_env):
     token = await _mint(mcp_env["browser"])
     named = await _call(mcp_env["client"], token["token"], "list_changes", {"section": "disk_encryption"})

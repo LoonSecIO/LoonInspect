@@ -4642,7 +4642,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
       organization's saved plans. Check it with `list_patch_plans`, and check the
       organization selected in **Settings → AI connections**.
     - *No current Mac has this hostname or serial number.* `get_device` was given a `name`, and
-      no Mac in the fleet today has it as its whole hostname or serial number. `list_devices`
+      no Mac in the fleet today has it as its whole hostname or serial number. Only the case of
+      A to Z is ignored, so `café` is not `CAFÉ` and `STRASSE` is not `Straße`. `list_devices`
       with `q` set to part of the name lists the Macs that hold it. A Mac that left the fleet
       is read by its `device_id`, which `list_devices` returns with `include_departed=true`.
     - *More than one current Mac has this hostname or serial number.* Two Macs in the fleet
