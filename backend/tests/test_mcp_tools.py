@@ -10,7 +10,7 @@ import typing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
 import pytest
@@ -19,7 +19,7 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.applications import Starlette
 
 from app.api import patch_policy
-from app.changes.policy import EffectivePolicy
+from app.changes.policy import ENTRY_RULES, FIELD_RULES, EffectivePolicy
 from app.core import patch_policy_timelines as timelines
 from app.core import patch_policy_views as views
 from app.core.attribute_registry import inventory_attributes
@@ -30,6 +30,7 @@ from app.mcp import server
 from app.mcp.dispatch import APIError
 from app.mcp.policy import ALLOWED_SCOPES
 from app.mcp.tools import TOOLS, WALK_PAGE_SIZE, WALK_PAGES, WALK_ROWS, AttributeKey, PatchDelayComparison
+from app.mdm.jamf.contract import DEFINITION_SECTION, SECTIONS
 from app.schemas.patch_policy import PatchPolicyWalkOut
 
 APP = "a" * 32
@@ -160,6 +161,115 @@ async def test_device_detail_bounds_nested_lists_and_preserves_corpus_absence():
     request.assert_awaited_once_with("GET", "/api/devices/8", params=None)
 
 
+DETAIL = {"id": 8, "corpusAsOf": None, "apps": [], "extensionAttributes": []}
+
+
+def _devices(*rows, total=None):
+    """One page of the device list as the route answers it, with the keys the name lookup reads."""
+    items = [{"id": device_id, "hostname": hostname, "serialNumber": serial} for device_id, hostname, serial in rows]
+    return {"items": items, "total": len(items) if total is None else total, "page": 1, "pageSize": 200, "corpusAsOf": None}
+
+
+async def test_a_mac_is_read_by_its_whole_name_as_by_its_id():
+    expected = await TOOLS["get_device"].execute({"device_id": 8}, AsyncMock(return_value=DETAIL))
+    # The search finds the name inside two hostnames, and one of them is the name, whole.
+    request = AsyncMock(side_effect=[_devices((9, "syn-sal-050", "SYNSAL050"), (8, "syn-sal-05", "SYNSAL005")), DETAIL])
+    assert await TOOLS["get_device"].execute({"name": "SYN-SAL-05"}, request) == expected
+    assert request.await_args_list == [
+        call("GET", "/api/devices", params={"q": "SYN-SAL-05", "page": 1, "pageSize": 200}),
+        call("GET", "/api/devices/8", params=None),
+    ]
+
+
+async def test_a_mac_is_read_by_its_serial_number_or_a_name_typed_with_a_plain_apostrophe():
+    request = AsyncMock(side_effect=[_devices((4, "Kyle\u2019s MacBook Pro", "SYNKYL004")), DETAIL])
+    await TOOLS["get_device"].execute({"name": "kyle's macbook pro", "page": 2, "page_size": 10}, request)
+    # The search reads no apostrophe of either kind, so it is asked for the longest run without one.
+    assert request.await_args_list[0] == call("GET", "/api/devices", params={"q": "s macbook pro", "page": 1, "pageSize": 200})
+    assert request.await_args_list[1] == call("GET", "/api/devices/4", params=None)
+
+    request = AsyncMock(side_effect=[_devices((4, "Kyle\u2019s MacBook Pro", "SYNKYL004")), DETAIL])
+    result = await TOOLS["get_device"].execute({"name": "synkyl004", "page": 2, "page_size": 10}, request)
+    assert request.await_args_list[1] == call("GET", "/api/devices/4", params=None)
+    assert result["pagination"]["apps"] == {"page": 2, "pageSize": 10, "total": 0, "hasMore": False}
+
+
+async def test_the_device_search_is_never_handed_a_character_its_pattern_reads_as_its_own():
+    request = AsyncMock(side_effect=[_devices((5, "lab-room_mac%2", "SYNLAB002")), DETAIL])
+    await TOOLS["get_device"].execute({"name": "Lab-Room_Mac%2"}, request)
+    assert request.await_args_list[0].kwargs["params"]["q"] == "Lab-Room"
+    assert request.await_args_list[1] == call("GET", "/api/devices/5", params=None)
+
+
+async def test_a_name_two_current_macs_share_is_refused_without_naming_either():
+    request = AsyncMock(return_value=_devices((3, "Loaner", "SYNLOAN01"), (11, "loaner", "SYNLOAN02")))
+    with pytest.raises(APIError) as refused:
+        await TOOLS["get_device"].execute({"name": "Loaner"}, request)
+    words = str(refused.value)
+    assert refused.value.status == 409
+    assert words.startswith("More than one current Mac has this hostname or serial number.")
+    # An error result writes no disclosure row, so it carries no fleet value.
+    assert not re.search(r"\d", words) and "SYNLOAN" not in words and "oaner" not in words
+    request.assert_awaited_once()
+
+
+async def test_a_second_mac_with_the_name_on_a_later_page_of_the_search_is_found():
+    first = _devices(*[(n, f"kiosk-{n}", f"SYNK{n:05d}") for n in range(1, 200)], (500, "kiosk", "SYNK00500"), total=260)
+    second = _devices((501, "KIOSK", "SYNK00501"), total=260)
+    request = AsyncMock(side_effect=[first, second])
+    with pytest.raises(APIError) as refused:
+        await TOOLS["get_device"].execute({"name": "kiosk"}, request)
+    assert refused.value.status == 409
+    assert request.await_args_list[1] == call("GET", "/api/devices", params={"q": "kiosk", "page": 2, "pageSize": 200})
+
+
+@pytest.mark.parametrize("name", ["syn-sal-05", "''", "\u2019"])
+async def test_a_name_no_current_mac_has_whole_is_refused_and_says_where_to_look(name):
+    request = AsyncMock(return_value=_devices((9, "syn-sal-050", "SYNSAL050")))
+    with pytest.raises(APIError) as refused:
+        await TOOLS["get_device"].execute({"name": name}, request)
+    assert refused.value.status == 404
+    assert str(refused.value).startswith("No current Mac has this hostname or serial number.")
+    assert "include_departed=true" in str(refused.value)
+    assert request.await_count == (1 if name == "syn-sal-05" else 0)
+
+
+async def test_a_name_too_common_to_look_up_whole_is_refused_even_when_a_read_page_holds_it():
+    page = _devices((1, "mac", "SYNMAC001"), *[(n, f"mac-{n}", f"SYNM{n:05d}") for n in range(2, 201)], total=1001)
+    request = AsyncMock(return_value=page)
+    with pytest.raises(APIError) as refused:
+        await TOOLS["get_device"].execute({"name": "mac"}, request)
+    assert refused.value.status == 422
+    assert str(refused.value).startswith("Too many Macs have this name inside their hostname or serial number")
+    assert request.await_count == 5
+
+
+def test_list_changes_offers_every_section_a_change_is_filed_under():
+    offered = TOOLS["list_changes"].input_model.model_json_schema()["properties"]["section"]["anyOf"][0]["enum"]
+    assert offered == [*SECTIONS, DEFINITION_SECTION]
+    # Every section the change log has a rule for is one a model can ask for.
+    assert {rule.section for rule in (*FIELD_RULES, *ENTRY_RULES)} <= set(offered)
+
+
+def test_list_changes_says_artifact_never_finds_a_field_change():
+    assert "never fields: find a field change by section" in TOOLS["list_changes"].description
+
+
+def _rendered(name: str) -> int:
+    """A tool's definition as the agent spike sent it to a model: an OpenAI tool, json.dumps defaults."""
+    spec = TOOLS[name]
+    tool = {"name": spec.name, "description": spec.description, "parameters": spec.input_model.model_json_schema()}
+    return len(json.dumps({"type": "function", "function": tool}).encode())
+
+
+@pytest.mark.parametrize(("name", "measured"), [("get_device", 857), ("list_changes", 2035)])
+def test_a_definition_grown_to_name_a_mac_or_list_the_sections_stays_at_its_measured_size(name, measured):
+    """Every byte of a definition goes into every model call an agent makes, and a run's token cap
+    has little room (docs/spikes/agent-tool-calls.md). These two grew from 645 and 1,682 bytes to
+    name a Mac and to list the change sections. Growing either again is a choice to measure."""
+    assert _rendered(name) <= measured
+
+
 async def test_vulnerability_paging_retains_truncated_coverage_caveat():
     data = {"builds": [{"version": str(i)} for i in range(3)], "truncatedBuilds": 8, "corpusAsOf": "2026-11-21"}
     request = AsyncMock(return_value=data)
@@ -275,6 +385,12 @@ async def test_posture_uses_registry_keys_and_source_window():
             "/api/changes",
             {"page": 1, "pageSize": 50, "connectionId": 3, "subjectId": "20", "minLevel": "high", "artifact": "Firefox"},
         ),
+        (
+            "list_changes",
+            {"section": "disk_encryption", "level": "high"},
+            "/api/changes",
+            {"page": 1, "pageSize": 50, "section": "disk_encryption", "level": "high"},
+        ),
         ("list_alerts", {"open_only": False}, "/api/alerts", {"page": 1, "pageSize": 50, "open": False}),
         (
             "list_runs",
@@ -340,6 +456,13 @@ async def test_mutations_use_only_fixed_existing_actions_and_do_not_retry(name, 
         ("get_device", {"device_id": True}),
         ("get_device", {"device_id": "../auth/tokens"}),
         ("get_device", {"device_id": -1}),
+        ("get_device", {}),
+        ("get_device", {"device_id": 3, "name": "syn-eng-07"}),
+        ("get_device", {"name": ""}),
+        ("get_device", {"name": "n" * 256}),
+        ("get_device", {"name": 7}),
+        ("list_changes", {"section": "FileVault"}),
+        ("list_changes", {"section": "Disk Encryption"}),
         ("get_run", {"job_id": "../../auth/tokens"}),
         ("get_application", {"app_hash": "../../auth/tokens"}),
         ("get_vulnerability", {"finding_id": "CVE-2026-1234/../../auth/tokens"}),
@@ -1405,7 +1528,7 @@ async def test_any_other_refusal_keeps_the_dispatchers_sentence(name):
 def _own_refusals_step() -> str:
     """Troubleshooting §29's step for the refusals these tools word themselves, as one line of text."""
     document = (Path(__file__).resolve().parents[2] / "docs" / "troubleshooting.md").read_text()
-    marker = "12. **A patch plan, patch delay, attribute or group tool refuses in a sentence of its own.**"
+    marker = "12. **A patch plan, patch delay, attribute, group or device tool refuses in a sentence of its own.**"
     assert marker in document, "troubleshooting.md §29 has lost its step for these tools' own refusals"
     return " ".join(document.split(marker, 1)[1].split("\n13. **", 1)[0].split())
 
@@ -1435,8 +1558,17 @@ async def test_every_refusal_these_tools_word_has_its_line_in_the_step_through()
     with pytest.raises(APIError) as refused:
         await TOOLS["get_patch_delay_comparison"].execute({"app": "browser", "page": 7, "page_size": 30}, moved)
     said.add(str(refused.value))
+    # Looking a Mac up by name refuses in three sentences of its own, also with no route refusing.
+    for name, found in (
+        ("syn-sal-05", _devices()),
+        ("loaner", _devices((3, "loaner", "SYNLOAN01"), (4, "LOANER", "SYNLOAN02"))),
+        ("mac", _devices(total=1001)),
+    ):
+        with pytest.raises(APIError) as refused:
+            await TOOLS["get_device"].execute({"name": name}, AsyncMock(return_value=found))
+        said.add(str(refused.value))
 
     openings = {sentence.split(". ", 1)[0].rstrip(".") + "." for sentence in said}
-    assert len(openings) == len(said) == 6
+    assert len(openings) == len(said) == 9
     quoted = set(re.findall(r"(?<!\*)\*([^*]+)\*(?!\*)", _own_refusals_step()))
     assert quoted == openings, "troubleshooting.md §29 step 12 and the tools' own refusals no longer say the same"

@@ -8,6 +8,7 @@ calling endpoint functions directly would bypass FastAPI's dependencies.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from app.core.patch_policy_views import PAGE_SIZE as WALK_PAGE_SIZE
 from app.core.permissions import Permission
 from app.core.vuln import validate_finding_id
 from app.mcp.dispatch import APIError
+from app.mdm.jamf.contract import DEFINITION_SECTION, SECTIONS
 
 PositiveID = Annotated[StrictInt, Field(gt=0)]
 ShortText = Annotated[StrictStr, Field(min_length=1, max_length=255)]
@@ -51,6 +53,10 @@ AttributeKey = Annotated[
     ),
 ]
 PolicyRef = Annotated[StrictStr, Field(min_length=1, max_length=128)]
+# Where a change is filed: a section of the computer contract, or a group's or an extension
+# attribute's own definition. The feed matches `section` exactly, so any other word answered an
+# empty page that read as "nothing changed". Listed, the sections tell a model where to look.
+ChangeSection = Literal[(*SECTIONS, DEFINITION_SECTION)]
 # The walk route answers this many pages of CVE rows, `WALK_PAGE_SIZE` to a page, and refuses a later one.
 WALK_PAGES = 10_000
 # The most CVE rows one page of the patch delay comparison holds.
@@ -116,6 +122,21 @@ class DeviceDetail(DeviceID):
     page_size: PageSize = 50
 
 
+# `get_device`'s arguments: a Mac by its ID, or by the name a question calls it. No docstring,
+# because a model's schema would carry it into every call.
+class DeviceLookup(Arguments):
+    device_id: PositiveID | None = None
+    name: ShortText | None = None
+    page: PageNumber = 1
+    page_size: PageSize = 50
+
+    @model_validator(mode="after")
+    def one_mac(self) -> DeviceLookup:
+        if (self.device_id is None) == (self.name is None):
+            raise ValueError("Name the Mac by device_id or by name, not both.")
+        return self
+
+
 class DeviceHistory(DeviceID):
     page: PageNumber = 1
 
@@ -153,7 +174,7 @@ class Vulnerability(Paged):
 class Changes(Search):
     connection_id: PositiveID | None = None
     subject_id: ShortText | None = None
-    section: ShortText | None = None
+    section: ChangeSection | None = None
     level: ShortText | None = None
     min_level: ShortText | None = None
     artifact: ShortText | None = None
@@ -573,6 +594,76 @@ def _route(
     return ToolSpec(name, description, input_model, permissions, method == "GET", disclosure, execute)
 
 
+# `get_device` by name reads the device list's search, which finds a name anywhere in a hostname
+# or serial number, and keeps the Macs whose hostname or serial number is the name, whole. It
+# reads at most this many of the list's largest pages before it calls the name too common.
+_NAME_PAGES = 5
+_NAME_PAGE_SIZE = 200
+# macOS writes a Mac's name with U+2019, the typographic apostrophe, and Jamf reports it so;
+# nobody types one. The search's pattern also reads `%`, `_` and `\` as its own. So the search is
+# asked for the longest run of the name that holds none of these, and the name is compared whole here.
+_NOT_LITERAL = re.compile(r"['\u2019%_\\]")
+_NAME_MISSING = (
+    "No current Mac has this hostname or serial number. Check the name with list_devices, whose q finds part of "
+    "one. A Mac that left the fleet is read by its device_id: list_devices returns it with include_departed=true."
+)
+_NAME_SHARED = (
+    "More than one current Mac has this hostname or serial number. List them with list_devices, q set to the name, "
+    "and read the one meant by its device_id."
+)
+_NAME_COMMON = (
+    "Too many Macs have this name inside their hostname or serial number to look it up whole. Find the Mac with "
+    "list_devices, then read it by its device_id."
+)
+
+
+def _folded(text: str) -> str:
+    return text.strip().replace("\u2019", "'").casefold()
+
+
+async def _device_named(name: str, request: ApiRequest) -> int:
+    """The ID of the one current Mac whose hostname or serial number is `name`, ignoring case.
+    None, two, or more than the pages read hold, is a refusal: never the first of several."""
+    wanted = _folded(name)
+    needle = max(_NOT_LITERAL.split(name), key=len).strip()
+    if not needle:
+        raise APIError(404, _NAME_MISSING)
+    matches: set[int] = set()
+    for page in range(1, _NAME_PAGES + 1):
+        data = await request("GET", "/api/devices", params={"q": needle, "page": page, "pageSize": _NAME_PAGE_SIZE})
+        matches |= {row["id"] for row in data["items"] if wanted in (_folded(row["hostname"]), _folded(row["serialNumber"]))}
+        if len(matches) > 1:
+            raise APIError(409, _NAME_SHARED)
+        if page * _NAME_PAGE_SIZE >= data["total"]:
+            break
+    else:
+        raise APIError(422, _NAME_COMMON)
+    if not matches:
+        raise APIError(404, _NAME_MISSING)
+    return matches.pop()
+
+
+# The read a name resolves to: the device route by ID, with its pages and bounds as they were.
+_device_by_id = _route(
+    "get_device",
+    "",
+    DeviceDetail,
+    (),
+    (),
+    "/api/devices/{device_id}",
+    path_keys=("device_id",),
+    local_keys=("page", "page_size"),
+    transform=_device,
+).execute
+
+
+async def _get_device(arguments: dict[str, Any], request: ApiRequest) -> dict:
+    args = DeviceLookup.model_validate(arguments).model_dump(mode="json", exclude_none=True)
+    if "name" in args:
+        args["device_id"] = await _device_named(args.pop("name"), request)
+    return await _device_by_id(args, request)
+
+
 async def _instance_status(arguments: dict[str, Any], request: ApiRequest) -> dict:
     Arguments.model_validate(arguments)
     # These are independent source facts, not a second implementation of the
@@ -752,17 +843,16 @@ _SPECS = [
         "/api/devices",
         query_names=_DEVICE_QUERY,
     ),
-    _route(
+    ToolSpec(
         "get_device",
-        "Read one device and one page each of its apps and extension attributes. Each array has explicit pagination; "
-        "vulnerability assessment off or unknown_app must not be described as clean.",
-        DeviceDetail,
+        "Read one device, by device_id or by name (its whole hostname or serial number), and one page each of its "
+        "apps and extension attributes. Each array has explicit pagination; vulnerability assessment off or "
+        "unknown_app must not be described as clean.",
+        DeviceLookup,
         (Permission.DEVICE_READ, Permission.APP_READ, Permission.VULN_READ),
+        True,
         _INVENTORY + _APPS + _VULNS + ("extension attribute names and values", "Jamf record URL"),
-        "/api/devices/{device_id}",
-        path_keys=("device_id",),
-        local_keys=("page", "page_size"),
-        transform=_device,
+        _get_device,
     ),
     _route(
         "get_device_history",
@@ -1023,7 +1113,8 @@ _SPECS = [
     ),
     _route(
         "list_changes",
-        "Read observed fleet changes, newest first. q searches device identity; artifact searches the changed item. "
+        "Read observed fleet changes, newest first. q searches device identity. artifact searches the names of changed "
+        "apps, accounts, profiles, groups and extension attributes, never fields: find a field change by section. "
         "since requires an ISO 8601 timezone.",
         Changes,
         (Permission.DEVICE_READ,),

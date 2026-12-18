@@ -463,6 +463,66 @@ async def test_successful_result_logs_fields_without_raw_inventory_or_search(mcp
         assert "mcp-serial-" not in serialized
 
 
+async def test_a_mac_is_read_by_its_name_and_a_name_two_macs_share_is_refused(mcp_env):
+    from app.core.database import session_for_tenant
+    from app.models.schema import Device, ShareLog
+
+    token = await _mint(mcp_env["browser"])
+    client, raw, prefix = mcp_env["client"], token["token"], mcp_env["prefix"]
+    home = mcp_env["devices"][OPERATIONAL_TENANT_ID]
+    by_id = await _call(client, raw, "get_device", {"device_id": home})
+    by_name = await _call(client, raw, "get_device", {"name": f"{prefix}-HOME"})
+    assert by_name.get("isError") is not True, by_name
+    assert by_name["structuredContent"]["data"] == by_id["structuredContent"]["data"]
+    # The other organization's Mac is not found by its name, and the refusal says so in this one's words.
+    other = await _call(client, raw, "get_device", {"name": f"{prefix}-other"})
+    assert other["isError"] is True
+    assert other["structuredContent"]["error"].startswith("No current Mac has this hostname or serial number.")
+
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        twin = Device(
+            mdm_provider="jamf",
+            external_id=f"{prefix}-twin",
+            serial_number=f"mcp-serial-twin-{prefix}",
+            hostname=f"{prefix}-home",
+            platform="macos",
+        )
+        db.add(twin)
+        await db.commit()
+        twin_id = twin.id
+    try:
+        shared = await _call(client, raw, "get_device", {"name": f"{prefix}-home"})
+        assert shared["isError"] is True
+        assert shared["structuredContent"]["error"].startswith("More than one current Mac has this hostname or serial number.")
+        assert prefix not in json.dumps(shared) and str(twin_id) not in shared["structuredContent"]["error"]
+        # By its serial number the twin is still one Mac.
+        serial = await _call(client, raw, "get_device", {"name": f"MCP-SERIAL-TWIN-{prefix}"})
+        assert serial["structuredContent"]["data"]["id"] == twin_id
+    finally:
+        async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+            await db.execute(delete(Device).where(Device.id == twin_id))
+            await db.commit()
+
+    # Only the answers are disclosures: two by name and one by ID, each as get_device's own categories.
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        rows = (await db.scalars(select(ShareLog).where(ShareLog.endpoint == f"mcp-client:{token['id']}"))).all()
+    assert [row.payload["feature"] for row in rows] == ["mcp.get_device"] * 3
+    assert all("serial numbers" in row.payload["fields"] and prefix not in json.dumps(row.payload) for row in rows)
+
+
+async def test_list_changes_takes_a_section_by_its_name_and_refuses_any_other(mcp_env):
+    token = await _mint(mcp_env["browser"])
+    named = await _call(mcp_env["client"], token["token"], "list_changes", {"section": "disk_encryption"})
+    assert named.get("isError") is not True, named
+    # Other tests in this database may have recorded changes; whatever is listed is in that section.
+    assert {row["section"] for row in named["structuredContent"]["data"]["items"]} <= {"disk_encryption"}
+    for word in ("FileVault", "Disk Encryption"):
+        refused = await _call(mcp_env["client"], token["token"], "list_changes", {"section": word})
+        assert refused["isError"] is True
+        assert refused["structuredContent"]["error"].startswith("The tool arguments are invalid.")
+        assert word not in json.dumps(refused)
+
+
 async def test_grant_creation_requires_current_organization_and_finite_allowed_scopes(mcp_env):
     body = {"name": "MCP refused test", "scopes": READ_SCOPES, "expiresInDays": 1}
     browser = mcp_env["browser"]
