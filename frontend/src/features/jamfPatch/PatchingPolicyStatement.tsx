@@ -71,7 +71,7 @@ export function PatchingPolicyStatement({
    *  high findings and no corpus is answering, so that limit is judging nothing. */
   severityAnswering?: boolean | null;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const tp = t.jamfPatch.policy;
   const tr = t.jamfPatch.rules;
   const tpre = t.jamfPatch.presets;
@@ -236,7 +236,7 @@ export function PatchingPolicyStatement({
           )}
           {policy.statement && policy.updatedAt && (
             <p className="mt-1 text-xs text-muted-foreground">
-              {tp.statedBy(policy.updatedBy ?? tp.unknownAuthor, new Date(policy.updatedAt).toLocaleString())}
+              {tp.statedBy(policy.updatedBy ?? tp.unknownAuthor, new Date(policy.updatedAt).toLocaleString(locale))}
             </p>
           )}
         </>
@@ -329,7 +329,7 @@ export function PatchingPolicyStatement({
                     </>
                   )}
                   <p className="text-muted-foreground">
-                    {tpre.verifiedOn(new Date(`${chosen.verifiedOn}T12:00:00`).toLocaleDateString())}
+                    {tpre.verifiedOn(new Date(`${chosen.verifiedOn}T12:00:00`).toLocaleDateString(locale))}
                   </p>
                   {(() => {
                     const read = ruleOf(ruleDraft);
@@ -410,7 +410,7 @@ export function PatchingPolicyStatement({
           {severityAnswering === false && !editingRule && <p className="mt-2">{tr.severityNotAnswering}</p>}
           {rules.updatedAt && (
             <p className="mt-2 text-xs text-muted-foreground">
-              {tr.confirmedBy(rules.updatedBy ?? tp.unknownAuthor, new Date(rules.updatedAt).toLocaleString())}
+              {tr.confirmedBy(rules.updatedBy ?? tp.unknownAuthor, new Date(rules.updatedAt).toLocaleString(locale))}
             </p>
           )}
           {/* The boundary, on the page and not only in the docs: the statement beside a

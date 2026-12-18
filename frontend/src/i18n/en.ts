@@ -2809,6 +2809,7 @@ export const en = {
       readbackDepartmentNamed: (name: string) => `on Macs in department “${name}”`,
       readbackManaged: "on Macs Jamf manages",
       readbackUnmanaged: "on Macs Jamf does not manage",
+      observedTime: (iso: string) => new Date(iso).toLocaleString("en"),
       readbackSince: (start: string) => `observed since ${start}`,
       answerNone: "No changes match.",
       answerHeadline: (computers: number, changes: number) =>

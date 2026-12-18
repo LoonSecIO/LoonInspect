@@ -21,6 +21,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
+from app.ai import adapters
 from app.ai.adapters import (
     ACCOUNT_BUSY,
     ANTHROPIC_THINKING_TOKENS,
@@ -635,6 +636,61 @@ async def test_background_completions_and_work_without_an_account_are_not_held_t
 
 
 # --- the model listing ------------------------------------------------------------------------
+
+
+async def _window(transport, *, background=True, ollama=False):
+    return await adapters.pinned_window(
+        Wire.openai_chat, REQ.base_url, REQ.model, key=None, host=None, transport=transport, background=background, ollama=ollama
+    )
+
+
+async def test_a_background_window_read_leaves_the_same_accounts_interactive_turn_free():
+    sent = []
+    release = asyncio.Event()
+    read = asyncio.create_task(_window(_held(sent, release)), context=_as(SESSION))
+    try:
+        await _until(lambda: len(sent) == 1)
+        interactive = _window(_server(lambda r: httpx.Response(200, json={"data": []})), background=False)
+        async with asyncio.timeout(1):
+            assert await asyncio.create_task(interactive, context=_as(TOKEN)) is None
+    finally:
+        release.set()
+        await read
+
+
+async def test_a_background_window_read_waits_longer_for_a_slot_than_for_a_reply(monkeypatch):
+    assert adapters.BACKGROUND_WINDOW_WAIT_SECONDS == 60 and adapters.WINDOW_TIMEOUT_SECONDS == 5
+    monkeypatch.setattr(adapters, "WINDOW_TIMEOUT_SECONDS", 0.05)
+    sent = []
+
+    def listing(request):
+        sent.append(request.url.path)
+        return httpx.Response(200, json={"data": [{"id": REQ.model, "max_model_len": 8192}]})
+
+    slots = adapters._wire_slots()
+    async with slots, slots:
+        queued = asyncio.create_task(_window(_server(listing)))
+        # Wait past the reply timeout with both slots occupied. An interactive read times out in that interval.
+        with pytest.raises(AdapterError, match="no complete reply"):
+            await _window(_server(listing), background=False)
+        assert not queued.done() and sent == []
+    assert await queued == 8192 and sent == ["/v1/models"]
+
+    async with asyncio.timeout(1):
+        with pytest.raises(AdapterError, match="no complete reply"):
+            await _window(_held(sent, asyncio.Event()))
+    assert sent == ["/v1/models", "/v1/models"]
+
+
+@pytest.mark.parametrize("ollama", [True, False])
+async def test_a_background_window_read_has_a_bounded_slot_wait(monkeypatch, ollama):
+    monkeypatch.setattr(adapters, "BACKGROUND_WINDOW_WAIT_SECONDS", 0.02)
+    slots = adapters._wire_slots()
+    sent = []
+    async with asyncio.timeout(1), slots, slots:
+        with pytest.raises(AdapterError, match="no AI request slot") as refused:
+            await _window(_held(sent, asyncio.Event()), ollama=ollama)
+    assert refused.value.kind == "timeout" and sent == []
 
 
 def test_the_listing_requests_are_the_documented_shapes():

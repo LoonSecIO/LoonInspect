@@ -48,7 +48,7 @@ export function FirstSyncHero({ run: seed, onFinished }: {
   run: Run;
   onFinished: (run: Run) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { run: polled, lines } = useRunLog(seed.id, onFinished);
   const run = polled ?? seed;
   const logRef = useRef<HTMLDivElement>(null);
@@ -96,7 +96,7 @@ export function FirstSyncHero({ run: seed, onFinished }: {
           {lines.length === 0 && <p className="text-muted-foreground">{t.settings.runLogEmpty}</p>}
           {lines.map((line) => (
             <p key={line.id} className={line.level === "error" ? "text-destructive" : undefined}>
-              <span className="text-muted-foreground">{new Date(line.ts).toLocaleTimeString()} </span>
+              <span className="text-muted-foreground">{new Date(line.ts).toLocaleTimeString(locale)} </span>
               {line.message}
             </p>
           ))}

@@ -5,6 +5,7 @@ import { PERMISSIONS } from "@/features/auth/types";
 import { useIntelligenceStore } from "@/features/system/intelligenceStore";
 import { ExternalLink } from "@/components/ui/external-link";
 import type { Translations } from "@/i18n/en";
+import type { Locale } from "@/i18n/LocaleContext";
 import { Subject } from "@/features/catalog/PatchAnswerCell";
 import type { PatchAnswer } from "@/features/catalog/patchAnswer";
 import { describeUpdate, type UpdateLine } from "@/features/vulnerabilities/appUpdate";
@@ -47,7 +48,7 @@ function Label({ color, children }: { color: string | null; children: ReactNode 
  * a row may upgrade a missing one (R-D), and that is as true of the target as of the
  * build; a target nobody looked up is not a missing row, and prints nothing at all.
  */
-function UpdateLines({ lines, corpusAsOf, t }: { lines: UpdateLine[]; corpusAsOf: string; t: Translations }) {
+function UpdateLines({ lines, corpusDate, t }: { lines: UpdateLine[]; corpusDate: string; t: Translations }) {
   const copy = t.vulnerabilities;
   return (
     <>
@@ -55,7 +56,7 @@ function UpdateLines({ lines, corpusAsOf, t }: { lines: UpdateLine[]; corpusAsOf
         <span key={`${line.subject?.id ?? "reference"}:${line.version}`} className="block text-xs">
           {line.unknown ? (
             <Label color={WARNING}>
-              <span className="text-muted-foreground">{copy.updateUnknown(line.version, formatCorpusDate(corpusAsOf))}</span>
+              <span className="text-muted-foreground">{copy.updateUnknown(line.version, corpusDate)}</span>
             </Label>
           ) : line.closes !== null && line.opens !== null ? (
             <span className="text-muted-foreground">{copy.updateCloses(line.version, line.closes, line.opens)}</span>
@@ -89,6 +90,7 @@ const IDS_SHOWN = 3;
 export function AssessmentCell({
   vuln,
   t,
+  locale,
   row,
   separateColumns = false
 }: {
@@ -96,6 +98,7 @@ export function AssessmentCell({
   /** In Current findings, KEV and publication age each have their own column. */
   separateColumns?: boolean;
   t: Translations;
+  locale: Locale;
   /** The row this cell is about, when the surface wants the update line too (#482). Legal
    *  only where each row is one build at `key_full` grain — the device page's apps and the
    *  application record's builds. The catalog passes nothing and paints nothing new. */
@@ -124,14 +127,15 @@ export function AssessmentCell({
         <div className="space-y-0.5">
           <Label color={WARNING}>{copy.stateUnknownApp}</Label>
           <span className="block text-xs text-muted-foreground">
-            {copy.notInCorpusOf(formatCorpusDate(vuln.corpusAsOf))}
+            {copy.notInCorpusOf(formatCorpusDate(vuln.corpusAsOf, locale))}
           </span>
         </div>
       );
 
     case "covered": {
       const { counts, daysOldestPublished, vulnIDs, vulnIDsTruncated } = vuln;
-      const checked = copy.checkedAgainstCorpusOf(formatCorpusDate(vuln.corpusAsOf));
+      const corpusDate = formatCorpusDate(vuln.corpusAsOf, locale);
+      const checked = copy.checkedAgainstCorpusOf(corpusDate);
 
       if (counts.total === 0) {
         // A clean bill — honest precisely because `covered` says we looked, and dated so
@@ -141,7 +145,7 @@ export function AssessmentCell({
             <Label color={GOOD}>{copy.stateCoveredClean}</Label>
             {/* A clean build is exactly where "opens 94" earns its place: updating can
                 ADD findings, and nothing else on the page would say so. */}
-            <UpdateLines lines={updates} corpusAsOf={vuln.corpusAsOf} t={t} />
+            <UpdateLines lines={updates} corpusDate={corpusDate} t={t} />
             <span className="block text-xs text-muted-foreground">{checked}</span>
           </div>
         );
@@ -167,7 +171,7 @@ export function AssessmentCell({
             {/* The cap bit: the count above is every finding, the list below is not. */}
             {vulnIDsTruncated ? ` · ${copy.idsCapped}` : ""}
           </span>
-          <UpdateLines lines={updates} corpusAsOf={vuln.corpusAsOf} t={t} />
+          <UpdateLines lines={updates} corpusDate={corpusDate} t={t} />
           <span className="block text-xs text-muted-foreground">{checked}</span>
         </div>
       );
@@ -190,11 +194,11 @@ export function AssessmentCell({
  * A missing date does not identify which access path or delivery step is responsible.
  * The intelligence store holds the server's preview status for readers with SYSTEM_READ.
  */
-export function CorpusBanner({ corpusAsOf, t, cutoff }: { corpusAsOf: string | null; t: Translations; cutoff?: string }) {
+export function CorpusBanner({ corpusAsOf, t, locale, cutoff }: { corpusAsOf: string | null; t: Translations; locale: Locale; cutoff?: string }) {
   const copy = t.vulnerabilities;
   const canReadSettings = useHasPermission(PERMISSIONS.SYSTEM_READ);
   const paidPreview = useIntelligenceStore(state => state.enabled);
-  const dated = corpusAsOf === null ? null : formatCorpusDate(corpusAsOf);
+  const dated = corpusAsOf === null ? null : formatCorpusDate(corpusAsOf, locale);
 
   // Keep the date and its limit visible on dense findings lists. A missing
   // assessment always gets the full banner and its permission-aware guidance.

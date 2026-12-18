@@ -7,16 +7,19 @@ import { AttributeDetail } from "@/features/attributes/AttributeDetail";
 import { useAuthStore } from "@/features/auth/store";
 import { PERMISSIONS, type AuthUser } from "@/features/auth/types";
 import { ChangesPage } from "@/features/changes/ChangesPage";
+import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ApplicationRecordPage } from "./ApplicationRecordPage";
 import { DevicePage } from "./DevicePage";
+import { leavesTheFleetAt } from "./departure";
+import type { DeviceObservation } from "./types";
 import { DevicesPage } from "./DevicesPage";
 import { inventoryCopy } from "./inventoryCopy";
 
 vi.mock("@/config/api", async (load) => ({ ...await load<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
 const signedOut = useAuthStore.getState();
-afterEach(() => { cleanup(); vi.resetAllMocks(); window.history.replaceState(null, "", "/"); useAuthStore.setState(signedOut, true); });
+afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.resetAllMocks(); window.history.replaceState(null, "", "/"); useAuthStore.setState(signedOut, true); });
 
 const c = inventoryCopy.en;
 const mac = { id: 1, externalId: "23", platform: "macos", mdmProvider: "jamf", mdmConnectionId: 7, hostname: "Synthetic Mac",
@@ -29,11 +32,11 @@ const editor = { id: 5, name: "Editor.app", bundleId: "com.example.editor", vers
   eaAssumed: null, referenceTitleId: null, sentenceTitleId: null, daysSincePatchAvailable: null, vuln: { assessment: "off" }, vulnUpdate: null };
 const assetTag = { definitionId: "5", name: "Asset tag", values: ["A1"], source: "jamf", enabled: true };
 
-function serve(record: { apps?: unknown[]; extensionAttributes?: unknown[] } = {}) {
+function serve(record: { apps?: unknown[]; extensionAttributes?: unknown[]; departedAt?: string } = {}, observation: Partial<DeviceObservation> = {}) {
   vi.mocked(apiRequest).mockImplementation(async (path: string) => {
     if (path.startsWith("/devices?")) return { items: [mac], total: 120, corpusAsOf: null };
     if (path === "/devices/1") return { ...mac, corpusAsOf: null, apps: [], extensionAttributes: [], ...record };
-    if (path === "/devices/1/observation") return { observed: false, observedAt: null, groups: [], sections: [] };
+    if (path === "/devices/1/observation") return { observed: false, observedAt: null, groups: [], sections: [], ...observation };
     if (path.startsWith("/devices/1/history?")) return { items: [], hasMore: false, page: 1 };
     if (path.startsWith("/changes?")) return { items: [], total: 0, devicesTotal: 0, page: 1, pageSize: 25, userFilter: null };
     if (path === "/changes/prompt") return { available: false, reason: "flag_off", providers: [] };
@@ -60,6 +63,20 @@ function app() {
     <Route path="/devices/attributes/:key" element={<AttributeDetail />} />
   </Routes></BrowserRouter></LocaleProvider>);
 }
+
+it.each([["en", en], ["de", de]] as const)("dates a Mac’s departure and ledger in %s", async (locale, t) => {
+  localStorage.setItem("locale", locale);
+  const { departure, observation } = t.devices.detail;
+  const since = new Date();
+  const departedAt = since.toISOString(), date = since.toLocaleDateString(locale);
+  serve({ departedAt }, { observed: true, observedAt: departedAt, groups: [{ groupId: "7", name: null, smart: true, departedAt }] });
+  window.history.replaceState(null, "", "/devices/1");
+  app();
+  expect(await screen.findByText(departure.inTail(date, leavesTheFleetAt(departedAt).toLocaleDateString(locale)))).toBeTruthy();
+  fireEvent.click(screen.getByText(observation.heading, { selector: "summary" }));
+  expect(await screen.findByText(observation.observedAt(since.toLocaleString(locale)))).toBeTruthy();
+  expect(screen.getByText(observation.gone(date))).toBeTruthy();
+});
 
 it("goes list → Mac → each device section → Back to results, and lands on the page it left", async () => {
   serve();
