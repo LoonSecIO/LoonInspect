@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
-/** The Jamf Patch title page's dates beside a build's verdict: in the page's language, never the browser's. `./api`'s read is stubbed. */
+/** Jamf Patch dates on the list and title pages follow the app language. The API reads are stubbed. */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JamfPatchDetailPage } from "@/features/jamfPatch/JamfPatchDetailPage";
+import { JamfPatchPage } from "./JamfPatchPage";
 import type { JamfPatchTitleDetail } from "@/features/jamfPatch/types";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 
 const locale = vi.hoisted(() => ({ current: "en" as "en" | "de" }));
 vi.mock("@/i18n/LocaleContext", async () => ({ useLocale: () => ({ locale: locale.current, t: locale.current === "de" ? de : en }) }));
-const api = vi.hoisted(() => ({ getJamfPatchTitle: vi.fn() }));
+const api = vi.hoisted(() => ({ getJamfPatchTitle: vi.fn(), listJamfPatchTitles: vi.fn(), getPatchingPolicy: vi.fn() }));
 vi.mock("@/features/jamfPatch/api", async original => ({ ...await original<typeof import("@/features/jamfPatch/api")>(), ...api }));
 vi.mock("@/features/auth/store", () => ({ useHasPermission: () => false }));
 
@@ -26,6 +27,18 @@ const title: JamfPatchTitleDetail = { id: "0AB", name: "Example App", publisher:
 
 beforeEach(() => { vi.clearAllMocks(); api.getJamfPatchTitle.mockResolvedValue(title); locale.current = "en"; });
 afterEach(cleanup);
+
+it.each([["en", en], ["de", de]] as const)("dates the last sync and policy confirmations in %s", async (language, t) => {
+  locale.current = language;
+  const updatedAt = "2026-10-19T02:00:00Z", when = new Date(updatedAt).toLocaleString(language);
+  api.listJamfPatchTitles.mockResolvedValue({ items: [title], total: 1, severityAnswering: null });
+  api.getPatchingPolicy.mockResolvedValue({ statement: "Patch", updatedBy: "A", updatedAt,
+    rules: { default: null, overrides: [], updatedBy: "B", updatedAt } });
+  render(<MemoryRouter><JamfPatchPage /></MemoryRouter>);
+  expect(await screen.findByText(new Date(title.syncedAt).toLocaleString(language))).toBeTruthy();
+  expect(screen.getByText(t.jamfPatch.policy.statedBy("A", when))).toBeTruthy();
+  expect(screen.getByText(t.jamfPatch.rules.confirmedBy("B", when))).toBeTruthy();
+});
 
 async function open() {
   render(<MemoryRouter initialEntries={["/devices/applications/jamf-patch/0AB"]}><Routes>
