@@ -2,9 +2,10 @@ import { Link } from "react-router";
 import { describePatchAnswer, namedTitles, type PatchAnswer, type PatchState, type TitleLine } from "@/features/catalog/patchAnswer";
 import { PATCH_STATE_COLORS } from "@/features/catalog/patchState";
 import type { Translations } from "@/i18n/en";
+import type { Locale } from "@/i18n/LocaleContext";
 
-function formatDay(value: string | null): string {
-  return value ? new Date(value).toLocaleDateString() : "—";
+function formatDay(value: string | null, locale: Locale): string {
+  return value ? new Date(value).toLocaleDateString(locale) : "—";
 }
 
 function titleHref(id: string): string {
@@ -70,12 +71,14 @@ export function TitleLinks({ titles, t }: { titles: TitleLine[]; t: Translations
 export function PatchAnswerCell({
   answer,
   t,
+  locale,
   showLatest = false,
   showTitles = false,
   none
 }: {
   answer: PatchAnswer;
   t: Translations;
+  locale: Locale;
   /** The device page has no Latest column; the catalog and the record do. */
   showLatest?: boolean;
   /** The device page and the record have no titles column; the catalog does. On the record
@@ -107,7 +110,7 @@ export function PatchAnswerCell({
       </span>
       {described.sentence && (
         <span className="block text-xs text-muted-foreground">
-          {tc.behindSince(formatDay(described.sentence.since), described.sentence.missed)}
+          {tc.behindSince(formatDay(described.sentence.since, locale), described.sentence.missed)}
           <Subject title={described.sentence.subject} hint={tc.sentenceSubjectHint} t={t} />
         </span>
       )}

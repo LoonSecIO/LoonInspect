@@ -99,6 +99,17 @@ it("is labelled in German as the German sentence names it", async () => {
   expect((await screen.findByRole("status")).textContent).toBe("1 App-Version dieser Organisation neu beurteilt.");
 });
 
+it.each([["en", en], ["de", de]] as const)("dates the build and missed patch in %s", async (language, t) => {
+  locale.current = language;
+  const stamp = "2026-12-10T15:00:00Z";
+  const date = new Date(stamp).toLocaleDateString(language);
+  api.listCatalog.mockResolvedValue({ ...empty, items: [{ id: 1, name: "Editor", firstSeenAt: stamp, jamfTitles: [],
+    patchState: "behind", patchAvailable: true, patchAvailableSince: stamp, releasesMissed: 2, vuln: { assessment: "off" } }] });
+  open();
+  expect(await screen.findByText(date)).toBeTruthy();
+  expect(screen.getByText(t.catalog.behindSince(date, 2))).toBeTruthy();
+});
+
 // The sentences that send the operator here name the tab and this button by their labels, so
 // renaming either without the other fails here rather than on an operator's screen.
 it.each([["en", en], ["de", de]] as const)("the Vulnerabilities page's %s sentence names this button", (_, words) => {

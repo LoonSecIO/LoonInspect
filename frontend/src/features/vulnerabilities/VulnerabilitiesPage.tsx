@@ -17,7 +17,7 @@ import { findingsCopy } from "./findingsCopy";
 import { pageView, type Load } from "@/features/vulnerabilities/pageView";
 import { ReportMatch, RequestCoverage } from "@/features/submissions/SubmissionDialog";
 import { useIntelligenceStore } from "@/features/system/intelligenceStore";
-import { useLocale } from "@/i18n/LocaleContext";
+import { useLocale, type Locale } from "@/i18n/LocaleContext";
 import type { Translations } from "@/i18n/en";
 
 /**
@@ -93,7 +93,7 @@ type Acts = { canWrite: boolean; enabled: boolean; release: string | null };
 /** One row of *Most exposed* and *Longest exposed*: the count, the Macs, the age and the fix path.
  *  Lifted out of the table body unchanged so the ranked list can put its own row in the same
  *  `<tbody>` — both are six columns, and which one is drawn is `payoffList`'s single decision. */
-function ExposedRow({ entry, t, canWrite, enabled, release }: { entry: CatalogEntry; t: Translations } & Acts) {
+function ExposedRow({ entry, t, locale, canWrite, enabled, release }: { entry: CatalogEntry; t: Translations; locale: Locale } & Acts) {
   return (
     <tr className="border-b align-top last:border-0">
       <td className="px-4 py-2">
@@ -102,7 +102,7 @@ function ExposedRow({ entry, t, canWrite, enabled, release }: { entry: CatalogEn
       <td className="px-4 py-2">
         {/* The ONE rendering of the three states here, handed the row so #482's update line
             prints beside the count it is about. */}
-        <AssessmentCell vuln={entry.vuln} row={entry} t={t} separateColumns />
+        <AssessmentCell vuln={entry.vuln} row={entry} t={t} locale={locale} separateColumns />
         <Bands entry={entry} t={t} />
         <RequestCoverage entry={entry} canWrite={canWrite} enabled={enabled} t={t} />
         <ReportMatch entry={entry} canWrite={canWrite} enabled={enabled} release={release} t={t} /></td>
@@ -113,7 +113,7 @@ function ExposedRow({ entry, t, canWrite, enabled, release }: { entry: CatalogEn
       <td className="px-4 py-2 tabular-nums">{seenHere(entry, t)}</td>
       <td className="px-4 py-2">
         <LatestCell answer={entry} t={t} />
-        <PatchAnswerCell answer={entry} t={t} /></td>
+        <PatchAnswerCell answer={entry} t={t} locale={locale} /></td>
     </tr>
   );
 }
@@ -151,12 +151,12 @@ function PatchableRow({ entry, t, canWrite, enabled, release }: { entry: Catalog
  *  routes require and the v2 preview (#623) with its own submissions switch (#692), and the release THIS list's
  *  answers were judged under: a list can hand on no `corpusRelease` but its own. Exported so the node lane renders
  *  the gates with the rows (#686). */
-export function ListRows({ list, ranked, t }: { list: CatalogListResponse; ranked: boolean; t: Translations }) {
+export function ListRows({ list, ranked, t, locale }: { list: CatalogListResponse; ranked: boolean; t: Translations; locale: Locale }) {
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const enabled = useIntelligenceStore((state) => state.enabled && state.submissions);
   const acts: Acts = { canWrite, enabled, release: list.corpusRelease ?? null };
   return list.items.map((entry) =>
-    ranked ? <PatchableRow key={entry.id} entry={entry} t={t} {...acts} /> : <ExposedRow key={entry.id} entry={entry} t={t} {...acts} />);
+    ranked ? <PatchableRow key={entry.id} entry={entry} t={t} {...acts} /> : <ExposedRow key={entry.id} entry={entry} t={t} locale={locale} {...acts} />);
 }
 
 export function VulnerabilitiesPage() {
@@ -307,7 +307,7 @@ export function VulnerabilitiesPage() {
       {/* One date governs the page; `silent` has none to give, and until a read comes back
           there is none to claim either — a banner drawn on `null` says *nothing is answering
           for this organization*, which is not what a request in flight knows. */}
-      {shown.banner && <CorpusBanner cutoff={short.cutoff} corpusAsOf={load === "silent" ? null : (answer?.corpusAsOf ?? null)} t={t} />}
+      {shown.banner && <CorpusBanner cutoff={short.cutoff} corpusAsOf={load === "silent" ? null : (answer?.corpusAsOf ?? null)} t={t} locale={locale} />}
 
       {shown.notJudged && <p role="status" className="text-sm text-muted-foreground">{short.pending}</p>}
       {/* Before `shown.controls`, this is always the page's first read, never a refetch —
@@ -398,7 +398,7 @@ export function VulnerabilitiesPage() {
                     </td>
                   </tr>
                 )}
-                {shown.rows && answer !== null && <ListRows list={answer} ranked={byPayoff} t={t} />}
+                {shown.rows && answer !== null && <ListRows list={answer} ranked={byPayoff} t={t} locale={locale} />}
               </tbody>
             </table>
           </div>
@@ -442,7 +442,7 @@ export function VulnerabilitiesPage() {
                   </tr></thead>
                   <tbody>
                     {patchableSays !== null && <tr><td className="px-4 py-4 text-muted-foreground" colSpan={7}>{patchableSays}</td></tr>}
-                    {patchableSays === null && patchable !== null && <ListRows list={patchable} ranked t={t} />}
+                    {patchableSays === null && patchable !== null && <ListRows list={patchable} ranked t={t} locale={locale} />}
                   </tbody>
                 </table>
               </div></>)}
@@ -468,7 +468,7 @@ export function VulnerabilitiesPage() {
               <h2 className="text-lg font-medium">{copy.byTheNumbers}</h2>
               {numbersFailed && <p className="text-sm text-muted-foreground">{copy.numbersFailed}</p>}
               {numbers === null && !numbersFailed && <p className="text-sm text-muted-foreground"><LoonLoading label={copy.loading} /></p>}
-              {numbers?.capturedAt && <p className="text-sm text-muted-foreground">{copy.numbersAsOf(new Date(numbers.capturedAt).toLocaleDateString())}{numbers.runId ? ` · ${copy.numbersRun(numbers.runId)}` : ""}</p>}
+              {numbers?.capturedAt && <p className="text-sm text-muted-foreground">{copy.numbersAsOf(new Date(numbers.capturedAt).toLocaleDateString(locale))}{numbers.runId ? ` · ${copy.numbersRun(numbers.runId)}` : ""}</p>}
               {/* Four columns, seven keys: the ledger's three are absent for their own reason, so they open a row. */}
               {numbers && (
                 <dl className="grid gap-4 sm:grid-cols-4">
@@ -476,7 +476,7 @@ export function VulnerabilitiesPage() {
                     <div key={key} className={index === VULN_KEYS.length ? "sm:col-start-1" : undefined}>
                       <dt className="text-xs text-muted-foreground">{labels[index]}</dt>
                       {/* A key with no row prints a dash, never a zero (§4a, §7). */}
-                      <dd className="text-2xl font-semibold tabular-nums">{numbers.present.find((row) => row.key === key)?.value.toLocaleString() ?? "—"}</dd>
+                      <dd className="text-2xl font-semibold tabular-nums">{numbers.present.find((row) => row.key === key)?.value.toLocaleString(locale) ?? "—"}</dd>
                     </div>))}
                 </dl>)}
               {numbers?.absent.length ? <p className="text-sm text-muted-foreground">{copy.numbersAbsence}</p> : null}

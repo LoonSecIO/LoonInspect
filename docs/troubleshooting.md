@@ -2059,10 +2059,10 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    answer runs to now: that is why the model's *Cannot express a date range* still stands over
    that one and goes over "in the last 24 hours".
 
-   **The time in the answer box.** *Observed 14/09/2026, 11:57:26* is the same value as the
+   **The time in the answer box.** *Observed 9/14/2026, 11:57:26 AM* is the same value as the
    table's **Observed** column: Jamf's report time for that Mac, which is when its inventory
    first carried the change — not when someone made it. That is why the line after it names the
-   inventory before it (*The inventory before it, 13/09/2026, 19:33:16, did not show this change,
+   inventory before it (*The inventory before it, 9/13/2026, 7:33:16 PM, did not show this change,
    so it happened between the two*): the change happened inside that window, and the window is
    as wide as the Mac's inventory interval. With more than one row matching, the box states both
    ends (*Observed from … to …*), which is where the first time is. Each Mac's line ends with its
@@ -2070,8 +2070,8 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    this came from Jamf's copy or from what LoonInspect reads* means the two reads carry the same
    report time, so nothing on the Mac dated the change — a Jamf-side edit, or a change in what is
    collected — and our own clock bounds it instead; and an app a Mac already had when tracking
-   began has no *Added* row at all, so no time here (`docs/jamf-observations.md` §3). The times
-   are the browser's format in the browser's zone, the table's and the box's alike.
+   began has no *Added* row at all, so no time here (`docs/jamf-observations.md` §3). The table, chips
+   and answer box use the language you chose in LoonInspect and your browser's time zone.
 
    **A window from a link shows as a chip, and so does every other filter without a control.**
    The Overview's feed links here with a start; the filter form has no control for it, and none

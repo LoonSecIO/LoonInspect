@@ -66,7 +66,7 @@ export function ObservationBlock({ device }: { device: ObservationDevice }) {
 function ObservationContents({ device }: { device: ObservationDevice }) {
   const { id: deviceId, mdmConnectionId: connection } = device;
   const projected = new Map(device.extensionAttributes.map(ea => [ea.definitionId, ea.values]));
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const to = t.devices.detail.observation;
   const tc = t.changes;
   const sentinel = useRef<HTMLElement>(null);
@@ -134,7 +134,7 @@ function ObservationContents({ device }: { device: ObservationDevice }) {
               ? to.errorLoading
               : to.loading
             : observation.observed
-              ? to.observedAt(observation.observedAt ? new Date(observation.observedAt).toLocaleString() : "—")
+              ? to.observedAt(observation.observedAt ? new Date(observation.observedAt).toLocaleString(locale) : "—")
               : to.neverObserved}
         </p>
       </div>
@@ -153,7 +153,7 @@ function ObservationContents({ device }: { device: ObservationDevice }) {
                       <InventoryLink target={{ kind: "group", connection, id: group.groupId }}>{group.name ?? group.groupId}</InventoryLink>
                       <span className="ml-1 text-muted-foreground">{group.smart === null ? "" : group.smart ? to.smart : to.static}</span>
                       {group.departedAt && (
-                        <span className="ml-1 text-destructive">{to.gone(new Date(group.departedAt).toLocaleDateString())}</span>
+                        <span className="ml-1 text-destructive">{to.gone(new Date(group.departedAt).toLocaleDateString(locale))}</span>
                       )}
                     </ExplainValue>
                   </li>

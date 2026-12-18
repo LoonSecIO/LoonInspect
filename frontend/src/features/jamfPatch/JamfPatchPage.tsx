@@ -89,7 +89,7 @@ function compareSortValues(a: string | number, b: string | number): number {
 }
 
 export function JamfPatchPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const navigate = useNavigate();
 
   const [titles, setTitles] = useState<JamfPatchTitle[]>([]);
@@ -359,7 +359,7 @@ export function JamfPatchPage() {
                   </td>
                 )}
                 <td className="px-4 py-2">{title.lastModified}</td>
-                <td className="px-4 py-2">{new Date(title.syncedAt).toLocaleString()}</td>
+                <td className="px-4 py-2">{new Date(title.syncedAt).toLocaleString(locale)}</td>
               </tr>
             ))}
           </tbody>
