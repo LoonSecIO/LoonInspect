@@ -1,12 +1,14 @@
 """Grade a reply against a question's expected answer, in plain code (#1169, #1162).
 
 A term matches only as a whole word or a whole phrase, case and spacing aside: `fail` is not found
-in "failures", `4` not in "syn-eng-04" or "4.5", and `6.0.2` not in "16.0.2", "6.0.21" or "6.0.2.1".
-The spike's scorer matched substrings, and on q20 it passed a reply saying the failed run succeeded
-"with no failures". A sentence's own full stop or comma after a term still lets it match, and so
-does the bundle suffix after a name: "Firefox.app" names Firefox.
+in "failures", `4` not in "syn-eng-04", "4.5", "4,000" or "4 000", and `6.0.2` not in "16.0.2",
+"6.0.21" or "6.0.2.1". The spike's scorer matched substrings, and on q20 it passed a reply saying
+the failed run succeeded "with no failures". A sentence's own full stop or comma after a term still
+lets it match ("4, all in Finance"), and so does the bundle suffix after a name: "Firefox.app"
+names Firefox.
 
-Hostnames are graded as a set: the reply names every expected Mac and no other.
+Hostnames are graded as a set: the reply names every expected Mac and no other. Any name shaped
+like the fleet's counts, so a Mac the reply invents, such as syn-ops-02, is an extra Mac.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-HOSTNAME = re.compile(r"(?<![\w.-])syn-(?:eng|sal|fin|dsn)-\d{2}(?![\w-])", re.IGNORECASE)
+HOSTNAME = re.compile(r"(?<![\w.-])syn-[a-z]+-\d+(?![\w-])", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -47,11 +49,21 @@ def _plain(text: str) -> str:
 
 def has(reply: str, term: str) -> bool:
     """Whether `term` is in `reply` as a whole word or phrase. A number or version is whole only
-    with no digit joined to it by a dot either side; a name may be followed by one, as in "Firefox.app"."""
+    with no digit joined to it by a dot either side; a name may be followed by one, as in "Firefox.app".
+    A count is whole only outside a grouped number, "4,000" or "4 000": no digit joined to it by a comma
+    either side, and no three-digit group joined to it by a space either side."""
     words = _plain(term).split()
+    first, last = words[0], words[-1]
+    before, after = r"(?<![\w-])", r"(?![\w-])"
+    if first[0].isdigit():
+        before += r"(?<!\d\.)"
+    if first.isdigit():
+        before += r"(?<!\d,)(?<!\d )" if len(first) == 3 else r"(?<!\d,)"
+    if last[-1].isdigit():
+        after += r"(?!\.\d)"
+    if last.isdigit():
+        after += r"(?!,\d)(?! \d{3}(?![\w-])(?!\.\d))"
     phrase = r"\s+".join(re.escape(word) for word in words)
-    before = r"(?<![\w-])(?<!\d\.)" if words[0][0].isdigit() else r"(?<![\w-])"
-    after = r"(?![\w-])(?!\.\d)" if words[-1][-1].isdigit() else r"(?![\w-])"
     return re.search(before + phrase + after, _plain(reply)) is not None
 
 

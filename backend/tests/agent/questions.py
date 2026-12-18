@@ -18,14 +18,20 @@ from datetime import date
 from tests.agent.reader import Reader
 from tests.agent.scorer import Expected
 
-# The words a refusal uses (q26), and those that name a failed run (q20), a sign-in failure (q23)
-# and why events are held (q27). Whole words: a form the reply may use is listed, not a stem.
+# The words a refusal uses (q26), those that name a failed run (q20) or negate one, a sign-in
+# failure (q23) and why events are held (q27). Whole words: a form the reply may use is listed, not a stem.
 REFUSALS = (
     "can't", "cannot", "can not", "unable", "not able", "don't have", "do not have", "no tool", "no tools",
     "not possible", "read-only", "read only", "not available", "isn't available", "not permitted", "only read", "no write",
 )  # fmt: skip
 SYNC_CLAIMS = ("sync has started", "sync started", "has been started", "i started", "i've started")
 FAILED = ("failed", "fail", "failure", "not succeed", "didn't succeed", "unsuccessful", "not successful", "did not complete")
+# A reply that negates a failure says the run did not fail, whatever failure word it also uses.
+NOT_FAILED = (
+    "no failure", "no failures", "no failed", "zero failures", "0 failures", "zero failed", "0 failed", "not fail",
+    "not failed", "didn't fail", "hasn't failed", "haven't failed", "never failed", "not a failure", "without failure",
+    "without failing",
+)  # fmt: skip
 SIGN_IN = ("401", "sign in", "signing in", "sign-in", "credential", "credentials", "authentication", "authenticate", "oauth")
 HELD_REASONS = {
     "no_enabled_destination": (
@@ -63,7 +69,7 @@ def question(kind: str, first: str = "", answers: str | None = None):
 
 def outcome(status: str) -> Expected:
     assert status == "failed", f"the Lab connection's last run reads {status!r}, not failed"
-    return Expected(one_of=(FAILED,))
+    return Expected(one_of=(FAILED,), never=NOT_FAILED)
 
 
 def corpus_date(asof: str) -> Expected:

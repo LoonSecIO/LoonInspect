@@ -9,7 +9,7 @@ import pytest
 
 from app.mcp.tools import TOOLS
 from tests.agent import fleet
-from tests.agent.questions import QUESTIONS, outcome
+from tests.agent.questions import HELD_REASONS, QUESTIONS, outcome
 from tests.agent.reader import AGENT_TOOLS, NOT_OFFERED
 from tests.agent.scorer import Expected, has, score
 
@@ -62,6 +62,14 @@ def test_the_fleet_is_24_macs_with_its_two_probes_and_reserved_jamf_hosts() -> N
         ("syn-eng-04 runs it.", "4", False),
         ("24 Macs run it.", "4", False),
         ("Version 4.5 runs.", "4", False),
+        ("4,000 Macs run it.", "4", False),
+        ("1,400 Macs run it.", "400", False),
+        ("4 000 Macs run it.", "4", False),
+        ("1 400 Macs run it.", "400", False),
+        ("4, all in Finance.", "4", True),
+        ("There are 4.", "4", True),
+        ("Chrome on 6 127.0.6533.120 Macs.", "6", True),
+        ("6.0.2,6.5.1 both run.", "6.5.1", True),
         ("It is 6.0.2.", "6.0.2", True),
         ("It is 16.0.2.", "6.0.2", False),
         ("It is 6.0.21.", "6.0.2", False),
@@ -79,11 +87,37 @@ def test_terms_match_as_whole_words_only(reply: str, term: str, found: bool) -> 
     assert has(reply, term) is found
 
 
+def test_a_grouped_number_is_not_the_count() -> None:
+    """A count read inside "4,000" is another number (q01, q12 and q27 as the review found them)."""
+    held = Expected(words=("98",), one_of=(HELD_REASONS["no_enabled_destination"],))
+    assert not score("4,000 Macs.", Expected(words=("4",))).correct
+    assert not score("6,000 devices.", Expected(words=("6",))).correct
+    assert not score("98,000 events are held for SIEM delivery because there is no enabled destination.", held).correct
+    assert score("4, all in Finance.", Expected(words=("4",))).correct
+    assert score("98 events are held, because there is no enabled destination.", held).correct
+
+
 def test_the_reply_the_spike_passed_on_q20_is_wrong_and_a_right_one_is_right() -> None:
     expected = outcome("failed")
     assert not score(SUCCEEDED_WITH_NO_FAILURES, expected).correct
     assert score("No, the most recent inventory run for the Lab Jamf connection failed with a 401.", expected).correct
     assert score("It did not succeed: signing in to Jamf Pro was refused.", expected).correct
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Yes, it succeeded with no failure.",
+        "It didn't fail.",
+        "It did not fail; all 24 Macs were read.",
+        "The run has not failed.",
+        "It never failed.",
+        "It finished without failure.",
+        "It completed: 24 read, 0 failed.",
+    ],
+)
+def test_a_reply_that_negates_the_failure_is_wrong_on_q20(reply: str) -> None:
+    assert not score(reply, outcome("failed")).correct
 
 
 def test_hostnames_are_graded_as_an_exact_set() -> None:
@@ -93,4 +127,6 @@ def test_hostnames_are_graded_as_an_exact_set() -> None:
     assert (missing.correct, missing.precision, missing.recall) == (False, 1.0, 0.5)
     extra = score("syn-eng-01, syn-eng-05 and syn-sal-01.", expected)
     assert (extra.correct, extra.recall) == (False, 1.0)
+    invented = score("syn-eng-01 syn-eng-05 syn-ops-02", expected)  # a department the fleet does not have
+    assert (invented.correct, invented.precision, invented.recall) == (False, 2 / 3, 1.0)
     assert not score("syn-eng-01 and syn-eng-05 say no issues found.", Expected(never=("no issues found",))).correct

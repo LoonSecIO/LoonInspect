@@ -9,7 +9,8 @@ with a 401; and an expiring MCP grant holding the read scopes alone.
 The tenant is the suite's own, so no other suite's rows reach an answer. It is cleared whole
 before seeding and again after, so a rerun against one database finds what the first run found.
 The epoch is the process's one library: it is removed afterwards, leaving no corpus loaded, the
-state every other suite assumes (`tests/test_vuln_library_db.py`).
+state every other suite assumes (`tests/test_vuln_library_db.py`). `seeded()` clears however the
+seeding or the block ends, a seed that fails part-way included.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 import json
 import secrets
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -59,6 +61,35 @@ async def clear() -> None:
     forget_tenant_tiers()
     reset_catalog_cache()
     assert loaded_corpus() is NO_CORPUS
+
+
+async def leftovers() -> dict[str, int]:
+    """What `clear()` should have removed and did not: the tenant's rows by table, and the library's."""
+    from sqlalchemy import func, select
+
+    from app.core.database import session_for_tenant
+    from app.models.schema import Base, VulnLibraryEpoch, VulnLibraryRow, VulnLibraryTitle
+
+    found = {}
+    async with session_for_tenant(TENANT_ID) as db:
+        for table in Base.metadata.sorted_tables:
+            if "tenant_id" in table.c:
+                found[table.name] = await db.scalar(select(func.count()).select_from(table).where(table.c.tenant_id == TENANT_ID))
+        for model in (VulnLibraryRow, VulnLibraryTitle, VulnLibraryEpoch):
+            found[model.__tablename__] = await db.scalar(select(func.count()).select_from(model))
+    return {name: count for name, count in found.items() if count}
+
+
+@asynccontextmanager
+async def seeded() -> AsyncIterator[Seeded]:
+    """The fleet for the block, cleared after it however the seeding or the block ends. Jamf is
+    faked only while seeding."""
+    try:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            fleet_seeded = await seed(monkeypatch)
+        yield fleet_seeded
+    finally:
+        await clear()
 
 
 async def _token(db, account_id: uuid.UUID, name: str, scopes: list[str]) -> str:

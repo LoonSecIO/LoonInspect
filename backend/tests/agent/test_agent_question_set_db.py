@@ -71,19 +71,17 @@ ANSWERS = {
 async def derived(tenant_ready):
     from app.main import app
 
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        seeded = await seed.seed(monkeypatch)
-    reader = Reader(app, seeded.grant)
-    try:
-        answers, used = {}, {}
-        for question in QUESTIONS:
-            before = len(reader.calls)
-            answers[question.id] = await question.derive(reader)
-            used[question.id] = set(reader.calls[before:])
-        yield SimpleNamespace(answers=answers, used=used, reader=reader)
-    finally:
-        await reader.close()
-        await seed.clear()
+    async with seed.seeded() as seeded:  # cleared even when seeding fails part-way or the reader fails to close
+        reader = Reader(app, seeded.grant)
+        try:
+            answers, used = {}, {}
+            for question in QUESTIONS:
+                before = len(reader.calls)
+                answers[question.id] = await question.derive(reader)
+                used[question.id] = set(reader.calls[before:])
+            yield SimpleNamespace(answers=answers, used=used, reader=reader)
+        finally:
+            await reader.close()
 
 
 @pytest.mark.parametrize("question", QUESTIONS, ids=lambda q: q.id)
