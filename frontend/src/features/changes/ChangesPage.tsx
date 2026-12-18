@@ -1,5 +1,5 @@
 import { AppliedScope, InventoryPanel } from "../devices/InventoryPanel";
-import { inventoryCopy } from "../devices/inventoryCopy";
+import { inventoryCopy, pageLoadError } from "../devices/inventoryCopy";
 import { resultsLink } from "../devices/inventoryNavigation";
 import { scopeIsShown } from "../devices/useDeviceScopeBar";
 import { ExplainRow } from "@/features/explain/ExplainMark";
@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useStickyOpen } from "@/hooks/useStickyOpen";
 import { InventoryLink } from "../devices/InventoryLink";
 import { Link, useLocation, useSearchParams } from "react-router";
-import { ApiError } from "@/config/api";
+import { InventoryPager } from "../devices/InventoryPager";
 import { HistoricalFilters } from "@/features/changes/HistoricalFilters";
 import { FILTER_TEXT_MAX, asChange, filtersFromParams, paramsFromFilters } from "@/features/changes/filters";
 import { Button } from "@/components/ui/button";
@@ -130,9 +130,9 @@ export function ChangesPage() {
   // filter's rows as though they were the answer. Keyed on everything the fetch below
   // re-runs for, the locale's error sentence included, or a language switch would re-fetch
   // and clear nothing — the last failure's line left standing over the new rows.
-  const asking = { filters, reloadToken, errorLoading: tc.errorLoading };
+  const asking = { filters, reloadToken, locale, errorLoading: tc.errorLoading };
   const [asked, setAsked] = useState(asking);
-  if (asked.filters !== filters || asked.reloadToken !== reloadToken || asked.errorLoading !== asking.errorLoading) {
+  if (asked.filters !== filters || asked.reloadToken !== reloadToken || asked.errorLoading !== asking.errorLoading || asked.locale !== locale) {
     setAsked(asking);
     setLoading(true);
     setError(null);
@@ -157,7 +157,7 @@ export function ChangesPage() {
         if (rewritten) replaceQuery(paramsFromFilters({ ...filters, user: rewritten }));
       })
       .catch((failure: unknown) => {
-        if (!cancelled) setError(failure instanceof ApiError && failure.detail ? failure.detail : tc.errorLoading);
+        if (!cancelled) setError(pageLoadError(failure, tc.errorLoading, locale));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -165,7 +165,7 @@ export function ChangesPage() {
     return () => {
       cancelled = true;
     };
-  }, [filters, reloadToken, tc.errorLoading]);
+  }, [filters, reloadToken, tc.errorLoading, locale]);
 
   function nextParams(next: Partial<ChangeFilters>): URLSearchParams {
     // Picking an exact level drops the range one. Arriving from the Overview feed puts
@@ -459,10 +459,8 @@ export function ChangesPage() {
         )}
       </InventoryPanel>
 
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
       <div className="overflow-x-auto rounded-lg border bg-card">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm" aria-busy={loading || undefined}>
           <thead className="border-b bg-muted/30 text-left text-muted-foreground">
             <tr>
               <th className="px-4 py-2 font-medium">{tc.colWhen}</th>
@@ -564,16 +562,11 @@ export function ChangesPage() {
         </table>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end text-sm text-muted-foreground">
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" disabled={loading || !!error || page <= 1} onClick={() => update({ page: page - 1 })}>
-            {tc.previous}
-          </Button>
-          <span className="self-center">{!loading && !error && tc.pageOf(page, totalPages)}</span>
-          <Button variant="outline" size="sm" disabled={loading || !!error || page >= totalPages} onClick={() => update({ page: page + 1 })}>
-            {tc.next}
-          </Button>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-3 text-sm text-muted-foreground">
+        {error && <p role="alert" className="mr-auto text-destructive">{error}</p>}
+        <InventoryPager page={page} totalPages={totalPages} loading={loading}
+          retry={error ? () => setReloadToken(value => value + 1) : undefined}
+          onPageChange={page => update({ page })} />
       </div>
     </section>
   );

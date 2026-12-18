@@ -7,6 +7,13 @@ trap 'rm -rf "$scratch"' EXIT
 python3 "$macos/tests/test_shell_reliability.py"
 python3 "$macos/tests/test_inventory_cli.py"
 python3 "$macos/tests/test_mgmt.py"
+# What the files above leave open of the managed install (#1116, #1117, #1118, #1122, #1127, #1128): the
+# launch refused under the maintenance gate, whom looninspectctl believes, the management tool's
+# guards, and what build-mgmt-pkg.sh builds and refuses. Disposable fixtures; nothing is installed.
+python3 "$macos/tests/test_maintenance_gate.py"
+python3 "$macos/tests/test_inventory_socket_trust.py"
+python3 "$macos/tests/test_mgmt_guards.py"
+python3 "$macos/tests/test_mgmt_pkg_build.py"
 # The order of the app's build number, which Sparkle orders releases by (#1074).
 python3 "$macos/tests/test_build_number.py"
 # What build-app.sh stamps into Info.plist for each state of macos/update-feed.conf (#1087).
@@ -17,6 +24,11 @@ swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/shell/Sources/LoonInspect/ExportDestination.swift" \
   "$macos/tests/test_exports.swift" -o "$scratch/exports"
 "$scratch/exports"
+
+swiftc -module-cache-path "$scratch/module-cache" \
+  "$macos/shell/Sources/LoonInspect/"{Tools,Supervisor,MCPCommand,InAppUpdating,ManagedSettings}.swift \
+  "$macos/tests/test_app_copy.swift" -o "$scratch/app-copy"
+"$scratch/app-copy"
 
 swiftc -module-cache-path "$scratch/module-cache" \
   "$macos/uninstall/Uninstall.swift" "$macos/tests/test_uninstall.swift" -o "$scratch/uninstall-tests"

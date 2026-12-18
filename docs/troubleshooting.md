@@ -3129,7 +3129,8 @@ the step says so.
    replaces all ten. With neither phone nor codes, another
    administrator removes the factor (step 7; a password reset does not), or reportable **X**.
 4. ***Too many failed attempts.*** Wrong codes count against the same lockout as wrong
-   passwords, for the same address and client. Wait it out; nothing to reset. They also count
+   passwords, for the same address and client. Incorrect current passwords on **Change password**
+   and **Add a passkey** count toward the same wait. Wait for it to end and try again. Wrong codes also count
    against the account from every address together: refused from another network too, or a
    `second step locked for an hour` line in the container log, is that lock, and §44 is its path.
 5. ***Your administrator requires two-step sign-in for this account.*** Every page opens My
@@ -4702,7 +4703,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
   its source evidence when AI cannot select valid review priorities.
 - **Investigation says *AI review priorities were not requested, and nothing from this
   plan was sent to the AI provider*:**
-  the sentence under **Investigation** gives one of five reasons, and the PDF prints it as
+  the sentence under **Investigation** explains why, and the PDF prints it as
   *Result* under **Investigation and AI provenance**. It speaks for the AI provider only.
   The page starts the Installomator check in the same investigation, and by the time the
   AI step is refused that check has asked GitHub for a label derived from each
@@ -4718,8 +4719,8 @@ Start in **Settings → AI connections**, with the intended organization selecte
   *LoonInspect could not verify the selected model's input limit*, follow §13,
   *Verifying a model’s context limit*. With Ollama, load the selected model and retry. For
   Apple's on-device model, check the macOS release LoonInspect has for the Mac that runs
-  it. For any other model, enter its verified context limit in **Settings → AI**. The
-  other two reasons are about the request that reads that limit: before it sends a plan,
+  it. For any other model, enter its verified context limit in **Settings → AI**. Two
+  messages concern the request that reads that limit. Before it sends a plan,
   an investigation asks the provider for a pinned model's input limit, and that short
   request counts as an AI request from the account that started the investigation. If
   the sentence goes on *another AI request from the account that started this
@@ -4734,11 +4735,14 @@ Start in **Settings → AI connections**, with the intended organization selecte
   send a test prompt in **Settings → AI**. If it goes on *the selected provider's card
   in Settings > AI was saved again or removed while this investigation was running*, an
   administrator pressed **Save** or **Remove** on that provider's card after the
-  investigation had read it. The investigation reads the card again after each wait for
-  the account's other request and once more before it sends the plan. A card that is not
-  the one it read stops it, because the settings it holds may name an endpoint or a key
-  that was just replaced. Check the card in **Settings → AI**, then investigate again.
-  In every case the
+  investigation had read it. The investigation checks the card after waiting for the
+  account's other request and again when a model slot opens. Check the selected model
+  and endpoint in **Settings → AI**, then investigate again. If the message says
+  *AI features are off*, ask an administrator to check **Settings → Feature Flags**.
+  If it says *AI inference consent is off*, ask an administrator to check
+  **Settings → Data Sharing**. Retry only if both settings allow AI.
+  A stopped request can count as failed work in **AI Activity** even though the
+  provider received no plan. In every case the
   plan and any Installomator findings are unchanged, and the share log on
   **Settings → Data Sharing** has no `application_patch_plan` row for the attempt,
   because none of the plan went to the AI provider. It can show an `ai_model_listing` or
@@ -4836,9 +4840,11 @@ See [Application patch plans](application-patch-plans.md) for the complete workf
    [retention (§24)](#24-the-change-log-keeps-growing-with-change_log_retention_days-set-or-the-changes-page-lost-history)
    if the expected period has no retained change rows. “Changed to” includes downgrades.
 6. **A query fails to load.** Its error replaces the result counts, so an unavailable query
-   does not read as zero changes. Correct the field/time message or retry loading the page.
-   If valid filters still fail, report the visible error, app version and a synthetic example;
-   remove personal values from the shared query before posting it publicly.
+   does not read as zero changes. On **Changes** and **Installed Apps**, check the server
+   message and your connection. **Retry** loads the same page with your search and filters
+   intact. **Previous** and **Next** still work when a page in that direction is known.
+   If valid filters still fail, report the visible error, app version and a synthetic example.
+   Remove personal values from the shared query before posting it publicly.
 
 
 ## Patch Plans navigation and unsaved review notes
@@ -5176,6 +5182,13 @@ and `facts` what belongs beside it (the unmatched versions, the versions set asi
 LoonSec's data does not walk, the totals that disagreed). The words
 below are those reasons. Nothing a walk reads is written, so no container log line accompanies a
 refusal: the sentence is the whole report.
+
+**HTTP 503 while reading the app list or a walk.** Wait five seconds and reload once.
+If the page shows bundled examples, those examples do not describe the selected app.
+A busy calculation can finish while you wait. If the calculation took too long, try the
+two-year window for a single source. If the error repeats, report the app, source,
+window and build from Settings › Support. The API's `detail` distinguishes a busy
+instance from a calculation that exceeded its time limit. Neither changes the stored feed.
 
 1. **A sentence from §32** (*…does not share data with LoonSec…*, *…has not arrived…*, a refused
    copy with none held). The walk needs the copy §32 is about; follow that path first. The walk's
@@ -5956,6 +5969,10 @@ A script or an AI client reads the same list: `GET /api/devices/{id}/history/poi
 
 ## 46. "A password change says *Your password was not changed*, or a token or sign-in made during a reset stops working"
 
+If the message says **this session ended**, sign in again and retry the change. A sign-out, an
+expired session or switching organizations can end the session while the form is saving. The
+password stays the same and the audit reason is `session_ended`.
+
 Disabling an account, an administrator's password reset (both on **Settings › Accounts**) and a
 password change on **My Account** end every credential the account holds, including the ones being made
 at that moment: a sign-in still checking the old password, an API token being created, a switch to
@@ -6487,7 +6504,9 @@ check the reason in `docker compose logs app --since 30m`.
     not, and is held on My Account with §20 step 5's sentence. With no enrolled factor, *Passkeys* says
     ***If you already use an authenticator code, sign out and sign in with it. Otherwise, you can add your first passkey here.*** With a passkey already listed, the message is
     ***Sign out and sign in with your existing passkey.*** Open its listed host to sign in.
-    ***Two-step sign-in is required for this account.*** Sign in with an existing passkey, authenticator code
+    ***Confirm this change with a recent sign-in.*** If you already have a passkey or authenticator, this
+    check applies to password and sign-in method changes even when two-step enrolment is optional, including
+    for break-glass accounts. Sign in with an existing passkey, authenticator code
     or recovery code and complete the change within five minutes. If that time expires while the browser is
     open, sign in again and restart **Add a passkey**. If the only factor is lost, another administrator can
     reset it from **Settings › Accounts** after verifying the account owner's identity.
@@ -6580,9 +6599,9 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 - It leaves 12,000 tokens of room for thinking above the feature's own answer budget.
 - A refusal is reported as an outcome of its own.
 
-[The AI layer](ai-layer.md#fixed-2026-12-14-1145-what-the-anthropic-wire-sends) shows the request as sent. Three things can still stop an answer. Step 1 tells you which one you have.
+[The AI layer](ai-layer.md#fixed-2026-12-14-1145-what-the-anthropic-wire-sends) shows the request as sent. Four things can still stop an answer. Step 1 tells you which one you have.
 
-1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`.
+1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, *Context window exceeded*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`. A full context window adds one too: `api.anthropic.com stopped at the model's context window (model_context_window_exceeded; input tokens: …)`.
 2. **HTTP 400 on every request.** Check two things, in this order:
    - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Sonnet 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
    - **Your Anthropic organization's data retention.** Claude Fable 5.1 and 5.2 need Anthropic's 30-day retention, so an organization under zero data retention gets `400 invalid_request_error` from them on every request. Choose a model on the card that is not a Fable model, such as `claude-opus-5`, and save.
@@ -6593,10 +6612,15 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
    - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and it names `claude-opus-5` and `claude-opus-4-8` as the targets.
    - Choose `claude-opus-5` on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
 4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
-   - The test box's advice to set reasoning effort to none does not apply here: the saved reasoning effort is not sent to Anthropic yet.
-   - Ask a narrower question.
+   - Ask a narrower question. On a supported Claude model, set **Reasoning effort** to `low` and try **Send** again. Save the card to apply the choice to features that use it.
+   - `none` and `minimal` also request `low`. Claude may still think. Haiku 4.5 does not take an effort setting. Choose **Endpoint default** to leave the choice to the model.
    - If ordinary questions run out every time, choose `claude-haiku-4-5` on the card. It does not think unless asked; `claude-haiku-5-5` does.
    - A feature that waits 30 seconds, such as an explanation or a Prompt bar question, may time out instead. AI Activity then reads *Request timed out*. The cause and the fix are the same.
+5. ***Context window exceeded*.** The request and the model's reply together filled the model's context window, so the model stopped before it finished. Nothing it wrote was kept, and the feature reports no answer. This is not the feature's budget running out; that reads *Budget exhausted while thinking* (step 4).
+   - The warning's `input tokens` count is how much of the window the request itself took.
+   - `claude-haiku-4-5` has a window of 200,000 tokens, and every other model on the card has 1,000,000. On `claude-haiku-4-5`, choose another model on the card, and save.
+   - On a 1,000,000-token model, report it (§8): the build, the card's model, the feature, and the warning line with its time.
+   - Sending the same request to the same model again fills the window the same way.
 
 **AH.** On a build with #1145, with an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):
 

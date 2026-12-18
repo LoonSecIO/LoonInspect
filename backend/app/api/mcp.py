@@ -110,10 +110,17 @@ async def update_settings(
 
 
 @router.post("/test", response_model=MCPTestResult)
-async def test_connection(payload: MCPTest, response: Response, principal: Principal = Depends(browser_write)) -> MCPTestResult:
+async def test_connection(
+    payload: MCPTest,
+    response: Response,
+    principal: Principal = Depends(browser_write),
+    request_db: AsyncSession = Depends(get_db),
+) -> MCPTestResult:
     raw = payload.token.get_secret_value()
     if len(raw) > 1024:
         raise HTTPException(400, "The credential could not be checked. Paste the token shown when this connection was created.")
+    # Return the browser read's connection before checking the grant in its own tenant scope.
+    await request_db.commit()
     tenant_token = set_tenant_id(principal.tenant_id)
     try:
         async with session_for_tenant(principal.tenant_id) as db:

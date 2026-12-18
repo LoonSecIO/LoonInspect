@@ -2928,12 +2928,19 @@ export const de: Translations = {
       empty: "Leere Antwort",
       budget_exhausted_thinking: "Budget beim Nachdenken aufgebraucht",
       refused: "Vom Anbieter abgelehnt",
+      context_window_exceeded: "Kontextfenster überschritten",
       error: "Fehlgeschlagen"
     },
+    anthropicEffortHelp:
+      "Bei unterstützten Claude-Modellen entsprechen none und minimal der Stufe low. Das Modell kann weiterhin nachdenken. Für Haiku 4.5 hat die Einstellung keine Wirkung.",
+    anthropicBudgetHelp:
+      "Claude hat das Token-Budget beim Nachdenken aufgebraucht. Grenzen Sie die Frage ein oder stellen Sie bei einem unterstützten Modell den Denkaufwand auf low. Senden Sie die Anfrage erneut.",
     budgetExhaustedHelp:
       "Das Modell hat sein gesamtes Token-Budget mit Nachdenken verbraucht und nie geantwortet. Denkaufwand auf none setzen oder das Budget erhöhen.",
     refusedHelp:
       "Anthropic hat diese Anfrage abgelehnt, und nichts von dem, was das Modell geschrieben hat, wurde übernommen. Sicherheitsangaben über eine Flotte können die Sicherheitsprüfung auslösen. Dieselbe Anfrage erneut an dasselbe Modell zu senden hilft nicht; troubleshooting.md §54 nennt das Modell, das stattdessen zu versuchen ist.",
+    contextWindowHelp:
+      "Anfrage und Antwort haben das Kontextfenster des Modells gefüllt, bevor das Modell fertig war, daher wurde nichts von dem, was es geschrieben hat, übernommen. Stellen Sie eine kleinere Anfrage oder wählen Sie ein Modell mit größerem Kontextfenster; troubleshooting.md §54 nennt die Schritte.",
     reasoning: "Gedankengang (eingeklappt)",
     destination: "Ziel",
     latency: "Latenz",

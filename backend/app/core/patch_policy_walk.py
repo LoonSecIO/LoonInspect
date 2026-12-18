@@ -43,7 +43,7 @@ import hashlib
 import json
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -1731,6 +1731,7 @@ def walk(
     common: Sequence[Any] | None = None,
     compat_v1: bool = False,
     calendar: str | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Walk one app track over one timeline, for each stop and built-in policy definition in `stops`
     (every one of `POLICIES` when it is None; conformance mode walks the stops only). A pure function
@@ -1783,6 +1784,8 @@ def walk(
     outcomes: dict[str, dict[str, dict[str, Any]]] = {row.cve_id: {} for row in replayed + before}
     policies: dict[str, dict[str, Any]] = {}
     for stop in stops:
+        if checkpoint is not None:
+            checkpoint()
         if stop in STOPS:
             policies[stop] = _run_stop(prepared, stop, every[stop], replayed, before, outcomes, since, until_day, judge)
 
@@ -1800,6 +1803,8 @@ def walk(
     }
     fix_lines = visited.copy()
     for policy in asked_definitions:
+        if checkpoint is not None:
+            checkpoint()
         definition = definition_of(policy)
         refused = _definition_refused(definition, policy, unknown_kinds, prepared)
         if refused is not None:
@@ -1940,6 +1945,8 @@ def walk(
         common=common,
         compat_v1=compat_v1,
     )
+    if checkpoint is not None:
+        checkpoint()
     failures = invariant_failures(result)
     if failures:
         raise WalkRefused(

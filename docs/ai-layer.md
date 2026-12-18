@@ -7,6 +7,40 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## Changed (2026-12-15): a full context window is its own outcome
+
+Kyle answered the other two questions in #1145's pull request on 2026-12-15:
+
+- **No server-side fallbacks.** A declined request is not sent on to another model, because
+  the data would go to a model the operator didn't choose. Nothing changes in code.
+- **Anthropic's `model_context_window_exceeded` stop is mapped.** It means the request and
+  the reply together filled the model's context window: 200,000 tokens on
+  `claude-haiku-4-5`, 1,000,000 on the other listed models. It is not `max_tokens`, the cap
+  the request asked for, which still reads `length`. The adapter handles it the way it
+  handles a refusal:
+  - the outcome is `context_window_exceeded`, and any partial text and thinking are
+    dropped, so a caller that reads `content` without checking the outcome finds nothing;
+  - the usage the reply reports is kept, for AI Activity's token counts;
+  - one warning names the request's input tokens and
+    [troubleshooting §54](troubleshooting.md#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking),
+    and nothing the model wrote reaches the log.
+
+  AI Activity counts it as a failure and an unusable reply, "Context window exceeded". The
+  test box shows the same label, with a line on what to do next, in English and German.
+
+- **AI Activity names the stop for every feature.** Explain and the test box
+  record a reply they cannot use as `unusable`. That hid both stops: AI Activity read the
+  feature's verdict first, so a full window and a refusal each showed as "Unusable reply".
+  It now groups and filters by the model's stop: "Context window exceeded" or "Declined by
+  the provider". The run still counts as failed and unusable. Other outcomes keep the
+  feature's verdict (Kyle, 2026-12-16).
+
+None of this was sent to the live API. `backend/tests/test_anthropic_wire.py` gives the
+stand-in a context window far smaller than the real ones, and fills it partway through an
+answer, while the model is thinking, and on a model that does not think.
+`backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
+the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
+
 ## Changed (2026-12-15): the models the Anthropic card lists, and its retention line
 
 Kyle answered two of the questions in #1145's pull request on 2026-12-15:
@@ -60,10 +94,24 @@ What changed, and why:
     one, refuses a reply over 700 characters.
   - The largest request, the test box at 4096, comes to 16,096. Anthropic's guidance is to
     stream above about 16,000 output tokens, and this adapter does not stream.
-  - The request sends no `thinking` or `output_config.effort`. Haiku 4.5 refuses effort, and
-    sending the saved reasoning effort to Anthropic is a follow-up. Until then a model thinks
-    at its default effort, which for Fable 5.2 is `high`. A feature that waits 30 seconds
-    (explanations and the Prompt bars) may time out before it answers.
+- **Reasoning effort on the Anthropic card (#1159).** The saved card and the test box
+  use the same mapping. The request leaves `thinking` alone. On supported models
+  `output_config.effort` controls how much work the model does. Lower effort can help
+  an explanation or a Prompt bar question fit its 30-second deadline. Even at `low`
+  the model can still think.
+
+  | Model on the card | Endpoint default | `none` | `minimal` | `low` | `medium` | `high` |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Fable 5.2 and 5.1, Opus 5, Sonnet 5.5 and 5 | omit | low | low | low | medium | high |
+  | Opus 5.5 and Haiku 5.5 | omit | low | low | low | medium | high |
+  | Haiku 4.5, including `claude-haiku-4-5-20251001` | omit | omit | omit | omit | omit | omit |
+
+  Omit means the request carries no `output_config`. The first row defaults to `high`
+  and the second to `medium`. Typed IDs for Fable 5, Mythos 5.2, 5.1, 5 and Preview,
+  Opus 4.8 through 4.5 (including `claude-opus-4-5-20251101`) and Sonnet 4.6 use
+  the first row. Unrecognized IDs keep the endpoint default for every setting.
+  This follows [Anthropic’s effort table](https://platform.claude.com/docs/en/build-with-claude/effort#availability)
+  as checked on December 16, 2026. Tests exercise an offline stand-in.
 - **A reply cut off while thinking reads `budget_exhausted_thinking`.** Current models omit
   thinking text by default: the block comes back with an empty string and a signature. The
   outcome now depends on the block being present, not on its text, so this case is no longer
@@ -508,7 +556,8 @@ What ships, where it lives, and what was proven against it.
 `["prompt_text"]`, row committed first) → adapter with a 120 s timeout → reply
 `{outcome, content, reasoning?, model, finishReason, completionTokens, latencyMs, error?}`.
 `outcome` is `answered` | `empty` | `budget_exhausted_thinking` | `refused` (Anthropic declined,
-since #1145) | `error`. Refusals are HTTP
+since #1145) | `context_window_exceeded` (Anthropic's context window filled, since
+2026-12-15) | `error`. Refusals are HTTP
 errors with the gate's own sentence (409), the URL rule's reason (422), or the reach table's
 "not yet" (400); an upstream failure is a 200 with `outcome: "error"` and a bounded message,
 because the attempt is on record either way.

@@ -539,12 +539,15 @@ it, and where the two part ways.
 - **The catalogue today** is one entry. *Cyber Essentials: Requirements for IT
   Infrastructure* v3.3 (NCSC, April 2026), Security update management, read 2026-10-03 and
   again 2026-11-18 for v1.2.0, 2026-11-23 for v1.3.0, 2026-11-27 for v1.4.0 and
-  2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC and for v1.5.2 on 2026-12-05 with the same result
-  (v1.6.0 shipped that reading; v1.6.1 shipped it unread, by ruling of 2026-12-12):
-  14 days from release for updates that fix critical or high-risk vulnerabilities, score 7
-  or above on CVSS v3, or whose severity the vendor does not state. Mapped to
-  `maxDaysBehind: 14`, not to the severe limit: a rule cannot tell an update of unstated
-  severity from a minor one, and the severe limit would leave those builds unjudged.
+  2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC and for v1.5.2 on 2026-12-05.
+  v1.6.0 carried that reading forward, as did v1.6.1 by ruling of 2026-12-12.
+  We rechecked the requirement on 2026-12-16 for v1.7.0 and 2026-12-17 for v1.7.1.
+  Both readings confirmed the same deadline in
+  [control 3, pages 17–18](https://www.ncsc.gov.uk/sites/default/files/2026-11/Cyber-Essentials-Requirements-for-IT-Infrastructure-v3-3.pdf#page=18).
+  Updates are due within 14 days of release if the vendor rates the issue critical or high
+  risk, the CVSS v3 base score is at least 7 or the vendor gives no severity. The preset
+  applies `maxDaysBehind: 14` to every update because the severe limit alone would miss
+  builds with no reported severity. The English and German guidance still matches.
 - **Not admitted, and why** (the record is #736): PCI DSS v4.0.1 6.3.3, because the
   standard could not be read (the document library needs a licence acceptance) and
   secondary accounts say v4.0.1 narrowed the one-month deadline to critical only; the ASD

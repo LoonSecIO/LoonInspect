@@ -11,13 +11,13 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import update
 
-from app.ai.adapters import MAX_MODEL_ID_CHARS, OUTCOME_ANSWERED, AdapterError, CompletionRequest, complete
+from app.ai.adapters import MAX_MODEL_ID_CHARS, OUTCOME_ANSWERED, AdapterError, CompletionRequest, build_request, complete
 from app.ai.changes_prompt import plain_text
 from app.ai.explain_evidence import _bounded
 from app.ai.providers import HostReach, Provider
 from app.api.ai import judged_endpoint, selected_window
 from app.api.changes_prompt import chosen_config
-from app.core.ai import AIRefused, require_ai
+from app.core.ai import AIFeaturesDisabled, AIRefused, require_ai
 from app.core.ai_configs import saved_config
 from app.core.ai_usage import accepted, recorder
 from app.core.database import session_for_tenant
@@ -84,6 +84,14 @@ LIMIT_NO_ANSWER = (
 SETTINGS_CHANGED = (
     NOT_SENT + "the selected provider's card in Settings > AI was saved again or removed while this investigation was "
     "running, and LoonInspect does not go on with the settings it read before that. Check the card, then retry. "
+    "The source-backed plan is unchanged."
+)
+FEATURE_DISABLED = (
+    NOT_SENT + "AI features are off. Ask an administrator to check Settings > Feature Flags before retrying. "
+    "The source-backed plan is unchanged."
+)
+CONSENT_WITHDRAWN = (
+    NOT_SENT + "AI inference consent is off. Ask an administrator to check Settings > Data Sharing before retrying. "
     "The source-backed plan is unchanged."
 )
 transport_override = None
@@ -323,31 +331,48 @@ async def ai_priorities(db, snapshot, requested_provider):
     )
     model = selected(selection)
     window = await _input_limit(db, config, selection, base, destination, host)
-    # Selection and the limit read may each have waited, so the card is read again here, as late as it can be
-    # before the gate. It comes before the limit is judged: that answer was for the settings in hand.
+    # Check before judging the limit. It belongs to the card in hand.
     await _still_saved(db, config)
     if window is None:
         raise ResearchRefused(WINDOW_UNKNOWN)
     # Built before the gate: a plan that is refused here is never sent, so the share log gets no row for it.
     prompt = build_prompt(snapshot["applications"], context_tokens=window)
-    await require_ai(db, feature=FEATURE, destination=destination, fields=DISCLOSED_FIELDS, model=model)
     request = CompletionRequest(
         base_url=base,
         model=model,
-        prompt=prompt,
-        system=SYSTEM,
-        max_tokens=MAX_REPLY_TOKENS,
-        temperature=0,
+        prompt="",
         api_key=config.api_key_encrypted,
         host_header=host,
         serial=provider is Provider.apple_fm,
         background=True,
-        reasoning_effort=None if provider is Provider.apple_fm else config.reasoning_effort,
         record_usage=recorder(
             db, FEATURE, provider.value, model, config=config, fallback="fallback" in selection.get("reason", "")
         ),
     )
-    result = await complete(wire, request, timeout_seconds=120, transport=transport_override)
+
+    async def prepare_body():
+        # The adapter has a slot now. A card saved or removed while queued must stop
+        # the call before we log a disclosure or send the plan to the provider.
+        await _still_saved(db, config)
+        payload = CompletionRequest(
+            base_url=base,
+            model=model,
+            prompt=prompt,
+            system=SYSTEM,
+            max_tokens=MAX_REPLY_TOKENS,
+            temperature=0,
+            reasoning_effort=None if provider is Provider.apple_fm else config.reasoning_effort,
+        )
+        _, _, body = build_request(wire, payload)
+        try:
+            await require_ai(db, feature=FEATURE, destination=destination, fields=DISCLOSED_FIELDS, model=model)
+        except AIRefused as exc:
+            # Return the gate's connection before AI Activity records the stopped attempt.
+            await db.rollback()
+            raise ResearchRefused(FEATURE_DISABLED if isinstance(exc, AIFeaturesDisabled) else CONSENT_WITHDRAWN) from exc
+        return body
+
+    result = await complete(wire, request, timeout_seconds=120, transport=transport_override, prepare_body=prepare_body)
     app_hashes = [a["appHash"] for a in snapshot["applications"]]
     priorities = parse_priorities(result.content, app_hashes) if result.outcome == OUTCOME_ANSWERED else None
     await accepted(result, "completed" if priorities else "unusable")

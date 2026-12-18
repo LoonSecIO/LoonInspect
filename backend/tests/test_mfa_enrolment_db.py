@@ -29,7 +29,7 @@ async def unenrolled(tenant_ready):
     from app.core.bootstrap import create_account
     from app.core.database import session_for_tenant
     from app.core.tenancy import OPERATIONAL_TENANT_ID
-    from app.models.schema import Account, AuthIdentity, LoginAttempt, UserSession
+    from app.models.schema import Account, ApiToken, ApiTokenTenant, AuthIdentity, LoginAttempt, UserSession
 
     async def reset() -> None:
         async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
@@ -38,6 +38,9 @@ async def unenrolled(tenant_ready):
                 account, _ = await create_account(
                     db, email=ADMIN[0], display_name="mfa enrol", password=ADMIN[1], roles=("admin",)
                 )
+            hashes = select(ApiToken.token_hash).where(ApiToken.account_id == account.id)
+            await db.execute(delete(ApiTokenTenant).where(ApiTokenTenant.token_hash.in_(hashes)))
+            await db.execute(delete(ApiToken).where(ApiToken.account_id == account.id))
             await db.execute(delete(UserSession).where(UserSession.account_id == account.id))
             await db.execute(
                 delete(AuthIdentity).where(AuthIdentity.account_id == account.id, AuthIdentity.provider == mfa.PROVIDER)
@@ -85,8 +88,8 @@ async def test_enrol_confirm_and_then_a_recovery_code_signs_in_once(unenrolled):
         assert len(codes) == 10 and len(set(codes)) == 10
         status = (await client.get("/api/auth/mfa")).json()
         assert status["enrolled"] is True and status["pending"] is False and status["recoveryCodesRemaining"] == 10
-        # A second enrolment is refused while one is confirmed.
-        assert (await client.post("/api/auth/mfa/enrol")).status_code == 409
+        # Enrolling a first authenticator does not count as a sign-in with an existing factor.
+        assert (await client.post("/api/auth/mfa/enrol")).status_code == 403
         # The session that confirmed the factor now reads as code-verified.
         assert (await client.get("/api/auth/me")).status_code == 200
         await client.post("/api/auth/logout")
@@ -100,6 +103,8 @@ async def test_enrol_confirm_and_then_a_recovery_code_signs_in_once(unenrolled):
         assert recovered.status_code == 200 and recovered.json()["email"] == ADMIN[0]
         client.headers["X-CSRF-Token"] = client.cookies.get("loon_csrf", "")
         assert (await client.get("/api/auth/mfa")).json()["recoveryCodesRemaining"] == 9
+        # With a fresh sign-in the handler still refuses a second enrolment.
+        assert (await client.post("/api/auth/mfa/enrol")).status_code == 409
         await client.post("/api/auth/logout")
 
     async with _client() as client:
@@ -116,10 +121,11 @@ async def test_a_bearer_token_cannot_enrol(unenrolled):
     async with _client() as client:
         assert (await _password_step(client)).status_code == 200
         client.headers["X-CSRF-Token"] = client.cookies.get("loon_csrf", "")
-        minted = await client.post("/api/tokens", json={"name": "mfa-enrol-probe", "scopes": []})
-        if minted.status_code != 201:
-            pytest.skip(f"token minting answered {minted.status_code}; the bearer path is covered elsewhere")
-        token = minted.json().get("token") or minted.json().get("secret")
+        minted = await client.post("/api/auth/tokens", json={"name": "mfa-enrol-probe"})
+        assert minted.status_code == 201
+        token = minted.json()["token"]
     async with _client() as bearer:
         bearer.headers["Authorization"] = f"Bearer {token}"
-        assert (await bearer.post("/api/auth/mfa/enrol")).status_code == 403
+        refused = await bearer.post("/api/auth/mfa/enrol")
+        assert refused.status_code == 403
+        assert "signed-in browser session" in refused.json()["detail"]

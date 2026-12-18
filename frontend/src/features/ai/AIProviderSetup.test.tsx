@@ -101,3 +101,29 @@ it("says on the Anthropic card, and on no other, that Fable 5.1 and 5.2 need 30-
   setup(undefined, [apple, compatible, anthropic]);
   await readCards(/^Claude Fable 5\.1 und 5\.2 setzen die 30-tägige Datenaufbewahrung von Anthropic voraus\./);
 });
+
+it("says in the test box what a full context window means, in English and German", async () => {
+  // Anthropic's model_context_window_exceeded stop, as the server reports it: nothing kept.
+  const fullWindow = {
+    provider: "anthropic", wire: "anthropic_messages", destination: "https://api.anthropic.com", model: "claude-fable-5-2",
+    outcome: "context_window_exceeded", content: "", reasoning: null, finishReason: "model_context_window_exceeded",
+    completionTokens: 900, latencyMs: 40, error: null
+  };
+  const send = async (button: string, label: string, help: RegExp) => {
+    const reads = vi.mocked(apiRequest).getMockImplementation()!;
+    vi.mocked(apiRequest).mockImplementation(async (path, opts) =>
+      path === "/system/ai/test" && opts?.method === "POST" ? fullWindow : reads(path, opts));
+    await screen.findByDisplayValue(apple.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /^Anthropic/ }));
+    await screen.findByDisplayValue(anthropic.baseUrl);
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByText(help)).toBeTruthy();
+  };
+  setup(undefined, [apple, compatible, anthropic]);
+  await send("Send", "Context window exceeded", /^The request and the reply filled the model's context window before it finished/);
+  cleanup();
+  localStorage.setItem("locale", "de");
+  setup(undefined, [apple, compatible, anthropic]);
+  await send("Senden", "Kontextfenster überschritten", /^Anfrage und Antwort haben das Kontextfenster des Modells gefüllt/);
+});

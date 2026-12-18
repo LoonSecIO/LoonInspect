@@ -99,6 +99,29 @@ for (const { label, path, heading } of sections) {
   });
 }
 
+test('rapid Devices search and Site typing reach the URL and the same applied filter', async ({ page }) => {
+  await page.locator('aside nav').getByRole('link', { name: 'Devices', exact: true }).click();
+  const main = page.getByRole('main');
+  const search = main.locator('[data-page-search]');
+  const site = main.getByPlaceholder('Site', { exact: true });
+  await expect(main.getByRole('link', { name: 'smoke-mac', exact: true })).toBeVisible();
+  await main.getByText('More filters', { exact: true }).click();
+
+  // Send individual keys with no delay. A single fill never races the router's previous render.
+  const filters = { q: 'smoke-macbook-search', site: 'north-campus-storage' };
+  await search.pressSequentially(filters.q);
+  await expect(search).toHaveValue(filters.q);
+  const applied = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/devices' && url.searchParams.get('site') === filters.site;
+  });
+  await site.pressSequentially(filters.site);
+  await expect(site).toHaveValue(filters.site);
+  await expect(search).toHaveValue(filters.q);
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject(filters);
+  expect(Object.fromEntries(new URL((await applied).url()).searchParams)).toMatchObject({ ...filters, page: '1' });
+});
+
 test('Devices → Applications → Catalog shows the installed build in both lists', async ({ page }) => {
   const sidebar = page.locator('aside nav');
   const main = page.getByRole('main');

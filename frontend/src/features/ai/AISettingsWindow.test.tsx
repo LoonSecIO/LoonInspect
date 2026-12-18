@@ -49,3 +49,24 @@ it.each(["docker_desktop", "custom"])("checks the saved %s reach before reusing 
     method: "PUT", json: expect.objectContaining({ verifiedWindow: { baseUrl: "https://second.example/v1", model: "second", hostReach, tokens: 8192 } })
   }));
 });
+
+it("explains the lowest Claude effort and offers a usable next step after a thinking stop", async () => {
+  const card = { provider: "anthropic", model: "claude-fable-5-2", baseUrl: "https://api.anthropic.com",
+    hostReach: "custom", hasKey: true, reasoningEffort: "minimal" };
+  const entry = { ...card, wire: "anthropic_messages", models: [card.model], key: "required", usesHostReach: false };
+  const reads: Record<string, unknown> = {
+    "/system/data-sharing": { aiInference: true }, "/system/ai/host": { evidence: {} },
+    "/system/ai/providers": { entries: [entry], reaches: [], reasoningEfforts: ["minimal", "low"] },
+    "/system/ai/configs": { configs: [card] },
+    "/system/ai/test": { ...card, wire: entry.wire, outcome: "budget_exhausted_thinking", latencyMs: 10 }
+  };
+  vi.mocked(apiRequest).mockImplementation(async (path) => reads[path]);
+  render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+  await screen.findByText(/none and minimal both request low/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText(/Ask a narrower question/);
+  expect(screen.queryByText(/Set reasoning effort to none/)).toBeNull();
+  expect(apiRequest).toHaveBeenCalledWith("/system/ai/test", {
+    method: "POST", json: expect.objectContaining({ provider: "anthropic", reasoningEffort: "minimal" })
+  });
+});

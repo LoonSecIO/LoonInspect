@@ -1461,3 +1461,16 @@ describe("what a reload of the walk keeps", () => {
     expect(asked()[1].has("page")).toBe(false);
   });
 });
+
+it.each(["en", "de"] as const)("gives retry steps for a busy comparison and app list in %s", async (language) => {
+  locale.current = language;
+  const retry = language === "en" ? "Wait five seconds and reload" : "Warten Sie fünf Sekunden";
+  walkApi.getPatchPolicyWalk.mockResolvedValue({ failed: { status: 503 } } satisfies WalkAnswer);
+  await open();
+  expect(text()).toContain(retry);
+  cleanup();
+  feedApi.getPatchPolicyApps.mockRejectedValue(new ApiError(503, null));
+  await open();
+  expect(text()).toContain(retry);
+  expect(text()).toContain(language === "en" ? "bundled examples" : "mitgelieferte Beispiele");
+});
