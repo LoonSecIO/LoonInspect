@@ -103,8 +103,10 @@ class RunGrant:
     It names its person, the organization they acted in, the session they asked from and the
     account's credential generation at that moment, the permissions it may use, and when it
     stops. Every call rereads the account and that session; nothing here is trusted to still
-    be true. `deadline` is a reading of the monotonic clock, so a change to the server's
-    time neither shortens nor lengthens it."""
+    be true. It stops at `deadline`, a reading of the monotonic clock, or at `expires_at`,
+    the same moment on the wall clock to the whole second the start's audit record names,
+    whichever a read meets first. The monotonic clock stands still while the host sleeps and
+    the wall clock can be set, so neither alone bounds a run; a clock set forward ends one early."""
 
     run_id: uuid.UUID
     account_id: str
@@ -115,6 +117,7 @@ class RunGrant:
     credential_generation: int
     permissions: frozenset[Permission]
     deadline: float
+    expires_at: datetime
 
     def actor(self) -> Actor:
         """The actor of each read this run makes. Its type is set here and its label is built
@@ -138,6 +141,10 @@ def _now() -> float:
     return time.monotonic()
 
 
+def _wall_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def lifetime_seconds() -> float:
     """How long a grant lasts: the run's clock, one tool call and the slack. Both are read
     from the run's own module when asked, which holds the tool timeout under the name it gives
@@ -156,7 +163,8 @@ def live(value: object) -> RunGrant | None:
 
 
 def expired(grant: RunGrant) -> bool:
-    return _now() >= grant.deadline
+    """Whether either clock says the grant's time is up."""
+    return _now() >= grant.deadline or _wall_now() >= grant.expires_at
 
 
 def end(grant: RunGrant) -> None:
@@ -175,9 +183,10 @@ def acting_for(principal: Principal, run_id: uuid.UUID) -> Iterator[RunGrant]:
     """Let the run `run_id` read as `principal` until the block ends or the lifetime is up.
 
     Only a signed-in session may ask (`RunRefused` otherwise), and only one that holds at
-    least one permission the tools need. The start is written to the audit trail before the
-    grant exists, so before any read. One grant serves one answer: a follow-up question is a
-    new request from the person's session and gets a grant of its own."""
+    least one permission the tools need. The start is handed to the audit trail before the
+    grant exists, so before any read; as with every audit record, a write that fails is
+    logged and stops nothing. One grant serves one answer: a follow-up question is a new
+    request from the person's session and gets a grant of its own."""
     session = principal.session
     if principal.auth_method != "session" or session is None:
         raise RunRefused("not_a_session", SESSION_ONLY)
@@ -192,6 +201,8 @@ def acting_for(principal: Principal, run_id: uuid.UUID) -> Iterator[RunGrant]:
         raise ValueError("this run already holds a grant")
 
     lifetime = lifetime_seconds()
+    # To the whole second, so the grant's expiry and the one the audit record names are one value.
+    expires_at = (_wall_now() + timedelta(seconds=lifetime)).replace(microsecond=0)
     grant = RunGrant(
         run_id=run_id,
         account_id=principal.account.id,
@@ -202,6 +213,7 @@ def acting_for(principal: Principal, run_id: uuid.UUID) -> Iterator[RunGrant]:
         credential_generation=session.credential_generation,
         permissions=permissions,
         deadline=_now() + lifetime,
+        expires_at=expires_at,
     )
     audit(
         AuditAction.AGENT_RUN_STARTED,
@@ -215,7 +227,7 @@ def acting_for(principal: Principal, run_id: uuid.UUID) -> Iterator[RunGrant]:
             account_id=grant.account_id,
         ),
         permissions=sorted(permission.value for permission in permissions),
-        expires_at=(datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        expires_at=expires_at.isoformat().replace("+00:00", "Z"),
         lifetime_seconds=lifetime,
     )
     _live[run_id] = grant

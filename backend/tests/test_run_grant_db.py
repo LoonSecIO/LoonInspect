@@ -34,6 +34,7 @@ from app.agent.bridge import AGENT_TOOLS
 from app.core import auth, run_grant
 from app.core.auth import MCP_DISPATCH_MARKER, MFA_ENROLMENT_REQUIRED, Principal
 from app.core.database import session_for_tenant, unscoped_session
+from app.core.logging import ContextFilter
 from app.core.permissions import Permission
 from app.core.run_grant import RUN_GRANT_KEY, RunGrant, RunRefused
 from app.core.tenancy import IDENTITY_RESOLUTION_TENANT_ID, OPERATIONAL_TENANT_ID
@@ -480,6 +481,7 @@ def _account(grant: RunGrant, **values):
 @pytest.mark.parametrize("fact", ALONE)
 async def test_each_fact_the_sign_in_rereads_refuses_the_run_on_its_own(people, read, caplog, fact) -> None:
     caplog.set_level(logging.WARNING, logger="app.core.auth")
+    caplog.handler.addFilter(ContextFilter())
     reason, statement = ALONE[fact]
     async with client() as asker:
         await sign_in(asker, people.asker)
@@ -491,6 +493,8 @@ async def test_each_fact_the_sign_in_rereads_refuses_the_run_on_its_own(people, 
             assert ended(grant, caplog, reason), refusals(caplog)
             (line,) = [record for record in caplog.records if hasattr(record, "run_ended")]
             assert (line.run_id, line.account_id) == (str(grant.run_id), people.asker_id)
+            # The line is the run's, though the read began in the context of the person's own request.
+            assert (line.actor_type, line.actor_label) == ("agent_run", f"{people.asker} via agent run {grant.run_id}")
 
 
 async def test_a_session_that_owes_a_second_factor_starts_no_run(people) -> None:
@@ -538,9 +542,9 @@ async def test_only_a_signed_in_session_starts_a_run_and_a_runs_own_principal_st
     real = auth._authenticate_run
 
     async def seen(db, request):
-        principal, grant = await real(db, request)
+        principal = await real(db, request)
         made.append(principal)
-        return principal, grant
+        return principal
 
     monkeypatch.setattr(auth, "_authenticate_run", seen)
     async with client() as asker:
@@ -660,10 +664,11 @@ async def test_a_grant_never_also_signs_in_as_a_token_or_a_session(people, caplo
         assert (await answered("GET", "/api/devices", marked, headers=[bearer]))[0] == 200
         assert (await answered("GET", "/api/devices", headers=[cookie]))[0] == 200
 
-        async with a_run(asker) as grant:
-            for header in (bearer, cookie):
+        for header in (bearer, cookie):
+            async with a_run(asker) as grant:
                 assert await answered("GET", "/api/devices", carrying(grant), headers=[header]) == (401, SIGNED_OUT)
-            assert refusals(caplog) == [("second_credential", False)] * 2 and run_grant.live(grant) is grant
+                assert run_grant.live(grant) is None, "the pair ends the run"
+        assert refusals(caplog) == [("second_credential", True)] * 2
         caplog.clear()
         # A grant that is over, beside a good credential: still refused as a run, never let in as the other.
         for header in (bearer, cookie):

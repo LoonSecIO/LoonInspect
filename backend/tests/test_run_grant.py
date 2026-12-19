@@ -18,6 +18,7 @@ import logging
 import secrets
 import uuid
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,6 +34,8 @@ from app.core import audit as audit_log
 from app.core import auth, run_grant
 from app.core.auth import MCP_DISPATCH_MARKER, MFA_ENROLMENT_REQUIRED, Principal, authenticate
 from app.core.config import settings
+from app.core.context import Actor, set_actor
+from app.core.logging import ContextFilter
 from app.core.permissions import ROLE_PERMISSIONS, Permission
 from app.core.run_grant import ROUTE_REFUSED, RUN_GRANT_KEY, RunGrant, RunRefused
 from app.main import app
@@ -363,7 +366,8 @@ def test_the_start_is_written_to_the_audit_trail_before_the_grant_can_read(trail
     facts = record["metadata"]
     assert facts.keys() == {"permissions", "expires_at", "lifetime_seconds"}
     assert facts["permissions"] == sorted(PERMISSIONS) and facts["lifetime_seconds"] == run_grant.lifetime_seconds()
-    assert facts["expires_at"].endswith("Z") and "[REDACTED]" not in json.dumps(record)
+    assert facts["expires_at"] == grant.expires_at.isoformat().replace("+00:00", "Z") and facts["expires_at"].endswith("Z")
+    assert grant.expires_at.microsecond == 0 and "[REDACTED]" not in json.dumps(record)
     # No session id and no secret: the grant has neither to give, and the record names neither.
     assert grant.session_id not in json.dumps(record) and "session" not in json.dumps(record)
 
@@ -410,27 +414,79 @@ async def test_only_the_object_the_helper_registered_is_a_grant(caplog) -> None:
     assert auth.is_public_path("/api/health") and (await answered("GET", "/api/health", carrying(grant)))[0] == 401
 
 
-async def test_a_grant_is_taken_only_from_the_dispatch_and_only_alone(caplog) -> None:
+async def test_a_grant_stops_at_its_audited_expiry_while_the_timer_stands_still(monkeypatch, caplog, trail) -> None:
+    """A host that sleeps: its monotonic clock does not move and the wall clock does."""
+    began = datetime(2026, 12, 19, 12, 0, 0, 250_000, tzinfo=UTC)
+    wall = [began]
+    monkeypatch.setattr(run_grant, "_now", lambda: 1000.0)
+    monkeypatch.setattr(run_grant, "_wall_now", lambda: wall[0])
     caplog.set_level(logging.WARNING, logger="app.core.auth")
     with run_grant.acting_for(person(), uuid.uuid4()) as grant:
-        for marker in (None, True, object(), "looninspect.mcp_dispatch"):
-            assert (await answered("GET", "/api/devices", carrying(grant, marker=marker)))[0] == 401
-        assert (await answered("GET", "/api/devices", {RUN_GRANT_KEY: grant}))[0] == 401
-        assert refusals(caplog) == [("not_dispatched", False)] * 5
-        caplog.clear()
-
-        # Beside any other credential it is refused, whatever that credential is worth: it never
-        # falls through to the bearer or the session path, and neither is tried.
-        beside = [
-            (b"authorization", f"Bearer loon_{secrets.token_hex(8)}_{secrets.token_urlsafe(12)}".encode()),
-            (b"authorization", b""),
-            (b"cookie", b"loon_session=anything"),
-            (b"cookie", b""),
-        ]
-        for header in beside:
-            assert (await answered("GET", "/api/devices", carrying(grant), headers=[header]))[0] == 401
-        assert refusals(caplog) == [("second_credential", False)] * 4
+        assert grant.expires_at == (began + timedelta(seconds=run_grant.lifetime_seconds())).replace(microsecond=0)
+        assert grant.expires_at - began >= timedelta(seconds=run.RUN_SECONDS + run.TOOL_TIMEOUT_SECONDS)
+        (record,) = trail(grant.acting_tenant_id, "agent.run.started")
+        assert record["metadata"]["expires_at"] == grant.expires_at.isoformat().replace("+00:00", "Z")
+        wall[0] = grant.expires_at - timedelta(milliseconds=1)
+        # Still judged: an unlisted route is refused for being unlisted, which comes after the clock.
+        assert (await answered("GET", "/api/auth/me", carrying(grant)))[0] == 403
         assert run_grant.live(grant) is grant
+        wall[0] = grant.expires_at
+        assert await answered("GET", "/api/devices", carrying(grant)) == (401, {"detail": "Not authenticated"})
+        assert run_grant.live(grant) is None and refusals(caplog) == [("deadline", True)]
+
+
+@pytest.mark.parametrize("refused", ["not_dispatched", "second_credential", "deadline", "route"])
+async def test_a_refused_reads_log_lines_name_the_run_and_not_the_person_who_asked(refused, caplog, monkeypatch) -> None:
+    """A run's read starts in the context of the request that asked, whose actor is the person."""
+    caplog.set_level(logging.INFO)
+    caplog.handler.addFilter(ContextFilter())
+    asker, run_id = person(), uuid.uuid4()
+    account = asker.account
+    set_actor(Actor(type="account", id=account.id, label=account.email, tenant_id=asker.tenant_id, account_id=account.id))
+    with run_grant.acting_for(asker, run_id) as grant:
+        carried, headers, path = carrying(grant), [], "/api/devices"
+        if refused == "not_dispatched":
+            carried = {RUN_GRANT_KEY: grant}
+        elif refused == "second_credential":
+            headers = [(b"cookie", b"loon_session=anything")]
+        elif refused == "deadline":
+            monkeypatch.setattr(run_grant, "_now", lambda: grant.deadline)
+        else:
+            path = "/api/auth/me"
+        status, _ = await answered("GET", path, carried, headers=headers)
+    assert status == (403 if refused == "route" else 401)
+    lines = [record for record in caplog.records if record.name in ("app.core.auth", "app.request")]
+    assert {record.name for record in lines} == {"app.core.auth", "app.request"}, "the refusal's line and the request's"
+    for line in lines:
+        assert (line.actor_type, line.actor_label) == ("agent_run", f"{account.email} via agent run {run_id}"), line.getMessage()
+
+
+async def test_a_grant_is_taken_only_from_the_dispatch_and_only_alone(caplog) -> None:
+    """Either refusal ends the run: the same grant, carried as it should be, reads nothing afterwards."""
+    caplog.set_level(logging.WARNING, logger="app.core.auth")
+
+    async def refused_and_ended(reason: str, carried_as, headers=()) -> None:
+        caplog.clear()
+        with run_grant.acting_for(person(), uuid.uuid4()) as grant:
+            assert (await answered("GET", "/api/devices", carried_as(grant), headers=headers))[0] == 401
+            assert run_grant.live(grant) is None
+            assert (await answered("GET", "/api/devices", carrying(grant)))[0] == 401
+        assert refusals(caplog) == [(reason, True), ("not_live", False)]
+
+    for marker in (None, True, object(), "looninspect.mcp_dispatch"):
+        await refused_and_ended("not_dispatched", lambda grant, marker=marker: carrying(grant, marker=marker))
+    await refused_and_ended("not_dispatched", lambda grant: {RUN_GRANT_KEY: grant})
+
+    # Beside any other credential it is refused, whatever that credential is worth: it never
+    # falls through to the bearer or the session path, and neither is tried.
+    beside = [
+        (b"authorization", f"Bearer loon_{secrets.token_hex(8)}_{secrets.token_urlsafe(12)}".encode()),
+        (b"authorization", b""),
+        (b"cookie", b"loon_session=anything"),
+        (b"cookie", b""),
+    ]
+    for header in beside:
+        await refused_and_ended("second_credential", carrying, [header])
 
 
 async def test_a_grant_with_no_permission_or_no_session_is_refused_by_the_sign_in_itself(caplog) -> None:
@@ -585,12 +641,12 @@ async def test_the_bearer_entry_never_carries_a_grant_of_its_own_making() -> Non
     await dispatcher.request(ASKER, "a-bearer", "GET", "/api/devices")
     assert RUN_GRANT_KEY not in inner.scopes[0] and (b"authorization", b"Bearer a-bearer") in inner.scopes[0]["headers"]
     await dispatcher.close()
-    # And were it handed a scope that carries one, the sign-in refuses the pair: a grant beside a bearer.
+    # And were it handed a scope that carries one, the sign-in refuses the pair and ends the run: a grant beside a bearer.
     with run_grant.acting_for(person(), uuid.uuid4()) as grant:
         both = Dispatcher(app)
         with pytest.raises(APIError) as raised:
             await both.request({**ASKER, RUN_GRANT_KEY: grant}, "a-bearer", "GET", "/api/devices")
-        assert raised.value.status == 401 and run_grant.live(grant) is grant
+        assert raised.value.status == 401 and run_grant.live(grant) is None
         await both.close()
 
 

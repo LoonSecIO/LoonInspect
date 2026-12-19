@@ -621,14 +621,13 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
     # A request that carries a run's grant is judged as that and as nothing else: before the
     # public list, and never by the bearer or the session path, whatever else it carries. No
     # request from the network has the key (app.core.run_grant).
-    run = None
     carried = run_grant.RUN_GRANT_KEY in request.scope
     if not carried and is_public_request(request):
         return
 
     header = request.headers.get("authorization", "")
     if carried:
-        principal, run = await _authenticate_run(db, request)
+        principal = await _authenticate_run(db, request)
     elif header[:7].lower() == "bearer ":
         principal = await _authenticate_bearer(db, header[7:].strip())
     else:
@@ -664,9 +663,10 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
     set_tenant_id(tenant_id)
     await rebind_tenant(db, tenant_id)
 
-    if run is not None:
-        # The run's own actor on every read it makes: never the account's, whose reads these are not.
-        set_actor(run.actor())
+    if carried:
+        # A run's read has the run's own actor already, set when its grant was found live so that
+        # a refused read's log lines carry it too: never the account's, whose reads these are not.
+        pass
     elif principal.token is not None:
         set_actor(
             Actor(
@@ -695,11 +695,13 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
 _RUN_REFUSALS = {
     "not_live": "it named an agent run that is not in progress; nothing was read. A run that ended reads nothing more, "
     "so a repeat of this line is a fault in LoonInspect: report it with this request id",
-    "not_dispatched": "it did not come through LoonInspect's own tool dispatch; nothing was read. This is a fault in "
-    "LoonInspect: report it with this request id",
+    "not_dispatched": "it did not come through LoonInspect's own tool dispatch; nothing was read and the run is ended. "
+    "This is a fault in LoonInspect: report it with this request id",
     "second_credential": "it also carried an Authorization or Cookie header, and a run's read carries neither; nothing "
-    "was read. This is a fault in LoonInspect: report it with this request id",
-    "deadline": "the run's time to read is up. Its own clock stops a run first, so check AI Activity for a run that did not end",
+    "was read and the run is ended. This is a fault in LoonInspect: report it with this request id",
+    "deadline": "the run's time to read is up, by its own timer or by the server's clock passing the expiry its "
+    "agent.run.started record names. A run's own clock stops it first, so check AI Activity for a run that did not end, "
+    "and whether the server slept or its clock was set forward",
     "incomplete": "the run names no session or no permission to read with; nothing was read. This is a fault in "
     "LoonInspect: report it with this request id",
     "session_ended": "the session that asked has ended: its person signed out or switched organization, it expired, or "
@@ -716,10 +718,10 @@ _RUN_REFUSALS = {
 }
 
 
-def _refuse_run(reason: str, grant: run_grant.RunGrant | None = None, *, end: bool = False) -> HTTPException:
-    """Log why a run's read is refused, end the run's grant when the refusal is one nothing
-    undoes, and hand back the 401 to raise. The answer says nothing: the log line is the diagnostic."""
-    if grant is not None and end:
+def _refuse_run(reason: str, grant: run_grant.RunGrant | None = None) -> HTTPException:
+    """Log why a run's read is refused, end the grant if the request carried a live one, and
+    hand back the 401 to raise. The answer says nothing: the log line is the diagnostic."""
+    if grant is not None:
         run_grant.end(grant)
     logger.warning(
         "agent run's read refused: %s",
@@ -728,13 +730,13 @@ def _refuse_run(reason: str, grant: run_grant.RunGrant | None = None, *, end: bo
             "reason": reason,
             "run_id": str(grant.run_id) if grant is not None else None,
             "account_id": grant.account_id if grant is not None else None,
-            "run_ended": bool(grant is not None and end),
+            "run_ended": grant is not None,
         },
     )
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
 
-async def _authenticate_run(db: AsyncSession, request: Request) -> tuple[Principal, run_grant.RunGrant]:
+async def _authenticate_run(db: AsyncSession, request: Request) -> Principal:
     """The principal of a read an agent's run makes, or a refusal.
 
     The grant is an object in this process (app.core.run_grant); this decides, on every read,
@@ -745,20 +747,23 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> tuple[Princip
     membership and roles where the run reads, and the second-factor policy.
 
     Nothing is written. A run's reads are not its person's activity, so the session is not
-    touched or slid, and no row is revoked. A refusal that the person's own state caused ends
-    the grant, so a membership given back a moment later does not revive the run. The principal
-    names no session and no token: every check that asks for either refuses it."""
+    touched or slid, and no row is revoked. Every 401 given to a live grant ends it, so a
+    membership given back a moment later does not revive the run; the 403 for a route off the
+    list does not. The principal names no session and no token: every check that asks for
+    either refuses it."""
     grant = run_grant.live(request.scope.get(run_grant.RUN_GRANT_KEY))
     if grant is None:
         raise _refuse_run("not_live")
+    # From here every line this read logs is the run's own, a refusal's included.
+    set_actor(grant.actor())
     if request.scope.get("looninspect.mcp_dispatch") is not MCP_DISPATCH_MARKER:
         raise _refuse_run("not_dispatched", grant)
     if "authorization" in request.headers or "cookie" in request.headers:
         raise _refuse_run("second_credential", grant)
     if run_grant.expired(grant):
-        raise _refuse_run("deadline", grant, end=True)
+        raise _refuse_run("deadline", grant)
     if not grant.permissions or not grant.session_id:
-        raise _refuse_run("incomplete", grant, end=True)
+        raise _refuse_run("incomplete", grant)
 
     route = request.scope.get("route")
     if not run_grant.route_allowed(request.method, route):
@@ -799,23 +804,23 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> tuple[Princip
         or session.revoked_at is not None
         or (session.expires_at is not None and as_utc(session.expires_at) <= now)
     ):
-        raise _refuse_run("session_ended", grant, end=True)
+        raise _refuse_run("session_ended", grant)
 
     # The generation the run began under, not the session's as it stands: a person's own
     # password change carries their session forward with the account, and must still end the run.
     roles, refused = await _standing(db, account, grant.credential_generation, grant.acting_tenant_id)
     if refused is not None:
-        raise _refuse_run(refused, grant, end=True)
+        raise _refuse_run(refused, grant)
     if session.credential_generation != account.credential_generation:
-        raise _refuse_run("generation", grant, end=True)
+        raise _refuse_run("generation", grant)
 
     # Always an intersection, and an empty one is refused here: not every route a run reads
     # asks for a permission of its own.
     permissions = permissions_for(roles) & grant.permissions
     if not permissions:
-        raise _refuse_run("no_permissions", grant, end=True)
+        raise _refuse_run("no_permissions", grant)
     if await mfa.enrolment_required(db, account, roles, grant.acting_tenant_id, session.auth_method):
-        raise _refuse_run("second_factor_owed", grant, end=True)
+        raise _refuse_run("second_factor_owed", grant)
 
     principal = Principal(
         account=account,
@@ -825,7 +830,7 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> tuple[Princip
         # otherwise fall back to the account's home.
         acting_tenant_id=grant.acting_tenant_id,
     )
-    return principal, grant
+    return principal
 
 
 async def _authenticate_session(db: AsyncSession, request: Request, response: Response) -> Principal | None:
