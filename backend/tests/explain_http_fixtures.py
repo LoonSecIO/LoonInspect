@@ -10,7 +10,6 @@ from sqlalchemy import delete
 
 from app.ai import adapters
 from app.api import explain
-from app.core.config import settings as deployment
 from app.models.schema import AIUsageAttempt, AIUsageWork, ExplainSettings
 from tests.explain_reader_fixtures import change_subject
 from tests.test_changes_prompt_db import Recorder, _ai_rows, _reset, _saved, _switches
@@ -22,8 +21,6 @@ async def click(db, connection, monkeypatch):  # noqa: F811
     await _reset(db)
     await _switches(db, flag=True, consent=True)
     await _saved(db)
-    monkeypatch.setattr(deployment, "apple_fm_host_endpoint", "http://host.docker.internal:1976/v1")
-    monkeypatch.setattr(deployment, "apple_fm_host_version", "27.3.1")
     await explain.save(explain.ExplainOptions(enabled=True, provider="apple_fm"), db)
     target = await change_subject(db, connection)
     recorder = Recorder()

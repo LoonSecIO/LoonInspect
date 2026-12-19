@@ -141,6 +141,52 @@ class HostDetectionOut(BaseModel):
     evidence: dict[str, str]
 
 
+class AppleCheckOut(BaseModel):
+    """One of the Apple card's three requirements (app.core.apple_requirements). ``code`` names the
+    line the card shows; the words are the page's."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    name: Literal["macos", "chip", "window"]
+    state: Literal["pass", "fail", "unverified"]
+    code: Literal[
+        "macos_ok",
+        "macos_too_old",
+        "macos_unreadable",
+        "macos_not_stated",
+        "macos_stated_elsewhere",
+        "macos_statement_unreadable",
+        "chip_ok",
+        "chip_too_old",
+        "chip_unreadable",
+        "chip_not_stated",
+        "chip_stated_elsewhere",
+        "chip_statement_unreadable",
+        "window_ok",
+        "window_not_measured",
+        "window_waits",
+        "window_too_small",
+    ]
+    # The macOS version or chip name judged: read from the Mac, or the operator's statement.
+    value: str | None = None
+    source: Literal["this_mac", "statement"] | None = None
+    measured_at: datetime | None = None
+
+
+class AppleRequirementsOut(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    # Whether an Apple card is saved; without one the checks are about the card's defaults.
+    saved: bool
+    met: bool
+    # LoonInspect runs on the Mac that runs fm serve, so the version and chip were read, not stated.
+    native: bool
+    checks: list[AppleCheckOut]
+    # Set by Check requirements when the measurement it just tried could not finish: why, in a
+    # sentence safe to show. The checks above still say what the saved card holds.
+    measurement_error: str | None = None
+
+
 class VerifiedWindow(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
