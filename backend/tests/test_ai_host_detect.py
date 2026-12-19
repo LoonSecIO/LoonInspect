@@ -9,6 +9,7 @@ The measurement and the routes are in `tests/test_apple_requirements_db.py`.
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -292,3 +293,21 @@ def test_the_refusal_names_the_card_as_settings_does():
     from app.api.ai import CARD_LABELS
 
     assert f"the {CARD_LABELS[Provider.apple_fm]} card" in requirements._REFUSAL
+
+
+# --- the documents say what the code holds ------------------------------------------------
+
+
+@pytest.mark.parametrize("document", ["README.md", "docs/macos-app.md", "docs/releases/v1.8.0.md", "docs/ai-layer.md"])
+def test_the_documents_state_the_three_requirements_as_the_code_holds_them(document):
+    text = " ".join((Path(__file__).resolve().parents[2] / document).read_text().split())
+    assert f"macOS {requirements.MIN_MACOS[0]}.{requirements.MIN_MACOS[1]} or later" in text
+    assert f"M{requirements.MIN_CHIP_GENERATION} or newer" in text
+    assert f"{requirements.MIN_WINDOW_TOKENS:,} tokens" in text
+
+
+def test_the_summary_reason_is_listed_in_its_document_as_the_worker_logs_it():
+    from app.summaries.diagnostics import REASONS
+
+    listed = (Path(__file__).resolve().parents[2] / "docs" / "inventory-summaries.md").read_text()
+    assert f"| `apple_requirements_unmet` | {REASONS['apple_requirements_unmet']} |" in listed

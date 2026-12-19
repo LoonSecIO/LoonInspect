@@ -731,7 +731,7 @@ that already refuses correctly. Two switches gate it, both off out of the box: t
 page itself). Every send writes one share-log row naming the destination, the model asked
 for and the single field that left, the prompt. Which endpoints are offered depends on where this container runs,
 and on what this server already holds settings for. Apple Foundation Models through Apple's
-own `fm serve` on the Mac host (macOS 27; the card is labelled "via Docker Desktop", the one
+own `fm serve` on the Mac host (the card is labelled "via Docker Desktop", the one
 runtime this cut implements) is offered where its default can work — under Docker Desktop on
 an Apple Silicon Mac, with `host.docker.internal` resolving from inside the container — or
 where this server holds settings saved for it, so **Remove** stays reachable; the card says so
@@ -741,6 +741,14 @@ Mac host by default, and no default at all where that name does not resolve), an
 Messages API. Bring your own URL and key; the key is used for that one request and never
 stored. Every model call is made by the backend, never by your browser. Design record:
 `docs/ai-layer.md`; issue #319.
+
+From 1.8.0 the Apple card needs macOS 27.2 or later, an Apple M2 or newer M-series chip, and a
+measured context window of at least 8,192 tokens on the Mac that runs `fm serve`. Where one is
+missing the card says which, sends nothing, and the other cards stay available. LoonInspect.app
+reads the macOS version and the chip from the Mac it runs on. A container cannot, so state them
+in `.env` beside the endpoint they describe (`APPLE_FM_HOST_ENDPOINT`, `APPLE_FM_HOST_VERSION`,
+`APPLE_FM_HOST_CHIP`); the card says which command prints each. **Check requirements** on the
+card measures the window with a made-up request that carries nothing from your fleet.
 
 ## Connect Codex or Claude
 

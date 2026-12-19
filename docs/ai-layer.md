@@ -7,6 +7,84 @@ record of what ships; the plan below it is the road it sits on. Grounded in
 Run this session: one metadata probe, two Ollama chat completions, three Apple FM generations
 (one through a throwaway shim). No docker, no Splunk, no container.
 
+## Changed (2026-12-19, #1185): Apple's on-device model has three requirements
+
+From 1.8.0 the Apple card is used only where the Mac that runs `fm serve` has all three:
+
+- macOS 27.2 or later;
+- an Apple M2 or newer M-series chip;
+- a context window of at least 8,192 tokens that LoonInspect has measured.
+
+They are three checks, judged apart, and each has its own reason. When one fails or cannot be
+verified, nothing is sent to the Apple card, nothing switches to another provider by itself, and
+the other cards and the rest of LoonInspect are untouched. The rule is about the Apple provider
+only. It lives in `backend/app/core/apple_requirements.py`.
+
+**Why each is checked the way it is.** `fm serve` reports none of the three: `/health` and
+`/v1/models` name no version, no chip and no window, and a prompt over the limit comes back as
+HTTP 500 with no size in it (macOS 27.3, Apple M4 Max, 2026-12-19).
+
+- *Version and chip.* LoonInspect.app reads them from the Mac it runs on, when its Apple card
+  names a loopback address: `platform.mac_ver()` and `sysctl -n machdep.cpu.brand_string`. A
+  container cannot read its host, so there the operator states them: `APPLE_FM_HOST_VERSION` and
+  the new `APPLE_FM_HOST_CHIP`, which count only for the endpoint `APPLE_FM_HOST_ENDPOINT` and
+  `APPLE_FM_HOST_REACH` name. A fact that cannot be read or is not stated is *not verified*,
+  which refuses like a failure and says what to run. "M2 or newer" is read from the chip's
+  name: `Apple M2`, `Apple M3 Pro`, `Apple M4 Max` pass; `Apple M1` and its variants, an Intel
+  name and an A-series name such as `Apple A18 Pro` do not.
+- *Window.* Measured through `fm serve`, with made-up words only. Two small requests of 1 and
+  101 words come first; the measurement goes on only if `usage.prompt_tokens` grew by exactly
+  the 100 words added, which is what lets LoonInspect size the third request at exactly 8,191
+  prompt tokens with one token of output. Accepted with 8,191 counted, the window is at least
+  8,192. Refused with 400, 413, 422 or 500 after the calibration held, it is smaller. Anything
+  else is *could not be measured*, with the reason, and is never a pass: a missing token count,
+  a count that does not match, a 200 that reports fewer than 8,191, a timeout, a connection
+  failure. Each request asks for one token (`max_completion_tokens: 1`, which `fm serve`
+  honours; it ignores `max_tokens`).
+
+**What a measurement is bound to.** The result is kept on the saved Apple card, in
+`verified_window`, with what it was measured against: base URL, host reach, model, macOS
+`major.minor` and chip. `binding` builds that; `stored_window` is the one function that decides
+whether a stored measurement still counts. A Save that moves the endpoint or the model drops
+it; a macOS minor update or a changed chip or version statement stops matching it; a patch
+update such as 27.3 to 27.3.1 keeps it. A measurement that could not finish stores nothing and
+leaves the last verdict standing. The browser cannot set or clear it: a Save ignores
+`verifiedWindow` on the Apple card.
+
+**When it is measured.** Only when an administrator asks: **Check requirements** on the card
+(`POST /api/system/ai/apple/requirements/check`, `system:write`, the flag and the consent), which
+the page also runs once after a Save that leaves the card without a measurement. The gate is
+asked once, under the feature name `apple_requirements_check`; the share-log row declares
+nothing of the fleet (`fields: []`) and names the model, and the three requests are metered in
+AI Activity. `GET /api/system/ai/apple/requirements` reads the three checks and sends nothing.
+LoonInspect never measures by itself, so after the upgrade to 1.8.0, and after a macOS minor
+update, a saved Apple card sends nothing until an administrator chooses Check requirements.
+Changing that to an automatic measurement is a change to `stored_window` and its callers, and
+is Kyle's to rule.
+
+**Where a call is refused.** The three places every Apple call already passes for the `pcc`
+refusal (#738): the test box, `chosen_config` (the Prompt bars, Explain, the fleet briefing,
+patch-rule drafting, exclusion ranking, device-scope proposals and patch-plan research) and
+the inventory-summary worker. Each asks before its gate writes a share-log row, so a refused
+call leaves no row and dials nothing. The answer is HTTP 409 with one sentence naming the
+first failed check; Explain shows its own reason, `apple_unavailable`; the summary worker fails
+the job with `apple_requirements_unmet`. Where a feature names no provider and Apple is the
+first saved card, the feature is refused and does not move to the next card: choosing another
+provider is an administrator's act. Save, Remove and Load models still work on the Apple card.
+
+**What is tested, and with what.** `backend/tests/test_apple_requirements_db.py` and
+`backend/tests/test_ai_host_detect.py` use a stand-in `fm serve` and stated or patched Mac facts:
+the minimum (27.2, M2, exactly 8,192) and a larger window pass; 27.1, 27.0, 26.4, an M1, 8,191
+tokens and an unmeasured window each fail by themselves, naming the check; a short prompt
+cannot pass the minimum; with Apple refused, the OpenAI-compatible card still answers when
+named and nothing switches. Every other test gets a passing stand-in Mac from
+`backend/tests/conftest.py`, which the new tests turn off. On real hardware only one Mac was
+measured (macOS 27.3, Apple M4 Max). An M1, macOS 27.1 and macOS 26 were tested with stand-ins
+only. Two things rest on that one Mac: that 27.2 reports `usage.prompt_tokens` and honours
+`max_completion_tokens` as 27.3 does, and that a base M2 finishes the 8,191-token request
+inside the adapter's 60-second read limit (it took about 9 seconds on the M4 Max). Either
+failing shows as *could not be measured*, never as a pass.
+
 ## Changed (2026-12-15): a full context window is its own outcome
 
 Kyle answered the other two questions in #1145's pull request on 2026-12-15:

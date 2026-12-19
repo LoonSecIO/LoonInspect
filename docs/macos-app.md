@@ -76,6 +76,15 @@ program of its own macOS user account is listening there, and sends nothing othe
 ([troubleshooting §48](troubleshooting.md#48-an-ai-request-in-looninspectapp-says-nothing-was-sent-to-127001)).
 Start `fm serve` or the model server in the same user account as LoonInspect.
 
+From 1.8.0 the Apple card needs macOS 27.2 or later, an Apple M2 or newer M-series chip, and a
+measured context window of at least 8,192 tokens on the Mac that runs `fm serve`. Where one is
+missing the card says which, sends nothing, and the other cards stay available. The app reads
+the macOS version and the chip from this Mac, so there is nothing to set: save the card under
+**Settings › AI** and choose **Check requirements**, which measures the window with a made-up
+request that carries nothing from your fleet. After a macOS update that changes the minor
+version, such as 27.2 to 27.3, choose it again; a patch update such as 27.3 to 27.3.1 keeps the
+measurement.
+
 Copying the DMG to another Mac installs the software, not the existing instance's accounts,
 connections or inventory. Those stay in Application Support and Keychain. Moving an existing
 instance requires the matching database and secrets described under [Backup](#backup).
