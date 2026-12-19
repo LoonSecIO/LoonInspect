@@ -21,6 +21,17 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
   a group or a Mac named 24 or 三 does not let a likely cause say it.
 - Anything else is refused, and the refusal names its reason.
 
+Within those rules, a citation finds its record by the record's own name first (`_KINDS`). Three
+more ways are read only when that finds nothing, and each still ends at exactly one record of the
+cited call, which code names in full:
+
+- A build cited by its application alone, or a change cited by its Mac alone, when the call holds
+  one such record. Where it holds several builds, the version the fact gives must be held by
+  exactly one of them. Several changes to one Mac are never told apart this way: the fact is
+  refused, and a change is then cited by its id (`_OWNED`).
+- A row cited by its place, `items.0.deviceCount`, when the list holds exactly one row.
+- A run log's line cited by its id within its run, and that run as any other run.
+
 A model proposes an answer as one JSON object, `ProposedAnswer`. `check_answer` reads it against
 the run's `ToolResult`s and returns a `CheckedAnswer`. No model call, no database, no network.
 A written fact's `text` holds tool values and the product's field names only; the call it came
@@ -86,7 +97,8 @@ class Citation(_Shape):
     inside that call's result as the product names it (a Mac's hostname, an application's name, a
     run's id); leave it out to cite the call's own record, such as a list's `total` or a call that
     reads one thing. `within` names the record it sits in: the Mac an installed app or extension
-    attribute is on, or the application a build is of. `field` is a dotted path inside the record."""
+    attribute is on, the application a build is of, or the run a log line is of. `field` is a
+    dotted path inside the record."""
 
     call: int = Field(ge=1)
     record: _Name | None = None
@@ -101,8 +113,9 @@ class Citation(_Shape):
 
 
 class ProposedFact(_Shape):
-    """One fact as the model proposes it. `says` is the value as the model read it, required for a
-    value or a count and checked against the field; code writes the field's value, never `says`."""
+    """One fact as the model proposes it. `says` is the value as the model read it: required for a
+    value or a count, optional for a reason or a "none", and checked against the field wherever
+    it is given. Code writes the field's value, never `says`."""
 
     kind: Kind
     cites: Citation
@@ -112,8 +125,6 @@ class ProposedFact(_Shape):
     def _says_where_it_is_checked(self) -> ProposedFact:
         if self.kind in ("value", "count") and self.says is None:
             raise ValueError(f"a {self.kind} fact says the value it read")
-        if self.kind in ("none", "reason") and self.says is not None:
-            raise ValueError(f"a {self.kind} fact leaves says out: code writes it from the field")
         return self
 
 
@@ -234,6 +245,9 @@ _KINDS: dict[str, dict[str, Any]] = {
     },
     "change": {"ids": ("id",)},
     "alert": {"ids": ("id",)},
+    # A run log: its run is a run like any other, and a line is found by its id within that run.
+    "log": {},
+    "line": {"ids": ("id",), "within": "run"},
     "metric": {"keys": ("key",)},
     # Records a call reads whole: the citation leaves `record` out.
     "list": {"call": True, "counts": ("total",)},
@@ -267,6 +281,7 @@ _SITES: dict[str, dict[str, str]] = {
     "list_connections": {"": "list", "items": "connection"},
     "list_runs": {"": "list", "items": "run"},
     "get_run": {"": "run"},
+    "get_run_log": {"": "log", "run": "run", "lines": "line"},
     "list_applications": {"": "list", "items": "application"},
     "get_application": {"": "list", "items": "build"},
     "search_catalog": {"": "list", "items": "build"},
@@ -277,6 +292,17 @@ _SITES: dict[str, dict[str, str]] = {
     "get_instance_status": {"": "instance"},
     "get_delivery_status": {"": "delivery"},
     "get_posture": {"": "list", "items": "metric"},
+}
+
+# A record a citation may also name by the record it belongs to, leaving `within` out: the fields
+# that hold that owner's name, and the fields whose value may tell the owner's records apart when
+# it has several (None: any field; none listed: nothing does, so several are ambiguous). A
+# change's owner is its Mac, so only a computer's change, and only where the call holds one change
+# to that Mac: a Mac's section changes several fields at once, and a value two of them could hold
+# is no way to say which was meant. Such a change is cited by its id.
+_OWNED: dict[str, tuple[tuple[str, ...], tuple[str, ...] | None]] = {
+    "build": (("name", "bundleId"), ("version", "shortVersion")),
+    "change": (("subjectLabel", "serialNumber"), ()),
 }
 
 _EDGES = "\"'`()[]{}<>.,;:!?*\u2018\u2019\u201c\u201d"
@@ -426,6 +452,10 @@ def _name(kind: str, record: dict, outer: dict | None, result: ToolResult, names
         what = record.get("field") or record.get("entryLabel") or _identity(record.get("entryIdentity"))
         section = f"{record.get('section')} {what}" if what else str(record.get("section"))
         return f"change {record.get('id')} on {subject} ({section}, observed {record.get('observedAt')})"
+    if kind == "line":
+        # The run's log shows a line by its time and level (RunLogPanel.tsx); the id keeps the citation stable.
+        run = _name("run", outer or {}, None, result, names)
+        return f"log line {record.get('id')} ({record.get('level')}, {record.get('ts')}) of {run}"
     if kind == "alert":
         return f"{record.get('appName')} alert on {record.get('deviceLabel')}"
     if kind == "metric":
@@ -443,8 +473,9 @@ def _name(kind: str, record: dict, outer: dict | None, result: ToolResult, names
     return f"{result.tool} (call {result.call})"  # a list, named by its call; `source` holds the filters
 
 
-def _locate(citation: Citation, result: ToolResult, names: dict[Any, str]) -> tuple[str, dict, str]:
-    """(kind, record, name) for the record a citation names."""
+def _locate(fact: ProposedFact, result: ToolResult, names: dict[Any, str]) -> tuple[str, dict, str, str]:
+    """(kind, record, name, path) for the record a fact cites: `path` is the field inside that record."""
+    citation = fact.cites
     sites = _SITES.get(result.tool)
     if sites is None:
         raise _Refused("unnamed_record", f"The fact cites {result.tool}, whose records this check cannot name yet.")
@@ -455,14 +486,18 @@ def _locate(citation: Citation, result: ToolResult, names: dict[Any, str]) -> tu
     if citation.record is None:
         if not _KINDS[root_kind].get("call"):
             raise _Refused("no_record", f"The fact cites {result.tool} without naming its record, as the product names it.")
-        return root_kind, root, _name(root_kind, root, None, result, names)
+        only = _only_row(citation.field, sites, root)
+        if only is not None:
+            kind, row, path = only
+            return kind, row, _name(kind, row, None, result, names), path
+        return root_kind, root, _name(root_kind, root, None, result, names), citation.field
     found: list[tuple[str, dict, dict | None]] = []
     candidates = [("", root_kind, [root])] if not _KINDS[root_kind].get("call") else []
     candidates += [(key, kind, root.get(key)) for key, kind in sites.items() if key]
     for _, kind, rows in candidates:
         spec = _KINDS[kind]
-        outer = root if spec.get("within") == "mac" else None
-        for row in rows if isinstance(rows, list) else []:
+        outer = root if spec.get("within") == "mac" else root.get("run") if spec.get("within") == "run" else None
+        for row in rows if isinstance(rows, list) else [rows]:  # a record held alone, such as a log's run
             if not isinstance(row, dict):
                 continue
             named = any(_same(row.get(key), citation.record) for key in spec.get("keys", ())) or any(
@@ -474,6 +509,9 @@ def _locate(citation: Citation, result: ToolResult, names: dict[Any, str]) -> tu
     # A refusal's message keeps the model's words out, as `_parse` does: the fact's place in the
     # answer points to the name it gave.
     if not found:
+        owned = _owned(fact, result, sites, root)
+        if owned is not None:
+            return owned[0], owned[1], _name(owned[0], owned[1], None, result, names), citation.field
         where = " within the record it names" if citation.within else ""
         raise _Refused("no_record", f"Call {citation.call} ({result.tool}) holds no record by the name the fact gives{where}.")
     if len(found) > 1:
@@ -481,7 +519,74 @@ def _locate(citation: Citation, result: ToolResult, names: dict[Any, str]) -> tu
             "ambiguous_record", f"Call {citation.call} ({result.tool}) holds more than one record by the name the fact gives."
         )
     kind, row, outer = found[0]
-    return kind, row, _name(kind, row, outer, result, names)
+    return kind, row, _name(kind, row, outer, result, names), citation.field
+
+
+def _only_row(path: str, sites: dict[str, str], root: dict) -> tuple[str, dict, str] | None:
+    """A path through a list's first row, `items.0.deviceCount`, cites that row when the list holds
+    exactly one: (kind, row, the rest of the path). In a list of two or more a place names no
+    record, so such a path is left to be refused as a path through a list of records."""
+    key, _, rest = path.partition(".")
+    place, _, rest = rest.partition(".")
+    rows = root.get(key) if key in sites else None
+    if place != "0" or not rest or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    return sites[key], rows[0], rest
+
+
+def _owned(fact: ProposedFact, result: ToolResult, sites: dict[str, str], root: dict) -> tuple[str, dict] | None:
+    """The one build a fact cites by its application alone, or the one change it cites by its Mac
+    alone (`_OWNED`); None when the call holds no record of that owner.
+
+    One such record is the record. Of several builds, the one that holds the value the fact gives
+    at the cited field, and only if exactly one does: two that hold it are ambiguous, and a value
+    none holds is a mismatch. A count, a reason and a "none" give no value that tells records
+    apart, and nothing tells several changes to one Mac apart: those are ambiguous."""
+    citation = fact.cites
+    if citation.within is not None:
+        return None
+    for key, kind in sites.items():
+        owners, apart = _OWNED.get(kind, ((), None))
+        rows = root.get(key) if key and owners else None
+        rows = [
+            row
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict)
+            and (kind != "change" or row.get("subjectKind") == "computer")
+            and any(_same(row.get(owner), citation.record) for owner in owners)
+        ]
+        if not rows:
+            continue
+        if len(rows) == 1:
+            return kind, rows[0]
+        many = _Refused(
+            "ambiguous_record", f"Call {citation.call} ({result.tool}) holds more than one record by the name the fact gives."
+        )
+        if fact.kind != "value" or fact.says is None or (apart is not None and citation.field not in apart):
+            raise many
+        held = [(row, value) for row in rows if (value := _plain(row, citation.field)) is not None]
+        agreeing = [row for row, value in held if _agrees(fact.says, value)]
+        if len(agreeing) == 1:
+            return kind, agreeing[0]
+        if agreeing:
+            raise many
+        if not held:
+            raise _Refused("no_field", "No record by the name the fact gives holds a value at the path the fact gives.")
+        raise _Refused(
+            "mismatch",
+            f"Call {citation.call} ({result.tool}) holds more than one record by the name the fact gives, and none "
+            "holds the fact's value at the cited field.",
+        )
+    return None
+
+
+def _plain(record: dict, path: str) -> str | int | float | bool | None:
+    """The one value a record holds at a path, or None where it holds none."""
+    try:
+        value = _field(record, path)
+    except _Refused:
+        return None
+    return None if isinstance(value, dict | list) else value
 
 
 def _within(spec: dict, row: dict, outer: dict | None, within: str | None) -> bool:
@@ -491,6 +596,8 @@ def _within(spec: dict, row: dict, outer: dict | None, within: str | None) -> bo
         return False
     if spec["within"] == "mac":
         return outer is not None and any(_same(outer.get(key), within) for key in _KINDS["mac"]["keys"])
+    if spec["within"] == "run":
+        return isinstance(outer, dict) and outer.get("id") is not None and str(outer["id"]) == within
     return any(_same(row.get(key), within) for key in ("name", "bundleId"))
 
 
@@ -529,20 +636,20 @@ def _write(fact: ProposedFact, calls: dict[int, ToolResult], names: dict[Any, st
         raise _Refused("unknown_call", f"The fact cites call {citation.call}, which this run did not make.")
     if not result.ok:
         raise _Refused("failed_call", f"The fact cites call {citation.call} ({result.tool}), which returned no result.")
-    kind, record, name = _locate(citation, result, names)
+    kind, record, name, path = _locate(fact, result, names)
     spec = _KINDS[kind]
-    value = _field(record, citation.field)
+    value = _field(record, path)
     if fact.kind == "none" and isinstance(value, list) and not value:
         raise _Refused("empty_page", "The fact says there are none from an empty page; that cites a total of 0 or a count of 0.")
     if value is None:
-        raise _Refused("null_value", f"{citation.field} holds no value here, and a missing value is not zero or an answer.")
+        raise _Refused("null_value", f"{path} holds no value here, and a missing value is not zero or an answer.")
     if isinstance(value, dict | list):
-        raise _Refused("not_a_value", f"{citation.field} holds a list or an object, not one value.")
+        raise _Refused("not_a_value", f"{path} holds a list or an object, not one value.")
     if fact.kind in ("count", "none"):
-        if not _matches(citation.field, spec.get("counts", ())) or isinstance(value, bool) or not isinstance(value, int):
+        if not _matches(path, spec.get("counts", ())) or isinstance(value, bool) or not isinstance(value, int):
             raise _Refused(
                 "not_a_count",
-                f"{citation.field} is not a count: a count cites a filtered list's total or a count a record holds, "
+                f"{path} is not a count: a count cites a filtered list's total or a count a record holds, "
                 "never the rows the model saw.",
             )
         if fact.kind == "none" and value != 0:
@@ -550,26 +657,24 @@ def _write(fact: ProposedFact, calls: dict[int, ToolResult], names: dict[Any, st
                 raise _Refused(
                     "empty_page", f"This page is empty but the list's total is {value}: a page past a list's end is empty."
                 )
-            raise _Refused("not_zero", f"The fact says there are none, but {citation.field} is {value}.")
-    if fact.kind == "reason" and (
-        not _matches(citation.field, spec.get("reasons", ())) or not isinstance(value, str) or not value.strip()
-    ):
-        raise _Refused("not_a_reason", f"{citation.field} is not a field that holds a reason.")
+            raise _Refused("not_zero", f"The fact says there are none, but {path} is {value}.")
+    if fact.kind == "reason" and (not _matches(path, spec.get("reasons", ())) or not isinstance(value, str) or not value.strip()):
+        raise _Refused("not_a_reason", f"{path} is not a field that holds a reason.")
     if fact.says is not None and not _agrees(fact.says, value):
-        raise _Refused("mismatch", f"The fact's value is not what {citation.field} holds in the cited record.")
-    coverage = _coverage(spec, record, citation.field, value)
+        raise _Refused("mismatch", f"The fact's value is not what {path} holds in the cited record.")
+    coverage = _coverage(spec, record, path, value)
     shown = _text(value)
     held = "; ".join(f"{field} is {_text(item)}" for field, item in coverage.items())
     lines = {
-        "value": f"{name}: {citation.field} is {shown}" + (f" ({held})" if held else ""),
-        "count": f"{name}: {citation.field} {shown}" + (f" ({held})" if held else ""),
-        "none": f"{name}: none ({citation.field} is 0" + (f"; {held}" if held else "") + ")",
-        "reason": f"{name}: {citation.field}: {shown}",
+        "value": f"{name}: {path} is {shown}" + (f" ({held})" if held else ""),
+        "count": f"{name}: {path} {shown}" + (f" ({held})" if held else ""),
+        "none": f"{name}: none ({path} is 0" + (f"; {held}" if held else "") + ")",
+        "reason": f"{name}: {path}: {shown}",
     }
     return WrittenFact(
         kind=fact.kind,
         record=name,
-        field=citation.field,
+        field=path,
         value=value,
         coverage=coverage,
         text=lines[fact.kind],

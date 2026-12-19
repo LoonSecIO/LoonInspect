@@ -451,6 +451,296 @@ def test_a_change_to_a_record_that_is_not_a_mac_is_named_with_its_kind() -> None
     assert _refused(_check([_call(1, "list_changes", _page([unsaid]))], fact)) == "unnamed_record"
 
 
+# --- A record cited by what it belongs to, or by its place in a list of one ------------------------
+# How the measured models cite: a build by its application, a change by its Mac, a lone row as
+# `items.0`. Each is read only where it ends at one record of the cited call, named in full.
+
+_ZOOM_BUILDS = _page(
+    [
+        {"name": "zoom.us.app", "bundleId": "us.zoom.xos", "version": "6.0.2 (35190)", "shortVersion": "6.0.2", "deviceCount": 5},
+        {
+            "name": "zoom.us.app",
+            "bundleId": "us.zoom.xos",
+            "version": "6.5.1 (62010)",
+            "shortVersion": "6.5.1",
+            "deviceCount": 19,
+        },
+    ]
+)
+_ZOOM_BUILD = _ZOOM_BUILDS["items"][0]
+
+
+def test_a_build_cited_by_its_application_alone_is_the_one_build_the_call_holds() -> None:
+    catalog = [_call(1, "search_catalog", _page([_CHROME_OLD, _ZOOM_BUILD]), q="o")]
+    checked = _check(
+        catalog,
+        _fact("value", 1, "version", record="Google Chrome.app", says="127.0.6533.120"),
+        _fact("count", 1, "deviceCount", record="com.google.Chrome", says="6"),
+        _fact("count", 1, "vuln.counts.kev", record="google chrome.app", says="1"),
+    )
+    assert _texts(checked) == [
+        "Google Chrome.app 127.0.6533.120: version is 127.0.6533.120",
+        "Google Chrome.app 127.0.6533.120: deviceCount 6",
+        "Google Chrome.app 127.0.6533.120: vuln.counts.kev 1",
+    ]
+    wrong = _fact("value", 1, "version", record="Google Chrome.app", says="128.0.6613.84")
+    assert _refused(_check(catalog, wrong)) == "mismatch"
+
+
+def test_of_several_builds_of_one_application_the_version_the_fact_gives_settles_which() -> None:
+    """q09's answer names each of an application's builds by the application. The version a fact
+    gives is the build's own name, so it settles which build, and nothing else a build holds does."""
+    builds = [_call(1, "get_application", _ZOOM_BUILDS, app_hash="zoom-hash")]
+    checked = _check(
+        builds,
+        _fact("value", 1, "version", record="zoom.us.app", says="6.5.1 (62010)"),
+        _fact("value", 1, "shortVersion", record="us.zoom.xos", says="6.0.2"),
+    )
+    assert _texts(checked) == [
+        "zoom.us.app 6.5.1 (62010): version is 6.5.1 (62010)",
+        "zoom.us.app 6.0.2 (35190): shortVersion is 6.0.2",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("items", "fact", "reason"),
+    [
+        (None, _fact("value", 1, "version", record="zoom.us.app", says="7.0.0 (1)"), "mismatch"),  # no build holds it
+        (None, _fact("count", 1, "deviceCount", record="zoom.us.app", says="19"), "ambiguous_record"),  # a count names no build
+        (None, _fact("value", 1, "deviceCount", record="zoom.us.app", says="19"), "ambiguous_record"),  # only a version does
+        (None, _fact("none", 1, "deviceCount", record="zoom.us.app"), "ambiguous_record"),
+        (None, _fact("value", 1, "version", record="Slack.app", says="6.0.2 (35190)"), "no_record"),
+        (None, _fact("value", 1, "version", record="zoom.us.app", within="zoom.us.app", says="6.0.2 (35190)"), "no_record"),
+        (  # two builds that hold the version the fact gives
+            [_ZOOM_BUILD, {**_ZOOM_BUILD, "deviceCount": 2}],
+            _fact("value", 1, "version", record="zoom.us.app", says="6.0.2 (35190)"),
+            "ambiguous_record",
+        ),
+        (  # Jamf reports no short version, so none tells these builds apart
+            [{**build, "shortVersion": None} for build in _ZOOM_BUILDS["items"]],
+            _fact("value", 1, "shortVersion", record="zoom.us.app", says="6.0.2"),
+            "no_field",
+        ),
+    ],
+)
+def test_a_build_cited_by_its_application_alone_is_refused_where_that_fits_no_one_build(items, fact, reason) -> None:
+    builds = _ZOOM_BUILDS if items is None else _page(items)
+    assert _refused(_check([_call(1, "get_application", builds, app_hash="zoom-hash")], fact)) == reason
+
+
+_SEEN = "2026-12-13T07:15:42Z"
+
+
+def _os_change(change_id: int, host: str, serial: str, field: str, old: str, new: str) -> dict:
+    """A list_changes row as the API returns it: `subjectId` is the MDM's id for the Mac, as text."""
+    return {
+        "id": change_id,
+        "subjectKind": "computer",
+        "subjectId": str(90000 + change_id),
+        "subjectLabel": host,
+        "serialNumber": serial,
+        "section": "operating_system",
+        "field": field,
+        "observedAt": _SEEN,
+        "oldValue": {"value": old},
+        "newValue": {"value": new},
+    }
+
+
+_UPDATED = _call(
+    1,
+    "list_changes",
+    {
+        **_page(
+            [
+                _os_change(98, "syn-fin-02", "SYNFIN002", "version", "26.7.1", "27.2"),
+                _os_change(99, "syn-fin-02", "SYNFIN002", "build", "25H10", "26C60"),
+                _os_change(100, "syn-fin-04", "SYNFIN004", "version", "26.7.1", "27.2"),
+                {**_change(101, "computer_group", "syn-fin-05"), "field": "criteria", "newValue": {"value": "27.2"}},
+            ]
+        ),
+        "devicesTotal": 2,
+    },
+    section="operating_system",
+)
+
+
+def test_a_change_cited_by_its_mac_alone_is_the_one_change_to_that_mac() -> None:
+    checked = _check(
+        [_UPDATED],
+        _fact("value", 1, "newValue.value", record="syn-fin-04", says="27.2"),
+        _fact("value", 1, "oldValue.value", record="SYNFIN004", says="26.7.1"),
+    )
+    name = f"change 100 on syn-fin-04 (operating_system version, observed {_SEEN})"
+    assert _texts(checked) == [f"{name}: newValue.value is 27.2", f"{name}: oldValue.value is 26.7.1"]
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [
+        _fact("value", 1, "newValue.value", record="syn-fin-02", says="27.2"),  # only its version change holds 27.2
+        _fact("value", 1, "newValue.value", record="SYNFIN002", says="26C60"),  # only its build change holds 26C60
+        _fact("value", 1, "field", record="syn-fin-02", says="build"),
+    ],
+)
+def test_several_changes_to_one_mac_are_not_told_apart_by_the_value_the_fact_gives(fact) -> None:
+    """q17's version and build changes to one Mac, cited by its hostname. One Mac's section changes
+    several fields at once, and a FileVault row sits in the same section as a version row, so a
+    value is no way to say which change was meant. The same value cited by the change's id is written."""
+    assert _refused(_check([_UPDATED], fact)) == "ambiguous_record"
+    by_id = _check([_UPDATED], _fact("value", 1, "newValue.value", record="98", says="27.2"))
+    assert _texts(by_id) == [f"change 98 on syn-fin-02 (operating_system version, observed {_SEEN}): newValue.value is 27.2"]
+
+
+@pytest.mark.parametrize(
+    ("fact", "reason"),
+    [
+        (_fact("value", 1, "newValue.value", record="syn-fin-02", says="27.3"), "ambiguous_record"),  # two changes to it
+        (_fact("value", 1, "section", record="syn-fin-02", says="operating_system"), "ambiguous_record"),  # both hold it
+        (_fact("value", 1, "observedAt", record="syn-fin-02", says=_SEEN), "ambiguous_record"),
+        (_fact("value", 1, "newValue.version", record="syn-fin-02", says="27.2"), "ambiguous_record"),
+        (_fact("none", 1, "newValue.value", record="syn-fin-02"), "ambiguous_record"),
+        (_fact("reason", 1, "newValue.value", record="syn-fin-02"), "ambiguous_record"),
+        (_fact("value", 1, "newValue.value", record="syn-fin-03", says="27.2"), "no_record"),  # no change to that Mac
+        (_fact("value", 1, "newValue.value", record="syn-fin-05", says="27.2"), "no_record"),  # a group of that name
+        (_fact("value", 1, "newValue.value", record="90100", says="27.2"), "no_record"),  # the MDM's id names no Mac
+        (_fact("value", 1, "newValue.value", record="syn-fin-04", within="syn-fin-04", says="27.2"), "no_record"),
+        (_fact("value", 1, "newValue.value", record="syn-fin-04", says="27.3"), "mismatch"),
+    ],
+)
+def test_a_change_cited_by_its_mac_alone_is_refused_where_that_fits_no_one_change(fact, reason) -> None:
+    assert _refused(_check([_UPDATED], fact)) == reason
+
+
+def test_a_change_s_id_is_read_before_a_mac_of_the_same_name() -> None:
+    rows = [
+        _os_change(104, "105", "SYNFIN005", "version", "26.7.1", "27.2"),
+        _os_change(105, "syn-fin-01", "SYNFIN001", "build", "a", "b"),
+    ]
+    checked = _check([_call(1, "list_changes", _page(rows))], _fact("value", 1, "newValue.value", record="105", says="b"))
+    assert _texts(checked) == [f"change 105 on syn-fin-01 (operating_system build, observed {_SEEN}): newValue.value is b"]
+
+
+def test_a_row_cited_by_its_place_in_a_list_of_one_is_that_row() -> None:
+    """q08 as the larger model answers it: `items.0.deviceCount`, with no record named. A list of
+    one row has one record a place can mean, and code names it."""
+    one = [_call(1, "list_applications", _page([_CHROME]), q="Google Chrome")]
+    checked = _check(
+        one,
+        _fact("count", 1, "items.0.deviceCount", says="24"),
+        _fact("value", 1, "items.0.bundleId", says="com.google.Chrome"),
+    )
+    assert _texts(checked) == ["Google Chrome.app: deviceCount 24", "Google Chrome.app: bundleId is com.google.Chrome"]
+    assert [(fact.record, fact.field) for fact in checked.facts] == [
+        ("Google Chrome.app", "deviceCount"),
+        ("Google Chrome.app", "bundleId"),
+    ]
+    change = [_call(1, "list_changes", _page([_os_change(100, "syn-fin-04", "SYNFIN004", "version", "26.7.1", "27.2")]))]
+    assert _texts(_check(change, _fact("value", 1, "items.0.newValue.value", says="27.2"))) == [
+        f"change 100 on syn-fin-04 (operating_system version, observed {_SEEN}): newValue.value is 27.2"
+    ]
+
+
+_ONE_APP = {**_mac(22), "apps": [{"name": "Falcon.app", "version": "7.18.18805.0"}], "extensionAttributes": []}
+
+
+@pytest.mark.parametrize(
+    ("results", "fact", "reason"),
+    [
+        (
+            [_call(1, "list_applications", _page([_CHROME, _ZOOM]))],
+            _fact("count", 1, "items.0.deviceCount", says="24"),
+            "no_field",
+        ),
+        ([_call(1, "list_applications", _page([_CHROME]))], _fact("count", 1, "items.1.deviceCount", says="24"), "no_field"),
+        ([_call(1, "list_applications", _page([]))], _fact("count", 1, "items.0.deviceCount", says="24"), "no_field"),
+        ([_call(1, "list_applications", _page([_CHROME]))], _fact("value", 1, "items.0", says="24"), "no_field"),
+        ([_call(1, "list_applications", _page([_CHROME]))], _fact("count", 1, "items.0.deviceCount", says="25"), "mismatch"),
+        ([_call(1, "list_applications", _page([_CHROME]))], _fact("count", 1, "items.0.name", says="24"), "not_a_count"),
+        ([_call(1, "list_applications", _page([_CHROME]))], _fact("none", 1, "items.0.deviceCount"), "not_zero"),
+        (
+            [_call(1, "get_device", _ONE_APP)],
+            _fact("value", 1, "apps.0.version", says="7.18.18805.0"),
+            "no_record",
+        ),  # needs its Mac
+        ([_LAB_RUNS], _fact("value", 2, "items.0.status", says="failed"), "unnamed_record"),  # no connection names the run
+    ],
+)
+def test_a_place_names_no_record_in_a_list_of_several_and_a_lone_row_is_checked_like_any_other(results, fact, reason) -> None:
+    assert _refused(_check(results, fact)) == reason
+
+
+_LAB_RUN = _LAB_RUNS.result["items"][0]
+_LOG = _call(
+    3,
+    "get_run_log",
+    {
+        "run": _LAB_RUN,
+        "lines": [
+            {"id": 123, "ts": "2026-12-13T07:16:03Z", "level": "info", "message": "run started", "fields": {"trigger": "manual"}},
+            {
+                "id": 124,
+                "ts": "2026-12-13T07:16:04Z",
+                "level": "error",
+                "message": "run failed",
+                "fields": {"error": _LAB_RUN["error"], "deviceCount": 0},
+            },
+        ],
+        "complete": True,
+        "nextAfter": 124,
+        "hasMore": False,
+    },
+    job_id=_RUN,
+)
+_LAB_RUN_NAME = "the Lab Jamf run started 2026-12-13T07:16:03Z"
+
+
+def test_a_run_log_s_run_is_named_as_a_run_and_a_line_by_its_id_within_that_run() -> None:
+    checked = _check(
+        [_CONNECTIONS, _LAB_RUNS, _LOG],
+        _fact("value", 3, "status", record=_RUN, says="failed"),
+        _fact("reason", 3, "error", record=_RUN),
+        _fact("value", 3, "message", record="124", within=_RUN, says="run failed"),
+        _fact("value", 3, "fields.error", record="124", within=_RUN, says=_LAB_RUN["error"]),
+    )
+    line = f"log line 124 (error, 2026-12-13T07:16:04Z) of {_LAB_RUN_NAME}"
+    assert _texts(checked) == [
+        f"{_LAB_RUN_NAME}: status is failed",
+        f"{_LAB_RUN_NAME}: error: {_LAB_RUN['error']}",
+        f"{line}: message is run failed",
+        f"{line}: fields.error is {_LAB_RUN['error']}",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("results", "fact", "reason"),
+    [
+        ([_CONNECTIONS, _LOG], _fact("value", 3, "message", record="125", within=_RUN, says="run failed"), "no_record"),
+        (
+            [_CONNECTIONS, _LOG],
+            _fact("value", 3, "message", record="124", says="run failed"),
+            "no_record",
+        ),  # a line needs its run
+        (
+            [_CONNECTIONS, _LOG],
+            _fact("value", 3, "message", record="124", within="00000000-0000-4000-8000-000000000009", says="run failed"),
+            "no_record",
+        ),
+        ([_CONNECTIONS, _LOG], _fact("value", 3, "lines.1.message", record=_RUN, within="run", says="run failed"), "no_record"),
+        ([_CONNECTIONS, _LOG], _fact("value", 3, "lines.1.message", record=_RUN, says="run failed"), "no_field"),
+        ([_CONNECTIONS, _LOG], _fact("value", 3, "run.status", says="failed"), "no_record"),  # the run is named, never implied
+        ([_CONNECTIONS, _LOG], _fact("value", 3, "hasMore", says="false"), "no_record"),
+        ([_CONNECTIONS, _LOG], _fact("value", 3, "message", record="124", within=_RUN, says="run started"), "mismatch"),
+        ([_CONNECTIONS, _LOG], _fact("reason", 3, "message", record="124", within=_RUN), "not_a_reason"),
+        ([_CONNECTIONS, _LOG], _fact("none", 3, "fields.deviceCount", record="124", within=_RUN), "not_a_count"),
+        ([_LOG], _fact("value", 3, "status", record=_RUN, says="failed"), "unnamed_record"),  # no connection names the run
+        ([_LOG], _fact("value", 3, "message", record="124", within=_RUN, says="run failed"), "unnamed_record"),
+    ],
+)
+def test_a_run_log_fact_that_names_no_line_or_no_run_is_refused(results, fact, reason) -> None:
+    assert _refused(_check(results, fact)) == reason
+
+
 def test_the_refusal_names_the_fact_and_the_record_it_could_not_find() -> None:
     checked = _check(
         [_call(1, "list_devices", _FLEET)],
@@ -593,6 +883,19 @@ def test_there_are_none_never_cites_an_empty_page(result, fact, reason) -> None:
 )
 def test_a_reason_cites_the_field_that_holds_it(results, fact, reason) -> None:
     assert _refused(_check(results, fact)) == reason
+
+
+def test_a_reason_or_a_none_that_says_its_value_is_checked_against_the_field() -> None:
+    """The larger model's q20: a reason that also gives the error's text as `says`. Code writes the
+    field either way, so `says` is one more thing to check, never a broken shape."""
+    error = _LAB_RUN["error"]
+    runs = [_CONNECTIONS, _LAB_RUNS]
+    assert _texts(_check(runs, _fact("reason", 2, "error", record=_RUN, says=error))) == [f"{_LAB_RUN_NAME}: error: {error}"]
+    assert _refused(_check(runs, _fact("reason", 2, "error", record=_RUN, says="The password expired."))) == "mismatch"
+    empty = [_call(1, "list_devices", _page([], total=0), os_version="14.0", os_version_operator="lt")]
+    assert _texts(_check(empty, _fact("none", 1, "total", says="0"))) == ["list_devices (call 1): none (total is 0)"]
+    assert _refused(_check(empty, _fact("none", 1, "total", says="3"))) == "mismatch"
+    assert _refused(_check([_call(1, "list_devices", _FLEET)], _fact("none", 1, "total", says="0"))) == "not_zero"
 
 
 # --- The model's own words -----------------------------------------------------------------------
@@ -825,7 +1128,6 @@ def test_a_symbol_that_folds_into_a_word_does_not_hide_a_repeated_tool_value() -
         _answer({**_FALCON, "cites": {**_FALCON["cites"], "page": 1}}),
         _answer({**_FALCON, "cites": {**_FALCON["cites"], "call": "2"}}),
         _answer(_fact("value", 2, "version", record="Falcon.app", within="syn-dsn-03")),
-        _answer({**_fact("none", 1, "total"), "says": "0"}),
         _answer(_fact("value", 2, "version", within="syn-dsn-03", says="7.18.18805.0")),
         _answer(_fact("guess", 2, "version", record="Falcon.app", within="syn-dsn-03", says="7.18.18805.0")),
         json.dumps({"facts": [_FALCON], "likely_cause": "x" * 4001}),
