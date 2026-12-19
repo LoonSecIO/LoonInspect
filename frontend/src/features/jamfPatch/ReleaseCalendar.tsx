@@ -83,7 +83,7 @@ function buildCalendar(countsByDay: Map<string, number>): { weeks: DayCell[][]; 
 }
 
 export function ReleaseCalendar({ patches }: { patches: JamfPatchVersion[] }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
 
   const countsByDay = useMemo(() => {
     const counts = new Map<string, number>();
@@ -109,13 +109,13 @@ export function ReleaseCalendar({ patches }: { patches: JamfPatchVersion[] }) {
         const firstDay = week[0].date;
         const previousMonth = index === 0 ? -1 : weeks[index - 1][0].date.getMonth();
         if (firstDay.getMonth() === previousMonth) return "";
-        return firstDay.toLocaleDateString(undefined, { month: "short" });
+        return firstDay.toLocaleDateString(locale, { month: "short" });
       }),
-    [weeks]
+    [weeks, locale]
   );
 
   function cellLabel(day: DayCell): string {
-    const dateLabel = day.date.toLocaleDateString(undefined, {
+    const dateLabel = day.date.toLocaleDateString(locale, {
       year: "numeric",
       month: "short",
       day: "numeric"

@@ -20,12 +20,9 @@ const BAND_TONE: Record<OperatorClass, string> = {
   none: "bg-muted text-muted-foreground"
 };
 
-function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString();
-}
-
 export function SmartGroupCostPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const formatDate = (value: string) => new Date(value).toLocaleDateString(locale);
   const [groups, setGroups] = useState<SmartGroupCost[]>([]);
   const [advisory, setAdvisory] = useState("");
   const [loading, setLoading] = useState(true);
@@ -158,7 +155,7 @@ export function SmartGroupCostPage() {
                       </button>
                       {group.departedAt && (
                         <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                          {t.smartGroupCost.departed(new Date(group.departedAt).toLocaleDateString())}
+                          {t.smartGroupCost.departed(formatDate(group.departedAt))}
                         </span>
                       )}
                       {group.criteria.some((criterion) => criterion.operatorClass === "unknown") && (

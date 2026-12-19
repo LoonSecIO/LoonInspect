@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import distinct, func, select
 
 from app.core import fleet_catalog
+from app.core.ai_model_names import display_model_name
 from app.core.application_risk import application_rows, application_scope_description, risk_output
 from app.core.config import settings
 from app.core.device_scope import scope_description, scoped_devices
@@ -58,7 +59,7 @@ def plan_output(plan):
 
 
 def report_presentation(report):
-    """Hash the displayed report after withholding sensitive source-URL components.
+    """Hash the displayed report after cleaning source URLs and historical AI model names.
 
     Historical snapshots stay stored unchanged. Their displayed hash changes only if
     redaction changes the body; the revision remains the saved evidence's revision.
@@ -68,6 +69,10 @@ def report_presentation(report):
     for app in body["snapshot"]["applications"]:
         app["options"] = source_options(app["options"])
     research = body.get("research") or {}
+    ai = research.get("ai") or {}
+    for key in ("requestedModel", "reportedModel"):
+        if key in ai:
+            ai[key] = display_model_name(ai[key])
     for app in research.get("applications", []):
         if "url" in app:
             app["url"] = source_url(app["url"])

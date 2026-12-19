@@ -19,12 +19,8 @@ import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "—";
-}
-
 export function AccountsPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.ACCOUNT_WRITE);
   const currentUserId = useAuthStore((state) => state.user?.id);
 
@@ -387,7 +383,7 @@ export function AccountsPage() {
                     </span>
                   </td>
 
-                  <td className="px-4 py-3 text-xs">{formatDate(account.lastLoginAt)}</td>
+                  <td className="px-4 py-3 text-xs">{account.lastLoginAt ? new Date(account.lastLoginAt).toLocaleString(locale) : "—"}</td>
 
                   <td className="px-4 py-3">
                     {canWrite && (

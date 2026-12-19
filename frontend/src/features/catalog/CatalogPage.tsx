@@ -60,10 +60,6 @@ function compare(a: string | number, b: string | number): number {
   return String(a).localeCompare(String(b));
 }
 
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleDateString() : "—";
-}
-
 export function CatalogPage() {
   const [params, setParams] = useSearchParams();
   const scope = params.get("deviceScope") ?? JSON.stringify(defaultScope);
@@ -81,7 +77,8 @@ function ScopedCatalog({ deviceScope, initialSearch }: { deviceScope: string; in
   const navigate = useNavigate();
   function openPlan(hashes: string[]) { navigate(patchPlanHref(new URLSearchParams({ deviceScope }), hashes)); }
   const canPlan = useHasPermission("patch:plan-write");
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const formatDate = (value: string | null) => value ? new Date(value).toLocaleDateString(locale) : "—";
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [summary, setSummary] = useState({ entries: 0, installed: 0, matched: 0, unmatched: 0 });
   // The corpus stamp arrives with the rows it describes, so the banner and the column can
@@ -211,7 +208,7 @@ function ScopedCatalog({ deviceScope, initialSearch }: { deviceScope: string; in
       {refreshFailure && <p role="alert" className="text-sm text-destructive">{refreshFailure.detail ?? t.catalog.refreshFailed}</p>}
       <p className="text-sm text-muted-foreground">{t.catalog.description} Selecting an application includes all its installed versions in the applied device scope.</p>
 
-      <CorpusBanner corpusAsOf={corpusAsOf} t={t} />
+      <CorpusBanner corpusAsOf={corpusAsOf} t={t} locale={locale} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
@@ -311,14 +308,14 @@ function ScopedCatalog({ deviceScope, initialSearch }: { deviceScope: string; in
                   <td className="px-4 py-2">
                     {/* #68: a date and a count, never a day count — a date does not inflate.
                         #313: each half names its title when several matched. */}
-                    <PatchAnswerCell answer={entry} t={t} />
+                    <PatchAnswerCell answer={entry} t={t} locale={locale} />
                   </td>
                   <td className="px-4 py-2">
                     <LatestCell answer={entry} t={t} />
                   </td>
                   <td className="px-4 py-2">{formatDate(entry.releasedAt)}</td>
                   <td className="px-4 py-2">
-                    <AssessmentCell vuln={entry.vuln} t={t} />
+                    <AssessmentCell vuln={entry.vuln} t={t} locale={locale} />
                   </td>
                 </tr>
               ))}

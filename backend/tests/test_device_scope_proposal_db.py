@@ -5,6 +5,7 @@ import json
 import httpx
 from sqlalchemy import func, select
 
+from app.ai.adapters import MAX_MODEL_ID_CHARS
 from app.core import device_scope_proposal as proposals
 from app.models.schema import ApplicationPatchPlan
 from tests.patch_plan_fixtures import accounts, admin, flag_off, github, inventory  # noqa: F401
@@ -30,7 +31,7 @@ async def test_proposal_consent_disclosure_count_and_no_plan_write(db, admin, in
         return httpx.Response(
             200,
             json={
-                "model": "qwen3.8:27b-mlx",
+                "model": "reported\nmodel\u200b " + "m" * 5000,
                 "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(answer)}}],
                 "usage": {"prompt_tokens": 30, "completion_tokens": 60},
             },
@@ -54,6 +55,8 @@ async def test_proposal_consent_disclosure_count_and_no_plan_write(db, admin, in
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["outcome"] == "proposed" and body["matchedDevices"] == 1
+        assert body["model"] == "qwen3.8:27b-mlx"
+        assert body["reportedModel"] == ("reported model " + "m" * 5000)[:MAX_MODEL_ID_CHARS]
         assert body["scope"]["rules"][1]["match"] == "any"
         logs = await _ai_rows(db)
         assert any(row.payload.get("feature") == "device_scope_proposal" for row in logs)

@@ -20,6 +20,8 @@
  * person reading the page get the same three words for the same three facts.
  */
 
+import type { Locale } from "@/i18n/LocaleContext";
+
 /** Findings by the corpus's severity band. The four bands need not sum to `total`: a
  *  finding the corpus carries with no severity score is in `total` and in no band (§4). */
 export interface VulnSeverityCounts {
@@ -97,9 +99,9 @@ export function assertExhaustive(value: never): never {
  * `corpusAsOf` is a plain date ("2026-09-01"), not an instant. `new Date("2026-09-01")`
  * parses as UTC midnight and renders as the previous day everywhere west of Greenwich, so
  * the parts are read out and rebuilt in local time. A stamp that decays visibly must at
- * least be the right day. `locale` is the app's where a caller passes it, else the browser's.
+ * least be the right day.
  */
-export function formatCorpusDate(value: string, locale?: string): string {
+export function formatCorpusDate(value: string, locale: Locale): string {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return value;
   return new Date(year, month - 1, day).toLocaleDateString(locale);
