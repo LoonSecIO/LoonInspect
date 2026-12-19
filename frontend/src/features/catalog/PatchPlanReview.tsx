@@ -3,6 +3,7 @@ import { useLocale } from "@/i18n/LocaleContext";
 import { planCopy } from "./planCopy";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
+import { handFocus } from "@/lib/handFocus";
 import { readReviewDraft, rememberReviewDraft, forgetReviewDraft, forgetSubmittedReviewDraft, watchReviewDraft } from "./patchPlanDraft";
 import type { PatchPlan } from "./patchPlanTypes";
 
@@ -25,6 +26,10 @@ export function PatchPlanReview({ plan, canWrite, draftKey, onDirty, onSaved }: 
   const [error, setError] = useState("");
   const [dirty, setDirty] = useState(!!restored);
   const conflicted = dirty && draftRevision !== plan.revision;
+  // With nothing to save, Save ignores a press and stays focusable, as the pager's buttons
+  // do: Discard draft goes with the draft, and leaves the keyboard on Save (#1195).
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const saveIdle = !dirty || conflicted || busy || plan.researchStatus === "running";
   useEffect(() => { if (restored) watchReviewDraft(draftKey); }, [draftKey, restored]);
   function remember(next: Record<string, string>) {
     setValues(next); setDirty(true); onDirty(true);
@@ -55,10 +60,11 @@ export function PatchPlanReview({ plan, canWrite, draftKey, onDirty, onSaved }: 
         value={values[key]} disabled={!canWrite || busy || plan.researchStatus === "running"} placeholder={c.none}
         onChange={e => remember({ ...values, [key]: e.target.value })} />
     </label>)}</div>
-    {canWrite && <Button className="mt-3" disabled={!dirty || conflicted || busy || plan.researchStatus === "running"} onClick={() => void save()}>{busy ? c.saving : c.save}</Button>}
+    {canWrite && <Button ref={saveButton} className="mt-3 aria-disabled:pointer-events-none aria-disabled:opacity-50" aria-disabled={saveIdle || undefined}
+      onClick={() => { if (!saveIdle) void save(); }}>{busy ? c.saving : c.save}</Button>}
     {dirty && <p className="mt-2 text-sm" role="status">{c.dirty} {storageError ? c.storageError : c.storage}</p>}
     {conflicted && <p role="alert" className="mt-2 text-sm text-destructive">{c.conflict(draftRevision, plan.revision)}</p>}
-    {dirty && <Button className="mt-3 ml-2" variant="ghost" disabled={busy} onClick={() => { if (window.confirm(c.confirm)) discard(); }}>{c.discard}</Button>}
+    {dirty && <Button className="mt-3 ml-2" variant="ghost" disabled={busy} onClick={event => { if (window.confirm(c.confirm)) { handFocus(event.currentTarget, saveButton.current); discard(); } }}>{c.discard}</Button>}
     {plan.snapshot.operatorReview?.recordedAt && <p className="mt-2 text-sm text-muted-foreground">{c.last} {plan.snapshot.operatorReview.recordedBy} · {new Date(plan.snapshot.operatorReview.recordedAt).toLocaleString(locale)}</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
   </details>;

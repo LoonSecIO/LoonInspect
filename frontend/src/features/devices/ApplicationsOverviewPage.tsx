@@ -1,7 +1,7 @@
 import { AppliedScope, InventoryPanel } from "./InventoryPanel";
 import { corpusLine, inventoryCopy, pageLoadError } from "./inventoryCopy";
 import { resultsState } from "./inventoryNavigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { useHasPermission } from "@/features/auth/store";
@@ -16,6 +16,7 @@ import { listApplications, type Application, type ApplicationListResponse, type 
 import { listSyncStatus } from "@/features/mdm/api";
 import type { MdmSyncStatus } from "@/features/mdm/types";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
 import type { Translations } from "@/i18n/en";
 
 /** Why the table is empty, resolved only on the empty path (#299 §8). */
@@ -46,6 +47,10 @@ export function ApplicationsOverviewPage() {
 function InstalledApplications({ deviceScope }: { deviceScope: string }) {
   const canPlan = useHasPermission("patch:plan-write");
   const [selected, setSelected] = useState<string[]>([]);
+  // Nothing to plan, or too much: the plan button ignores a press and stays focusable, as the
+  // pager's do, so Clear selection can leave the keyboard on it (#1195).
+  const plan = useRef<HTMLButtonElement>(null);
+  const planIdle = !selected.length || selected.length > 50;
   const { t, locale } = useLocale();
   const c = inventoryCopy[locale];
   const location = useLocation();
@@ -151,8 +156,9 @@ function InstalledApplications({ deviceScope }: { deviceScope: string }) {
         </div>
       </InventoryPanel>
       {canPlan && <div className="flex flex-wrap items-center gap-3">
-        <Button className="h-auto min-h-10 whitespace-normal" disabled={!selected.length || selected.length > 50} onClick={() => navigate(patchPlanHref(searchParams, selected))}>{c.selection(selected.length)}</Button>
-        {selected.length > 0 && <Button variant="ghost" onClick={() => setSelected([])}>{c.clearSelection}</Button>}
+        <Button ref={plan} className="h-auto min-h-10 whitespace-normal aria-disabled:pointer-events-none aria-disabled:opacity-50" aria-disabled={planIdle || undefined}
+          onClick={() => { if (!planIdle) navigate(patchPlanHref(searchParams, selected)); }}>{c.selection(selected.length)}</Button>
+        {selected.length > 0 && <Button variant="ghost" onClick={event => { handFocus(event.currentTarget, plan.current); setSelected([]); }}>{c.clearSelection}</Button>}
         {selected.length > 50 && <p role="status" className="text-sm">{c.limit}</p>}
       </div>}
 
