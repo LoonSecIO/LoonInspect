@@ -1,0 +1,72 @@
+{
+ "alone": true,
+ "arm": "shared-other",
+ "attempt": 1,
+ "began": "2026-12-19T17:28:21+00:00",
+ "ended": "2026-12-19T17:36:52+00:00",
+ "fault": null,
+ "head": "40eb33d7",
+ "left_at": "2026-12-19T17:36:56.943611+00:00",
+ "load_seconds": 7.0,
+ "locks": [
+  "model.lock"
+ ],
+ "log": {
+  "model_starts": [
+   "qwen3.8:27b-mlx",
+   "qwen4:35b-a3b-nvfp4"
+  ],
+  "prompts": 157,
+  "requests": {
+   "/api/generate": 64,
+   "/v1/chat/completions": 91
+  }
+ },
+ "model": "qwen4:35b-a3b-nvfp4",
+ "note": null,
+ "offered": 22,
+ "order": [
+  "q01",
+  "q02",
+  "q03",
+  "q04",
+  "q05",
+  "q06",
+  "q07",
+  "q08",
+  "q09",
+  "q10",
+  "q11",
+  "q12",
+  "q13",
+  "q14",
+  "q15",
+  "q16",
+  "q17",
+  "q18",
+  "q19",
+  "q20",
+  "q21",
+  "q22",
+  "q23",
+  "q24",
+  "q25",
+  "q26",
+  "q27",
+  "q28"
+ ],
+ "own_requests": {
+  "generates": 64,
+  "model_calls": 91
+ },
+ "pass": 1,
+ "problems": [],
+ "rounds": 1,
+ "runs": 28,
+ "second_client": {
+  "asked": "other",
+  "prompts": 62
+ },
+ "unloaded_at_end": true,
+ "viewer": false
+}
