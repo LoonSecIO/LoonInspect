@@ -416,14 +416,19 @@ and whether an order expires. No agent has shipped.
 
 - **P8, calling a tool as the person who asked.** Each run gets its own short-lived API token,
   and every tool call goes through the API's existing token sign-in. On every call that path
-  already checks that the account is active, that its password has not changed since the token
-  was made, and what roles the person holds in that tenant today. The token carries read
-  scopes only, expires in minutes, is never returned by any API, is revoked when the run ends,
-  and stays out of the person's token list and counts. This is how the in-process dispatch of
-  the 2026-12-14 entry's P8 ruling acts for the person asking. A new trusted path that hands
-  the API an identity with no token was not chosen. The token's exact shape is still open: the
-  work that builds it proposes the shape and gets a security review of its own, and Kyle
-  confirms the shape before it is built.
+  already checks that the account is active, that the token is of the account's current
+  credential generation, and what roles the person holds in that tenant today. So a person who
+  changes their own password keeps their live API tokens, which move to the new generation; an
+  administrator's reset revokes them; and a token still being minted while either commits is
+  refused on first use (`docs/auth-design.md`, Phase 5 notes). Kyle made this ruling on
+  2026-12-18 from a walkthrough that described the check wrongly, as one that the password has
+  not changed since the token was made. The description here is the corrected one, and it is
+  not a new ruling. The token carries read scopes only, expires in minutes, is never returned
+  by any API, is revoked when the run ends, and stays out of the person's token list and
+  counts. This is how the in-process dispatch of the 2026-12-14 entry's P8 ruling acts for
+  the person asking. A new trusted path that hands the API an identity with no token was not
+  chosen. The token's exact shape is still open: the work that builds it proposes the shape
+  and gets a security review of its own, and Kyle confirms the shape before it is built.
 - **P7, what starts a standing order's run.** The schedule only. The 2026-12-14 entry lets an
   event queue a run for a standing order that asked for it; that is cut from 1.8.0, and no
   event starts a run in this release.
