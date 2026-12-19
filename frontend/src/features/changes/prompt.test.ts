@@ -269,14 +269,14 @@ describe("readback — the handoff's describe(), in the page's labels", () => {
   });
 
   // #444: the window the server read out of the question. No control shows it, so the readback
-  // is where a reader learns the answer was bounded, in the browser's own format and zone.
+  // is where a reader learns the answer was bounded, in the app's language and the browser's zone.
   it("the start the question asked for is named last, in the table's own format", () => {
     const since = "2026-09-15T02:30:00Z";
-    const shown = new Date(since).toLocaleString();
+    const shown = new Date(since).toLocaleString("en");
     expect(readback({ ...WIRESHARK, change: "added", since }, en.changes)).toBe(
       `Showing changes named “Wireshark”, in Applications, that were added, observed since ${shown}`
     );
-    expect(readback({ since }, de.changes)).toBe(`Angezeigt werden Änderungen beobachtet seit ${shown}`);
+    expect(readback({ since }, de.changes)).toBe(`Angezeigt werden Änderungen beobachtet seit ${new Date(since).toLocaleString("de")}`);
   });
 });
 
@@ -300,12 +300,12 @@ describe("the Change filter's vocabulary", () => {
 
 describe("answerLines — the response box, written from the server's count", () => {
   // The demo's Wireshark install on the pod: Jamf's report time, the report before it, and
-  // our clock. Formatted through the same call the table's Observed column uses, so the
-  // expectation holds in any zone the suite runs in.
+  // our clock. Pin the app language while letting the runner supply its time zone.
   const OBSERVED = "2026-09-14T16:57:26Z";
   const EARLIER = "2026-09-14T00:33:16Z";
   const COLLECTED = "2026-09-14T16:57:56Z";
-  const at = (iso: string) => new Date(iso).toLocaleString();
+  const at = (iso: string) => new Date(iso).toLocaleString("en");
+  const germanTime = (iso: string) => new Date(iso).toLocaleString("de");
   const when = (overrides: Partial<PromptWhen> = {}): PromptWhen => ({
     observedAt: OBSERVED,
     oldestObservedAt: OBSERVED,
@@ -391,7 +391,7 @@ describe("answerLines — the response box, written from the server's count", ()
       summary({ total: 2, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 2 }] }),
       de.changes
     );
-    expect(lines).toEqual(["1 Computer, 2 Änderungen.", `TESTMAC001 — Kyle’s Mac mini · hinzugefügt 2 · ${at(OBSERVED)}`]);
+    expect(lines).toEqual(["1 Computer, 2 Änderungen.", `TESTMAC001 — Kyle’s Mac mini · hinzugefügt 2 · ${germanTime(OBSERVED)}`]);
   });
 
   it("states when, and the inventory before it as the other end of the window", () => {
@@ -470,8 +470,8 @@ describe("answerLines — the response box, written from the server's count", ()
       summary({ total: 1, devicesTotal: 1, devices: [{ ...macMini, subjectId: "7", serial: "TESTMAC001", added: 1 }], when: when() }),
       de.changes
     );
-    expect(observed).toBe(`Beobachtet ${at(OBSERVED)}.`);
-    expect(window).toBe(`Die Inventarisierung davor, ${at(EARLIER)}, zeigte diese Änderung nicht, sie geschah also zwischen beiden.`);
+    expect(observed).toBe(`Beobachtet ${germanTime(OBSERVED)}.`);
+    expect(window).toBe(`Die Inventarisierung davor, ${germanTime(EARLIER)}, zeigte diese Änderung nicht, sie geschah also zwischen beiden.`);
   });
 });
 

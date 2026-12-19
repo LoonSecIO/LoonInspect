@@ -25,7 +25,7 @@ import { ObservationBlock } from "@/features/devices/ObservationBlock";
 import type { DeviceDetail, ExtensionAttribute } from "@/features/devices/types";
 import { AssessmentCell, CorpusBanner } from "@/features/vulnerabilities/AppAssessment";
 import { rollUpDeviceApps } from "@/features/vulnerabilities/deviceRollup";
-import { useLocale } from "@/i18n/LocaleContext";
+import { useLocale, type Locale } from "@/i18n/LocaleContext";
 import type { Translations } from "@/i18n/en";
 
 /** Rows of the recent-changes block: unfiltered, the leading columns of
@@ -280,7 +280,7 @@ function DevicePageContent() {
       </div>
 
       <AppliedScope />
-      <DepartureNote departedAt={device.departedAt} td={td} />
+      <DepartureNote departedAt={device.departedAt} td={td} locale={locale} />
 
       {/* Four clocks, each labelled with whose clock it is. Stale data misread as current
           is the fastest route to a wrong conclusion, so this is the first band. A null
@@ -334,7 +334,7 @@ function DevicePageContent() {
             {td.apps.orderByPatch}
           </label>
         </div>
-        <CorpusBanner corpusAsOf={device.corpusAsOf} t={t} />
+        <CorpusBanner corpusAsOf={device.corpusAsOf} t={t} locale={locale} />
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full text-sm">
             <thead className="border-b bg-muted/30 text-left text-muted-foreground">
@@ -370,12 +370,12 @@ function DevicePageContent() {
                   <td className="px-4 py-2">
                     {/* #313: state, #68's sentence, the latest version and the titles by
                         name — each half naming its title when several matched. */}
-                    <PatchAnswerCell answer={app} t={t} showLatest showTitles none={td.apps.noTitle} />
+                    <PatchAnswerCell answer={app} t={t} locale={locale} showLatest showTitles none={td.apps.noTitle} />
                   </td>
                   <td className="px-4 py-2">
                     {/* #482: and what updating to the version the cell left of this one
                         names would do to those findings. */}
-                    <AssessmentCell vuln={app.vuln} t={t} row={app} />
+                    <AssessmentCell vuln={app.vuln} t={t} locale={locale} row={app} />
                   </td>
                   <td className="px-4 py-2 font-mono text-xs text-muted-foreground">{app.bundleId}</td>
                 </tr>
@@ -541,15 +541,15 @@ function DevicePageContent() {
 /** "Not returned by Jamf since ⟨date⟩; leaves the fleet on ⟨date⟩" — the tail on the page it is about
  *  (#475), above the clocks. Nothing for the Macs Jamf still returns; past the tail the sentence
  *  changes rather than going, because this page is reachable by id whatever the list answers. */
-function DepartureNote({ departedAt, td }: { departedAt: string | null; td: Translations["devices"]["detail"] }) {
+function DepartureNote({ departedAt, td, locale }: { departedAt: string | null; td: Translations["devices"]["detail"]; locale: Locale }) {
   const state = departureState(departedAt, new Date());
   if (departedAt === null || state === "present") return null;
   // An instant this page cannot read is no sentence it can write — both halves are dates, and
   // "Invalid Date" is not one. The list's chip still says so. A guard: the API ships ISO-8601.
   const departed = new Date(departedAt);
   if (Number.isNaN(departed.getTime())) return null;
-  const since = departed.toLocaleDateString();
-  const leaves = leavesTheFleetAt(departedAt).toLocaleDateString();
+  const since = departed.toLocaleDateString(locale);
+  const leaves = leavesTheFleetAt(departedAt).toLocaleDateString(locale);
   return (
     <p className="rounded-lg border border-dashed px-4 py-3 text-sm">
       {state === "left" ? td.departure.left(since) : td.departure.inTail(since, leaves)}

@@ -67,7 +67,9 @@ it("puts the count in the same status once the list answers", async () => {
 
 it("keeps Back to results through the filter bar and both chips", async () => {
   const results = { pathname: "/devices/applications", search: "?q=Editor" };
-  open("?" + new URLSearchParams({ appHash: "a", lastCheckInBefore: "2026-01-01T00:00:00Z" }), { inventoryResults: results });
+  const lastCheckInBefore = "2026-01-01T00:00:00Z";
+  open("?" + new URLSearchParams({ appHash: "a", lastCheckInBefore }), { inventoryResults: results });
+  expect(screen.getByText(en.devices.staleChip(new Date(lastCheckInBefore).toLocaleString("en")))).toBeTruthy();
   const back = () => screen.queryByRole("link", { name: c.results })?.getAttribute("href");
   expect(back()).toBe("/devices/applications?q=Editor");
   fireEvent.change(screen.getByLabelText(en.devices.searchPlaceholder), { target: { value: "Mac" } });
@@ -86,10 +88,12 @@ it("says not assessed, and where to look, rather than a second name for it", asy
   expect(await screen.findByText(`${en.vulnerabilities.corpusHeadingNone}. ${c.corpusCheck}`)).toBeTruthy();
 });
 
-it("heads the inventory column Letzte Inventur in German", async () => {
+it("dates the check-in chip in German and heads the inventory column Letzte Inventur", async () => {
   localStorage.setItem("locale", "de");
   try {
-    open("");
+    const since = "2026-12-10T15:00:00Z";
+    open("?lastCheckInBefore=" + since);
+    expect(screen.getByText("Kein Check-in seit " + new Date(since).toLocaleString("de"))).toBeTruthy();
     expect(await screen.findByRole("columnheader", { name: "Letzte Inventur" })).toBeTruthy();
   } finally {
     localStorage.removeItem("locale");

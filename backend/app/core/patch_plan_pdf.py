@@ -14,6 +14,12 @@ from reportlab.platypus import CondPageBreak, LongTable, Paragraph, SimpleDocTem
 
 from app.core.patch_plans import report_presentation
 
+AI_STATUS_LABELS = {
+    "refused": "Provider declined the request",
+    "budget_exhausted_thinking": "Reply budget used while thinking",
+    "context_window_exceeded": "Model context limit reached",
+}
+
 
 def render_pdf(plan):
     plan = report_presentation(plan)
@@ -249,7 +255,9 @@ def render_pdf(plan):
         "detail": "Result",
     }
     if ai:
-        story.append(p("\n".join(f"{label}: {ai[key]}" for key, label in labels.items() if ai.get(key)), "PlanSmall"))
+        status = ai.get("status")
+        display = {**ai, "status": AI_STATUS_LABELS.get(status, status)}
+        story.append(p("\n".join(f"{label}: {display[key]}" for key, label in labels.items() if display.get(key)), "PlanSmall"))
 
     def footer(canvas, doc):
         canvas.saveState()

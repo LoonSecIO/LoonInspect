@@ -46,6 +46,11 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   address the call would reach, dials only an address it proved, and otherwise refuses as
   ``listener_unverified`` (``_proven_listener``). A container's loopback is its own, so a
   container is not asked.
+- **A reply that asks for tools is not an answer, and it comes back as written.**
+  ``complete_with_tools`` carries a conversation and tool definitions on the OpenAI chat wire
+  only, through the same door and the same meter. The definitions leave as the caller passed
+  them, and a reply's tool calls return with their arguments exactly as the reply carried them,
+  never parsed or repaired, under an outcome of their own, ``tool_calls``.
 """
 
 from __future__ import annotations
@@ -70,6 +75,7 @@ import httpx
 
 from app.ai import host_detect
 from app.ai.providers import Wire
+from app.core.ai_model_names import MAX_MODEL_ID_CHARS, valid_ollama_name
 from app.core.context import get_actor
 from app.core.outbound_errors import http_failure, transport_failure
 
@@ -78,6 +84,9 @@ logger = logging.getLogger(__name__)
 ANTHROPIC_VERSION = "2023-06-01"
 # Wall clock for one whole exchange, including waiting for a slot.
 DEFAULT_TIMEOUT_SECONDS = 120.0
+# Background model-limit reads may wait longer for a slot, never longer for a reply.
+BACKGROUND_WINDOW_WAIT_SECONDS = 60
+WINDOW_TIMEOUT_SECONDS = 5
 _CONNECT_TIMEOUT_SECONDS = 10.0
 # Per chunk. The total above is the real bound; this only stops a stalled socket sooner.
 _READ_TIMEOUT_SECONDS = 60.0
@@ -107,7 +116,6 @@ LISTENER_UNCHECKED = (
 # A name the Mac app must resolve to learn whether it means loopback; a dead resolver costs this.
 _RESOLVE_SECONDS = 2.0
 MAX_MODELS_LISTED = 500
-MAX_MODEL_ID_CHARS = 200
 
 OUTCOME_ANSWERED = "answered"
 OUTCOME_EMPTY = "empty"
@@ -126,9 +134,21 @@ _STOPS_WITHOUT_ANSWER = {
     "model_context_window_exceeded": OUTCOME_CONTEXT_WINDOW_EXCEEDED,
 }
 
+# The reply asks for tools instead of answering (``complete_with_tools`` only).
+OUTCOME_TOOL_CALLS = "tool_calls"
+# The stops that end a tool-calling reply without an answer, read from ``finish_reason`` on the
+# OpenAI chat wire: Anthropic's two words, for a gateway that passes them through, and OpenAI's
+# own ``content_filter``. ``complete()`` does not read them on that wire.
+_TOOL_STOPS_WITHOUT_ANSWER = {**_STOPS_WITHOUT_ANSWER, "content_filter": OUTCOME_REFUSED}
+UNSUPPORTED_WIRE = "unsupported_wire"
+TOOLS_NEED_OPENAI_CHAT = (
+    "Nothing was sent: the agent's tool calls run only on an OpenAI-compatible endpoint. "
+    "The Anthropic card is off for the agent until it has been measured."
+)
+
 # Room for thinking on Anthropic's wire, added to the caller's answer budget (#1145).
 # Thinking counts against ``max_tokens`` and runs unasked on most current models. With
-# only a feature's 180 to 3000 tokens, a reply can stop at the cap before its first word.
+# only a feature's answer budget, a reply can stop at the cap before its first word.
 # Added, not shared, so a feature's budget still means room for its answer. The largest
 # request (the test box's 4096) comes to 16,096: Anthropic's guidance is to stream above
 # about 16,000 output tokens, and this module does not stream.
@@ -207,6 +227,59 @@ class CompletionResult:
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    """One tool call as a reply wrote it. ``arguments`` is whatever the reply carried (JSON text
+    from a conforming server): never parsed, trimmed or repaired here."""
+
+    id: str
+    name: str
+    arguments: Any
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    role: str  # "user" | "assistant" | "tool"
+    content: str = ""
+    # An assistant turn: the calls that reply made, sent back as they came.
+    tool_calls: tuple[ToolCall, ...] = ()
+    # A tool turn: the id of the call this result answers.
+    tool_call_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolsRequest:
+    """A conversation and the tools offered with it. The fields after ``system`` have
+    ``CompletionRequest``'s names, meanings and defaults."""
+
+    base_url: str
+    model: str
+    messages: tuple[ChatTurn, ...]
+    # The wire's ``tools`` entries, ``{"type": "function", "function": {...}}``, sent as given.
+    tools: tuple[dict[str, Any], ...]
+    # Our static instructions, never a fleet value: the first message.
+    system: str | None = None
+    serial: bool = False
+    background: bool = False
+    minimum_interval: float = 0
+    api_key: str | None = field(default=None, repr=False)
+    reasoning_effort: str | None = None
+    max_tokens: int = 1024
+    temperature: float = 0.7
+    host_header: str | None = None
+    connect_ip: str | None = None
+    record_usage: Callable[[str, CompletionResult | None, int], Awaitable[None]] | None = field(
+        default=None, repr=False, compare=False
+    )
+    request_deadline: asyncio.Timeout | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class ToolsResult(CompletionResult):
+    # In the reply's order. Run them only when ``outcome`` is ``tool_calls``.
+    tool_calls: tuple[ToolCall, ...] = ()
+
+
+@dataclass(frozen=True)
 class ModelInfo:
     id: str
     label: str | None
@@ -216,12 +289,13 @@ class AdapterError(Exception):
     """The call did not produce a usable answer, and which way it failed.
 
     ``kind`` is one of ``unreachable`` | ``timeout`` | ``http_status`` | ``malformed`` |
-    ``too_large`` | ``busy`` | ``listener_unverified``; ``status`` is set for
-    ``http_status``. ``busy`` sent nothing and waited for nothing: the calling account
+    ``too_large`` | ``busy`` | ``listener_unverified`` | ``unsupported_wire``; ``status`` is
+    set for ``http_status``. ``busy`` sent nothing and waited for nothing: the calling account
     already had a call in progress (``MAX_CALLS_PER_ACCOUNT``). ``listener_unverified``
     sent nothing either: in the Mac app, no program of this macOS account was found
-    listening at the loopback address (``_proven_listener``). The message is safe to show
-    verbatim.
+    listening at the loopback address (``_proven_listener``). ``unsupported_wire`` sent
+    nothing and metered nothing: ``complete_with_tools`` was asked for a wire other than the
+    OpenAI chat wire. The message is safe to show verbatim.
     """
 
     def __init__(self, kind: str, message: str, *, status: int | None = None) -> None:
@@ -251,6 +325,11 @@ def _headers(wire: Wire, api_key: str | None, host_header: str | None = None) ->
     return headers
 
 
+def thinking_tokens(wire: Wire) -> int:
+    """Extra output space to count in both the input check and the outgoing request."""
+    return ANTHROPIC_THINKING_TOKENS if wire is Wire.anthropic_messages else 0
+
+
 def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, str], dict[str, Any]]:
     """The URL, headers and JSON body of a completion. Pure, and the one place either
     request shape is written down."""
@@ -275,7 +354,7 @@ def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, st
         # one, such as Haiku 4.5, now samples at its default rather than the caller's 0.
         body = {
             "model": req.model,
-            "max_tokens": req.max_tokens + ANTHROPIC_THINKING_TOKENS,
+            "max_tokens": req.max_tokens + thinking_tokens(wire),
             "messages": [user],
         }
         if req.reasoning_effort and req.model in _ANTHROPIC_EFFORT_MODELS:
@@ -288,6 +367,42 @@ def build_request(wire: Wire, req: CompletionRequest) -> tuple[str, dict[str, st
         return _joined_base(req.base_url, "/v1/messages"), headers, body
 
     raise ValueError(f"unknown wire {wire!r}")
+
+
+def build_tools_request(req: ToolsRequest) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """The URL, headers and JSON body of a tool-calling completion on the OpenAI chat wire. Pure.
+
+    Each turn becomes the wire's message. Each tool definition is placed as the caller passed
+    it, with nothing added, dropped or reordered, so its compact UTF-8 JSON is found whole in
+    the bytes that leave. A turn the wire has no message for is the caller's mistake and a
+    ``ValueError`` before anything is sent."""
+    messages: list[dict[str, Any]] = [{"role": "system", "content": req.system}] if req.system else []
+    for turn in req.messages:
+        if turn.role == "tool" and turn.tool_call_id:
+            messages.append({"role": "tool", "tool_call_id": turn.tool_call_id, "content": turn.content})
+        elif turn.role in ("user", "assistant"):
+            message: dict[str, Any] = {"role": turn.role, "content": turn.content}
+            if turn.role == "assistant" and turn.tool_calls:
+                message["tool_calls"] = [
+                    {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
+                    for call in turn.tool_calls
+                ]
+            messages.append(message)
+        else:
+            raise ValueError(f"no chat message for a {turn.role!r} turn with tool_call_id {turn.tool_call_id!r}")
+    body: dict[str, Any] = {
+        "model": req.model,
+        "messages": messages,
+        "temperature": req.temperature,
+        "max_tokens": req.max_tokens,
+        "stream": False,
+    }
+    if req.tools:
+        body["tools"] = list(req.tools)
+    if req.reasoning_effort:
+        body["reasoning_effort"] = req.reasoning_effort
+    headers = {"Content-Type": "application/json", **_headers(Wire.openai_chat, req.api_key, req.host_header)}
+    return _joined_base(req.base_url, "/chat/completions"), headers, body
 
 
 def build_models_request(
@@ -434,6 +549,51 @@ def parse_response(wire: Wire, payload: Any) -> CompletionResult:
     raise ValueError(f"unknown wire {wire!r}")
 
 
+def _tool_calls(raw: Any) -> tuple[ToolCall, ...]:
+    """The reply's tool calls in its own order, or ``AdapterError('malformed')`` naming the
+    position and what was missing, and none of the text. ``arguments`` is not looked at."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise AdapterError("malformed", "the reply's tool_calls was not a list. Check the endpoint's API format.")
+    calls = []
+    for position, item in enumerate(raw, start=1):
+        function = item.get("function") if isinstance(item, dict) else None
+        if not isinstance(function, dict):
+            missing = "function"
+        elif not isinstance(item.get("id"), str) or not item["id"]:
+            missing = "id"
+        elif not isinstance(function.get("name"), str) or not function["name"]:
+            missing = "name"
+        else:
+            calls.append(ToolCall(id=item["id"], name=function["name"], arguments=function.get("arguments")))
+            continue
+        raise AdapterError(
+            "malformed",
+            f"tool call {position} of {len(raw)} in the reply carried no {missing}. "
+            "Check that the endpoint and the model support tool calling in the OpenAI chat format.",
+        )
+    return tuple(calls)
+
+
+def parse_tools_response(payload: Any) -> ToolsResult:
+    """A 2xx JSON body from the OpenAI chat wire into a tool-calling result. Pure.
+
+    Everything but the outcome and the calls is ``parse_response``'s reading. The first rule
+    that matches decides the outcome: a refusal or a context-window stop keeps the counts and
+    none of the text or calls; a reply cut off at ``max_tokens`` keeps today's outcome and
+    whatever it had written, never ``tool_calls``, because its last call may stop inside its
+    arguments; a reply with one or more calls is ``tool_calls``, text beside them kept; any
+    other reply keeps today's outcome."""
+    base = parse_response(Wire.openai_chat, payload)
+    stop = base.finish_reason
+    if stop in _TOOL_STOPS_WITHOUT_ANSWER:
+        return ToolsResult(**{**vars(base), "outcome": _TOOL_STOPS_WITHOUT_ANSWER[stop], "content": "", "reasoning": None})
+    calls = _tool_calls(payload["choices"][0]["message"].get("tool_calls"))
+    outcome = OUTCOME_TOOL_CALLS if calls and stop != "length" else base.outcome
+    return ToolsResult(**{**vars(base), "outcome": outcome, "tool_calls": calls})
+
+
 def parse_models_response(wire: Wire, payload: Any) -> list[ModelInfo]:
     """``{"data": [{"id": ...}]}`` on both wires (Anthropic adds ``display_name``) into
     a bounded, de-duplicated, sorted list. Pure."""
@@ -489,9 +649,8 @@ async def _account_turn(*, background: bool = False):
 
     The account is the authenticated caller (``app.core.context``): a browser session and the
     account's API tokens share one count. Work with no account (the scheduler, the inventory
-    summary worker) and background completions (``CompletionRequest.background``, which the
-    Apple lane already lets interactive calls overtake) are not counted; the two slots still
-    bound them."""
+    summary worker), background completions and their background input-limit reads are
+    not counted. The two slots still bound them."""
     if _turn_taken.get():
         yield
         return
@@ -579,6 +738,7 @@ async def _request(
     json_body: dict[str, Any] | None = None,
     transport: httpx.AsyncBaseTransport | None,
     timeout_seconds: float,
+    background_slot_deadline: float | None = None,
     connect_ip: str | None = None,
     admit_metadata: Callable[[], Awaitable[None]] | None = None,
     on_dispatch: Callable[[], None] | None = None,
@@ -586,9 +746,14 @@ async def _request(
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
     limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
+    loop = asyncio.get_running_loop()
+    waiting = background_slot_deadline is not None
     try:
-        async with asyncio.timeout(timeout_seconds):
-            async with _account_turn(), _wire_slots():
+        async with asyncio.timeout_at(background_slot_deadline if waiting else loop.time() + timeout_seconds) as deadline:
+            async with _account_turn(background=waiting), _wire_slots():
+                if waiting:
+                    waiting = False
+                    deadline.reschedule(loop.time() + timeout_seconds)
                 # Asked holding the slot, so the answer is as fresh as it can be when the request
                 # leaves; before the body is built, so a refusal has built and sent nothing.
                 connect_ip = await _proven_listener(url, connect_ip)
@@ -624,6 +789,8 @@ async def _request(
                             body=b"".join(chunks),
                         )
     except TimeoutError as exc:
+        if waiting:
+            raise AdapterError("timeout", "no AI request slot became available in time") from exc
         raise AdapterError("timeout", f"no complete reply within {timeout_seconds:g} s") from exc
     except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
         raise AdapterError("timeout", f"the endpoint stalled ({type(exc).__name__})") from exc
@@ -714,12 +881,15 @@ async def complete(
 
 async def _metered(
     wire: Wire,
-    req: CompletionRequest,
+    req: CompletionRequest | ToolsRequest,
     *,
     transport,
     timeout_seconds: float,
     prepare_body: PreparedBody | None,
+    unmetered: Callable[[float, Callable[[], None] | None], Awaitable[CompletionResult]] | None = None,
 ) -> CompletionResult:
+    """Meter one attempt. ``unmetered`` is the exchange to run in place of ``complete()``'s own;
+    it is given the bounded timeout and the meter's dispatch hook."""
     started = time.monotonic()
     deadline = req.request_deadline
     if deadline is not None and (end := deadline.when()) is not None:
@@ -730,6 +900,8 @@ async def _metered(
     meter = req.record_usage
 
     async def exchange():
+        if unmetered is not None:
+            return await unmetered(timeout_seconds, getattr(meter, "dispatch", None))
         return await _complete_unmetered(
             wire,
             req,
@@ -817,6 +989,73 @@ async def _complete_unmetered(
     return result
 
 
+async def complete_with_tools(
+    wire: Wire,
+    req: ToolsRequest,
+    *,
+    transport=None,
+    timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+    before_send: Callable[[], Awaitable[None]] | None = None,
+) -> ToolsResult:
+    """One model call that carries a conversation and tool definitions, on the OpenAI chat wire only.
+
+    Bounded and metered as ``complete()`` is: the account's turn, the serial lane, the wire
+    slots, the deadline, and the meter's start, dispatch and finish once for this attempt. On
+    any other wire it raises ``AdapterError('unsupported_wire')`` before the turn and the
+    meter, so nothing is sent and AI Activity has no attempt.
+
+    **Run the returned tool calls only when the outcome is ``tool_calls``.** A reply cut off at
+    ``max_tokens`` keeps the calls it had written, as written, and the last may stop inside its
+    arguments. Nothing here parses or repairs arguments.
+
+    ``before_send`` is awaited once the call holds its wire slot and before the body leaves. It
+    returns nothing, so it cannot change the request. If it raises, nothing is sent, the error
+    reaches the caller as raised (a ``TimeoutError`` as the door's ``timeout``, as from
+    ``prepare_body``), and the meter finishes the attempt as ``interrupted`` without a dispatch.
+    Unlike ``complete()`` with ``prepare_body``, the caller's ``request_deadline`` stays armed
+    when the call returns, so one deadline can bound a run of several calls."""
+    if wire is not Wire.openai_chat:
+        raise AdapterError(UNSUPPORTED_WIRE, TOOLS_NEED_OPENAI_CHAT)
+    url, headers, body = build_tools_request(req)
+
+    async def prepare_body() -> dict[str, Any]:
+        await before_send()
+        return body
+
+    async def unmetered(timeout_seconds: float, on_dispatch: Callable[[], None] | None) -> ToolsResult:
+        reply = await _request(
+            "POST",
+            url,
+            headers=headers,
+            json_body=body,
+            transport=transport,
+            timeout_seconds=timeout_seconds,
+            connect_ip=req.connect_ip,
+            on_dispatch=on_dispatch,
+            prepare_body=prepare_body if before_send is not None else None,
+        )
+        logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
+        result = parse_tools_response(_json_or_raise(reply))
+        if result.outcome in (OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED):
+            # A 200 that answers nothing, so the line names the next check. The stop is one of
+            # three known words; nothing the model wrote reaches the log.
+            logger.warning(
+                "ai wire: %s ended a tool-calling reply without an answer (finish_reason %s; input tokens: %s), "
+                "and nothing it wrote was kept. For a refusal or a content filter, sending it again to the same "
+                "model is not the fix; for a full context window, ask about less at once or choose a model with "
+                "a larger window (docs/troubleshooting.md §54)",
+                httpx.URL(url).host,
+                result.finish_reason,
+                result.input_tokens if result.input_tokens is not None else "not reported",
+            )
+        return result
+
+    async with _account_turn(background=req.background):
+        return await _metered(
+            wire, req, transport=transport, timeout_seconds=timeout_seconds, prepare_body=None, unmetered=unmetered
+        )
+
+
 async def list_models(
     wire: Wire,
     base_url: str,
@@ -838,18 +1077,24 @@ def positive_window(value):
     return value if type(value) is int and value > 0 else None
 
 
-async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False):
+async def pinned_window(wire, base, model, *, key, host, transport, admit_metadata=None, ollama=False, background=False):
     """Only model metadata from this endpoint. Output-token limits say nothing about input capacity."""
     if wire is Wire.anthropic_messages and model in {".", ".."}:
         return None
 
+    # The optional Ollama probe and the models endpoint share one deadline for capacity.
+    slot_deadline = asyncio.get_running_loop().time() + BACKGROUND_WINDOW_WAIT_SECONDS if background else None
+
     async def metadata(url, api_key):
+        if slot_deadline is not None and asyncio.get_running_loop().time() >= slot_deadline:
+            raise AdapterError("timeout", "no AI request slot became available in time")
         reply = await _request(
             "GET",
             url,
             headers=_headers(wire, api_key, host),
             transport=transport,
-            timeout_seconds=5,
+            timeout_seconds=WINDOW_TIMEOUT_SECONDS,
+            background_slot_deadline=slot_deadline,
             admit_metadata=admit_metadata,
         )
         return _json_or_raise(reply)
@@ -911,15 +1156,25 @@ async def discover_ollama(
             raise AdapterError("malformed", "Ollama discovery returned an unexpected response.")
         return payload
 
-    def models(payload):
-        entries = payload.get("models")
+    async def models(path):
+        entries = (await fetch(path)).get("models")
         if not isinstance(entries, list):
             raise AdapterError("malformed", "Ollama did not return its model list.")
-        return {
-            entry["name"]: entry
-            for entry in entries[:MAX_MODELS_LISTED]
-            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and 0 < len(entry["name"]) <= MAX_MODEL_ID_CHARS
-        }
+        eligible = {}
+        skipped = 0
+        for entry in entries[:MAX_MODELS_LISTED]:
+            if isinstance(entry, dict) and valid_ollama_name(entry.get("name")):
+                eligible[entry["name"]] = entry
+            else:
+                skipped += 1
+        if skipped:
+            logger.warning(
+                "Ollama discovery skipped %d entries with invalid model IDs from %s. "
+                "Check model names in Settings > AI (troubleshooting §30).",
+                skipped,
+                path,
+            )
+        return eligible
 
     async def compatible(name):
         try:
@@ -933,8 +1188,8 @@ async def discover_ollama(
 
     try:
         async with asyncio.timeout(15):
-            running = models(await fetch("/api/ps"))
-            installed = models(await fetch("/api/tags")) if preview else {}
+            running = await models("/api/ps")
+            installed = await models("/api/tags") if preview else {}
             ordered = dict.fromkeys([*policy.get("preferences", []), *sorted(running)])
             response = {
                 "model": None,
@@ -951,7 +1206,7 @@ async def discover_ollama(
                         response["contextTokens"] = window
                     return {**response, "model": name, "digest": entry.get("digest"), "reason": "loaded"}
             fallback = policy.get("fallback")
-            if fallback and fallback not in running and await compatible(fallback):
+            if valid_ollama_name(fallback) and fallback not in running and await compatible(fallback):
                 return {**response, "model": fallback, "digest": installed.get(fallback, {}).get("digest"), "reason": "fallback"}
             return response
     except TimeoutError as exc:

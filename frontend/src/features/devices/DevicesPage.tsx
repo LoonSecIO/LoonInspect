@@ -124,7 +124,7 @@ export function DevicesPage() {
             })
           }
         >
-          {t.devices.staleChip(new Date(filters.lastCheckInBefore).toLocaleString())}
+          {t.devices.staleChip(new Date(filters.lastCheckInBefore).toLocaleString(locale))}
           <span aria-hidden="true">×</span>
           <span className="sr-only">{t.devices.clearFilter}</span>
         </button>

@@ -2731,6 +2731,7 @@ export const de: Translations = {
       readbackDepartmentNamed: (name: string) => `auf Macs in Abteilung „${name}“`,
       readbackManaged: "auf von Jamf verwalteten Macs",
       readbackUnmanaged: "auf nicht von Jamf verwalteten Macs",
+      observedTime: (iso: string) => new Date(iso).toLocaleString("de"),
       readbackSince: (start: string) => `beobachtet seit ${start}`,
       answerNone: "Keine Änderungen gefunden.",
       answerHeadline: (computers: number, changes: number) =>
