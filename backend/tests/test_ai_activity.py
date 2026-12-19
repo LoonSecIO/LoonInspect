@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from app.core.ai_activity import PURPOSES, health
+from app.core.ai_activity import FAILURES, OUTCOMES, PURPOSES, UNUSABLE_REPLIES, health
 from app.core.ai_usage import failure_category, service_identity
 from app.schemas.ai import AIConfigIn
 
@@ -158,3 +158,11 @@ def test_every_purpose_is_worded_and_explain_is_one_of_them():
     # that is its own code reaches the reader as a code (#984).
     assert PURPOSES["explain"] == "Explanations"
     assert all(label[:1].isupper() and label != code for code, label in PURPOSES.items())
+
+
+def test_a_step_that_asked_for_tools_is_worded_and_is_not_a_failure():
+    # One step of an agent's run (#1169). The run's last step carries the verdict, so this word is
+    # neither failed nor an unusable reply, and the agent's work has a purpose of its own.
+    assert OUTCOMES["tool_calls"] == "Asked for tools"
+    assert "tool_calls" not in FAILURES and "tool_calls" not in UNUSABLE_REPLIES
+    assert PURPOSES["agent"] == "Agent questions"
