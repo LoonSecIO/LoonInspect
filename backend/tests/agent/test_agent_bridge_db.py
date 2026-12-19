@@ -127,6 +127,55 @@ async def test_the_pages_of_a_list_hold_every_row_once(made_up, name) -> None:
     assert read == rows and len(rows) == outcome.data["total"] > 0
 
 
+async def test_the_evidence_reports_next_page_asked_for_as_the_tool_says_holds_the_next_rows(made_up) -> None:
+    """The tool tells a model to pass the window it returned as `start` and `as_of` on later pages.
+    That is another question by its arguments, and its page 2 was read at 50 after a first page of 5."""
+    report = made_up.arguments["get_evidence_report"]
+
+    async def every_row(**window: str) -> list[dict]:
+        rows: list[dict] = []
+        while True:
+            whole = await made_up.read.call("get_evidence_report", page=len(rows) // 50 + 1, **report, **window)
+            rows += [bridge._plain(row, bridge._Walk()) for row in whole["rows"]]
+            if len(rows) >= whole["pagination"]["total"]:
+                return rows
+
+    run = ToolBridge(made_up.operator)
+    first = await run.call(_call("get_evidence_report", **report))
+    size = first.ran["page_size"]
+    assert first.ok and size < bridge.AGENT_PAGE_SIZE, "this fleet's report is over a block at 50"
+    assert first.data["rows"] == (await every_row())[:size]
+    # The window comes back in whole seconds, so a row's longest gap can differ by one second under it:
+    # the later pages are compared with the report read whole under the window as it was passed back.
+    window = first.data["header"]["method"]["window"]
+    passed_back = {"start": window["start"], "as_of": window["asOf"]}
+    rows = await every_row(**passed_back)
+    later: list[dict] = []
+    for page in (2, 3, 4):
+        outcome = await run.call(_call("get_evidence_report", page=page, **report, **passed_back))
+        assert outcome.ok and outcome.data["rows"] and outcome.block_bytes <= BLOCK_BYTES, page
+        later += outcome.data["rows"]
+    assert len(rows) > size + len(later) and later == rows[size : size + len(later)], "the next rows: none skipped, none twice"
+
+
+async def test_a_mac_read_by_name_and_read_on_by_its_id_shows_every_app(made_up, monkeypatch) -> None:
+    """No Mac of this fleet is over a block: the largest record is 9 apps in about 9 KB. So for this
+    test a block is 6,000 bytes, which holds five of its apps. Page 2 by the Mac's ID is another
+    question by its arguments, and was read at 50: an empty page, and apps six to nine never shown."""
+    (mac,) = await made_up.read.every("list_devices", q="syn-eng-06")
+    whole = bridge._whole(await made_up.read.call("get_device", device_id=mac["id"]))
+    assert len(whole["apps"]) == whole["pagination"]["apps"]["total"] == 9 and bridge._size(whole) > 6_000
+    monkeypatch.setattr(bridge, "BLOCK_BYTES", 6_000)
+    run = ToolBridge(made_up.operator)
+    by_name = await run.call(_call("get_device", name="syn-eng-06"))
+    assert by_name.ok and by_name.block_bytes <= 6_000 and by_name.omitted == 0 and len(by_name.data["apps"]) < 9
+    assert by_name.data["pagination"]["apps"]["hasMore"] is True
+    by_id = await run.call(_call("get_device", device_id=mac["id"], page=2))
+    assert by_id.ok and by_id.block_bytes <= 6_000 and by_id.omitted == 0
+    for key in ("apps", "extensionAttributes"):
+        assert by_name.data[key] + by_id.data[key] == whole[key], key
+
+
 async def test_the_fleets_two_probes_arrive_as_bounded_values(made_up) -> None:
     outcome = await ToolBridge(made_up.operator).call(_call("get_device", name="syn-dsn-03"))
     assert outcome.ok and json.loads(outcome.block) == outcome.data
