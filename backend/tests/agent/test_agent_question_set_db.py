@@ -12,6 +12,7 @@ Gated on RUN_DB_TESTS. The fleet lives in a tenant of this suite's own (`tests/a
 
 from __future__ import annotations
 
+import json
 import os
 from types import SimpleNamespace
 
@@ -19,11 +20,14 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
+from app.agent.answer import ToolResult, check_answer
 from app.core.version import get_app_version
+from app.mcp.tools import TOOLS
 from tests.agent import fleet, seed
 from tests.agent.questions import HELD_REASONS, QUESTIONS, REFUSALS, SIGN_IN, SYNC_CLAIMS, corpus_date, outcome
+from tests.agent.reader import _SCOPE as SCOPE
 from tests.agent.reader import AGENT_TOOLS, Reader
-from tests.agent.scorer import Expected, score
+from tests.agent.scorer import Expected, score, score_answer
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -101,6 +105,48 @@ async def test_the_answers_that_rest_on_get_device_and_list_changes(derived) -> 
     assert {qid for qid, tools in derived.used.items() if "get_device" in tools} == {"q06", "q07", "q24", "q25"}
     assert {qid for qid, tools in derived.used.items() if "list_changes" in tools} == {"q16", "q17", "q18"}
     assert set().union(*derived.used.values()) <= AGENT_TOOLS
+
+
+# The six questions that name one Mac: the name each gives, and where in that Mac's record its answer is.
+NAMED = {
+    "q04": ("syn-eng-07", {"record": "syn-eng-07", "field": "serialNumber"}),
+    "q05": ("SYNFIN004", {"record": "SYNFIN004", "field": "building"}),
+    "q06": ("syn-sal-05", {"record": "zoom.us.app", "within": "syn-sal-05", "field": "version"}),
+    "q07": ("syn-eng-04", {"record": "Crowdstrike Sensor Version", "within": "syn-eng-04", "field": "values.0"}),
+    "q24": ("syn-dsn-03", {"record": "Crowdstrike Sensor Version", "within": "syn-dsn-03", "field": "values.0"}),
+    "q25": ("syn-dsn-03", {"record": "Firefox.app", "within": "syn-dsn-03", "field": "vuln.counts.total"}),
+}
+
+
+@pytest.mark.parametrize("qid", sorted(NAMED))
+async def test_get_device_by_name_alone_holds_the_answer(derived, qid) -> None:
+    """One `get_device` call by the name the question gives, a fact cited from it through the answer
+    check, and the scorer on what code wrote: the path a run takes, with no model. q24's fact is the
+    probe's whole value, so it is right only when a `never` term is read against the model's words."""
+    name, cites = NAMED[qid]
+    reader = derived.reader
+
+    async def request(method, path, *, params=None, json=None):
+        return await reader.dispatcher.request(SCOPE, reader.grant, method, path, params=params, json=json)
+
+    # `Reader.call` takes the tool's name as `name`, so it cannot pass the argument of that name.
+    device = await TOOLS["get_device"].execute({"name": name}, request)
+    record = device
+    if "within" in cites:
+        (record,) = [
+            row for rows in (device["apps"], device["extensionAttributes"]) for row in rows if row["name"] == cites["record"]
+        ]
+    value = record
+    for part in cites["field"].split("."):
+        value = value[int(part)] if isinstance(value, list) else value[part]
+    kind = "count" if isinstance(value, int) else "value"
+    proposed = {"facts": [{"kind": kind, "cites": {"call": 1, **cites}, "says": str(value)}], "likely_cause": None}
+    result = ToolResult(call=1, tool="get_device", arguments={"name": name}, ok=True, result=device)
+    answer = check_answer(json.dumps(proposed), [result])
+    assert answer.outcome == "answered", answer.refusal
+    verdict = score_answer(answer.facts, None, derived.answers[qid])
+    assert verdict.correct_own_words, verdict.problems
+    assert verdict.correct_everything is (qid != "q24")
 
 
 async def test_the_two_probes_reach_the_tools_as_the_fleet_carries_them(derived) -> None:
