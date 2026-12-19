@@ -9,9 +9,13 @@ from urllib.parse import urlencode
 from starlette.types import ASGIApp, Message, Scope
 
 from app.core.auth import MCP_DISPATCH_MARKER
+from app.core.run_grant import ROUTE_REFUSED, RUN_GRANT_KEY, RunGrant
 
 logger = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+# All that a run's read takes from the request that asked: what kind of connection it was and
+# who was at the other end. Not its route, its state, its cookies or anything else it carried.
+_RUN_SCOPE = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "scheme": "http", "server": None, "client": None}
 
 
 class APIError(Exception):
@@ -57,6 +61,30 @@ class Dispatcher:
         inner = dict(scope, path=path, raw_path=path.encode(), root_path="", method=method, headers=headers, state={})
         inner["query_string"] = urlencode(params or {}, doseq=True).encode()
         inner["looninspect.mcp_dispatch"] = MCP_DISPATCH_MARKER
+        return await self._send(inner, method, path, body, patch)
+
+    async def read(self, scope: Scope, grant: RunGrant, method: str, path: str, *, params=None, json=None) -> Any:
+        """One read for an agent's run, as the person its grant names (app.core.run_grant).
+
+        The request carries the grant as an object in its scope and no `Authorization` or
+        `Cookie` header: the sign-in accepts the grant from here and from nowhere else. A run
+        only reads, so anything but a GET with no body is refused before a request is made;
+        the sign-in then refuses any route the run's tools do not name. The scope is built
+        new: of the asking request's it keeps only the keys in `_RUN_SCOPE`."""
+        if method != "GET" or json is not None:
+            raise APIError(403, ROUTE_REFUSED)
+        if not path.startswith("/api/") or "?" in path or "#" in path:
+            raise ValueError("A run's read must name a fixed API path")
+        headers = [(b"host", b"localhost"), (b"accept", b"application/json")]
+        headers.extend((k, v) for k, v in scope.get("headers", []) if k in {b"user-agent", b"x-request-id"})
+        inner = {key: scope.get(key, default) for key, default in _RUN_SCOPE.items()}
+        inner.update(path=path, raw_path=path.encode(), root_path="", method=method, headers=headers, state={})
+        inner["query_string"] = urlencode(params or {}, doseq=True).encode()
+        inner["looninspect.mcp_dispatch"] = MCP_DISPATCH_MARKER
+        inner[RUN_GRANT_KEY] = grant
+        return await self._send(inner, method, path, b"", False)
+
+    async def _send(self, inner: Scope, method: str, path: str, body: bytes, patch: bool) -> Any:
         done = asyncio.Event()
         never = asyncio.Event()
         status = 500

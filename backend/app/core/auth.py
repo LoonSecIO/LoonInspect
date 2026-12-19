@@ -1,10 +1,11 @@
 """The gate on every request: who is asking, and what they are allowed to do.
 
 Owns the default-deny check each route inherits from app.main — the public-path allowlist, the
-session cookie and its CSRF pair, bearer API tokens, and `require(...)`, the dependency a route names
-its permissions with. It authenticates and scopes; it decides no policy. Passwords are hashed and
-secrets minted in app.core.security, permissions defined in app.core.permissions, token strings
-parsed in app.core.tokens, the tenant binding that row-level security reads set in
+session cookie and its CSRF pair, bearer API tokens, the grant an agent's run reads under, and
+`require(...)`, the dependency a route names its permissions with. It authenticates and scopes;
+it decides no policy. Passwords are hashed and secrets minted in app.core.security, permissions
+defined in app.core.permissions, token strings parsed in app.core.tokens, a run's grant made
+and ended in app.core.run_grant, the tenant binding that row-level security reads set in
 app.core.database, and the sign-in and setup routes served by app.api.auth. The design is
 docs/auth-design.md; a path added to the allowlist here is the one edit in this file that can expose
 the API.
@@ -24,7 +25,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette._utils import get_route_path
 
-from app.core import mfa, passkeys
+from app.core import mfa, passkeys, run_grant
 from app.core.audit import AuditAction, audit
 from app.core.config import settings
 from app.core.context import Actor, set_actor
@@ -153,14 +154,15 @@ class Principal:
     # Resolved once at authentication rather than recomputed per check, so token scope
     # narrowing is applied in exactly one place and can't be forgotten by a caller.
     permissions: frozenset[Permission]
-    auth_method: str  # "session" | "api_token"
+    auth_method: str  # "session" | "api_token" | "agent_run"
     session: UserSession | None = None
     token: ApiToken | None = None
     # Switched sessions and tokens issued there act for that tenant while their row
     # and account stay home; their credential index carries both tenant identifiers.
     acting_tenant_id: uuid.UUID | None = None
     # The tenant's policy asks this session's account for a second factor it has not
-    # enrolled (#653); `authenticate` then opens only `_ENROLMENT_EXACT`. Never set on a token.
+    # enrolled (#653); `authenticate` then opens only `_ENROLMENT_EXACT`. Never set on a token,
+    # nor on an agent's run, which is refused outright while its session owes one.
     mfa_enrolment_required: bool = False
 
     @property
@@ -616,11 +618,18 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
     are merged into whatever the route returns, which is how the sliding-session
     cookie re-issue (see _authenticate_session) reaches the browser.
     """
-    if is_public_request(request):
+    # A request that carries a run's grant is judged as that and as nothing else: before the
+    # public list, and never by the bearer or the session path, whatever else it carries. No
+    # request from the network has the key (app.core.run_grant).
+    run = None
+    carried = run_grant.RUN_GRANT_KEY in request.scope
+    if not carried and is_public_request(request):
         return
 
     header = request.headers.get("authorization", "")
-    if header[:7].lower() == "bearer ":
+    if carried:
+        principal, run = await _authenticate_run(db, request)
+    elif header[:7].lower() == "bearer ":
         principal = await _authenticate_bearer(db, header[7:].strip())
     else:
         principal = await _authenticate_session(db, request, response)
@@ -655,7 +664,10 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
     set_tenant_id(tenant_id)
     await rebind_tenant(db, tenant_id)
 
-    if principal.token is not None:
+    if run is not None:
+        # The run's own actor on every read it makes: never the account's, whose reads these are not.
+        set_actor(run.actor())
+    elif principal.token is not None:
         set_actor(
             Actor(
                 type="api_token",
@@ -677,6 +689,143 @@ async def authenticate(request: Request, response: Response, db: AsyncSession = 
                 account_id=principal.account.id,
             )
         )
+
+
+# Why a run's read was refused, as the container log says it: what happened, then the next check.
+_RUN_REFUSALS = {
+    "not_live": "it named an agent run that is not in progress; nothing was read. A run that ended reads nothing more, "
+    "so a repeat of this line is a fault in LoonInspect: report it with this request id",
+    "not_dispatched": "it did not come through LoonInspect's own tool dispatch; nothing was read. This is a fault in "
+    "LoonInspect: report it with this request id",
+    "second_credential": "it also carried an Authorization or Cookie header, and a run's read carries neither; nothing "
+    "was read. This is a fault in LoonInspect: report it with this request id",
+    "deadline": "the run's time to read is up. Its own clock stops a run first, so check AI Activity for a run that did not end",
+    "incomplete": "the run names no session or no permission to read with; nothing was read. This is a fault in "
+    "LoonInspect: report it with this request id",
+    "session_ended": "the session that asked has ended: its person signed out or switched organization, it expired, or "
+    "an administrator removed the sign-in method it used. The person signs in and asks again",
+    "inactive": "the account that asked is no longer active. Check its status in Settings > Accounts",
+    "generation": "the account's password was changed or reset, or the account disabled, after the run began. Read the "
+    "audit trail's account.* events around this time; the person asks again from a new sign-in",
+    "membership": "the account no longer holds a membership in the organization the run reads. No page grants one yet: "
+    "whoever runs this deployment restores it, and the person asks again",
+    "no_permissions": "the account now holds none of the read permissions the agent's tools need. Check its roles in "
+    "Settings > Accounts",
+    "second_factor_owed": "the organization now requires two-step sign-in and this account has not set it up. The "
+    "person sets it up on My Account and asks again",
+}
+
+
+def _refuse_run(reason: str, grant: run_grant.RunGrant | None = None, *, end: bool = False) -> HTTPException:
+    """Log why a run's read is refused, end the run's grant when the refusal is one nothing
+    undoes, and hand back the 401 to raise. The answer says nothing: the log line is the diagnostic."""
+    if grant is not None and end:
+        run_grant.end(grant)
+    logger.warning(
+        "agent run's read refused: %s",
+        _RUN_REFUSALS[reason],
+        extra={
+            "reason": reason,
+            "run_id": str(grant.run_id) if grant is not None else None,
+            "account_id": grant.account_id if grant is not None else None,
+            "run_ended": bool(grant is not None and end),
+        },
+    )
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
+
+async def _authenticate_run(db: AsyncSession, request: Request) -> tuple[Principal, run_grant.RunGrant]:
+    """The principal of a read an agent's run makes, or a refusal.
+
+    The grant is an object in this process (app.core.run_grant); this decides, on every read,
+    whether it still stands. Memory first: the object is a live run's, it came through the
+    dispatch and with no other credential, its time is not up, and the request is a GET to a
+    route the run's tools name, as the router matched it. Then the database, at the account's
+    home: the session the person asked from, the account and its credential generation, its
+    membership and roles where the run reads, and the second-factor policy.
+
+    Nothing is written. A run's reads are not its person's activity, so the session is not
+    touched or slid, and no row is revoked. A refusal that the person's own state caused ends
+    the grant, so a membership given back a moment later does not revive the run. The principal
+    names no session and no token: every check that asks for either refuses it."""
+    grant = run_grant.live(request.scope.get(run_grant.RUN_GRANT_KEY))
+    if grant is None:
+        raise _refuse_run("not_live")
+    if request.scope.get("looninspect.mcp_dispatch") is not MCP_DISPATCH_MARKER:
+        raise _refuse_run("not_dispatched", grant)
+    if "authorization" in request.headers or "cookie" in request.headers:
+        raise _refuse_run("second_credential", grant)
+    if run_grant.expired(grant):
+        raise _refuse_run("deadline", grant, end=True)
+    if not grant.permissions or not grant.session_id:
+        raise _refuse_run("incomplete", grant, end=True)
+
+    route = request.scope.get("route")
+    if not run_grant.route_allowed(request.method, route):
+        # No tool asks for this today, so a tool was added or loosened without its route. The
+        # run goes on: this read is refused, as a missing permission would refuse it.
+        named = getattr(route, "path", None) or request.url.path
+        logger.warning(
+            "agent run's read refused: the route is not one the agent's tools name; add it to the run's routes "
+            "with the tool that asks for it, or remove the tool",
+            extra={"run_id": str(grant.run_id), "http": {"method": request.method, "path": named}},
+        )
+        audit(
+            AuditAction.AUTHZ_DENIED,
+            outcome="failure",
+            target_type="endpoint",
+            target_id=named,
+            actor=grant.actor(),
+            method=request.method,
+            reason="agent_run_route",
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=run_grant.ROUTE_REFUSED)
+
+    # The session and the account live at home, as for a session's own request.
+    await act_as_tenant(db, grant.home_tenant_id)
+    row = (
+        await db.execute(
+            select(Account, UserSession)
+            .join(UserSession, UserSession.account_id == Account.id)
+            .where(UserSession.id == grant.session_id)
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    account, session = row if row is not None else (None, None)
+    now = datetime.now(UTC)
+    if (
+        session is None
+        or account.id != grant.account_id
+        or session.revoked_at is not None
+        or (session.expires_at is not None and as_utc(session.expires_at) <= now)
+    ):
+        raise _refuse_run("session_ended", grant, end=True)
+
+    # The generation the run began under, not the session's as it stands: a person's own
+    # password change carries their session forward with the account, and must still end the run.
+    roles, refused = await _standing(db, account, grant.credential_generation, grant.acting_tenant_id)
+    if refused is not None:
+        raise _refuse_run(refused, grant, end=True)
+    if session.credential_generation != account.credential_generation:
+        raise _refuse_run("generation", grant, end=True)
+
+    # Always an intersection, and an empty one is refused here: not every route a run reads
+    # asks for a permission of its own.
+    permissions = permissions_for(roles) & grant.permissions
+    if not permissions:
+        raise _refuse_run("no_permissions", grant, end=True)
+    if await mfa.enrolment_required(db, account, roles, grant.acting_tenant_id, session.auth_method):
+        raise _refuse_run("second_factor_owed", grant, end=True)
+
+    principal = Principal(
+        account=account,
+        permissions=permissions,
+        auth_method=run_grant.ACTOR_TYPE,
+        # Always named, as for a token: with no session and no token, `tenant_id` would
+        # otherwise fall back to the account's home.
+        acting_tenant_id=grant.acting_tenant_id,
+    )
+    return principal, grant
 
 
 async def _authenticate_session(db: AsyncSession, request: Request, response: Response) -> Principal | None:
@@ -746,7 +895,7 @@ async def _standing(
     The roles the account holds there, or the reason it may not: `inactive`, `generation` (the
     account was disabled or its password changed or reset after the credential was made) or
     `membership`. Asked in that order, and the membership is read only when the first two pass.
-    What follows a refusal is the caller's: a token is revoked."""
+    What follows a refusal is the caller's: a token is revoked, and an agent's run ends."""
     if account is None or account.status != "active":
         return None, "inactive"
     if generation != account.credential_generation:

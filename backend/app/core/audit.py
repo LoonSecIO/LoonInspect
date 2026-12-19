@@ -157,6 +157,10 @@ class AuditAction(StrEnum):
     TOKEN_REVOKED = "token.revoked"
     MCP_ACCESS_CHANGED = "mcp.access.changed"
     MCP_TOOL_CALLED = "mcp.tool.called"
+    # An agent's run began to read as the person who asked (#1169): the run, the permissions it may
+    # use at most and when it stops. Written before its first read. The reads it then makes carry an
+    # `agent_run` actor with the run's id, on a refusal's record and on each log line.
+    AGENT_RUN_STARTED = "agent.run.started"
 
     ACCOUNT_CREATED = "account.created"
     ACCOUNT_UPDATED = "account.updated"
