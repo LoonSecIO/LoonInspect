@@ -4615,7 +4615,7 @@ Start in **Settings → AI connections**, with the intended organization selecte
     Read the pagination scope: fleet totals cover the full report, while device details
     can describe only the returned interval page. Missing assessment remains unknown,
     not zero findings.
-12. **A patch plan, patch delay, attribute or group tool refuses in a sentence of its own.**
+12. **A patch plan, patch delay, attribute, group or device tool refuses in a sentence of its own.**
     For these tools a refusal can mean something narrower than the general sentences say, so
     the tool words it. The route's own sentence never reaches the assistant.
     - *The patch delay comparison is refused for this app, track, source or window.* The
@@ -4641,6 +4641,19 @@ Start in **Settings → AI connections**, with the intended organization selecte
     - *The patch plan was not found in this organization.* The ID is not one of this
       organization's saved plans. Check it with `list_patch_plans`, and check the
       organization selected in **Settings → AI connections**.
+    - *No current Mac has this hostname or serial number.* `get_device` was given a `name`, and
+      no Mac in the fleet today has it as its whole hostname or serial number. Only the case of
+      A to Z is ignored, so `café` is not `CAFÉ` and `STRASSE` is not `Straße`. `list_devices`
+      with `q` set to part of the name lists the Macs that hold it. A Mac that left the fleet
+      is read by its `device_id`, which `list_devices` returns with `include_departed=true`.
+    - *More than one current Mac has this hostname or serial number.* Two Macs in the fleet
+      share the name. `list_devices` with `q` set to the name lists them: read the one meant by
+      its `device_id`. The refusal names neither Mac, because an error is not recorded as a
+      disclosure in **Settings → AI connections**.
+    - *Too many Macs have this name inside their hostname or serial number to look it up whole.*
+      `get_device` reads at most 1,000 Macs whose hostname or serial number holds the name.
+      Find the Mac with `list_devices`, narrowed by its other filters, and read it by its
+      `device_id`.
     - The assistant lists patch plans and has no `get_patch_plan` tool. Reading a plan also
       needs **Read vulnerability findings**, because a plan carries the finding counts it
       saved. Follow step 8.
