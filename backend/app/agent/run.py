@@ -61,9 +61,15 @@ MAX_TOOL_CALLS = 16
 MAX_INPUT_TOKENS = 100_000
 # The check before each call is made on an estimate, and stops this far short.
 TOKEN_MARGIN = 10_000
-RUN_SECONDS = 60.0
-# One model call. `_metered` takes the lesser of this and what is left of the run, so while the
-# run is shorter a call stops alone only on the door's own connect and stalled-read bounds.
+# The run's clock (the ruling of 2026-12-19: 120 seconds for every run; it was 60). The Work row's
+# deadline and the time-cap label are made from it.
+RUN_SECONDS = 120.0
+# One model call. `_metered` takes the lesser of this and what is left of the run, and the run is
+# no longer than this, so a call's bound is what is left of the run. The door's stalled-read bound
+# is given the same number (`read_timeout_seconds`), which the door reads as no more than that.
+# The request is not streamed, so a server writes nothing until its whole reply is ready, and at
+# the door's default a reply that took over 60 seconds would end the run with half its clock
+# unused. A call stops alone, as `call_timeout`, on the door's connect and write bounds.
 CALL_SECONDS = DEFAULT_TIMEOUT_SECONDS
 # As the spike measured them. The card's own reasoning setting is not used.
 MAX_REPLY_TOKENS = 1024
@@ -340,6 +346,7 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         transport=transport,
         timeout_seconds=CALL_SECONDS,
         before_send=before_send,
+        read_timeout_seconds=CALL_SECONDS,
     )
     state.model_calls += 1
     prompt = most if result.input_tokens is None else result.input_tokens

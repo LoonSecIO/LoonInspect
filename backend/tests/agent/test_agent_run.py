@@ -18,6 +18,8 @@ import re
 import time
 import unicodedata
 import uuid
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -291,9 +293,10 @@ def test_every_outcome_word_has_a_label_and_a_place_in_ai_activity() -> None:
     ]
     assert run.OUTCOMES["model_call_cap"][0] == "Stopped after 8 model calls"
     assert run.OUTCOMES["tool_call_cap"][0] == "Stopped after 16 tool calls"
-    assert run.OUTCOMES["time_cap"][0] == "Stopped after 60 seconds"
+    assert run.OUTCOMES["time_cap"][0] == "Stopped after 120 seconds"
     assert (run.MAX_MODEL_CALLS, run.MAX_TOOL_CALLS, run.MAX_INPUT_TOKENS, run.TOKEN_MARGIN) == (8, 16, 100_000, 10_000)
-    assert (run.RUN_SECONDS, run.CALL_SECONDS, run.MAX_REPLY_TOKENS) == (60, 120, 1024)
+    assert (run.RUN_SECONDS, run.CALL_SECONDS, run.TOOL_TIMEOUT_SECONDS, run.MAX_REPLY_TOKENS) == (120, 120, 30, 1024)
+    assert run.CALL_SECONDS <= run.RUN_SECONDS, "a call's bound is then what is left of the run"
     assert run.AGENT_MODELS == ("qwen4:35b-a3b-nvfp4", "qwen3.8:27b-mlx")
 
 
@@ -786,6 +789,61 @@ async def test_a_tool_gets_thirty_seconds_or_what_is_left_of_the_run(world: Worl
     assert given[0] == 30 and 11 < given[1] <= 12
 
 
+async def test_a_model_call_may_be_silent_for_what_is_left_of_the_run_and_no_longer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request is not streamed, so a server writes nothing until its whole reply is ready. At
+    the door's 60-second read bound a reply that took longer would end a 120-second run with half
+    its clock unused. The agent's call asks the door for the call's own bound, and the door reads
+    that as no more than what is left of the run."""
+    asked: list[tuple[float, float]] = []
+    limits: list[httpx.Timeout] = []
+    real_call, real_client = run.complete_with_tools, httpx.AsyncClient
+
+    async def call(*args, **given):
+        asked.append((given["timeout_seconds"], given["read_timeout_seconds"]))
+        return await real_call(*args, **given)
+
+    def client(*args, **given):
+        limits.append(given["timeout"])
+        return real_client(*args, **given)
+
+    monkeypatch.setattr(run, "complete_with_tools", call)
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    await ask(Model(world, asks(("list_devices", {})), says(NOTHING)))
+    assert asked == [(run.CALL_SECONDS, run.CALL_SECONDS)] * 2 == [(120, 120)] * 2
+    assert len(limits) == 2 and all(119 < made.read <= 120 for made in limits)
+    assert all((made.connect, made.write, made.pool) == (10, 60, 60) for made in limits), "the door's other bounds"
+
+    monkeypatch.setattr(run, "RUN_SECONDS", 12.0)
+    limits.clear()
+    await ask(Model(world, says(NOTHING)))
+    assert 11 < limits[0].read <= 12 and asked[-1] == (120, 120)
+
+
+async def test_the_work_rows_deadline_is_the_runs_clock_and_thirty_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    kept: list[dict[str, Any]] = []
+
+    @asynccontextmanager
+    async def session(_tenant):
+        async def commit() -> None:
+            return None
+
+        yield SimpleNamespace(commit=commit)
+
+    async def event(_session, *_given, **named) -> None:
+        kept.append(named)
+
+    monkeypatch.setattr(run, "session_for_tenant", session)
+    monkeypatch.setattr(run, "work_event", event)
+    arrived = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+    await run._work(uuid.UUID(int=1), uuid.UUID(int=2), TARGET, "waiting", arrived)
+    monkeypatch.setattr(run, "RUN_SECONDS", 45.0)
+    await run._work(uuid.UUID(int=1), uuid.UUID(int=2), TARGET, "waiting", arrived)
+    assert [row["deadline_at"] - row["arrived_at"] for row in kept] == [timedelta(seconds=150), timedelta(seconds=75)]
+    assert all(row["arrived_at"] == arrived for row in kept)
+
+
 # --- the stops a model or its server brings -------------------------------------------------
 
 
@@ -1213,7 +1271,7 @@ async def test_arguments_nested_too_deep_to_write_back_end_the_run_under_a_word(
         deep = [deep]
     calls = (ToolCall("call_1", "list_devices", deep), ToolCall("call_2", "get_device", '{"name": "a"}'))
 
-    async def door(_wire, _request, *, transport, timeout_seconds, before_send):
+    async def door(_wire, _request, *, transport, timeout_seconds, before_send, read_timeout_seconds):
         await before_send()
         return SimpleNamespace(
             outcome="tool_calls", content="", finish_reason="tool_calls", completion_tokens=output, input_tokens=1000,
