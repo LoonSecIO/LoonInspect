@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§54, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§55, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -102,6 +102,8 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§53** [Mac installation, inventory or managed removal fails](#53-mac-installation-inventory-or-managed-removal-fails)
 - **§54** ["AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget
   exhausted while thinking*"](#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)
+- **§55** ["The agent stopped: *the run could no longer read as the person who
+  asked*"](#55-the-agent-stopped-the-run-could-no-longer-read-as-the-person-who-asked)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -144,6 +146,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
 | **AG** | §52 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
 | **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145 and an organization that keeps data for 30 days |
+| **AI** | §55 | An agent run's read is refused for a reason only LoonInspect itself can cause, or after its run's own clock should have stopped it |
 
 ## 0. The four things you can read
 
@@ -6651,3 +6654,75 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 - the time of one failure, and the `ai wire: anthropic_messages POST api.anthropic.com -> 400` line beside it.
 
 By design, the log keeps no response body, so those lines and the time are what there is to go on.
+
+## 55. "The agent stopped: *the run could no longer read as the person who asked*"
+
+An agent's run reads LoonInspect as the person who asked, and only while that person could read it
+themselves from the session they asked in ([the design](auth-design.md#411-an-agent-runs-grant-inspect-1169)).
+When that stops being true the run's next read is refused and the run stops with these words. No
+page starts a run in this build; the words are the run's own, and the steps below use the container
+log and the audit file.
+
+1. **Find the line.** `docker compose logs app` has `agent run's read refused: …` at the time the
+   run stopped. The sentence says what happened, and the line carries `reason`, `run_id`,
+   `account_id` and `run_ended`. The audit file's `agent.run.started` entry with that run's id as
+   `target_id` says who asked, when, and with which permissions. Then go to the step for the
+   `reason`. No such line, and the run stopped with other words: this is not that path; the run's
+   own stop names its cause.
+2. **`session_ended`.** The session the person asked from ended while the run was going. By
+   design a run does not outlive it, and being signed in on another machine does not keep it
+   going. The audit file around that time says which of these it was:
+   - `auth.logout`: they signed out;
+   - `auth.tenant.switched`: they switched organization, which is a new session;
+   - `auth.mfa.removed`, or `auth.passkey.removed` with `by_administrator: true`: an administrator
+     removed their second factor or passkeys on **Settings › Accounts**, which signs them out
+     everywhere;
+   - `auth.passkey.removed` with `by_administrator: false`: they removed the passkey that signed
+     that session in;
+   - `account.password.reset` or `account.disabled`: an administrator's reset or disable;
+   - none of these: the session reached the end of its lifetime (`SESSION_LIFETIME_SECONDS`).
+
+   They sign in and ask again.
+3. **`generation`.** The account's password was changed or reset, or the account was disabled,
+   after the run began. A person's own password change on **My Account** keeps their browser signed
+   in and still ends every run started before it, by design. The audit file has
+   `account.password.changed`, `account.password.reset` or `account.disabled` from that minute.
+   They ask again.
+4. **`inactive` or `membership`.** `inactive`: the account was disabled; check its status on
+   **Settings › Accounts**. `membership`: it no longer holds a membership in the organization the
+   run was reading; memberships have no page in this build, so whoever runs the deployment restores
+   it. Given back, a new question works; the stopped run does not resume.
+5. **`no_permissions`.** The account's roles changed during the run and it now holds none of the
+   read permissions the agent's tools need. The audit file has `account.roles.changed`. An
+   administrator gives it a role that can read, and the person asks again. A role that lost only
+   some of them does not stop a run: the reads it lost are refused one at a time, and each is an
+   `authz.denied` entry whose `actor_type` is `agent_run`.
+6. **`second_factor_owed`.** The organization began requiring two-step sign-in during the run
+   (`settings.mfa_policy.changed`) and this account has not set it up. They set it up on **My
+   Account** (§20) and ask again.
+7. **`deadline`.** The run's time to read ran out. Its own clock stops a run before that, with
+   *Stopped after … seconds*, so this line means a run kept reading past its clock. AI Activity has
+   the run's row. That is state **AI**.
+8. **`not_live`, `not_dispatched`, `second_credential` or `incomplete`.** Each names a request that
+   was not a run's read as LoonInspect makes one. One `not_live` line right after a run stopped for
+   another reason is that run's last read arriving late, and needs nothing. Any other is state
+   **AI**.
+9. **A read refused with *An agent run can read only through the routes its tools name.*** The log
+   has `agent run's read refused: the route is not one the agent's tools name…` with the method and
+   route, and the audit file an `authz.denied` entry with `reason: agent_run_route`. The run goes
+   on without that read. A tool in this build asks for a route a run may not use: state **AI**.
+10. **A question is refused before any run starts.** The sentence says why:
+    - *Only a signed-in session can ask the agent.*: the request carried an API token or an AI
+      connection's credential. Ask from a browser signed in to LoonInspect.
+    - *This account holds none of the read permissions the agent's tools need.*: an administrator
+      gives the account a role that can read, on **Settings › Accounts**.
+    - *Your administrator requires two-step sign-in for this account…*: set it up on **My Account**
+      (§20), then ask.
+
+**AI.** An agent run's read was refused for a reason only LoonInspect itself can cause. Report
+these (§8):
+
+- the build, from Settings › Support;
+- the `agent run's read refused` line, with its `reason`, `run_id` and request id;
+- the `request` line with the same request id;
+- the audit file's `agent.run.started` entry for that run.
