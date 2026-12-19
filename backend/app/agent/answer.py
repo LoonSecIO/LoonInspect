@@ -12,10 +12,13 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
 - A reason cites the field that holds it, and code writes that field's text.
 - The model's own words are only a likely cause, kept apart and marked as the model's. They hold
   no number, because code writes every number, and repeat no tool value at length. A number is a
-  numeral of any script or an English number word, joined to another word or not. The one token
-  with a numeral they may hold is the hostname or serial number of a Mac, read from that Mac's own
-  record (a Mac, an alert on it, a change to it), and only when it holds a letter: a group or a
-  Mac named 24 does not let a likely cause say 24.
+  numeral, any character Unicode gives a numeric value as written or once folded (a digit of any
+  script, a Roman or circled numeral, a fraction, a CJK numeral), or an English number word,
+  joined to another word or not. Words are read as written and as folded (compatibility forms as
+  the letters they stand for, marks dropped), and either reading can refuse. The one token with a
+  numeral they may hold is the hostname or serial number of a Mac, read from that Mac's own record
+  (a Mac, an alert on it, a change to it), and only when it holds a letter that is not a numeral:
+  a group or a Mac named 24 or 三 does not let a likely cause say it.
 - Anything else is refused, and the refusal names its reason.
 
 A model proposes an answer as one JSON object, `ProposedAnswer`. `check_answer` reads it against
@@ -644,19 +647,22 @@ def _cause(text: str | None, results: Any) -> LikelyCause | None:
     results = [result for result in results if result.ok]
     macs = _mac_names(results)
     for token in text.split():
-        if not any(unicodedata.category(char).startswith("N") for char in token):
+        if not any(_numeral(char) for char in token):
             continue
         core = re.sub(r"['\u2019]s$", "", token.strip(_EDGES)).strip(_EDGES)
-        # A token with no letter is a bare number, even where a Mac is named it.
-        if not any(char.isalpha() for char in core) or core.casefold() not in macs:
+        # A token whose only letters are numerals (24, 三) is a bare number, even where a Mac is named it.
+        if not any(char.isalpha() and not _numeral(char) for char in core) or core.casefold() not in macs:
             raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
-    # Compatibility forms (fullwidth, ligatures) read as the letters they stand for.
-    words = _WORD.findall(_folded(text))
-    if any(word in _NUMBER_WORDS or word.startswith(_TENS) or any(scale in word for scale in _SCALES) for word in words):
+    readings = _readings(text)
+    if any(
+        word in _NUMBER_WORDS or word.startswith(_TENS) or any(scale in word for scale in _SCALES)
+        for words in readings
+        for word in words
+    ):
         raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
-    runs = _runs(words)
+    runs = [_runs(words) for words in readings]
     for value in _strings([result.result for result in results]):
-        if runs.intersection(_runs(_WORD.findall(_folded(value)))):
+        if any(mine.intersection(_runs(theirs)) for mine, theirs in zip(runs, _readings(value), strict=True)):
             raise _Refused(
                 "cause_repeats_tool_value",
                 f"The likely cause repeats {AT_LENGTH_WORDS} or more words in a row from a tool result. Code writes "
@@ -683,8 +689,20 @@ def _mac_names(results: Sequence[ToolResult]) -> set[str]:
     return names
 
 
-def _folded(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
+def _numeral(char: str) -> bool:
+    """Whether Unicode gives the character, or what it folds to, a numeric value: Ⅻ has one, and
+    ㍙ folds to 1点."""
+    return any(unicodedata.numeric(part, None) is not None for part in char + unicodedata.normalize("NFKD", char))
+
+
+def _readings(text: str) -> tuple[list[str], list[str]]:
+    """A text's words as written and as folded, case ignored in both. Folding reads compatibility
+    forms as the letters they stand for (fullwidth letters, ligatures) and drops marks (sİx). A check
+    refuses when either reading breaks it, so folding adds refusals and never removes one: one™
+    folds to "onetm", and as written it is still "one"."""
+    folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold())
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    return _WORD.findall(text.casefold()), _WORD.findall(folded)
 
 
 def _runs(words: list[str]) -> set[tuple[str, ...]]:
