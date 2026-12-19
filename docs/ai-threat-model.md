@@ -126,12 +126,12 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16 and
-  2026-12-18, #1169).
+  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16,
+  2026-12-18 and 2026-12-19, #1169).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
   over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16, 2026-12-17 and 2026-12-18, #1169).
+  2026-12-16, 2026-12-17, 2026-12-18 and 2026-12-19, #1169).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
   asked. For an agent, see §9 (2026-12-14, #1136; 2026-12-18, #1169).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
@@ -414,21 +414,12 @@ end of this entry says. They amend the 2026-12-14 entry above where they say so,
 alone, and settle the two points its P9 ruling left to this design: who else sees a finding,
 and whether an order expires. No agent has shipped.
 
-- **P8, calling a tool as the person who asked.** Each run gets its own short-lived API token,
-  and every tool call goes through the API's existing token sign-in. On every call that path
-  already checks that the account is active, that the token is of the account's current
-  credential generation, and what roles the person holds in that tenant today. So a person who
-  changes their own password keeps their live API tokens, which move to the new generation; an
-  administrator's reset revokes them; and a token still being minted while either commits is
-  refused on first use (`docs/auth-design.md`, Phase 5 notes). Kyle made this ruling on
-  2026-12-18 from a walkthrough that described the check wrongly, as one that the password has
-  not changed since the token was made. The description here is the corrected one, and it is
-  not a new ruling. The token carries read scopes only, expires in minutes, is never returned
-  by any API, is revoked when the run ends, and stays out of the person's token list and
-  counts. This is how the in-process dispatch of the 2026-12-14 entry's P8 ruling acts for
-  the person asking. A new trusted path that hands the API an identity with no token was not
-  chosen. The token's exact shape is still open: the work that builds it proposes the shape
-  and gets a security review of its own, and Kyle confirms the shape before it is built.
+- **P8, calling a tool as the person who asked.** Each run was to get its own short-lived API
+  token and make every tool call through the API's existing token sign-in. That was how the
+  in-process dispatch of the 2026-12-14 entry's P8 ruling would act for the person asking.
+  The token's exact shape was left to a security review of its own, for Kyle to confirm. The
+  2026-12-19 entry below replaces the token with a grant held in process before any of it was
+  built, and says what each call checks.
 - **P7, what starts a standing order's run.** The schedule only. The 2026-12-14 entry lets an
   event queue a run for a standing order that asked for it; that is cut from 1.8.0, and no
   event starts a run in this release.
@@ -447,9 +438,8 @@ and whether an order expires. No agent has shipped.
   now: the agent's measurement run proposes it from real figures, and Kyle rules it before the
   agent's worker is merged.
 - **P9, what stops an order.** Its author losing their grants or their account, as already
-  ruled: the 2026-12-14 entry's P9 ruling checks the grants on each run, and the token sign-in
-  above refuses a token whose account is not active. In addition, three runs in a row with no
-  checked answer pause it, with the reason shown.
+  ruled: the 2026-12-14 entry's P9 ruling checks the grants on each run. In addition, three
+  runs in a row with no checked answer pause it, with the reason shown.
 - **P9, what may become an order.** Only a question that has just produced a checked answer:
   one that passed the check the 2026-12-15 entry gives the agent's answer.
 - **P5, how long findings are kept.** The latest 30 for each order, deleted with the order. A
@@ -470,8 +460,64 @@ and whether an order expires. No agent has shipped.
   item that keeps the agent running while the app is closed is cut from 1.8.0.
 
 The cuts here are for the 1.8.0 release, not permanent rules: no event starts a run, no finding
-leaves the product, and no login item keeps the Mac app's agent running. Two points stay open
-and come back to Kyle: the run token's exact shape, and the value of the daily token budget.
+leaves the product, and no login item keeps the Mac app's agent running. Two points stayed open
+for Kyle: the run token's exact shape, which the 2026-12-19 entry below settles by replacing
+the token, and the value of the daily token budget, which is still open.
+
+Kyle, 2026-12-19, on how a run acts for the person who asked, and on the run's clock (#1169).
+These rulings replace the 2026-12-18 entry's P8 ruling and amend the run's clock, which the
+2026-12-15 entry set and the 2026-12-16 entry amended, for the agent alone. Kyle chose the
+grant below after a security review of the token's shape. No agent has shipped, and none of the
+grant is built.
+
+- **P8, a grant held in process, not a token for each run.** A run acts for the person who
+  asked through a grant. A grant is an object built in memory that names the account, the
+  acting organization, the session that started the run, the read permissions the person held
+  when it started, a deadline and the run. The dispatcher puts the grant in the in-process
+  request's scope and sends no `Authorization` header. The API's sign-in gains a third branch,
+  beside a session and a token, for a request that carries a grant. Nothing arriving over the
+  network can put an object in a request's scope, the property the in-process dispatch already
+  rests on to mark its own requests. This is the path with no token that the 2026-12-18 entry
+  did not choose.
+- **P8, what each call checks.** On every call, the grant's branch rereads the account, its
+  credential generation, the person's membership and roles in that tenant, and the session that
+  started the run. A call has only those of the person's current permissions that the grant
+  also holds. It refuses the call once the account is not active, its credential generation is
+  no longer the one the run started under, or that session is missing, revoked or expired. So a
+  disable, an administrator's reset and the person's own password change each end a run at its
+  next call, and so does the end of that session, such as a sign-out. Rereading the session is
+  one more read a call, at most 16 a run. The grant is accepted only for GET requests to the
+  routes that the tools on the 2026-12-16 entry's list call.
+- **P8, the audit trail.** A run writes one audit record at its start, before its first call,
+  and each of its calls carries an actor of its own, labelled by the run and never by a name a
+  person chose; the names of that record's action and of that actor's type are still open, as
+  the end of this entry says.
+- **P8, no token.** There is no token row and no secret. So nothing is stored, nothing can be
+  returned by an API or listed or counted among the person's tokens, and nothing has to be kept
+  out of the logs. The token's expiry in minutes becomes the grant's deadline, below. The
+  token's revocation when the run ends becomes the grant being marked ended then and refused
+  from then on.
+- **P8, who may ask.** Only a signed-in session can ask the agent. A personal API token cannot.
+  The Mac app signs in with a session, so it is unaffected. A person who holds none of the read
+  permissions the tools need starts no run, and the grant's branch refuses an empty set of
+  permissions itself.
+- **P8, the grant's lifetime.** It is computed from the run's clock, the tool timeout and 30
+  seconds of slack. With the clock below that is 180 seconds: 120, plus 30, plus 30. A test
+  fails if either constant moves and the lifetime no longer covers them.
+- **P7, the clock.** 120 seconds for every run, whether a person is waiting on it or a standing
+  order started it, in place of 60 seconds. The three counts stand: 8 model calls, 16 tool
+  calls and 100,000 input tokens. The rest of the 2026-12-16 entry's P7 ruling stands: the
+  clock counts only the product's working time, and each model call has the product's 120
+  seconds or what is left of the run, whichever is less. The reason was measured, with a second
+  model in use on the same model server. There, the 60 seconds stopped one listed model in 10
+  runs of 28. In 27 of its 28 runs the server held none of that model's prompt, so the run
+  first read its instructions and tool definitions afresh, for 37 to 55 seconds before its
+  first tool call. That case is measured again at 120 seconds before the number is relied on.
+
+Three points stay open and come back to Kyle: the name of the audit action that records a run's
+start, the name of the actor type that a run's calls carry, and how a standing order's run is
+granted, since it has no session to start from. The value of the daily token budget stays open
+from the 2026-12-18 entry.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
