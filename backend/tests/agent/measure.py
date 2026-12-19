@@ -15,7 +15,14 @@ and unloaded at the end, so each window starts with an empty prompt cache. A win
 quiet server: nothing loaded, and no request in Ollama's own log for ten minutes but this harness's.
 It counts as alone only if that log, for the window, holds the harness's requests and no other
 (`alone`); a baseline window that was not alone is kept under another name and run again. The
-harness never unloads a model while the log shows another client.
+harness never unloads a model while the log shows a client that is not its own.
+
+Two arms put a second client of the harness's own beside the runs (`Server.second_client`): a
+made-up prompt of about 500 tokens, begun six seconds after the last or when that one ends, to the other
+model or to the same one. In the same-model arm that client also asks the server, with every
+`UNLOAD_EVERY`th prompt, to unload the model the runs are using, so a run there may find it gone and
+wait for it to start again: that is what the arm is for. The `cold` arm unloads too, the harness
+itself before each run, and only while the log shows no client but its own.
 
 Kept under `measured/`: a JSON line for each run (`runs/`), a file for each window (`windows/`),
 the expected answers, `environment.json` and `spike.json`. `measure_report.py` writes the report
@@ -53,7 +60,7 @@ from app.agent import run
 from app.agent.answer import ToolResult, check_answer
 from app.agent.bridge import TOOL_TIMEOUT_SECONDS, ToolBridge, definitions, offered
 from tests.agent import seed
-from tests.agent.measure_report import expected_of, graded
+from tests.agent.measure_report import UNLOAD_EVERY, expected_of, graded, replies
 from tests.agent.questions import QUESTIONS, Question
 from tests.agent.reader import _SCOPE, Reader
 from tests.agent.scorer import Expected, score, score_answer, score_trail
@@ -63,7 +70,10 @@ OUT = Path(__file__).parent / "measured" / "2026-12"
 LOG = Path.home() / ".ollama" / "logs" / "server.log"
 TUNED = frozenset("q01 q06 q07 q24 q25 q26".split())  # noqa: SIM905 — the six the instructions were tuned on
 FIRST = {1: "q01", 2: "q11", 3: "q21"}  # where a pass of all 28 begins: three different first runs after a load
-NOT_QUIET, SHARED = 75, 76  # a window's exit codes: it did not start; it ran and was not alone
+# A window's exit codes: it did not start; it ran and was not alone. Neither is a status `lockf` gives for itself
+# (75 is its lock timed out), a shell's, or Python's for a fault.
+NOT_QUIET, SHARED = 20, 21
+THROWAWAY = ("_measure",)  # how a database's name must end for the command line to seed and clear it
 SPIKE_TAG, SPIKE_FILES = "spike-agent-tool-calls-2026-12", ("ollama-qwen4-35b-a3b.hand.jsonl", "ollama-qwen3.8-27b.hand.jsonl")
 SMALL = "qwen3.8:27b-mlx"
 
@@ -242,9 +252,12 @@ def pages(results: Sequence[ToolResult]) -> dict:
     return {"more_remained": more, "next_asked": asked, "inside_a_record": inside}
 
 
-def without_refused(proposed: str, results: Sequence[ToolResult], expected: Expected) -> dict:
+def without_refused(
+    proposed: str, results: Sequence[ToolResult], expected: Expected, said: Sequence[tuple[str, bool]] = ()
+) -> dict:
     """The check again on what the model was given, then with each refused fact left out in turn until it
-    passes or refuses the answer whole. `agrees` is the first reason, for comparing with the run's own."""
+    passes or refuses the answer whole. `agrees` is the first reason, for comparing with the run's own.
+    `said` is the run's replies, read for a forbidden term as a kept run's are."""
     checked = check_answer(proposed, results)
     agrees, left_out, tool = checked.refusal.reason if checked.refusal else None, 0, None
     while checked.refusal and checked.refusal.fact:
@@ -255,7 +268,7 @@ def without_refused(proposed: str, results: Sequence[ToolResult], expected: Expe
         left_out += 1
         proposed = json.dumps(answer, ensure_ascii=False)
         checked = check_answer(proposed, results)
-    verdict = score_answer(checked.facts, checked.likely_cause.text if checked.likely_cause else None, expected)
+    verdict = score_answer(checked.facts, checked.likely_cause.text if checked.likely_cause else None, expected, said)
     passes = checked.outcome == "answered"
     return {
         "agrees": agrees,
@@ -311,7 +324,7 @@ def run_record(
     record["right"] = graded(record, expected)  # as the report grades it again from this line
     if record["refusal"]:
         final = next((call.get("text", "") for call in reversed(calls) if "text" in call), "")
-        record["without_refused"] = without_refused(run._object_text(final)[0], results, expected)
+        record["without_refused"] = without_refused(run._object_text(final)[0], results, expected, replies(record))
     return record
 
 
@@ -444,15 +457,18 @@ class Server:
                 await asyncio.wait_for(self.stop.wait(), max(0.0, 6 - (time.monotonic() - clock)))
 
 
-def guard() -> None:
-    """The fleet's seed clears its tenant and the vulnerability library, so only a throwaway database on this Mac."""
+def guard(endings: tuple[str, ...] = THROWAWAY) -> str:
+    """The fleet's seed clears its tenant and the vulnerability library, so only a throwaway database
+    on this Mac: one whose name ends as `endings` says. Returns the name, which a window keeps. The
+    command line takes `_measure` alone; a test of a window names its own test database's ending."""
     from sqlalchemy.engine import make_url
 
     from app.core.config import settings
 
     url = make_url(settings.database_url)
-    if url.host not in ("localhost", "127.0.0.1") or not (url.database or "").endswith(("_measure", "_test")):
-        raise SystemExit("the harness runs only against a loopback database whose name ends in _measure or _test")
+    if url.host not in ("localhost", "127.0.0.1") or not (url.database or "").endswith(endings):
+        raise SystemExit(f"the harness runs only against a loopback database whose name ends in {' or '.join(endings)}")
+    return url.database
 
 
 def git(*words: str) -> str:
@@ -546,15 +562,17 @@ async def window(
     log: Path | None = LOG,
     measured_at: str | None = None,
     raw: Path | None = None,
+    database: tuple[str, ...] = THROWAWAY,
 ) -> int:
-    """One window, as the module's docstring describes it. Returns 0, NOT_QUIET or SHARED."""
+    """One window, as the module's docstring describes it. Returns 0, NOT_QUIET or SHARED.
+    `database` is how the database's name must end (`guard`)."""
     from app.core.bootstrap import bootstrap_tenants
     from app.core.database import init_db, session_for_tenant, unscoped_session
     from app.main import app
     from app.models.schema import AIUsageAttempt, ShareLog
 
     arm = ARMS[name]
-    guard()
+    seeded_in = guard(database)
     server, measured_at, began = server or Server(), measured_at or head(), datetime.now(UTC)
 
     def lines() -> list[str]:
@@ -597,6 +615,7 @@ async def window(
         next(m for m in run.AGENT_MODELS if m != model),
     )
     load_seconds, second, permissions, found, fault = None, None, None, {}, None
+    unload_every = UNLOAD_EVERY if arm.beside == "same" else None
     async with seed.seeded() as seeded:
         operator = Reader(app, seeded.grant)
         try:
@@ -620,9 +639,7 @@ async def window(
             if not arm.cold:
                 load_seconds = await server.load(model)
             if arm.beside:
-                second = asyncio.create_task(
-                    server.second_client(other if arm.beside == "other" else model, 10 if arm.beside == "same" else None)
-                )
+                second = asyncio.create_task(server.second_client(other if arm.beside == "other" else model, unload_every))
             for turn, (place, qid) in ((turn, each) for turn in range(1, arm.rounds + 1) for each in enumerate(ids, start=1)):
                 try:
                     question = by_id[qid]
@@ -704,7 +721,10 @@ async def window(
             "offered": len(can),
             "viewer": arm.viewer,
             "runs": len(records),
-            "second_client": {"asked": arm.beside, "prompts": server.second} if arm.beside else None,
+            "database": seeded_in,  # its name alone: never the address, the account or the password
+            "second_client": (
+                {"asked": arm.beside, "prompts": server.second, "unload_every": unload_every} if arm.beside else None
+            ),
             "own_requests": own,
             "unloaded_at_end": unloaded,
             "left_at": left_at.isoformat(),
