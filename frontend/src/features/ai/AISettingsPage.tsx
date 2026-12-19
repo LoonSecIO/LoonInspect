@@ -66,42 +66,52 @@ const AI_FLAG = "ai_features";
  * whenever what is saved for it changes (`stamp`). `check` asks the server to measure the window.
  * `settle` is what Save calls: it reads, and measures only when the window has no measurement for
  * the card as it now stands, so a Save that changed nothing about the endpoint sends fm serve
- * nothing. A failure replaces the last verdict; nothing reads as met after one.
+ * nothing. A failure replaces the last verdict; nothing reads as met after one. A check's answer
+ * always lands: it is the card as the server holds it when the check ends, so it is newer than
+ * any read that started while the check ran, and such a read does not put back what it found.
  */
 function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   const copy = appleRequirementsCopy(locale);
   const [reading, setReading] = useState<AppleReading>(null);
   const [checking, setChecking] = useState(false);
-  // Only the newest answer lands: a slow first read must not put back what a check replaced.
+  // Only the newest answer lands: a slow first read must not put back what a newer one replaced.
   const asks = useRef(0);
+  // While a check runs, a read's answer is older than the check's will be, so it does not land.
+  const checkRunning = useRef(false);
 
-  function land(ask: number, body: unknown, fallback: string): AppleRequirements | null {
+  function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
     const requirements = isAppleRequirements(body) ? body : null;
-    if (ask === asks.current) setReading(requirements ? { requirements } : { failure: fallback });
+    if (lands) setReading(requirements ? { requirements } : { failure: fallback });
     return requirements;
   }
 
-  function fail(ask: number, error: unknown, fallback: string) {
-    if (ask === asks.current) setReading({ failure: error instanceof ApiError && error.detail ? error.detail : fallback });
+  function fail(lands: boolean, error: unknown, fallback: string) {
+    if (lands) setReading({ failure: error instanceof ApiError && error.detail ? error.detail : fallback });
     return null;
   }
 
   function read(): Promise<AppleRequirements | null> {
     const ask = ++asks.current;
+    const newest = () => ask === asks.current && !checkRunning.current;
     return getAppleRequirements().then(
-      (body) => land(ask, body, copy.loadFailed),
-      (error: unknown) => fail(ask, error, copy.loadFailed)
+      (body) => land(newest(), body, copy.loadFailed),
+      (error: unknown) => fail(newest(), error, copy.loadFailed)
     );
   }
 
   async function check(): Promise<void> {
-    const ask = ++asks.current;
+    checkRunning.current = true;
     setChecking(true);
     try {
-      land(ask, await checkAppleRequirements(), copy.checkFailed);
+      const body = await checkAppleRequirements();
+      // A read still in flight was asked before this answer was made, so it is the older one.
+      asks.current += 1;
+      land(true, body, copy.checkFailed);
     } catch (error) {
-      fail(ask, error, copy.checkFailed);
+      asks.current += 1;
+      fail(true, error, copy.checkFailed);
     } finally {
+      checkRunning.current = false;
       setChecking(false);
     }
   }

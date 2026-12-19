@@ -21,6 +21,22 @@ export interface AppleRequirementsCopy {
   measurementError: (reason: string) => string;
 }
 
+// Where an operator states the Mac's version and chip, and how the statement takes effect. A
+// container cannot read its host. The Mac app reads its own Mac, and needs a statement only
+// when its card names another machine.
+const envEnglish =
+  "For a container, that is the deployment's .env, applied with docker compose up -d. For the Mac app, it is ~/Library/Application Support/LoonInspect/.env, applied by quitting and reopening LoonInspect.";
+const envGerman =
+  "Bei einem Container ist das die .env der Installation, übernommen mit docker compose up -d. Bei der Mac-App ist es ~/Library/Application Support/LoonInspect/.env, übernommen durch Beenden und erneutes Öffnen von LoonInspect.";
+const readsOnlyEnglish =
+  "It reads it only when LoonInspect runs on that Mac outside a container and this card's base URL is 127.0.0.1 or localhost.";
+const readsOnlyGerman =
+  "Das geht nur, wenn LoonInspect auf diesem Mac außerhalb eines Containers läuft und die Basis-URL dieser Karte 127.0.0.1 oder localhost ist.";
+const countsForEnglish =
+  "A statement counts only for the endpoint it names: APPLE_FM_HOST_ENDPOINT must be exactly this card's base URL, and APPLE_FM_HOST_REACH must be this card's host reach (docker_desktop when neither says otherwise). Correct the .env or the card.";
+const countsForGerman =
+  "Eine Angabe zählt nur für den Endpunkt, den sie nennt: APPLE_FM_HOST_ENDPOINT muss genau die Basis-URL dieser Karte sein und APPLE_FM_HOST_REACH der Hostzugriff dieser Karte (docker_desktop, wenn keines von beiden etwas anderes sagt). Korrigieren Sie die .env oder die Karte.";
+
 export const appleRequirementsEnglish: AppleRequirementsCopy = {
   heading: "Requirements",
   intro:
@@ -42,7 +58,11 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
     macos_unreadable: () =>
       "LoonInspect could not read this Mac's macOS version. Run sw_vers -productVersion in Terminal. If it prints a version, quit and reopen LoonInspect, then choose Check requirements.",
     macos_not_stated: () =>
-      "LoonInspect runs in a container and cannot read the macOS version of the Mac that runs fm serve. On that Mac, run sw_vers -productVersion. In the deployment's .env, set APPLE_FM_HOST_VERSION to the result and APPLE_FM_HOST_ENDPOINT to this card's base URL, then run docker compose up -d.",
+      `LoonInspect cannot read the macOS version of the Mac that runs fm serve. ${readsOnlyEnglish} Otherwise the version is stated in LoonInspect's .env: on that Mac, run sw_vers -productVersion, then set APPLE_FM_HOST_VERSION to what it prints and APPLE_FM_HOST_ENDPOINT to this card's base URL. ${envEnglish}`,
+    macos_stated_elsewhere: () =>
+      `LoonInspect's .env states a macOS version for another endpoint, so it does not count for this card. ${countsForEnglish} ${envEnglish}`,
+    macos_statement_unreadable: (check) =>
+      `APPLE_FM_HOST_VERSION is set to "${check.value}", which LoonInspect cannot read as a macOS version. On the Mac that runs fm serve, run sw_vers -productVersion and set APPLE_FM_HOST_VERSION in LoonInspect's .env to exactly what it prints, for example 27.2. ${envEnglish}`,
     chip_ok: (check) =>
       check.source === "this_mac"
         ? `${check.value}: M2 or newer. Read from this Mac.`
@@ -52,11 +72,17 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
     chip_unreadable: () =>
       "LoonInspect could not read this Mac's chip. Run sysctl -n machdep.cpu.brand_string in Terminal. If it prints a name such as Apple M2, quit and reopen LoonInspect, then choose Check requirements.",
     chip_not_stated: () =>
-      "LoonInspect runs in a container and cannot read the chip of the Mac that runs fm serve. On that Mac, run sysctl -n machdep.cpu.brand_string. In the deployment's .env, set APPLE_FM_HOST_CHIP to the result, for example Apple M2 Pro, then run docker compose up -d.",
+      `LoonInspect cannot read the chip of the Mac that runs fm serve. ${readsOnlyEnglish} Otherwise the chip is stated in LoonInspect's .env: on that Mac, run sysctl -n machdep.cpu.brand_string, then set APPLE_FM_HOST_CHIP to what it prints, for example Apple M2 Pro, and APPLE_FM_HOST_ENDPOINT to this card's base URL. ${envEnglish}`,
+    chip_stated_elsewhere: () =>
+      `LoonInspect's .env states a chip for another endpoint, so it does not count for this card. ${countsForEnglish} ${envEnglish}`,
+    chip_statement_unreadable: (check) =>
+      `APPLE_FM_HOST_CHIP is set to "${check.value}", which LoonInspect cannot read as a chip name. On the Mac that runs fm serve, run sysctl -n machdep.cpu.brand_string and set APPLE_FM_HOST_CHIP in LoonInspect's .env to exactly what it prints, for example Apple M2 Pro. ${envEnglish}`,
     window_ok: (_check, measured) =>
       measured ? `Context window: at least 8,192 tokens. Measured ${measured}.` : "Context window: at least 8,192 tokens.",
     window_not_measured: () =>
       "The context window has not been measured for this base URL, model, macOS version and chip. Choose Check requirements. LoonInspect sends fm serve three made-up requests, the largest of 8,192 tokens, with nothing from your fleet in them, and records whether fm serve accepted the largest. This can take a minute.",
+    window_waits: () =>
+      "Not measured, because another requirement above is not met. LoonInspect sends fm serve nothing until the macOS version and the chip are both met. Once they are, choose Check requirements.",
     window_too_small: () =>
       "fm serve refused a made-up request of 8,192 tokens, so its context window is smaller than 8,192 tokens. Apple gives that window to an M2 or newer chip on macOS 27.2 or later: check both on the Mac that runs fm serve, then choose Check requirements. Or choose another provider."
   },
@@ -85,7 +111,11 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
     macos_unreadable: () =>
       "LoonInspect konnte die macOS-Version dieses Macs nicht lesen. Führen Sie im Terminal sw_vers -productVersion aus. Wird eine Version ausgegeben, beenden und öffnen Sie LoonInspect erneut und wählen Sie dann „Voraussetzungen prüfen“.",
     macos_not_stated: () =>
-      "LoonInspect läuft in einem Container und kann die macOS-Version des Macs, auf dem fm serve läuft, nicht lesen. Führen Sie auf diesem Mac sw_vers -productVersion aus. Tragen Sie in der .env der Installation das Ergebnis als APPLE_FM_HOST_VERSION und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT ein und führen Sie dann docker compose up -d aus.",
+      `LoonInspect kann die macOS-Version des Macs, auf dem fm serve läuft, nicht lesen. ${readsOnlyGerman} Andernfalls wird die Version in der .env von LoonInspect angegeben: Führen Sie auf diesem Mac sw_vers -productVersion aus und tragen Sie dann die Ausgabe als APPLE_FM_HOST_VERSION und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT ein. ${envGerman}`,
+    macos_stated_elsewhere: () =>
+      `Die .env von LoonInspect gibt eine macOS-Version für einen anderen Endpunkt an; für diese Karte zählt sie nicht. ${countsForGerman} ${envGerman}`,
+    macos_statement_unreadable: (check) =>
+      `APPLE_FM_HOST_VERSION steht auf „${check.value}“; das kann LoonInspect nicht als macOS-Version lesen. Führen Sie auf dem Mac, auf dem fm serve läuft, sw_vers -productVersion aus und tragen Sie in der .env von LoonInspect genau die Ausgabe als APPLE_FM_HOST_VERSION ein, zum Beispiel 27.2. ${envGerman}`,
     chip_ok: (check) =>
       check.source === "this_mac"
         ? `${check.value}: M2 oder neuer. Von diesem Mac gelesen.`
@@ -95,11 +125,17 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
     chip_unreadable: () =>
       "LoonInspect konnte den Chip dieses Macs nicht lesen. Führen Sie im Terminal sysctl -n machdep.cpu.brand_string aus. Wird ein Name wie Apple M2 ausgegeben, beenden und öffnen Sie LoonInspect erneut und wählen Sie dann „Voraussetzungen prüfen“.",
     chip_not_stated: () =>
-      "LoonInspect läuft in einem Container und kann den Chip des Macs, auf dem fm serve läuft, nicht lesen. Führen Sie auf diesem Mac sysctl -n machdep.cpu.brand_string aus. Tragen Sie in der .env der Installation das Ergebnis, zum Beispiel Apple M2 Pro, als APPLE_FM_HOST_CHIP ein und führen Sie dann docker compose up -d aus.",
+      `LoonInspect kann den Chip des Macs, auf dem fm serve läuft, nicht lesen. ${readsOnlyGerman} Andernfalls wird der Chip in der .env von LoonInspect angegeben: Führen Sie auf diesem Mac sysctl -n machdep.cpu.brand_string aus und tragen Sie dann die Ausgabe, zum Beispiel Apple M2 Pro, als APPLE_FM_HOST_CHIP und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT ein. ${envGerman}`,
+    chip_stated_elsewhere: () =>
+      `Die .env von LoonInspect gibt einen Chip für einen anderen Endpunkt an; für diese Karte zählt er nicht. ${countsForGerman} ${envGerman}`,
+    chip_statement_unreadable: (check) =>
+      `APPLE_FM_HOST_CHIP steht auf „${check.value}“; das kann LoonInspect nicht als Chipnamen lesen. Führen Sie auf dem Mac, auf dem fm serve läuft, sysctl -n machdep.cpu.brand_string aus und tragen Sie in der .env von LoonInspect genau die Ausgabe als APPLE_FM_HOST_CHIP ein, zum Beispiel Apple M2 Pro. ${envGerman}`,
     window_ok: (_check, measured) =>
       measured ? `Kontextfenster: mindestens 8.192 Token. Gemessen am ${measured}.` : "Kontextfenster: mindestens 8.192 Token.",
     window_not_measured: () =>
       "Das Kontextfenster wurde für diese Basis-URL, dieses Modell, diese macOS-Version und diesen Chip noch nicht gemessen. Wählen Sie „Voraussetzungen prüfen“. LoonInspect sendet fm serve drei erfundene Anfragen, die nichts aus Ihrer Flotte enthalten, die größte mit 8.192 Token, und hält fest, ob fm serve die größte angenommen hat. Das kann eine Minute dauern.",
+    window_waits: () =>
+      "Nicht gemessen, weil eine andere Voraussetzung oben nicht erfüllt ist. LoonInspect sendet nichts an fm serve, solange die macOS-Version und der Chip nicht beide erfüllt sind. Wählen Sie danach „Voraussetzungen prüfen“.",
     window_too_small: () =>
       "fm serve hat eine erfundene Anfrage mit 8.192 Token abgelehnt; sein Kontextfenster ist also kleiner als 8.192 Token. Apple stellt dieses Fenster auf einem M2 oder neueren Chip ab macOS 27.2 bereit: Prüfen Sie beides auf dem Mac, auf dem fm serve läuft, und wählen Sie dann „Voraussetzungen prüfen“. Oder wählen Sie einen anderen Anbieter."
   },

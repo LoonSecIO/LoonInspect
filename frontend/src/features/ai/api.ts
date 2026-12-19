@@ -175,9 +175,9 @@ export function deleteConfig(provider: Provider): Promise<void> {
 export const APPLE_CHECK_NAMES = ["macos", "chip", "window"] as const;
 export const APPLE_CHECK_STATES = ["pass", "fail", "unverified"] as const;
 export const APPLE_CHECK_CODES = [
-  "macos_ok", "macos_too_old", "macos_unreadable", "macos_not_stated",
-  "chip_ok", "chip_too_old", "chip_unreadable", "chip_not_stated",
-  "window_ok", "window_not_measured", "window_too_small"
+  "macos_ok", "macos_too_old", "macos_unreadable", "macos_not_stated", "macos_stated_elsewhere", "macos_statement_unreadable",
+  "chip_ok", "chip_too_old", "chip_unreadable", "chip_not_stated", "chip_stated_elsewhere", "chip_statement_unreadable",
+  "window_ok", "window_not_measured", "window_waits", "window_too_small"
 ] as const;
 
 export interface AppleCheck {
@@ -228,8 +228,10 @@ export function getAppleRequirements(signal?: AbortSignal): Promise<unknown> {
   return apiRequest<unknown>("/system/ai/apple/requirements", { signal });
 }
 
-/** Check requirements: the backend measures the window through fm serve with made-up words and
- *  keeps the verdict on the saved card. Three requests, so it can take a minute. */
+/** Check requirements: the backend reads the version and chip again and, when both pass, measures
+ *  the window through fm serve with made-up words and keeps the verdict on the saved card. Three
+ *  requests, five when fm serve refuses the largest, so it can take a minute. The answer is the
+ *  card as it is saved when the check ends, which is what the next read returns. */
 export function checkAppleRequirements(): Promise<unknown> {
   return apiRequest<unknown>("/system/ai/apple/requirements/check", { method: "POST" });
 }

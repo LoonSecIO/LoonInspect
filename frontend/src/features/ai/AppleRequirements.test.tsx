@@ -26,6 +26,8 @@ const macos = check("macos", "pass", "macos_ok", { value: "27.2", source: "this_
 const chip = check("chip", "pass", "chip_ok", { value: "Apple M2", source: "this_mac" });
 const measured = check("window", "pass", "window_ok", { measuredAt: MEASURED });
 const unmeasured = check("window", "unverified", "window_not_measured");
+// What the server sends for the window while the version or the chip is not met: it is not measured.
+const waits = check("window", "unverified", "window_waits");
 const reading = (checks: AppleCheck[], more: Partial<AppleRequirements> = {}): AppleRequirements => ({
   saved: true, native: true, met: checks.every((entry) => entry.state === "pass"), checks, measurementError: null, ...more
 });
@@ -76,10 +78,10 @@ describe("the Requirements block", () => {
   it.each([
     [check("macos", "fail", "macos_too_old", { value: "27.1" }), /^macOS 27\.1 is older than 27\.2\. Update macOS on the Mac that runs fm serve/, /^macOS 27\.1 ist älter als 27\.2\./],
     [check("macos", "unverified", "macos_unreadable"), /could not read this Mac's macOS version\. Run sw_vers -productVersion/, /Führen Sie im Terminal sw_vers -productVersion aus/],
-    [check("macos", "unverified", "macos_not_stated"), /set APPLE_FM_HOST_VERSION to the result and APPLE_FM_HOST_ENDPOINT to this card's base URL/, /das Ergebnis als APPLE_FM_HOST_VERSION und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT/],
+    [check("macos", "unverified", "macos_not_stated"), /^LoonInspect cannot read the macOS version of the Mac that runs fm serve\..*set APPLE_FM_HOST_VERSION to what it prints and APPLE_FM_HOST_ENDPOINT to this card's base URL\./, /die Ausgabe als APPLE_FM_HOST_VERSION und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT/],
     [check("chip", "fail", "chip_too_old", { value: "Apple M1 Pro" }), /^Apple M1 Pro is not an M2 or newer M-series chip\. This cannot be changed on this Mac\. Choose another provider/, /^Apple M1 Pro ist kein M2 oder neuerer Chip der M-Reihe\./],
     [check("chip", "unverified", "chip_unreadable"), /Run sysctl -n machdep\.cpu\.brand_string in Terminal/, /Führen Sie im Terminal sysctl -n machdep\.cpu\.brand_string aus/],
-    [check("chip", "unverified", "chip_not_stated"), /set APPLE_FM_HOST_CHIP to the result, for example Apple M2 Pro/, /zum Beispiel Apple M2 Pro, als APPLE_FM_HOST_CHIP/],
+    [check("chip", "unverified", "chip_not_stated"), /^LoonInspect cannot read the chip of the Mac that runs fm serve\..*set APPLE_FM_HOST_CHIP to what it prints, for example Apple M2 Pro, and APPLE_FM_HOST_ENDPOINT to this card's base URL\./, /zum Beispiel Apple M2 Pro, als APPLE_FM_HOST_CHIP und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT/],
     [unmeasured, /has not been measured for this base URL, model, macOS version and chip\. Choose Check requirements\. LoonInspect sends fm serve three made-up requests, the largest of 8,192 tokens, with nothing from your fleet in them, and records whether fm serve accepted the largest\./, /noch nicht gemessen\. Wählen Sie „Voraussetzungen prüfen“\. LoonInspect sendet fm serve drei erfundene Anfragen, die nichts aus Ihrer Flotte enthalten, die größte mit 8\.192 Token, und hält fest, ob fm serve die größte angenommen hat\./],
     [check("window", "fail", "window_too_small"), /^fm serve refused a made-up request of 8,192 tokens, so its context window is smaller than 8,192 tokens\..*Or choose another provider\.$/, /kleiner als 8\.192 Token\..*Oder wählen Sie einen anderen Anbieter\.$/]
   ])("says which requirement failed and what to do: $0.code", (failed, english, german) => {
@@ -95,7 +97,7 @@ describe("the Requirements block", () => {
   });
 
   it("has words in both languages for every code the server can send", () => {
-    expect(APPLE_CHECK_CODES).toHaveLength(11);
+    expect(APPLE_CHECK_CODES).toHaveLength(16);
     expect(Object.keys(appleRequirementsEnglish.lines).sort()).toEqual([...APPLE_CHECK_CODES].sort());
     expect(Object.keys(appleRequirementsGerman.lines).sort()).toEqual([...APPLE_CHECK_CODES].sort());
     for (const code of APPLE_CHECK_CODES) {
@@ -104,6 +106,68 @@ describe("the Requirements block", () => {
       expect(english.length).toBeGreaterThan(20);
       expect(appleRequirementsGerman.lines[code](sample, "heute")).not.toBe(english);
     }
+  });
+
+  it.each([
+    ["en", appleRequirementsEnglish, "Not verified"],
+    ["de", appleRequirementsGerman, "Nicht geprüft"]
+  ] as const)("says that the window waits for the other two, and why nothing is sent: %s", (locale, copy, state) => {
+    block(reading([check("macos", "fail", "macos_too_old", { value: "26.4", source: "statement" }), chip, waits]), locale);
+    const line = copy.lines.window_waits(waits, null);
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(line).toMatch(locale === "en" ? /^Not measured, because another requirement above is not met\./ : /^Nicht gemessen, weil eine andere Voraussetzung oben nicht erfüllt ist\./);
+    expect(line).toMatch(/fm serve/);
+    // It is no verdict on the window: not "Not met", and no word of a measurement that failed.
+    expect(screen.getAllByText(state)).toHaveLength(1);
+    expect(line).not.toMatch(/8[.,]192/);
+  });
+
+  it.each([
+    ["en", appleRequirementsEnglish, "container", /LoonInspect's \.env/],
+    ["de", appleRequirementsGerman, "Container", /\.env von LoonInspect/]
+  ] as const)("tells a missing statement, one about another endpoint and one it cannot read apart: %s", (_locale, copy, container, env) => {
+    const stated = (name: "macos" | "chip", code: AppleCheck["code"], value: string | null = null) =>
+      copy.lines[code](check(name, "unverified", code, value === null ? {} : { value, source: "statement" }), null);
+    const lines = {
+      macosMissing: stated("macos", "macos_not_stated"),
+      chipMissing: stated("chip", "chip_not_stated"),
+      macosElsewhere: stated("macos", "macos_stated_elsewhere"),
+      chipElsewhere: stated("chip", "chip_stated_elsewhere"),
+      macosUnreadable: stated("macos", "macos_statement_unreadable", "27.2 beta"),
+      chipUnreadable: stated("chip", "chip_statement_unreadable", "M2Pro")
+    };
+    expect(new Set(Object.values(lines)).size).toBe(6);
+    for (const line of Object.values(lines)) {
+      // Shown in a container and in the Mac app whose card names another machine: it says where
+      // the statement goes for each, and never that LoonInspect runs in a container.
+      expect(line).not.toMatch(/runs in a container|läuft in einem Container/);
+      expect(line).toMatch(env);
+      expect(line).toContain(container);
+      expect(line).toContain("~/Library/Application Support/LoonInspect/.env");
+      expect(line).toContain("docker compose up -d");
+    }
+    // Nothing stated: the command to run and both settings to set.
+    expect(lines.macosMissing).toContain("sw_vers -productVersion");
+    expect(lines.macosMissing).toContain("APPLE_FM_HOST_VERSION");
+    expect(lines.macosMissing).toContain("APPLE_FM_HOST_ENDPOINT");
+    expect(lines.chipMissing).toContain("sysctl -n machdep.cpu.brand_string");
+    expect(lines.chipMissing).toContain("APPLE_FM_HOST_CHIP");
+    expect(lines.chipMissing).toContain("APPLE_FM_HOST_ENDPOINT");
+    // Stated for another endpoint: the two settings that decide which endpoint a statement is about.
+    for (const line of [lines.macosElsewhere, lines.chipElsewhere]) {
+      expect(line).toContain("APPLE_FM_HOST_ENDPOINT");
+      expect(line).toContain("APPLE_FM_HOST_REACH");
+      expect(line).not.toContain("sw_vers");
+    }
+    // Stated and unreadable: what was typed, and the command that prints the right form.
+    expect(lines.macosUnreadable).toContain("27.2 beta");
+    expect(lines.macosUnreadable).toContain("sw_vers -productVersion");
+    expect(lines.macosUnreadable).toMatch(/27\.2[.,]? /);
+    expect(lines.chipUnreadable).toContain("M2Pro");
+    expect(lines.chipUnreadable).toContain("sysctl -n machdep.cpu.brand_string");
+    expect(lines.chipUnreadable).toContain("Apple M2 Pro");
+    // A statement that cannot be read is not a chip that fails.
+    expect(lines.chipUnreadable).not.toMatch(/cannot be changed|lässt sich auf diesem Mac nicht ändern/);
   });
 
   it("gives the server's reason when the window could not be measured, and leaves the last verdict up", () => {
@@ -193,9 +257,10 @@ const calls = (path: string) => vi.mocked(apiRequest).mock.calls.filter(([asked]
 
 describe("the Apple card in Settings", () => {
   it("does not send while a requirement is unmet, and leaves the other card as it is", async () => {
-    const failing = reading([macos, check("chip", "fail", "chip_too_old", { value: "Apple M1" }), unmeasured]);
+    const failing = reading([macos, check("chip", "fail", "chip_too_old", { value: "Apple M1" }), waits]);
     page(failing);
     expect(await screen.findByText(/^Apple M1 is not an M2 or newer M-series chip\./)).toBeTruthy();
+    expect(screen.getByText(/^Not measured, because another requirement above is not met\./)).toBeTruthy();
     expect(button("Send").disabled).toBe(true);
     expect(screen.getByText("Sending to this card needs all three requirements above to be met.")).toBeTruthy();
     // Save, Remove and Load models are not requirements' business.
@@ -240,6 +305,57 @@ describe("the Apple card in Settings", () => {
     expect(button("Send").disabled).toBe(false);
   });
 
+  it("keeps the check's answer when the card is left and shown again while it measures", async () => {
+    let finish!: (value: AppleRequirements) => void;
+    const pending = new Promise<AppleRequirements>((done) => { finish = done; });
+    page(reading([macos, chip, unmeasured]), () => pending);
+    await screen.findByText(/has not been measured/);
+    fireEvent.click(button("Check requirements"));
+    await screen.findByText("Measuring the context window…");
+    expect(calls(REQUIREMENTS)).toHaveLength(1);
+
+    // Another card and back: the Apple card is read again, and the server still has no measurement.
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    await screen.findByDisplayValue(apple.baseUrl);
+    await waitFor(() => expect(calls(REQUIREMENTS)).toHaveLength(2));
+    expect(await screen.findByText("Measuring the context window…")).toBeTruthy();
+    expect(button("Send").disabled).toBe(true);
+
+    // The measurement ends. Its answer is newer than that read and is what the page shows.
+    await act(async () => { finish(met); await pending; });
+    expect(await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
+    expect(screen.queryByText(/has not been measured/)).toBeNull();
+    expect(screen.queryByText("Measuring the context window…")).toBeNull();
+    expect(button("Send").disabled).toBe(false);
+    expect(calls(CHECK)).toHaveLength(1);
+
+    // And a read after the check still lands: the card left and shown again reads the server.
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    await waitFor(() => expect(calls(REQUIREMENTS)).toHaveLength(3));
+    expect(await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
+  });
+
+  it("keeps the check's refusal when the card is left and shown again while it measures", async () => {
+    let refuse!: (error: unknown) => void;
+    const pending = new Promise<AppleRequirements>((_done, failed) => { refuse = failed; });
+    const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
+    page(reading([macos, chip, unmeasured]), () => pending);
+    await screen.findByText(/has not been measured/);
+    fireEvent.click(button("Check requirements"));
+    await screen.findByText("Measuring the context window…");
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    await waitFor(() => expect(calls(REQUIREMENTS)).toHaveLength(2));
+    await act(async () => { refuse(new ApiError(409, refusal)); await pending.catch(() => undefined); });
+    expect(await screen.findByText(refusal)).toBeTruthy();
+    expect(button("Send").disabled).toBe(true);
+  });
+
   it("shows the server's sentence when the check is refused, and nothing reads as met", async () => {
     const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
     page(reading([macos, chip, unmeasured]), () => { throw new ApiError(409, refusal); });
@@ -266,6 +382,16 @@ describe("the Apple card in Settings", () => {
     expect(calls(CHECK)).toHaveLength(1);
   });
 
+  it("measures nothing after a Save while the version or the chip is not met", async () => {
+    page(reading([check("macos", "fail", "macos_too_old", { value: "26.4", source: "statement" }), chip, waits]));
+    await screen.findByText(/^Not measured, because another requirement above is not met\./);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(screen.getByText("Saved on this server.")).toBeTruthy());
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(2));
+    expect(calls(CHECK)).toHaveLength(0);
+    expect(button("Send").disabled).toBe(true);
+  });
+
   it("reads the checks for an unsaved card and offers no measurement until it is saved", async () => {
     page(reading([macos, chip, unmeasured], { saved: false }), undefined, false);
     // The page opens on the saved card; the Apple card is chosen by hand.
@@ -280,8 +406,9 @@ describe("the Apple card in Settings", () => {
 
   it("reads the block in German when the app is in German", async () => {
     localStorage.setItem("locale", "de");
-    page(reading([check("macos", "fail", "macos_too_old", { value: "27.1" }), chip, unmeasured]));
+    page(reading([check("macos", "fail", "macos_too_old", { value: "27.1" }), chip, waits]));
     expect(await screen.findByText(/^macOS 27\.1 ist älter als 27\.2\./)).toBeTruthy();
+    expect(screen.getByText(/^Nicht gemessen, weil eine andere Voraussetzung oben nicht erfüllt ist\./)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Voraussetzungen" })).toBeTruthy();
     expect(screen.getByText("Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.")).toBeTruthy();
     expect(button("Senden").disabled).toBe(true);
