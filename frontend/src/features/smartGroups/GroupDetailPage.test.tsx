@@ -66,3 +66,15 @@ it.each([["Group unavailable.", words.unavailable], ["Group unavailable. Jamf de
     expect((await screen.findByRole("alert")).textContent).toContain(expected);
     expect(urls).toHaveLength(1);
   });
+
+it("leaves the keyboard on the chosen segment when All Macs in scope goes (#1195)", async () => {
+  open(Response.json(data));
+  const legend = (await screen.findAllByRole("button", { name: list.notMembers + " (1)" }))[1];
+  fireEvent.click(legend);
+  const all = await screen.findByRole("button", { name: words.all });
+  all.focus();
+  fireEvent.click(all);
+  expect(screen.queryByRole("button", { name: words.all })).toBeNull();
+  expect(document.activeElement).toBe(legend);
+  expect(legend.getAttribute("aria-pressed")).toBe("false");
+});

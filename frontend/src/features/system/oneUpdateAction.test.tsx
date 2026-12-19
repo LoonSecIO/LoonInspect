@@ -12,7 +12,7 @@ import { UpdateBanner } from "@/features/system/UpdateBanner";
 
 vi.mock("@/i18n/LocaleContext", async () => {
   const { en: t } = await import("@/i18n/en");
-  return { useLocale: () => ({ t }) };
+  return { useLocale: () => ({ t, locale: "en" }) };
 });
 const api = vi.hoisted(() => ({ getVersion: vi.fn(), getUpdateStatus: vi.fn() }));
 vi.mock("@/features/system/api", async (actual) => ({ ...(await actual<object>()), ...api }));

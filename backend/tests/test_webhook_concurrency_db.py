@@ -14,6 +14,7 @@ from app.core.database import engine, session_for_tenant
 from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.mdm import service
 from app.models.schema import Device, MdmConnection, ObservationSpan, Run
+from tests.deadline_fixtures import deadlines  # noqa: F401
 from tests.jamf_fake import FakeJamf
 from tests.test_webhook_runs_db import _post, _runs, connection, pytestmark  # noqa: F401
 
@@ -111,42 +112,46 @@ async def test_first_creation_is_serialized_and_an_older_read_cannot_win(db, con
 
 
 # The budget the pre-commit phases stall under. It races the work before the stall point —
-# tenant tier, scope, acquire, the aperture reads, the fetch — and that work takes under 20 ms
-# for `read` and under 60 ms for `write` even with the runner pinned to half a CPU beside two
-# full suites (measured 2026-10-14), so half a second is margin, not patience.
-_PRE_COMMIT_BUDGET_SECONDS = 0.5
+# tenant tier, scope, acquire, the aperture reads, the fetch — in real time, so it is far
+# longer than that work can take. No run waits for it: the stall spends all of it at once.
+# At half a second a loaded runner lost the race before `write` stalled (GitHub, 2026-12-18),
+# though the work had measured under 60 ms on half a CPU beside two full suites (2026-10-14).
+_PRE_COMMIT_BUDGET_SECONDS = 30
 
 
 @pytest.mark.parametrize("phase", ["read", "write", "after_commit"])
-async def test_optional_deadline_closes_the_run_and_releases_capacity(db, connection, jamf, monkeypatch, phase):
+async def test_optional_deadline_closes_the_run_and_releases_capacity(db, connection, jamf, monkeypatch, deadlines, phase):
     """A stall at any phase cannot hold the run or the webhook slot.
 
     `read` and `write` stall under the configured budget, which refuses the delivery (502)
     and fails the run. `after_commit` stalls in the optional post-commit log, which the
     service bounds on its own: the run is released before that step begins, and the step
     carries a one-second deadline of its own, so the delivery succeeds and its inventory
-    stays. That phase runs under the default budget (none) on purpose — a budget short
-    enough to test the pre-commit phases also races the ingest and the commit on a loaded
-    runner (GitHub's runners lost that race on 2026-10-12), and a budget that expires
-    before the commit is the `write` case, not this one."""
+    stays. That phase runs under the default budget (none) on purpose — when it shared the
+    pre-commit phases' budget, then 0.2 s, the ingest and the commit raced it on a loaded
+    runner (GitHub's runners lost that race on 2026-10-12), and a budget that expires before
+    the commit is the `write` case, not this one."""
     from app.api import webhooks
 
     monkeypatch.setattr(settings, "webhook_timeout_seconds", 0 if phase == "after_commit" else _PRE_COMMIT_BUDGET_SECONDS)
     arrived = asyncio.Event()
     status_while_stalled: list[str | None] = []
 
+    async def stall_until_the_budget_ends():
+        arrived.set()
+        await deadlines.spend(_PRE_COMMIT_BUDGET_SECONDS)
+        await asyncio.Event().wait()
+
     async def handler(request):
         if phase == "read" and "computers-inventory-detail" in request.url.path:
-            arrived.set()
-            await asyncio.Event().wait()
+            await stall_until_the_budget_ends()
         return FakeJamf.handler(jamf, request)
 
     monkeypatch.setattr(jamf, "handler", handler)
     if phase == "write":
 
         async def stalled_write(*args, **kwargs):
-            arrived.set()
-            await asyncio.Event().wait()
+            await stall_until_the_budget_ends()
 
         monkeypatch.setattr(service, "process_sync", stalled_write)
     elif phase == "after_commit":

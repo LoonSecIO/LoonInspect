@@ -17,7 +17,7 @@ const FAILED = new Set(["not_published", "algorithm_unknown", "download_failed",
  * nothing; receiving the document is the data-sharing exchange's work, not this page's.
  */
 export function PatchPolicyFeedBlock() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const words = t.support.patchPolicyFeed;
   const [loaded, setLoaded] = useState<Loaded>(null);
 
@@ -36,7 +36,7 @@ export function PatchPolicyFeedBlock() {
   }, []);
 
   const feed = loaded?.state === "ready" ? loaded.feed : null;
-  const when = (value: string | null) => (value ? new Date(value).toLocaleString() : "—");
+  const when = (value: string | null) => (value ? new Date(value).toLocaleString(locale) : "—");
 
   return (
     <div id={PATCH_POLICY_FEED_ANCHOR} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] space-y-3 rounded-lg border bg-card p-4">

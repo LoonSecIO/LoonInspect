@@ -48,7 +48,7 @@ async function open(search = "", path = "/posture/patch-policy") {
     <MemoryRouter initialEntries={[`${path}${search}`]}>
       <Routes>
         <Route path="/posture/patch-policy" element={<LegacyPolicyLink />} />
-        <Route path="/posture/vulnerabilities" element={<><PatchPolicyPage /><Address /></>} />
+        <Route path="/posture/vulnerabilities/patch-policy" element={<><PatchPolicyPage /><Address /></>} />
       </Routes>
     </MemoryRouter>
   );
@@ -223,9 +223,12 @@ describe("with LoonSec's data, the page walks it", () => {
     expect(asked()).toHaveLength(3);
   });
 
-  it("lists the data's apps first, and every other catalog app as no reference yet", async () => {
+  it("lists the data's apps, and shows another catalog app as no reference yet once it is searched for", async () => {
     await open();
     expect(button(/Example\s*In LoonSec's data/)).toBeTruthy();
+    expect(text()).not.toContain("Other App");
+    expect(text()).toContain(patchPolicyEnglish.appsSearchHint);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "other" } });
     expect(text()).toContain("Other App");
     expect(text()).toContain(walkEnglish.appNoReference);
   });
@@ -1298,7 +1301,7 @@ describe("the walk's tables and dates, as a reader at 1280 px sees them", () => 
 });
 
 describe("planning on the Vulnerabilities tab", () => {
-  const path = "/posture/vulnerabilities";
+  const path = "/posture/vulnerabilities/patch-policy";
   beforeEach(() => {
     feedApi.getPatchPolicyApps.mockResolvedValue(appsFixture([openApp()]));
     walkApi.getPatchPolicyWalk.mockImplementation(async (key: string) => {
@@ -1362,7 +1365,7 @@ describe("planning on the Vulnerabilities tab", () => {
 });
 
 describe("what a reload of the walk keeps", () => {
-  const path = "/posture/vulnerabilities";
+  const path = "/posture/vulnerabilities/patch-policy";
   const planner: AuthUser = { id: "planner", email: "planner@example.test", displayName: "Planner", roles: ["admin"],
     permissions: [PERMISSIONS.APP_READ, PERMISSIONS.DEVICE_READ, PERMISSIONS.PATCH_PLAN_WRITE],
     tenant: { id: "org-a", name: "A", slug: "a" }, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false };

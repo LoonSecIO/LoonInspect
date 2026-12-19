@@ -40,7 +40,7 @@ import { CatalogPage } from "@/features/catalog/CatalogPage";
 import { VulnerabilitiesPage } from "@/features/vulnerabilities/VulnerabilitiesPage";
 import { VulnerabilityLookupPage } from "@/features/vulnerabilities/VulnerabilityLookupPage";
 import { CompliancePage } from "@/features/compliance/CompliancePage";
-import { LegacyFindingsLink, LegacyPolicyLink, VulnerabilitiesLayout } from "@/features/patchPolicy/VulnerabilitiesLayout";
+import { LegacyFindingsLink, LegacyPolicyLink, VulnerabilitiesLanding, VulnerabilitiesLayout } from "@/features/patchPolicy/VulnerabilitiesLayout";
 import { PatchPolicyPage } from "@/features/patchPolicy/PatchPolicyPage";
 import { SupportPage } from "@/features/support/SupportPage";
 import { NotFoundPage } from "@/features/errors/NotFoundPage";
@@ -192,11 +192,14 @@ export function AppRoutes() {
           <Route path="posture/macos" element={<OsPosturePage />} />
           <Route path="settings/support" element={<SupportPage />} />
         </Route>
-        {/* The reference policy uses the app catalog even when no vulnerability corpus is available.
+        {/* The bare address draws nothing: it opens current findings where they are offered and the
+            policy comparison otherwise, and sends a saved link to the tab its parameters name.
+            The reference policy uses the app catalog even when no vulnerability corpus is available.
             Findings retain their own read permission, including shared links when the tab is unlisted. */}
         <Route path="posture/vulnerabilities" element={<VulnerabilitiesLayout />}>
+          <Route index element={<VulnerabilitiesLanding />} />
           <Route element={<RequirePermission permission={PERMISSIONS.APP_READ} />}>
-            <Route index element={<PatchPolicyPage />} />
+            <Route path="patch-policy" element={<PatchPolicyPage />} />
           </Route>
           <Route element={<RequirePermission permission={PERMISSIONS.VULN_READ} />}>
             <Route path="findings" element={<VulnerabilitiesPage />} />

@@ -3,11 +3,11 @@
  *  page send the operator to. `./api` is stubbed, and so is the device filter, which reads
  *  connections of its own and is not what this file is about. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
 import { CatalogPage } from "@/features/catalog/CatalogPage";
-import type { CatalogListResponse, CatalogRefreshResult } from "@/features/catalog/types";
+import type { CatalogEntry, CatalogListResponse, CatalogRefreshResult } from "@/features/catalog/types";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 
@@ -114,4 +114,25 @@ it.each([["en", en], ["de", de]] as const)("dates the build and missed patch in 
 // renaming either without the other fails here rather than on an operator's screen.
 it.each([["en", en], ["de", de]] as const)("the Vulnerabilities page's %s sentence names this button", (_, words) => {
   expect(words.vulnerabilities.notYetJudged).toContain(`${words.catalog.tabLabel} › ${words.catalog.refresh}`);
+});
+
+it("leaves the keyboard on the plan button when Clear selection goes, and the idle plan button opens nothing (#1195)", async () => {
+  held.permissions = ["patch:plan-write"];
+  const entry = { id: 1, name: "Example", bundleId: "com.example.app", version: "1.0", appHash: "a", deviceCount: 1, firstSeenAt: "2026-11-01T12:00:00Z",
+    lastSeenAt: "2026-11-02T12:00:00Z", jamfTitles: [], patchState: null, latestVersion: null, latestReleasedAt: null, vuln: { assessment: "off" } } as unknown as CatalogEntry;
+  api.listCatalog.mockResolvedValue({ ...empty, items: [entry], total: 1 });
+  function Path() { return <output aria-label="Path">{useLocation().pathname}</output>; }
+  render(<MemoryRouter initialEntries={["/devices/applications/catalog"]}><CatalogPage /><Path /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Example 1.0 for a patch plan" }));
+  const clear = screen.getByRole("button", { name: "Clear selection" });
+  clear.focus();
+  fireEvent.click(clear);
+  const plan = screen.getByRole("button", { name: "Plan for 0 selected apps" });
+  expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+  expect(document.activeElement).toBe(plan);
+  // As on Installed Apps: dimmed, focusable, in no form, and a press, Enter and Space (each a click) open nothing.
+  expect(plan.getAttribute("aria-disabled")).toBe("true");
+  expect(plan).toMatchObject({ disabled: false, type: "button", form: null });
+  for (const key of ["", "Enter", " "]) { if (key) { fireEvent.keyDown(plan, { key }); fireEvent.keyUp(plan, { key }); } fireEvent.click(plan); }
+  expect(screen.getByLabelText("Path").textContent).toBe("/devices/applications/catalog");
 });

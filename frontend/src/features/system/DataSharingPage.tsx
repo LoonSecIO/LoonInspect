@@ -31,7 +31,7 @@ import { sharingPointer, useIntelligenceStore } from "@/features/system/intellig
 const TIERS: SharingTier[] = ["reveal", "keys", "off"];
 
 export function DataSharingPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const pointer = useIntelligenceStore((state) => sharingPointer(state.enabled, state.receipts));
 
@@ -346,7 +346,7 @@ export function DataSharingPage() {
           <div className="space-y-2">
             <p className="text-sm">
               {(sent.outcome === "sent" ? t.system.sharing.resultSent : t.system.sharing.resultFailed)(
-                new Date(sent.occurredAt).toLocaleString(),
+                new Date(sent.occurredAt).toLocaleString(locale),
                 endpointHost(sent.endpoint)
               )}
             </p>
@@ -522,8 +522,8 @@ export function DataSharingPage() {
             : settings.lastExchangeOutcome === "skipped_env"
               ? // The daily proof the override is biting gets its own sentence, not a code
                 // in parentheses.
-                t.system.sharing.skippedEnv(new Date(settings.lastExchangeAt).toLocaleString())
-              : `${new Date(settings.lastExchangeAt).toLocaleString()} (${outcomeLabel(settings.lastExchangeOutcome)}${
+                t.system.sharing.skippedEnv(new Date(settings.lastExchangeAt).toLocaleString(locale))
+              : `${new Date(settings.lastExchangeAt).toLocaleString(locale)} (${outcomeLabel(settings.lastExchangeOutcome)}${
                   settings.lastExchangeRevealsShed ? `, ${t.system.sharing.revealsShed}` : ""
                 }${settings.lastExchangePromotionsShed ? `, ${t.system.sharing.promotionsShed}` : ""})`}
         </p>

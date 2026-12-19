@@ -16,6 +16,7 @@ from app.ai.adapters import LISTENER_UNVERIFIED, AdapterError, CompletionRequest
 from app.ai.providers import HostReach, Provider, apple_model_refused
 from app.api.ai import judged_endpoint
 from app.changes.derive import load_policy
+from app.core import apple_requirements
 from app.core.ai import AIFeaturesDisabled, AIRefused, ai_features_enabled, require_ai
 from app.core.ai_configs import get_config, saved_config
 from app.core.ai_usage import accepted, interrupt_attempts, prune, queue_event, recorder
@@ -369,6 +370,13 @@ async def _work_one(tenant_id, answered, transport):
         if apple_model_refused(Provider(settings.provider), config.model):
             await finish(db, job, "failed", reason="apple_model_refused")
             return True
+        # Apple's three requirements (#1185): the same place, the same rule. Nothing is dialled, no
+        # share-log row is written, and the job says why rather than trying the other card.
+        if Provider(settings.provider) is Provider.apple_fm:
+            card = apple_requirements.card_of(config.base_url, config.host_reach, config.model)
+            if not (await apple_requirements.judge(card, config.verified_window)).met:
+                await finish(db, job, "failed", reason="apple_requirements_unmet")
+                return True
         cached = None if config.ollama_policy else await cached_job(db, job.cache_key)
         if cached:
             await use_cache(db, job, cached)

@@ -17,7 +17,7 @@ import { useLocale } from "@/i18n/LocaleContext";
 type FormMode = "closed" | "create" | number;
 
 export function ConnectionsPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   // Auditors reach this page with CONNECTION_READ but can't write. The API refuses
   // regardless; hiding the controls keeps them from discovering that via a 403.
   const canWrite = useHasPermission(PERMISSIONS.CONNECTION_WRITE);
@@ -280,7 +280,7 @@ export function ConnectionsPage() {
                       return <span className="text-destructive">{t.settings.syncFailed}</span>;
                     return (
                       <span className="text-muted-foreground">
-                        {state.lastSyncAt ? new Date(state.lastSyncAt).toLocaleString() : t.settings.syncNever}
+                        {state.lastSyncAt ? new Date(state.lastSyncAt).toLocaleString(locale) : t.settings.syncNever}
                         {` · ${t.settings.syncDeviceCount(state.deviceCount)}`}
                       </span>
                     );

@@ -2642,9 +2642,10 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 
 ## 18. "Posture is not in my sidebar, or Vulnerabilities lists nothing"
 
-**Posture › Vulnerabilities** opens **Patch policy** for readers with `app:read` (§22 and §33).
-The **Current findings** tab requires `vuln:read`. It appears when a vulnerability corpus
-is available to the organization or an administrator enables the listing override.
+**Posture › Vulnerabilities** opens **Current findings** for readers with `vuln:read` when a
+vulnerability corpus is available to the organization or an administrator enables the listing
+override. Without one, the tab is not listed and the page opens **Patch policy** for readers
+with `app:read` (§22 and §33).
 
 1. **Current findings is missing.** Open `/posture/vulnerabilities/findings` directly.
    With no assessment available, expand **How to get vulnerability assessments**. Follow §5
@@ -2776,6 +2777,19 @@ is available to the organization or an administrator enables the listing overrid
     count on a build whose carrying Macs all have a **Findings first checked** timestamp
     is neither, and is ours — report the app and version, its findings count, and the
     Mac's four clocks.
+
+13. **The page says it checked only some of the installed builds, or the lists look short.** The
+    line above the search box counts installed builds, not findings: how many the answering
+    corpus could check, and how many have no verdict. A build with no verdict is *outside the
+    corpus*, which is not a clean result, and it appears in none of the ranked lists. **List
+    them** opens those builds; where the action is offered, **Request coverage** on a row asks
+    LoonSec to add its title (§21). *The number of builds this corpus covers could not be read*
+    means that one read failed while the lists did not: reload the page. **Macs** under *Popular
+    filters* opens the device filter from Devices › Applications (`device:read`); once applied,
+    the line, every list and each row's **Macs** count are read inside it, and the address
+    carries it as `deviceScope`. *By the numbers* is the nightly capture for every Mac and is
+    not narrowed. Its finding figures count one per Mac, app and finding at each Mac's last
+    inventory, so they do not equal a sum of the rows' build counts.
 
 **V.** The page says *being judged against it* more than an hour after the corpus date
 moved, with the tier on and the hourly refresh running. Report the date the banner shows,
@@ -3314,9 +3328,10 @@ that log, then repeat the act.
 
 ## 22. "Patch policy is not in my sidebar, an app cannot be picked, or its file was refused"
 
-Open **Posture › Vulnerabilities › Patch policy** at `/posture/vulnerabilities` with
-`app:read`. Existing `/posture/patch-policy` bookmarks preserve their release source,
-including the former Public default. Each simulation follows one hypothetical Mac.
+Open **Posture › Vulnerabilities › Patch policy** at `/posture/vulnerabilities/patch-policy`
+with `app:read`. Existing `/posture/patch-policy` bookmarks preserve their release source,
+including the former Public default, and a `/posture/vulnerabilities` bookmark that carries
+patch-policy parameters opens this tab with them. Each simulation follows one hypothetical Mac.
 The slider offers 0, 1, 3, 7, 14, 30 and 60 days, and Never. Day 0 is the release date
 on the selected timeline. Day 1 is the following day.
 Choose **Reference** on a day-by-day simulation to load a built-in policy definition
