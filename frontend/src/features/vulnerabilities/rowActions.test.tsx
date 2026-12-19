@@ -39,13 +39,13 @@ const list = (items: CatalogEntry[], corpusRelease: string | null): CatalogListR
  *  INTELLIGENCE_SUBMISSIONS as the status reports it, on unless a test turns it off. */
 function drawn(listed: CatalogListResponse, ranked: boolean, grants: string[], preview: boolean, submissions = true) {
   Object.assign(reader, { grants, preview, submissions });
-  return renderToStaticMarkup(<MemoryRouter><table><tbody><ListRows list={listed} ranked={ranked} t={en} /></tbody></table></MemoryRouter>);
+  return renderToStaticMarkup(<MemoryRouter><table><tbody><ListRows list={listed} ranked={ranked} t={en} locale="en" /></tbody></table></MemoryRouter>);
 }
 const offered = (markup: string) => ({ coverage: markup.split(`>${copy.requestCoverage}</button>`).length - 1, report: markup.split(`>${copy.reportMatch}</button>`).length - 1 });
 /** What the list hands each row, read off the elements it returns: this lane has no DOM to open a dialog in. */
 function handed(listed: CatalogListResponse, ranked: boolean, grants: string[], preview: boolean, submissions = true) {
   Object.assign(reader, { grants, preview, submissions });
-  return (ListRows({ list: listed, ranked, t: en }) as ReactElement<{ canWrite: boolean; enabled: boolean; release: string | null }>[])
+  return (ListRows({ list: listed, ranked, t: en, locale: "en" }) as ReactElement<{ canWrite: boolean; enabled: boolean; release: string | null }>[])
     .map(({ props: { canWrite, enabled, release } }) => ({ canWrite, enabled, release }));
 }
 

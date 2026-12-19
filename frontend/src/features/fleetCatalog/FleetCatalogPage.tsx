@@ -29,10 +29,6 @@ const inputClasses =
 const LICENCE_URL = "https://github.com/fleetdm/fleet/blob/main/ee/LICENSE";
 const COLUMNS = 7;
 
-function when(value: string | null): string {
-  return value === null ? "" : new Date(value).toLocaleString();
-}
-
 /** What Fleet titles hands the page (#905): the search and the box, kept in the address; the counts read for its device
  *  filter, whose `deviceScope` is absent with no filter; and `onRefresh`, which reads them again after Check now. */
 export interface CatalogScope {
@@ -56,7 +52,8 @@ export interface CatalogScope {
  * a catalog. A title's row opens its version history.
  */
 export function FleetCatalogPage({ scope }: { scope: CatalogScope }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const when = (value: string | null) => value === null ? "" : new Date(value).toLocaleString(locale);
   const canCheck = useHasPermission(PERMISSIONS.PATCH_CATALOG_SYNC);
   const { search, installedOnly, counts } = scope;
 

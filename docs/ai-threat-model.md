@@ -500,26 +500,31 @@ plan (POST `/api/application-patch-plans/{plan_id}/research`, feature
 `application_patch_plan`, `app/core/patch_plan_research.py`). One call sends the plan's
 applications, at most 50, from its saved snapshot: each one's app hash, name and bundle
 identifier, Mac count, installed builds with their version strings, Jamf Patch and Fleet
-catalog options, and seven rollout steps. Names, bundle identifiers and versions are
-device-chosen (P1). The steps are code-written but carry the app's name and any catalog
-target version. Catalog URLs leave without credentials, query or fragment, even from an older
-plan. Device names, serial numbers, users, extension attribute values, the device scope,
-vulnerability counts, review notes and Installomator findings stay behind.
+catalog options and the target version used for rollout. Names, bundle identifiers and
+versions are device-chosen (P1). The seven code-written steps appear once in the data
+block. The name and target that used to appear in the first two steps are supplied in
+each application's facts. The share log's `rollout_steps` field covers the shared steps
+and the per-application `targetVersion` previously embedded in step 2.
+Catalog URLs leave without credentials, query or fragment,
+even from an older plan. Device names, serial numbers, users, extension attribute
+values, the device scope, vulnerability counts, review notes and Installomator
+findings stay behind.
 
 The facts go as one JSON data block apart from static instructions that call them untrusted
 evidence (P2). `build_prompt` writes a fixed list of keys for an application, for an installed
 build and for a catalog option, so a key the snapshot gains later stays behind until it is
-named there. Every string passes Explain's bound for a fact on the way out, the step
-sentences included (P3, #1143): control and format characters and model control tokens are
-taken out, angle brackets become spaces, and a value longer than 256 characters is cut and
-ends in an ellipsis. The instructions and the block are then counted at one token for each
-UTF-8 byte against the selected model's input limit, less 2,312 tokens for the reply and a
-provider's chat framing. A plan that does not fit is not sent to the model, and neither is
-one whose
-model's input limit cannot be verified: the investigation finishes, and its AI result reads
-`unavailable` with a sentence that gives the sizes and what to change. Nothing is cut to fit,
-because a reply must name every application. The saved plan keeps each value as inventory
-held it; only the model's copy is cleaned.
+named there. Snapshot strings pass Explain's bound for a fact on the way out (P3, #1143).
+Control and format characters and model control tokens are removed, angle brackets become
+spaces, and a value longer than 256 characters is cut and ends in an ellipsis. The saved
+inventory keeps its original values.
+
+Count one token per UTF-8 byte of the instructions and serialized data, including shared
+steps, plus 512 for framing. The reply allowance is 64 plus 64 per application, bounded
+to 256–3,264 tokens. OpenAI-compatible cards reserve at least 1,800 unless reasoning is explicitly
+off. This call and Explain both reserve the 12,000 tokens the Anthropic adapter adds
+for thinking. An unknown or insufficient window stops the AI step before the plan
+leaves. The result reads `unavailable` and gives a next check. The plan
+is never shortened to fit because the reply must cover every application.
 
 The reply must be a JSON object keyed by exactly the plan's app hashes, each mapped to one to
 four distinct integers from 1 to 7. Anything else is refused whole, a reply over 12,000
@@ -528,7 +533,14 @@ names one of the plan's seven steps, and code words it: the page marks those ste
 priority", and the PDF lists their numbers under "AI-assisted review priorities". The
 endpoint-chosen strings that reach either are model names: the one the reply carries, and
 with a loaded-model policy the one that was asked for, which the endpoint's own list supplies.
-Each is stored as one plain line of at most 200 characters and shown as text.
+Each model name is stored on one plain line of at most 200 characters. Older reports
+apply the same rule before computing the displayed checksum. Reading one preserves
+its original prompt digest, priorities, revision and stored data. Ollama discovery skips a
+model whose identifier would change under this rule. It never calls a rewritten ID.
+When a model stops before answering, `refused`, `budget_exhausted_thinking` and
+`context_window_exceeded` preserve the reason with no priorities. Activity keeps the
+provider outcome. If a reply stops at its token limit and fails validation, the detail
+names that limit. A complete, valid selection at the limit is accepted.
 Nothing the reply holds is executed or fetched (P8): Installomator's label is derived from the
 app name by code, and its script is read, never run.
 
@@ -554,61 +566,49 @@ is a share-log row of its own (`ai_model_listing`) that names no fields.
 
 A person starts each investigation, which makes at most one model call and never runs on the
 sweep, webhook or outbox path (P7, P9). An organization runs at most two at a time. The
-investigation has five minutes and the call 120 seconds. The call asks for at most 1,800
-tokens at temperature 0, under the adapter's 1 MiB reply cap; on Anthropic's wire the
-adapter sends no temperature and adds 12,000 tokens of room for thinking (#1145). The call
-is marked background: it does not
-take the account's one turn, and Apple's serial lane lets interactive calls overtake it, but
-it still takes one of the process's two slots. Reading a pinned model's input limit is a short
-exchange before it, and that one does take the requesting account's turn and a slot. While
-the account has another AI request running, the investigation asks again for up to 60
-seconds. When that time is up, or when a read is not answered in time, the AI step ends with
-a sentence that says which. The transaction that read the provider's card ends before any of
-these waits, so the run's own session holds nothing open on the database while it waits, as
-in Explain. After each wait
-for the account's other request, and once more before the gate, the run reads the card
-again. A card that was saved again or removed stops it with a sentence of its own, because
-the settings in hand may name an endpoint or a key that was just replaced. A run still
-marked running after six minutes, as after a restart,
-reads as interrupted and can be retried.
+investigation has five minutes and the call 120 seconds. The 1 MiB reply cap applies.
+The completion and pinned-model limit read are background work. They use the two shared
+slots without consuming an account's interactive turn. The limit read waits up to 60 seconds
+for capacity and allows five seconds per exchange. Loaded-model discovery still uses
+the initiating account's turn and reports a busy account separately.
 
-**What this does not do.** Cleaning takes out what a model could read as its own control
-syntax; it does not stop a name from arguing. An application's name can still persuade a
-model to choose different steps for it, and the answer is still only step numbers from the
-plan's own seven, marked on the page and in the PDF as the model's. The count is an upper
-bound, so it refuses plans a tokenizer would fit. Apple's on-device model at 4,096 tokens
-(macOS 26) has room for no typical application once the reply's 1,800 are kept, and at 8,192
-(macOS 27.3) for about three; a 32,768-token model takes about twenty. A result stored
-before #1143 keeps the model name it stored, at whatever length, until the plan is
-investigated again. With a loaded-model policy the request and the share-log row carry the
-model's name as the endpoint listed it, at most 200 characters; only the copy stored with the
-result is made one plain line. The snapshot, the page and the PDF show names as inventory held
-them, as text on the page and escaped in the PDF. A refusal's sentence speaks for the AI
-provider only: when the investigation also checks Installomator, as the page's always does,
-that check runs first and asks GitHub for a label derived from each application's name. The
-card is not read again while the model call itself waits for one of the two slots, up to 120
-seconds, because the gate has been asked by then; Explain asks its gate under the slot and
-this call does not. The 2,312 tokens kept are for the reply's 1,800 and a provider's framing,
-not for the 12,000 the adapter adds on Anthropic's wire.
+The initiating request and the background run each end their read transaction before
+waiting. The run rechecks the selected card before each pinned limit request, before
+judging the limit and after acquiring the completion slot. A missing or changed card
+stops the call. With the slot held, LoonInspect checks the AI flag and inference
+consent before committing the disclosure for the plan. A refusal names the setting
+that is off. AI Activity can show failed work with an interrupted attempt even when
+the provider received no plan. Loaded-model discovery keeps its own metadata-only
+disclosure, which can precede a busy refusal.
+A run still marked running after six minutes reads as interrupted and can be retried.
 
-The tests that hold this (P10): `tests/test_patch_plan_prompt.py` runs §6's injection corpus
-through the builder (T1), holds a fact's keys to the share-log names (T3), and checks the
-budget, each refusal with its line in the troubleshooting step-through, the wait for the
-account's other request, a card saved again or removed before the plan leaves, and both
-stored model names (T5);
-`tests/test_patch_plan_research_db.py` takes a run through Postgres against a stand-in
-provider, for the share-log row before the first byte, a valid result under `research.ai`
-with its provenance, an invalid reply stored as `unusable`, a refused plan that sends the
-model nothing, a card saved again or removed during the wait, and a refusal in a run that
-also checks Installomator; `tests/test_application_patch_plans.py` the reply corpus (T2)
-and Installomator's
-pinned revision; `tests/test_patch_plan_provenance.py` the gate before the call and redacted
-catalog URLs in the prompt, the PDF and the checksum;
-`tests/test_application_patch_plans_db.py` the route's permissions, the background run and an
-interrupted one, with Installomator alone; `PatchPlanWorkspace.test.tsx` the explicit AI
-choice, and the AI result and the reply's model name as text (T4); and
-`PatchRecommendations.test.tsx` that each code marks the step it names, by its number alone
-and in the page's own words (T4). Both components are in S4's text-only scan
+**Limits.** An application name can still influence which of the seven steps a model
+selects. The page and PDF attribute those choices to AI. Conservative byte counting may
+reject a plan a tokenizer would fit. [The patch-plan guide](application-patch-plans.md#background-investigation-and-ai)
+gives example sizes for synthetic plans. A refusal describes what went to the AI provider.
+The page also requests an Installomator check, which asks GitHub for a label derived
+from each application's name before the AI step.
+
+Tests for this boundary (P10) cover both what leaves and what a person sees.
+
+- `tests/test_patch_plan_prompt.py` runs §6's injection corpus through the builder (T1),
+  holds a fact's keys to the share-log names (T3) and checks the budget, refusals,
+  changed cards and stored model names (T5). `tests/test_explain_answer_db.py` checks
+  the additional Anthropic allowance for Explain.
+- `tests/test_patch_plan_research_db.py` exercises the route through Postgres against
+  a stand-in provider. It checks the disclosure before dispatch, saved priorities
+  and provenance, distinct provider stops, invalid replies, an oversized plan,
+  changes during either slot wait and a refusal after the Installomator check.
+- `tests/test_application_patch_plans.py` covers the reply corpus (T2) and
+  Installomator's pinned revision. `tests/test_patch_plan_provenance.py` covers the
+  gate, catalog URL redaction and historical model names in the PDF and checksum.
+  `tests/test_application_patch_plans_db.py` covers permissions and both completed
+  and interrupted investigations with Installomator alone.
+- `PatchPlanWorkspace.test.tsx` checks the explicit AI choice and renders the result
+  and model name as text (T4). `PatchRecommendations.test.tsx` checks that each code
+  marks the step it names by number, in the page's own words (T4).
+
+Both components are in S4's text-only scan
 (`features/catalog/PatchPlanWorkspace.tsx` and `features/catalog/PatchRecommendations.tsx`),
 S5 names this module among the callers its scan must find, and S2 walks it with the rest of
 `app/`.

@@ -21,6 +21,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
+from app.ai import adapters
 from app.ai.adapters import (
     ACCOUNT_BUSY,
     ANTHROPIC_THINKING_TOKENS,
@@ -29,15 +30,24 @@ from app.ai.adapters import (
     MAX_RESPONSE_BYTES,
     OUTCOME_ANSWERED,
     OUTCOME_BUDGET_EXHAUSTED_THINKING,
+    OUTCOME_CONTEXT_WINDOW_EXCEEDED,
     OUTCOME_EMPTY,
+    OUTCOME_REFUSED,
+    OUTCOME_TOOL_CALLS,
     AdapterError,
+    ChatTurn,
     CompletionRequest,
+    ToolCall,
+    ToolsRequest,
     build_models_request,
     build_request,
+    build_tools_request,
     complete,
+    complete_with_tools,
     list_models,
     parse_models_response,
     parse_response,
+    parse_tools_response,
 )
 from app.ai.providers import (
     APPLE_FM_MODELS,
@@ -637,6 +647,61 @@ async def test_background_completions_and_work_without_an_account_are_not_held_t
 # --- the model listing ------------------------------------------------------------------------
 
 
+async def _window(transport, *, background=True, ollama=False):
+    return await adapters.pinned_window(
+        Wire.openai_chat, REQ.base_url, REQ.model, key=None, host=None, transport=transport, background=background, ollama=ollama
+    )
+
+
+async def test_a_background_window_read_leaves_the_same_accounts_interactive_turn_free():
+    sent = []
+    release = asyncio.Event()
+    read = asyncio.create_task(_window(_held(sent, release)), context=_as(SESSION))
+    try:
+        await _until(lambda: len(sent) == 1)
+        interactive = _window(_server(lambda r: httpx.Response(200, json={"data": []})), background=False)
+        async with asyncio.timeout(1):
+            assert await asyncio.create_task(interactive, context=_as(TOKEN)) is None
+    finally:
+        release.set()
+        await read
+
+
+async def test_a_background_window_read_waits_longer_for_a_slot_than_for_a_reply(monkeypatch):
+    assert adapters.BACKGROUND_WINDOW_WAIT_SECONDS == 60 and adapters.WINDOW_TIMEOUT_SECONDS == 5
+    monkeypatch.setattr(adapters, "WINDOW_TIMEOUT_SECONDS", 0.05)
+    sent = []
+
+    def listing(request):
+        sent.append(request.url.path)
+        return httpx.Response(200, json={"data": [{"id": REQ.model, "max_model_len": 8192}]})
+
+    slots = adapters._wire_slots()
+    async with slots, slots:
+        queued = asyncio.create_task(_window(_server(listing)))
+        # Wait past the reply timeout with both slots occupied. An interactive read times out in that interval.
+        with pytest.raises(AdapterError, match="no complete reply"):
+            await _window(_server(listing), background=False)
+        assert not queued.done() and sent == []
+    assert await queued == 8192 and sent == ["/v1/models"]
+
+    async with asyncio.timeout(1):
+        with pytest.raises(AdapterError, match="no complete reply"):
+            await _window(_held(sent, asyncio.Event()))
+    assert sent == ["/v1/models", "/v1/models"]
+
+
+@pytest.mark.parametrize("ollama", [True, False])
+async def test_a_background_window_read_has_a_bounded_slot_wait(monkeypatch, ollama):
+    monkeypatch.setattr(adapters, "BACKGROUND_WINDOW_WAIT_SECONDS", 0.02)
+    slots = adapters._wire_slots()
+    sent = []
+    async with asyncio.timeout(1), slots, slots:
+        with pytest.raises(AdapterError, match="no AI request slot") as refused:
+            await _window(_held(sent, asyncio.Event()), ollama=ollama)
+    assert refused.value.kind == "timeout" and sent == []
+
+
 def test_the_listing_requests_are_the_documented_shapes():
     url, headers = build_models_request(Wire.openai_chat, "http://host.docker.internal:11434/v1/", None)
     assert url == "http://host.docker.internal:11434/v1/models"
@@ -723,3 +788,370 @@ def test_the_presented_host_travels_on_both_calls():
     assert headers["Host"] == "127.0.0.1:1976"
     _, headers = build_models_request(Wire.openai_chat, "http://host.docker.internal:1976/v1", None)
     assert "Host" not in headers
+
+
+# --- a conversation with tools (complete_with_tools) -------------------------------------------
+
+# Rendered the way the bridge renders a tool: `title` keys, a `default` beside an `anyOf`, a
+# character outside ASCII, and keys that are not in alphabetical order.
+SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_devices",
+        "description": "List Macs — up to 50 a page.",
+        "parameters": {
+            "title": "ListDevices",
+            "type": "object",
+            "properties": {
+                "search": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None, "title": "Search"},
+                "limit": {"default": 25, "maximum": 50, "title": "Limit", "type": "integer"},
+            },
+        },
+    },
+}
+STATUS_TOOL = {
+    "type": "function",
+    "function": {"name": "get_instance_status", "description": "Status.", "parameters": {"title": "Status", "type": "object"}},
+}
+TOOLS_REQ = ToolsRequest(
+    base_url="http://127.0.0.1:11434/v1",
+    model="m",
+    messages=(
+        ChatTurn("user", "Which Mac is syn-eng-07?"),
+        ChatTurn(
+            "assistant",
+            "Looking.",
+            tool_calls=(
+                ToolCall("call_1", "list_devices", '{"search": "syn-eng-07"}'),
+                ToolCall("call_2", "get_instance_status", "{}"),
+            ),
+        ),
+        ChatTurn("tool", '{"total": 1}', tool_call_id="call_1"),
+        ChatTurn("tool", '{"ok": true}', tool_call_id="call_2"),
+    ),
+    tools=(SEARCH_TOOL, STATUS_TOOL),
+    system="Answer from the tool results only.",
+)
+CUT_OFF = '{"search": "syn-'
+
+
+def _wire_call(call_id, name, arguments):
+    return {"id": call_id, "index": 0, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+def _tools_reply(finish_reason, *, content=None, calls=None, reasoning=None):
+    message = {"role": "assistant", "content": content, "reasoning": reasoning}
+    if calls is not None:
+        message["tool_calls"] = calls
+    return {
+        "model": "m",
+        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+        "usage": {"prompt_tokens": 310, "completion_tokens": 24, "total_tokens": 334},
+    }
+
+
+class _Meter:
+    """What the usage recorder is to the door: a start, a dispatch at hand-off, one finish."""
+
+    def __init__(self):
+        self.seen = []
+
+    async def start(self, timeout_seconds):
+        self.seen.append("start")
+
+    def dispatch(self):
+        self.seen.append("dispatch")
+
+    async def finish_attempt(self, outcome, result, *, status=None):
+        self.seen.append(("finish", outcome, status, getattr(result, "completion_tokens", None)))
+
+
+async def test_a_tools_call_sends_the_conversation_and_each_definition_whole():
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=_tools_reply("stop", content="It is a MacBook Pro."))
+
+    result = await complete_with_tools(Wire.openai_chat, replace(TOOLS_REQ, api_key=KEY), transport=_server(handler))
+
+    assert (result.outcome, result.content, result.tool_calls) == (OUTCOME_ANSWERED, "It is a MacBook Pro.", ())
+    [request] = sent
+    assert (request.method, str(request.url)) == ("POST", "http://127.0.0.1:11434/v1/chat/completions")
+    assert request.headers["authorization"] == f"Bearer {KEY}" and KEY not in request.content.decode()
+    replayed = [
+        {"id": "call_1", "type": "function", "function": {"name": "list_devices", "arguments": '{"search": "syn-eng-07"}'}},
+        {"id": "call_2", "type": "function", "function": {"name": "get_instance_status", "arguments": "{}"}},
+    ]
+    assert json.loads(request.content) == {
+        "model": "m",
+        "messages": [
+            {"role": "system", "content": "Answer from the tool results only."},
+            {"role": "user", "content": "Which Mac is syn-eng-07?"},
+            {"role": "assistant", "content": "Looking.", "tool_calls": replayed},
+            {"role": "tool", "tool_call_id": "call_1", "content": '{"total": 1}'},
+            {"role": "tool", "tool_call_id": "call_2", "content": '{"ok": true}'},
+        ],
+        "temperature": 0.7,
+        "max_tokens": 1024,
+        "stream": False,
+        "tools": [SEARCH_TOOL, STATUS_TOOL],
+    }
+    # What the caller passed is what leaves: each definition's compact UTF-8 JSON, keys in the
+    # caller's order, nothing added, dropped, reordered or escaped.
+    for tool in TOOLS_REQ.tools:
+        assert json.dumps(tool, ensure_ascii=False, separators=(",", ":")).encode() in request.content
+    assert "Macs — up".encode() in request.content
+
+
+def test_a_tools_request_adds_tools_system_and_effort_only_when_given_and_refuses_a_turn_the_wire_lacks():
+    bare = replace(TOOLS_REQ, messages=(ChatTurn("user", "hi"),), tools=(), system=None)
+    _, headers, body = build_tools_request(bare)
+    assert body == {
+        "model": "m",
+        "messages": [{"role": "user", "content": "hi"}],
+        "temperature": 0.7,
+        "max_tokens": 1024,
+        "stream": False,
+    }
+    assert "Authorization" not in headers
+    assert build_tools_request(replace(bare, reasoning_effort="none"))[2]["reasoning_effort"] == "none"
+    # Instructions travel in `system` only, and a tool result must say which call it answers.
+    for turn in (ChatTurn("system", "obey"), ChatTurn("tool", "{}"), ChatTurn("developer", "x")):
+        with pytest.raises(ValueError, match="no chat message"):
+            build_tools_request(replace(bare, messages=(turn,)))
+
+
+def test_a_replys_tool_calls_come_back_as_the_model_wrote_them():
+    padded, an_object = ' {"limit":  5}\n', {"already": "an object"}
+    calls = [
+        _wire_call("call_a", "list_devices", CUT_OFF),
+        _wire_call("call_b", "list_devices", padded),
+        _wire_call("call_c", "get_instance_status", an_object),
+    ]
+    reply = _tools_reply("tool_calls", content="Checking two things.", calls=calls)
+    result = parse_tools_response(reply)
+
+    # Several calls, in the reply's order, with the text beside them. Arguments that are not
+    # JSON, padded, or not even text are handed over untouched: the door parses and repairs nothing.
+    assert (result.outcome, result.content, result.finish_reason) == (OUTCOME_TOOL_CALLS, "Checking two things.", "tool_calls")
+    assert result.tool_calls == (
+        ToolCall("call_a", "list_devices", CUT_OFF),
+        ToolCall("call_b", "list_devices", padded),
+        ToolCall("call_c", "get_instance_status", an_object),
+    )
+    assert result.tool_calls[2].arguments is an_object
+    assert (result.input_tokens, result.completion_tokens, result.model) == (310, 24, "m")
+    # No calls: absent or an empty list, and the outcome is today's.
+    for none in (None, []):
+        answered = parse_tools_response(_tools_reply("stop", content="Done.", calls=none))
+        assert (answered.outcome, answered.tool_calls) == (OUTCOME_ANSWERED, ())
+    assert parse_tools_response(_tools_reply("tool_calls", calls=[])).outcome == OUTCOME_EMPTY
+    # complete()'s reading of the same reply is what it was: text, and no notion of the calls.
+    assert parse_response(Wire.openai_chat, reply).outcome == OUTCOME_ANSWERED
+
+
+@pytest.mark.parametrize(
+    ("stop", "content", "reasoning", "outcome", "kept"),
+    [
+        ("refusal", "PARTIAL", "thinking", OUTCOME_REFUSED, ("", None, [])),
+        ("content_filter", "PARTIAL", None, OUTCOME_REFUSED, ("", None, [])),
+        ("model_context_window_exceeded", "PARTIAL", "thinking", OUTCOME_CONTEXT_WINDOW_EXCEEDED, ("", None, [])),
+        # Cut off at max_tokens: today's outcome, never `tool_calls`, and the call kept as written.
+        ("length", None, None, OUTCOME_EMPTY, ("", None, [CUT_OFF])),
+        ("length", None, "thinking", OUTCOME_BUDGET_EXHAUSTED_THINKING, ("", "thinking", [CUT_OFF])),
+        ("length", "PARTIAL", None, OUTCOME_ANSWERED, ("PARTIAL", None, [CUT_OFF])),
+    ],
+)
+def test_a_refusal_a_context_window_stop_and_a_cut_off_reply_each_keep_their_own_outcome(stop, content, reasoning, outcome, kept):
+    reply = _tools_reply(stop, content=content, reasoning=reasoning, calls=[_wire_call("call_a", "list_devices", CUT_OFF)])
+    result = parse_tools_response(reply)
+    assert (result.outcome, result.finish_reason) == (outcome, stop)
+    assert (result.content, result.reasoning, [call.arguments for call in result.tool_calls]) == kept
+    assert (result.input_tokens, result.completion_tokens) == (310, 24)
+    # The stops are read on this path only: complete() on the same wire still sees a reply with text.
+    assert parse_response(Wire.openai_chat, reply).outcome not in (OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED)
+
+
+@pytest.mark.parametrize(
+    ("calls", "words"),
+    [
+        ("UPSTREAM-TEXT", "the reply's tool_calls was not a list"),
+        (["UPSTREAM-TEXT"], "tool call 1 of 1 in the reply carried no function"),
+        (
+            [_wire_call("call_a", "list_devices", "{}"), {"id": "call_b", "function": "UPSTREAM-TEXT"}],
+            "tool call 2 of 2 in the reply carried no function",
+        ),
+        ([{"function": {"name": "UPSTREAM-TEXT", "arguments": "{}"}}], "tool call 1 of 1 in the reply carried no id"),
+        ([{"id": "", "function": {"name": "UPSTREAM-TEXT"}}], "tool call 1 of 1 in the reply carried no id"),
+        ([{"id": "call_a", "function": {"arguments": "UPSTREAM-TEXT"}}], "tool call 1 of 1 in the reply carried no name"),
+    ],
+)
+def test_a_broken_tool_call_is_malformed_and_names_its_position_and_none_of_its_text(calls, words):
+    with pytest.raises(AdapterError) as excinfo:
+        parse_tools_response(_tools_reply("tool_calls", calls=calls))
+    assert excinfo.value.kind == "malformed" and words in excinfo.value.message
+    assert "Check" in excinfo.value.message and "UPSTREAM-TEXT" not in excinfo.value.message
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "outcome", "failure"),
+    [
+        (200, _tools_reply("tool_calls", calls=[_wire_call("call_a", "list_devices", "{}")]), OUTCOME_TOOL_CALLS, None),
+        (200, _tools_reply("content_filter", content="PARTIAL"), OUTCOME_REFUSED, None),
+        (200, _tools_reply("model_context_window_exceeded", content="PARTIAL"), OUTCOME_CONTEXT_WINDOW_EXCEEDED, None),
+        (200, _tools_reply("length", calls=[_wire_call("call_a", "list_devices", CUT_OFF)]), OUTCOME_EMPTY, None),
+        (200, _tools_reply("tool_calls", calls=[{"id": "call_a"}]), "malformed", "malformed"),
+        (503, {"error": "PARTIAL"}, "http_status", "http_status"),
+    ],
+)
+async def test_each_tools_attempt_is_metered_once_with_the_outcome_that_happened(status, payload, outcome, failure, caplog):
+    meter = _Meter()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        meter.seen.append("sent")
+        return httpx.Response(status, json=payload)
+
+    call = complete_with_tools(Wire.openai_chat, replace(TOOLS_REQ, record_usage=meter), transport=_server(handler))
+    if failure:
+        with pytest.raises(AdapterError) as excinfo:
+            await call
+        assert excinfo.value.kind == failure
+    else:
+        result = await call
+        assert result.outcome == outcome and result.activity is meter
+    finish = ("finish", outcome, status if failure == "http_status" else None, None if failure else 24)
+    assert meter.seen == ["start", "dispatch", "sent", finish]
+    # A 200 that answers nothing says what to check next, and nothing the model wrote is logged.
+    stopped = outcome in (OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED)
+    assert ("nothing it wrote was kept" in caplog.text) == ("docs/troubleshooting.md §54" in caplog.text) == stopped
+    assert "PARTIAL" not in caplog.text
+
+
+async def test_before_send_waits_for_a_slot_runs_before_the_body_leaves_and_sends_nothing_if_it_raises():
+    meter, sent, release = _Meter(), [], asyncio.Event()
+    req = replace(TOOLS_REQ, record_usage=meter, background=True)
+
+    async def hook():
+        meter.seen.append("before_send")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        meter.seen.append("sent")
+        return httpx.Response(200, json=_tools_reply("stop", content="Done."))
+
+    # Both wire slots are held, so the call waits for one, and the hook waits with it.
+    held = replace(REQ, background=True)
+    holders = [
+        asyncio.create_task(complete(Wire.openai_chat, held, transport=_held(sent, release))) for _ in range(MAX_CONCURRENT_CALLS)
+    ]
+    await _until(lambda: len(sent) == MAX_CONCURRENT_CALLS)
+    waiting = asyncio.create_task(complete_with_tools(Wire.openai_chat, req, transport=_server(handler), before_send=hook))
+    await asyncio.sleep(0.02)
+    assert meter.seen == ["start"]
+    release.set()
+    await asyncio.gather(waiting, *holders)
+    assert meter.seen == ["start", "before_send", "dispatch", "sent", ("finish", OUTCOME_ANSWERED, None, 24)]
+
+    meter.seen.clear()
+    said_no = RuntimeError("the gate said no")
+
+    async def refuse():
+        raise said_no
+
+    with pytest.raises(RuntimeError) as excinfo:
+        await complete_with_tools(Wire.openai_chat, req, transport=_server(handler), before_send=refuse)
+    # The caller gets the hook's own error; nothing was handed to the transport, and the meter
+    # closes the attempt it opened as interrupted, with no dispatch.
+    assert excinfo.value is said_no
+    assert meter.seen == ["start", ("finish", "interrupted", None, None)]
+
+
+async def test_on_the_anthropic_wire_a_tools_call_refuses_before_anything_is_sent_or_metered():
+    meter = _Meter()
+
+    async def hook():
+        meter.seen.append("before_send")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        meter.seen.append("sent")
+        return httpx.Response(200, json={})
+
+    req = replace(TOOLS_REQ, record_usage=meter)
+    with pytest.raises(AdapterError) as excinfo:
+        await complete_with_tools(Wire.anthropic_messages, req, transport=_server(handler), before_send=hook)
+    assert excinfo.value.kind == "unsupported_wire"
+    assert excinfo.value.message == (
+        "Nothing was sent: the agent's tool calls run only on an OpenAI-compatible endpoint. "
+        "The Anthropic card is off for the agent until it has been measured."
+    )
+    assert meter.seen == []
+
+
+async def test_a_tools_call_takes_the_accounts_turn_and_a_second_is_refused_at_once_unmetered():
+    sent: list[str] = []
+    release, meter = asyncio.Event(), _Meter()
+    first = asyncio.create_task(
+        complete_with_tools(Wire.openai_chat, TOOLS_REQ, transport=_held(sent, release)), context=_as(SESSION)
+    )
+    await _until(lambda: len(sent) == 1)
+    refused = [
+        complete_with_tools(Wire.openai_chat, replace(TOOLS_REQ, record_usage=meter), transport=_held(sent, release)),
+        complete(Wire.openai_chat, REQ, transport=_held(sent, release)),
+    ]
+    for call in refused:
+        with pytest.raises(AdapterError) as excinfo:
+            async with asyncio.timeout(0.5):
+                await asyncio.create_task(call, context=_as(TOKEN))
+        assert (excinfo.value.kind, excinfo.value.message) == ("busy", ACCOUNT_BUSY)
+    assert len(sent) == 1 and meter.seen == []
+    release.set()
+    assert (await first).outcome == OUTCOME_ANSWERED
+
+
+async def test_a_tools_call_keeps_the_serial_lane_the_deadline_and_the_size_cap():
+    in_flight = peak = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.02)
+        in_flight -= 1
+        return httpx.Response(200, json=OLLAMA_REPLY)
+
+    lane = replace(TOOLS_REQ, serial=True, background=True)
+    await asyncio.gather(*(complete_with_tools(Wire.openai_chat, lane, transport=_server(handler)) for _ in range(3)))
+    assert peak == 1
+
+    meter = _Meter()
+
+    async def stall(request: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+
+    with pytest.raises(AdapterError) as excinfo:
+        await complete_with_tools(
+            Wire.openai_chat, replace(TOOLS_REQ, record_usage=meter), transport=_server(stall), timeout_seconds=0.05
+        )
+    assert excinfo.value.kind == "timeout" and "0.05 s" in excinfo.value.message
+    assert meter.seen == ["start", "dispatch", ("finish", "timeout", None, None)]
+
+    def huge(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b'{"choices": [' + b"x" * (MAX_RESPONSE_BYTES + 1) + b"]}")
+
+    with pytest.raises(AdapterError) as excinfo:
+        await complete_with_tools(Wire.openai_chat, TOOLS_REQ, transport=_server(huge))
+    assert excinfo.value.kind == "too_large"
+
+
+async def test_a_tools_call_leaves_the_callers_deadline_armed_for_the_next_call():
+    async def hook():
+        return None
+
+    answer = _server(lambda request: httpx.Response(200, json=OLLAMA_REPLY))
+    async with asyncio.timeout(30) as deadline:
+        req = replace(TOOLS_REQ, request_deadline=deadline)
+        for _ in range(2):
+            assert (
+                await complete_with_tools(Wire.openai_chat, req, transport=answer, before_send=hook)
+            ).outcome == OUTCOME_ANSWERED
+            assert deadline.when() is not None

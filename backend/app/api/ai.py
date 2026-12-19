@@ -215,13 +215,20 @@ async def judged_endpoint(
     return WIRE_FOR[provider], judged, destination_for_log(judged), presented_host(reach, judged)
 
 
-async def selected_window(db, config, selection, base, destination, host, transport):
+async def selected_window(db, config, selection, base, destination, host, transport, *, background_check=None):
     """A window belongs to the exact endpoint and the concrete model this selection will call."""
     provider, model = Provider(config.provider), selected(selection)
     if apple_model_refused(provider, model):
         return None
     window = selection.get("contextTokens")
     if window is None and selection["reason"] == "pinned":
+        admit = metadata_admission(db, AI_MODEL_LISTING_FEATURE, destination)
+
+        async def admit_window():
+            if background_check is not None:
+                await background_check()
+            await admit()
+
         window = await pinned_window(
             WIRE_FOR[provider],
             base,
@@ -230,7 +237,8 @@ async def selected_window(db, config, selection, base, destination, host, transp
             key=config.api_key_encrypted,
             host=host,
             transport=transport,
-            admit_metadata=metadata_admission(db, AI_MODEL_LISTING_FEATURE, destination),
+            admit_metadata=admit_window,
+            background=background_check is not None,
         )
     if window is not None:
         return window

@@ -195,12 +195,19 @@ A 404 at the derived label does not rule out an alias or other Installomator sup
 
 Optional AI uses the saved provider, endpoint validation, inference-consent gate,
 disclosure log, loaded-model resolver and usage accounting already used by LoonInspect.
-It receives app identities, versions, catalog options, counts and rollout steps, and selects priorities
-from the report's seven documented steps. Unrecognized apps, duplicate/out-of-range
-steps and malformed output are refused; generated text cannot invent verified coverage.
-Requested/reported models, prompt hash and completion time accompany the result. The
-reported model name is the provider's own, so it is stored as one plain line of at most
-200 characters.
+It receives app identities, versions, catalog options and counts. The seven rollout steps
+are sent once, with the application name and target version in each application's facts.
+The reply can select only steps 1–7 for each supplied app. Unknown apps, repeated or invalid
+step numbers and malformed replies yield no priorities. Investigation gives separate next
+steps if a provider declines the request, runs out of room while thinking or reaches the
+model's context limit. If the reply hits its token limit before all priorities arrive,
+try fewer applications or a different model. The source evidence stays available in every case.
+
+The result records the requested and reported models, prompt hash and completion time.
+Model names appear on one line of up to 200 characters. When an older report is opened,
+its API response, PDF and checksum use the same cleaned names. Its stored evidence and
+revision stay unchanged. The prompt hash still identifies the original request. A new
+investigation records a new hash for the prompt with shared steps.
 
 App names, bundle identifiers and versions are chosen on a Mac, and catalog titles by a
 public catalog. The model's copy of each value is cleaned before it leaves: control and
@@ -208,36 +215,36 @@ hidden characters, model control tokens and angle brackets are removed, and a va
 than 256 characters is cut and ends in an ellipsis. The saved plan, the page and the PDF
 keep the values as inventory held them.
 
-Before the plan is sent to a model, LoonInspect checks that it fits the selected model's
-input limit. It counts one token for each byte of its instructions and the plan's evidence,
-and keeps 2,312 tokens for the reply and the provider's framing. A plan that does not fit
-is neither sent to the model nor shortened, because a reply must name every application:
-the Investigation
-section then says how large the evidence is and how much room the model's limit leaves.
-The count is an upper bound, so it refuses some plans a tokenizer would fit. An application
-with one installed build and one catalog option is about 1.4 KB. Apple's on-device model
-has 4,096 tokens on macOS 26, which leaves room for no such application, and 8,192 on
-macOS 27.3, which takes about three. A model with 32,768 tokens takes about twenty, and
-one with 131,072 all fifty. A model whose input limit cannot be verified is sent none of
-the plan either. For a pinned model LoonInspect asks the provider for that limit first. That
-request counts as an AI request from the account that started the investigation: while the
-account has another one running, the investigation waits up to 60 seconds for it. It does
-not wait for a provider that is slow to answer. The request that starts the investigation
-releases its database connection before background work begins.
+Before sending a plan, LoonInspect checks that the model can take every application.
+It counts one token per UTF-8 byte of instructions and evidence, allows 512 tokens for
+framing and reserves 64 reply tokens plus 64 per application, with a minimum of 256
+and a maximum of 3,264 for 50 applications. An OpenAI-compatible card reserves at
+least 1,800 when reasoning is enabled or set to the endpoint default, since the model
+can use that budget for thinking. Both patch plans and Explain allow for Anthropic's
+12,000 additional output tokens for thinking.
 
-After each wait for the account's other request, and again when a model slot opens,
-LoonInspect checks the selected provider's card. Saving or removing that card stops the
-AI step. Check the current settings and retry to use a replacement model or endpoint.
-Changes to another provider's card leave the selected provider in place. LoonInspect
-also checks **AI features** and **AI inference** consent when the slot opens.
-If either is off, the result names the setting an administrator needs to check.
-AI Activity counts a stopped attempt as failed work. The share log records an
-`application_patch_plan` row only after these checks pass and before sending the plan.
-Asking for a model's limit has its own row that lists no fields. Each refusal speaks for
-the AI provider only. An Installomator check runs first and asks GitHub for a label
-derived from each application's name.
-[Troubleshooting §30](troubleshooting.md#30-installed-application-patch-plans) has each
-refusal.
+In the synthetic test with one installed build and one catalog option per application,
+3 applications fit a 4,096-token window, 10 fit 8,192, 49 fit 32,768 and all 50 fit
+131,072 with reasoning off on an OpenAI-compatible card. These counts describe the
+input check. Longer names and more builds reduce the room available.
+If the limit is unknown or the whole plan cannot fit, Investigation explains what to
+change. No application is silently dropped to make the plan fit.
+
+The input-limit check for a pinned model runs in the background. It can wait up to
+60 seconds for capacity. Each provider request then has five seconds to answer.
+Discovering which Ollama models are loaded uses the initiating account's interactive
+turn. If that turn is busy, wait for the other request to finish and retry.
+
+The starting request releases its database connection before the investigation runs.
+When a slot opens for a pinned limit check or to send the plan, LoonInspect rechecks
+the selected card, **AI features** and **AI inference** consent. Saving or removing
+that card stops the AI step. Changing a different card leaves the investigation alone.
+The result names the setting to check. AI Activity counts a stopped attempt as failed
+work. The share log has no `application_patch_plan` disclosure for a plan withheld
+before dispatch. A model listing may have its own row with no fleet fields. The separate
+Installomator check asks GitHub for a label derived from each application's name before
+the AI step runs.
+See [Troubleshooting §30](troubleshooting.md#30-installed-application-patch-plans).
 
 At most two investigations per organization run concurrently. They have a five-minute
 deadline and survive page navigation. They are process-bound: after restart, a job still

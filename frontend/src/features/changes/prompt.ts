@@ -176,7 +176,7 @@ export function readback(
   if (filters.managed) bits.push(filters.managed === "false" ? words.readbackUnmanaged : words.readbackManaged);
   // Last, in the table's own format: the start the question's words asked for (#444). No control
   // on the page shows it; the chip repeats it beside the rows.
-  if (filters.since) bits.push(words.readbackSince(at(filters.since)));
+  if (filters.since) bits.push(words.readbackSince(words.observedTime(filters.since)));
   const [lead, none] =
     mode === "proposed" ? [words.proposalReadbackLead, words.proposalReadbackNone] : [words.readbackLead, words.readbackNone];
   return bits.length > 0 ? `${lead} ${bits.join(", ")}` : none;
@@ -200,12 +200,6 @@ export function proposedFilters(result: PromptResult): Partial<ChangeFilters> | 
   return result.outcome === "proposed" && result.filters ? filtersFromPrompt(result.filters) : null;
 }
 
-/** A time as the Changes table's own Observed column writes it, so the operator compares
- *  like with like: the browser's format, in the browser's zone. */
-function at(iso: string): string {
-  return new Date(iso).toLocaleString();
-}
-
 function deviceLine(device: PromptDevice, words: PromptStrings): string {
   // Serial first: it is the name that survives a rename, and the one an operator pastes
   // into Jamf. A Mac Jamf named after its own serial is not printed twice.
@@ -214,7 +208,7 @@ function deviceLine(device: PromptDevice, words: PromptStrings): string {
   const counts = CHANGE_KINDS.filter((kind) => device[kind] > 0).map((kind) => `${words.answerKinds[kind]} ${device[kind]}`);
   // This Mac's newest, last: the list is ordered by it, so "which was most recent" is read
   // off the order and "when" off the line itself.
-  return [who, counts.length > 0 ? counts.join(", ") : null, at(device.lastObservedAt)].filter(Boolean).join(" · ");
+  return [who, counts.length > 0 ? counts.join(", ") : null, words.observedTime(device.lastObservedAt)].filter(Boolean).join(" · ");
 }
 
 /**
@@ -226,6 +220,7 @@ function deviceLine(device: PromptDevice, words: PromptStrings): string {
  * earlier observation is no longer stored there is no lower bound, and none is stated.
  */
 function whenLines(when: PromptWhen, total: number, words: PromptStrings): string[] {
+  const at = words.observedTime;
   // A span only when there is one: several changes found in the same inventory share a time,
   // and "Observed from 11:57 to 11:57" reads as a bug over the first demo question.
   const lines = [
