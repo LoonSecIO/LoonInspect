@@ -206,6 +206,40 @@ async def test_service_attribution_composed_filters_reconcile_with_legacy_and_lo
     )
 
 
+async def test_an_agents_run_is_one_piece_of_work_and_its_tool_steps_are_not_measured(activity_db):
+    # Three model calls of one run (#1169): two replies that ask for tools, then the answer, each
+    # its own attempt under the run's one work id. A tool-asking step is shown as "Asked for tools"
+    # and counts as neither failed nor measured for usefulness (Kyle, 2026-12-19).
+    db = activity_db
+    local = await configure(db, base="http://127.0.0.1:11434/v1", label="Local A", kind="ollama", model="qwen3.8:27b-mlx")
+    run, now = uuid.uuid4(), datetime.now(UTC)
+    await work_event(db, run, "agent", local.provider, "waiting", now, config=local)
+    await db.commit()
+    for _ in range(2):
+        await attempt(db, local, feature="agent", work_id=run, outcome="tool_calls", use=None, tokens=900)
+    await attempt(db, local, feature="agent", work_id=run, tokens=1200)
+    await work_event(db, run, "agent", local.provider, "completed", datetime.now(UTC), config=local)
+    await db.commit()
+
+    today = now.date()
+    report = await activity_report(db, today - timedelta(days=1), today)
+    totals = report["totals"]
+    assert (totals["attempts"], totals["answered"], totals["failed"], totals["retries"]) == (3, 1, 0, 0)
+    assert (totals["usefulReports"], totals["usefulResults"], totals["unusable"]) == (1, 1, 0)
+    assert (totals["inputTokens"], totals["inputReports"]) == (3000, 3)
+    by_outcome = {group["outcome"]: group for group in report["groups"]}
+    assert set(by_outcome) == {"tool_calls", "completed"}
+    asked = by_outcome["tool_calls"]
+    assert (asked["attempts"], asked["failed"], asked["usefulReports"], asked["usefulResults"]) == (2, 0, 0, None)
+    assert (asked["feature"], asked["purpose"]) == ("agent", "Agent questions")
+    assert {"id": "tool_calls", "label": "Asked for tools"} in report["facets"]["outcomes"]
+    assert report["facets"]["purposes"] == [{"id": "agent", "label": "Agent questions"}]
+    assert report["work"] | {"retries": 0, "fallbacks": 0} == report["work"]
+    assert (report["work"]["arrivals"], report["work"]["completed"], report["work"]["failed"]) == (1, 1, 0)
+    only = await activity_report(db, today, today, outcome="tool_calls")
+    assert (only["totals"]["attempts"], only["work"]["arrivals"]) == (2, 1)
+
+
 async def test_config_identity_changes_for_service_changes_only(activity_db):
     db = activity_db
     original = await configure(db, label="Cloud A")

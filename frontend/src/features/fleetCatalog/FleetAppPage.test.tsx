@@ -242,8 +242,11 @@ describe("Compare a target version", () => {
     expect([await screen.findByText("1 more finding in total"), screen.getByText(words.capped), screen.getByText("Fleet target 1.9")].every(Boolean)).toBe(true);
     expect([...shown("2 addressed · 1 introduced · 1 remaining", "CVE-2025-10001", "Due 12/5/2026", `${words.chooseFromHistory} ${words.pinCheck}`),
       document.activeElement === screen.getByText(words.impact).closest("[tabindex]")]).toEqual([false, false, true, true, true]); // focused
-    fireEvent.click(screen.getByRole("button", { name: words.resetTarget }));
-    expect([await screen.findByText("2 addressed · 1 introduced · 1 remaining"), api.getFleetDetail.mock.calls.length]).toEqual([expect.anything(), 2]);
+    const reset = screen.getByRole("button", { name: words.resetTarget });
+    reset.focus(); // The reset goes with the comparison it replaces, and its focus stays on the box around it (#1195).
+    fireEvent.click(reset);
+    expect([await screen.findByText("2 addressed · 1 introduced · 1 remaining"), api.getFleetDetail.mock.calls.length,
+      document.activeElement === screen.getByText(words.impact).closest("[tabindex]")]).toEqual([expect.anything(), 2, true]);
   });
 
   it("words each build's change and verdict from its codes in German, in German numbers, on the corpus's own day", async () => {
