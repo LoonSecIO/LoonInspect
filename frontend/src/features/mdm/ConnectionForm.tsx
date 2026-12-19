@@ -40,7 +40,7 @@ function sameBaseUrl(supplied: string, stored: string): boolean {
 }
 
 export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionFormProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const patchProviderLabels = t.connectionForm.patchProviderLabels;
 
   const [name, setName] = useState(connection?.name ?? "");
@@ -515,13 +515,13 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
                 <p>
                   {t.connectionForm.lastSuccessfulAuth}{" "}
                   {connection.lastSuccessfulAuthAt
-                    ? new Date(connection.lastSuccessfulAuthAt).toLocaleString()
+                    ? new Date(connection.lastSuccessfulAuthAt).toLocaleString(locale)
                     : t.connectionForm.never}
                 </p>
                 <p>
                   {t.connectionForm.credentialsRotated}{" "}
                   {connection.credentialsRotatedAt
-                    ? new Date(connection.credentialsRotatedAt).toLocaleString()
+                    ? new Date(connection.credentialsRotatedAt).toLocaleString(locale)
                     : t.connectionForm.never}
                   {connection.credentialsFingerprint &&
                     ` ${t.connectionForm.secretFingerprint(connection.credentialsFingerprint)}`}

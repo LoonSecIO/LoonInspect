@@ -180,6 +180,7 @@ STOPS = {
         "GET /api/system/ai/usage",
         "POST /api/system/ai/ollama/preview",
         *("GET /api/system/ai/providers", "GET /api/system/ai/host", "POST /api/system/ai/models", "POST /api/system/ai/test"),
+        *("GET /api/system/ai/apple/requirements", "POST /api/system/ai/apple/requirements/check"),
         *("PUT /api/system/ai/configs/{provider}", "DELETE /api/system/ai/configs/{provider}"),
         *("POST /api/system/data-sharing/exclusion-ranking", "POST /api/changes/prompt"),
         "POST /api/settings/patching-policy/rule/draft",

@@ -155,15 +155,27 @@ async def test_pinned_optional_census_preserves_compatible_metadata_and_consent(
     assert len(await _ai_rows(db)) == 2
 
 
-@pytest.mark.parametrize(("reported", "version", "expected"), [(2048, "27.3", 2048), (None, "27.3", 8192), (None, "26.4", 4096)])
-async def test_apple_uses_the_selected_system_window_then_its_serving_mac(db, client, monkeypatch, reported, version, expected):  # noqa: F811
+@pytest.mark.parametrize("reported", [2048, None])
+async def test_apple_uses_a_listed_window_then_the_one_measured_for_its_card(
+    db,  # noqa: F811
+    client,  # noqa: F811
+    monkeypatch,
+    real_apple_requirements,
+    reported,
+):
+    """A window `fm serve` lists is used as any endpoint's is. It lists none today, and then the
+    Apple card's window is the one LoonInspect measured (#1185): none until then, 8,192 once all
+    three requirements hold, and gone when the Mac's facts or a Save move away from it."""
+    from app.core import apple_requirements
+    from app.core.ai_configs import keep_window
+
     base = "http://host.docker.internal:1976/v1"
     card = {"baseUrl": base, "model": "system"}
     path = "/api/system/ai/configs/apple_fm"
     assert (await client.put(path, json=card)).status_code == 200
     assert (await client.put(path, json=card | {"verifiedWindow": card | {"tokens": 4096}})).status_code == 422
-    monkeypatch.setattr(settings, "apple_fm_host_endpoint", base)
-    monkeypatch.setattr(settings, "apple_fm_host_version", version)
+    for name, value in (("endpoint", base), ("version", "27.2"), ("chip", "Apple M2")):
+        monkeypatch.setattr(settings, f"apple_fm_host_{name}", value)
 
     hosts = []
 
@@ -173,13 +185,23 @@ async def test_apple_uses_the_selected_system_window_then_its_serving_mac(db, cl
         models = [{"id": "pcc", "max_model_len": 9999}, {"id": "system", "max_model_len": reported}]
         return httpx.Response(200, json={"data": models})
 
-    assert await resolve(db, Provider.apple_fm, respond) == expected
+    assert await resolve(db, Provider.apple_fm, respond) == reported
     assert (await _ai_rows(db))[0].payload == {"feature": "ai_model_listing", "fields": []}
+    measured = apple_requirements.to_store(
+        apple_requirements.card_of(base, None, "system"), "27.2", "Apple M2", apple_requirements.Measurement("at_least")
+    )
+    kept = {"base_url": base, "model": "system", "host_reach": "docker_desktop"}
+    assert await keep_window(db, Provider.apple_fm, **kept, window=measured)
+    assert await resolve(db, Provider.apple_fm, respond) == (reported or 8192)
+    # A statement that stops being about this Mac leaves the measurement nothing to count for.
+    monkeypatch.setattr(settings, "apple_fm_host_version", "27.1")
+    assert await resolve(db, Provider.apple_fm, respond) == reported
+    monkeypatch.setattr(settings, "apple_fm_host_version", "27.2")
+    assert await resolve(db, Provider.apple_fm, respond) == (reported or 8192)
+    # A Save that moves the reach drops the measurement with it.
     assert (await client.put(path, json=card | {"hostReach": "custom"})).status_code == 200
     assert await resolve(db, Provider.apple_fm, respond) == reported
-    assert hosts == ["127.0.0.1:1976", "host.docker.internal:1976"]
-    monkeypatch.setattr(settings, "apple_fm_host_reach", "custom")
-    assert await resolve(db, Provider.apple_fm, respond) == expected
+    assert hosts == ["127.0.0.1:1976"] * 4 + ["host.docker.internal:1976"]
 
 
 @pytest.mark.parametrize(("active", "expected"), [(2048, 2048), (None, None), (False, None), ("8192", None)])

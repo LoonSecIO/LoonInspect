@@ -13,6 +13,7 @@ import { LatestCell, PatchAnswerCell, TitlesCell } from "@/features/catalog/Patc
 import type { CatalogEntry, CatalogJamfFilter } from "@/features/catalog/types";
 import { AssessmentCell, CorpusBanner } from "@/features/vulnerabilities/AppAssessment";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
 
 type SortKey =
   | "name"
@@ -74,6 +75,9 @@ export function CatalogPage() {
 
 function ScopedCatalog({ deviceScope, initialSearch }: { deviceScope: string; initialSearch: string }) {
   const [selected, setSelected] = useState<string[]>([]);
+  // As on Installed Apps: idle, the plan button ignores a press and keeps the focus (#1195).
+  const plan = useRef<HTMLButtonElement>(null);
+  const planIdle = !selected.length || selected.length > 50;
   const navigate = useNavigate();
   function openPlan(hashes: string[]) { navigate(patchPlanHref(new URLSearchParams({ deviceScope }), hashes)); }
   const canPlan = useHasPermission("patch:plan-write");
@@ -190,8 +194,9 @@ function ScopedCatalog({ deviceScope, initialSearch }: { deviceScope: string; in
     <section className="space-y-4">
       {(canPlan || canRefresh) && <div className="flex flex-wrap items-center gap-3">
         {canPlan && <>
-          <Button disabled={!selected.length || selected.length > 50} onClick={() => openPlan(selected)}>Plan for {selected.length} selected apps</Button>
-          {selected.length > 0 && <Button variant="ghost" onClick={() => setSelected([])}>Clear selection</Button>}
+          <Button ref={plan} className="aria-disabled:pointer-events-none aria-disabled:opacity-50" aria-disabled={planIdle || undefined}
+            onClick={() => { if (!planIdle) openPlan(selected); }}>Plan for {selected.length} selected apps</Button>
+          {selected.length > 0 && <Button variant="ghost" onClick={event => { handFocus(event.currentTarget, plan.current); setSelected([]); }}>Clear selection</Button>}
           {selected.length > 50 && <p role="status" className="text-sm">Select up to 50 applications per report.</p>}
         </>}
         {canRefresh && (

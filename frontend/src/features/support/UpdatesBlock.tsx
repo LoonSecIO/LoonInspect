@@ -10,10 +10,6 @@ import { useLocale } from "@/i18n/LocaleContext";
 /** `readAt`: when the status arrived, which a next check already past is judged against. */
 type Loaded = { state: "ready"; status: UpdateStatusResponse; readAt: number } | { state: "failed" } | null;
 
-function formatInstant(value: string | null): string | null {
-  return value ? new Date(value).toLocaleString() : null;
-}
-
 /** One body as the JSON text sent, to read and copy, or the sentence that says why there is none. */
 function BodySlot({ label, view, none }: { label: string; view: BodyView; none: Record<Unsent, string> }) {
   return (
@@ -53,7 +49,8 @@ function BodySlot({ label, view, none }: { label: string; view: BodyView; none: 
  * would put a second copy beside the one IT installed.
  */
 export function UpdatesBlock({ installed = null }: { installed?: VersionResponse | null }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const formatInstant = (value: string | null) => (value ? new Date(value).toLocaleString(locale) : null);
   const tu = t.support.updates;
   const [loaded, setLoaded] = useState<Loaded>(null);
   const notOffered = useFeedOffersNothingNewer();

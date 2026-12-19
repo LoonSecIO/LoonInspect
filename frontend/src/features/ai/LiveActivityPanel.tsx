@@ -7,8 +7,9 @@ const POLL_MS = 15_000;
 const STALE_MS = 45_000;
 
 export function LiveActivityPanel() {
-  const c = useLocale().t.aiActivity;
-  const { age, count, stamp } = formats(c);
+  const { t, locale } = useLocale();
+  const c = t.aiActivity;
+  const { age, count, stamp } = formats(c, locale);
   const [reading, setReading] = useState<{ data?: LiveActivity; error?: { reason: unknown }; receivedAt?: number }>({});
   const [refresh, setRefresh] = useState(0);
   const [clock, setClock] = useState(Date.now);

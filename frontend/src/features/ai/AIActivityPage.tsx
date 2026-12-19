@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { useStickyOpen } from "@/hooks/useStickyOpen";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
 import { ActivitySummary } from "./ActivitySummary";
 import { LiveActivityPanel } from "./LiveActivityPanel";
 import { activityQuery, filterKeys, getActivity, rangeError, readFailure, utcDay, type ActivityReport } from "./activity";
@@ -48,6 +50,12 @@ export function AIActivityPage() {
     const next = new URLSearchParams(query); next.set("start", utcDay(1 - days)); next.set("end", utcDay()); setParams(next);
   }
   const report = reading.key === key ? reading.data : undefined;
+  // A filter opens its disclosure and only the operator closes it, as on Devices and Changes:
+  // opened by the count alone, it shut around the select that cleared the last filter. Clear
+  // filters goes with the filters, and leaves the keyboard on the summary (#1195).
+  const filtered = filterKeys.some(name => query.has(name));
+  const filters = useStickyOpen(filtered), protocol = useStickyOpen(!!query.get("provider"));
+  const filtersSummary = useRef<HTMLElement>(null);
   return <div className="space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-3xl font-bold tracking-tight">{c.title}</h1>
       <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{c.intro}</p></div>
@@ -65,18 +73,19 @@ export function AIActivityPage() {
             onChange={event => select("start", event.target.value)} /></label>
           <label className="grid gap-1 text-sm">{h.through}<input className="rounded-md border bg-background px-2 py-1.5" type="date" value={end} min={start} max={utcDay()}
             onChange={event => select("end", event.target.value)} /></label>
-          {filterKeys.some(name => query.has(name)) && <Button size="sm" variant="ghost" onClick={() => {
+          {filtered && <Button size="sm" variant="ghost" onClick={event => {
+            handFocus(event.currentTarget, filtersSummary.current);
             const next = new URLSearchParams(query); filterKeys.forEach(name => next.delete(name)); setParams(next);
           }}>{h.clearFilters}</Button>}
         </div>
-        <details open={filterKeys.some(name => query.has(name))}><summary className="cursor-pointer text-sm font-medium">{h.filters}</summary>
+        <details open={filters.open} onToggle={filters.onToggle}><summary ref={filtersSummary} className="cursor-pointer text-sm font-medium">{h.filters}</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Filter label={h.service} value={query.get("service") ?? ""} options={(report?.facets.services ?? []).map(service => ({ id: service.serviceId, label: service.serviceLabel }))} onChange={value => select("service", value)} />
           <Filter label={h.purpose} value={query.get("purpose") ?? ""} options={report?.facets.purposes ?? []} onChange={value => select("purpose", value)} />
           <Filter label={h.model} value={query.get("model") ?? ""} options={(report?.facets.models ?? []).map(model => ({ id: model, label: model }))} onChange={value => select("model", value)} />
           <Filter label={h.outcome} value={query.get("outcome") ?? ""} options={report?.facets.outcomes ?? []} onChange={value => select("outcome", value)} />
         </div>
-        <details open={!!query.get("provider")} className="text-sm"><summary className="cursor-pointer text-muted-foreground">{h.protocolFilter}</summary>
+        <details open={protocol.open} onToggle={protocol.onToggle} className="text-sm"><summary className="cursor-pointer text-muted-foreground">{h.protocolFilter}</summary>
           <div className="mt-2 max-w-sm"><Filter label={h.protocol} value={query.get("provider") ?? ""} options={[
             { id: "apple_fm", label: h.protocols.apple_fm }, { id: "openai_compatible", label: h.protocols.openai_compatible }, { id: "anthropic", label: h.protocols.anthropic },
           ]} onChange={value => select("provider", value)} /></div><p className="mt-2 text-xs text-muted-foreground">{h.protocolHelp}</p>
