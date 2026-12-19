@@ -80,13 +80,23 @@ MAX_READS = 1 + len(_SMALLER_PAGES)
 # A string is read this far and no further, so one enormous value costs what a long one does.
 _READ_CHARS = 4096
 # Bounding a result is work the call's timeout cannot stop, on the event loop every other request
-# waits for, so it has a limit of its own. Walking a value costs `_NODE`, and a string one more for
+# waits for, so it has limits of its own. Walking a value costs `_NODE`, and a string one more for
 # each character read. A result that costs more than `_WALK`, or nests deeper than `_DEPTH`, is not
 # walked to its end: a page is read again at one row, and anything else is `too_large`.
+#
+# Fitting a walked result to a block then encodes parts of it again and again, and may encode `_CUT`
+# bytes and no more. That is the largest result walked four times over, at four bytes a character,
+# where cutting one list of it costs three. What multiplies the work is lists inside lists, each
+# measured with all it holds. Past `_CUT` the estimate of the rows that fit is what it has so far,
+# and dropping items gives up, which is `too_large` too.
 _NODE = 8
 _WALK = 64 * BLOCK_BYTES
 _DEPTH = 16
+_CUT = 16 * _WALK
 _OMITTED = "omittedFromPrompt"
+# What says where a page starts and how long it is: no part of the question a page size is kept
+# for. `after` is `get_run_log`'s, the one paged tool with no `page`, and no other listed tool's.
+_PLACE = frozenset({"page", "page_size", "after"})
 # Characters that draw nothing and are letters or marks to Unicode, which `plain_text` therefore keeps.
 _UNSEEN = dict.fromkeys(map(ord, _INVISIBLE))
 # A `[` that could open a bracket control token: `[INST]`, `[/INST]`, `[TOOL_CALLS]`, `[THINK]`.
@@ -161,16 +171,16 @@ def _bounded(text: str, limit: int = MAX_FIELD_CHARS) -> str:
 
 
 class _TooMuch(Exception):
-    """A result that costs more than `_WALK` to walk, or nests deeper than `_DEPTH`."""
+    """A result that costs more than `_WALK` to walk or `_CUT` to fit, or nests deeper than `_DEPTH`."""
 
 
 class _Walk:
-    """What is left of `_WALK` for one result."""
+    """What is left of a limit on the bridge's own work for one result: `_WALK`, or `_CUT`."""
 
     __slots__ = ("left",)
 
-    def __init__(self) -> None:
-        self.left = _WALK
+    def __init__(self, most: int = _WALK) -> None:
+        self.left = most
 
     def spend(self, cost: int) -> None:
         self.left -= cost
@@ -238,19 +248,27 @@ def _encode(data: Any) -> str:
     return _BRACKET.sub(r"\\u005b", text.replace("<", "\\u003c").replace(">", "\\u003e"))
 
 
-def _size(data: Any) -> int:
-    return len(_encode(data).encode())
+def _size(data: Any, work: _Walk | None = None) -> int:
+    """The bytes `data` is as a block. `work` pays for them, and raises `_TooMuch` once it has run out."""
+    size = len(_encode(data).encode())
+    if work is not None:
+        work.spend(size)
+    return size
 
 
 def _rows_that_fit(data: dict[str, Any], most: int) -> int:
     """The largest `n` up to `most` for which `data`, with each of its lists cut to its first `n`
-    items, fits a block. An estimate of the rows a smaller page can hold, over if anything: a list
-    that is not the page is cut too. The page read at that size is measured again."""
-    low, high = 0, most
-    while low < high:
-        middle = (low + high + 1) // 2
-        cut = {key: value[:middle] if isinstance(value, list) else value for key, value in data.items()}
-        low, high = (middle, high) if _size(cut) <= BLOCK_BYTES else (low, middle - 1)
+    items, fits a block. An estimate of the rows a smaller page can hold: a list that is not the
+    page is cut too, and when `_CUT` runs out it is what was seen to fit so far. The page read at
+    that size is measured again."""
+    work, low, high = _Walk(_CUT), 0, most
+    try:
+        while low < high:
+            middle = (low + high + 1) // 2
+            cut = {key: value[:middle] if isinstance(value, list) else value for key, value in data.items()}
+            low, high = (middle, high) if _size(cut, work) <= BLOCK_BYTES else (low, middle - 1)
+    except _TooMuch:
+        pass
     return low
 
 
@@ -292,16 +310,21 @@ def _dropped(data: dict[str, Any]) -> int | None:
     same answer as measuring everything again at each step. In compact JSON a list is the same text
     alone and inside the result. And a list is larger than any list inside it, so it is cut before
     them: no list changes size between being measured and being cut, and largest-first is one
-    order, fixed at the start. The block is still measured whole before it is returned."""
-    total = _size(data)
+    order, fixed at the start. The block is still measured whole before it is returned.
+
+    A list holds its inner lists, so each is measured again inside the one around it, and a kept
+    part is measured again at each halving. All of it is paid from `_CUT`, and `_TooMuch` is raised
+    when that runs out."""
+    work = _Walk(_CUT)
+    total = _size(data, work)
     if total <= BLOCK_BYTES:
         return 0
-    if _size(_least(data)) > BLOCK_BYTES:
+    if _size(_least(data), work) > BLOCK_BYTES:
         return None
     found: list[list[Any]] = []
     _lists(data, found)
     # Largest first, and of two as large the one met first.
-    order = sorted((-_size(items), at) for at, items in enumerate(found) if len(items) > 1)
+    order = sorted((-_size(items, work), at) for at, items in enumerate(found) if len(items) > 1)
     omitted = 0
     for size, at in order:
         if total <= BLOCK_BYTES:
@@ -312,11 +335,11 @@ def _dropped(data: dict[str, Any]) -> int | None:
         low, high = 1, len(items) - 1
         while low < high:
             middle = (low + high + 1) // 2
-            fits = bare + _size(items[:middle]) + _note(omitted + len(items) - middle) <= BLOCK_BYTES
+            fits = bare + _size(items[:middle], work) + _note(omitted + len(items) - middle) <= BLOCK_BYTES
             low, high = (middle, high) if fits else (low, middle - 1)
         largest[:] = items[:low]
         omitted += len(items) - low
-        total = bare + _size(largest) + _note(omitted)
+        total = bare + _size(largest, work) + _note(omitted)
     if total > BLOCK_BYTES:
         return None
     data[_OMITTED] = omitted
@@ -393,14 +416,30 @@ class ToolBridge:
     def __init__(self, request: ApiRequest, permissions: Collection[str] | None = None) -> None:
         self._request = request
         self._offered = offered(permissions)
-        # The page size one question is held to for the rest of the run. A question is a tool and
-        # its checked arguments other than `page` and `page_size`, so the hold of one Mac or one
-        # filter is not another's. It is set when a block is returned for a page the bridge had to
-        # read smaller, and lowered to any smaller size a block of that question is returned at, the
-        # model's own choice included. A read that returned no block holds nothing. Under a hold, a
-        # next page number of that question, counted from the model's own call or from the block,
-        # starts at or before the first row not yet shown, never after it.
+        # One call at a time. The sizes below are read before a call's reads and written after them,
+        # so of two calls in flight together each could miss what the other was about to keep.
+        self._turn = asyncio.Lock()
+        # Page sizes kept for the run, so that a next page number starts at or before the first row
+        # not yet shown and never after it, whether a model counts from its own call or from the
+        # block. A question is a tool and its checked arguments other than `_PLACE`, so what is kept
+        # for one Mac or one filter is not another's.
+        #
+        # `_held` is the size a question is held to for the rest of the run, its first page included.
+        # It is set when a block is returned for a page the bridge had to read smaller to fit, and
+        # lowered to any smaller size a block of that question is returned at, the model's own
+        # choice included. A read that returned no block holds nothing.
+        #
+        # `_last` is the size of the last block returned, for each question and for each tool. A page
+        # past the first is read no larger than either, whatever its other arguments: a model that
+        # changes them between pages, as `get_evidence_report` tells it to, still gets the next
+        # rows. A first page is not touched, so one Mac with an oversize record does not shrink the
+        # next Mac's. A smaller page can show rows again. It cannot skip them.
+        #
+        # What is left: two lists of one tool read in turn, with the arguments changed between the
+        # pages of one of them. That page is read at the other list's size and can start after rows
+        # not yet shown. `get_run_log` has no part in this: it is read on from a line, not a number.
         self._held: dict[tuple[str, str], int] = {}
+        self._last: dict[str | tuple[str, str], int] = {}
 
     def definitions(self) -> tuple[dict[str, Any], ...]:
         return tuple(_definition(TOOLS[name]) for name in self._offered)
@@ -408,65 +447,75 @@ class ToolBridge:
     async def call(self, call: ToolCall, *, timeout_seconds: float = TOOL_TIMEOUT_SECONDS) -> ToolOutcome:
         """Check the call, run it, and bound what it returned. In order, and the first failure is the
         outcome: the name, the caller's permissions, the arguments' form, the tool's own input model,
-        the page bound, the read."""
-        name = str(call.name)
-        if name not in AGENT_TOOLS:
-            return _refusal(call, "unknown_tool", _UNKNOWN)
-        if name not in self._offered:
-            return _refusal(call, "not_permitted", _NOT_PERMITTED)
-        spec = TOOLS[name]
-        arguments = _parsed(call.arguments)
-        if arguments is None:
-            return _refusal(call, "invalid_arguments", _NOT_AN_OBJECT)
-        ran = dict(arguments)
-        paged = "page_size" in spec.input_model.model_fields
-        if paged and type(ran.get("page_size")) is int and ran["page_size"] > AGENT_PAGE_SIZE:
-            ran["page_size"] = AGENT_PAGE_SIZE
+        the page bound, the read. A call waits its turn behind the one before it, inside its own time.
+
+        Every step is inside the guard, the making of a refusal included, so a fault in any of them is
+        a `failed` outcome made of fixed words and the call's own id and name."""
+        name, arguments, ran = "", None, None
         try:
-            checked = spec.input_model.model_validate(ran)
-        except ValidationError as exc:
-            return _refusal(call, "invalid_arguments", _INVALID, arguments=arguments, problems=_problems(exc))
-        try:
-            if paged:
-                question = (name, json.dumps(checked.model_dump(mode="json", exclude={"page", "page_size"}), sort_keys=True))
-                asked = ran["page_size"] = min(checked.page_size, self._held.get(question, AGENT_PAGE_SIZE))
-            async with asyncio.timeout(timeout_seconds):
-                data, omitted = await self._read(spec, ran)
-        except APIError as exc:
-            # 401 and 403 in the agent's words: the dispatcher's speak of AI connections, which is MCP's
-            # vocabulary. Any other status keeps the sentence raised, which is the product's own and fixed.
-            message = {401: _SIGNED_OUT, 403: _NOT_PERMITTED}.get(exc.status) or _bounded(str(exc), 600)
-            return _refusal(call, "api_refused", message, status=exc.status, arguments=arguments, ran=ran)
-        except TimeoutError:
-            return _refusal(call, "timeout", _TIMEOUT, arguments=arguments, ran=ran)
+            try:
+                name = str(call.name)
+                if name not in AGENT_TOOLS:
+                    return _refusal(call, "unknown_tool", _UNKNOWN)
+                if name not in self._offered:
+                    return _refusal(call, "not_permitted", _NOT_PERMITTED)
+                spec = TOOLS[name]
+                arguments = _parsed(call.arguments)
+                if arguments is None:
+                    return _refusal(call, "invalid_arguments", _NOT_AN_OBJECT)
+                sent = dict(arguments)
+                paged = "page_size" in spec.input_model.model_fields
+                if paged and type(sent.get("page_size")) is int and sent["page_size"] > AGENT_PAGE_SIZE:
+                    sent["page_size"] = AGENT_PAGE_SIZE
+                try:
+                    checked = spec.input_model.model_validate(sent)
+                except ValidationError as exc:
+                    return _refusal(call, "invalid_arguments", _INVALID, arguments=arguments, problems=_problems(exc))
+                async with asyncio.timeout(timeout_seconds), self._turn:
+                    if paged:
+                        question = (name, json.dumps(checked.model_dump(mode="json", exclude=_PLACE), sort_keys=True))
+                        most = self._held.get(question, AGENT_PAGE_SIZE)
+                        if getattr(checked, "page", 1) > 1:
+                            most = min(most, self._last.get(question, most), self._last.get(name, most))
+                        asked = sent["page_size"] = min(checked.page_size, most)
+                    ran = sent
+                    data, omitted = await self._read(spec, ran)
+                    if paged and data is not None:
+                        if ran["page_size"] < asked or question in self._held:
+                            self._held[question] = ran["page_size"]
+                        self._last[question] = self._last[name] = ran["page_size"]
+                if data is None:
+                    return _refusal(call, "too_large", _TOO_LARGE, arguments=arguments, ran=ran)
+                block = _encode(data)
+                return ToolOutcome(
+                    call_id=str(call.id),
+                    tool=name,
+                    ok=True,
+                    reason=None,
+                    message=None,
+                    status=None,
+                    arguments=arguments,
+                    ran=ran,
+                    block=block,
+                    block_bytes=len(block.encode()),
+                    omitted=omitted,
+                    disclosure=spec.disclosure,
+                    data=data,
+                )
+            except APIError as exc:
+                # 401 and 403 in the agent's words: the dispatcher's speak of AI connections, which is MCP's
+                # vocabulary. Any other status keeps the sentence raised, which is the product's own and fixed.
+                message = {401: _SIGNED_OUT, 403: _NOT_PERMITTED}.get(exc.status) or _bounded(str(exc), 600)
+                return _refusal(call, "api_refused", message, status=exc.status, arguments=arguments, ran=ran)
+            except TimeoutError:
+                return _refusal(call, "timeout", _TIMEOUT, arguments=arguments, ran=ran)
         except Exception as exc:
             # The type and never the message, which may hold what the tool read.
             logger.warning(
                 "agent tool call failed before it returned a result; read this request's API and database logs for the cause",
-                extra={"tool": name, "error_type": type(exc).__name__},
+                extra={"tool": name if name in AGENT_TOOLS else "(not a listed tool)", "error_type": type(exc).__name__},
             )
             return _refusal(call, "failed", _FAILED, arguments=arguments, ran=ran)
-        if data is None:
-            return _refusal(call, "too_large", _TOO_LARGE, arguments=arguments, ran=ran)
-        if paged and (ran["page_size"] < asked or question in self._held):
-            # Never raised, even by a call that began before another of the same question lowered it.
-            self._held[question] = min(ran["page_size"], self._held.get(question, AGENT_PAGE_SIZE))
-        block = _encode(data)
-        return ToolOutcome(
-            call_id=str(call.id),
-            tool=name,
-            ok=True,
-            reason=None,
-            message=None,
-            status=None,
-            arguments=arguments,
-            ran=ran,
-            block=block,
-            block_bytes=len(block.encode()),
-            omitted=omitted,
-            disclosure=spec.disclosure,
-            data=data,
-        )
 
     async def _read(self, spec: ToolSpec, ran: dict[str, Any]) -> tuple[dict[str, Any] | None, int]:
         """The tool's result as a block holds it, and how many items were left out of it; `(None, 0)`
@@ -491,7 +540,17 @@ class ToolBridge:
                 data = await self._once(spec, ran)
                 if data is not None and _size(data) <= BLOCK_BYTES:
                     break
-        omitted = None if data is None else _dropped(data)
+        try:
+            omitted = None if data is None else _dropped(data)
+        except _TooMuch:
+            logger.warning(
+                "agent tool result was read to its end, but cutting it to one block took more work than the bridge does "
+                "for one result, so it is refused as too_large: it is one row of a page, or a result that is not a page, "
+                "and it is hundreds of blocks large or holds long lists inside lists; open the same record or list in the "
+                "app to see what in it is this large",
+                extra={"tool": spec.name, "page_size": ran.get("page_size")},
+            )
+            omitted = None
         return (None, 0) if omitted is None else (data, omitted)
 
     async def _once(self, spec: ToolSpec, ran: dict[str, Any]) -> dict[str, Any] | None:
