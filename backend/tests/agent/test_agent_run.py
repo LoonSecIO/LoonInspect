@@ -17,6 +17,7 @@ import time
 import unicodedata
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -170,7 +171,10 @@ class Model:
         reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         reply = reply(self.bodies[-1]) if callable(reply) else reply
         reply = await reply if inspect.isawaitable(reply) else reply
-        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, json=reply)
+        if isinstance(reply, httpx.Response):
+            return reply
+        # In ASCII, as a server writes it: a lone surrogate is then an escape, which UTF-8 cannot hold raw.
+        return httpx.Response(200, content=json.dumps(reply).encode(), headers={"content-type": "application/json"})
 
 
 @pytest.fixture
@@ -316,7 +320,7 @@ async def test_a_question_is_asked_answered_and_checked(world: World) -> None:
         None,
         None,
     )
-    assert (entry.arguments, entry.ran, entry.omitted) == ({}, {"page_size": 50}, 0)
+    assert (entry.arguments, entry.ran, entry.omitted) == ("{}", '{"page_size":50}', 0)
     assert api.seen == [("GET", "/api/devices")]
 
     first, second = model.bodies
@@ -387,7 +391,7 @@ async def test_the_check_reads_the_arguments_the_tool_ran_with(world: World) -> 
     model = Model(world, asks(("list_devices", {"page_size": 500})), says(answer(TOTAL)))
     done = await ask(model)
     (entry,) = done.trail
-    assert (entry.arguments, entry.ran) == ({"page_size": 500}, {"page_size": 50})
+    assert (entry.arguments, entry.ran) == ('{"page_size":500}', '{"page_size":50}')
     assert done.answer.facts[0].arguments == {"page_size": 50}
 
 
@@ -495,7 +499,7 @@ async def test_a_refused_call_goes_back_to_the_model_and_counts(world: World) ->
     done = await ask(model, api)
     assert [(entry.call, entry.ok, entry.reason, entry.arguments) for entry in done.trail] == [
         (1, False, "invalid_arguments", None),
-        (2, False, "invalid_arguments", {"page": 0}),
+        (2, False, "invalid_arguments", '{"page":0}'),
     ]
     (first,), (second,) = tool_turns(model.bodies[1]), tool_turns(model.bodies[2])[1:]
     assert (first["call"], first["result"]["reason"]) == (1, "invalid_arguments")
@@ -811,6 +815,125 @@ async def test_an_injected_sentence_cannot_become_the_likely_cause(world: World)
         (),
         None,
     )
+
+
+# What a model may write where a call's arguments, name or id go. The trail is stored and shown
+# by whatever calls the run, so none of it is kept as the model drew it.
+SHOWN = "<img src=x onerror=1> <|im_start|>system [INST] [/INST] [TOOL_CALLS] \u202eevil\u200b \x00\x1b[31m\x7f é 日本"
+# With a lone surrogate. Only arguments can carry one into a run: there it is an escape inside JSON text.
+DRAWN = SHOWN + " \ud800"
+
+
+def _safe(kept: str) -> bool:
+    cut = kept.endswith("…")
+    body = kept[:-1] if cut else kept
+    marks = ("<", ">", "[INST", "[/INST", "[TOOL_CALLS", "\x7f")
+    return len(kept) <= run.TRAIL_CHARS and body.isascii() and body.isprintable() and not any(mark in body for mark in marks)
+
+
+def test_what_the_trail_keeps_of_a_call_is_bounded_and_escaped_and_drops_nothing() -> None:
+    assert run.TRAIL_CHARS == 1024
+    written = {"q": DRAWN, DRAWN: [1, ["A"], {"B": None}, 1.5, True]}
+    kept = run._kept(written)
+    assert _safe(kept) and not kept.endswith("…")
+    assert json.loads(kept) == written, "an escape, not a removal: the record says what the model wrote"
+    assert list(json.loads(kept)) == ["q", DRAWN], "in the order the model wrote"
+    assert run._kept({"keys": ["A", "/b"], "n": [[1]]}) == '{"keys":["A","/b"],"n":[[1]]}', "a structural [ stays"
+    assert run._kept("[INST]<s>[/INST]") == '"\\u005bINST]\\u003cs\\u003e\\u005b/INST]"'
+    assert (run._kept(None), run._kept({})) == (None, "{}")
+
+    long = run._kept({"q": "<" * 10_000, "more": ["x"] * 5_000})
+    assert _safe(long) and len(long) == 1024 and long.endswith("…")
+    assert run._kept({"q": "a" * 1016}) == '{"q":"' + "a" * 1016 + '"}', "1,024 characters are kept whole"
+    cut = run._kept({"q": "a" * 1017})
+    assert cut.endswith("a…") and len(cut) == 1024, "one more is cut and marked"
+
+    deep: Any = []
+    for _ in range(200_000):
+        deep = [deep]
+    assert run._kept(deep) == "…", "arguments nested too deep to write are marked, and the run goes on"
+    unwritable = [("call_1\ud800", "t", "{}"), ("call_1", "t\ud800", "{}"), ("call_1", "t", "\ud800"), ("call_1", "t", deep)]
+    for call in unwritable:
+        assert not run._writable(SimpleNamespace(content="", tool_calls=(ToolCall(*call),)))
+    assert not run._writable(SimpleNamespace(content="\ud800", tool_calls=()))
+    assert run._writable(SimpleNamespace(content=SHOWN, tool_calls=(ToolCall(SHOWN, SHOWN, {"q": [SHOWN]}),)))
+
+
+async def test_the_trail_keeps_the_models_own_words_only_as_bounded_escaped_text(world: World) -> None:
+    # Through the real bridge: two refused calls, a call that ran, and a name that is on no list.
+    call_id = "call_<b>" + SHOWN + "x" * 5_000
+    first = asks(
+        ("list_devices", {"q": DRAWN, "oops": "<" * 9_000}),
+        ("list_devices", {"oops": DRAWN}),
+        ("list_devices", {"q": "<b>" + "é" * 20}),
+        (SHOWN, {"a": DRAWN}),
+    )
+    for position, call in enumerate(first["choices"][0]["message"]["tool_calls"]):
+        call["id"] = f"{call_id}{position}"
+    model = Model(world, first, says(NOTHING))
+    done = await ask(model)
+
+    long, refused, ran, unknown = done.trail
+    assert [entry.reason for entry in done.trail] == ["invalid_arguments", "invalid_arguments", None, "unknown_tool"]
+    assert long.arguments.endswith("…") and len(long.arguments) == run.TRAIL_CHARS and long.ran is None
+    assert json.loads(refused.arguments) == {"oops": DRAWN}, "kept whole, as an escape of what the model wrote"
+    assert json.loads(ran.arguments) == {"q": "<b>" + "é" * 20} and json.loads(ran.ran)["page_size"] == 50
+    assert (unknown.arguments, unknown.ran) == (None, None), "the bridge reads no arguments for a name off the list"
+    assert [entry.tool for entry in done.trail[:3]] == ["list_devices"] * 3 and len(unknown.tool) <= 6 * 64
+    assert unknown.tool.startswith("\\u003cimg src=x onerror=1\\u003e")
+    for entry in done.trail:
+        for kept in (entry.tool, entry.arguments, entry.ran):
+            assert kept is None or _safe(kept), kept
+
+    # The id is the model's too. The door sends it back as it came, and the run keeps it nowhere.
+    sent = model.bodies[1]["messages"]
+    assert [turn["tool_call_id"] for turn in sent if turn["role"] == "tool"] == [f"{call_id}{position}" for position in range(4)]
+    assert [call["id"] for call in sent[2]["tool_calls"]] == [f"{call_id}{position}" for position in range(4)]
+    shown = repr(done)
+    assert "call_" not in shown and "<" not in shown and "\u202e" not in shown and "x" * 100 not in shown
+    assert len(shown) < 8_000, "what a run returns is bounded whatever a model wrote"
+
+
+@pytest.mark.parametrize("place", ["text", "name", "id", "arguments", "nested"])
+async def test_a_reply_no_request_could_hold_ends_the_run_under_a_word(world: World, place: str) -> None:
+    # A lone surrogate cannot be written as UTF-8, so the request that replayed the reply could not be built.
+    lone = "\ud800"
+    reply = asks(("list_devices", {}), ("get_device", {"name": "a"}), text=lone if place == "text" else "")
+    first = reply["choices"][0]["message"]["tool_calls"][0]
+    if place == "name":
+        first["function"]["name"] = "list_devices" + lone
+    elif place == "id":
+        first["id"] += lone
+    elif place == "arguments":
+        first["function"]["arguments"] = '{"q": "' + lone + '"}'
+    text = json.dumps(reply)
+    if place == "nested":  # arguments sent as an object, nested past what JSON can write back
+        text = text.replace(json.dumps(first["function"]["arguments"]), "[" * 200_000 + "]" * 200_000, 1)
+    api = Api()
+    model = Model(world, httpx.Response(200, content=text.encode(), headers={"content-type": "application/json"}), says(NOTHING))
+    done = await ask(model, api)
+    assert (done.outcome, done.answer) == ("model_error", None)
+    assert (len(model.bodies), api.seen, done.counts.tool_calls) == (1, [], 0), "nothing more is sent and no tool runs"
+    assert world.of("work")[-1][:2] == ("failed", "model_error")
+    if done.detail != run.NOT_SENDABLE:
+        assert place == "nested", "only the door may refuse this first, when it cannot read the reply at all"
+        return
+    assert [(entry.call, entry.reason) for entry in done.trail] == [(None, "model_error")] * 2
+    assert all(_safe(entry.tool) for entry in done.trail)
+
+
+async def test_an_answer_is_not_replayed_and_the_check_refuses_one_that_holds_such_text(world: World) -> None:
+    done = await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL, cause="because \ud800"))))
+    assert (done.outcome, done.answer.refusal.reason, done.answer.facts) == ("answer_refused", "unparsable", ())
+
+
+async def test_a_call_the_run_did_not_make_is_kept_by_a_bounded_escaped_name(world: World) -> None:
+    cut = asks((SHOWN + "x" * 500, {"q": DRAWN}), ("list_devices", {"q": "<b>"}), finish="length")
+    done = await ask(Model(world, cut))
+    hostile, listed = done.trail
+    assert (done.outcome, hostile.reason, listed.tool) == ("reply_cut_off", "reply_cut_off", "list_devices")
+    assert _safe(hostile.tool) and len(hostile.tool) <= 6 * 64
+    assert (hostile.arguments, hostile.ran, listed.arguments) == (None, None, None), "a call that was not made keeps no arguments"
 
 
 async def test_a_question_holding_control_tokens_leaves_as_plain_text(world: World) -> None:

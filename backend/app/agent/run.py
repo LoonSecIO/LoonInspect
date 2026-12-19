@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from collections.abc import Collection
@@ -68,6 +69,16 @@ TEMPERATURE = 0.0
 REASONING_EFFORT = "none"
 # What a chat template adds around one message, at most, for the token bound below.
 _TURN_TOKENS = 16
+# The most the trail keeps of one call's arguments, in characters.
+TRAIL_CHARS = 1024
+# The detail of a `model_error` that no server reported: the run found it in a reply it had received.
+NOT_SENDABLE = (
+    "The model's reply could not be sent back to it: it held a broken Unicode character, or arguments "
+    "nested too deep. The run stopped there."
+)
+# What `_kept` writes as an escape beside what JSON does: an angle bracket, DEL, and a `[` that
+# could open a bracket control token. In compact JSON no structural `[` is followed by `/` or A-Z.
+_DRAWN = re.compile(r"[<>\x7f]|\[(?=[/A-Z])")
 
 # The records in the example are in no fixture, so the instructions give no answer away.
 EXAMPLE_MAC, EXAMPLE_SERIAL = "example-mbp-12", "EXAMPLE0SERIAL"
@@ -135,15 +146,17 @@ class ModelTarget:
 
 @dataclass(frozen=True)
 class TrailEntry:
-    """One tool call the model asked for. `arguments` is what the model wrote, parsed, and `ran`
-    what the tool ran with after the bridge's page bound; an answer check is given `ran`. A call
-    the run did not make has no `call` number, and its `reason` is the word that stopped the run."""
+    """One tool call the model asked for. `arguments` is what the model wrote and `ran` what the
+    tool ran with after the bridge's page bound; an answer check is given `ran`. Both are the
+    model's own words, and so is a `tool` that is not on the list: each is text as `_kept` writes
+    it, never the object. The call's id is kept nowhere. A call the run did not make has no `call`
+    number, and its `reason` is the word that stopped the run."""
 
     call: int | None
     model_call: int
     tool: str
-    arguments: dict[str, Any] | None
-    ran: dict[str, Any] | None
+    arguments: str | None
+    ran: str | None
     ok: bool
     reason: str | None
     status: int | None
@@ -295,9 +308,42 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
     return result
 
 
+def _kept(value: Any) -> str | None:
+    """A call's arguments as the trail keeps them: one line of compact JSON in printable ASCII, with
+    `<`, `>` and a `[` that could open a control token written as `\\u` escapes too. Nothing the
+    model wrote is dropped, and none of it can hide, draw itself or form a model's control token
+    where a trail is stored, shown or sent. At most TRAIL_CHARS characters: a longer one is cut,
+    ends in `…`, and is then no longer JSON. Arguments nested too deep to write are `…` alone."""
+    if value is None:
+        return None
+    try:
+        text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    except RecursionError:
+        return "…"
+    text = _DRAWN.sub(lambda found: f"\\u{ord(found[0]):04x}", text)
+    return text if len(text) <= TRAIL_CHARS else text[: TRAIL_CHARS - 1] + "…"
+
+
+def _writable(result: ToolsResult) -> bool:
+    """Whether the next request could replay the reply. UTF-8 cannot write a lone surrogate, and JSON
+    cannot write arguments nested past the interpreter's depth: that request would fail to build.
+    An answer is not replayed, and the check refuses one that holds either."""
+    calls = [(call.id, call.name, call.arguments) for call in result.tool_calls]
+    try:
+        json.dumps([result.content, calls], ensure_ascii=False).encode()
+    except (UnicodeEncodeError, RecursionError):
+        return False
+    return True
+
+
+def _named(tool: str) -> str:
+    """A tool's name as the trail keeps it. A listed name is unchanged; any other is the model's."""
+    return (_kept(tool) or "")[1:-1]
+
+
 def _not_made(state: _State, calls: tuple[ToolCall, ...], word: str) -> None:
     for call in calls:
-        tool = plain_text(str(call.name))[:64]
+        tool = _named(plain_text(str(call.name))[:64])
         state.trail.append(TrailEntry(None, state.model_calls, tool, None, None, False, word, None, 0, 0))
 
 
@@ -349,6 +395,9 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
     if cap:
         _not_made(state, calls, cap)
         raise _Stop(cap)
+    if not _writable(result):
+        _not_made(state, calls, "model_error")
+        raise _Stop("model_error", detail=NOT_SENDABLE)
     state.messages.append(ChatTurn("assistant", result.content, tool_calls=calls))
     state.new_turns = 1
     for place, call in enumerate(calls):
@@ -359,17 +408,16 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
         number = state.tool_calls
         outcome = await bridge.call(call, timeout_seconds=min(TOOL_TIMEOUT_SECONDS, left))
         # A refused call is a result too: it goes back to the model, numbered, and counts.
-        asked = outcome.ran if outcome.ok else outcome.arguments
         state.results.append(
-            ToolResult(call=number, tool=outcome.tool, arguments=asked or {}, ok=outcome.ok, result=outcome.data)
+            ToolResult(call=number, tool=outcome.tool, arguments=outcome.ran or {}, ok=outcome.ok, result=outcome.data)
         )
         state.trail.append(
             TrailEntry(
                 number,
                 state.model_calls,
-                outcome.tool,
-                outcome.arguments,
-                outcome.ran,
+                _named(outcome.tool),
+                _kept(outcome.arguments),
+                _kept(outcome.ran),
                 outcome.ok,
                 outcome.reason,
                 outcome.status,

@@ -143,8 +143,8 @@ async def test_a_run_logs_each_call_before_it_leaves_and_reads_back_in_ai_activi
     assert (done.outcome, done.detail) == ("answered", None)
     assert [fact.text for fact in done.answer.facts] == ["syn-eng-07: serialNumber is SYNENG007"]
     assert [(entry.call, entry.tool, entry.ok, entry.ran) for entry in done.trail] == [
-        (1, "list_devices", True, {"q": "syn-eng-07", "page_size": 50}),
-        (2, "get_device", True, {"name": "syn-eng-07", "page_size": 50}),
+        (1, "list_devices", True, '{"q":"syn-eng-07","page_size":50}'),
+        (2, "get_device", True, '{"name":"syn-eng-07","page_size":50}'),
     ]
     counts = done.counts
     assert (counts.model_calls, counts.tool_calls, counts.input_tokens, counts.output_tokens) == (3, 2, 25_000, 115)
