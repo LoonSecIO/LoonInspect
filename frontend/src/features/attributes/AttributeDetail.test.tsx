@@ -289,3 +289,18 @@ it("reveals script text only on request and forgets it when permission is revoke
   await screen.findByText(w.scriptPermission);
   expect(screen.queryByText("<img onerror=fixture>")).toBeNull();
 });
+
+it("keeps the keyboard's place across a bucket press: on the selection while the answer loads, then on that bucket (#1163)", async () => {
+  open(() => Response.json(usual));
+  const bucket = await screen.findByRole("button", { name: "Pilot (1)" });
+  fireEvent.click(bucket); // Pressed without taking the focus, as Safari presses with the mouse: nothing moves.
+  expect(document.activeElement).toBe(document.body);
+  const pressed = await screen.findByRole("button", { name: "Pilot (1)" });
+  pressed.focus();
+  fireEvent.click(pressed);
+  const box = document.activeElement as HTMLElement;
+  expect([pressed.isConnected, box.getAttribute("tabindex"), box.contains(screen.getByRole("heading", { level: 1 }))]).toEqual([false, "-1", true]);
+  const again = await screen.findByRole("button", { name: "Pilot (1)" });
+  await waitFor(() => expect(document.activeElement).toBe(again));
+  expect(box.hasAttribute("tabindex")).toBe(false); // Focusable only while it held the focus: a pointer press inside lands as before.
+});

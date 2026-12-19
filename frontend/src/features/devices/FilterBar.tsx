@@ -21,6 +21,10 @@ const VULN_CHIPS = ["findings", "kev"] as const;
 
 const inputClasses =
   "rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+/** The selects draw the same ring as an outline: WebKit paints no box-shadow on a select, so
+ *  with the outline cancelled and the ring a shadow, a focused select showed nothing (#1163). */
+const selectClasses =
+  "rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring";
 
 /** The list's bound on each text filter (`FILTER_TEXT_MAX`, `app/api/devices.py`). Typing stops
  *  there, rather than sending a value the list refuses with a line that names no box. */
@@ -91,7 +95,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
               one thing left that can push the page past the viewport (#349). */}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <select
-              className={inputClasses}
+              className={selectClasses}
               value={filters.osVersionOperator ?? "eq"}
               onChange={(e) => update({ osVersionOperator: e.target.value as VersionOperator })}
             >
@@ -134,7 +138,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             {t.devices.managed}
             <select
-              className={inputClasses}
+              className={selectClasses}
               value={triState(filters.managed)}
               onChange={(e) => update({ managed: fromTriState(e.target.value) })}
             >
@@ -147,7 +151,7 @@ export function FilterBar({ filters, corpusAsOf, onChange }: FilterBarProps) {
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
             {t.devices.supervised}
             <select
-              className={inputClasses}
+              className={selectClasses}
               value={triState(filters.supervised)}
               onChange={(e) => update({ supervised: fromTriState(e.target.value) })}
             >

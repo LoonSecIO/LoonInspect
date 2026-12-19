@@ -21,6 +21,7 @@ from app.api.ai import judged_endpoint, selected_window
 from app.api.changes_prompt import chosen_config
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled, AIRefused, ai_features_enabled
 from app.core.ai_configs import saved_config
+from app.core.apple_requirements import AppleRequirementsUnmet
 from app.core.audit import AuditAction, audit
 from app.core.auth import authenticate, require
 from app.core.crypto import StoredValueUnreadable
@@ -214,6 +215,9 @@ async def complete_click(db, answer, deadline, refresh):
     except (StoredValueUnreadable, AdapterError, HTTPException) as exc:
         if isinstance(exc.__cause__, AIRefused):
             raise exc.__cause__ from exc
+        if isinstance(exc, AppleRequirementsUnmet):
+            # Not "could not answer in time": nothing was asked, and the card says which requirement (#1185).
+            return "apple_unavailable"
         for error in (exc, exc.__cause__):
             if isinstance(error, AdapterError) and error.kind in {"busy", LISTENER_UNVERIFIED}:
                 return error.kind

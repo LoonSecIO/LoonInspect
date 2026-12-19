@@ -59,6 +59,7 @@ from app.ai.changes_prompt import (
 from app.ai.providers import HostReach, Provider, apple_model_refused
 from app.api.ai import APPLE_FM_SYSTEM_ONLY, CARD_LABELS, judged_endpoint
 from app.api.changes import CHANGE_KINDS, change_conditions
+from app.core import apple_requirements
 from app.core.ai import AIRefused, ai_features_enabled, require_ai
 from app.core.ai_configs import get_config, list_configs
 from app.core.ai_usage import accepted, recorder
@@ -192,6 +193,12 @@ async def chosen_config(db: AsyncSession, requested: Provider | None) -> AIProvi
     # through here, before its gate writes a share-log row, and never sent as `system` (#738).
     if apple_model_refused(provider, config.model):
         raise HTTPException(status_code=409, detail=APPLE_FM_SYSTEM_ONLY)
+    # Apple's three requirements (#1185), in the same place and for the same reason: refused before
+    # the gate's row, with the sentence naming which one. Also when no provider was named and the
+    # Apple card is the first saved: the answer is the refusal, never the next card.
+    if provider is Provider.apple_fm:
+        card = apple_requirements.card_of(config.base_url, config.host_reach, config.model)
+        await apple_requirements.refuse_unless_met(card, config.verified_window)
     return config
 
 

@@ -250,6 +250,7 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | `invalid_summary` | The reply was empty, too long, multiline or contained markup. Check model choice and output behavior. |
 | `endpoint_refused` | Endpoint safety or key validation refused the saved configuration. Re-save and test it in Settings > AI. |
 | `apple_model_refused` | The Apple card uses only Apple's on-device model, system. pcc is Private Cloud Compute, which runs on Apple's servers, not on this Mac. An admin saves the Apple Foundation Models card again in Settings › AI with the model system. |
+| `apple_requirements_unmet` | Nothing was sent: Apple's on-device model does not meet LoonInspect's three requirements on the Mac that runs it, or they have not been checked. Open Settings > AI and read the Apple Foundation Models card, or choose another provider for inventory summaries. |
 | `internal_error` | The summary worker encountered an unexpected error. Check the exception type and stack locations in container logs and report the summary ID. |
 
 posture_snapshot: none

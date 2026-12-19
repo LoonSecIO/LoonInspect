@@ -35,9 +35,14 @@ class Settings(BaseSettings):
     # unloads it; 0 never unloads. Ollama has no setting of its own for this
     # (docs/inventory-summaries.md, "Ollama memory limit").
     ollama_memory_growth_limit_gib: float = Field(default=4, ge=0, le=1024)
+    # What the operator states about the Mac that runs `fm serve`, for a container that cannot read
+    # it: the endpoint the statement is about, how it is reached, that Mac's macOS version
+    # (`sw_vers -productVersion`) and its chip (`sysctl -n machdep.cpu.brand_string`). The Mac app
+    # reads its own Mac and ignores these (app.core.apple_requirements, #1185).
     apple_fm_host_endpoint: str = ""
     apple_fm_host_reach: Literal["custom", "docker_desktop"] = "docker_desktop"
     apple_fm_host_version: str = ""
+    apple_fm_host_chip: str = ""
     app_name: str = "LoonInspect"
     debug: bool = False
 

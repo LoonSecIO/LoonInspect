@@ -1,6 +1,6 @@
 import { InventoryPanel } from "../devices/InventoryPanel";
 import { resultsState } from "../devices/inventoryNavigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
 import { valueColor } from "@/features/attributes/attributeColors";
@@ -11,6 +11,7 @@ import { DeviceExport } from "@/features/devices/DeviceExport";
 import { DeviceTable } from "@/features/devices/DevicesPage";
 import { ScopeBar } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
+import { handFocus } from "@/lib/handFocus";
 import { useLocale } from "@/i18n/LocaleContext";
 
 const states = ["in", "not_in", "unknown"] as const;
@@ -43,6 +44,7 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<Detail>();
   const [error, setError] = useState<"denied" | "unavailable" | "failed">();
+  const toggles = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     apiRequest<Detail>(path + "?" + new URLSearchParams({ deviceScope: raw }), { signal: controller.signal })
@@ -84,12 +86,13 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
         <div className="flex overflow-hidden rounded">{states.map((state, i) => counts[i] > 0 &&
           <button key={state} type="button" className="h-5 min-w-0 basis-0" style={{ flexGrow: counts[i], background: valueColor(i) }}
             aria-label={labels[i] + " (" + counts[i] + ")"} aria-pressed={selected === state} onClick={() => change("membership", state)} />)}</div>
-        <div className="flex flex-wrap gap-2">{states.map((state, i) =>
+        <div ref={toggles} className="flex flex-wrap gap-2">{states.map((state, i) =>
           <button key={state} type="button" aria-pressed={selected === state} className="rounded border px-2 py-1 aria-pressed:underline"
             onClick={() => change("membership", state)}><span aria-hidden="true" className="mr-1 inline-block size-3" style={{ background: valueColor(i) }} />
             {labels[i]} ({counts[i]})</button>)}</div>
       </div>
-      {selected && <button className="underline" onClick={() => change("membership")}>{w.all}</button>}
+      {/* The reset goes with the choice it undoes, so its focus goes back to that choice (#1195). */}
+      {selected && <button className="underline" onClick={event => { handFocus(event.currentTarget, toggles.current?.querySelector<HTMLElement>("[aria-pressed=true]")); change("membership"); }}>{w.all}</button>}
     </InventoryPanel>
     {tableScope === null ? <p role="alert">{w.limit}</p> : <DeviceTable groupKey={data.attributeKey} query={query} onPageChange={page => change("page", String(page))}
       actions={({ total }, filters) => <DeviceExport query={deviceFilterParams(filters).toString()} total={total} />} />}
