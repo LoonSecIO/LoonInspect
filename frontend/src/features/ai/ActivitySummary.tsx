@@ -2,12 +2,14 @@ import { useLocale } from "@/i18n/LocaleContext";
 import { formats, type ActivityMetrics, type ActivityReport } from "./activity";
 
 function Measured({ value, reports, attempts, timing = false }: { value: number | null; reports: number; attempts: number; timing?: boolean }) {
-  const { count, coverage, duration } = formats(useLocale().t.aiActivity);
+  const { t, locale } = useLocale();
+  const { count, coverage, duration } = formats(t.aiActivity, locale);
   return <><span>{timing ? duration(value) : count(value)}</span><span className="block text-xs text-muted-foreground">{coverage(reports, attempts)}</span></>;
 }
 export function ActivitySummary({ report: r, select }: { report: ActivityReport; select: (key: string, value: string) => void }) {
-  const c = useLocale().t.aiActivity, s = c.summary;
-  const { count, coverage, duration, stamp } = formats(c);
+  const { t, locale } = useLocale();
+  const c = t.aiActivity, s = c.summary;
+  const { count, coverage, duration, share, stamp } = formats(c, locale);
   const m = r.totals;
   const measuredFrom = r.detailedSince === null ? null : Date.parse(r.detailedSince);
   const workMeasured = measuredFrom !== null && measuredFrom < Date.parse(r.end) + 86_400_000;
@@ -39,7 +41,7 @@ export function ActivitySummary({ report: r, select }: { report: ActivityReport;
           </tr></thead><tbody>{r.services.map(service => <tr className="border-t" key={service.serviceId}>
             <th className="p-3 font-normal" scope="row"><button className="text-left font-medium underline underline-offset-4" onClick={() => select("service", service.serviceId)}>{service.serviceLabel}</button>
               <span className="block text-xs text-muted-foreground">{service.serviceKind.replaceAll("_", " ")}</span></th>
-            <td className="p-3 tabular-nums">{count(service.attempts)} · {m.attempts ? (service.attempts / m.attempts * 100).toFixed(1) : "0"}%</td>
+            <td className="p-3 tabular-nums">{count(service.attempts)} · {share(service.attempts, m.attempts)}</td>
             <td className="p-3"><Measured value={service.usefulResults} reports={service.usefulReports} attempts={service.attempts} /></td>
             <td className="p-3">{cell(service, "input")}</td><td className="p-3">{cell(service, "output")}</td>
             <td className="p-3"><Measured value={service.avgRequestMs} reports={service.requestReports} attempts={service.attempts} timing /></td>

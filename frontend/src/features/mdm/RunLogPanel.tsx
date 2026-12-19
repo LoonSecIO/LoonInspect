@@ -16,7 +16,7 @@ export function RunLogPanel({ jobId, joined, onFinished }: {
   joined: boolean;
   onFinished?: (run: Run) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { run, lines } = useRunLog(jobId, onFinished);
   const [expanded, setExpanded] = useState(false);
 
@@ -71,7 +71,7 @@ export function RunLogPanel({ jobId, joined, onFinished }: {
             {lines.length === 0 && <p className="text-muted-foreground">{t.settings.runLogEmpty}</p>}
             {lines.map((line) => (
               <p key={line.id} className={line.level === "error" ? "text-destructive" : undefined}>
-                <span className="text-muted-foreground">{new Date(line.ts).toLocaleTimeString()} </span>
+                <span className="text-muted-foreground">{new Date(line.ts).toLocaleTimeString(locale)} </span>
                 {line.message}
                 {line.fields && Object.keys(line.fields).length > 0 && (
                   <span className="text-muted-foreground">

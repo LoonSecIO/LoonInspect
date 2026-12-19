@@ -24,9 +24,9 @@ const STOPPED = {
 } as Run;
 
 it.each([
-  ["en", /^Last webhook run: .+, interrupted\.$/],
-  ["de", /^Letzter Webhook-Lauf: .+, unterbrochen\.$/]
-] as const)("names an interrupted webhook run in its own word, in %s", async (locale, line) => {
+  ["en", (when: string) => `Last webhook run: ${when}, interrupted.`],
+  ["de", (when: string) => `Letzter Webhook-Lauf: ${when}, unterbrochen.`]
+] as const)("names an interrupted webhook run in its own word and its own date style, in %s", async (locale, line) => {
   localStorage.setItem("locale", locale);
   vi.mocked(listRuns).mockResolvedValue([STOPPED]);
   const connection = { id: 1, name: "Jamf", isActive: true, capabilityWebhooks: true, hasWebhookSecret: true } as MdmConnection;
@@ -35,5 +35,5 @@ it.each([
       <WebhookSetupPanel connection={connection} canWrite={false} onConnectionChanged={vi.fn()} />
     </LocaleProvider>
   );
-  expect(await screen.findByText(line)).toBeTruthy();
+  expect(await screen.findByText(line(new Date(STOPPED.startedAt).toLocaleString(locale)))).toBeTruthy();
 });

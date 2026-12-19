@@ -16,7 +16,7 @@ interface Access {
 }
 
 export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const copy = t.intelligence;
   const [access, setAccess] = useState<Access | null>(null);
   const [secret, setSecret] = useState("");
@@ -49,7 +49,7 @@ export function IntelligenceAccess({ canWrite }: { canWrite: boolean }) {
   // why in one sentence rather than drawing an empty panel (#622).
   if (!access) return error ? <p role="alert">{error}</p> : null;
   if (!access.enabled) return <p className="text-sm text-muted-foreground">{copy.notEnabled}</p>;
-  const displayTime = (value: string | null) => value ? new Date(value).toLocaleString() : copy.none;
+  const displayTime = (value: string | null) => value ? new Date(value).toLocaleString(locale) : copy.none;
   const state = copy.states[access.state as keyof typeof copy.states] ?? copy.states.unknown;
   return <section className="space-y-3 rounded-md border p-4" aria-label={copy.paidTitle}>
     <h2 className="font-semibold">{copy.paidTitle}</h2>

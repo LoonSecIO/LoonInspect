@@ -78,15 +78,6 @@ const URL_PLACEHOLDERS: Record<DestinationType, string> = {
   runreveal: "https://api.runreveal.com/sources/hook/<webhookId>"
 };
 
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "—";
-}
-
-/** A deadline a month out is read as a day, not as a timestamp (#469). */
-function formatDay(value: string): string {
-  return new Date(value).toLocaleDateString();
-}
-
 /** `record` without `id`. The only way a test result leaves the map is one at a time —
  *  when its own destination is tested again or deleted. Never the whole map: one slot
  *  for the whole page is the defect this replaces (#305). */
@@ -120,7 +111,7 @@ function TestResultLine({ result }: { result: DestinationTestResult | undefined 
  *  end in data being deleted, and neither was nameable before this read. A failed read gets
  *  a third sentence rather than the silence an empty queue already owns. */
 function QueueDepthLines({ depth }: { depth: OutboxDepth | "unreadable" | null }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (!depth) return null;
   if (depth === "unreadable") return <p className="text-sm text-muted-foreground">{t.destinations.queueUnreadable}</p>;
   const now = new Date();
@@ -131,7 +122,7 @@ function QueueDepthLines({ depth }: { depth: OutboxDepth | "unreadable" | null }
     <div className="space-y-1 text-sm">
       {expires && (
         <p className="text-amber-700 dark:text-amber-400">
-          {t.destinations.heldEvents(depth.held.events, expires.toLocaleDateString())}
+          {t.destinations.heldEvents(depth.held.events, expires.toLocaleDateString(locale))}
         </p>
       )}
       {days !== null && <p className="text-muted-foreground">{t.destinations.deadLetters(depth.deadLettered.deliveries, days)}</p>}
@@ -140,7 +131,10 @@ function QueueDepthLines({ depth }: { depth: OutboxDepth | "unreadable" | null }
 }
 
 export function DestinationsPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const formatDate = (value: string | null) => (value ? new Date(value).toLocaleString(locale) : "—");
+  /** A deadline a month out is read as a day, not as a timestamp (#469). */
+  const formatDay = (value: string) => new Date(value).toLocaleDateString(locale);
   const canWrite = useHasPermission(PERMISSIONS.DESTINATION_WRITE);
 
   function typeLabel(type: DestinationType): string {

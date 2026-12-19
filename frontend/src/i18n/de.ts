@@ -1196,7 +1196,7 @@ export const de: Translations = {
       unmanagedNone: "Keine nicht verwalteten Geräte",
       coverageTitle: "Jamf-Patch-Abdeckung",
       coverageCount: (onLatest: number, total: number, percent: number) =>
-        `${onLatest} von ${total} zugeordneten Installationen aktuell (${percent}%)`,
+        `${onLatest} von ${total} zugeordneten Installationen aktuell (${percent} %)`,
       coverageNone: "Noch keine Installation ist einem Jamf-Patch-Titel zugeordnet",
       failed: "Konnte nicht geladen werden"
     },

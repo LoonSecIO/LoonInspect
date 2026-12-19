@@ -5,15 +5,18 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JamfPatchDetailPage } from "@/features/jamfPatch/JamfPatchDetailPage";
 import { JamfPatchPage } from "./JamfPatchPage";
+import { PatchingPolicyStatement } from "./PatchingPolicyStatement";
 import type { JamfPatchTitleDetail } from "@/features/jamfPatch/types";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 
 const locale = vi.hoisted(() => ({ current: "en" as "en" | "de" }));
 vi.mock("@/i18n/LocaleContext", async () => ({ useLocale: () => ({ locale: locale.current, t: locale.current === "de" ? de : en }) }));
-const api = vi.hoisted(() => ({ getJamfPatchTitle: vi.fn(), listJamfPatchTitles: vi.fn(), getPatchingPolicy: vi.fn() }));
+const api = vi.hoisted(() => ({ getJamfPatchTitle: vi.fn(), listJamfPatchTitles: vi.fn(), getPatchingPolicy: vi.fn(), listPatchingPresets: vi.fn(),
+  getRuleDraftStatus: vi.fn() }));
 vi.mock("@/features/jamfPatch/api", async original => ({ ...await original<typeof import("@/features/jamfPatch/api")>(), ...api }));
-vi.mock("@/features/auth/store", () => ({ useHasPermission: () => false }));
+const permission = vi.hoisted(() => ({ held: false }));
+vi.mock("@/features/auth/store", () => ({ useHasPermission: () => permission.held }));
 
 // 2.0 listed on 11 October; 1.0 went out of policy by the 30-day limit on 10 November. Noon UTC, so every zone reads the same day.
 const title: JamfPatchTitleDetail = { id: "0AB", name: "Example App", publisher: "Example", appName: "Example App.app", appNameSource: "jamf",
@@ -25,7 +28,7 @@ const title: JamfPatchTitleDetail = { id: "0AB", name: "Example App", publisher:
     "2.0": { state: "within", reason: null, since: null, daysBehind: null, releasesBehind: 0, limitDays: 30, severe: null },
     "1.0": { state: "out", reason: "days", since: "2026-11-10T12:00:00Z", daysBehind: 45, releasesBehind: 1, limitDays: 30, severe: null } } } };
 
-beforeEach(() => { vi.clearAllMocks(); api.getJamfPatchTitle.mockResolvedValue(title); locale.current = "en"; });
+beforeEach(() => { vi.clearAllMocks(); api.getJamfPatchTitle.mockResolvedValue(title); locale.current = "en"; permission.held = false; });
 afterEach(cleanup);
 
 it.each([["en", en], ["de", de]] as const)("dates the last sync and policy confirmations in %s", async (language, t) => {
@@ -38,6 +41,21 @@ it.each([["en", en], ["de", de]] as const)("dates the last sync and policy confi
   expect(await screen.findByText(new Date(title.syncedAt).toLocaleString(language))).toBeTruthy();
   expect(screen.getByText(t.jamfPatch.policy.statedBy("A", when))).toBeTruthy();
   expect(screen.getByText(t.jamfPatch.rules.confirmedBy("B", when))).toBeTruthy();
+});
+
+// A preset's reading is a calendar day, so each language's own writing of it is pinned as text.
+it.each([["en", en, "10/12/2026"], ["de", de, "12.10.2026"]] as const)("dates the reading of a preset's numbers in %s", async (language, t, day) => {
+  locale.current = language;
+  permission.held = true;
+  const rule = { maxDaysBehind: 14, maxReleasesBehind: null, maxDaysBehindSevere: null };
+  const basis = { id: "example", framework: "Framework", document: "Document", published: "2026", section: "1", url: "https://example.com", verifiedOn: "2026-10-12", rule };
+  api.listPatchingPresets.mockResolvedValue([basis]);
+  api.getRuleDraftStatus.mockResolvedValue({ available: false });
+  api.getPatchingPolicy.mockResolvedValue({ statement: "Patch", updatedBy: null, updatedAt: null,
+    rules: { default: rule, basis, overrides: [], updatedBy: null, updatedAt: null } });
+  render(<MemoryRouter><PatchingPolicyStatement /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: t.jamfPatch.rules.edit }));
+  expect(screen.getByText(t.jamfPatch.presets.verifiedOn(day))).toBeTruthy();
 });
 
 async function open() {
