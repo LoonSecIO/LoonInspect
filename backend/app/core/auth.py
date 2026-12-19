@@ -738,6 +738,25 @@ async def _authenticate_session(db: AsyncSession, request: Request, response: Re
     )
 
 
+async def _standing(
+    db: AsyncSession, account: Account | None, generation: int | None, acting: uuid.UUID
+) -> tuple[list[str] | None, str | None]:
+    """May a credential of this generation still act for this account in this organization?
+
+    The roles the account holds there, or the reason it may not: `inactive`, `generation` (the
+    account was disabled or its password changed or reset after the credential was made) or
+    `membership`. Asked in that order, and the membership is read only when the first two pass.
+    What follows a refusal is the caller's: a token is revoked."""
+    if account is None or account.status != "active":
+        return None, "inactive"
+    if generation != account.credential_generation:
+        return None, "generation"
+    roles = await membership_roles(db, account, acting)
+    if roles is None:
+        return None, "membership"
+    return roles, None
+
+
 async def _authenticate_bearer(db: AsyncSession, raw: str) -> Principal | None:
     parsed = parse_token(raw)
     if parsed is None:
@@ -779,28 +798,20 @@ async def _authenticate_bearer(db: AsyncSession, raw: str) -> Principal | None:
         )
     ).first()
     account, generation = row if row is not None else (None, None)
-    if account is None or account.status != "active":
-        token.revoked_at = now
-        await db.commit()
-        return None
-    if generation != account.credential_generation:
-        # Minted by a session that authenticated before the account was disabled or its
-        # password changed or reset, and written after: the containment never saw the row.
-        # Revoked, not just refused, so it leaves the token list and the posture count.
-        logger.warning(
-            "API token refused and revoked: it was created while the account's password was being changed or "
-            "reset, or the account disabled; read the audit trail's token.created events around that change "
-            "for who created it",
-            extra={"account_id": account.id, "token_id": token.id},
-        )
-        token.revoked_at = now
-        await db.commit()
-        return None
-
-    roles = await membership_roles(db, account, acting)
-    if roles is None:
-        # Like a switched browser session, a grant whose membership was removed
-        # stays revoked even if that membership is later granted again.
+    roles, refused = await _standing(db, account, generation, acting)
+    if refused is not None:
+        if refused == "generation":
+            # Minted by a session that authenticated before the account was disabled or its
+            # password changed or reset, and written after: the containment never saw the row.
+            logger.warning(
+                "API token refused and revoked: it was created while the account's password was being changed or "
+                "reset, or the account disabled; read the audit trail's token.created events around that change "
+                "for who created it",
+                extra={"account_id": account.id, "token_id": token.id},
+            )
+        # Revoked, not just refused, so it leaves the token list and the posture count. Like a
+        # switched browser session, a grant whose membership was removed stays revoked even if
+        # that membership is later granted again.
         token.revoked_at = now
         await db.commit()
         return None
