@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { LocaleProvider } from "@/i18n/LocaleContext";
-import { createRef, type ReactElement } from "react";
+import { createRef, useState, type ReactElement } from "react";
 import { act, cleanup, fireEvent, render as renderPage, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -252,7 +252,7 @@ it("labels a restored conflict in German and prevents export until it is resolve
   render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
   await screen.findByRole("heading", { name: "Prüfreihenfolge" });
   expect(screen.getByText("Entwurf aus Revision 2, gespeichert ist Revision 1. Benötigte Notizen kopieren und Entwurf verwerfen.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Notizen speichern" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Notizen speichern" }).getAttribute("aria-disabled")).toBe("true");
   expect(screen.getByRole("button", { name: "Plan als PDF exportieren" })).toHaveProperty("disabled", true);
 });
 
@@ -395,4 +395,38 @@ it("lists recent plans when nothing is open and opens the one chosen", async () 
   expect(await screen.findByRole("heading", { name: "Recent plans" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Engineering pilot/ }));
   expect(onOpen).toHaveBeenCalledWith("saved-plan");
+});
+
+it("leaves the keyboard on the saved-plans select when New plan's Clear selection goes (#1195)", async () => {
+  function Page() {
+    const [selected, setSelected] = useState([appHash]);
+    return <PatchPlanWorkspace scope="{}" selected={selected} planId={null} onOpen={vi.fn()} onClear={() => setSelected([])} />;
+  }
+  render(<MemoryRouter><Page /></MemoryRouter>);
+  const clear = await screen.findByRole("button", { name: "Clear selection" });
+  clear.focus();
+  fireEvent.click(clear);
+  expect(screen.queryByRole("heading", { name: "New plan" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Saved patch plans" }));
+});
+
+it("leaves the keyboard on Save when Discard draft goes, on Discard draft when the question is declined, and saves nothing while idle (#1195)", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<MemoryRouter><PatchPlanWorkspace scope="{}" selected={[]} planId={plan.id} onOpen={vi.fn()} onClear={vi.fn()} /></MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText("Plan owner"), { target: { value: "Ops" } });
+  const discard = screen.getByRole("button", { name: "Discard draft" }), save = screen.getByRole("button", { name: "Save review notes" });
+  expect(save.hasAttribute("aria-disabled")).toBe(false);
+  discard.focus();
+  fireEvent.click(discard);
+  expect(document.activeElement).toBe(discard);
+  ask.mockReturnValue(true);
+  fireEvent.click(discard);
+  expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
+  expect(document.activeElement).toBe(save);
+  // With nothing to save it is dimmed and still focusable, and sits in no form. A pointer press,
+  // Enter and Space each reach the page as a click (jsdom sends the keys without it): none saves.
+  expect(save.getAttribute("aria-disabled")).toBe("true");
+  expect(save).toMatchObject({ disabled: false, type: "button", form: null });
+  for (const key of ["", "Enter", " "]) { if (key) { fireEvent.keyDown(save, { key }); fireEvent.keyUp(save, { key }); } fireEvent.click(save); }
+  expect(request.mock.calls.filter(([, options]) => options?.method === "PATCH")).toEqual([]);
 });

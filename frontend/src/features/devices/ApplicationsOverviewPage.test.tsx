@@ -136,3 +136,21 @@ it("offers a localized Retry before any page count is known", async () => {
   expect(document.activeElement).toBe(next);
   expect(next.hasAttribute("aria-disabled")).toBe(false);
 });
+
+it("leaves the keyboard on the plan button when Clear selection goes, and the idle plan button opens nothing (#1195)", async () => {
+  function Path() { return <output aria-label="Path">{useLocation().pathname}</output>; }
+  render(<MemoryRouter initialEntries={["/devices/applications"]}><LocaleProvider><ApplicationsOverviewPage /><Path /></LocaleProvider></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select GitHub Desktop.app for a patch plan" }));
+  const clear = screen.getByRole("button", { name: "Clear selection" });
+  clear.focus();
+  fireEvent.click(clear);
+  const plan = screen.getByRole("button", { name: "Plan for 0 selected apps" });
+  expect(screen.queryByRole("button", { name: "Clear selection" })).toBeNull();
+  expect(document.activeElement).toBe(plan);
+  // Idle it is dimmed and still focusable, and sits in no form. A pointer press, Enter and Space
+  // each reach the page as a click (jsdom sends the keys without it), and none opens a plan.
+  expect(plan.getAttribute("aria-disabled")).toBe("true");
+  expect(plan).toMatchObject({ disabled: false, type: "button", form: null });
+  for (const key of ["", "Enter", " "]) { if (key) { fireEvent.keyDown(plan, { key }); fireEvent.keyUp(plan, { key }); } fireEvent.click(plan); }
+  expect(screen.getByLabelText("Path").textContent).toBe("/devices/applications");
+});

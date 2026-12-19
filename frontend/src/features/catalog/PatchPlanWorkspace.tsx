@@ -5,6 +5,7 @@ import { planCopy, word } from "./planCopy";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError } from "@/config/api";
+import { handFocus } from "@/lib/handFocus";
 import { useAuthStore, useHasPermission } from "@/features/auth/store";
 import { readScope, type PatchPlan, type PlanSummary } from "./patchPlanTypes";
 import { readReviewDraft, REVIEW_DRAFT_PREFIX } from "./patchPlanDraft";
@@ -41,6 +42,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
   const alive = useRef(true);
   const running = useRef(false);
   const panel = useRef<HTMLElement>(null);
+  const saved = useRef<HTMLSelectElement>(null);
   const shown = plan?.id === planId ? plan : undefined;
   const reviewKey = shown ? `${shown.id}:${shown.revision}` : "";
   const draftKey = `${REVIEW_DRAFT_PREFIX}${user?.tenant?.id}.${user?.id}.${planId}`;
@@ -113,7 +115,7 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
   }
   return <section ref={panel} className="scroll-mt-[var(--app-chrome-h,4.25rem)] space-y-4 [overflow-wrap:anywhere]" aria-label={c.page}>
     <div className="flex flex-wrap items-center gap-2">
-      <select aria-label={c.saved} className={`${input} min-w-0 max-w-full sm:max-w-sm`} value={planId ?? ""} onChange={e => onOpen(e.target.value)}>
+      <select ref={saved} aria-label={c.saved} className={`${input} min-w-0 max-w-full sm:max-w-sm`} value={planId ?? ""} onChange={e => onOpen(e.target.value)}>
         <option value="">{c.open}</option>
         {shown && !plans.some(p => p.id === shown.id) && <option value={shown.id}>{shown.title}</option>}
         {plans.map(p => <option key={p.id} value={p.id}>{p.title} · {stamp(p.createdAt)}</option>)}
@@ -128,7 +130,8 @@ export function PatchPlanWorkspace({ ref, scope, applicationScope, selected, pla
       <div className="flex flex-wrap items-center gap-2">
         <input aria-label={c.planTitle} className={`${input} min-w-0 flex-auto`} value={title} maxLength={160} onChange={e => setTitle(e.target.value)} />
         <Button className="h-auto min-h-10 whitespace-normal" disabled={!!busy || !title.trim()} onClick={() => void build(selected)}>{c.build(selected.length)}</Button>
-        <Button variant="ghost" onClick={onClear}>{c.clear}</Button>
+        {/* The whole section goes with the selection; the saved-plans select above it stays (#1195). */}
+        <Button variant="ghost" onClick={event => { handFocus(event.currentTarget, saved.current); onClear(); }}>{c.clear}</Button>
       </div>
     </section>}
     {busy && <p role="status">{busy}</p>}

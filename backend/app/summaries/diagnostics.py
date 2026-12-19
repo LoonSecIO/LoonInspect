@@ -40,6 +40,11 @@ REASONS = {
         "Endpoint safety or key validation refused the saved configuration. Re-save and test it in Settings > AI."
     ),
     "apple_model_refused": APPLE_FM_SYSTEM_ONLY,
+    "apple_requirements_unmet": (
+        "Nothing was sent: Apple's on-device model does not meet LoonInspect's three requirements on the Mac "
+        "that runs it, or they have not been checked. Open Settings > AI and read the Apple Foundation Models "
+        "card, or choose another provider for inventory summaries."
+    ),
     "internal_error": (
         "The summary worker encountered an unexpected error. Check the exception type and "
         "stack locations in container logs and report the summary ID."

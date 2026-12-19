@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/config/api";
@@ -9,6 +9,7 @@ import { draftOf, EMPTY_DRAFT, judges, ruleOf, type DraftProblem, type RuleDraft
 import { RuleFields, RuleSentences } from "@/features/jamfPatch/RuleFields";
 import type { JamfPatchTitleDetail } from "@/features/jamfPatch/types";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
 
 /**
  * Which patching rule judges this title, and the title's own rule where it has one.
@@ -35,6 +36,7 @@ export function TitlePolicyCard({ title, onChanged }: { title: JamfPatchTitleDet
   const [problem, setProblem] = useState<DraftProblem | "empty" | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const edit = useRef<HTMLButtonElement>(null);
 
   function startEditing() {
     // Opens on the rule in force, so "30 days instead of 14" is one edit, not a retype.
@@ -84,11 +86,15 @@ export function TitlePolicyCard({ title, onChanged }: { title: JamfPatchTitleDet
         <h2 className="text-lg font-semibold">{copy.titleHeading}</h2>
         {canEdit && !editing && (
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={startEditing}>
+            <Button ref={edit} variant="outline" size="sm" onClick={startEditing}>
               {own ? copy.editOwn : copy.giveOwn}
             </Button>
             {own && (
-              <Button variant="outline" size="sm" disabled={saving} onClick={() => void run(() => deletePatchingOverride(title.id))}>
+              // It goes `disabled` as it saves and away once the rule is gone, so its focus goes to the button that stays (#1195).
+              <Button variant="outline" size="sm" disabled={saving} onClick={event => {
+                handFocus(event.currentTarget, edit.current);
+                void run(() => deletePatchingOverride(title.id));
+              }}>
                 {copy.useDefault}
               </Button>
             )}

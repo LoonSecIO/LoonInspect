@@ -1,0 +1,81 @@
+import { Button } from "@/components/ui/button";
+import type { Locale } from "@/i18n/LocaleContext";
+import type { AppleCheck, AppleRequirements } from "./api";
+import { appleRequirementsCopy } from "./appleRequirementsCopy";
+
+// The Apple card's Requirements block (#1185). From 1.8.0 Apple's on-device model is used only
+// when the Mac that runs fm serve is on macOS 27.2 or later, has an M2 or newer chip and has a
+// context window of at least 8,192 tokens that LoonInspect measured. The server judges all three
+// (backend/app/core/apple_requirements.py) and refuses every call to the card while one is not
+// met; this block is where an administrator reads which one, and what to do about it.
+
+/** The read, or the sentence for why there is none: one value, so a verdict that was true before
+ *  a failed check can never sit beside the failure. */
+export type AppleReading = { requirements: AppleRequirements } | { failure: string } | null;
+
+const TONE: Record<AppleCheck["state"], string> = {
+  pass: "bg-primary/10 text-primary",
+  fail: "bg-destructive/10 text-destructive",
+  unverified: "bg-muted text-muted-foreground"
+};
+
+/** The block itself: the paragraph that is always shown, one line per requirement, the button. */
+export function AppleRequirementsBlock({
+  reading,
+  checking,
+  canCheck,
+  onCheck,
+  locale
+}: {
+  reading: AppleReading;
+  checking: boolean;
+  canCheck: boolean;
+  onCheck: () => void;
+  locale: Locale;
+}) {
+  const copy = appleRequirementsCopy(locale);
+  const requirements = reading && "requirements" in reading ? reading.requirements : null;
+  const failure = reading && "failure" in reading ? reading.failure : null;
+  const available = canCheck && requirements?.saved === true;
+  // Said only where it is the reason: a read that failed has its own line above the button.
+  const unavailable = !canCheck || requirements?.saved === false;
+  return (
+    <div className="space-y-3 rounded-lg border bg-card p-4">
+      <h2 className="font-semibold">{copy.heading}</h2>
+      <p className="max-w-3xl text-sm text-muted-foreground">{copy.intro}</p>
+      {requirements && (
+        <ul className="space-y-2">
+          {requirements.checks.map((check) => (
+            <li key={check.name} className="flex items-start gap-3 text-sm">
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${TONE[check.state]}`}>
+                {copy.state[check.state]}
+              </span>
+              <span>{copy.lines[check.code](check, check.measuredAt ? new Date(check.measuredAt).toLocaleString(locale) : null)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {requirements?.measurementError && (
+        <p role="alert" className="text-sm text-destructive">
+          {copy.measurementError(requirements.measurementError)}
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className="text-sm text-destructive">
+          {failure}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" disabled={!available || checking} onClick={onCheck}>
+          {copy.check}
+        </Button>
+        {checking && (
+          <span role="status" className="text-sm text-muted-foreground">
+            {copy.checking}
+          </span>
+        )}
+      </div>
+      {unavailable && !checking && <p className="text-xs text-muted-foreground">{copy.checkUnavailable}</p>}
+    </div>
+  );
+}

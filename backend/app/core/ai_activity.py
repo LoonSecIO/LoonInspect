@@ -38,11 +38,15 @@ PURPOSES = {
     "patch_policy_rules": "Patch-policy drafting",
     "fleet_catalog_briefing": "Fleet migration briefings",
     "explain": "Explanations",
+    "agent": "Agent questions",
     "ai_test_box": "Test prompts",
 }
 OUTCOMES = {
     "completed": "Useful result",
     "answered": "Answered; acceptance not measured",
+    # One step of an agent's run: the reply asked for tools (Kyle, 2026-12-19). Not a failure, and
+    # not measured for usefulness: the run's last step carries the verdict.
+    "tool_calls": "Asked for tools",
     "unusable": "Unusable reply",
     "unsupported": "Unsupported request",
     "waiting_timeout": "Timed out before dispatch",
@@ -299,7 +303,7 @@ async def historical_groups(db, start, end):
             dispatches=row["dispatches"],
             answered=n if row["outcome"] == "answered" else 0,
             failed=n if row["outcome"] in FAILURES or final in FAILURES else 0,
-            usefulReports=n if row["work_outcome"] or row["outcome"] != "answered" else 0,
+            usefulReports=n if row["work_outcome"] or row["outcome"] not in ("answered", "tool_calls") else 0,
             usefulResults=n if row["work_outcome"] == "completed" else 0,
             unusable=n if final in UNUSABLE_REPLIES else 0,
             waitingTimeouts=n if row["outcome"] == "waiting_timeout" else 0,

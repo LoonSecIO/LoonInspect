@@ -2,7 +2,7 @@ import { InventoryPanel } from "../devices/InventoryPanel";
 import { resultsLink } from "../devices/inventoryNavigation";
 import { inventoryCopy } from "../devices/inventoryCopy";
 import { attributeText } from "./attributeText";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
 import { defaultScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
@@ -12,6 +12,7 @@ import { deviceFilterParams } from "@/features/devices/api";
 import { ScopeBar } from "@/features/devices/ScopeBar";
 import { useDeviceScopeBar } from "@/features/devices/useDeviceScopeBar";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
 import { AttributeHistory } from "./AttributeHistory";
 import { coverageColors, valueColor } from "./attributeColors";
 import { DefinitionPanel } from "./DefinitionPanel";
@@ -24,10 +25,40 @@ interface Breakdown {
   total: number; distinctCount: number; unique: boolean; multiValued: boolean; unparsed?: number;
 }
 type Filter = ReturnType<typeof useDeviceScopeBar>;
+/** The keyboard's place across a bucket press (#1163). The press narrows the device filter and
+ *  the whole selection is read again, so the pressed bucket goes. `box` is around the selection
+ *  and stays: it holds the focus until the new chart gives it back to the bucket of that `label`. */
+type Narrowing = RefObject<{ box: HTMLDivElement | null; label: string | null }>;
 
-function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string; filter: Filter }) {
+/** The box can take the focus only for as long as it holds it, so a pointer press inside it
+ *  lands where it always did. */
+function park(from: Element, narrowing: Narrowing, label: string) {
+  const { box } = narrowing.current;
+  if (!box) return;
+  box.tabIndex = -1;
+  handFocus(from, box, { preventScroll: true });
+  if (box !== document.activeElement) { box.removeAttribute("tabindex"); return; }
+  narrowing.current.label = label;
+  const release = () => {
+    if (!document.hasFocus()) return; // The window lost the focus, not the box: it keeps its place.
+    box.removeAttribute("tabindex");
+    box.removeEventListener("blur", release);
+  };
+  box.addEventListener("blur", release);
+}
+
+function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; attribute: string; filter: Filter; narrowingRef: Narrowing }) {
   const w = useLocale().t.attributeDetail;
   const [pie, setPie] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    // This chart replaced the one a bucket was pressed in. If the box still holds the focus
+    // and the answer has that bucket, the bucket takes it back; otherwise it stays on the box.
+    const { box, label } = narrowingRef.current;
+    narrowingRef.current.label = null;
+    if (label === null || box !== document.activeElement) return;
+    handFocus(box, [...list.current?.querySelectorAll("button") ?? []].find(bucket => bucket.dataset.bucket === label));
+  }, [narrowingRef]);
   if (!data.total) return <p>{w.empty}</p>;
   if (data.unique) return <p>{w.unique}</p>;
   const exact = (value: string, operator: ScopeRule["operator"] = "is"): ScopeRule =>
@@ -58,7 +89,7 @@ function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string
     {data.multiValued && <p>{w.multi}</p>}
     {canPie && <button className="underline" onClick={() => setPie(!pie)}>{chartPie ? w.bars : w.pie}</button>}
     {stops && <div aria-hidden="true" className="size-36 rounded-full" style={{ background: "conic-gradient(" + stops + ")" }} />}
-    <ul className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
+    <ul ref={list} className="space-y-2">{buckets.map(({ label, count, rule, special }, i) => {
       const next = rule && filter.withRule(rule, true);
       const content = <>
         {chartPie && <span className="mr-2 inline-block size-3" style={{ background: colors[i] }} />}
@@ -66,7 +97,10 @@ function Chart({ data, attribute, filter }: { data: Breakdown; attribute: string
         {!chartPie && <span aria-hidden="true" className="block h-2 rounded" style={{ background: colors[i], width: count / data.total * 100 + "%" }} />}
       </>;
       return <li key={i} className={special ? "border-t pt-2" : ""}>
-        {next ? <button type="button" className="block w-full text-left underline" onClick={() => filter.setScope(next)}>
+        {next ? <button type="button" data-bucket={label} className="block w-full text-left underline" onClick={event => {
+          park(event.currentTarget, narrowingRef, label);
+          filter.setScope(next);
+        }}>
           {content}
         </button> : content}
       </li>;
@@ -80,6 +114,7 @@ export function AttributeDetail() {
   const { key = "" } = useParams();
   const [params] = useSearchParams();
   const filter = useDeviceScopeBar();
+  const narrowing = useRef<Narrowing["current"]>({ box: null, label: null });
   const raw = params.get("deviceScope");
   if (raw === null) {
     const next = new URLSearchParams(params);
@@ -95,11 +130,13 @@ export function AttributeDetail() {
         {back.restores ? inventoryCopy[locale].results : inventoryCopy[locale].allAttributes}</Link>}>
       <ScopeBar key={raw} filter={filter} total={null} />
     </InventoryPanel>
-    {filter.scope !== null && <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} />}
+    {filter.scope !== null && <div ref={box => { narrowing.current.box = box; }}>
+      <Selection key={JSON.stringify([key, raw])} attribute={key} raw={raw} filter={filter} narrowingRef={narrowing} />
+    </div>}
   </div>;
 }
 
-function Selection({ attribute, raw, filter }: { attribute: string; raw: string; filter: Filter }) {
+function Selection({ attribute, raw, filter, narrowingRef }: { attribute: string; raw: string; filter: Filter; narrowingRef: Narrowing }) {
   const { t } = useLocale();
   const location = useLocation();
   const w = t.attributeDetail;
@@ -135,7 +172,7 @@ function Selection({ attribute, raw, filter }: { attribute: string; raw: string;
     {data && <p className="text-sm font-medium">{t.scopeBar.matchingDevices(data.total)}</p>}
     {entry && (attribute.startsWith("field:") || attribute.startsWith("ea:")) && <DefinitionPanel attribute={attribute} raw={raw} />}
     {entry?.departed && <p>{w.departed}</p>}
-    {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} /> : <p>{t.auth.loading}</p>}
+    {error ? <p role="alert">{w[error]}</p> : data ? <Chart data={data} attribute={attribute} filter={filter} narrowingRef={narrowingRef} /> : <p>{t.auth.loading}</p>}
     {data && <AttributeHistory attribute={attribute} scope={raw} currentValues={data.rows.flatMap(row => "value" in row ? [row.value] : [])} />}
     {(data || error === "off") && <DeviceTable query={query} onPageChange={page => {
       const next = new URLSearchParams(params); next.set("page", String(page)); setParams(next, { state: location.state });

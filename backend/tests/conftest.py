@@ -118,6 +118,37 @@ def held_audit_runs():
 
 
 @pytest.fixture
+def real_apple_requirements() -> None:
+    """Ask for this to have Apple's three requirements judged for real: `apple_stand_in` steps aside."""
+
+
+@pytest.fixture(autouse=True)
+def apple_stand_in(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> bool:
+    """Every test runs against a stand-in Mac that just meets Apple's three requirements (#1185):
+    macOS 27.2 and an Apple M2, stated for whatever endpoint is asked about, and a window
+    measured at 8,192 tokens. Without it every test that saves an Apple card and expects an
+    answer would be refused, in twenty-odd files that are about something else. The version and
+    chip still pass through the real thresholds, so raising one fails here first.
+
+    A test of the requirements themselves asks for `real_apple_requirements` and gets the real
+    reads and the real stored measurement. `tests/test_ai_host_detect.py` proves both halves:
+    the stand-in is on unless asked, and off when asked."""
+    if "real_apple_requirements" in request.fixturenames:
+        return False
+    from app.core import apple_requirements as requirements
+
+    async def stated(card):
+        return False, "27.2", "Apple M2"
+
+    def measured(stored, bound, others_pass=True):
+        return requirements.Check("window", requirements.PASS, "window_ok")
+
+    monkeypatch.setattr(requirements, "host_facts", stated)
+    monkeypatch.setattr(requirements, "stored_window", measured)
+    return True
+
+
+@pytest.fixture
 def encryption_key(monkeypatch: pytest.MonkeyPatch) -> str:
     """A valid Fernet key installed on the live settings object.
 
