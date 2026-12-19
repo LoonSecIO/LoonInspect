@@ -5446,6 +5446,7 @@
                   "inventory_disabled",
                   "change_log_disabled",
                   "context_window_unknown",
+                  "apple_unavailable",
                   "evidence_changed",
                   "local_read_timeout"
                 ],

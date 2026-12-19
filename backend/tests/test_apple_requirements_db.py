@@ -19,6 +19,7 @@ import json
 import httpx
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from app.ai.providers import Provider
 from app.core import apple_requirements as requirements
@@ -39,6 +40,7 @@ from tests.test_changes_prompt_db import (  # noqa: F401
     viewer,
 )
 from tests.test_departure_db import connection  # noqa: F401
+from tests.test_inventory_summary import snapshot
 from tests.test_inventory_summary_db import emit, summary_db  # noqa: F401
 
 BASE = "http://host.docker.internal:1976/v1"
@@ -245,3 +247,162 @@ async def test_check_requirements_needs_the_flag_the_consent_a_saved_card_and_wr
     await _reset(db)
     assert (await client.post(CHECK)).status_code == 409 and (await client.get(REQUIREMENTS)).status_code == 409
     assert fm.requests == [] and await _ai_rows(db) == []
+
+
+# --- the refusal, in each place an Apple call passes ----------------------------------------------
+
+EXCLUSIONS = [
+    pytest.param({"version": "27.1"}, "is on macOS 27.1, and LoonInspect needs 27.2 or later", id="macos-27.1"),
+    pytest.param({"version": "27.0"}, "is on macOS 27.0, and LoonInspect needs 27.2 or later", id="macos-27.0"),
+    pytest.param({"version": "26.4"}, "is on macOS 26.4, and LoonInspect needs 27.2 or later", id="macos-26"),
+    pytest.param({"chip": "Apple M1"}, "has an Apple M1, and LoonInspect needs an M2 or newer M-series chip", id="m1"),
+    pytest.param(
+        {"outcome": "smaller"}, "refused a request of 8,192 tokens, so its context window is too small", id="window-small"
+    ),
+    pytest.param({"outcome": None}, "its context window has not been measured for this endpoint", id="window-unknown"),
+]
+
+
+async def _excluded(db, monkeypatch, mac: dict) -> None:
+    """A Mac that fails one requirement and meets the other two."""
+    facts = {"version": "27.2", "chip": "Apple M2"} | {key: mac[key] for key in ("version", "chip") if key in mac}
+    _state(monkeypatch, **facts)
+    if mac.get("outcome", "at_least"):
+        await _keep(db, **facts, outcome=mac.get("outcome", "at_least"))
+
+
+@pytest.mark.parametrize(("mac", "says"), EXCLUSIONS)
+async def test_one_failed_requirement_refuses_apple_and_leaves_the_other_card_usable(
+    client, db, seeded, fm, monkeypatch, mac, says
+):
+    await _excluded(db, monkeypatch, mac)
+
+    # The test box: refused before the gate's row, with nothing sent.
+    box = await client.post("/api/system/ai/test", json=TEST_BOX)
+    assert box.status_code == 409 and says in box.json()["detail"], box.text
+    assert box.json()["detail"].startswith("Nothing was sent to Apple's on-device model: ")
+    assert box.json()["detail"].endswith("Another provider can be chosen there; LoonInspect does not switch by itself.")
+
+    # A feature naming the Apple card, and one naming none (Apple is the first saved card): the same
+    # sentence, and neither endpoint is dialled. Nothing switched to the other card.
+    for body in ({"question": QUESTION, "provider": "apple_fm"}, {"question": QUESTION}):
+        refused = await client.post("/api/changes/prompt", json=body)
+        assert refused.status_code == 409 and refused.json()["detail"] == box.json()["detail"], refused.text
+    assert fm.requests == [] and await _ai_rows(db) == []
+
+    # The other card, chosen by name, is asked and answers under its own rules.
+    fm.window = 10**9
+    chosen = await client.post("/api/changes/prompt", json={"question": QUESTION, "provider": "openai_compatible"})
+    assert chosen.status_code == 200, chosen.text
+    (request,) = fm.requests
+    assert request.url.port == 11434 and json.loads(request.content)["model"] == "qwen3.5:2b-mlx"
+    assert [row.payload["feature"] for row in await _ai_rows(db)] == ["changes_prompt"]
+
+    # Save, Load models and Remove still work on the Apple card.
+    card = {"baseUrl": BASE, "model": "system"}
+    assert (await client.put("/api/system/ai/configs/apple_fm", json=card)).status_code == 200
+    assert (await client.delete("/api/system/ai/configs/apple_fm")).status_code == 204
+
+
+async def test_a_mac_that_meets_all_three_at_the_minimum_is_used(client, db, seeded, fm):
+    """macOS 27.2, an Apple M2, and a window of exactly 8,192 tokens, measured through the route."""
+    assert (await client.post(CHECK)).json()["met"]
+    fm.requests.clear()
+    box = await client.post("/api/system/ai/test", json=TEST_BOX)
+    assert box.status_code == 200 and box.json()["outcome"] == "answered", box.text
+    (request,) = fm.requests
+    assert request.url.port == 1976 and json.loads(request.content)["messages"][-1]["content"] == "hi"
+    asked = await client.post("/api/changes/prompt", json={"question": QUESTION})
+    assert asked.status_code == 200 and fm.requests[-1].url.port == 1976, asked.text
+    assert [row.payload["feature"] for row in await _ai_rows(db)] == [requirements.FEATURE, "ai_test_box", "changes_prompt"]
+
+
+async def test_a_short_prompt_cannot_get_past_the_minimum(client, db, fm):
+    """A window of 4,096 tokens holds a two-letter prompt easily. It is still refused, measured or not:
+    the requirement is the window, never whether this prompt would fit."""
+    fm.window = 4096
+    for measured in (False, True):
+        if measured:
+            assert _codes((await client.post(CHECK)).json())[2] == "window_too_small"
+        refused = await client.post("/api/system/ai/test", json=TEST_BOX)
+        assert refused.status_code == 409, refused.text
+        assert ("is too small" if measured else "has not been measured") in refused.json()["detail"]
+    # The stand-in answered both small measuring requests, and neither made a pass of it.
+    assert fm.words == [1, 101, 8191 - OVERHEAD]
+    assert all("hi" not in body["messages"][-1]["content"].split() for body in fm.bodies)
+    assert [row.payload["feature"] for row in await _ai_rows(db)] == [requirements.FEATURE]
+
+
+async def test_a_test_of_another_address_is_not_covered_by_the_saved_cards_measurement(client, fm, monkeypatch):
+    assert (await client.post(CHECK)).json()["met"]
+    fm.requests.clear()
+    elsewhere = "http://host.docker.internal:1977/v1"
+    _state(monkeypatch, endpoint=elsewhere)
+    refused = await client.post("/api/system/ai/test", json=TEST_BOX | {"baseUrl": elsewhere})
+    assert refused.status_code == 409 and "has not been measured" in refused.json()["detail"] and fm.requests == []
+
+
+@pytest.mark.parametrize(("mac", "says"), [EXCLUSIONS[0], EXCLUSIONS[3], EXCLUSIONS[5]])
+async def test_explain_says_apple_is_unavailable_and_asks_nothing(
+    client, db, click, monkeypatch, real_apple_requirements, mac, says
+):
+    target, provider = click
+    await _excluded(db, monkeypatch, mac)
+    answer = (await client.post("/api/explain", json=target)).json()
+    # The facts the page already holds still come back; only the model's part is withheld, with its own reason.
+    assert answer["reason"] == "apple_unavailable" and answer["facts"] and answer["summary"] is None
+    assert provider.requests == [] and await _ai_rows(db) == []
+
+
+async def test_explain_answers_once_the_three_are_met(client, db, click, monkeypatch, real_apple_requirements):
+    target, provider = click
+    _state(monkeypatch)
+    await _keep(db)
+    provider.body = {
+        "model": "system",
+        "choices": [
+            {"message": {"content": json.dumps({"summary": "Application changed.", "inference": None})}, "finish_reason": "stop"}
+        ],
+    }
+    answer = (await client.post("/api/explain", json=target)).json()
+    assert answer["reason"] is None and answer["summary"] == "Application changed.", answer
+    # One call to the model. Its list names no window, so the measured one is what sized the request.
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize(("mac", "says"), [EXCLUSIONS[0], EXCLUSIONS[3], EXCLUSIONS[5]])
+async def test_the_summary_worker_fails_the_job_with_its_reason_and_dials_nothing(
+    summary_db,
+    monkeypatch,
+    caplog,
+    real_apple_requirements,
+    mac,
+    says,
+):
+    from app.ai import host_detect
+    from app.models.schema import InventorySummaryJob as Job
+    from app.models.schema import ShareLog
+    from app.summaries.diagnostics import REASONS
+    from app.summaries.service import collect, work_one
+
+    session, tenant = summary_db
+    # The summary fixture's card is at this address with a typed URL. Stated, as a container reads it.
+    local = "http://127.0.0.1:1976/v1"
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Linux")
+    facts = {"version": "27.2", "chip": "Apple M2"} | {key: mac[key] for key in ("version", "chip") if key in mac}
+    _state(monkeypatch, endpoint=local, **facts)
+    monkeypatch.setattr(settings, "apple_fm_host_reach", "custom")
+    if mac.get("outcome", "at_least"):
+        card = requirements.card_of(local, "custom", "system")
+        record = requirements.to_store(card, facts["version"], facts["chip"], requirements.Measurement("at_least"))
+        assert await keep_window(session, Provider.apple_fm, base_url=local, model="system", host_reach="custom", window=record)
+    await emit(session, snapshot())
+    await collect(session)
+    source = await emit(session, snapshot(version="2"))
+    await collect(session)
+    await work_one(tenant, transport=httpx.MockTransport(lambda r: pytest.fail("the Apple card was dialled")))
+    await session.rollback()
+    job = (await session.execute(select(Job.status, Job.reason).where(Job.source_id == source))).one()
+    assert tuple(job) == ("failed", "apple_requirements_unmet")
+    assert await session.scalar(select(ShareLog.id).where(ShareLog.tier == "ai")) is None
+    assert REASONS["apple_requirements_unmet"] in caplog.text

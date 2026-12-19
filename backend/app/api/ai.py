@@ -405,6 +405,13 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
     wire, base_url, destination, host_header = await judged_endpoint(
         payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
     )
+    if payload.provider is Provider.apple_fm:
+        # Apple's three requirements, judged for the endpoint this test names against the measurement
+        # the saved card holds: refused before the gate writes a row, and nothing is sent (#1185).
+        stored = await saved_config(db, Provider.apple_fm)
+        await apple_requirements.refuse_unless_met(
+            apple_requirements.card_of(base_url, payload.host_reach, payload.model), stored.verified_window if stored else None
+        )
 
     selection = await select_model(
         db,
