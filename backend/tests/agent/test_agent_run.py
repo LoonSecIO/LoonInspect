@@ -13,6 +13,7 @@ import asyncio
 import inspect
 import itertools
 import json
+import re
 import time
 import unicodedata
 import uuid
@@ -28,10 +29,11 @@ from app.agent import run
 from app.agent.answer import ToolResult, check_answer
 from app.agent.bridge import AGENT_TOOLS, BLOCK_BYTES, ToolBridge
 from app.agent.run import ModelTarget
-from app.ai.adapters import ACCOUNT_BUSY, AdapterError, ToolCall
+from app.ai.adapters import ACCOUNT_BUSY, ChatTurn, ToolCall, ToolsRequest, complete_with_tools
 from app.ai.changes_prompt import _CONTROL_TOKENS
 from app.ai.providers import Provider, Wire
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled
+from app.core.context import Actor, reset_actor, set_actor
 from app.core.permissions import ROLE_PERMISSIONS
 from app.mcp.dispatch import APIError
 from app.mcp.tools import TOOLS
@@ -218,8 +220,12 @@ def test_the_instructions_example_is_in_no_fixture() -> None:
         run.EXAMPLE_VALUE,
     ):
         assert text in run.SYSTEM and text.casefold() not in fixtures, f"{text} would give a question's answer away"
-    assert f'"{run.EXAMPLE_COUNT}"' in run.SYSTEM and f'("{run.EXAMPLE_COUNT}"' not in fixtures, (
-        "the count is no question's answer"
+    # The count, as a number of its own in any form: quoted, bare, a default or a range's end. The
+    # answers the question set derives from the seeded fleet are read against it on Postgres.
+    assert f'"{run.EXAMPLE_COUNT}"' in run.SYSTEM and run.EXAMPLE_COUNT.isdigit()
+    assert not re.search(rf"(?<![\w.]){run.EXAMPLE_COUNT}(?![\w.])", fixtures), "the count is in a fixture as a number"
+    assert re.search(
+        rf"(?<![\w.]){run.EXAMPLE_COUNT}(?![\w.])", f"range({run.EXAMPLE_COUNT}) total={run.EXAMPLE_COUNT}, 1{run.EXAMPLE_COUNT}"
     )
     assert "syn-" not in run.SYSTEM.casefold()
 
@@ -359,6 +365,17 @@ async def test_every_call_is_gated_then_sent_and_metered_under_one_work_id(world
     assert world.of("work") == [("waiting", None, done.id), ("completed", None, done.id)]
 
 
+async def test_every_request_of_a_run_asks_for_the_same_bounded_reply(world: World) -> None:
+    model = Model(world, asks(("list_devices", {})), asks(("list_devices", {"q": "lab"})), says(answer(TOTAL)))
+    done = await ask(model)
+    assert (done.outcome, len(model.bodies)) == ("answered", 3)
+    for body in model.bodies:
+        asked = (body["model"], body["temperature"], body["max_tokens"], body["reasoning_effort"])
+        assert asked == (MODEL, 0.0, run.MAX_REPLY_TOKENS, "none") and run.MAX_REPLY_TOKENS == 1024
+        assert body["messages"][0] == {"role": "system", "content": run.SYSTEM}
+        assert [entry["function"]["name"] for entry in body["tools"]] == list(AGENT_TOOLS)
+
+
 async def test_tool_calls_run_one_at_a_time_in_the_replys_order_and_are_numbered_by_code(world: World) -> None:
     order: list[str] = []
 
@@ -386,13 +403,23 @@ async def test_tool_calls_run_one_at_a_time_in_the_replys_order_and_are_numbered
     assert (done.outcome, done.counts.tool_calls) == ("answered", 3)
 
 
-async def test_the_check_reads_the_arguments_the_tool_ran_with(world: World) -> None:
-    # The bridge reads a page_size over 50 at 50. The fact's source names the call that produced the result.
+async def test_the_check_reads_the_arguments_the_tool_ran_with(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The bridge reads a page_size over 50 at 50. The check is given what ran, and the fact's source names it.
+    given: list[ToolResult] = []
+
+    def checked(proposed: str, results):
+        given.extend(results)
+        return check_answer(proposed, results)
+
+    monkeypatch.setattr(run, "check_answer", checked)
     model = Model(world, asks(("list_devices", {"page_size": 500})), says(answer(TOTAL)))
     done = await ask(model)
     (entry,) = done.trail
     assert (entry.arguments, entry.ran) == ('{"page_size":500}', '{"page_size":50}')
-    assert done.answer.facts[0].arguments == {"page_size": 50}
+    assert [(result.call, result.tool, result.arguments, result.ok) for result in given] == [
+        (1, "list_devices", {"page_size": 50}, True)
+    ]
+    assert done.answer.facts[0].source == 'call 1: list_devices {"page_size":50}'
 
 
 # --- the refusals before anything is sent --------------------------------------------------
@@ -409,6 +436,8 @@ def _target(provider: Provider, wire: Wire, model: str) -> ModelTarget:
         (_target(Provider.apple_fm, Wire.openai_chat, MODEL), "apple_model"),
         (_target(Provider.openai_compatible, Wire.openai_chat, "system"), "apple_model"),
         (_target(Provider.anthropic, Wire.anthropic_messages, MODEL), "anthropic_route"),
+        (_target(Provider.anthropic, Wire.openai_chat, MODEL), "anthropic_route"),
+        (_target(Provider.openai_compatible, Wire.anthropic_messages, MODEL), "anthropic_route"),
         (_target(Provider.openai_compatible, Wire.openai_chat, "qwen3.5:2b-mlx"), "model_not_listed"),
         (_target(Provider.openai_compatible, Wire.openai_chat, MODEL.upper()), "model_not_listed"),
     ],
@@ -545,15 +574,37 @@ async def test_a_question_too_large_to_send_is_stopped_at_the_first_call(world: 
     assert world.of("work") == [("waiting", None, done.id), ("failed", "token_cap", done.id)]
 
 
-async def test_a_call_the_provider_did_not_count_is_counted_at_its_estimate(world: World) -> None:
+def _given(body: dict[str, Any]) -> int:
+    """The bytes of text a request gives the model: every message's content and the tool definitions.
+    No tokenizer makes more tokens of a text than it has bytes."""
+    text = sum(len((message.get("content") or "").encode()) for message in body["messages"])
+    return text + len(json.dumps(body["tools"], ensure_ascii=False, separators=(",", ":")).encode())
+
+
+async def test_a_call_the_provider_did_not_count_is_counted_at_its_size_in_bytes(world: World) -> None:
     model = Model(world, asks(("list_devices", {}), prompt=None, output=None), says(answer(TOTAL), prompt=None, output=None))
     done = await ask(model)
-    first = run._estimate(len(json.dumps(model.bodies[0], ensure_ascii=False, separators=(",", ":")).encode()))
     assert done.outcome == "answered" and done.counts.final_output_tokens is None
-    assert first > 7_000, "the 22 definitions alone are about 18 KB"
+    first = len(json.dumps(model.bodies[0], ensure_ascii=False, separators=(",", ":")).encode()) + 2 * run._TURN_TOKENS
+    assert first > 18_000, "the 22 definitions alone are about 18 KB"
+    call = model.bodies[1]["messages"][2]["tool_calls"][0]
+    written = len(json.dumps(["", [[call["id"], "list_devices", "{}"]]], separators=(",", ":")).encode())
     block = len(model.bodies[1]["messages"][3]["content"].encode())
-    written = run._estimate(len(b"{}"))  # the arguments of the one call the first reply wrote
-    assert done.counts.input_tokens == first + (first + written + run._estimate(block))
+    second = first + written + block + 2 * run._TURN_TOKENS
+    assert done.counts.input_tokens == first + second
+    assert done.counts.input_tokens >= sum(_given(body) for body in model.bodies), "never under what the model was given"
+    assert done.counts.output_tokens == written + len(json.dumps([answer(TOTAL), []], separators=(",", ":")).encode())
+
+
+async def test_the_cap_holds_for_a_server_that_reports_no_usage(world: World) -> None:
+    # It reports nothing, so every call is counted at its bytes, and the run stops before they pass the cap.
+    model = Model(world, asks(("list_devices", {}), prompt=None, output=None))
+    done = await ask(model)
+    assert (done.outcome, done.counts.tool_calls) == ("token_cap", done.counts.model_calls)
+    assert 1 <= done.counts.model_calls < run.MAX_MODEL_CALLS, "the token line came first"
+    assert sum(_given(body) for body in model.bodies) <= done.counts.input_tokens <= run.MAX_INPUT_TOKENS
+    assert world.of("work")[-1][:2] == ("failed", "token_cap")
+    assert len(world.of("gate")) == 1 + len(model.bodies), "no row for the call that was not sent"
 
 
 async def test_the_runs_clock_stops_it_in_a_model_call(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -655,14 +706,51 @@ async def test_a_model_server_that_fails_ends_the_run_with_the_doors_sentence(wo
     assert world.of("work")[-1][:2] == ("failed", "model_error") and world.meters[0].verdict is None
 
 
-async def test_another_request_from_the_same_account_ends_the_run_as_busy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def busy(*_args, **_kwargs):
-        raise AdapterError("busy", ACCOUNT_BUSY)
+async def test_another_request_from_the_same_account_ends_the_run_as_busy(world: World) -> None:
+    # Part-way through a run, through the door's own count of an account's calls: while the run's
+    # tool call is out, the same account starts a second model request, and it is still in flight
+    # when the run's next model call asks for its turn.
+    in_flight, release = asyncio.Event(), asyncio.Event()
 
-    monkeypatch.setattr(run, "complete_with_tools", busy)
-    done = await ask(Model(world, says(NOTHING)))
+    async def held(_request: httpx.Request) -> httpx.Response:
+        in_flight.set()
+        await release.wait()
+        return httpx.Response(200, json=says("done"))
+
+    other: list[asyncio.Task] = []
+
+    async def devices(_query):
+        request = ToolsRequest(base_url="http://other.invalid/v1", model="other", messages=(ChatTurn("user", "hello"),), tools=())
+        other.append(asyncio.create_task(complete_with_tools(Wire.openai_chat, request, transport=httpx.MockTransport(held))))
+        await in_flight.wait()
+        return DEVICES
+
+    api, model = Api({"/api/devices": devices}), Model(world, asks(("list_devices", {})), says(answer(TOTAL)))
+    signed_in = set_actor(Actor("account", id="7", label="asker", account_id="7"))
+    try:
+        done = await ask(model, api)
+    finally:
+        release.set()
+        reset_actor(signed_in)
+    assert (await other[0]).content == "done", "the other request was a real one, and it finished"
     assert (done.outcome, done.detail) == ("busy", ACCOUNT_BUSY)
+    assert (done.counts.model_calls, done.counts.tool_calls, len(model.bodies)) == (1, 1, 1)
+    assert len(world.of("gate")) == 2, "the flag and the one call that left: a refused turn files no row"
     assert world.of("work") == [("waiting", None, done.id), ("failed", "busy", done.id)]
+    assert [meter.verdict for meter in world.meters] == [None, None]
+
+
+async def test_a_fault_that_is_none_of_the_runs_stops_closes_the_work_and_goes_on_to_the_caller(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_proposed: str, _results):
+        raise RuntimeError("a fault of the product's own")
+
+    monkeypatch.setattr(run, "check_answer", broken)
+    with pytest.raises(RuntimeError, match="product's own"):
+        await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL))))
+    assert [event[:2] for event in world.of("work")] == [("waiting", None), ("failed", "internal_error")]
+    assert "internal_error" not in run.OUTCOMES, "no outcome word: the caller gets the fault itself"
 
 
 async def test_a_401_from_the_api_ends_the_run_and_makes_no_further_call(world: World) -> None:
@@ -729,6 +817,30 @@ async def test_an_answer_the_check_refuses_is_withheld_whole(world: World, propo
     done = await ask(Model(world, asks(("list_devices", {})), says(proposed)))
     assert (done.outcome, done.answer.refusal.reason, done.answer.facts) == ("answer_refused", reason, ())
     assert world.meters[-1].verdict == "unusable" and world.of("work")[-1][:2] == ("unusable", None)
+
+
+MARK = "MARKER-7731"
+
+
+@pytest.mark.parametrize(
+    ("reply", "word"),
+    [
+        (f"{MARK} is the answer, and there is no object here", "answer_refused"),
+        (answer({"kind": "value", "cites": {"call": 1, "record": MARK, "field": MARK}, "says": MARK}), "answer_refused"),
+        (answer(SERIAL | {"says": MARK}), "answer_refused"),
+        (answer(TOTAL, cause=f"{MARK} 12 <b>"), "answer_refused"),
+        (json.dumps({"facts": [], MARK: MARK}), "answer_refused"),
+        (f'{MARK} {{"facts": []}} {MARK}', "no_answer"),
+        ("  \n ", "empty_reply"),
+    ],
+)
+async def test_what_the_model_wrote_is_in_no_detail_and_nowhere_in_a_run_that_has_no_answer(
+    world: World, reply: str, word: str
+) -> None:
+    done = await ask(Model(world, asks(("list_devices", {})), says(reply)))
+    assert (done.outcome, done.detail) == (word, None)
+    assert done.answer is None or done.answer.facts == ()
+    assert MARK not in repr(done), "the check's own sentence, and none of the model's words"
 
 
 @pytest.mark.parametrize(
@@ -853,10 +965,20 @@ def test_what_the_trail_keeps_of_a_call_is_bounded_and_escaped_and_drops_nothing
         deep = [deep]
     assert run._kept(deep) == "…", "arguments nested too deep to write are marked, and the run goes on"
     unwritable = [("call_1\ud800", "t", "{}"), ("call_1", "t\ud800", "{}"), ("call_1", "t", "\ud800"), ("call_1", "t", deep)]
+    unwritable += [("call_1", "t", {"n": [number]}) for number in (float("nan"), float("inf"), float("-inf"))]
     for call in unwritable:
-        assert not run._writable(SimpleNamespace(content="", tool_calls=(ToolCall(*call),)))
-    assert not run._writable(SimpleNamespace(content="\ud800", tool_calls=()))
-    assert run._writable(SimpleNamespace(content=SHOWN, tool_calls=(ToolCall(SHOWN, SHOWN, {"q": [SHOWN]}),)))
+        assert run._replayed(SimpleNamespace(content="", tool_calls=(ToolCall(*call),))) is None, call[:2]
+    assert run._replayed(SimpleNamespace(content="\ud800", tool_calls=())) is None
+    whole = SimpleNamespace(content=SHOWN, tool_calls=(ToolCall(SHOWN, SHOWN, {"q": [SHOWN], "n": 1.5}),))
+    # Byte for byte what the door's client writes for the same value, so the two cannot disagree.
+    assert (
+        run._replayed(whole)
+        == httpx.Request("POST", "http://x.invalid", json=[SHOWN, [[SHOWN, SHOWN, {"q": [SHOWN], "n": 1.5}]]]).content
+    )
+    assert run._replayed(SimpleNamespace(content="", tool_calls=(ToolCall("call_1", "t", "NaN 1e999"),))) is not None
+    odd = run._kept({"n": [float("nan"), float("inf"), float("-inf")]})
+    # JSON has no such number, so a `[` before one reads as the start of a bracket token and is escaped.
+    assert odd == '{"n":\\u005bNaN,Infinity,-Infinity]}' and _safe(odd), "kept, and writing it never fails"
 
 
 async def test_the_trail_keeps_the_models_own_words_only_as_bounded_escaped_text(world: World) -> None:
@@ -894,11 +1016,12 @@ async def test_the_trail_keeps_the_models_own_words_only_as_bounded_escaped_text
     assert len(shown) < 8_000, "what a run returns is bounded whatever a model wrote"
 
 
-@pytest.mark.parametrize("place", ["text", "name", "id", "arguments", "nested"])
-async def test_a_reply_no_request_could_hold_ends_the_run_under_a_word(world: World, place: str) -> None:
+@pytest.mark.parametrize("output", [20, None], ids=["tokens reported", "no tokens reported"])
+@pytest.mark.parametrize("place", ["text", "name", "id", "arguments"])
+async def test_a_reply_no_request_could_hold_ends_the_run_under_a_word(world: World, place: str, output: int | None) -> None:
     # A lone surrogate cannot be written as UTF-8, so the request that replayed the reply could not be built.
     lone = "\ud800"
-    reply = asks(("list_devices", {}), ("get_device", {"name": "a"}), text=lone if place == "text" else "")
+    reply = asks(("list_devices", {}), ("get_device", {"name": "a"}), text=lone if place == "text" else "", output=output)
     first = reply["choices"][0]["message"]["tool_calls"][0]
     if place == "name":
         first["function"]["name"] = "list_devices" + lone
@@ -906,25 +1029,114 @@ async def test_a_reply_no_request_could_hold_ends_the_run_under_a_word(world: Wo
         first["id"] += lone
     elif place == "arguments":
         first["function"]["arguments"] = '{"q": "' + lone + '"}'
-    text = json.dumps(reply)
-    if place == "nested":  # arguments sent as an object, nested past what JSON can write back
-        text = text.replace(json.dumps(first["function"]["arguments"]), "[" * 200_000 + "]" * 200_000, 1)
     api = Api()
-    model = Model(world, httpx.Response(200, content=text.encode(), headers={"content-type": "application/json"}), says(NOTHING))
+    model = Model(world, reply, says(NOTHING))
     done = await ask(model, api)
-    assert (done.outcome, done.answer) == ("model_error", None)
+    assert (done.outcome, done.answer, done.detail) == ("model_error", None, run.NOT_SENDABLE)
     assert (len(model.bodies), api.seen, done.counts.tool_calls) == (1, [], 0), "nothing more is sent and no tool runs"
-    assert world.of("work")[-1][:2] == ("failed", "model_error")
-    if done.detail != run.NOT_SENDABLE:
-        assert place == "nested", "only the door may refuse this first, when it cannot read the reply at all"
-        return
+    assert world.of("work")[-1][:2] == ("failed", "model_error") and len(world.of("gate")) == 2
     assert [(entry.call, entry.reason) for entry in done.trail] == [(None, "model_error")] * 2
     assert all(_safe(entry.tool) for entry in done.trail)
 
 
-async def test_an_answer_is_not_replayed_and_the_check_refuses_one_that_holds_such_text(world: World) -> None:
-    done = await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL, cause="because \ud800"))))
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
+@pytest.mark.parametrize("output", [20, None], ids=["tokens reported", "no tokens reported"])
+async def test_a_number_that_is_not_finite_in_a_calls_arguments_ends_the_run_before_the_next_row(
+    world: World, number: str, output: int | None
+) -> None:
+    # A server may send arguments as an object. The door's client writes no such number, so the
+    # request that replayed it would fail inside the send, after that call's share-log row.
+    reply = asks(("list_devices", {}), output=output)
+    reply["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = {"page": "@@"}
+    text = json.dumps(reply).replace('"@@"', number)
+    api = Api()
+    model = Model(world, httpx.Response(200, content=text.encode(), headers={"content-type": "application/json"}), says(NOTHING))
+    done = await ask(model, api)
+    assert (done.outcome, done.detail, done.answer) == ("model_error", run.NOT_SENDABLE, None)
+    assert (len(model.bodies), api.seen, done.counts.tool_calls) == (1, [], 0)
+    assert len(world.of("gate")) == 2, "the flag and the one call that left: no row for a request that could not"
+    assert [(entry.call, entry.tool, entry.reason) for entry in done.trail] == [(None, "list_devices", "model_error")]
+    assert world.of("work")[-1][:2] == ("failed", "model_error")
+
+
+async def test_a_reply_nested_too_deep_to_read_is_the_doors_to_refuse(world: World) -> None:
+    # On the pinned Python the door cannot read arguments nested deeper than the run could write back.
+    text = json.dumps(asks(("list_devices", "@@"))).replace('"@@"', "[" * 200_000 + "]" * 200_000, 1)
+    reply = httpx.Response(200, content=text.encode(), headers={"content-type": "application/json"})
+    done = await ask(Model(world, reply, says(NOTHING)))
+    assert done.outcome == "model_error" and "JSON" in done.detail and done.detail != run.NOT_SENDABLE
+    assert done.trail == () and world.of("work")[-1][:2] == ("failed", "model_error")
+
+
+@pytest.mark.parametrize("output", [20, None], ids=["tokens reported", "no tokens reported"])
+async def test_arguments_nested_too_deep_to_write_back_end_the_run_under_a_word(
+    world: World, monkeypatch: pytest.MonkeyPatch, output: int | None
+) -> None:
+    # A door that could read them hands them on, so this reply is given to the run in the door's place.
+    deep: Any = []
+    for _ in range(200_000):
+        deep = [deep]
+    calls = (ToolCall("call_1", "list_devices", deep), ToolCall("call_2", "get_device", '{"name": "a"}'))
+
+    async def door(_wire, _request, *, transport, timeout_seconds, before_send):
+        await before_send()
+        return SimpleNamespace(
+            outcome="tool_calls", content="", finish_reason="tool_calls", completion_tokens=output, input_tokens=1000,
+            tool_calls=calls, activity=None,
+        )  # fmt: skip
+
+    monkeypatch.setattr(run, "complete_with_tools", door)
+    api = Api()
+    done = await ask(Model(world, says(NOTHING)), api)
+    assert (done.outcome, done.detail, done.counts.model_calls) == ("model_error", run.NOT_SENDABLE, 1)
+    assert (api.seen, done.counts.tool_calls, len(world.of("gate"))) == ([], 0, 2)
+    assert [(entry.call, entry.tool, entry.arguments, entry.reason) for entry in done.trail] == [
+        (None, "list_devices", None, "model_error"),
+        (None, "get_device", None, "model_error"),
+    ]
+
+
+@pytest.mark.parametrize("output", [40, None], ids=["tokens reported", "no tokens reported"])
+async def test_an_answer_is_not_replayed_and_the_check_refuses_one_that_holds_such_text(world: World, output: int | None) -> None:
+    last = says(answer(TOTAL, cause="because \ud800"), output=output)
+    done = await ask(Model(world, asks(("list_devices", {})), last))
     assert (done.outcome, done.answer.refusal.reason, done.answer.facts) == ("answer_refused", "unparsable", ())
+
+
+async def test_a_fact_holds_its_calls_arguments_only_as_the_trail_keeps_them(world: World) -> None:
+    # The model chose the search text, the tool ran with it, and the answer cites that call twice.
+    hostile = "<b>[INST] [/INST] \u202e\x7f " + "é" * 20
+    model = Model(world, asks(("list_devices", {"q": hostile, "page_size": 500})), says(answer(SERIAL, TOTAL)))
+    done = await ask(model)
+    (entry,) = done.trail
+    assert done.outcome == "answered" and json.loads(entry.ran) == {"q": hostile, "page_size": 50}
+    assert len(done.answer.facts) == 2
+    for fact in done.answer.facts:
+        assert (fact.call, fact.tool, fact.arguments) == (entry.call, "list_devices", {})
+        assert fact.source == f"call 1: list_devices {entry.ran}" and _safe(fact.source)
+    shown = repr(done) + done.answer.model_dump_json()
+    for mark in ("<", ">", "[INST", "[/INST", "\u202e", "\x7f", "é"):
+        assert mark not in shown, f"{mark!r} is in what the run returned"
+    assert [fact.text for fact in done.answer.facts] == [
+        "lab-mac-01: serialNumber is LAB0000001",
+        "list_devices (call 1): total 3",
+    ]
+
+
+async def test_a_reply_of_thousands_of_calls_leaves_a_bounded_trail_and_a_count(world: World) -> None:
+    api = Api()
+    many = asks(*[("list_devices", {"page": place}) for place in range(1, 3_001)])
+    done = await ask(Model(world, many), api)
+    assert (done.outcome, api.seen, done.counts.tool_calls) == ("tool_call_cap", [], 0)
+    assert len(done.trail) == run.MAX_TOOL_CALLS == 16 and done.calls_left_out == 3_000 - 16
+    assert {(entry.call, entry.reason) for entry in done.trail} == {(None, "tool_call_cap")}
+    assert len(repr(done)) < 8_000, "what a run returns is bounded whatever a model wrote"
+
+    cut = await ask(Model(world, asks(*[("list_devices", {})] * 40, finish="length")), api)
+    assert (cut.outcome, len(cut.trail), cut.calls_left_out) == ("reply_cut_off", 16, 24)
+    few = await ask(Model(world, asks(*[("list_devices", {})] * 17)), api)
+    assert (few.outcome, len(few.trail), few.calls_left_out) == ("tool_call_cap", 16, 1)
+    assert (await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL))), api)).calls_left_out == 0
 
 
 async def test_a_call_the_run_did_not_make_is_kept_by_a_bounded_escaped_name(world: World) -> None:

@@ -73,11 +73,12 @@ _TURN_TOKENS = 16
 TRAIL_CHARS = 1024
 # The detail of a `model_error` that no server reported: the run found it in a reply it had received.
 NOT_SENDABLE = (
-    "The model's reply could not be sent back to it: it held a broken Unicode character, or arguments "
-    "nested too deep. The run stopped there."
+    "The model's reply could not be sent back to it: it held a broken Unicode character, a number that "
+    "is not finite, or arguments nested too deep. The run stopped there."
 )
 # What `_kept` writes as an escape beside what JSON does: an angle bracket, DEL, and a `[` that
-# could open a bracket control token. In compact JSON no structural `[` is followed by `/` or A-Z.
+# could open a bracket control token. In compact JSON no structural `[` is followed by `/` or A-Z,
+# but for one before `NaN` or `Infinity`, which JSON does not have and Python writes all the same.
 _DRAWN = re.compile(r"[<>\x7f]|\[(?=[/A-Z])")
 
 # The records in the example are in no fixture, so the instructions give no answer away.
@@ -150,7 +151,8 @@ class TrailEntry:
     tool ran with after the bridge's page bound; an answer check is given `ran`. Both are the
     model's own words, and so is a `tool` that is not on the list: each is text as `_kept` writes
     it, never the object. The call's id is kept nowhere. A call the run did not make has no `call`
-    number, and its `reason` is the word that stopped the run."""
+    number, and its `reason` is the word that stopped the run. A trail lists at most MAX_TOOL_CALLS of
+    those: `Run.calls_left_out` counts the rest."""
 
     call: int | None
     model_call: int
@@ -168,7 +170,7 @@ class TrailEntry:
 class Counts:
     model_calls: int = 0
     tool_calls: int = 0
-    input_tokens: int = 0  # as the provider reported them, a call it did not report at its estimate
+    input_tokens: int = 0  # as the provider reported them, a call it did not report at its size in bytes
     output_tokens: int = 0
     final_output_tokens: int | None = None  # the last reply's, for how much room an answer had
     seconds: float = 0.0
@@ -180,11 +182,12 @@ class Run:
     outcome: str  # a key of OUTCOMES
     provider: str
     model: str
-    answer: CheckedAnswer | None = None  # the written facts, or the check's refusal
+    answer: CheckedAnswer | None = None  # the written facts as `_returned` hands them on, or the check's refusal
     detail: str | None = None  # a sentence safe to show, for a stop that has one
     trail: tuple[TrailEntry, ...] = ()
     counts: Counts = Counts()
     answer_trimmed: bool = False  # text around the JSON object was dropped before the check
+    calls_left_out: int = 0  # calls a reply asked for that the run did not make and the trail does not list
 
 
 class _Stop(Exception):
@@ -206,6 +209,7 @@ class _State:
     input_tokens: int = 0
     output_tokens: int = 0
     final_output_tokens: int | None = None
+    left_out: int = 0
     last: int = 0  # the last call's prompt and reply, in tokens
     new_bytes: int = 0  # tool results added since that call
     new_turns: int = 0
@@ -215,6 +219,12 @@ class _State:
 def _estimate(size: int) -> int:
     """Two tokens for every five bytes: the spike's recorded results cost 0.41 a byte at the median."""
     return -(-2 * size // 5)
+
+
+def _wire(value: Any) -> bytes:
+    """A value as the door's HTTP client writes a request body: compact JSON in UTF-8, and no number
+    that is not finite. It raises where that client would."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
 def _object_text(reply: str) -> tuple[str, bool]:
@@ -269,12 +279,12 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         estimate = state.last + _estimate(state.new_bytes)
         most = state.last + state.new_bytes + _TURN_TOKENS * state.new_turns
     else:
-        body = json.dumps(build_tools_request(request)[2], ensure_ascii=False, separators=(",", ":"))
-        size = len(body.encode())
+        size = len(_wire(build_tools_request(request)[2]))
         estimate, most = _estimate(size), size + _TURN_TOKENS * (len(state.messages) + 1)
     # Two lines. The first is the ruling's: an estimate, stopped short. The second holds whatever a
     # tool value holds, because a token is at least one byte of text: a call that passes it cannot
-    # take the run past the cap, where the provider reported the call before.
+    # take the run past the cap. A call the provider did not report is counted at that second line
+    # below, so the cap holds for a server that reports no usage at all.
     if state.input_tokens + estimate > MAX_INPUT_TOKENS - TOKEN_MARGIN or state.input_tokens + most > MAX_INPUT_TOKENS:
         raise _Stop("token_cap")
     meter = UsageRecorder(db, FEATURE, target.provider.value, target.model, config=target.config, work_id=run_id)
@@ -298,9 +308,11 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         before_send=before_send,
     )
     state.model_calls += 1
-    prompt = estimate if result.input_tokens is None else result.input_tokens
-    written = result.content + "".join(str(call.arguments) for call in result.tool_calls)
-    output = _estimate(len(written.encode())) if result.completion_tokens is None else result.completion_tokens
+    prompt = most if result.input_tokens is None else result.input_tokens
+    output = result.completion_tokens
+    if output is None:
+        replayed = _replayed(result)
+        output = len(result.content.encode(errors="replace")) if replayed is None else len(replayed)
     state.input_tokens += prompt
     state.output_tokens += output
     state.final_output_tokens = result.completion_tokens
@@ -324,16 +336,17 @@ def _kept(value: Any) -> str | None:
     return text if len(text) <= TRAIL_CHARS else text[: TRAIL_CHARS - 1] + "…"
 
 
-def _writable(result: ToolsResult) -> bool:
-    """Whether the next request could replay the reply. UTF-8 cannot write a lone surrogate, and JSON
-    cannot write arguments nested past the interpreter's depth: that request would fail to build.
-    An answer is not replayed, and the check refuses one that holds either."""
+def _replayed(result: ToolsResult) -> bytes | None:
+    """The reply as the next request would carry it, written as the door's client writes a body, or
+    None where no request could hold it: UTF-8 cannot write a lone surrogate, that client writes no
+    NaN or infinity, and JSON cannot write arguments nested past the interpreter's depth. Sending
+    it would fail inside the door, after the call's share-log row. An answer is not replayed, and
+    the check refuses one that holds such text."""
     calls = [(call.id, call.name, call.arguments) for call in result.tool_calls]
     try:
-        json.dumps([result.content, calls], ensure_ascii=False).encode()
-    except (UnicodeEncodeError, RecursionError):
-        return False
-    return True
+        return _wire([result.content, calls])
+    except (ValueError, RecursionError):  # a UnicodeEncodeError is a ValueError
+        return None
 
 
 def _named(tool: str) -> str:
@@ -342,9 +355,24 @@ def _named(tool: str) -> str:
 
 
 def _not_made(state: _State, calls: tuple[ToolCall, ...], word: str) -> None:
-    for call in calls:
+    """The calls a stop left unmade, as the trail lists them: MAX_TOOL_CALLS at most, the rest counted."""
+    for call in calls[:MAX_TOOL_CALLS]:
         tool = _named(plain_text(str(call.name))[:64])
         state.trail.append(TrailEntry(None, state.model_calls, tool, None, None, False, word, None, 0, 0))
+    state.left_out += max(0, len(calls) - MAX_TOOL_CALLS)
+
+
+def _returned(checked: CheckedAnswer, trail: list[TrailEntry]) -> CheckedAnswer:
+    """The checked answer as a run returns it. The check writes a fact's `source` and `arguments`
+    from the arguments its call ran with, and the model chose those values. A returned run holds
+    them only as the trail keeps them: `source` is written again from the trail's entry for that
+    call, and `arguments` is left empty. A fact's `call` is its entry's number."""
+    kept = {entry.call: entry for entry in trail}
+    facts = tuple(
+        fact.model_copy(update={"arguments": {}, "source": f"call {fact.call}: {kept[fact.call].tool} {kept[fact.call].ran}"})
+        for fact in checked.facts
+    )
+    return checked.model_copy(update={"facts": facts})
 
 
 async def _steps(db, run_id, target: ModelTarget, state: _State, bridge: ToolBridge, deadline, transport) -> _Stop:
@@ -381,7 +409,7 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
         if not result.content.strip():
             raise _Stop("empty_reply", meter=meter)
         proposed, state.trimmed = _object_text(result.content)
-        checked = check_answer(proposed, state.results)
+        checked = _returned(check_answer(proposed, state.results), state.trail)
         refused = checked.refusal.reason if checked.refusal else None
         word = "answered" if refused is None else "no_answer" if refused == "no_facts" else "answer_refused"
         raise _Stop(word, answer=checked, meter=meter)
@@ -395,7 +423,7 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
     if cap:
         _not_made(state, calls, cap)
         raise _Stop(cap)
-    if not _writable(result):
+    if _replayed(result) is None:
         _not_made(state, calls, "model_error")
         raise _Stop("model_error", detail=NOT_SENDABLE)
     state.messages.append(ChatTurn("assistant", result.content, tool_calls=calls))
@@ -466,12 +494,21 @@ async def run_question(
             round(time.monotonic() - started, 3),
         )
         return Run(
-            run_id, outcome, target.provider.value, target.model, answer, detail, tuple(state.trail), counts, state.trimmed
+            run_id,
+            outcome,
+            target.provider.value,
+            target.model,
+            answer,
+            detail,
+            tuple(state.trail),
+            counts,
+            state.trimmed,
+            state.left_out,
         )
 
     if target.provider is Provider.apple_fm or target.model in APPLE_FM_MODELS:
         return ended("apple_model")
-    if target.wire is not Wire.openai_chat:
+    if target.provider is Provider.anthropic or target.wire is not Wire.openai_chat:
         return ended("anthropic_route")
     if target.model not in AGENT_MODELS:
         return ended("model_not_listed", detail="The agent runs on " + " or ".join(AGENT_MODELS) + ".")
@@ -492,6 +529,11 @@ async def run_question(
         closing = asyncio.create_task(_work(tenant, run_id, target, "failed", arrived, "interrupted"))
         _closing.add(closing)
         closing.add_done_callback(_closing.discard)
+        raise
+    except Exception:
+        # None of the run's own stops: a fault of the product's own, which stays loud. The row is
+        # closed now, where it would wait for its deadline, and the fault goes on to the caller.
+        await _work(tenant, run_id, target, "failed", arrived, "internal_error")
         raise
     final = OUTCOMES[stop.outcome][1]
     if stop.meter is not None and final in _VERDICTS:

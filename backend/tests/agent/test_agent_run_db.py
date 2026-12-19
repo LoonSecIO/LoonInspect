@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,7 @@ from app.core.feature_flags import AI_FEATURES_FLAG
 from app.mcp.tools import TOOLS
 from app.models.schema import AIUsageAttempt, AIUsageDaily, AIUsageWork, ApiToken, DataSharingSettings, FeatureFlag, ShareLog
 from tests.agent import fleet, reader, seed
+from tests.agent.questions import QUESTIONS
 from tests.agent.test_agent_run import answer, asks, says
 
 pytestmark = [
@@ -348,3 +350,45 @@ async def test_a_run_whose_caller_goes_away_is_closed_as_interrupted(asker, made
     assert (work.outcome, work.reason, work.finished_at is not None) == ("failed", "interrupted", True)
     assert [(a.outcome, a.work_outcome) for a in await _rows(AIUsageAttempt)] == [("interrupted", None)]
     assert len(await _rows(ShareLog)) == 1, "the call had left, and its row says so"
+
+
+async def test_a_fault_that_is_none_of_the_runs_stops_closes_the_work_at_once(asker, made_up, monkeypatch) -> None:
+    def broken(_proposed: str, _results):
+        raise RuntimeError("a fault of the product's own")
+
+    monkeypatch.setattr(run, "check_answer", broken)
+    server = Server(asks(("get_device", {"name": "syn-eng-07"})), says(answer(SERIAL)))
+    with pytest.raises(RuntimeError, match="product's own"):
+        await _ask(asker, made_up, server)
+    (work,) = await _rows(AIUsageWork)
+    assert (work.outcome, work.reason, work.finished_at is not None) == ("failed", "internal_error", True)
+    assert work.finished_at < work.deadline_at, "closed now, where it would have waited for its deadline"
+    assert [a.outcome for a in await _rows(AIUsageAttempt)] == ["tool_calls", "answered"]
+    assert len(await _rows(ShareLog)) == 2, "both calls had left, and their rows say so"
+
+
+async def test_a_returned_fact_holds_its_calls_arguments_only_as_the_trail_keeps_them(asker, made_up) -> None:
+    server = Server(asks(("get_device", {"name": "syn-eng-07"})), says(answer(SERIAL)))
+    done = await _ask(asker, made_up, server)
+    (entry,) = done.trail
+    (fact,) = done.answer.facts
+    assert (done.outcome, fact.text) == ("answered", "syn-eng-07: serialNumber is SYNENG007")
+    assert (fact.call, fact.arguments, fact.source) == (1, {}, f"call 1: get_device {entry.ran}")
+    assert entry.ran == '{"name":"syn-eng-07","page_size":50}'
+
+
+async def test_the_instructions_example_gives_no_questions_answer_away(made_up) -> None:
+    # The answers are derived from the seeded fleet through the API, so they are read here and not in a file.
+    wanted = json.dumps([(await question.derive(made_up.read)).as_dict() for question in QUESTIONS]).casefold()
+    assert len(QUESTIONS) == 28 and "syn-" in wanted
+    examples = (
+        run.EXAMPLE_MAC,
+        run.EXAMPLE_SERIAL,
+        run.EXAMPLE_APP,
+        run.EXAMPLE_VERSION,
+        run.EXAMPLE_ATTRIBUTE,
+        run.EXAMPLE_VALUE,
+    )
+    for text in examples:
+        assert text.casefold() not in wanted, f"{text} is in a question's expected answer"
+    assert not re.search(rf"(?<![\w.]){run.EXAMPLE_COUNT}(?![\w.])", wanted), "the example's count is a question's answer"
