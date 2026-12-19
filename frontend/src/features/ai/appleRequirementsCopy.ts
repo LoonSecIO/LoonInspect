@@ -80,7 +80,7 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
     window_ok: (_check, measured) =>
       measured ? `Context window: at least 8,192 tokens. Measured ${measured}.` : "Context window: at least 8,192 tokens.",
     window_not_measured: () =>
-      "The context window has not been measured for this base URL, model, macOS version and chip. Choose Check requirements. LoonInspect sends fm serve three made-up requests, the largest of 8,192 tokens, with nothing from your fleet in them, and records whether fm serve accepted the largest. This can take a minute.",
+      "The context window has not been measured for this base URL, model, macOS version and chip. Choose Check requirements. LoonInspect sends fm serve three made-up requests, the largest of 8,192 tokens, with nothing from your fleet in them, and records whether fm serve accepted the largest. If fm serve refuses the largest, LoonInspect asks twice more to be sure. This can take a minute.",
     window_waits: () =>
       "Not measured, because another requirement above is not met. LoonInspect sends fm serve nothing until the macOS version and the chip are both met. Once they are, choose Check requirements.",
     window_too_small: () =>
@@ -133,7 +133,7 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
     window_ok: (_check, measured) =>
       measured ? `Kontextfenster: mindestens 8.192 Token. Gemessen am ${measured}.` : "Kontextfenster: mindestens 8.192 Token.",
     window_not_measured: () =>
-      "Das Kontextfenster wurde für diese Basis-URL, dieses Modell, diese macOS-Version und diesen Chip noch nicht gemessen. Wählen Sie „Voraussetzungen prüfen“. LoonInspect sendet fm serve drei erfundene Anfragen, die nichts aus Ihrer Flotte enthalten, die größte mit 8.192 Token, und hält fest, ob fm serve die größte angenommen hat. Das kann eine Minute dauern.",
+      "Das Kontextfenster wurde für diese Basis-URL, dieses Modell, diese macOS-Version und diesen Chip noch nicht gemessen. Wählen Sie „Voraussetzungen prüfen“. LoonInspect sendet fm serve drei erfundene Anfragen, die nichts aus Ihrer Flotte enthalten, die größte mit 8.192 Token, und hält fest, ob fm serve die größte angenommen hat. Lehnt fm serve die größte ab, fragt LoonInspect zur Sicherheit noch zweimal nach. Das kann eine Minute dauern.",
     window_waits: () =>
       "Nicht gemessen, weil eine andere Voraussetzung oben nicht erfüllt ist. LoonInspect sendet nichts an fm serve, solange die macOS-Version und der Chip nicht beide erfüllt sind. Wählen Sie danach „Voraussetzungen prüfen“.",
     window_too_small: () =>
