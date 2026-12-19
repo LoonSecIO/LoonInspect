@@ -102,8 +102,8 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§53** [Mac installation, inventory or managed removal fails](#53-mac-installation-inventory-or-managed-removal-fails)
 - **§54** ["AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget
   exhausted while thinking*"](#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)
-- **§55** ["The agent stopped: *the run could no longer read as the person who
-  asked*"](#55-the-agent-stopped-the-run-could-no-longer-read-as-the-person-who-asked)
+- **§55** [An agent's run stopped: it could no longer read as the person who
+  asked](#55-an-agents-run-stopped-it-could-no-longer-read-as-the-person-who-asked)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -6655,13 +6655,14 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 
 By design, the log keeps no response body, so those lines and the time are what there is to go on.
 
-## 55. "The agent stopped: *the run could no longer read as the person who asked*"
+## 55. An agent's run stopped: it could no longer read as the person who asked
 
 An agent's run reads LoonInspect as the person who asked, and only while that person could read it
 themselves from the session they asked in ([the design](auth-design.md#411-an-agent-runs-grant-inspect-1169)).
-When that stops being true the run's next read is refused and the run stops with these words. No
-page starts a run in this build; the words are the run's own, and the steps below use the container
-log and the audit file.
+When that stops being true the run's next read is refused and the run stops with *Stopped: the run
+could no longer read as the person who asked*. No page starts a run in this build, so no page shows
+those words yet; they are the run's own, and the steps below use the container log and the audit
+file.
 
 1. **Find the line.** `docker compose logs app` has `agent run's read refused: …` at the time the
    run stopped. The sentence says what happened, and the line carries `reason`, `run_id`,
