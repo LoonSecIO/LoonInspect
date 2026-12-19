@@ -134,7 +134,8 @@ class ProposedAnswer(_Shape):
 
 
 class ToolResult(BaseModel):
-    """One tool call of the run, as the loop made it: `result` is the JSON the model saw."""
+    """One tool call of the run, as the loop made it: `result` is the JSON the model saw, under this
+    call's number or, where the call returned an earlier call's result again, under that call's."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

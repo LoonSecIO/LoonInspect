@@ -424,6 +424,94 @@ async def test_the_check_reads_the_arguments_the_tool_ran_with(world: World, mon
     assert done.answer.facts[0].source == 'call 1: list_devices {"page_size":50}'
 
 
+# --- a call that returns what an earlier call returned -------------------------------------------
+
+
+def _same_as(number: int) -> dict[str, Any]:
+    return json.loads(run._REPEAT.format(number))
+
+
+async def test_a_call_that_returns_what_an_earlier_call_returned_goes_back_as_a_short_block(world: World) -> None:
+    """The measured models read one record twice and paid for the page both times. The second turn
+    names the first. The call is still a call: numbered, in the trail, counted, read from the API,
+    and the check holds its result, so a fact citing either number is written from the same data."""
+    api = Api()
+    cited = [{**SERIAL, "cites": {**SERIAL["cites"], "call": 2}}, {**TOTAL, "cites": {"call": 2, "field": "total"}}, TOTAL]
+    model = Model(world, asks(("list_devices", {})), asks(("list_devices", {})), says(answer(*cited)))
+    done = await ask(model, api)
+
+    assert tool_turns(model.bodies[1]) == [{"call": 1, "result": DEVICES}]
+    assert tool_turns(model.bodies[2]) == [{"call": 1, "result": DEVICES}, {"call": 2, "result": _same_as(1)}]
+    assert _same_as(1)["sameAsCall"] == 1 and "call 1" in _same_as(1)["note"] and "lab-mac" not in run._REPEAT
+    first, second = done.trail
+    assert [(e.call, e.model_call, e.tool, e.ran, e.ok, e.reason) for e in done.trail] == [
+        (1, 1, "list_devices", '{"page_size":50}', True, None),
+        (2, 2, "list_devices", '{"page_size":50}', True, None),
+    ]
+    assert (first.same_as, second.same_as) == (None, 1)
+    sent = [len(json.dumps(turn["result"], separators=(",", ":")).encode()) for turn in tool_turns(model.bodies[2])]
+    assert [first.block_bytes, second.block_bytes] == sent and second.block_bytes < 150 < first.block_bytes
+    assert (done.outcome, done.counts.tool_calls, len(api.seen)) == ("answered", 2, 2), "the repeat is read and counted"
+    assert [fact.text for fact in done.answer.facts] == [
+        "lab-mac-01: serialNumber is LAB0000001",
+        "list_devices (call 2): total 3",
+        "list_devices (call 1): total 3",
+    ]
+    assert [fact.source for fact in done.answer.facts][1:] == [
+        'call 2: list_devices {"page_size":50}',
+        'call 1: list_devices {"page_size":50}',
+    ]
+
+
+async def test_a_third_asking_gets_the_short_block_again_and_every_one_counts(world: World) -> None:
+    api = Api()
+    spelled = [{}, {}, {"page_size": 50}, {"page": 1}, {"page": 1, "managed": None, "os_version_operator": "eq"}]
+    model = Model(world, asks(*(("list_devices", arguments) for arguments in spelled)), says(answer(TOTAL)))
+    done = await ask(model, api)
+    # A default spelled out is the same call: the tool ran with the same arguments either way.
+    assert tool_turns(model.bodies[1]) == [{"call": 1, "result": DEVICES}] + [
+        {"call": number, "result": _same_as(1)} for number in (2, 3, 4, 5)
+    ]
+    assert [entry.same_as for entry in done.trail] == [None, 1, 1, 1, 1]
+    assert [entry.ran for entry in done.trail][3:] == [
+        '{"page":1,"page_size":50}',
+        '{"page":1,"managed":null,"os_version_operator":"eq","page_size":50}',
+    ], "the trail keeps each call's arguments as it ran"
+    assert (done.outcome, done.counts.tool_calls, len(api.seen)) == ("answered", 5, 5)
+    # Sixteen calls are still sixteen, whatever they returned.
+    nine = [("list_devices", {})] * 9
+    capped = await ask(Model(world, asks(*nine), asks(*nine[:8])), Api())
+    assert (capped.outcome, capped.counts.tool_calls) == ("tool_call_cap", 9)
+
+
+async def test_a_result_that_differs_or_another_question_or_a_refusal_is_sent_whole(world: World) -> None:
+    reads = itertools.count(1)
+    grown = {**DEVICES, "total": 4}
+
+    def grows(_query):  # the fleet gains a Mac between the second read and the third
+        return DEVICES if next(reads) <= 2 else grown
+
+    calls = [("list_devices", {})] * 4 + [("list_devices", {"q": "lab"}), ("list_devices", {"page": 2})]
+    model = Model(world, asks(*calls), says(answer({"kind": "count", "cites": {"call": 4, "field": "total"}, "says": "4"})))
+    done = await ask(model, Api({"/api/devices": grows}))
+    assert tool_turns(model.bodies[1]) == [
+        {"call": 1, "result": DEVICES},
+        {"call": 2, "result": _same_as(1)},
+        {"call": 3, "result": grown},  # it changed: whole, and what the next is compared with
+        {"call": 4, "result": _same_as(3)},
+        {"call": 5, "result": grown},  # another filter is another question, whatever it returns
+        {"call": 6, "result": grown},  # and so is another page
+    ]
+    assert [entry.same_as for entry in done.trail] == [None, 1, None, 3, None, None]
+    assert [fact.text for fact in done.answer.facts] == ["list_devices (call 4): total 4"]
+    # A refusal says what to correct, so it is sent whole each time.
+    refused = Model(world, asks(("list_devices", {"page": 0}), ("list_devices", {"page": 0})), says(NOTHING))
+    done = await ask(refused)
+    first, second = tool_turns(refused.bodies[1])
+    assert first["result"] == second["result"] and first["result"]["reason"] == "invalid_arguments"
+    assert [entry.same_as for entry in done.trail] == [None, None]
+
+
 # --- the refusals before anything is sent --------------------------------------------------
 
 
@@ -496,6 +584,39 @@ async def test_a_viewer_is_offered_and_may_call_only_what_a_viewer_holds(world: 
     assert (done.outcome, done.counts.tool_calls, api.seen) == ("answered", 2, [("GET", "/api/devices")])
 
 
+async def test_a_person_not_offered_every_tool_is_told_which_and_what_to_reply(world: World) -> None:
+    """A viewer's runs went on paging through the lists a viewer has, looking for what only a tool a
+    viewer lacks can read. The instructions name those tools, by the product's own names, and say
+    what to reply. `SYSTEM` is unchanged, and a person offered all 22 is sent `SYSTEM` alone."""
+    viewer = ROLE_PERMISSIONS["viewer"]
+    model = Model(world, asks(("list_devices", {})), says(NOTHING))
+    await ask(model, permissions=viewer)
+    offered = [entry["function"]["name"] for entry in model.bodies[0]["tools"]]
+    missing = [name for name in AGENT_TOOLS if name not in offered]
+    assert len(missing) == 9 and missing[:3] == ["get_instance_status", "list_connections", "list_runs"]
+    sent = [body["messages"][0] for body in model.bodies]
+    assert sent[0] == sent[1] == {"role": "system", "content": run.instructions(offered)}
+    extra = sent[0]["content"].removeprefix(run.SYSTEM)
+    assert extra == "\n" + run.NOT_OFFERED.format(", ".join(missing)) and extra.count("\n") == 1
+    assert re.findall(r"\b(?:get|list|search)_\w+", extra) == missing, "the tools not offered, each once, and no other"
+    assert 'reply {"facts": []} at once' in extra and len(extra.encode()) < 350
+
+    assert run.instructions(AGENT_TOOLS) == run.SYSTEM == PINNED
+    everything = Model(world, says(NOTHING))
+    await ask(everything, permissions=None)
+    assert everything.bodies[0]["messages"][0] == {"role": "system", "content": run.SYSTEM}
+    assert run.instructions(()).removeprefix(run.SYSTEM) == "\n" + run.NOT_OFFERED.format(", ".join(AGENT_TOOLS))
+
+
+async def test_the_first_call_s_token_check_counts_the_instructions_as_sent(world: World) -> None:
+    # A server that reports nothing: the call is counted at the bytes of the request it was sent.
+    viewer, model = ROLE_PERMISSIONS["viewer"], Model(world, says(NOTHING, prompt=None, output=None))
+    done = await ask(model, permissions=viewer)
+    body = len(json.dumps(model.bodies[0], ensure_ascii=False, separators=(",", ":")).encode())
+    assert done.counts.input_tokens == body + 2 * run._TURN_TOKENS
+    assert run.NOT_OFFERED[:40] in model.bodies[0]["messages"][0]["content"]
+
+
 # --- the four caps and the bound on one call --------------------------------------------------
 
 
@@ -561,7 +682,8 @@ async def test_the_second_line_holds_the_cap_whatever_a_value_holds(world: World
     # a token a byte would be 22,000 and pass 100,000, so the run stops before it can.
     big = {"items": [{"id": n, "hostname": f"lab-{n:03d}", "note": "9" * 200} for n in range(1, 47)], "total": 46}
     api = Api({"/api/devices": big})
-    model = Model(world, asks(("list_devices", {}), ("list_devices", {}), prompt=40_000, output=0), says(answer(TOTAL)))
+    two = asks(("list_devices", {}), ("list_devices", {"q": "lab"}), prompt=40_000, output=0)  # two questions: both whole
+    model = Model(world, two, says(answer(TOTAL)))
     done = await ask(model, api)
     new_bytes = sum(entry.block_bytes for entry in done.trail)
     assert 20_500 < new_bytes < 22_400 and all(entry.block_bytes <= BLOCK_BYTES for entry in done.trail)

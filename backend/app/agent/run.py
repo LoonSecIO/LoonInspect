@@ -5,7 +5,8 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
 - A listed local model is asked through `complete_with_tools`, the one door. Apple's on-device
   model and any wire but the OpenAI chat wire are refused before anything is sent or metered.
 - Its tool calls go through `ToolBridge` one at a time. Each result goes back as one numbered
-  JSON block, built from the bridge's own text.
+  JSON block, built from the bridge's own text. A call that returns again what an earlier call of
+  the run returned goes back as a short block that names that call (`_REPEAT`).
 - The model's answer goes to `check_answer` with the run's tool results. Code writes every fact
   from the result it cites, or the answer is refused. The check is not loosened here.
 - Four caps and a bound on one model call are fixed below. Each stops a run under its own word.
@@ -20,6 +21,7 @@ model writes there is its own; what a tool returned reaches it only through the 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import time
@@ -30,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.agent.answer import CheckedAnswer, ToolResult, check_answer
-from app.agent.bridge import TOOL_TIMEOUT_SECONDS, ToolBridge
+from app.agent.bridge import AGENT_TOOLS, TOOL_TIMEOUT_SECONDS, ToolBridge
 from app.ai.adapters import (
     DEFAULT_TIMEOUT_SECONDS,
     OUTCOME_CONTEXT_WINDOW_EXCEEDED,
@@ -49,7 +51,7 @@ from app.ai.providers import APPLE_FM_MODELS, Provider, Wire
 from app.core.ai import AIRefused, require_ai
 from app.core.ai_usage import UsageRecorder, recording_failure, work_event
 from app.core.database import bound_tenant_id, session_for_tenant
-from app.mcp.tools import ApiRequest
+from app.mcp.tools import TOOLS, ApiRequest
 
 FEATURE = "agent"
 # The models the caps were measured on (the ruling of 2026-12-16). A name, matched as typed.
@@ -101,6 +103,28 @@ The product writes each fact from the result it cites, so cite exactly:
 A list result holds one page. More remain while "hasMore" is true, or while "page" times "pageSize" is less than "total": ask for the next "page" before you say what is not there. "omittedFromPrompt" counts items a result left out.
 "likely_cause" is null unless the question asks why. Then it is one plain sentence of your own, with no number or version and nothing copied from a result.
 Your last reply is always that JSON object, never prose. If the tools cannot answer, it is {{"facts": []}} and nothing else: no explanation and no offer of help."""  # noqa: E501
+
+# What follows `SYSTEM` for a person who is not offered every listed tool. Without it a model went
+# on paging through the lists it had, looking for what only a tool it was not offered reads. The
+# names are the product's own, from `AGENT_TOOLS`: a tool's name, never data.
+NOT_OFFERED = (
+    "The person who asked may not use these tools, so they are not offered here: {}. If the question needs what only "
+    'one of them reads, reply {{"facts": []}} at once and call nothing more.'
+)
+# What a model is sent in place of a result it already holds: the call returned the same block as an
+# earlier call of this run, for the same tool and the same arguments as run. Fixed words and that
+# call's number. The check is still given the result itself, under both numbers.
+_REPEAT = (
+    '{{"sameAsCall":{0},"note":"The same tool, arguments and result as call {0}. Read call {0}\'s result above: '
+    'asking again will not change it."}}'
+)
+
+
+def instructions(offered: Collection[str]) -> str:
+    """The instructions for a run: `SYSTEM`, and one more sentence when some listed tool is not offered."""
+    missing = [name for name in AGENT_TOOLS if name not in offered]
+    return SYSTEM if not missing else SYSTEM + "\n" + NOT_OFFERED.format(", ".join(missing))
+
 
 # Each outcome word: its label, and the run's final outcome in AI Activity. `None` there means the
 # run ended before anything was sent or metered, so AI Activity holds nothing for it.
@@ -157,7 +181,9 @@ class TrailEntry:
     model's own words, and so is a `tool` that is not on the list: each is text as `_kept` writes
     it, never the object. The call's id is kept nowhere. A call the run did not make has no `call`
     number, and its `reason` is the word that stopped the run. A trail lists at most MAX_TOOL_CALLS of
-    those: `Run.calls_left_out` counts the rest."""
+    those: `Run.calls_left_out` counts the rest. `block_bytes` is the block the model was sent. For a
+    call that returned again what an earlier call returned, that is the short block that names the
+    earlier call, and `same_as` is that call's number: the call is still one of the run's own."""
 
     call: int | None
     model_call: int
@@ -169,6 +195,7 @@ class TrailEntry:
     status: int | None
     block_bytes: int
     omitted: int
+    same_as: int | None = None
 
 
 @dataclass(frozen=True)
@@ -215,6 +242,8 @@ class _State:
     output_tokens: int = 0
     final_output_tokens: int | None = None
     left_out: int = 0
+    system: str = SYSTEM  # the instructions every call of the run is sent
+    returned: dict[str, tuple[int, str]] = field(default_factory=dict)  # a tool and its arguments: the last block sent whole
     last: int = 0  # the last call's prompt and reply, in tokens
     new_bytes: int = 0  # tool results added since that call
     new_turns: int = 0
@@ -272,7 +301,7 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         model=target.model,
         messages=tuple(state.messages),
         tools=tools,
-        system=SYSTEM,
+        system=state.system,
         api_key=target.api_key,
         reasoning_effort=REASONING_EFFORT,
         max_tokens=MAX_REPLY_TOKENS,
@@ -380,6 +409,36 @@ def _returned(checked: CheckedAnswer, trail: list[TrailEntry]) -> CheckedAnswer:
     return checked.model_copy(update={"facts": facts})
 
 
+def _asked(tool: str, ran: dict[str, Any]) -> str:
+    """A call's tool and the arguments it ran with, every default written out by the tool's own input
+    model: a call that spells a default out is the same call as one that leaves it to the tool."""
+    # No listed tool's result fails either step. Were one to, the arguments are compared as run.
+    with contextlib.suppress(KeyError, ValueError):
+        ran = TOOLS[tool].input_model.model_validate(ran).model_dump(mode="json")
+    return json.dumps([tool, ran], sort_keys=True)
+
+
+def _block(state: _State, number: int, outcome) -> tuple[str, int | None]:
+    """The block a call's tool turn holds, and the earlier call it repeats, if any.
+
+    A result is sent whole once. When a later call of the same tool, with the same arguments as run,
+    returns the same block byte for byte, the model already holds it, so it is sent `_REPEAT` with
+    that call's number: about a hundredth of a full page, for a model that asks twice. The
+    arguments are compared with every default written out (`_asked`): the measured models ask
+    again with `page` 1 or a filter's default spelled out as often as not. A block that differs at
+    all is sent whole and is what the next one is compared with. A refusal is always sent whole:
+    its sentence is what the model acts on. The repeat is still a call: it has its own number,
+    counts toward `MAX_TOOL_CALLS`, and the check is given its result."""
+    if not outcome.ok:
+        return outcome.block, None
+    key = _asked(outcome.tool, outcome.ran or {})
+    earlier = state.returned.get(key)
+    if earlier is not None and earlier[1] == outcome.block:
+        return _REPEAT.format(earlier[0]), earlier[0]
+    state.returned[key] = (number, outcome.block)
+    return outcome.block, None
+
+
 async def _steps(db, run_id, target: ModelTarget, state: _State, bridge: ToolBridge, deadline, transport) -> _Stop:
     """Ask, run the tools asked for, ask again, until a stop. The run's clock ends it from outside."""
     try:
@@ -444,6 +503,9 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
         state.results.append(
             ToolResult(call=number, tool=outcome.tool, arguments=outcome.ran or {}, ok=outcome.ok, result=outcome.data)
         )
+        # From the block's own text, never an encoding of `data`: the bridge's `\u003c` and
+        # `\u003e` arrive as written, so no angle bracket a tool returned reaches a prompt.
+        block, same_as = _block(state, number, outcome)
         state.trail.append(
             TrailEntry(
                 number,
@@ -454,13 +516,12 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
                 outcome.ok,
                 outcome.reason,
                 outcome.status,
-                outcome.block_bytes,
+                len(block.encode()),
                 outcome.omitted,
+                same_as,
             )
         )
-        # From the block's own text, never an encoding of `data`: the bridge's `\u003c` and
-        # `\u003e` arrive as written, so no angle bracket a tool returned reaches a prompt.
-        content = f'{{"call":{number},"result":{outcome.block}}}'
+        content = f'{{"call":{number},"result":{block}}}'
         state.messages.append(ChatTurn("tool", content, tool_call_id=call.id))
         state.new_bytes += len(content.encode())
         state.new_turns += 1
@@ -522,11 +583,13 @@ async def run_question(
     except AIRefused as exc:
         return ended("ai_off", detail=str(exc))
 
+    bridge = ToolBridge(request, permissions)
+    state.system = instructions([entry["function"]["name"] for entry in bridge.definitions()])
     tenant, arrived = bound_tenant_id(db), datetime.now(UTC)
     await _work(tenant, run_id, target, "waiting", arrived)
     try:
         async with asyncio.timeout(RUN_SECONDS) as deadline:
-            stop = await _steps(db, run_id, target, state, ToolBridge(request, permissions), deadline, transport)
+            stop = await _steps(db, run_id, target, state, bridge, deadline, transport)
     except TimeoutError:
         stop = _Stop("time_cap")
     except asyncio.CancelledError:
