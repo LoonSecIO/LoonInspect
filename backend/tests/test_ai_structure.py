@@ -23,6 +23,9 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[2]
 _APP = _ROOT / "backend" / "app"
 _AI = _APP / "ai"
+# The agent sits outside app/ai because it needs the database and the tools (app/agent/__init__.py).
+# It asks a model all the same, so the one-door rule covers it.
+_AGENT = _APP / "agent"
 _FEATURES = _ROOT / "frontend" / "src" / "features"
 
 
@@ -225,18 +228,20 @@ def _httpx_doors(path: Path) -> list[tuple[str, int]]:
 
 
 def test_s2_the_only_http_client_in_the_ai_layer_is_the_adapters_bounded_door() -> None:
-    doors = {(_rel(path), function) for path in _python_files(_AI) for function, _ in _httpx_doors(path)}
+    scanned = list(_python_files(_AI, _AGENT))
+    assert _AGENT / "run.py" in scanned, "S2's scan no longer finds the agent's run"
+    doors = {(_rel(path), function) for path in scanned for function, _ in _httpx_doors(path)}
     assert doors == {("app/ai/adapters.py", "_request")}, (
         "S2: every model call goes through adapters._request, the one place with the wall clock, the size "
         f"cap, no redirects and two calls in flight; another client here has none of them: {sorted(doors)}"
     )
     others: dict[str, list[str]] = {}
-    for path in _python_files(_AI):
+    for path in scanned:
         imported = _imports(path)
         names = [name for lib in _OTHER_HTTP for name in _within(imported, lib)]
         if names:
             others[_rel(path)] = names
-    assert others == {}, f"S2: a second HTTP stack under app/ai is a second door: {others}"
+    assert others == {}, f"S2: a second HTTP stack under app/ai or app/agent is a second door: {others}"
 
 
 def _dotted(node: ast.AST) -> str | None:
@@ -398,6 +403,7 @@ def test_s4_the_scan_sees_through_comments_but_not_past_code() -> None:
 
 # The callers that send fleet data today. A scan that misses one of them is broken.
 _GATED = {
+    "app/agent/run.py",
     "app/api/ai.py",
     "app/api/changes_prompt.py",
     "app/api/exclusion_ranking.py",
@@ -422,23 +428,56 @@ def _keyword(call: ast.Call, name: str) -> ast.expr | None:
     return next((keyword.value for keyword in call.keywords if keyword.arg == name), None)
 
 
+# What puts a model's name on the wire: one prompt, or a conversation with tools (#1169).
+_REQUESTS = ("CompletionRequest", "ToolsRequest")
+_Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def _functions(node: ast.AST, encloser: _Function | None = None) -> Iterator[tuple[_Function, _Function | None]]:
+    """Every function in a tree, each with the function it is written directly inside, if any."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, _Function):
+            yield child, encloser
+            yield from _functions(child, child)
+        else:
+            yield from _functions(child, encloser)
+
+
+def _sent_models(function: _Function) -> list[ast.expr | None]:
+    return [_keyword(request, "model") for name in _REQUESTS for request in _own_calls(function, name)]
+
+
+def _is_the_doors_before_send(function: _Function, encloser: _Function | None) -> bool:
+    """Whether the function it is written directly inside hands this one, by its bare name, to
+    `complete_with_tools` as `before_send=`."""
+    if encloser is None:
+        return False
+    passed = (_keyword(door, "before_send") for door in _own_calls(encloser, "complete_with_tools"))
+    return any(isinstance(value, ast.Name) and value.id == function.name for value in passed)
+
+
 def _unnamed_models(tree: ast.Module) -> tuple[int, list[str]]:
     """How many gate calls name `fields=`, and (by line) each whose `model=` is missing, empty, or not
-    the expression every `CompletionRequest(` in the same function puts on the wire."""
+    the expression every `CompletionRequest(` or `ToolsRequest(` in the same function puts on the wire.
+
+    One gate is read against another function's request: the gate in the function its encloser
+    hands to `complete_with_tools` as `before_send=`. The door awaits that function once the call
+    holds its slot, and it cannot build or change the request: the request is its encloser's. A
+    gate in any other nested function is judged by its own function, as before."""
     named, offences = 0, []
-    for function in ast.walk(tree):
-        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
+    for function, encloser in _functions(tree):
         for gate in _own_calls(function, "require_ai"):
             if _keyword(gate, "fields") is None:
                 continue
             named += 1
             model = _keyword(gate, "model")
-            sent = [_keyword(request, "model") for request in _own_calls(function, "CompletionRequest")]
+            sent = _sent_models(function)
+            if not sent and _is_the_doors_before_send(function, encloser):
+                sent = _sent_models(encloser)
             if model is None or (isinstance(model, ast.Constant) and not model.value):
                 offences.append(f"{gate.lineno}: fields and no model")
             elif not sent or any(wire is None or ast.dump(wire) != ast.dump(model) for wire in sent):
-                offences.append(f"{gate.lineno}: model={ast.unparse(model)} is not what CompletionRequest sends")
+                offences.append(f"{gate.lineno}: model={ast.unparse(model)} is not what the request sends")
     return named, offences
 
 
@@ -453,8 +492,8 @@ def test_s5_a_row_that_names_fields_names_the_model_the_wire_carries() -> None:
             offences[_rel(path)] = wrong
     assert found >= _GATED, f"S5's scan no longer finds {sorted(_GATED - found)}"
     assert offences == {}, (
-        "S5: a require_ai( naming fields= passes model=, the expression its CompletionRequest( sends — an origin alone "
-        f"cannot tell `system` on the Mac from `pcc` on Apple's servers (docs/ai-threat-model.md P6): {offences}"
+        "S5: a require_ai( naming fields= passes model=, the expression its CompletionRequest( or ToolsRequest( sends — "
+        f"an origin alone cannot tell `system` on the Mac from `pcc` on Apple's servers (docs/ai-threat-model.md P6): {offences}"
     )
 
 
@@ -478,3 +517,148 @@ async def listing(db):
     named, offences = _unnamed_models(ast.parse(source))
     assert named == 3
     assert [offence.split(":")[0] for offence in offences] == ["3", "7"]
+
+
+def test_s5_a_tool_calling_request_names_its_model_the_same_way() -> None:
+    source = """
+async def asked(db):
+    await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    ToolsRequest(model=target.model)
+
+async def other(db):
+    await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    ToolsRequest(model=config.model)
+
+async def either(db):
+    await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    ToolsRequest(model=target.model)
+    CompletionRequest(model=config.model)
+"""
+    named, offences = _unnamed_models(ast.parse(source))
+    assert named == 3
+    assert [offence.split(":")[0] for offence in offences] == ["7", "11"]
+
+
+def test_s5_a_gate_inside_before_send_is_read_against_the_function_that_builds_the_request() -> None:
+    source = """
+async def asked(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request, before_send=before_send)
+
+async def other(db):
+    request = ToolsRequest(model=config.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request, before_send=before_send)
+
+async def none(db):
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request, before_send=before_send)
+
+async def too_far(db):
+    request = ToolsRequest(model=target.model)
+    async def middle():
+        async def before_send():
+            await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+        await complete_with_tools(wire, request, before_send=before_send)
+
+async def its_own(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+        CompletionRequest(model=config.model)
+    await complete_with_tools(wire, request, before_send=before_send)
+
+async def unnamed(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"])
+    await adapters.complete_with_tools(wire, request, before_send=before_send)
+
+async def by_another_name(db):
+    request = ToolsRequest(model=target.model)
+    async def gate():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await adapters.complete_with_tools(wire, request, before_send=gate)
+"""
+    named, offences = _unnamed_models(ast.parse(source))
+    assert named == 7
+    # `asked` and `by_another_name` pass. A nested gate with a request of its own is judged by that one.
+    assert [offence.split(":")[0] for offence in offences] == ["11", "16", "23", "29", "36"]
+
+
+def test_s5_a_nested_gate_that_is_not_the_doors_before_send_is_still_an_offence() -> None:
+    source = """
+async def never_passed(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request)
+
+async def another_one_passed(db):
+    request = ToolsRequest(model=target.model)
+    async def gate():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    async def before_send():
+        pass
+    await complete_with_tools(wire, request, before_send=before_send)
+
+async def under_another_keyword(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request, prepare_body=before_send)
+
+async def by_position(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request, before_send)
+
+async def to_another_call(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await something_else(wire, request, before_send=before_send)
+
+async def wrapped(db):
+    request = ToolsRequest(model=target.model)
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await complete_with_tools(wire, request, before_send=partial(before_send))
+
+async def a_helper(db):
+    request = ToolsRequest(model=target.model)
+    def helper():
+        return require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    await helper()
+
+def passed_from_outside(db):
+    async def before_send():
+        await require_ai(db, feature="f", destination="d", fields=["a"], model=target.model)
+    return before_send
+
+async def its_caller(db):
+    request = ToolsRequest(model=target.model)
+    before_send = passed_from_outside(db)
+    await complete_with_tools(wire, request, before_send=before_send)
+"""
+    named, offences = _unnamed_models(ast.parse(source))
+    assert named == 8
+    assert [offence.split(":")[0] for offence in offences] == ["5", "11", "19", "25", "31", "37", "43", "48"]
+    assert all("is not what the request sends" in offence for offence in offences)
+
+
+def test_s5_reads_the_agents_run_through_its_before_send() -> None:
+    tree = _parse(_AGENT / "run.py")
+    gates = [
+        (function.name, encloser.name if encloser else None)
+        for function, encloser in _functions(tree)
+        for gate in _own_calls(function, "require_ai")
+        if _keyword(gate, "fields") is not None
+    ]
+    assert gates == [("before_send", "_ask")], "the run's one share-log row is written inside the door's before_send"
+    assert _unnamed_models(tree) == (1, [])
