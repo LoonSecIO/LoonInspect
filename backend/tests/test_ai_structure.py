@@ -182,8 +182,8 @@ def test_a_collector_may_write_sensitive_text_and_only_a_reader_may_read_it(
 _HTTPX_DOORS = {"AsyncClient", "Client", "get", "post", "put", "patch", "delete", "head", "options", "request", "stream"}
 # Any other HTTP stack under app/ai would be a second door with none of the bounds.
 _OTHER_HTTP = ("urllib.request", "http.client", "aiohttp", "requests", "urllib3", "httpcore", "pycurl")
-# The adapter's two calls that dial an endpoint.
-_EGRESS = {"complete", "list_models", "pinned_window"}
+# The adapter's calls that dial an endpoint.
+_EGRESS = {"complete", "complete_with_tools", "list_models", "pinned_window"}
 
 
 def test_explain_evidence_imports_neither_the_wire_nor_a_model_client() -> None:
@@ -283,16 +283,42 @@ def _asks_the_gate(path: Path) -> bool:
     return False
 
 
+def _ungated(paths: Iterable[Path]) -> list[Path]:
+    """The modules that reach one of the adapter's dialling calls and never call `require_ai`."""
+    return [path for path in paths if _uses_the_adapter(path) and not _asks_the_gate(path)]
+
+
 def test_s2_every_module_that_dials_a_model_asks_the_gate() -> None:
     callers = [path for path in _python_files(_APP) if path != _AI / "adapters.py" and _uses_the_adapter(path)]
     # Vacuity guard: the test box is a caller today, so a scan that finds none is broken.
     assert "app/api/ai.py" in {_rel(path) for path in callers}, "S2's scan no longer finds app/api/ai.py's calls"
 
-    ungated = [_rel(path) for path in callers if not _asks_the_gate(path)]
+    ungated = [_rel(path) for path in _ungated(callers)]
     assert ungated == [], (
-        "S2: a module that calls the adapter's complete( or list_models( must also call require_ai( — the "
-        f"flag, the consent and the share-log row come before the first byte (P6): {ungated}"
+        "S2: a module that calls the adapter's complete(, complete_with_tools(, list_models( or pinned_window( must "
+        f"also call require_ai( — the flag, the consent and the share-log row come before the first byte (P6): {ungated}"
     )
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "from app.ai.adapters import complete_with_tools\n\nasync def step(req):\n    await complete_with_tools(req)\n",
+        "from app.ai import adapters\n\nask = adapters.complete_with_tools\n",
+    ],
+)
+def test_s2_a_module_that_uses_the_tool_call_without_asking_the_gate_is_caught(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use: str
+) -> None:
+    path = tmp_path / "loop.py"
+    path.write_text(use)
+    assert _ungated([path]) == [path]
+    # It is the name in _EGRESS that catches it: without it the scan would pass this module.
+    with monkeypatch.context() as blind:
+        blind.setitem(globals(), "_EGRESS", _EGRESS - {"complete_with_tools"})
+        assert _ungated([path]) == []
+    path.write_text(use + "\nasync def gate(db):\n    await require_ai(db)\n")
+    assert _ungated([path]) == []
 
 
 # --- S4. Text only, in the frontend ----------------------------------------------------------
