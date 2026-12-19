@@ -14,7 +14,7 @@ import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
 
 const page = vi.hoisted(() => ({ t: null as unknown }));
-vi.mock("@/i18n/LocaleContext", () => ({ useLocale: () => ({ t: page.t }) }));
+vi.mock("@/i18n/LocaleContext", () => ({ useLocale: () => ({ t: page.t, locale: page.t === de ? "de" : "en" }) }));
 const api = vi.hoisted(() => ({ getUpdateStatus: vi.fn() }));
 vi.mock("@/features/system/api", async (actual) => ({ ...(await actual<object>()), ...api }));
 
@@ -209,7 +209,7 @@ function shellSays(can: boolean | undefined, last?: object) {
   return postMessage;
 }
 const RECORD = { at: "2026-12-10T04:00:00Z", from: "1.6.0", fromBuild: "10600.72.1", asked: "1.6.1", askedBuild: "10601.80.1" };
-const at = new Date(RECORD.at).toLocaleString();
+const at = new Date(RECORD.at).toLocaleString("en");
 const said = (sentence: string) => drawn().includes(sentence);
 const showsFeedSentence = () => act(() => void window.dispatchEvent(new Event(NOT_OFFERED_EVENT)));
 
@@ -328,7 +328,7 @@ describe("in LoonInspect.app's own window, the block asks the app (#1088)", () =
     showsFeedSentence();
 
     for (const sentence of [dw.here.can, dw.notOffered("v1.2.1"),
-      dw.lastUpdate.notInstalled(at, "1.6.0 (10600.72.1)", "1.6.1 (10601.80.1)", "1.6.0 (10600.72.1)")]) expect(screen.getByText(sentence)).toBeTruthy();
+      dw.lastUpdate.notInstalled(new Date(RECORD.at).toLocaleString("de"), "1.6.0 (10600.72.1)", "1.6.1 (10601.80.1)", "1.6.0 (10600.72.1)")]) expect(screen.getByText(sentence)).toBeTruthy();
     // The German sentences name the menu's item in English, as the menu is; the button is German.
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Nach Updates suchen …"]);
     for (const sentence of [words.app.here.can, words.app.notOffered("v1.2.1")]) expect(said(sentence)).toBe(false);

@@ -51,7 +51,8 @@ export const en = {
       unreachable: "The provider could not answer in time. Check its connection and try again.", unusable_reply: "The model reply could not be used. Try again.",
       budget_exhausted: "The evidence did not fit the model input budget.",
       busy: "Another AI request from this account is still running, and each account gets one at a time. Wait for it to finish (it may be in another tab), then ask again.",
-      listener_unverified: "Nothing was sent: LoonInspect could not confirm that the provider’s local address is served by a program in this macOS user account, and another user account on this Mac may hold that port. Start fm serve or your model server in this user account, then retry."
+      listener_unverified: "Nothing was sent: LoonInspect could not confirm that the provider’s local address is served by a program in this macOS user account, and another user account on this Mac may hold that port. Start fm serve or your model server in this user account, then retry.",
+      apple_unavailable: "Apple's on-device model is not available: one of its three requirements is not met or has not been checked. An administrator can see which one on the Apple Foundation Models card in Settings → AI, or choose another provider for Explain there."
     },
     error: { access: "Current access could not be verified. Check the session and retry.", 499: "The request disconnected. Ask again.",
       0: "Could not read the answer. Check the server connection and retry.", 401: "Sign in again to read this evidence.",
@@ -2979,7 +2980,7 @@ export const en = {
     },
     providerHelp: {
       apple_fm:
-        "Click here if LoonInspect runs under Docker Desktop on this Mac and Apple's own `fm serve` is running (macOS 27; port 1976).",
+        "Click here if LoonInspect runs under Docker Desktop on this Mac and Apple's own `fm serve` is running (macOS 27.2 or later, M2 or newer; port 1976).",
       openai_compatible:
         "Ollama on this Mac by default. Also OpenAI itself, a gateway, LM Studio or vLLM. Bring your own URL and key.",
       anthropic: "The Messages API. Bring your own key."

@@ -136,6 +136,12 @@ describe("AI Activity", () => {
     fireEvent.change(screen.getByLabelText("Bis (UTC)"), { target: { value: "2020-01-01" } });
     expect(screen.getByText(/Das Ende muss am oder nach dem Start liegen/)).toBeTruthy();
   });
+  it.each([["en", "33.3%", "1.5 s", "12,345"], ["de", "33,3\u00a0%", "1,5 s", "12.345"]] as const)("writes shares, durations, counts and times in %s", (language, share, seconds, tokens) => {
+    locale.current = language;
+    const base = report(), r = { ...base, asOf: "2026-10-12T16:30:00Z", totals: { ...base.totals, inputTokens: 12345, inputReports: 3 } };
+    const text = render(<ActivitySummary report={r} select={vi.fn()} />).container.textContent;
+    for (const value of [share, seconds, tokens, new Date(r.asOf).toLocaleString(language)]) expect(text).toContain(value);
+  });
 });
 
 describe("live workload freshness", () => {

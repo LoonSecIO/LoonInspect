@@ -9,12 +9,9 @@ import { createToken, listTokens, revokeToken } from "@/features/tokens/api";
 import type { ApiToken, ApiTokenCreated } from "@/features/tokens/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "—";
-}
-
 export function ApiTokensPage() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const formatDate = (value: string | null) => (value ? new Date(value).toLocaleString(locale) : "—");
   const ownPermissions = useAuthStore((state) => state.user?.permissions ?? []);
 
   const [tokens, setTokens] = useState<ApiToken[]>([]);

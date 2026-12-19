@@ -38,7 +38,7 @@ type LastRun = { state: "loading" } | { state: "none" } | { state: "error" } | {
  *  not a URL — and the server never sends it back (docs/auth-design.md §4.7). Lose it
  *  and Rotate makes a new one; that is the whole recovery story, ruled by Kyle on #406. */
 export function WebhookSetupPanel({ connection, canWrite, onConnectionChanged }: WebhookSetupPanelProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const tw = t.collections.webhookSetup;
 
   const [revealed, setRevealed] = useState<string | null>(null);
@@ -120,7 +120,7 @@ export function WebhookSetupPanel({ connection, canWrite, onConnectionChanged }:
         return tw.lastRunUnreadable;
       case "found":
         return tw.lastRun(
-          new Date(lastRun.run.startedAt).toLocaleString(),
+          new Date(lastRun.run.startedAt).toLocaleString(locale),
           tw.runOutcomes[lastRun.run.status] ?? lastRun.run.status
         );
     }
