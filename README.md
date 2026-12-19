@@ -748,7 +748,7 @@ missing the card says which, sends nothing, and the other cards stay available. 
 reads the macOS version and the chip from the Mac it runs on. A container cannot, so state them
 in `.env` beside the endpoint they describe (`APPLE_FM_HOST_ENDPOINT`, `APPLE_FM_HOST_VERSION`,
 `APPLE_FM_HOST_CHIP`); the card says which command prints each. **Check requirements** on the
-card measures the window with a made-up request that carries nothing from your fleet.
+card measures the window with made-up requests that carry nothing from your fleet.
 
 ## Connect Codex or Claude
 

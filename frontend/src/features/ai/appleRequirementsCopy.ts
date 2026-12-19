@@ -56,7 +56,7 @@ export const appleRequirementsEnglish: AppleRequirementsCopy = {
     window_ok: (_check, measured) =>
       measured ? `Context window: at least 8,192 tokens. Measured ${measured}.` : "Context window: at least 8,192 tokens.",
     window_not_measured: () =>
-      "The context window has not been measured for this base URL, model, macOS version and chip. Choose Check requirements. LoonInspect sends fm serve one made-up request of 8,192 tokens, with nothing from your fleet in it, and records whether fm serve accepted it. This can take a minute.",
+      "The context window has not been measured for this base URL, model, macOS version and chip. Choose Check requirements. LoonInspect sends fm serve three made-up requests, the largest of 8,192 tokens, with nothing from your fleet in them, and records whether fm serve accepted the largest. This can take a minute.",
     window_too_small: () =>
       "fm serve refused a made-up request of 8,192 tokens, so its context window is smaller than 8,192 tokens. Apple gives that window to an M2 or newer chip on macOS 27.2 or later: check both on the Mac that runs fm serve, then choose Check requirements. Or choose another provider."
   },
@@ -99,7 +99,7 @@ export const appleRequirementsGerman: AppleRequirementsCopy = {
     window_ok: (_check, measured) =>
       measured ? `Kontextfenster: mindestens 8.192 Token. Gemessen am ${measured}.` : "Kontextfenster: mindestens 8.192 Token.",
     window_not_measured: () =>
-      "Das Kontextfenster wurde für diese Basis-URL, dieses Modell, diese macOS-Version und diesen Chip noch nicht gemessen. Wählen Sie „Voraussetzungen prüfen“. LoonInspect sendet fm serve eine erfundene Anfrage mit 8.192 Token, die nichts aus Ihrer Flotte enthält, und hält fest, ob fm serve sie angenommen hat. Das kann eine Minute dauern.",
+      "Das Kontextfenster wurde für diese Basis-URL, dieses Modell, diese macOS-Version und diesen Chip noch nicht gemessen. Wählen Sie „Voraussetzungen prüfen“. LoonInspect sendet fm serve drei erfundene Anfragen, die nichts aus Ihrer Flotte enthalten, die größte mit 8.192 Token, und hält fest, ob fm serve die größte angenommen hat. Das kann eine Minute dauern.",
     window_too_small: () =>
       "fm serve hat eine erfundene Anfrage mit 8.192 Token abgelehnt; sein Kontextfenster ist also kleiner als 8.192 Token. Apple stellt dieses Fenster auf einem M2 oder neueren Chip ab macOS 27.2 bereit: Prüfen Sie beides auf dem Mac, auf dem fm serve läuft, und wählen Sie dann „Voraussetzungen prüfen“. Oder wählen Sie einen anderen Anbieter."
   },
