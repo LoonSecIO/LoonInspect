@@ -6666,7 +6666,9 @@ file.
 
 1. **Find the line.** `docker compose logs app` has `agent run's read refused: …` at the time the
    run stopped. The sentence says what happened, and the line carries `reason`, `run_id`,
-   `account_id` and `run_ended`. The audit file's `agent.run.started` entry with that run's id as
+   `account_id` and `run_ended`. Unless the reason is `not_live`, the line and the `request` line
+   with the same request id name the run as their actor (`… via agent run <run id>`), not the
+   person. The audit file's `agent.run.started` entry with that run's id as
    `target_id` says who asked, when, and with which permissions. Then go to the step for the
    `reason`. No such line, and the run stopped with other words: this is not that path; the run's
    own stop names its cause.
@@ -6701,13 +6703,16 @@ file.
 6. **`second_factor_owed`.** The organization began requiring two-step sign-in during the run
    (`settings.mfa_policy.changed`) and this account has not set it up. They set it up on **My
    Account** (§20) and ask again.
-7. **`deadline`.** The run's time to read ran out. Its own clock stops a run before that, with
-   *Stopped after … seconds*, so this line means a run kept reading past its clock. AI Activity has
-   the run's row. That is state **AI**.
+7. **`deadline`.** The run's time to read ran out: by its own timer, or because the server's clock
+   reached the `expires_at` in the run's `agent.run.started` entry. Compare that entry's time and
+   `expires_at` with the time on this line. If the server slept or its clock was set forward
+   during the run (a Mac that slept with LoonInspect running on it), that is the cause, and the
+   person asks again. If not, a run kept reading past its own clock, which stops it first with
+   *Stopped after … seconds*: AI Activity has the run's row, and that is state **AI**.
 8. **`not_live`, `not_dispatched`, `second_credential` or `incomplete`.** Each names a request that
-   was not a run's read as LoonInspect makes one. One `not_live` line right after a run stopped for
-   another reason is that run's last read arriving late, and needs nothing. Any other is state
-   **AI**.
+   was not a run's read as LoonInspect makes one, and each but `not_live` ends the run it names.
+   One `not_live` line right after a run stopped for another reason is that run's last read
+   arriving late, and needs nothing. Any other is state **AI**.
 9. **A read refused with *An agent run can read only through the routes its tools name.*** The log
    has `agent run's read refused: the route is not one the agent's tools name…` with the method and
    route, and the audit file an `authz.denied` entry with `reason: agent_run_route`. The run goes

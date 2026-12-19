@@ -608,7 +608,8 @@ Both names below were ruled on 2026-12-19: the action `agent.run.started`, and t
 The audit vocabulary adds `agent.run.started`, written when an agent's run begins and before it
 reads anything. Its actor is the account that asked. `target_type` is `agent_run` and `target_id`
 is the run's UUID. Its metadata is `permissions` (the sorted read permissions the run holds),
-`expires_at` (an ISO 8601 UTC string) and `lifetime_seconds` (a number). It carries no question, no
+`expires_at` (an ISO 8601 UTC string to the whole second, at or after which the run reads nothing)
+and `lifetime_seconds` (a number). It carries no question, no
 answer and no session identifier.
 
 It also adds one `actor_type`, `agent_run`, for the reads a run makes: `actor_id` is the run's UUID

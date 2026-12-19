@@ -558,19 +558,26 @@ refuses:
   those seven the person holds when the run begins, and never any other permission.
 
 It writes `agent.run.started` to the audit trail and only then registers the grant, so the record
-exists before the first read. When the block ends, by an answer, a stop, a fault or a cancelled
-request, the grant is removed. One grant serves one answer.
+comes before the first read. That record is best effort, as every audit record is: a write that
+fails, on a full or read-only audit volume, is logged as `audit write failed` and the run reads
+all the same. When the block ends, by an answer, a stop, a fault or a cancelled request, the grant
+is removed. One grant serves one answer.
 
 **What it holds.** The run's id; the account's id and its email as it then stood; the account's
 home tenant and the tenant the session acted for; the id of the session that asked; the credential
-generation that session held at that moment, which is the account's; the permissions; and a deadline
-on the monotonic clock. It is frozen, and nothing in it is trusted to still be true: every read
-rereads the account and the session.
+generation that session held at that moment, which is the account's; the permissions; a deadline on
+the monotonic clock; and the same moment on the wall clock, cut to the whole second, which is the
+`expires_at` the start record names. It is frozen, and nothing in it is trusted to still be true:
+every read rereads the account and the session.
 
 **How long.** The run's clock, one tool call and 30 seconds of slack. Both constants are read from
 `agent/run.py` each time a grant is made: `RUN_SECONDS`, and `TOOL_TIMEOUT_SECONDS` as the run takes
 it from the tool bridge and gives it to each call. So the lifetime follows either when it changes.
 The run's own clock stops a run first; the deadline is what holds if it does not.
+
+A read is refused past either clock. The monotonic clock does not move while the host sleeps, so
+alone it would let a run on a host that slept read long after the expiry the audit trail names.
+The wall clock can be set, so alone it could be moved back. A clock set forward ends a run early.
 
 **Carrying it.** `Dispatcher.read` in `mcp/dispatch.py` makes the request: a `GET` with no body, or
 nothing is sent. The scope is built new. It carries the grant as an object under the key
@@ -586,9 +593,9 @@ the session path. In order:
 | # | Refused when | Answer | Ends the run |
 | --- | --- | --- | --- |
 | 1 | the object is not the one `acting_for` registered: a copy, one built elsewhere, or one whose run is over | 401 | - |
-| 2 | the dispatch marker is absent | 401 | no |
-| 3 | the request also carries an `Authorization` or `Cookie` header | 401 | no |
-| 4 | the deadline has passed | 401 | yes |
+| 2 | the dispatch marker is absent | 401 | yes |
+| 3 | the request also carries an `Authorization` or `Cookie` header | 401 | yes |
+| 4 | the deadline or the wall-clock expiry has passed | 401 | yes |
 | 5 | the grant holds no permission, or names no session | 401 | yes |
 | 6 | the method is not `GET`, or the route the router matched is not one the tools name | 403, and an `authz.denied` record under the run's actor | no |
 | 7 | the session that asked is gone, revoked, expired, or another account's | 401 | yes |
@@ -614,8 +621,9 @@ so step 7 catches them. A person's own password change carries their session for
 generation (Phase 5 notes), so the session is still good and step 7 passes: step 8 compares the
 generation the run began under, and the run ends.
 
-**A refusal the person's state caused is final.** Steps 4, 5 and 7 to 11 remove the grant, so a
-membership or a role given back a moment later does not bring the run back. Step 6 does not: one
+**Every 401 is final.** Steps 2 to 5 and 7 to 11 remove the grant. A membership or a role given
+back a moment later does not bring the run back, and a request that carries a live grant in a way
+no run's read does (steps 2 and 3) ends the run it names. Step 6 does not: one
 read is refused, as a missing permission refuses one, and the run goes on. A role taken away
 mid-run takes its reads at the next call (the permissions are the grant's cut again to what the
 person holds now), and a role gained mid-run adds nothing.
@@ -632,9 +640,10 @@ slid, no cookie is set, and no row is revoked.
 **The principal and the actor.** The principal of a run's read names no session and no token
 (`auth_method` is `agent_run`), so every check that asks for either refuses it: `require_session`,
 the lock a password or factor change takes, token minting and the MCP endpoint. Its actor is the
-run's own, set where the grant is taken and nowhere else: `actor_type` `agent_run`, the run's id,
-and a label built from the account's email and the run's id (§6.3). No session and no token is
-given that type, whatever its owner names it.
+run's own, set as soon as the grant is found live (after step 1) and nowhere else: `actor_type`
+`agent_run`, the run's id, and a label built from the account's email and the run's id (§6.3). So
+the log lines of a read refused at any later step name the run, not the person whose request
+started it. No session and no token is given that type, whatever its owner names it.
 
 **The names and the sentences (ruled 2026-12-19, #1169).** Kyle ruled them as built:
 
