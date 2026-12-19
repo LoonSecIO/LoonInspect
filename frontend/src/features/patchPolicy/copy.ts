@@ -36,7 +36,7 @@ export const patchPolicyEnglish = {
   appHasReplay: "Reference replay",
   appNoReplay: "No reference replay yet",
   appNoMatches: "No app in the list matches that search.",
-  appsCapped: (shown: number, total: number) => `Showing ${shown} of ${total} apps. Search to narrow the list.`,
+  appsSearchHint: "Search to check any other title.",
   catalogLoading: "Reading Jamf's patch catalog…",
   catalogEmpty:
     "Jamf's patch catalog holds no titles on this instance yet, so only the apps with a reference replay are listed. This instance refreshes it at the top of every hour without a Jamf Pro connection; if it stays empty, see troubleshooting.md §6.",
@@ -267,7 +267,7 @@ export const patchPolicyGerman: PatchPolicyCopy = {
   appHasReplay: "Referenz-Replay",
   appNoReplay: "Noch kein Referenz-Replay",
   appNoMatches: "Keine App in der Liste passt zu dieser Suche.",
-  appsCapped: (shown: number, total: number) => `${shown} von ${total} Apps angezeigt. Suchen Sie, um die Liste einzugrenzen.`,
+  appsSearchHint: "Andere Titel finden Sie über die Suche.",
   catalogLoading: "Jamfs Patch-Katalog wird gelesen…",
   catalogEmpty:
     "Jamfs Patch-Katalog enthält auf dieser Instanz noch keine Titel; aufgeführt sind daher nur die Apps mit einem Referenz-Replay. Diese Instanz aktualisiert ihn zu jeder vollen Stunde, ohne Jamf-Pro-Verbindung; bleibt er leer, siehe troubleshooting.md §6.",

@@ -572,9 +572,10 @@ describe("AppPicker", () => {
     expect(text(markup)).toContain("Wireshark Reference replay");
   });
 
-  it("lists an app without one as 'no reference replay yet', never as a count", () => {
-    expect(markup).toContain('aria-disabled="true"');
-    expect(text(markup)).toContain("Google Chrome No reference replay yet");
-    expect(text(markup)).not.toMatch(/Google Chrome\s+0/);
+  it("leaves an app without one off the list until it is searched for, and says search finds it", () => {
+    expect(markup).not.toContain('aria-disabled="true"');
+    expect(text(markup)).not.toContain("Google Chrome");
+    expect(text(markup)).not.toContain(copy.catalogOnly);
+    expect(text(markup)).toContain(copy.appsSearchHint);
   });
 });

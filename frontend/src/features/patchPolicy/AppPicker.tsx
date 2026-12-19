@@ -2,9 +2,8 @@ import { useState } from "react";
 import type { PickerApp } from "@/features/patchPolicy/apps";
 import type { PatchPolicyCopy } from "@/features/patchPolicy/copy";
 
-const CATALOG_PREVIEW = 40;
-
-/** Search covers every title. The preview limit applies only to catalog-only rows. */
+/** The list is what can be analyzed. Search covers every title, and only a search lists the
+ *  catalog titles that have no coverage: a default list of them reads as the product's gaps. */
 export function AppPicker({
   apps, selected, onSelect, copy, feed
 }: {
@@ -23,7 +22,7 @@ export function AppPicker({
   const groups = [
     { title: copy.availableTitles, rows: available.filter(matches), label: feed?.has ?? copy.appHasReplay },
     { title: copy.missingDates, rows: apps.filter(app => app.replayId !== null && feed?.withoutDates.has(app.replayId) && matches(app)), label: copy.inspectDates },
-    { title: copy.catalogOnly, rows: wanted ? catalog : catalog.slice(0, CATALOG_PREVIEW), label: feed?.none ?? copy.appNoReplay }
+    { title: copy.catalogOnly, rows: wanted ? catalog : [], label: feed?.none ?? copy.appNoReplay }
   ];
 
   return (
@@ -57,8 +56,8 @@ export function AppPicker({
           </ul>
         </div>
       ))}
-      {catalog.length > 0 && <p className="text-xs text-muted-foreground">{copy.unknownExposure}</p>}
-      {!wanted && catalog.length > CATALOG_PREVIEW && <p className="text-xs text-muted-foreground">{copy.appsCapped(CATALOG_PREVIEW, catalog.length)}</p>}
+      {wanted && catalog.length > 0 && <p className="text-xs text-muted-foreground">{copy.unknownExposure}</p>}
+      {!wanted && catalog.length > 0 && <p className="text-xs text-muted-foreground">{copy.appsSearchHint}</p>}
       {wanted && groups.every(group => group.rows.length === 0) && <p role="status" className="text-sm">{copy.appNoMatches}</p>}
     </div>
   );
