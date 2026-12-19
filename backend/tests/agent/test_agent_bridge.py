@@ -300,6 +300,33 @@ async def test_a_fault_in_the_bridges_own_steps_is_a_result_too(monkeypatch, cap
     assert [(record.tool, record.error_type) for record in caplog.records] == [("list_devices", "TypeError")]
 
 
+@pytest.mark.parametrize("step", ["the input model", "naming the problems", "making a refusal", "an API refusal's sentence"])
+async def test_a_fault_in_any_step_of_a_call_is_a_result_and_never_raised(monkeypatch, caplog, step) -> None:
+    def broken(*_: Any, **__: Any) -> Any:
+        raise TypeError("made-up: MARK-in-a-fault")
+
+    call, routes, tool = _call("list_devices"), {"/api/devices": _paged(_rows(3))}, "list_devices"
+    if step == "the input model":  # anything but its own ValidationError
+        monkeypatch.setattr(TOOLS["list_devices"].input_model, "model_validate", broken)
+    elif step == "naming the problems":
+        monkeypatch.setattr(bridge, "_problems", broken)
+        call = _call("list_devices", page="two")
+    elif step == "making a refusal":  # the first one made fails, and the one that says so is made
+        made, refusal = [], bridge._refusal
+        monkeypatch.setattr(bridge, "_refusal", lambda *a, **k: refusal(*a, **k) if made else made.append(1) or broken())
+        call, tool = _call("read_everything"), "(not a listed tool)"
+    else:  # the fault is inside the handler of another failure
+        bounded = bridge._bounded
+        monkeypatch.setattr(bridge, "_bounded", lambda text, limit=256: broken() if limit == 600 else bounded(text, limit))
+        routes = {"/api/devices": APIError(503, "The fleet service is unavailable. Try again shortly.")}
+    with caplog.at_level(logging.WARNING, logger="app.agent.bridge"):
+        outcome = await ToolBridge(Api(routes)).call(call)
+    assert (outcome.ok, outcome.reason, outcome.status) == (False, "failed", None)
+    assert json.loads(outcome.block) == {"error": bridge._FAILED, "reason": "failed"} and "MARK" not in outcome.block
+    assert [(record.tool, record.error_type) for record in caplog.records] == [(tool, "TypeError")]
+    assert "MARK" not in caplog.text
+
+
 async def test_a_call_that_takes_too_long_is_a_result_and_cancellation_passes_through() -> None:
     async def slow(method, path, *, params=None, json=None):
         await asyncio.sleep(30)
@@ -406,9 +433,10 @@ async def test_a_held_size_is_one_questions_and_no_other_tools() -> None:
     assert api.sizes() == [(1, 50), (1, 20), (1, 50), (1, 20)]
     api.seen.clear()
     # The same question, however it is written, is held: a default named, and the arguments in another order.
-    assert (await run.call(_call("list_devices", page=2, include_departed=False))).ran["page_size"] == 20
-    assert (await run.call(ToolCall("call_1", "list_devices", '{"page_size": 50, "q": "syn", "page": 2}'))).ran["page_size"] == 20
-    assert api.sizes() == [(2, 20), (2, 20)]
+    # First pages, which nothing but a hold keeps from being read at 50.
+    assert (await run.call(_call("list_devices", include_departed=False))).ran["page_size"] == 20
+    assert (await run.call(ToolCall("call_1", "list_devices", '{"page_size": 50, "q": "syn", "page": 1}'))).ran["page_size"] == 20
+    assert api.sizes() == [(1, 20), (1, 20)]
 
 
 async def test_a_held_size_is_lowered_by_any_smaller_block_and_never_raised() -> None:
@@ -422,20 +450,161 @@ async def test_a_held_size_is_lowered_by_any_smaller_block_and_never_raised() ->
     assert after.ran == {"page": 3, "page_size": 10}, "held at 10 now, or page 3 would start at row 41"
     assert [row["id"] for row in after.data["items"]] == list(range(21, 31)), "the first row not yet shown, not one after it"
     assert (await run.call(_call("list_devices", page=4, page_size=50))).ran == {"page": 4, "page_size": 10}
+    assert (await run.call(_call("list_devices"))).ran == {"page_size": 10}, "and its first page, asked for again"
 
 
-async def test_two_calls_at_once_leave_the_smaller_size_held() -> None:
-    rows = _rows(64)
+async def test_calls_in_flight_together_are_read_one_at_a_time_and_skip_no_row() -> None:
+    rows, reading, most = _rows(64), 0, 0
 
     async def api(method: str, path: str, *, params: dict[str, Any] | None = None, json: Any = None) -> Any:
-        if params["page"] == 1:
-            await asyncio.sleep(0.02)  # the first page answers last
+        nonlocal reading, most
+        reading += 1
+        most = max(most, reading)
+        await asyncio.sleep(0.02 if params["pageSize"] == 50 else 0)  # the first read of the first page answers last
+        reading -= 1
         return _paged(rows)(params)
 
     run = ToolBridge(api)
-    first, second = await asyncio.gather(run.call(_call("list_devices")), run.call(_call("list_devices", page=2, page_size=25)))
-    assert (first.ran, second.ran) == ({"page": 1, "page_size": 20}, {"page": 6, "page_size": 5})
-    assert (await run.call(_call("list_devices", page=7))).ran == {"page": 7, "page_size": 5}, "held at 5, not back at 20"
+    pages = (_call("list_devices"), _call("list_devices", page=2), _call("list_devices", page=3, page_size=25))
+    outcomes = await asyncio.gather(*map(run.call, pages))
+    # Read together, page 2 was read at 50 before page 1 was known to fit only 20: rows 21 to 50 were never shown.
+    assert [row["id"] for outcome in outcomes for row in outcome.data["items"]] == list(range(1, 61))
+    assert most == 1 and [outcome.ran["page_size"] for outcome in outcomes] == [20, 20, 20]
+
+
+async def test_waiting_for_the_call_before_it_is_inside_a_calls_own_time_and_a_cancelled_call_frees_the_bridge() -> None:
+    answer, seen = asyncio.Event(), []
+
+    async def api(method: str, path: str, *, params: dict[str, Any] | None = None, json: Any = None) -> Any:
+        seen.append(params["page"])
+        await answer.wait()
+        return _paged(_rows(3))(params)
+
+    run = ToolBridge(api)
+    reading = asyncio.create_task(run.call(_call("list_devices")))
+    await asyncio.sleep(0)
+    async with asyncio.timeout(1):
+        waited = await run.call(_call("list_devices", page=2), timeout_seconds=0.01)
+    assert (waited.ok, waited.reason, waited.ran) == (False, "timeout", None) and seen == [1], "it waited and read nothing"
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    answer.set()
+    assert (await run.call(_call("list_devices", page=2))).ok and seen == [1, 2]
+
+
+# --- a later page, whatever its other arguments -----------------------------------------
+
+
+def _wide_unless_small(params: dict[str, Any]) -> dict[str, Any]:
+    """One list of 64 wide rows, of which 23 fit a block, under every `q` but `small`: 64 rows that all fit."""
+    return _paged(_rows(64, 20) if params.get("q") == "small" else _rows(64))(params)
+
+
+async def test_a_later_page_is_read_no_larger_than_the_last_block_whatever_its_other_arguments() -> None:
+    api = Api({"/api/devices": _wide_unless_small})
+    run = ToolBridge(api)
+    shown = [await run.call(_call("list_devices"))]  # rows 1 to 20
+    # The same list named another way is another question, and nothing is held for it.
+    shown.append(await run.call(_call("list_devices", page=2, q="syn")))
+    shown.append(await run.call(_call("list_devices", page=3, q="syn-", page_size=50)))
+    assert [outcome.ran["page_size"] for outcome in shown] == [20, 20, 20]
+    assert [row["id"] for outcome in shown for row in outcome.data["items"]] == list(range(1, 61)), (
+        "at 50, page 2 began at row 51"
+    )
+    assert api.sizes() == [(1, 50), (1, 20), (2, 20), (3, 20)], "and each later page was read once"
+
+
+async def test_a_first_page_is_not_held_to_the_last_block_and_the_last_block_is_the_last_one() -> None:
+    api = Api({"/api/devices": _wide_unless_small})
+    run = ToolBridge(api)
+    assert (await run.call(_call("list_devices"))).ran == {"page": 1, "page_size": 20}
+    small = await run.call(_call("list_devices", q="small"))
+    assert small.ran == {"q": "small", "page_size": 50}, "a first page: another list is not shrunk by the one before it"
+    assert (await run.call(_call("list_devices", q="small", page=2))).ran["page_size"] == 50, "the last block was one of 50"
+    back = await run.call(_call("list_devices", page=2))
+    assert back.ran == {"page": 2, "page_size": 20} and back.data["items"][0]["id"] == 21, "its own question is still held"
+    api.seen.clear()
+    assert (await run.call(_call("list_devices"))).ran == {"page_size": 20} and api.sizes() == [(1, 20)], (
+        "its first page too, read once"
+    )
+
+
+async def test_a_later_page_follows_a_size_the_model_chose_and_a_first_page_does_not() -> None:
+    api = Api({"/api/devices": _paged(_rows(64, 20))})  # every page fits
+    run = ToolBridge(api)
+    assert (await run.call(_call("list_devices", page_size=10))).ran == {"page_size": 10}
+    second = await run.call(_call("list_devices", page=2))
+    assert second.ran == {"page": 2, "page_size": 10} and [row["id"] for row in second.data["items"]] == list(range(11, 21))
+    assert (await run.call(_call("list_devices", q="another"))).ran == {"q": "another", "page_size": 50}
+    third = await run.call(_call("list_devices", page=3))
+    assert third.ran == {"page": 3, "page_size": 10}, "its own last block, with another list's block of 50 read since"
+    assert [row["id"] for row in third.data["items"]] == list(range(21, 31))
+    assert (await run.call(_call("list_devices"))).ran == {"page_size": 50}, "nothing is held: the 10 was the model's own"
+    assert (await run.call(_call("list_devices", page=2))).ran == {"page": 2, "page_size": 50}, (
+        "and the last block is now one of 50"
+    )
+
+
+async def test_the_two_tools_whose_next_page_is_asked_for_another_way_show_the_next_rows() -> None:
+    """`get_evidence_report` tells a model to add the window it returned on later pages, and a Mac read
+    by name is read on by its ID. Each next call is another question, and each used to be read at 50."""
+    window = {"start": "2026-09-20T00:00:00+00:00", "asOf": "2026-12-19T00:00:00+00:00"}
+    intervals = [{"deviceID": 7, "ruleID": n, "state": "s" * 600} for n in range(120)]
+    report = {
+        "header": {"method": {"window": window}},
+        "rows": intervals,
+        "devices": [{"deviceID": 7}],
+        "totals": {"byDevice": {}},
+    }
+    apps = [{"name": f"App {n}", "path": "p" * 500} for n in range(60)]
+    mac = {"id": 7, "hostname": "syn-216", "apps": apps, "extensionAttributes": [{"name": f"EA {n}"} for n in range(60)]}
+    found = {"items": [{"id": 7, "hostname": "syn-216", "serialNumber": "C02SYN216"}], "total": 1}
+    api = Api({"/api/evidence/report": report, "/api/devices": found, "/api/devices/7": mac})
+
+    run = ToolBridge(api)
+    first = await run.call(_call("get_evidence_report", connection_id=3))
+    kept = first.data["header"]["method"]["window"]
+    second = await run.call(_call("get_evidence_report", connection_id=3, start=kept["start"], as_of=kept["asOf"], page=2))
+    third = await run.call(_call("get_evidence_report", connection_id=3, start=kept["start"], as_of=kept["asOf"], page=3))
+    assert first.ok and first.ran["page_size"] < 50
+    read = [row["ruleID"] for outcome in (first, second, third) for row in outcome.data["rows"]]
+    assert read == list(range(len(read))) and len(read) == 3 * first.ran["page_size"]
+
+    run = ToolBridge(api)
+    by_name = await run.call(_call("get_device", name="syn-216"))
+    by_id = await run.call(_call("get_device", device_id=7, page=2))
+    assert by_name.ok and by_name.ran["page_size"] < 50
+    for key in ("apps", "extensionAttributes"):
+        read = [row["name"] for outcome in (by_name, by_id) for row in outcome.data[key]]
+        assert read == [row["name"] for row in mac[key][: 2 * by_name.ran["page_size"]]], key
+
+
+def test_what_places_a_page_is_no_part_of_a_question_and_after_is_one_tools() -> None:
+    places = {name: bridge._PLACE & TOOLS[name].input_model.model_fields.keys() for name in bridge.AGENT_TOOLS}
+    assert [name for name, place in places.items() if "after" in place] == ["get_run_log"]
+    assert places["get_run_log"] == {"after", "page_size"}, "read on from a line, and never by a page number"
+    assert (
+        sum("page_size" in place for place in places.values()) == 16 and sum("page" in place for place in places.values()) == 16
+    )
+
+
+async def test_where_a_log_is_read_from_is_no_part_of_its_question() -> None:
+    job, other = "00000000-0000-0000-0000-000000000216", "00000000-0000-0000-0000-000000000217"
+    lines = [{"id": n, "message": "m" * 250, "fields": "f" * 250} for n in range(1, 201)]
+
+    def log(params: dict[str, Any]) -> dict[str, Any]:
+        return {"lines": [line for line in lines if line["id"] > params.get("after", 0)], "complete": True}
+
+    api = Api({f"/api/runs/{job}/log": log, f"/api/runs/{other}/log": log})
+    run = ToolBridge(api)
+    first = await run.call(_call("get_run_log", job_id=job))
+    assert first.ran == {"job_id": job, "page_size": 20} and len(api.seen) == 2
+    second = await run.call(_call("get_run_log", job_id=job, after=first.data["nextAfter"]))
+    assert second.ran == {"job_id": job, "after": 20, "page_size": 20} and len(api.seen) == 3, "the size that fit is kept"
+    assert [line["id"] for outcome in (first, second) for line in outcome.data["lines"]] == list(range(1, 41))
+    await run.call(_call("get_run_log", job_id=other))
+    assert len(api.seen) == 5, "another run's log is another question"
 
 
 async def test_a_size_the_model_chose_holds_nothing_until_the_bridge_reads_smaller() -> None:
@@ -674,14 +843,48 @@ async def test_bounding_a_result_costs_in_step_with_its_size(work) -> None:
     outcome, raw, encodes, encoded = await cost({"keys": ["\U0001f600" * 256] * 2_950})
     assert outcome.ok and outcome.omitted > 2_900 and encodes <= 40 and encoded <= 5 * raw
 
-    # The same amount under as many lists as a result may nest: each list is measured with what is
-    # under it, once before its cut and once after, and no more.
-    deep: Any = ["x" * 256] * 2_900
+    # A third of that under as many lists as a result may nest: each list is measured with what is
+    # under it, once before its cut and once after, and no more. That is 32 times the result, so
+    # under this many lists no more than this is cut at all: the next test is the rest.
+    deep: Any = ["x" * 256] * 1_000
     for _ in range(bridge._DEPTH - 2):
         deep = [deep, "y"]
     outcome, raw, encodes, encoded = await cost({"a": deep})
-    assert outcome.ok and outcome.omitted > 2_800 and outcome.block_bytes <= 12_288
-    assert encodes <= 4 * bridge._DEPTH and encoded <= (2 * bridge._DEPTH + 4) * raw
+    assert outcome.ok and outcome.omitted > 900 and outcome.block_bytes <= 12_288
+    assert encodes <= 4 * bridge._DEPTH and encoded <= (2 * bridge._DEPTH + 4) * raw <= bridge._CUT
+
+
+async def test_cutting_a_result_to_a_block_stops_at_its_own_limit(work, caplog) -> None:
+    """The input of the review that asked for this limit: 14 lists one inside the other, each the
+    list inside it and 1,000 zeros, the innermost 2,550 strings of 256 `<`. It is within what is
+    walked, each `<` is six bytes written, every list is measured with all it holds, and a kept
+    part again at each halving. Cutting it encoded 622 MB in 171 encodes, in one stretch."""
+    lists: Any = ["<" * 256] * 2_550
+    for _ in range(13):
+        lists = [lists, *[0] * 1_000]
+    assert bridge._whole({"a": lists}) == {"a": lists}, "walked to its end"
+    written = len(bridge._encode({"a": lists}))
+    work.update(encodes=0, bytes=0, chars=0)
+    with caplog.at_level(logging.WARNING, logger="app.agent.bridge"):
+        outcome = await ToolBridge(Api({REGISTRY: {"a": lists}})).call(_call("get_posture_registry"))
+    assert (outcome.ok, outcome.reason, outcome.omitted) == (False, "too_large", 0)
+    assert written > 3_900_000 and work["bytes"] <= bridge._CUT + written + 1_000 and work["encodes"] <= 6
+    (record,) = caplog.records
+    assert (record.tool, record.page_size) == ("get_posture_registry", None)
+    assert "cutting it to one block took more work" in record.getMessage() and "<" * 20 not in record.getMessage()
+
+    # One list inside another is enough when the outer one is long: the inner list is 2.5 MB written and
+    # is encoded again at each halving of the 1,001 items around it. The third halving is the last.
+    halved = {"a": [["<" * 256] * 1_600, *[0] * 1_000]}
+    written = len(bridge._encode(halved))
+    work.update(encodes=0, bytes=0, chars=0)
+    outcome = await ToolBridge(Api({REGISTRY: halved})).call(_call("get_posture_registry"))
+    assert outcome.reason == "too_large" and work["bytes"] <= bridge._CUT + written + 1_000 and work["encodes"] == 8
+
+    # The estimate of the rows that fit is cut short the same way, and is then what it had seen fit.
+    page = {"items": [{"id": n} for n in range(50)], "totals": {f"k{n:04d}": "<" * 256 for n in range(2_900)}}
+    work.update(encodes=0, bytes=0, chars=0)
+    assert bridge._rows_that_fit(page, 49) == 0 and work["encodes"] == 3, "six encodes of 4.5 MB, stopped at the third"
 
 
 async def test_a_result_too_large_to_walk_is_not_walked_to_its_end(work, caplog) -> None:
