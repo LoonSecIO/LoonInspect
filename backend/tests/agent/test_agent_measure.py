@@ -5,6 +5,7 @@ arithmetic on made-up runs, and every kept folder against the report and against
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import socket
@@ -13,13 +14,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from app.agent import run
 from app.agent.answer import ToolResult, check_answer
 from app.agent.bridge import offered
 from app.core.permissions import ROLE_PERMISSIONS
-from tests.agent import measure
+from tests.agent import measure, replay
 from tests.agent.measure import ARMS, Repeating, alone, cache_read, call_record, order, read_log, run_record
 from tests.agent.measure_report import expected_of, graded, high, load, reading, report, spans
 from tests.agent.questions import QUESTIONS
@@ -514,3 +516,128 @@ def test_a_kept_report_is_what_its_files_make_and_each_run_is_graded_as_it_was_k
     for path in sorted(folder.glob("runs/*.jsonl")):
         for kept in map(json.loads, path.read_text(encoding="utf-8").splitlines()):
             assert kept["right"] == graded(kept, expected[kept["question"]]), (path.name, kept["question"])
+
+
+# --- the recording of real replies, and its replay (tests/agent/replay.py) --------------------
+
+JOB, JOB_NOW = "01a28ef7-896a-7492-b35d-f7cd9e7d16f8", "01b39f08-907b-7503-c46e-08de0f8e27a9"
+POINT = {"call": 2, "path": ["items", 0, "id"]}
+
+
+def _turns(*results: Any) -> str:
+    """A request as the run sends one, holding each tool result in a numbered tool turn."""
+    turns = [{"role": "tool", "content": json.dumps({"call": n, "result": result})} for n, result in enumerate(results, start=1)]
+    return json.dumps({"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}, *turns]})
+
+
+def _asked(*calls: tuple[str, dict]) -> dict:
+    asked = [{"id": f"c{n}", "name": tool, "arguments": json.dumps(arguments)} for n, (tool, arguments) in enumerate(calls)]
+    return {"text": "", "finish": "tool_calls", "prompt_tokens": 7000, "completion_tokens": 20, "tool_calls": asked}
+
+
+def _said(answer: Any) -> dict:
+    text = answer if isinstance(answer, str) else json.dumps(answer)
+    return {"text": text, "finish": "stop", "prompt_tokens": 7400, "completion_tokens": 60, "tool_calls": []}
+
+
+def _measured(*calls: dict, outcome: str = "answered", tools: tuple[str, ...] = ("list_connections", "list_runs")) -> dict:
+    """A kept run as the harness writes one, with the fields a recording is made from."""
+    trail = [{"call": n, "tool": tool, "ok": True, "reason": None} for n, tool in enumerate(tools, start=1)]
+    fact = {"kind": "value", "record": JOB, "field": "status", "value": "failed"}
+    counts = {"model_calls": len(calls), "tool_calls": len(tools), "input_tokens": 21800, "seconds": 4.2}
+    right = {"own_words": True, "everything": True, "prose_scorer": True, "cause_counted": True}
+    kept = {"model": MODEL, "question": "q20", "outcome": outcome, "calls": list(calls), "trail": trail, "facts": [fact]}
+    return kept | {"counts": counts, "right": right}
+
+
+THEN = (
+    {"items": [{"id": 3, "name": "New Jamf"}, {"id": 8, "name": "Old Jamf"}], "total": 8},
+    {"items": [{"id": JOB, "status": "failed"}]},
+)
+NOW = (
+    {"items": [{"id": 1, "name": "New Jamf"}, {"id": 2, "name": "Old Jamf"}], "total": 2},
+    {"items": [{"id": JOB_NOW, "status": "failed"}]},
+)
+ANSWER = {"facts": [{"kind": "value", "cites": {"call": 2, "record": JOB, "field": "status"}, "says": "failed"}]}
+WHOLE = (_asked(("list_connections", {})), _asked(("list_runs", {"connection_id": 8, "status": "failed"})), _said(ANSWER))
+
+
+def test_a_number_is_an_id_only_where_a_result_calls_it_one() -> None:
+    devices, kind = (
+        {1: {"items": [{"id": 64, "hostname": "syn-fin-02"}], "total": 64}},
+        ({1: "list_devices", 2: "list_changes"}, "device"),
+    )
+    assert replay.source(64, devices, [1], kind) == (1, ["items", 0, "id"]), "a count that equals the id was taken for it"
+    assert replay.source(64, {1: {"total": 64}}, [1], kind) is None
+    assert replay.source(64, {2: {"items": [{"id": 64}]}}, [2], kind) is None, "a change's own id was taken for a Mac's"
+    changes = {2: {"items": [{"id": 39, "subjectId": "90016", "subjectLabel": "syn-fin-02"}]}}
+    assert replay.source(90016, changes, [2], kind) == (2, ["items", 0, "subjectId"]), "digits a result holds as text"
+    assert replay.source("39", changes, [2]) == (2, ["items", 0, "id"]), "a record a fact cites by its number"
+    assert replay.source(JOB, {1: {"run": {"jobId": JOB}}}, [1]) == (1, ["run", "jobId"])
+    assert replay.source(JOB, {1: {"run": {"jobId": JOB}}}, []) is None, "found in a result the reply had not seen"
+
+
+def test_a_recording_keeps_a_pointer_for_each_id_and_the_replay_writes_this_databases_own() -> None:
+    made = replay.recorded(_measured(*WHOLE), _turns(*THEN))
+    assert [reply["points"] for reply in made["replies"]] == [
+        [],
+        [{"tool_call": 0, "argument": "connection_id", "call": 1, "path": ["items", 1, "id"]}],
+        [{"answer": ["facts", 0, "cites", "record"]} | POINT],
+    ]
+    assert made["expect"]["facts"] == [["value", None, "status", "failed"]], "an id is not held against another database"
+    assert made["expect"] | {"facts": []} == {
+        "outcome": "answered",
+        "trail": [["list_connections", True, None], ["list_runs", True, None]],
+        "facts": [],
+        "right": {"own_words": True, "everything": True, "prose_scorer": True, "cause_counted": True},
+        "counts": {"model_calls": 3, "tool_calls": 2, "input_tokens": 21800},
+    }
+    model = replay.Replayed(made["replies"])
+
+    def play(*results: Any) -> dict:
+        request = httpx.Request("POST", "http://127.0.0.1:11434/v1/chat/completions", content=_turns(*results).encode())
+        return json.loads(asyncio.run(model.handle_async_request(request)).content)["choices"][0]["message"]
+
+    assert play()["tool_calls"][0]["function"] == {"name": "list_connections", "arguments": "{}"}
+    asked = play(NOW[0])["tool_calls"][0]["function"]
+    assert json.loads(asked["arguments"]) == {"connection_id": 2, "status": "failed"}
+    answer = json.loads(play(*NOW)["content"])
+    assert answer == {"facts": [{"kind": "value", "cites": {"call": 2, "record": JOB_NOW, "field": "status"}, "says": "failed"}]}
+    with pytest.raises(AssertionError, match="a 4th time"):
+        play(*NOW)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        _measured(*WHOLE, outcome="time_cap"),
+        _measured(*WHOLE, outcome="call_timeout"),
+        _measured(*WHOLE[:2], {"began": "2026-12-19T15:42:02.514+00:00", "seconds": 60.0, "unanswered": True}),
+        _measured(WHOLE[0], _asked(("list_runs", {"connection_id": 5})), WHOLE[2]),
+        _measured(WHOLE[0], _asked(("get_run", {"job_id": JOB})), WHOLE[2]),
+        _measured(*WHOLE[:2], _said(ANSWER | {"likely_cause": "It last ran at 2026-12-19T15:42:02Z."})),
+        _measured(*WHOLE[:2], _said(f"The run {JOB} failed.")),
+    ],
+    ids=["the clock", "a call timed out", "no reply", "an id no result held", "an id from a later result", "a time", "prose"],
+)
+def test_a_run_that_would_not_come_out_the_same_twice_is_left_out_of_a_recording(kept: dict) -> None:
+    assert replay.recorded(_measured(*WHOLE), _turns(*THEN)) is not None
+    assert replay.recorded(kept, _turns(*THEN)) is None
+
+
+RECORDED = [folder for folder in FOLDERS if (folder / replay.NAME).exists()]
+
+
+@pytest.mark.parametrize("folder", RECORDED, ids=lambda path: path.name)
+def test_a_kept_recording_is_of_todays_instructions_and_tool_definitions(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    header, runs = replay.load(folder)
+    again = f"record again ({replay.__name__} says how): the prompt has changed since {folder.name}/{replay.NAME} was made"
+    assert replay.prompt() == header["prompt"], again
+    kept = json.loads((folder / "environment.json").read_text(encoding="utf-8"))
+    assert header["prompt"] == {
+        "instructions": kept["instructions"]["sha256"],
+        "definitions": kept["definitions"]["all"]["sha256"],
+    }
+    assert len(runs) + len(header["left_out"]) == 2 * 28
+    monkeypatch.setattr(run, "SYSTEM", run.SYSTEM + " One more rule.")
+    assert replay.prompt() != header["prompt"], "a changed prompt would still pass for the recorded one"
