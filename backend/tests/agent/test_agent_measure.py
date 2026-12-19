@@ -6,6 +6,7 @@ arithmetic on made-up runs, and every kept folder against the report and against
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import socket
@@ -538,10 +539,27 @@ def test_the_report_says_what_the_same_model_arms_client_did_and_what_the_gradin
 
 # --- every kept folder ------------------------------------------------------------------------
 
-_ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-_NAMED = re.compile(
-    r"/Users/|/home/|\b[\w-]+\.local\b|\bBearer\b|\bli_[A-Za-z0-9_-]{20,}|\bsk-[A-Za-z0-9_-]{20,}|-----BEGIN", re.IGNORECASE
+_GROUP = r"[0-9a-f]{1,4}"
+_ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")  # one a sentence's full stop follows is still one
+_ADDRESS6 = re.compile(
+    rf"(?<![\w:])(?:(?:{_GROUP}:){{7}}{_GROUP}|{_GROUP}(?::{_GROUP})*::(?:{_GROUP}(?::{_GROUP})*)?|::{_GROUP}(?::{_GROUP})*)(?![\w:])",
+    re.IGNORECASE,
 )
+_LOOPBACK = ("127.0.0.1", "::1")
+_NAMED = re.compile(
+    r"/Users/|/home/|/private/var/|/var/folders/|/Volumes/|(?<![\w/.~])~/"  # a path that names an account or a disk
+    r"|\b[\w-]+\.(?:local|lan|home|internal|localdomain)\b"  # a host by its name on a private network
+    r"|\b\w+-(?:MacBook|iMac|Mac-mini|Mac-Studio|Mac-Pro)\b|\b\w+['’]s (?:MacBook|iMac|Mac (?:mini|Studio|Pro))\b"
+    r"|(?<![\w:-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![\w:-])"  # a network card's address
+    r"|\bBearer\b|\bAuthorization\s*:|-----BEGIN",
+    re.IGNORECASE,
+)
+_TOKEN = re.compile(  # by the case of its letters, so apart from the names above
+    r"\bli_[A-Za-z0-9_-]{20,}|\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}"
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}"
+    r"|\bBasic [A-Za-z0-9+/](?=[a-z+/]*[A-Z0-9])[A-Za-z0-9+/]{11,}={0,2}"
+)
+_EMAIL = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[\w-]+)")
 
 
 def texts(folder: Path) -> list[tuple[str, str]]:
@@ -549,14 +567,16 @@ def texts(folder: Path) -> list[tuple[str, str]]:
 
 
 def private(text: str, names: tuple[str, ...] = ()) -> list[str]:
-    """What a kept file must not hold: a path under a home folder, a host's local name, an address
-    that is not this Mac's loopback, a token, the instructions a request carries, or a given name."""
-    found = [match[0] for match in _NAMED.finditer(text)]
-    found += [
-        match[0]
-        for match in _ADDRESS.finditer(text)
-        if match[0] != "127.0.0.1" and all(int(part) < 256 for part in match[0].split("."))
-    ]
+    """What a kept file must not hold, as far as a pattern can tell: a path under a home folder, a
+    temporary folder or a disk; a host's name on a private network, or a Mac's default name; an
+    address that is not this Mac's loopback, of either kind, or a network card's; a token, by the
+    shapes listed; an authorization header; an email address outside `example.com`; the
+    instructions a request carries; or a given name."""
+    found = [match[0] for pattern in (_NAMED, _TOKEN) for match in pattern.finditer(text)]
+    found += [match[0] for match in _ADDRESS.finditer(text) if all(int(part) < 256 for part in match[0].split("."))]
+    found += [match[0] for match in _ADDRESS6.finditer(text)]
+    found = [each for each in found if each not in _LOOPBACK]
+    found += [match[0] for match in _EMAIL.finditer(text) if not f".{match[1].lower()}".endswith(".example.com")]
     found += [
         name for name in names if len(name) > 4 and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text, re.IGNORECASE)
     ]
@@ -564,22 +584,67 @@ def private(text: str, names: tuple[str, ...] = ()) -> list[str]:
 
 
 def test_the_scan_finds_each_thing_a_kept_file_must_not_hold() -> None:
-    assert private('{"value": "syn-fin-01", "record": "SYNFIN001", "version": "128.0.6613.84", "at": "127.0.0.1"}') == []
+    """Each made-up value is put together here, so this file holds nothing shaped like a token."""
+    made_up = '{"value": "syn-fin-01", "record": "SYNFIN001", "version": "128.0.6613.84", "at": "127.0.0.1", "or": "::1"}'
+    assert private(made_up) == []
+    assert private("Asked at 15:45:12 of it@fleet.example.com, by Basic authentication, in build 1.2.3.4.5.") == []
+    assert private("The organization's Mac fleet, a std::fs call and tests/x.py::test_y") == []
+    encoded = base64.urlsafe_b64encode
+    token = ".".join(encoded(part).decode().rstrip("=") for part in (b'{"alg":"HS256"}', b'{"sub":"someone"}', b"0123456789"))
     for bad in (
         "/Users/someone/x",
         "/home/someone",
+        "/private/var/folders/ab/cd",
+        "/var/folders/ab/cd",
+        "/Volumes/Backup/x",
+        "~/Library/x",
         "Someones-MacBook-Pro.local",
+        "Someones-MacBook-Pro",
+        "Someone’s MacBook Pro",
+        "printer.lan",
         "10.0.0.12",
+        "It answered from 10.0.0.12.",
+        "fe80::1c2d:3e4f:5a6b:7c8d",
+        "2001:db8:0:0:0:0:0:12",
+        "a4:83:e7:1b:2c:3d",
+        "A4-83-E7-1B-2C-3D",
         "Bearer abc",
+        "Authorization: Basic " + base64.b64encode(b"someone:a-password").decode(),
+        "Basic " + base64.b64encode(b"someone:a-password").decode(),
         run.SYSTEM,
         "li_" + "a" * 24,
+        "sk-" + "a" * 24,
+        "ghp_" + "a1B2" * 9,
+        "github_pat_" + "a1B2" * 9,
+        "AKIA" + "ABCD1234" * 2,
+        token,
+        "someone@loonsec.io",
+        "someone@example.com.evil.test",
     ):
         assert private(f'{{"value": "{bad}"}}'), bad
     assert private("asked by someone-else here", names=("Someone-Else",)) == ["Someone-Else"]
 
 
+def test_a_measurement_is_kept_here() -> None:
+    """The tests of every kept folder take their folders from this list: with none, pytest would
+    run none of them and say only that it skipped."""
+    assert FOLDERS, "no kept measurement under tests/agent/measured"
+    assert all(
+        (folder / name).exists() for folder in FOLDERS for name in ("REPORT.md", "environment.json", "expected.json", "runs")
+    )
+
+
 @pytest.mark.parametrize("folder", FOLDERS, ids=lambda path: path.name)
 def test_a_kept_folder_holds_nothing_that_names_the_mac_or_its_owner(folder: Path) -> None:
+    """Every kept file against `private`, and against this Mac's own account and host names.
+
+    What this cannot catch, so a kept folder is still read by a person before it is pushed: a host
+    name of no listed shape, and this Mac's own on any machine but this Mac (the two names are read
+    only where the home folder is under `/Users`, so not in CI, and a name of four letters or fewer
+    is skipped as too likely a plain word); a person's or a company's name; a serial number or a
+    hardware id, which look like the made-up fleet's; a token of a shape not listed, or a password
+    with no shape at all; a name on a public domain; and anything encoded or split across lines.
+    """
     names = (Path.home().name, socket.gethostname().split(".")[0]) if Path.home().parts[1:2] == ("Users",) else ()
     for name, text in texts(folder):
         assert private(text, names) == [], name
