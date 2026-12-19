@@ -25,14 +25,15 @@ import copy
 import json
 import logging
 import math
-from collections.abc import Collection, Iterator
+import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
 
 from app.ai.adapters import ToolCall
-from app.ai.changes_prompt import plain_text
+from app.ai.changes_prompt import _INVISIBLE, plain_text
 from app.mcp.dispatch import APIError
 from app.mcp.tools import TOOLS, ApiRequest, ToolSpec
 
@@ -78,7 +79,18 @@ _SMALLER_PAGES = (25, 20, 10, 5, 2, 1)
 MAX_READS = 1 + len(_SMALLER_PAGES)
 # A string is read this far and no further, so one enormous value costs what a long one does.
 _READ_CHARS = 4096
+# Bounding a result is work the call's timeout cannot stop, on the event loop every other request
+# waits for, so it has a limit of its own. Walking a value costs `_NODE`, and a string one more for
+# each character read. A result that costs more than `_WALK`, or nests deeper than `_DEPTH`, is not
+# walked to its end: a page is read again at one row, and anything else is `too_large`.
+_NODE = 8
+_WALK = 64 * BLOCK_BYTES
+_DEPTH = 16
 _OMITTED = "omittedFromPrompt"
+# Characters that draw nothing and are letters or marks to Unicode, which `plain_text` therefore keeps.
+_UNSEEN = dict.fromkeys(map(ord, _INVISIBLE))
+# A `[` that could open a bracket control token: `[INST]`, `[/INST]`, `[TOOL_CALLS]`, `[THINK]`.
+_BRACKET = re.compile(r"\[(?=[/A-Z])")
 
 _UNKNOWN = (
     "That tool cannot be called. Only the tools offered with this question can be, and they only read. "
@@ -138,51 +150,92 @@ def _definition(spec: ToolSpec) -> dict[str, Any]:
 
 
 def _bounded(text: str, limit: int = MAX_FIELD_CHARS) -> str:
-    """One plain line of at most `limit` characters, a cut marked with `…`: no control or format
-    character, and no whole model control token (`plain_text`).
+    """One plain line of at most `limit` characters, a cut marked with `…`: no control, format or
+    other invisible character, and no whole model control token (`plain_text`). The invisible ones
+    go first, so a token one of them was hiding is whole when the tokens are taken out.
 
     `<` and `>` stay. Code writes an answer's facts from `ToolOutcome.data`, and `counts.total > 0`
     with its sign replaced would be a wrong fact with code's authority. `_encode` keeps them off the wire."""
-    value = plain_text(text[:_READ_CHARS])
+    value = plain_text(text[:_READ_CHARS].translate(_UNSEEN))
     return value[: limit - 1] + "…" if len(value) > limit or len(text) > _READ_CHARS else value
 
 
-def _plain(value: Any, taken: frozenset[str] = frozenset()) -> Any:
+class _TooMuch(Exception):
+    """A result that costs more than `_WALK` to walk, or nests deeper than `_DEPTH`."""
+
+
+class _Walk:
+    """What is left of `_WALK` for one result."""
+
+    __slots__ = ("left",)
+
+    def __init__(self) -> None:
+        self.left = _WALK
+
+    def spend(self, cost: int) -> None:
+        self.left -= cost
+        if self.left < 0:
+            raise _TooMuch
+
+
+def _numbered(base: str, count: int) -> str:
+    """`base` with ` (count)` after it, the base cut so that the two together keep the bound."""
+    suffix = f" ({count})"
+    room = MAX_FIELD_CHARS - len(suffix)
+    return (base if len(base) <= room else base[: room - 1] + "…") + suffix
+
+
+def _text(value: Any, walk: _Walk) -> str:
+    text = value if isinstance(value, str) else str(value)
+    walk.spend(min(len(text), _READ_CHARS))
+    return _bounded(text)
+
+
+def _plain(value: Any, walk: _Walk, taken: frozenset[str] = frozenset(), depth: int = 1) -> Any:
     """`value` as a block holds it: every string and every key bounded, a number that is not
-    finite as null, and anything JSON has no word for as its bounded text.
+    finite as null, and anything JSON has no word for as its bounded text. `walk` pays for it and
+    raises `_TooMuch` when it runs out.
 
     Two keys of one object that bounding makes equal both stay: the later one gains ` (2)`, then
-    ` (3)`. `taken` are names the object may not use, for the bridge's own key."""
+    ` (3)`, and stays inside the bound. `taken` are names the object may not use, for the bridge's own key."""
+    walk.spend(_NODE)
     if isinstance(value, str):
-        return _bounded(value)
-    if isinstance(value, dict):
+        return _text(value, walk)
+    if isinstance(value, dict | list | tuple):
+        if depth > _DEPTH:
+            raise _TooMuch
+        if not isinstance(value, dict):
+            return [_plain(item, walk, depth=depth + 1) for item in value]
         plain: dict[str, Any] = {}
+        last: dict[str, int] = {}  # the last number given to each name, so a thousand equal keys are numbered once each
         for key, item in value.items():
-            name = base = _bounded(str(key))
-            count = 1
+            name = base = _text(key, walk)
+            count = last.get(base, 1)
             while name in plain or name in taken:
+                walk.spend(_NODE)
                 count += 1
-                name = f"{base} ({count})"
-            plain[name] = _plain(item)
+                name = _numbered(base, count)
+            last[base] = count
+            plain[name] = _plain(item, walk, depth=depth + 1)
         return plain
-    if isinstance(value, list | tuple):
-        return [_plain(item) for item in value]
     if isinstance(value, float) and not math.isfinite(value):
         return None
-    return value if value is None or isinstance(value, bool | int | float) else _bounded(str(value))
+    return value if value is None or isinstance(value, bool | int | float) else _text(value, walk)
 
 
 def _whole(result: Any) -> dict[str, Any]:
     # Every listed tool answers an object, and a test holds that. Anything else is still one object here.
-    return _plain(result if isinstance(result, dict) else {"result": result}, frozenset({_OMITTED}))
+    return _plain(result if isinstance(result, dict) else {"result": result}, _Walk(), frozenset({_OMITTED}))
 
 
 def _encode(data: Any) -> str:
-    """Compact JSON, non-ASCII kept, with `<` and `>` written as `\\u003c` and `\\u003e`. In compact
-    JSON those two occur only inside strings, so the text parses back to exactly `data`, and no
-    angle-bracket token of any model family can form in a prompt, a tool-call marker included."""
+    """Compact JSON, non-ASCII kept, with `<` and `>` written as `\\u003c` and `\\u003e`, and `[` as
+    `\\u005b` where `/` or an upper-case letter follows it. In compact JSON `<` and `>` occur only
+    inside strings, and the `[` that opens an array is followed by neither of those, so the text
+    parses back to exactly `data`. No angle-bracket token of any model family can form in a prompt,
+    a tool-call marker included, and no bracket token such as `[INST]` or `[TOOL_CALLS]`."""
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    return text.replace("<", "\\u003c").replace(">", "\\u003e")
+    return _BRACKET.sub(r"\\u005b", text.replace("<", "\\u003c").replace(">", "\\u003e"))
 
 
 def _size(data: Any) -> int:
@@ -201,34 +254,74 @@ def _rows_that_fit(data: dict[str, Any], most: int) -> int:
     return low
 
 
-def _lists(value: Any) -> Iterator[list[Any]]:
+def _lists(value: Any, found: list[list[Any]]) -> None:
+    """The lists that dropping items can reach, each before the lists inside it. Only a list's first
+    item is looked into: a list inside a later item is smaller than the list that holds it, so that
+    one is cut first, and then the result either fits or the later item is gone."""
     if isinstance(value, list):
-        yield value
-    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
-    for item in children:
-        yield from _lists(item)
+        found.append(value)
+        if value:
+            _lists(value[0], found)
+    elif isinstance(value, dict):
+        for item in value.values():
+            if isinstance(item, list | dict):
+                _lists(item, found)
+
+
+def _least(value: Any) -> Any:
+    """`value` with every list cut to its first item: the least that dropping items can leave."""
+    if isinstance(value, list):
+        return [_least(value[0])] if value else value
+    if isinstance(value, dict):
+        return {key: _least(item) if isinstance(item, list | dict) else item for key, item in value.items()}
+    return value
+
+
+def _note(count: int) -> int:
+    """The bytes `omittedFromPrompt` adds to a result that says `count`."""
+    return len(f',"{_OMITTED}":{count}') if count else 0
 
 
 def _dropped(data: dict[str, Any]) -> int | None:
     """Drop whole items from `data`, in place, until it fits a block, and say how many in
     `omittedFromPrompt`. Items go from the end of the largest list that still holds more than one.
-    Returns the count, or None when every list is down to one item and it still does not fit."""
+    Returns the count, or None when every list is down to one item and it still does not fit.
+
+    Each list is measured once, and a cut measures only the list it shortens, so the work grows
+    with the result and not with the result times the number of its lists. Two facts make that the
+    same answer as measuring everything again at each step. In compact JSON a list is the same text
+    alone and inside the result. And a list is larger than any list inside it, so it is cut before
+    them: no list changes size between being measured and being cut, and largest-first is one
+    order, fixed at the start. The block is still measured whole before it is returned."""
+    total = _size(data)
+    if total <= BLOCK_BYTES:
+        return 0
+    if _size(_least(data)) > BLOCK_BYTES:
+        return None
+    found: list[list[Any]] = []
+    _lists(data, found)
+    # Largest first, and of two as large the one met first.
+    order = sorted((-_size(items), at) for at, items in enumerate(found) if len(items) > 1)
     omitted = 0
-    while _size(data) > BLOCK_BYTES:
-        candidates = [found for found in _lists(data) if len(found) > 1]
-        if not candidates:
-            return None
-        largest = max(candidates, key=_size)
+    for size, at in order:
+        if total <= BLOCK_BYTES:
+            break
+        largest = found[at]
         items = list(largest)
+        bare = total + size - _note(omitted)  # the result without this list and without the count
         low, high = 1, len(items) - 1
         while low < high:
             middle = (low + high + 1) // 2
-            largest[:] = items[:middle]
-            data[_OMITTED] = omitted + len(items) - middle
-            low, high = (middle, high) if _size(data) <= BLOCK_BYTES else (low, middle - 1)
+            fits = bare + _size(items[:middle]) + _note(omitted + len(items) - middle) <= BLOCK_BYTES
+            low, high = (middle, high) if fits else (low, middle - 1)
         largest[:] = items[:low]
         omitted += len(items) - low
-        data[_OMITTED] = omitted
+        total = bare + _size(largest) + _note(omitted)
+    if total > BLOCK_BYTES:
+        return None
+    data[_OMITTED] = omitted
+    if _size(data) != total:
+        raise RuntimeError("the bridge measured a block wrong")
     return omitted
 
 
@@ -300,10 +393,14 @@ class ToolBridge:
     def __init__(self, request: ApiRequest, permissions: Collection[str] | None = None) -> None:
         self._request = request
         self._offered = offered(permissions)
-        # A tool's page size once a page of it was read smaller: a ceiling for the rest of the run,
-        # whether or not a later call names a size. A next page number, counted from the model's own
-        # call or from the block, then starts at or before the first row not yet shown, never after it.
-        self._held: dict[str, int] = {}
+        # The page size one question is held to for the rest of the run. A question is a tool and
+        # its checked arguments other than `page` and `page_size`, so the hold of one Mac or one
+        # filter is not another's. It is set when a block is returned for a page the bridge had to
+        # read smaller, and lowered to any smaller size a block of that question is returned at, the
+        # model's own choice included. A read that returned no block holds nothing. Under a hold, a
+        # next page number of that question, counted from the model's own call or from the block,
+        # starts at or before the first row not yet shown, never after it.
+        self._held: dict[tuple[str, str], int] = {}
 
     def definitions(self) -> tuple[dict[str, Any], ...]:
         return tuple(_definition(TOOLS[name]) for name in self._offered)
@@ -329,9 +426,10 @@ class ToolBridge:
             checked = spec.input_model.model_validate(ran)
         except ValidationError as exc:
             return _refusal(call, "invalid_arguments", _INVALID, arguments=arguments, problems=_problems(exc))
-        if paged:
-            ran["page_size"] = min(checked.page_size, self._held.get(name, AGENT_PAGE_SIZE))
         try:
+            if paged:
+                question = (name, json.dumps(checked.model_dump(mode="json", exclude={"page", "page_size"}), sort_keys=True))
+                asked = ran["page_size"] = min(checked.page_size, self._held.get(question, AGENT_PAGE_SIZE))
             async with asyncio.timeout(timeout_seconds):
                 data, omitted = await self._read(spec, ran)
         except APIError as exc:
@@ -350,6 +448,9 @@ class ToolBridge:
             return _refusal(call, "failed", _FAILED, arguments=arguments, ran=ran)
         if data is None:
             return _refusal(call, "too_large", _TOO_LARGE, arguments=arguments, ran=ran)
+        if paged and (ran["page_size"] < asked or question in self._held):
+            # Never raised, even by a call that began before another of the same question lowered it.
+            self._held[question] = min(ran["page_size"], self._held.get(question, AGENT_PAGE_SIZE))
         block = _encode(data)
         return ToolOutcome(
             call_id=str(call.id),
@@ -374,20 +475,35 @@ class ToolBridge:
         A page is never cut. One that does not fit is read again smaller from the same first row, so
         the block is the tool's own answer for that page and its `total` and `hasMore` are true as
         written. Only a list that is not a page, or one row that is too large alone, loses items."""
-        data = _whole(await spec.execute(ran, self._request))
+        data = await self._once(spec, ran)
         size = ran.get("page_size")
-        if size is not None and _size(data) > BLOCK_BYTES:
+        if size is not None and (data is None or _size(data) > BLOCK_BYTES):
             numbered = "page" in spec.input_model.model_fields
             first = (ran.get("page", 1) - 1) * size if numbered else 0
-            fit = max(_rows_that_fit(data, size - 1), 1)
+            # A page that was too much to walk says nothing of how many rows fit: one row is read.
+            fit = 1 if data is None else max(_rows_that_fit(data, size - 1), 1)
             for smaller in _SMALLER_PAGES:
                 if smaller >= size or smaller > fit or first % smaller:
                     continue
-                ran["page_size"] = self._held[spec.name] = smaller
+                ran["page_size"] = smaller
                 if numbered:
                     ran["page"] = first // smaller + 1
-                data = _whole(await spec.execute(ran, self._request))
-                if _size(data) <= BLOCK_BYTES:
+                data = await self._once(spec, ran)
+                if data is not None and _size(data) <= BLOCK_BYTES:
                     break
-        omitted = _dropped(data)
+        omitted = None if data is None else _dropped(data)
         return (None, 0) if omitted is None else (data, omitted)
+
+    async def _once(self, spec: ToolSpec, ran: dict[str, Any]) -> dict[str, Any] | None:
+        """One read as a block holds it, or None for a result that is too much to walk."""
+        result = await spec.execute(ran, self._request)
+        try:
+            return _whole(result)
+        except _TooMuch:
+            logger.warning(
+                "agent tool result was larger than the bridge reads in one go and was not read to its end: a page is "
+                "read again at one row, and any other result is refused as too_large; open the same record or list in "
+                "the app to see what in it is this large",
+                extra={"tool": spec.name, "page_size": ran.get("page_size")},
+            )
+            return None
