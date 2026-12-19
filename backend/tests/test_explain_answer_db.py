@@ -12,6 +12,7 @@ from app.api import explain
 from app.core.sensitive_text import replace_current_text
 from app.mdm.jamf import contract
 from app.models.schema import AIUsageAttempt, AIUsageWork, DeviceExtensionAttribute, ExplainSettings, SubjectDeparture
+from tests.deadline_fixtures import deadlines  # noqa: F401
 from tests.explain_http_fixtures import click, disclosed_fields, disconnect_when_queued, observe_handoff  # noqa: F401
 from tests.explain_reader_fixtures import attribute_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_changes_prompt_db import _ai_rows, _reply
@@ -111,23 +112,27 @@ async def test_reply_and_disclosure(db, admin, click, field, text):  # noqa: F81
 @pytest.mark.parametrize(
     ("delays", "reason", "posts"),
     [
-        ((0.45, 0, 0), None, 1),
-        ((0, 0.45, 0), "budget_exhausted", 0),
-        ((0, 0, 1), "local_read_timeout", 1),
+        ((45, 0, 0), None, 1),
+        ((0, 45, 0), "budget_exhausted", 0),
+        ((0, 0, 100), "local_read_timeout", 1),
     ],
 )
-async def test_reader_and_attempt_deadlines(db, admin, click, monkeypatch, delays, reason, posts):  # noqa: F811
+async def test_reader_and_attempt_deadlines(db, admin, click, monkeypatch, deadlines, delays, reason, posts):  # noqa: F811
     target, provider = click
     build, pauses = explain.build_evidence, iter(delays)
 
+    # Each of the three reads takes its delay out of the open deadlines without waiting. The
+    # work around the reads still runs against both budgets in real time, so they are far
+    # longer than it can take: at 0.8 s and 0.3 s a loaded runner spent the call's budget
+    # before the provider was called (GitHub, 2026-12-18).
     async def slow_reader(*args, **kwargs):
-        await asyncio.sleep(next(pauses, 0))
+        await deadlines.spend(next(pauses, 0))
         return await build(*args, **kwargs)
 
     provider.body = _reply('{"summary":"Application changed.","inference":null}')
     monkeypatch.setattr(explain, "build_evidence", slow_reader)
-    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", 0.8)
-    monkeypatch.setattr(explain, "CALL_TIMEOUT_SECONDS", 0.3)
+    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", 80)
+    monkeypatch.setattr(explain, "CALL_TIMEOUT_SECONDS", 30)
     answer = (await admin.post(URL, json=target)).json()
     assert answer["reason"] == reason and len(provider.requests) == posts
     assert bool(answer["facts"]) == (reason != "local_read_timeout") and bool(answer["summary"]) == (reason is None)
