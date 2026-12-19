@@ -55,7 +55,7 @@ function browserTimezone(): string {
 }
 
 export function CollectionsPanel({ connection, onConnectionChanged }: CollectionsPanelProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const tc = t.collections;
   const canWrite = useHasPermission(PERMISSIONS.CONNECTION_WRITE);
   const canRun = useHasPermission(PERMISSIONS.DEVICE_SYNC);
@@ -198,7 +198,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     const devices = typeof summary.deviceCount === "number" ? summary.deviceCount : 0;
     const groups = typeof summary.groupCount === "number" ? summary.groupCount : 0;
     const counts = row.lastRunStatus === "ok" ? ` · ${tc.runSummary(devices, groups)}` : "";
-    return `${new Date(row.lastRunAt).toLocaleString()} · ${status}${counts}`;
+    return `${new Date(row.lastRunAt).toLocaleString(locale)} · ${status}${counts}`;
   }
 
   const editing = typeof formMode === "number" ? rows.find((r) => r.id === formMode) : undefined;
@@ -286,7 +286,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                       <DailyCoverage jobId={row.lastRunSummary.jobId}/>}
                   </td>
                   <td className="px-3 py-2 text-xs">
-                    {row.nextDueAt ? new Date(row.nextDueAt).toLocaleString() : "—"}
+                    {row.nextDueAt ? new Date(row.nextDueAt).toLocaleString(locale) : "—"}
                   </td>
                   <td className="px-3 py-2">
                     {pendingDeleteId === row.id ? (

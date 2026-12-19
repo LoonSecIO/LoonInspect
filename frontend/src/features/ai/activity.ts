@@ -1,4 +1,5 @@
 import { apiRequest, ApiError } from "@/config/api";
+import type { Locale } from "@/i18n/LocaleContext";
 import type { AIActivityCopy } from "./activityCopy";
 
 export interface ActivityMetrics {
@@ -69,15 +70,18 @@ export function readFailure(error: unknown, live: boolean, copy: AIActivityCopy)
   if (error instanceof ApiError && error.status === 422) return copy.errors.badFilters;
   return live ? copy.errors.liveUnreadable : copy.errors.historyUnreadable;
 }
-/** Number, time and coverage wording in the reader's language; numbers use the browser's locale. */
-export function formats(copy: AIActivityCopy) {
-  const count = (value: number | null) => value === null ? copy.unknown : value.toLocaleString();
-  const duration = (ms: number | null) => ms === null ? copy.unknown : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} s`;
+/** Number, time and coverage wording in the page's language (`locale`), never the browser's. */
+export function formats(copy: AIActivityCopy, locale: Locale) {
+  const count = (value: number | null) => value === null ? copy.unknown : value.toLocaleString(locale);
+  const duration = (ms: number | null) => ms === null ? copy.unknown : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })} s`;
   return {
     count, duration,
     age: (seconds: number | null) => seconds === null ? copy.unknown : duration(seconds * 1000),
-    stamp: (value: string | null) => value ? new Date(value).toLocaleString() : copy.notMeasured,
+    stamp: (value: string | null) => value ? new Date(value).toLocaleString(locale) : copy.notMeasured,
     coverage: (reports: number, attempts: number) => copy.measured(count(reports), count(attempts)),
+    /** A part of a whole to one decimal place; a part of nothing is a bare zero. */
+    share: (part: number, whole: number) => (whole ? part / whole : 0).toLocaleString(locale,
+      { style: "percent", minimumFractionDigits: whole ? 1 : 0, maximumFractionDigits: 1 }),
   };
 }
 

@@ -2,14 +2,14 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PatchPolicyFeedBlock } from "@/features/support/PatchPolicyFeedBlock";
+import { de } from "@/i18n/de";
+import { en } from "@/i18n/en";
 
-vi.mock("@/i18n/LocaleContext", async () => {
-  const { en } = await import("@/i18n/en");
-  return { useLocale: () => ({ t: en }) };
-});
+const language = vi.hoisted(() => ({ current: "en" as "en" | "de" }));
+vi.mock("@/i18n/LocaleContext", () => ({ useLocale: () => ({ t: language.current === "de" ? de : en, locale: language.current }) }));
 const api = vi.hoisted(() => ({ getPatchPolicyApps: vi.fn() }));
 vi.mock("@/features/support/patchPolicyFeed", async (actual) => ({ ...(await actual<object>()), ...api }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); language.current = "en"; });
 
 const base = {
   algorithm: "patch_walk/2",
@@ -44,6 +44,16 @@ it("says a download failed, names the copy still shown, and when the last attemp
   expect(screen.getByText(/could not be downloaded from bucket\.s3\.us-east-1\.amazonaws\.com: .*HTTP 403\)\. Showing the copy dated 2026-11-23\./)).toBeTruthy();
   expect(screen.getByText(/^Document a5b281246caf…, received /)).toBeTruthy();
   expect(screen.getByText(/^Last attempt .*, from the data-sharing exchange\.$/)).toBeTruthy();
+});
+
+it.each([["en", en], ["de", de]] as const)("dates the copy it holds and the last attempt in %s", async (locale, t) => {
+  language.current = locale;
+  const fetchedAt = "2026-11-24T02:00:00Z", attemptedAt = "2026-11-25T02:00:00Z", words = t.support.patchPolicyFeed;
+  api.getPatchPolicyApps.mockResolvedValue({ feed: { ...base, state: "download_failed", sentence: "", docId: "a5b281246cafda4b",
+    asOf: "2026-11-23T20:00:00Z", fetchedAt, attemptedAt, source: "exchange", host: "bucket.example" }, apps: [] });
+  await act(async () => { render(<PatchPolicyFeedBlock />); });
+  expect(screen.getByText(words.held("a5b281246caf", new Date(fetchedAt).toLocaleString(locale)))).toBeTruthy();
+  expect(screen.getByText(words.attempted(new Date(attemptedAt).toLocaleString(locale), words.fromExchange))).toBeTruthy();
 });
 
 it("says the organization's tier is the reason, and shows no document", async () => {
