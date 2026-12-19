@@ -602,6 +602,9 @@ existing `contained_in_flight` reason.
 
 ### Agent run audit action and actor (#1169)
 
+Both names below were ruled on 2026-12-19: the action `agent.run.started`, and the actor type
+`agent_run` with its label `<email> via agent run <run UUID>`.
+
 The audit vocabulary adds `agent.run.started`, written when an agent's run begins and before it
 reads anything. Its actor is the account that asked. `target_type` is `agent_run` and `target_id`
 is the run's UUID. Its metadata is `permissions` (the sorted read permissions the run holds),

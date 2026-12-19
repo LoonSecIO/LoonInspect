@@ -636,6 +636,17 @@ run's own, set where the grant is taken and nowhere else: `actor_type` `agent_ru
 and a label built from the account's email and the run's id (§6.3). No session and no token is
 given that type, whatever its owner names it.
 
+**The names and the sentences (ruled 2026-12-19, #1169).** Kyle ruled them as built:
+
+- the audit action for a run's start is `agent.run.started`;
+- the actor type for a run's reads is `agent_run`, labelled `<email> via agent run <run id>`;
+- a read off the route list answers 403 with *An agent run can read only through the routes its
+  tools name.*;
+- `acting_for` refuses anything but a signed-in session with *Only a signed-in session can ask the
+  agent.*;
+- and it refuses a person with none of the seven permissions with *This account holds none of the
+  read permissions the agent's tools need.*
+
 **Not here.** The route a person asks from, and the page that shows a run, are separate work. A
 grant lives in the memory of the process that runs its run, and the run's reads are made inside
 that process, so nothing here is shared between workers and nothing outlives a restart.
