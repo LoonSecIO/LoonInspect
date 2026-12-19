@@ -9,6 +9,7 @@ here, in order; `test_agent_run_db.py` runs the real ones.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import inspect
 import itertools
@@ -32,6 +33,7 @@ from app.agent.run import ModelTarget
 from app.ai.adapters import ACCOUNT_BUSY, ChatTurn, ToolCall, ToolsRequest, complete_with_tools
 from app.ai.changes_prompt import _CONTROL_TOKENS
 from app.ai.providers import Provider, Wire
+from app.core import ai_activity
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled
 from app.core.context import Actor, reset_actor, set_actor
 from app.core.permissions import ROLE_PERMISSIONS
@@ -751,6 +753,17 @@ async def test_a_fault_that_is_none_of_the_runs_stops_closes_the_work_and_goes_o
         await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL))))
     assert [event[:2] for event in world.of("work")] == [("waiting", None), ("failed", "internal_error")]
     assert "internal_error" not in run.OUTCOMES, "no outcome word: the caller gets the fault itself"
+
+
+def test_every_reason_a_run_writes_on_its_work_row_has_a_label() -> None:
+    """AI Activity shows a piece of work by its outcome and reads no reason. Whatever shows a run's
+    row later needs words for each reason, so a new one fails here until it has a label."""
+    calls = [node for node in ast.walk(ast.parse(inspect.getsource(run))) if isinstance(node, ast.Call)]
+    reasons = [ast.unparse(call.args[5]) for call in calls if getattr(call.func, "id", "") == "_work" and len(call.args) > 5]
+    assert sorted(reasons) == ["'interrupted'", "INTERNAL_ERROR", "None if final in _VERDICTS else stop.outcome"]
+    assert ai_activity.OUTCOMES["interrupted"] == "Interrupted", "the caller went away: AI Activity's own word"
+    assert (run.INTERNAL_ERROR, run.INTERNAL_ERROR_LABEL) == ("internal_error", "Stopped: an unexpected error in LoonInspect")
+    assert all(label for label, _shown in run.OUTCOMES.values()), "a stop's reason is its outcome word"
 
 
 async def test_a_401_from_the_api_ends_the_run_and_makes_no_further_call(world: World) -> None:

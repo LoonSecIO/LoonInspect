@@ -125,6 +125,11 @@ OUTCOMES: dict[str, tuple[str, str | None]] = {
     "apple_model": ("Not run: the agent does not use Apple's on-device model", None),
     "anthropic_route": ("Not run: the agent is off on the Anthropic card", None),
 }
+# The reason on the Work row of a run that raised. It is no outcome word, because the caller gets the
+# exception and no `Run`. Every other reason a run writes is a word above or AI Activity's own
+# `interrupted`, and each of those has a label, so this one has a label too.
+INTERNAL_ERROR = "internal_error"
+INTERNAL_ERROR_LABEL = "Stopped: an unexpected error in LoonInspect"
 # The verdict the last model call's attempt gets. A step that asked for tools gets none.
 _VERDICTS = ("completed", "unsupported", "unusable")
 # A cancelled run's last write, kept until it is done.
@@ -533,7 +538,7 @@ async def run_question(
     except Exception:
         # None of the run's own stops: a fault of the product's own, which stays loud. The row is
         # closed now, where it would wait for its deadline, and the fault goes on to the caller.
-        await _work(tenant, run_id, target, "failed", arrived, "internal_error")
+        await _work(tenant, run_id, target, "failed", arrived, INTERNAL_ERROR)
         raise
     final = OUTCOMES[stop.outcome][1]
     if stop.meter is not None and final in _VERDICTS:
