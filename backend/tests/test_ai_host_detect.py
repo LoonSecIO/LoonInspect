@@ -1,12 +1,21 @@
 """Detecting Docker Desktop on macOS from inside the container (#319): a table over
 the strings a real probe container produced on 2026-09-05, plus the off-Linux path.
+
+And what is read about the Mac that runs `fm serve`, with the three requirements judged from
+it (#1185): each one passing at its minimum, each one failing by itself with its own reason.
+The measurement and the routes are in `tests/test_apple_requirements_db.py`.
 """
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
+from app.ai import host_detect
 from app.ai.host_detect import detect, read_host_detection
+from app.core import apple_requirements as requirements
+from app.core.config import settings
 
 LINUXKIT = "Linux version 6.12.76-linuxkit (root@buildkitsandbox) (gcc (Alpine 15.2.0) 15.2.0, GNU ld (GNU Binutils) 2.45) #1 SMP"
 WSL2 = "Linux version 5.15.167.4-microsoft-standard-WSL2 (root@f9c826d24240)"
@@ -61,17 +70,225 @@ async def test_off_linux_reads_as_unknown_not_as_an_error(tmp_path):
     assert d.alias_resolves is False
 
 
-@pytest.mark.parametrize(
-    ("version", "window"),
-    [("26.0", 4096), ("26.9.1", 4096), ("27.3", 8192), ("27.3.2", 8192), ("27.2", None), ("27.30", None), ("27.4", None)],
-)
-def test_fm_window_belongs_to_the_inference_mac(monkeypatch, version, window):
-    from app.ai import host_detect
+# --- the Mac that runs fm serve, and Apple's three requirements (#1185) --------------------------
 
-    local, remote = "http://127.0.0.1:1976/v1", "https://fixture.invalid/v1"
-    monkeypatch.setattr(host_detect.platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(host_detect.platform, "mac_ver", lambda: (version, (), ""))
-    assert host_detect.apple_system_window(local, "", "") == window
+LOCAL = "http://127.0.0.1:1976/v1"
+ALIAS = "http://host.docker.internal:1976/v1"
+
+
+@pytest.mark.parametrize(
+    ("system", "base_url", "this_mac"),
+    [
+        ("Darwin", LOCAL, True),
+        ("Darwin", "http://localhost:1976/v1", True),
+        ("Darwin", "http://[::1]:1976/v1", True),
+        ("Darwin", "http://127.0.0.1:8080/v1", True),  # fm serve --port: still this Mac.
+        ("Darwin", "http://127.4.5.6:1976/v1", True),
+        ("Darwin", "http://10.0.0.7:1976/v1", False),
+        ("Darwin", "https://mac-mini.example.com/v1", False),
+        ("Darwin", ALIAS, False),
+        ("Linux", LOCAL, False),  # A container's loopback is its own.
+        ("Linux", ALIAS, False),
+    ],
+)
+def test_fm_serve_is_on_this_mac_only_for_a_macos_process_dialling_loopback(monkeypatch, system, base_url, this_mac):
+    monkeypatch.setattr(host_detect.platform, "system", lambda: system)
+    assert host_detect.on_this_mac(base_url) is this_mac
+
+
+async def test_the_chip_is_read_once_and_a_failed_read_is_asked_again(monkeypatch):
+    printed = iter(
+        [
+            subprocess.CompletedProcess([], 1, stdout="", stderr="sysctl: unknown oid"),
+            OSError("no sysctl"),
+            subprocess.CompletedProcess([], 0, stdout="Apple M2 Pro\n", stderr=""),
+        ]
+    )
+    asked = []
+
+    def run(command, **_options):
+        asked.append(command)
+        answer = next(printed)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(host_detect, "_chip", "")
+    monkeypatch.setattr(host_detect.subprocess, "run", run)
+    assert [await host_detect.mac_chip() for _ in range(4)] == ["", "", "Apple M2 Pro", "Apple M2 Pro"]
+    assert asked == [[host_detect.SYSCTL, "-n", "machdep.cpu.brand_string"]] * 3
+
+
+def _stored(card, macos, chip, outcome="at_least"):
+    return requirements.to_store(card, macos, chip, requirements.Measurement(outcome))
+
+
+async def _judged(monkeypatch, *, macos, chip, stored=..., native=True, base_url=LOCAL):
+    """The real judgment for a Mac with this version and chip: read from it when ``native``, stated for
+    ``ALIAS`` otherwise. ``stored`` defaults to a passing measurement taken on that same Mac."""
+    card = requirements.card_of(base_url, None, "system")
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Darwin" if native else "Linux")
+    monkeypatch.setattr(host_detect.platform, "mac_ver", lambda: (macos, ("", "", ""), "arm64"))
+    monkeypatch.setattr(host_detect, "_chip", chip)
+    monkeypatch.setattr(host_detect.subprocess, "run", lambda *_a, **_k: subprocess.CompletedProcess([], 1, "", ""))
+    for name, value in (("endpoint", ALIAS), ("reach", "docker_desktop"), ("version", macos), ("chip", chip)):
+        monkeypatch.setattr(settings, f"apple_fm_host_{name}", "" if native and name != "reach" else value)
+    if stored is ...:
+        stored = _stored(card, macos, chip)
+    return await requirements.judge(card, stored)
+
+
+@pytest.mark.parametrize("native", [True, False])
+@pytest.mark.parametrize(("macos", "chip"), [("27.2", "Apple M2"), ("27.3.1", "Apple M4 Max"), ("28.0", "Apple M10 Ultra")])
+async def test_all_three_met_at_the_minimum_and_above(monkeypatch, real_apple_requirements, native, macos, chip):
+    judged = await _judged(monkeypatch, macos=macos, chip=chip, native=native, base_url=LOCAL if native else ALIAS)
+    assert judged.met and judged.native is native and judged.window_tokens == 8192
+    assert [check.code for check in judged.checks] == ["macos_ok", "chip_ok", "window_ok"]
+    assert {judged.macos.source, judged.chip.source} == {"this_mac" if native else "statement"}
+    assert (judged.macos.value, judged.chip.value) == (macos, chip)
+    assert requirements.refusal(judged) is None
+
+
+@pytest.mark.parametrize(
+    ("facts", "failed", "code", "says"),
+    [
+        ({"macos": "27.1"}, "macos", "macos_too_old", "is on macOS 27.1, and LoonInspect needs 27.2 or later"),
+        ({"macos": "27.0"}, "macos", "macos_too_old", "is on macOS 27.0, and"),
+        ({"macos": "26.4"}, "macos", "macos_too_old", "is on macOS 26.4, and"),
+        ({"macos": "27"}, "macos", "macos_too_old", "is on macOS 27, and"),
+        ({"chip": "Apple M1"}, "chip", "chip_too_old", "has an Apple M1, and LoonInspect needs an M2 or newer M-series chip"),
+        ({"chip": "Apple M1 Max"}, "chip", "chip_too_old", "has an Apple M1 Max, and"),
+        ({"chip": "Apple A18 Pro"}, "chip", "chip_too_old", "has an Apple A18 Pro, and"),  # As ruled: M-series only.
+        ({"chip": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz"}, "chip", "chip_too_old", "has an Intel(R) Core(TM) i9"),
+        (
+            {"outcome": "smaller"},
+            "window",
+            "window_too_small",
+            "refused a request of 8,192 tokens, so its context window is too small",
+        ),
+        ({"stored": None}, "window", "window_not_measured", "its context window has not been measured for this endpoint"),
+        ({"stored": {"tokens": 8192}}, "window", "window_not_measured", "has not been measured"),
+        ({"stored": "8192"}, "window", "window_not_measured", "has not been measured"),
+    ],
+)
+async def test_each_requirement_fails_by_itself_and_names_itself(monkeypatch, real_apple_requirements, facts, failed, code, says):
+    mac = {"macos": "27.2", "chip": "Apple M2"} | {key: facts[key] for key in ("macos", "chip") if key in facts}
+    card = requirements.card_of(LOCAL, None, "system")
+    stored = facts["stored"] if "stored" in facts else _stored(card, **mac, outcome=facts.get("outcome", "at_least"))
+    judged = await _judged(monkeypatch, **mac, stored=stored)
+    assert not judged.met and judged.window_tokens is None
+    # The other two still pass: one check, one reason.
+    assert {check.name: check.state for check in judged.checks if check.state != "pass"} == {
+        failed: "unverified" if code == "window_not_measured" else "fail"
+    }
+    assert getattr(judged, failed).code == code
+    sentence = requirements.refusal(judged)
+    assert sentence.startswith("Nothing was sent to Apple's on-device model: ") and says in sentence
+    assert "Apple Foundation Models card" in sentence and sentence.endswith("LoonInspect does not switch by itself.")
+
+
+@pytest.mark.parametrize(
+    ("native", "macos", "chip", "codes"),
+    [
+        (True, "", "Apple M2", ["macos_unreadable", "chip_ok"]),
+        (True, "Sequoia", "Apple M2", ["macos_unreadable", "chip_ok"]),
+        (True, "27.2", "", ["macos_ok", "chip_unreadable"]),
+        (False, "", "Apple M2", ["macos_not_stated", "chip_ok"]),
+        (False, "27.2", "", ["macos_ok", "chip_not_stated"]),
+        (False, "", "", ["macos_not_stated", "chip_not_stated"]),
+    ],
+)
+async def test_a_version_or_chip_that_cannot_be_read_is_unverified_never_assumed(
+    monkeypatch, real_apple_requirements, native, macos, chip, codes
+):
+    card = requirements.card_of(LOCAL if native else ALIAS, None, "system")
+    # A measurement taken when both were known: it cannot count while either is unknown.
+    judged = await _judged(
+        monkeypatch, macos=macos, chip=chip, native=native, base_url=card.base_url, stored=_stored(card, "27.2", "Apple M2")
+    )
+    assert [check.code for check in judged.checks] == [*codes, "window_not_measured"]
+    assert not judged.met and "could not be verified" in requirements.refusal(judged)
+    assert not requirements.facts_known(card, macos, chip)
+    assert requirements.to_store(card, macos, chip, requirements.Measurement("at_least")) is None
+
+
+@pytest.mark.parametrize(
+    ("then", "now", "still_counts"),
+    [
+        ({}, {}, True),
+        ({"macos": "27.3"}, {"macos": "27.3.1"}, True),  # A patch update keeps the measurement.
+        ({"macos": "27.2"}, {"macos": "27.3"}, False),  # A minor update does not.
+        ({"macos": "27.9"}, {"macos": "28.0"}, False),
+        ({}, {"chip": "Apple M3"}, False),
+        ({}, {"base_url": "http://127.0.0.1:1977/v1"}, False),
+        ({}, {"model": "pcc"}, False),
+        ({"base_url": ALIAS}, {"base_url": ALIAS, "host_reach": "custom"}, False),
+    ],
+)
+def test_a_measurement_counts_only_for_what_it_was_taken_against(real_apple_requirements, then, now, still_counts):
+    def bound(changes):
+        mac = {"base_url": LOCAL, "host_reach": None, "model": "system", "macos": "27.2", "chip": "Apple M2"} | then | changes
+        card = requirements.card_of(mac["base_url"], mac["host_reach"], mac["model"])
+        return card, mac["macos"], mac["chip"]
+
+    stored = _stored(*bound({}))
+    check = requirements.stored_window(stored, requirements.binding(*bound(now)))
+    assert check.code == ("window_ok" if still_counts else "window_not_measured")
+    assert check.measured_at == (stored["measured_at"] if still_counts else None)
+
+
+@pytest.mark.parametrize(
+    ("statement", "counts"),
+    [
+        ({}, True),
+        ({"endpoint": ALIAS + "/"}, True),
+        ({"endpoint": "http://host.docker.internal:1977/v1"}, False),  # A statement about another endpoint.
+        ({"endpoint": ""}, False),
+        ({"reach": "custom"}, False),  # The same address reached another way presents another Host.
+    ],
+)
+async def test_a_statement_counts_only_for_the_endpoint_it_names(monkeypatch, real_apple_requirements, statement, counts):
     monkeypatch.setattr(host_detect.platform, "system", lambda: "Linux")
-    assert host_detect.apple_system_window(local, remote, version) is None
-    assert host_detect.apple_system_window(remote, remote, version) == window
+    stated = {"endpoint": ALIAS, "reach": "docker_desktop", "version": "27.2", "chip": "M2 Pro"} | statement
+    for name, value in stated.items():
+        monkeypatch.setattr(settings, f"apple_fm_host_{name}", value)
+    facts = await requirements.host_facts(requirements.card_of(ALIAS, None, "system"))
+    assert facts == ((False, "27.2", "M2 Pro") if counts else (False, "", ""))
+
+
+async def test_a_mac_that_runs_fm_serve_itself_is_read_and_its_statements_are_ignored(monkeypatch, real_apple_requirements):
+    for name, value in (("endpoint", LOCAL), ("version", "27.3"), ("chip", "Apple M4")):
+        monkeypatch.setattr(settings, f"apple_fm_host_{name}", value)
+    judged = await _judged_as_read(monkeypatch, macos="27.1", chip="Apple M1")
+    assert (judged.native, judged.macos.code, judged.chip.code) == (True, "macos_too_old", "chip_too_old")
+
+
+async def _judged_as_read(monkeypatch, *, macos, chip):
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(host_detect.platform, "mac_ver", lambda: (macos, ("", "", ""), "arm64"))
+    monkeypatch.setattr(host_detect, "_chip", chip)
+    return await requirements.judge(requirements.card_of(LOCAL, None, "system"), None)
+
+
+async def test_every_test_gets_a_stand_in_mac_that_meets_all_three(apple_stand_in):
+    """The stand-in is on unless a test asks otherwise: no version, no chip and no measurement were
+    given here, and the judgment still passes."""
+    assert apple_stand_in is True
+    judged = await requirements.judge(requirements.card_of("https://nowhere.invalid/v1", None, "system"), None)
+    assert judged.met and (judged.macos.value, judged.chip.value) == ("27.2", "Apple M2")
+
+
+async def test_the_stand_in_steps_aside_when_a_test_asks_for_the_real_judgment(
+    monkeypatch, apple_stand_in, real_apple_requirements
+):
+    assert apple_stand_in is False
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Linux")
+    judged = await requirements.judge(requirements.card_of("https://nowhere.invalid/v1", None, "system"), None)
+    assert [check.code for check in judged.checks] == ["macos_not_stated", "chip_not_stated", "window_not_measured"]
+
+
+def test_the_refusal_names_the_card_as_settings_does():
+    from app.ai.providers import Provider
+    from app.api.ai import CARD_LABELS
+
+    assert f"the {CARD_LABELS[Provider.apple_fm]} card" in requirements._REFUSAL

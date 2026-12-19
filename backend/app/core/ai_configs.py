@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -204,6 +204,29 @@ async def save_config(
         raise KeySavedForAnotherUrl(provider.value)
     await db.commit()
     return SavedConfig(*row)
+
+
+async def keep_window(db: AsyncSession, provider: Provider, *, base_url: str, model: str, host_reach: str, window: dict) -> bool:
+    """Write ``verified_window`` alone, and only while the row still names the endpoint the window
+    was measured against. False when a Save moved the card meanwhile, and nothing was written.
+
+    Not a Save: ``updated_at`` and ``updated_by`` say when an admin last stood behind the settings,
+    and a feature compares that stamp to notice a Save made while it waited (Explain, patch-plan
+    research). So the stamp is written back as it stands, which also keeps the column's own
+    on-update default from moving it."""
+    same_reach = func.coalesce(AIProviderConfig.host_reach, effective_reach(provider, None)) == host_reach
+    result = await db.execute(
+        update(AIProviderConfig)
+        .where(
+            AIProviderConfig.provider == provider.value,
+            AIProviderConfig.base_url == base_url,
+            AIProviderConfig.model == model,
+            same_reach,
+        )
+        .values(verified_window=window, updated_at=AIProviderConfig.updated_at)
+    )
+    await db.commit()
+    return bool(result.rowcount)
 
 
 async def delete_config(db: AsyncSession, provider: Provider) -> bool:

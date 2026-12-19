@@ -1110,6 +1110,133 @@
         "title": "ApiTokenOut",
         "type": "object"
       },
+      "AppleCheckOut": {
+        "description": "One of the Apple card's three requirements (app.core.apple_requirements). ``code`` names the\nline the card shows; the words are the page's.",
+        "properties": {
+          "code": {
+            "enum": [
+              "macos_ok",
+              "macos_too_old",
+              "macos_unreadable",
+              "macos_not_stated",
+              "chip_ok",
+              "chip_too_old",
+              "chip_unreadable",
+              "chip_not_stated",
+              "window_ok",
+              "window_not_measured",
+              "window_too_small"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "measuredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measuredat"
+          },
+          "name": {
+            "enum": [
+              "macos",
+              "chip",
+              "window"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "this_mac",
+                  "statement"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "fail",
+              "unverified"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "state"
+        ],
+        "title": "AppleCheckOut",
+        "type": "object"
+      },
+      "AppleRequirementsOut": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/AppleCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "measurementError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurementerror"
+          },
+          "met": {
+            "title": "Met",
+            "type": "boolean"
+          },
+          "native": {
+            "title": "Native",
+            "type": "boolean"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checks",
+          "met",
+          "native",
+          "saved"
+        ],
+        "title": "AppleRequirementsOut",
+        "type": "object"
+      },
       "ApplicationListResponse": {
         "description": "The list envelope every paged endpoint shares (#137): the page's rows, the count\nacross every page, and the page and page size that produced them, echoed so a client\nnever has to remember what it asked for.",
         "properties": {
@@ -23337,6 +23464,50 @@
           }
         },
         "summary": "Ai Activity Live",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/system/ai/apple/requirements": {
+      "get": {
+        "description": "The three checks as the saved Apple card stands, or as the card's defaults stand when none\nis saved. Reads this Mac or the operator's statements and the stored measurement; sends nothing.",
+        "operationId": "read_apple_requirements_api_system_ai_apple_requirements_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppleRequirementsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Apple Requirements",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/system/ai/apple/requirements/check": {
+      "post": {
+        "description": "Check requirements: read the version and chip again, measure the window through `fm serve`\nwith made-up words, and keep the result on the saved card. The order is the test box's: the\nURL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is\nmeasured only once the version and chip are known, since a measurement counts only for them.",
+        "operationId": "check_apple_requirements_api_system_ai_apple_requirements_check_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppleRequirementsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Check Apple Requirements",
         "tags": [
           "ai"
         ]
