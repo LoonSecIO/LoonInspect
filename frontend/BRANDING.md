@@ -48,7 +48,7 @@ Per-feature charts and explicit severity colors are not globally recolored: thei
 domain meaning and labels must be reviewed before any future semantic migration.
 
 Existing feature filter forms still include placeholder-only fields, and some timestamp
-labels use the browser's locale without a written timezone. These predate this change;
+labels show a time without a written timezone. These predate this change;
 this shared-shell rollout does not claim full interface-guide compliance for every
 feature. They need a separate field-label/time-display pass so established filtering
 and date meaning are reviewed together. New sign-in controls retain persistent labels.

@@ -16,6 +16,7 @@ import { FleetTitleHistory } from "@/features/fleetCatalog/FleetTitleHistory";
 import type { MigrationDetail, MigrationImpact } from "@/features/fleetCatalog/migrationTypes";
 import { policySummary } from "@/features/fleetCatalog/portfolioView";
 import { useLocale } from "@/i18n/LocaleContext";
+import { handFocus } from "@/lib/handFocus";
 
 const link = "font-medium text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary";
 const card = "space-y-3 rounded-xl border bg-card p-5";
@@ -104,6 +105,8 @@ function DetailBody({ data, opened, onHistoryRead }: { data: MigrationDetail; op
   // some version can have, which `identity_review` rules out; the evidence section says #899's reason otherwise.
   const comparable = candidate && data.installedMacs > 0 && data.impactUnavailable !== "identity_review" ? candidate : undefined;
   const choose = (version: string) => { setTarget(version); comparison.current?.scrollIntoView?.({ block: "start" }); comparison.current?.focus({ preventScroll: true }); };
+  // The reset is inside the comparison it replaces, and goes with it: its focus stays on the box, where Compare puts it (#1195).
+  const reset = () => { handFocus(comparison.current, comparison.current, { preventScroll: true }); setTarget(null); };
   // The pilot line words the page's own impact, so Fleet's latest whatever target the panel shows; with none, the panel or the
   // evidence section says why.
   const pilot = ({ olderMacs: older, unknownMacs: unknown, targetVersion: version }: MigrationImpact) => older > 0 ? words.pilotBelow(count(older), older === 1, version)
@@ -147,7 +150,7 @@ function DetailBody({ data, opened, onHistoryRead }: { data: MigrationDetail; op
     </section>
     {comparable ? <div ref={comparison} tabIndex={-1} className="scroll-mt-[var(--app-chrome-h,4.25rem)] space-y-4"><FleetTargetComparison key={target ?? comparable.latestVersion} kind={opened.kind}
       id={opened.id} slug={comparable.slug} scope={fleetScopeQuery(opened.list)} version={target ?? comparable.latestVersion} latest={comparable.latestVersion}
-      initial={data} latestAssessment={assessment} onReset={() => setTarget(null)} /></div>
+      initial={data} latestAssessment={assessment} onReset={reset} /></div>
       : data.installedMacs > 0 && <BuildEvidence assessment={assessment} reason={data.impactUnavailable && words.impactUnavailable(data.impactUnavailable, candidate?.latestVersion ?? "")} />}
     {candidate && <section className={card}><h3 className={heading}>{words.versions}</h3>
       <FleetTitleHistory key={candidate.slug} slug={candidate.slug} canRead={canRead} onRead={onHistoryRead} detail onSelectVersion={comparable ? choose : undefined} /></section>}

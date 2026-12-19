@@ -35,7 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.adapters import MAX_MODEL_ID_CHARS, AdapterError, CompletionRequest, complete, list_models, pinned_window
-from app.ai.host_detect import apple_system_window, is_native_mac_app, read_host_detection
+from app.ai.host_detect import is_native_mac_app, read_host_detection
 from app.ai.providers import (
     ANTHROPIC_MODELS,
     APPLE_FM_MODELS,
@@ -52,12 +52,15 @@ from app.ai.providers import (
     hostname_for,
     presented_host,
 )
+from app.core import apple_requirements
 from app.core.ai import AIConsentMissing, AIFeaturesDisabled, metadata_admission, require_ai
 from app.core.ai_activity import activity_report, live_report
 from app.core.ai_configs import (
     KeySavedForAnotherUrl,
     SavedConfig,
     delete_config,
+    get_config,
+    keep_window,
     keeps_key,
     list_configs,
     save_config,
@@ -66,7 +69,6 @@ from app.core.ai_configs import (
 from app.core.ai_usage import RETENTION_DAYS, accepted, recorder, usage_report
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
-from app.core.config import settings as deployment
 from app.core.database import get_db
 from app.core.egress import (
     BlockedBaseUrl,
@@ -88,6 +90,8 @@ from app.schemas.ai import (
     AIModelsOut,
     AITestIn,
     AITestOut,
+    AppleCheckOut,
+    AppleRequirementsOut,
     HostDetectionOut,
     HostReachOut,
     OllamaPreviewIn,
@@ -104,6 +108,9 @@ AI_CONFIG_FEATURE = "ai_config"
 # The two reads Settings > AI opens with: on-pod work like a Save, gated the same way (#402).
 AI_PROVIDER_TABLE_FEATURE = "ai_provider_table"
 AI_HOST_DETECTION_FEATURE = "ai_host_detection"
+# Reading the Apple card's three requirements: on-pod work too. Measuring the window is not, and
+# asks the whole gate under its own name (app.core.apple_requirements.FEATURE).
+AI_APPLE_REQUIREMENTS_FEATURE = "ai_apple_requirements"
 DISCLOSED_FIELDS = ("prompt_text",)
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high")
 
@@ -139,6 +146,11 @@ APPLE_FM_SYSTEM_ONLY = (
     f"Apple's servers, not on this Mac. An admin saves the {CARD_LABELS[Provider.apple_fm]} card again in "
     "Settings › AI with the model system."
 )
+APPLE_CARD_NOT_SAVED = (
+    f"The {CARD_LABELS[Provider.apple_fm]} card is not saved in Settings › AI. Save it, then choose Check requirements."
+)
+# Shown after "LoonInspect could not measure the context window:" on the card.
+APPLE_CARD_MOVED = "The card was saved with other settings while the measurement ran, so its result was not kept."
 
 
 def _bounded_key(api_key: str | None) -> None:
@@ -243,13 +255,17 @@ async def selected_window(db, config, selection, base, destination, host, transp
     if window is not None:
         return window
     if provider is Provider.apple_fm:
-        if host != presented_host(HostReach(deployment.apple_fm_host_reach), base):
-            return None
-        return apple_system_window(base, deployment.apple_fm_host_endpoint, deployment.apple_fm_host_version)
+        # `fm serve` lists no window, so the Apple card's is the one LoonInspect measured for it,
+        # and only while all three requirements hold (#1185).
+        card = apple_requirements.card_of(base, config.host_reach, model)
+        return (await apple_requirements.judge(card, config.verified_window)).window_tokens
     return (matching_window(config, base, model, host) or {}).get("tokens")
 
 
 def matching_window(config, base, model, host):
+    if Provider(config.provider) is Provider.apple_fm:
+        # The Apple card keeps a measurement there, which app.core.apple_requirements alone reads.
+        return None
     confirmed = config.verified_window or {}
     bound_host = presented_host(effective_reach(config.provider, confirmed.get("host_reach")), base)
     identity = (confirmed.get("base_url"), confirmed.get("model"), bound_host)
@@ -391,6 +407,13 @@ async def test_endpoint(payload: AITestIn, db: AsyncSession = Depends(get_db)) -
     wire, base_url, destination, host_header = await judged_endpoint(
         payload.provider, payload.host_reach, payload.base_url, carries_key=bool(payload.api_key)
     )
+    if payload.provider is Provider.apple_fm:
+        # Apple's three requirements, judged for the endpoint this test names against the measurement
+        # the saved card holds: refused before the gate writes a row, and nothing is sent (#1185).
+        stored = await saved_config(db, Provider.apple_fm)
+        await apple_requirements.refuse_unless_met(
+            apple_requirements.card_of(base_url, payload.host_reach, payload.model), stored.verified_window if stored else None
+        )
 
     selection = await select_model(
         db,
@@ -588,7 +611,9 @@ async def save_provider_config(
             api_key=payload.api_key,
             clear_key=payload.clear_key,
             verified_window={**window.model_dump(), "base_url": base_url} if window else None,
-            update_window="verified_window" in payload.model_fields_set,
+            # The Apple card's window is a measurement, never the client's to set or to clear: a Save
+            # that keeps the endpoint keeps it, and one that moves the endpoint drops it (`save_config`).
+            update_window=provider is not Provider.apple_fm and "verified_window" in payload.model_fields_set,
             updated_by=principal.account.email,
             ollama_policy=payload.ollama_policy.model_dump() if payload.ollama_policy else None,
             service_label=payload.service_label,
@@ -619,6 +644,112 @@ async def delete_provider_config(provider: Provider, db: AsyncSession = Depends(
     if not await delete_config(db, provider):
         raise HTTPException(status_code=404, detail=f"No saved config for {provider.value}.")
     audit(AuditAction.AI_CONFIG_REMOVED, target_type="ai_provider_config", target_id=provider.value, provider=provider.value)
+
+
+# --- Apple's three requirements (#1185) ---------------------------------------------------
+
+
+def _requirements_out(saved: bool, requirements, measurement_error: str | None = None) -> AppleRequirementsOut:
+    return AppleRequirementsOut(
+        saved=saved,
+        met=requirements.met,
+        native=requirements.native,
+        checks=[
+            AppleCheckOut(
+                name=check.name,
+                state=check.state,
+                code=check.code,
+                value=check.value,
+                source=check.source,
+                measured_at=check.measured_at,
+            )
+            for check in requirements.checks
+        ],
+        measurement_error=measurement_error,
+    )
+
+
+@router.get(
+    "/apple/requirements",
+    response_model=AppleRequirementsOut,
+    dependencies=[Depends(require(Permission.SYSTEM_READ))],
+)
+async def read_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleRequirementsOut:
+    """The three checks as the saved Apple card stands, or as the card's defaults stand when none
+    is saved. Reads this Mac or the operator's statements and the stored measurement; sends nothing."""
+    await _flag_or_409(db, AI_APPLE_REQUIREMENTS_FEATURE)
+    return await _apple_reading(db)
+
+
+async def _apple_reading(db: AsyncSession, measurement_error: str | None = None) -> AppleRequirementsOut:
+    """The Apple card as it is saved now, judged. Both routes answer with this, so what Check
+    requirements returns is what the next read returns, plus why a measurement did not finish."""
+    stored = await saved_config(db, Provider.apple_fm)
+    if stored is not None:
+        card = apple_requirements.card_of(stored.base_url, stored.host_reach, stored.model)
+    else:
+        defaults = DEFAULTS[Provider.apple_fm]
+        base = defaults.base_url.format(host="127.0.0.1") if is_native_mac_app() else default_base_url(Provider.apple_fm)
+        card = apple_requirements.card_of(base, None, defaults.model)
+    requirements = await apple_requirements.judge(card, stored.verified_window if stored else None)
+    return _requirements_out(stored is not None, requirements, measurement_error)
+
+
+@router.post(
+    "/apple/requirements/check",
+    response_model=AppleRequirementsOut,
+    dependencies=[Depends(require(Permission.SYSTEM_WRITE))],
+)
+async def check_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleRequirementsOut:
+    """Check requirements: read the version and chip again, measure the window through `fm serve`
+    with made-up words, and keep the result on the saved card. The order is the test box's: the
+    URL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is
+    measured only for a Mac whose version and chip both pass: one already known to fail, or one
+    whose version or chip is unknown, is sent nothing, and the answer says which line to fix."""
+    await _flag_or_409(db, AI_APPLE_REQUIREMENTS_FEATURE)
+    config = await get_config(db, Provider.apple_fm)
+    if config is None:
+        raise HTTPException(status_code=409, detail=APPLE_CARD_NOT_SAVED)
+    _model_accepted(Provider.apple_fm, config.model)
+    wire, base_url, destination, host_header = await judged_endpoint(
+        Provider.apple_fm,
+        HostReach(config.host_reach) if config.host_reach else None,
+        config.base_url,
+        carries_key=bool(config.api_key_encrypted),
+    )
+    card = apple_requirements.card_of(base_url, config.host_reach, config.model)
+    _, macos, chip = await apple_requirements.host_facts(card)
+    measurement_error = None
+    if apple_requirements.may_measure(macos, chip):
+        try:
+            measurement = await apple_requirements.measure(
+                db,
+                card,
+                config,
+                wire=wire,
+                destination=destination,
+                host=host_header,
+                key=config.api_key_encrypted,
+                transport=transport_override,
+            )
+        except (AIFeaturesDisabled, AIConsentMissing) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        outcome, measurement_error = measurement.outcome, measurement.reason
+        record = apple_requirements.to_store(card, macos, chip, measurement)
+        if record is not None and not await keep_window(
+            db, Provider.apple_fm, base_url=card.base_url, model=card.model, host_reach=card.host_reach, window=record
+        ):
+            # A Save moved the card while its window was being measured. Nothing was kept, and the
+            # answer and the audit record both say so, where the verdict would be read as stored.
+            outcome, measurement_error = "not_kept", APPLE_CARD_MOVED
+        audit(
+            AuditAction.AI_APPLE_REQUIREMENTS_CHECKED,
+            target_type="ai_endpoint",
+            target_id=destination,
+            provider=Provider.apple_fm.value,
+            outcome=outcome,
+        )
+    return await _apple_reading(db, measurement_error)
 
 
 @router.get("/usage", dependencies=[Depends(require(Permission.SYSTEM_READ))])

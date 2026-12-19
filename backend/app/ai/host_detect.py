@@ -36,6 +36,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from app.core.config import settings
 
@@ -220,15 +221,59 @@ async def read_host_detection(
     return detect(_read(proc_version_path), _read(cpuinfo_path), alias_resolves=alias_resolves)
 
 
-def apple_system_window(base_url: str, setup_endpoint: str, setup_version: str) -> int | None:
-    """Read the native inference Mac, or the operator's version for this exact fm serve endpoint."""
-    native = {"http://127.0.0.1:1976/v1", "http://[::1]:1976/v1", "http://localhost:1976/v1"}
-    if platform.system() == "Darwin" and base_url in native:
-        version = platform.mac_ver()[0]
-    elif base_url == setup_endpoint.rstrip("/"):
-        version = setup_version
-    else:
-        return None
-    if re.fullmatch(r"27\.3(?:\.[0-9]+)?", version):
-        return 8192
-    return 4096 if re.fullmatch(r"26(?:\.[0-9]+){0,2}", version) else None
+# --- the Mac that runs fm serve (#1185) ---------------------------------------------------------
+#
+# Apple's on-device model is offered only where the Mac that runs `fm serve` meets three
+# requirements (``app.core.apple_requirements`` holds the rule and its words). Two of them are
+# facts about that Mac, read here when this process runs on it. `fm serve` itself reports
+# neither: measured on macOS 27.3 (2026-12-19), ``/health`` and ``/v1/models`` carry no macOS
+# version, no chip and no context window. A container cannot read them either: under Docker
+# Desktop ``/proc/cpuinfo`` shows Apple's implementer id and ``CPU part : 0x000`` on every Apple
+# silicon Mac, so the operator states them there.
+
+SYSCTL = "/usr/sbin/sysctl"
+_SYSCTL_TIMEOUT_SECONDS = 5.0
+_chip = ""
+
+
+def on_this_mac(base_url: str) -> bool:
+    """Whether `fm serve` at ``base_url`` runs on the Mac this process runs on: a macOS process
+    dialling a loopback address, whatever the port. A container's loopback is its own."""
+    if platform.system() != "Darwin":
+        return False
+    host = urlsplit(base_url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return _plain(ipaddress.ip_address(host)).is_loopback
+    except ValueError:
+        return False
+
+
+def mac_version() -> str:
+    """This Mac's macOS version as ``sw_vers -productVersion`` prints it, or "" when unreadable."""
+    return platform.mac_ver()[0].strip()
+
+
+def _read_chip() -> str:
+    try:
+        done = subprocess.run(
+            [SYSCTL, "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            timeout=_SYSCTL_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+async def mac_chip() -> str:
+    """This Mac's chip as ``sysctl -n machdep.cpu.brand_string`` prints it (``Apple M4 Max`` on
+    the Mac this was written on), or "" when unreadable. Kept for the life of the process once
+    read, since a chip does not change under a running program; a failed read is asked again."""
+    global _chip
+    if not _chip:
+        _chip = await asyncio.to_thread(_read_chip)
+    return _chip

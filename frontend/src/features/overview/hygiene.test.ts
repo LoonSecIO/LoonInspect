@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "@/features/mdm/types";
+import { de } from "@/i18n/de";
+import { en } from "@/i18n/en";
 import {
   RECENT_RUNS_LIMIT,
   STALE_CHECK_IN_DAYS,
@@ -47,6 +49,11 @@ describe("coveragePercent", () => {
     expect(coveragePercent(214, 275)).toBe(78);
     expect(coveragePercent(0, 10)).toBe(0);
     expect(coveragePercent(0, 0)).toBeNull();
+  });
+
+  it("is written with the percent sign each language uses", () => {
+    expect(en.overview.hygiene.coverageCount(214, 275, 78)).toBe("214 of 275 matched installs on latest (78%)");
+    expect(de.overview.hygiene.coverageCount(214, 275, 78)).toBe("214 von 275 zugeordneten Installationen aktuell (78 %)");
   });
 });
 

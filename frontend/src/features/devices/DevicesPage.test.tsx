@@ -99,3 +99,13 @@ it("dates the check-in chip in German and heads the inventory column Letzte Inve
     localStorage.removeItem("locale");
   }
 });
+
+it("rings a focused filter select with an outline, which WebKit paints where it drops the ring's shadow (#1163)", () => {
+  open("");
+  const selects = [...screen.getByText(c.filters, { exact: false }).closest("details")!.querySelectorAll("select")];
+  expect(selects).toHaveLength(3);
+  for (const select of selects) {
+    expect(select.className).toContain("focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring");
+    expect(select.className).not.toMatch(/outline-none|ring-/);
+  }
+});
