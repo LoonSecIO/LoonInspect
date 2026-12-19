@@ -82,6 +82,31 @@ def most(values: Sequence[float]) -> str:
     return shown(max(values)) if values else "–"
 
 
+def reading(runs: Sequence[dict]) -> tuple[int, list[tuple[int, float]], list[float]]:
+    """Where these runs' seconds went: how many model calls the server's cache was read for; each first
+    call of a run that found none of its prompt held, as its run's place after the load and its
+    seconds; and tokens read a second, over the calls that read 1,500 tokens or more."""
+    calls = [(run, n, call) for run in runs for n, call in enumerate(run["calls"]) if "cache_held" in call]
+    cold = [(run["place"], call["seconds"]) for run, n, call in calls if n == 0 and call["cache_held"] == 0]
+    rates = [
+        new / call["seconds"]
+        for _, _, call in calls
+        if (new := call["prompt_tokens"] - call["cache_held"]) >= 1500 and call["seconds"]
+    ]
+    return len(calls), cold, rates
+
+
+def spans(places: Iterable[int]) -> str:
+    """Places written as spans: 1, 2, 3 and 7 are a span from 1 to 3, and 7."""
+    runs: list[list[int]] = []
+    for place in sorted(set(places)):
+        if runs and place == runs[-1][1] + 1:
+            runs[-1][1] = place
+        else:
+            runs.append([place, place])
+    return ", ".join(str(first) if first == last else f"{first}–{last}" for first, last in runs) or "–"
+
+
 def high(values: Sequence[float]) -> float:
     """The 95th percentile by nearest rank: of twenty values or fewer, the largest."""
     return sorted(values)[-(-95 * len(values) // 100) - 1]
@@ -127,7 +152,7 @@ def stray(run: dict) -> bool:
 
 def report(data: dict[str, Any]) -> str:
     runs, windows, env, spike = data["runs"], data["windows"], data["environment"], data["spike"]
-    models = list(dict.fromkeys(run["model"] for run in runs))
+    models = sorted({run["model"] for run in runs}, key=name)  # the same order whichever files are kept
     arms = [arm for arm in dict.fromkeys(run["arm"] for run in runs) if arm != "baseline"]
     base = of(runs, arm="baseline")
     caps = env["caps"] if env else {}
@@ -639,6 +664,47 @@ def report(data: dict[str, Any]) -> str:
             "largest growth a call",
             "the check's line",
             "model calls that fit under it at the medians",
+        ),
+        rows,
+    )
+
+    out += [
+        "Where a run's seconds go. A model call reads the part of its prompt the server does not already hold. "
+        "`Nothing held` is a run's first call that found none of its prompt in the server's cache, and its place is where "
+        "in a pass that run was asked, counting from the load. A first call the clock stopped has no reading and is not "
+        "counted. The reading rate is over the calls that read 1,500 tokens or more.",
+        "",
+    ]
+    rows = []
+    for arm, model in ((arm, model) for arm in ["baseline", *arms] for model in models):
+        if not (asked := of(runs, arm=arm, model=model)):
+            continue
+        calls, cold, rates = reading(asked)
+        took = [seconds for _, seconds in cold]
+        rows.append(
+            (
+                arm,
+                name(model),
+                calls,
+                f"{len(cold)} of {len(asked)} runs",
+                spans(place for place, _ in cold),
+                f"{shown(min(took))} to {shown(max(took))}" if took else "–",
+                len(rates),
+                shown(round(statistics.median(rates))) if rates else "–",
+                f"{shown(round(min(rates)))} to {shown(round(max(rates)))}" if rates else "–",
+            )
+        )
+    out += table(
+        (
+            "arm",
+            "model",
+            "model calls",
+            "first calls with nothing held",
+            "their runs' places after the load",
+            "their seconds",
+            "calls that read 1,500 tokens or more",
+            "median tokens read a second",
+            "least to most",
         ),
         rows,
     )

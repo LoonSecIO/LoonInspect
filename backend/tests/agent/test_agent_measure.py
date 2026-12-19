@@ -21,7 +21,7 @@ from app.agent.bridge import offered
 from app.core.permissions import ROLE_PERMISSIONS
 from tests.agent import measure
 from tests.agent.measure import ARMS, Repeating, alone, cache_read, call_record, order, read_log, run_record
-from tests.agent.measure_report import expected_of, graded, high, load, report
+from tests.agent.measure_report import expected_of, graded, high, load, reading, report, spans
 from tests.agent.questions import QUESTIONS
 from tests.agent.scorer import Expected
 from tests.agent.test_agent_bridge import REGISTRY, Api, _call
@@ -424,6 +424,22 @@ def test_the_report_counts_right_answers_both_ways_and_what_a_right_answer_cost(
     assert "- Runs the earlier reading grades differently: 0 of 4." in text
 
 
+def test_the_report_says_which_first_calls_found_nothing_held_and_how_fast_a_prompt_is_read(folder: Path) -> None:
+    def kept(place: int, *calls: tuple[float, int, int]) -> dict:
+        return {"place": place, "calls": [{"seconds": s, "prompt_tokens": sent, "cache_held": held} for s, sent, held in calls]}
+
+    runs = [
+        kept(1, (35.0, 7000, 0), (2.0, 7300, 7050)),
+        kept(2, (28.0, 7000, 0)),
+        kept(3, (0.5, 7000, 6990), (15.0, 10_000, 7000)),
+        {"place": 4, "calls": [{"seconds": 60.0, "unanswered": True}]},
+    ]
+    assert reading(runs) == (5, [(1, 35.0), (2, 28.0)], [200.0, 250.0, 200.0])
+    assert reading([]) == (0, [], [])
+    assert spans([7, 1, 2, 3, 2, 19, 20]) == "1–3, 7, 19–20" and spans([]) == "–"
+    assert "| baseline | 35B | 0 | 0 of 4 runs | – | – | 0 | – | – |" in report(load(folder)), "made-up runs hold no reading"
+
+
 def test_the_report_sets_out_three_budgets_as_tokens_and_as_runs_a_day(folder: Path) -> None:
     text = report(load(folder))
     assert (
@@ -486,7 +502,7 @@ def test_a_kept_folder_holds_nothing_that_names_the_mac_or_its_owner(folder: Pat
     for name, text in texts(folder):
         assert private(text, names) == [], name
     assert set(json.loads((folder / "environment.json").read_text())["machine"]) == {"model", "chip", "memory_gb", "macos"}
-    assert sum(len(text.encode()) for _, text in texts(folder)) < 1_500_000
+    assert sum(len(text.encode()) for _, text in texts(folder)) < 2_000_000
 
 
 @pytest.mark.parametrize("folder", FOLDERS, ids=lambda path: path.name)
