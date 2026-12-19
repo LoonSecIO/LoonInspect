@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 from types import SimpleNamespace
 from typing import Any
@@ -86,15 +87,26 @@ async def made_up(tenant_ready):
             await read.close()
 
 
+def _nesting(value: Any) -> int:
+    inside = value.values() if isinstance(value, dict) else value if isinstance(value, list) else None
+    return 0 if inside is None else 1 + max(map(_nesting, inside), default=0)
+
+
 async def test_each_listed_tool_answers_one_object_within_a_block(made_up) -> None:
     run, reduced = ToolBridge(made_up.operator), {}
     for name in bridge.AGENT_TOOLS:
         arguments = made_up.arguments.get(name, {})
-        assert isinstance(await made_up.read.call(name, **arguments), dict), f"{name} no longer answers an object"
+        whole = await made_up.read.call(name, **arguments)
+        assert isinstance(whole, dict), f"{name} no longer answers an object"
+        # The bridge's limits on its own work are for results no tool gives. On this fleet the largest
+        # costs a twentieth of what is walked at all, and the deepest nests six of the sixteen.
+        walk = bridge._Walk()
+        bridge._plain(whole, walk)
+        assert (bridge._WALK - walk.left) * 8 <= bridge._WALK and _nesting(whole) * 2 <= bridge._DEPTH, name
         outcome = await run.call(_call(name, **arguments))
         assert outcome.ok, (name, outcome.reason, outcome.message)
         assert json.loads(outcome.block) == outcome.data and outcome.block_bytes <= BLOCK_BYTES, name
-        assert "<" not in outcome.block and ">" not in outcome.block, name
+        assert "<" not in outcome.block and ">" not in outcome.block and not re.search(r"\[[/A-Z]", outcome.block), name
         assert (outcome.omitted, outcome.disclosure) == (0, TOOLS[name].disclosure), name
         if outcome.ran.get("page_size", bridge.AGENT_PAGE_SIZE) < bridge.AGENT_PAGE_SIZE:
             reduced[name] = outcome.ran["page_size"]
@@ -104,7 +116,7 @@ async def test_each_listed_tool_answers_one_object_within_a_block(made_up) -> No
 
 @pytest.mark.parametrize("name", ["list_devices", "list_changes", "search_catalog"])
 async def test_the_pages_of_a_list_hold_every_row_once(made_up, name) -> None:
-    rows = [bridge._plain(row) for row in await made_up.read.every(name)]
+    rows = [bridge._plain(row, bridge._Walk()) for row in await made_up.read.every(name)]
     run = ToolBridge(made_up.operator)
     outcome = await run.call(_call(name))
     read = list(outcome.data["items"])
