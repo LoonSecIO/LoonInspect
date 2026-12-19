@@ -2777,6 +2777,19 @@ is available to the organization or an administrator enables the listing overrid
     is neither, and is ours — report the app and version, its findings count, and the
     Mac's four clocks.
 
+13. **The page says it checked only some of the installed builds, or the lists look short.** The
+    line above the search box counts installed builds, not findings: how many the answering
+    corpus could check, and how many have no verdict. A build with no verdict is *outside the
+    corpus*, which is not a clean result, and it appears in none of the ranked lists. **List
+    them** opens those builds; where the action is offered, **Request coverage** on a row asks
+    LoonSec to add its title (§21). *The number of builds this corpus covers could not be read*
+    means that one read failed while the lists did not: reload the page. **Macs** under *Popular
+    filters* opens the device filter from Devices › Applications (`device:read`); once applied,
+    the line, every list and each row's **Macs** count are read inside it, and the address
+    carries it as `deviceScope`. *By the numbers* is the nightly capture for every Mac and is
+    not narrowed. Its finding figures count one per Mac, app and finding at each Mac's last
+    inventory, so they do not equal a sum of the rows' build counts.
+
 **V.** The page says *being judged against it* more than an hour after the corpus date
 moved, with the tier on and the hourly refresh running. Report the date the banner shows,
 what **Refresh** on the Catalog tab did, and `docker compose logs app --since 2h |

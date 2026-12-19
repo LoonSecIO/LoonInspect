@@ -14,6 +14,8 @@ import { SearchBox } from "@/features/vulnerabilities/SearchBox";
 import type { AppChip, NumbersRead, PostureRow } from "@/features/vulnerabilities/pageBands";
 import { NUMBER_KEYS, VULN_KEYS, agedList, emptySays, exploreByApp, listQuery, payoffList, planNumbers, readNumbers } from "@/features/vulnerabilities/pageBands";
 import { findingsCopy } from "./findingsCopy";
+import { appliedScope, useCoverage } from "./coverage";
+import { Coverage, DeviceFilter } from "./FindingsScope";
 import { pageView, type Load } from "@/features/vulnerabilities/pageView";
 import { ReportMatch, RequestCoverage } from "@/features/submissions/SubmissionDialog";
 import { useIntelligenceStore } from "@/features/system/intelligenceStore";
@@ -36,7 +38,11 @@ import type { Translations } from "@/i18n/en";
  * easily patchable (#532 — what an update would close, times the Macs it reaches) and longest
  * exposed. The search box and its **AI** lever are `SearchBox.tsx` (#533, #534): with the lever
  * on the box holds a question, and the `q` below comes from the answer it applied rather than
- * from what is typed. Nothing counts the fleet per request and nothing sums a band (§4g).
+ * from what is typed. Nothing sums a band and nothing sums findings across builds (§4g).
+ *
+ * Above the lists, one sentence says how many installed builds the corpus checked and how many
+ * have no verdict, and a device filter narrows every list to some Macs (`FindingsScope.tsx`). Both
+ * count builds, from totals one response already carries.
  */
 
 const TOP = 10;
@@ -61,6 +67,12 @@ const NO_PERMISSIONS: string[] = [];
 
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1 text-sm ${on ? "border-foreground bg-foreground text-background" : "hover:bg-muted"}`;
+/** A filter move keeps the device filter: a chip or an answer replaces the list filters, and whose
+ *  Macs are being read is not one of them. */
+function inScope(next: URLSearchParams, scope: string | undefined): URLSearchParams {
+  if (scope !== undefined) next.set("deviceScope", scope);
+  return next;
+}
 const recordHref = (entry: CatalogEntry) => `/devices/applications/${encodeURIComponent(entry.appHash)}`;
 const exposedDays = (entry: CatalogEntry, t: Translations) =>
   entry.vuln.assessment === "covered" && entry.vuln.daysOldestPublished.total !== null ? t.vulnerabilities.days(entry.vuln.daysOldestPublished.total) : "—";
@@ -190,6 +202,10 @@ export function VulnerabilitiesPage() {
   // somebody can send. The chip writes `order=payoff` and the filter carries its own ranking, so
   // an address that lost the order on the way is still this list and not *Most exposed* twice.
   const jamf = params.get("jamf") === "unmatched" ? "unmatched" : null;
+  // The device filter, in the address as Devices › Applications spells it. Every list below and the
+  // coverage line are read inside it; the nightly figures at the foot are not, and say so.
+  const scope = appliedScope(params);
+  const canScope = useHasPermission(PERMISSIONS.DEVICE_READ);
   const byPayoff = payoffList(vuln);
   const permissions = useAuthStore((state) => state.user?.permissions ?? NO_PERMISSIONS);
   const plansNumbers = useMemo(() => planNumbers(permissions), [permissions]);
@@ -201,9 +217,9 @@ export function VulnerabilitiesPage() {
   // the effect's whole dependency array — the frontend rule in CONTRIBUTING.md, and the
   // reason it is there (#479). From inside the effect's timer it would land a debounce late,
   // so the previous answer would paint as settled under the new term for all 300ms.
-  const [asked, setAsked] = useState({ term: search, vuln, band, byAge, byPayoff, jamf, expanded, page });
-  if (asked.term !== search || asked.vuln !== vuln || asked.band !== band || asked.byAge !== byAge || asked.byPayoff !== byPayoff || asked.jamf !== jamf || asked.expanded !== expanded || asked.page !== page) {
-    setAsked({ term: search, vuln, band, byAge, byPayoff, jamf, expanded, page });
+  const [asked, setAsked] = useState({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page });
+  if (asked.term !== search || asked.vuln !== vuln || asked.band !== band || asked.byAge !== byAge || asked.byPayoff !== byPayoff || asked.jamf !== jamf || asked.scope !== scope || asked.expanded !== expanded || asked.page !== page) {
+    setAsked({ term: search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page });
     setLoad("loading");
     // The two bands below re-read with it, so their rows and their error lines go too.
     setOldest(null); setOldestFailed(false);
@@ -216,7 +232,7 @@ export function VulnerabilitiesPage() {
       // `search` is already the `q` a request may run with — `listQuery` drops an id, which was
       // never a filter — so this is the blank-to-absent step and nothing else.
       const q = search.trim() || undefined;
-      listCatalog({ vuln, band: band ?? undefined, jamf: jamf ?? undefined, order: byPayoff ? "payoff" : byAge ? "age" : "exposure", q, page: expanded ? page : 1, pageSize: expanded ? PAGE : TOP })
+      listCatalog({ vuln, band: band ?? undefined, jamf: jamf ?? undefined, order: byPayoff ? "payoff" : byAge ? "age" : "exposure", q, deviceScope: scope, page: expanded ? page : 1, pageSize: expanded ? PAGE : TOP })
         .then((response) => {
           if (cancelled) return;
           setAnswer(response);
@@ -232,13 +248,13 @@ export function VulnerabilitiesPage() {
         });
       // Always `findings`: a build with no finding has no publication date to be oldest of.
       if (expanded) return;
-      listCatalog({ vuln: "findings", order: "age", q, pageSize: TOP })
+      listCatalog({ vuln: "findings", order: "age", q, deviceScope: scope, pageSize: TOP })
         .then((response) => { if (!cancelled) { setOldest(response); setOldestFailed(false); } })
         // Its own request, so its own failure — in words, because a blank box is three answers.
         .catch(() => { if (!cancelled) { setOldest(null); setOldestFailed(true); } });
       // And the ranked fix path (#532), always under its own order: the filter and the order
       // are one answer, since *easily patchable* in exposure order is a list nobody asked for.
-      listCatalog({ vuln: "patchable", order: "payoff", q, pageSize: TOP })
+      listCatalog({ vuln: "patchable", order: "payoff", q, deviceScope: scope, pageSize: TOP })
         .then((response) => { if (!cancelled) { setPatchable(response); setPatchableFailed(false); } })
         .catch(() => { if (!cancelled) { setPatchable(null); setPatchableFailed(true); } });
     }, TYPING_MS);
@@ -246,7 +262,7 @@ export function VulnerabilitiesPage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, vuln, band, byAge, byPayoff, jamf, expanded, page]);
+  }, [search, vuln, band, byAge, byPayoff, jamf, scope, expanded, page]);
 
   useEffect(() => {
     if (!plansNumbers) return;
@@ -258,6 +274,7 @@ export function VulnerabilitiesPage() {
   }, [plansNumbers]);
 
   const shown = pageView(load, answer);
+  const coverage = useCoverage(scope, shown.controls);
   const emptyKey = emptySays(vuln, band, jamf, search);
   const emptyMessage = emptyKey === "easilyPatchableNone" || emptyKey === "noFixPathNone" ? short[emptyKey] : copy[emptyKey];
   const rows = shown.rows && answer !== null ? answer.items : [];
@@ -285,20 +302,26 @@ export function VulnerabilitiesPage() {
   const onMode = useCallback((next: boolean) => { setAsks(next); setAskedFor(""); setPage(1); }, []);
   const onApply = useCallback((filters: VulnPromptFilters) => {
     setAskedFor(filters.q ?? "");
-    setParams(leverParams(filters));
+    setParams(inScope(leverParams(filters), scope));
     // `age` is this page's expanded list of builds with findings and nothing else
     // (`agedList`) — where its own *See all* sends it; set anywhere else it is ignored.
     const aged = filters.order === "age";
     setOrder(aged ? "age" : "exposure");
     setExpanded(aged);
     setPage(1);
-  }, [setParams]);
+  }, [setParams, scope]);
 
   function filterTo(next: CatalogVulnFilter | null, nextBand: CatalogBand | null, nextJamf: string | null = null) {
     // One chip is one whole URL state: pressing another replaces it rather than adding to it.
     // `patchable` carries its order, because the ranking is the half that makes it an answer.
-    setParams(new URLSearchParams([...(next ? [["vuln", next]] : []), ...(nextBand ? [["band", nextBand]] : []),
-      ...(nextJamf ? [["jamf", nextJamf]] : []), ...(next === "patchable" ? [["order", "payoff"]] : [])])); setPage(1);
+    setParams(inScope(new URLSearchParams([...(next ? [["vuln", next]] : []), ...(nextBand ? [["band", nextBand]] : []),
+      ...(nextJamf ? [["jamf", nextJamf]] : []), ...(next === "patchable" ? [["order", "payoff"]] : [])]), scope)); setPage(1);
+  }
+
+  function scopeTo(next: string | undefined) {
+    const moved = new URLSearchParams(params);
+    moved.delete("deviceScope");
+    setParams(inScope(moved, next)); setPage(1);
   }
 
   return (
@@ -321,6 +344,9 @@ export function VulnerabilitiesPage() {
 
       {shown.controls && (
         <>
+          {/* Before the first row: a short list is a short problem only if the corpus saw the rest. */}
+          <Coverage read={coverage} scoped={scope !== undefined} viewing={vuln === "unknown_app"} onShow={() => filterTo("unknown_app", null)} locale={locale} />
+
           <SearchBox term={term} onTerm={(next) => { setTerm(next); setPage(1); }} onMode={onMode} onApply={onApply}
             shown={{ vuln, band, jamf, order: byPayoff ? "payoff" : byAge ? "age" : "exposure" }} />
 
@@ -346,6 +372,8 @@ export function VulnerabilitiesPage() {
               return <button key={filter.label} type="button" aria-pressed={on} className={chip(on)} onClick={() => filterTo(on ? null : filter.vuln, on ? null : filter.band, on ? null : filter.jamf)}>{copy[filter.label]}</button>;
             })}
           </div>
+
+          <DeviceFilter value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
 
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
             <h2 className="text-lg font-medium">{byPayoff ? copy.easilyPatchable : byAge ? copy.longestExposed
@@ -480,6 +508,8 @@ export function VulnerabilitiesPage() {
                     </div>))}
                 </dl>)}
               {numbers?.absent.length ? <p className="text-sm text-muted-foreground">{copy.numbersAbsence}</p> : null}
+              {/* Two units share this tile and neither is the rows' own, so the tile says which is which. */}
+              {numbers && <p className="text-sm text-muted-foreground">{short.numbersUnits}{scope !== undefined ? ` ${short.numbersUnscoped}` : ""}</p>}
             </section>
           )}
         </>
