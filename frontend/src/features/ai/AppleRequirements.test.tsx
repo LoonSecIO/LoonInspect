@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, apiRequest } from "@/config/api";
+import { ExplainButton } from "@/features/explain/ExplainMenu";
+import { ExplainPanelProvider } from "@/features/explain/ExplainPanel";
+import { LocaleProvider, type Locale } from "@/i18n/LocaleContext";
+import { AISettingsPage } from "./AISettingsPage";
+import { AppleRequirementsBlock } from "./AppleRequirements";
+import { appleRequirementsEnglish, appleRequirementsGerman } from "./appleRequirementsCopy";
+import { APPLE_CHECK_CODES, isAppleRequirements, type AppleCheck, type AppleRequirements } from "./api";
+
+vi.mock("@/config/api", async (original) => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
+vi.mock("@/features/auth/store", () => ({ useAuthStore: () => 7, useHasPermission: () => true }));
+vi.mock("@/features/settings/flagStore", () => ({ useFeatureFlagStore: () => true }));
+vi.mock("./AIActivityEntry", () => ({ AIActivityEntry: () => null }));
+vi.mock("./ExplainSettingsCard", () => ({ ExplainSettingsCard: () => null }));
+vi.mock("./InventorySummaries", () => ({ InventorySummarySettings: () => null }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem("locale"); });
+
+const MEASURED = "2026-12-19T06:40:00Z";
+const check = (name: AppleCheck["name"], state: AppleCheck["state"], code: AppleCheck["code"], more: Partial<AppleCheck> = {}): AppleCheck =>
+  ({ name, state, code, value: null, source: null, measuredAt: null, ...more });
+const macos = check("macos", "pass", "macos_ok", { value: "27.2", source: "this_mac" });
+const chip = check("chip", "pass", "chip_ok", { value: "Apple M2", source: "this_mac" });
+const measured = check("window", "pass", "window_ok", { measuredAt: MEASURED });
+const unmeasured = check("window", "unverified", "window_not_measured");
+const reading = (checks: AppleCheck[], more: Partial<AppleRequirements> = {}): AppleRequirements => ({
+  saved: true, native: true, met: checks.every((entry) => entry.state === "pass"), checks, measurementError: null, ...more
+});
+const met = reading([macos, chip, measured]);
+
+function block(requirements: AppleRequirements | string | null, locale: Locale = "en", canCheck = true) {
+  const onCheck = vi.fn();
+  const shown = typeof requirements === "string" ? { failure: requirements } : requirements && { requirements };
+  render(<AppleRequirementsBlock reading={shown} checking={false} canCheck={canCheck} onCheck={onCheck} locale={locale} />);
+  return onCheck;
+}
+const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+describe("the Requirements block", () => {
+  it("names all three requirements and the choice of another provider whatever the checks say", () => {
+    block(null);
+    expect(screen.getByRole("heading", { name: "Requirements" })).toBeTruthy();
+    const intro = screen.getByText(/^Apple's on-device model needs three things/).textContent;
+    expect(intro).toContain("macOS 27.2 or later, an Apple M2 or newer M-series chip, and a context window of at least 8,192 tokens");
+    expect(intro).toContain("sends nothing to this card and does not switch to another provider by itself");
+    expect(intro).toContain("The other cards work as before: you can choose one of them.");
+    cleanup();
+    block(null, "de");
+    expect(screen.getByRole("heading", { name: "Voraussetzungen" })).toBeTruthy();
+    const text = screen.getByText(/^Apples On-Device-Modell setzt/).textContent;
+    expect(text).toContain("macOS 27.2 oder neuer, einen Apple M2 oder einen neueren Chip der M-Reihe und ein Kontextfenster von mindestens 8.192 Token");
+    expect(text).toContain("wechselt nicht von selbst zu einem anderen Anbieter");
+  });
+
+  it("shows a Mac that meets all three, with where each fact came from and when the window was measured", () => {
+    const onCheck = block(met);
+    expect(screen.getAllByText("Met")).toHaveLength(3);
+    expect(screen.getByText("macOS 27.2: 27.2 or later. Read from this Mac.")).toBeTruthy();
+    expect(screen.getByText("Apple M2: M2 or newer. Read from this Mac.")).toBeTruthy();
+    expect(screen.getByText(`Context window: at least 8,192 tokens. Measured ${new Date(MEASURED).toLocaleString("en")}.`)).toBeTruthy();
+    fireEvent.click(button("Check requirements"));
+    expect(onCheck).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/needs the flag/)).toBeNull();
+    cleanup();
+    const stated = { source: "statement" as const };
+    block(reading([{ ...macos, ...stated, value: "27.3" }, { ...chip, ...stated, value: "Apple M4 Max" }, measured], { native: false }), "de");
+    expect(screen.getAllByText("Erfüllt")).toHaveLength(3);
+    expect(screen.getByText("macOS 27.3: 27.2 oder neuer. In APPLE_FM_HOST_VERSION angegeben.")).toBeTruthy();
+    expect(screen.getByText("Apple M4 Max: M2 oder neuer. In APPLE_FM_HOST_CHIP angegeben.")).toBeTruthy();
+    expect(screen.getByText(`Kontextfenster: mindestens 8.192 Token. Gemessen am ${new Date(MEASURED).toLocaleString("de")}.`)).toBeTruthy();
+  });
+
+  it.each([
+    [check("macos", "fail", "macos_too_old", { value: "27.1" }), /^macOS 27\.1 is older than 27\.2\. Update macOS on the Mac that runs fm serve/, /^macOS 27\.1 ist älter als 27\.2\./],
+    [check("macos", "unverified", "macos_unreadable"), /could not read this Mac's macOS version\. Run sw_vers -productVersion/, /Führen Sie im Terminal sw_vers -productVersion aus/],
+    [check("macos", "unverified", "macos_not_stated"), /set APPLE_FM_HOST_VERSION to the result and APPLE_FM_HOST_ENDPOINT to this card's base URL/, /das Ergebnis als APPLE_FM_HOST_VERSION und die Basis-URL dieser Karte als APPLE_FM_HOST_ENDPOINT/],
+    [check("chip", "fail", "chip_too_old", { value: "Apple M1 Pro" }), /^Apple M1 Pro is not an M2 or newer M-series chip\. This cannot be changed on this Mac\. Choose another provider/, /^Apple M1 Pro ist kein M2 oder neuerer Chip der M-Reihe\./],
+    [check("chip", "unverified", "chip_unreadable"), /Run sysctl -n machdep\.cpu\.brand_string in Terminal/, /Führen Sie im Terminal sysctl -n machdep\.cpu\.brand_string aus/],
+    [check("chip", "unverified", "chip_not_stated"), /set APPLE_FM_HOST_CHIP to the result, for example Apple M2 Pro/, /zum Beispiel Apple M2 Pro, als APPLE_FM_HOST_CHIP/],
+    [unmeasured, /has not been measured for this base URL, model, macOS version and chip\. Choose Check requirements\..*nothing from your fleet in it/, /noch nicht gemessen\. Wählen Sie „Voraussetzungen prüfen“\..*nichts aus Ihrer Flotte/],
+    [check("window", "fail", "window_too_small"), /^fm serve refused a made-up request of 8,192 tokens, so its context window is smaller than 8,192 tokens\..*Or choose another provider\.$/, /kleiner als 8\.192 Token\..*Oder wählen Sie einen anderen Anbieter\.$/]
+  ])("says which requirement failed and what to do: $0.code", (failed, english, german) => {
+    const checks = [macos, chip, measured].map((entry) => (entry.name === failed.name ? failed : entry));
+    block(reading(checks));
+    expect(screen.getByText(english)).toBeTruthy();
+    expect(screen.getAllByText("Met")).toHaveLength(2);
+    expect(screen.getByText(failed.state === "fail" ? "Not met" : "Not verified")).toBeTruthy();
+    cleanup();
+    block(reading(checks), "de");
+    expect(screen.getByText(german)).toBeTruthy();
+    expect(screen.getByText(failed.state === "fail" ? "Nicht erfüllt" : "Nicht geprüft")).toBeTruthy();
+  });
+
+  it("has words in both languages for every code the server can send", () => {
+    expect(APPLE_CHECK_CODES).toHaveLength(11);
+    expect(Object.keys(appleRequirementsEnglish.lines).sort()).toEqual([...APPLE_CHECK_CODES].sort());
+    expect(Object.keys(appleRequirementsGerman.lines).sort()).toEqual([...APPLE_CHECK_CODES].sort());
+    for (const code of APPLE_CHECK_CODES) {
+      const sample = check("chip", "fail", code, { value: "Apple M1", source: "statement" });
+      const english = appleRequirementsEnglish.lines[code](sample, "today");
+      expect(english.length).toBeGreaterThan(20);
+      expect(appleRequirementsGerman.lines[code](sample, "heute")).not.toBe(english);
+    }
+  });
+
+  it("gives the server's reason when the window could not be measured, and leaves the last verdict up", () => {
+    const reason = "Connection refused. Check that the endpoint is running and its port is reachable.";
+    block(reading([macos, chip, unmeasured], { measurementError: reason }));
+    expect(screen.getByRole("alert").textContent).toBe(
+      `LoonInspect could not measure the context window: ${reason} Check that fm serve is running on the Mac, choose Load models to see whether it answers, then choose Check requirements.`
+    );
+    expect(screen.getByText(/has not been measured/)).toBeTruthy();
+    cleanup();
+    block(reading([macos, chip, unmeasured], { measurementError: reason }), "de");
+    expect(screen.getByRole("alert").textContent).toContain(`LoonInspect konnte das Kontextfenster nicht messen: ${reason} Prüfen Sie`);
+  });
+
+  it("says why Check requirements cannot be chosen, and only when that is the reason", () => {
+    const unavailable = "Check requirements needs the flag, the consent, system:write and a saved card.";
+    block(met, "en", false);
+    expect(button("Check requirements").disabled).toBe(true);
+    expect(screen.getByText(unavailable)).toBeTruthy();
+    cleanup();
+    block(reading([macos, chip, unmeasured], { saved: false }));
+    expect(button("Check requirements").disabled).toBe(true);
+    expect(screen.getByText(unavailable)).toBeTruthy();
+    cleanup();
+    block("The requirements could not be read. Reload this page to try again.");
+    expect(button("Check requirements").disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe("The requirements could not be read. Reload this page to try again.");
+    expect(screen.queryByText(unavailable)).toBeNull();
+    cleanup();
+    block(met, "de", false);
+    expect(screen.getByText("„Voraussetzungen prüfen“ setzt das Flag, die Einwilligung, system:write und eine gespeicherte Karte voraus.")).toBeTruthy();
+  });
+
+  it.each([
+    null,
+    { ...met, checks: [macos, chip] },
+    { ...met, checks: [chip, macos, measured] },
+    { ...met, checks: [macos, chip, { ...measured, code: "window_probably_fine" }] },
+    { ...met, checks: [macos, chip, { ...measured, state: "ok" }] },
+    { ...met, met: "yes" },
+    { checks: [macos, chip, measured] }
+  ])("reads a body that is not the three checks as unreadable, never as met: case %#", (body) => {
+    expect(isAppleRequirements(body)).toBe(false);
+    expect(isAppleRequirements(met)).toBe(true);
+  });
+});
+
+const apple = { provider: "apple_fm", baseUrl: "http://127.0.0.1:1976/v1", model: "system", key: "none" };
+const ollama = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen", key: "optional" };
+const REQUIREMENTS = "/system/ai/apple/requirements";
+const CHECK = "/system/ai/apple/requirements/check";
+const answered = {
+  provider: "openai_compatible", wire: "openai_chat", destination: "http://127.0.0.1:11434", model: "qwen", outcome: "answered",
+  content: "pong", reasoning: null, finishReason: "stop", completionTokens: 1, latencyMs: 5, error: null
+};
+
+/** The Settings page on a Mac with both cards saved. `requirements` is what the read answers
+ *  with; `checked` is what Check requirements answers with (a function may throw or wait). */
+function page(requirements: unknown, checked: () => unknown = () => met, appleSaved = true) {
+  const savedCard = (entry: typeof apple, at: string) => ({ ...entry, hostReach: "custom", hasKey: false, reasoningEffort: null, updatedAt: at, updatedBy: "admin" });
+  const configs: unknown[] = [...(appleSaved ? [savedCard(apple, "2026-12-19T06:00:00Z")] : []), savedCard(ollama, "2026-12-19T06:00:00Z")];
+  const current = { requirements };
+  const reads: Record<string, unknown> = {
+    "/system/data-sharing": { aiInference: true },
+    "/system/ai/host": { runtime: "mac_app", hostOs: "macos", appleSilicon: true, evidence: {} },
+    "/system/ai/providers": { entries: [apple, ollama].map((entry) => ({ ...entry, models: [entry.model], usesHostReach: false })), reaches: [], reasoningEfforts: [] },
+    "/system/ai/configs": { configs }
+  };
+  vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
+    if (path === REQUIREMENTS) return current.requirements;
+    if (path === CHECK && opts?.method === "POST") {
+      current.requirements = await checked();
+      return current.requirements;
+    }
+    if (path === "/system/ai/configs/apple_fm" && opts?.method === "PUT") {
+      const card = savedCard(apple, "2026-12-19T07:00:00Z");
+      configs.splice(0, appleSaved ? 1 : 0, card);
+      return card;
+    }
+    if (path === "/system/ai/test" && opts?.method === "POST") return answered;
+    return reads[path];
+  });
+  render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+  return current;
+}
+const calls = (path: string) => vi.mocked(apiRequest).mock.calls.filter(([asked]) => asked === path);
+
+describe("the Apple card in Settings", () => {
+  it("does not send while a requirement is unmet, and leaves the other card as it is", async () => {
+    const failing = reading([macos, check("chip", "fail", "chip_too_old", { value: "Apple M1" }), unmeasured]);
+    page(failing);
+    expect(await screen.findByText(/^Apple M1 is not an M2 or newer M-series chip\./)).toBeTruthy();
+    expect(button("Send").disabled).toBe(true);
+    expect(screen.getByText("Sending to this card needs all three requirements above to be met.")).toBeTruthy();
+    // Save, Remove and Load models are not requirements' business.
+    expect(button("Save").disabled).toBe(false);
+    expect(button("Remove").disabled).toBe(false);
+    expect(button("Load models").disabled).toBe(false);
+
+    // The other provider is chosen by hand, shows no Requirements block and sends under its own rules.
+    fireEvent.click(screen.getByRole("radio", { name: /OpenAI-compatible/i }));
+    await screen.findByDisplayValue(ollama.baseUrl);
+    expect(screen.queryByRole("heading", { name: "Requirements" })).toBeNull();
+    expect(screen.queryByText(/Sending to this card needs/)).toBeNull();
+    expect(button("Send").disabled).toBe(false);
+    fireEvent.click(button("Send"));
+    expect(await screen.findByText("pong")).toBeTruthy();
+    expect(calls("/system/ai/test")[0][1]).toMatchObject({ json: { provider: "openai_compatible", baseUrl: ollama.baseUrl } });
+    expect(calls(CHECK)).toHaveLength(0);
+  });
+
+  it("sends once all three are met, and reads the checks without measuring anything", async () => {
+    page(met);
+    expect(await screen.findByText("Apple M2: M2 or newer. Read from this Mac.")).toBeTruthy();
+    expect(button("Send").disabled).toBe(false);
+    expect(screen.queryByText(/Sending to this card needs/)).toBeNull();
+    expect(calls(REQUIREMENTS)).toHaveLength(1);
+    expect(calls(CHECK)).toHaveLength(0);
+  });
+
+  it("measures when Check requirements is chosen, says so while it runs, and shows the new verdict", async () => {
+    let finish!: (value: AppleRequirements) => void;
+    const pending = new Promise<AppleRequirements>((done) => { finish = done; });
+    page(reading([macos, chip, unmeasured]), () => pending);
+    await screen.findByText(/has not been measured/);
+    expect(button("Send").disabled).toBe(true);
+    fireEvent.click(button("Check requirements"));
+    expect((await screen.findByRole("status", { name: "" })).textContent).toBe("Measuring the context window…");
+    expect(button("Check requirements").disabled).toBe(true);
+    expect(calls(CHECK)[0][1]).toEqual({ method: "POST" });
+    await act(async () => { finish(met); await pending; });
+    expect(await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
+    expect(screen.queryByText("Measuring the context window…")).toBeNull();
+    expect(button("Send").disabled).toBe(false);
+  });
+
+  it("shows the server's sentence when the check is refused, and nothing reads as met", async () => {
+    const refusal = "AI inference consent is off. Turn it on in Settings › Data Sharing.";
+    page(reading([macos, chip, unmeasured]), () => { throw new ApiError(409, refusal); });
+    await screen.findByText(/has not been measured/);
+    fireEvent.click(button("Check requirements"));
+    expect(await screen.findByText(refusal)).toBeTruthy();
+    expect(screen.queryByText("Met")).toBeNull();
+    expect(button("Send").disabled).toBe(true);
+  });
+
+  it("measures after a Save only when the saved card has no measurement", async () => {
+    const current = page(reading([macos, chip, unmeasured]));
+    await screen.findByText(/has not been measured/);
+    fireEvent.click(button("Save"));
+    expect(await screen.findByText(/^Context window: at least 8,192 tokens\. Measured /)).toBeTruthy();
+    expect(calls(CHECK)).toHaveLength(1);
+    expect(current.requirements).toBe(met);
+
+    // A second Save finds the measurement in place and sends fm serve nothing.
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(calls("/system/ai/configs/apple_fm")).toHaveLength(2));
+    await waitFor(() => expect(screen.getByText("Saved on this server.")).toBeTruthy());
+    await waitFor(() => expect(calls(REQUIREMENTS).length).toBeGreaterThanOrEqual(3));
+    expect(calls(CHECK)).toHaveLength(1);
+  });
+
+  it("reads the checks for an unsaved card and offers no measurement until it is saved", async () => {
+    page(reading([macos, chip, unmeasured], { saved: false }), undefined, false);
+    // The page opens on the saved card; the Apple card is chosen by hand.
+    await screen.findByDisplayValue(ollama.baseUrl);
+    expect(calls(REQUIREMENTS)).toHaveLength(0);
+    fireEvent.click(screen.getByRole("radio", { name: /Apple Foundation Models/ }));
+    expect(await screen.findByText("macOS 27.2: 27.2 or later. Read from this Mac.")).toBeTruthy();
+    expect(button("Check requirements").disabled).toBe(true);
+    expect(screen.getByText(/needs the flag, the consent, system:write and a saved card/)).toBeTruthy();
+    expect(button("Send").disabled).toBe(true);
+  });
+
+  it("reads the block in German when the app is in German", async () => {
+    localStorage.setItem("locale", "de");
+    page(reading([check("macos", "fail", "macos_too_old", { value: "27.1" }), chip, unmeasured]));
+    expect(await screen.findByText(/^macOS 27\.1 ist älter als 27\.2\./)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Voraussetzungen" })).toBeTruthy();
+    expect(screen.getByText("Senden an diese Karte setzt voraus, dass alle drei Voraussetzungen oben erfüllt sind.")).toBeTruthy();
+    expect(button("Senden").disabled).toBe(true);
+  });
+});
+
+describe("Explain on an Apple card whose requirements are not met", () => {
+  it.each([
+    ["en", /^Apple's on-device model is not available: one of its three requirements is not met or has not been checked\. An administrator can see which one on the Apple Foundation Models card in Settings → AI, or choose another provider for Explain there\./, "Settings", "Current observation"],
+    ["de", /^Apples On-Device-Modell ist nicht verfügbar: Eine seiner drei Voraussetzungen ist nicht erfüllt oder wurde noch nicht geprüft\. Welche, zeigt die Karte Apple Foundation Models unter Einstellungen → KI\. Dort lässt sich für Erklärungen auch ein anderer Anbieter wählen\./, "Einstellungen", "Current observation"]
+  ])("says so in its own words and links an administrator to Settings › AI: %s", async (locale, sentence, link, fact) => {
+    localStorage.setItem("locale", locale);
+    // The verified facts still show: the reason is why there is no summary, not why there is no answer.
+    const answer = {
+      facts: [{ kind: "scalar", label: "Verified row", value: fact, reference: null }], summary: null, inference: null,
+      provider: null, model: null, omittedSources: [], omittedFacts: null, reason: "apple_unavailable"
+    };
+    vi.mocked(apiRequest).mockImplementation(async (path) => (path === "/explain/status" ? { available: false } : answer));
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    render(
+      <MemoryRouter initialEntries={["/devices"]}>
+        <LocaleProvider><ExplainPanelProvider><ExplainButton target={{ kind: "change", subject: { changeId: 47 } }} /></ExplainPanelProvider></LocaleProvider>
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole("button", { name: /What is this|Was ist das/ }));
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.getByText(fact)).toBeTruthy();
+    expect(screen.getByRole("link", { name: link }).getAttribute("href")).toBe("/settings/ai");
+    expect(screen.queryByText(/could not answer in time|nicht rechtzeitig antworten/)).toBeNull();
+  });
+});

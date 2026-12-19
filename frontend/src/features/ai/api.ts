@@ -170,6 +170,70 @@ export function deleteConfig(provider: Provider): Promise<void> {
   return apiRequest<void>(`/system/ai/configs/${provider}`, { method: "DELETE" });
 }
 
+/** One of the Apple card's three requirements (#1185): the server's verdict as a code, which
+ *  `appleRequirementsCopy.ts` words. `value` is the macOS version or chip name judged. */
+export const APPLE_CHECK_NAMES = ["macos", "chip", "window"] as const;
+export const APPLE_CHECK_STATES = ["pass", "fail", "unverified"] as const;
+export const APPLE_CHECK_CODES = [
+  "macos_ok", "macos_too_old", "macos_unreadable", "macos_not_stated",
+  "chip_ok", "chip_too_old", "chip_unreadable", "chip_not_stated",
+  "window_ok", "window_not_measured", "window_too_small"
+] as const;
+
+export interface AppleCheck {
+  name: (typeof APPLE_CHECK_NAMES)[number];
+  state: (typeof APPLE_CHECK_STATES)[number];
+  code: (typeof APPLE_CHECK_CODES)[number];
+  value: string | null;
+  source: "this_mac" | "statement" | null;
+  measuredAt: string | null;
+}
+
+export interface AppleRequirements {
+  saved: boolean;
+  met: boolean;
+  native: boolean;
+  checks: AppleCheck[];
+  /** Why the measurement a check just tried could not finish, in the server's words. */
+  measurementError: string | null;
+}
+
+/** A 200 whose body is not the three checks is an answer that could not be read, never a pass:
+ *  one check each for macOS, the chip and the window, in that order, each with a code this build
+ *  has words for. */
+export function isAppleRequirements(value: unknown): value is AppleRequirements {
+  const record = (item: unknown): item is Record<string, unknown> => item !== null && typeof item === "object" && !Array.isArray(item);
+  const textOrNull = (item: unknown) => item === null || typeof item === "string";
+  const among = (list: readonly string[], item: unknown) => typeof item === "string" && list.includes(item);
+  if (!record(value) || typeof value.saved !== "boolean" || typeof value.met !== "boolean") return false;
+  if (typeof value.native !== "boolean" || !textOrNull(value.measurementError) || !Array.isArray(value.checks)) return false;
+  const checks: unknown[] = value.checks;
+  return (
+    checks.length === APPLE_CHECK_NAMES.length &&
+    checks.every(
+      (check, index) =>
+        record(check) &&
+        check.name === APPLE_CHECK_NAMES[index] &&
+        among(APPLE_CHECK_STATES, check.state) &&
+        among(APPLE_CHECK_CODES, check.code) &&
+        textOrNull(check.value) &&
+        textOrNull(check.source) &&
+        textOrNull(check.measuredAt)
+    )
+  );
+}
+
+/** The three checks as the saved Apple card stands. Reads only; nothing is sent to fm serve. */
+export function getAppleRequirements(signal?: AbortSignal): Promise<unknown> {
+  return apiRequest<unknown>("/system/ai/apple/requirements", { signal });
+}
+
+/** Check requirements: the backend measures the window through fm serve with made-up words and
+ *  keeps the verdict on the saved card. Three requests, so it can take a minute. */
+export function checkAppleRequirements(): Promise<unknown> {
+  return apiRequest<unknown>("/system/ai/apple/requirements/check", { method: "POST" });
+}
+
 export interface OllamaPolicy {
   preferences: string[];
   fallback: string | null;

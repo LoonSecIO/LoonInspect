@@ -2,6 +2,8 @@ import { previewSelection, type Selection } from "./api";
 import { ExplainSettingsCard } from "./ExplainSettingsCard";
 import { AIActivityEntry } from "./AIActivityEntry";
 import { InventorySummarySettings } from "@/features/ai/InventorySummaries";
+import { AppleRequirementsBlock, type AppleReading } from "@/features/ai/AppleRequirements";
+import { appleRequirementsCopy } from "@/features/ai/appleRequirementsCopy";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
@@ -11,13 +13,17 @@ import { useHasPermission } from "@/features/auth/store";
 import { useFeatureFlagStore } from "@/features/settings/flagStore";
 import { getDataSharing, updateDataSharing } from "@/features/system/api";
 import {
+  checkAppleRequirements,
   deleteConfig,
+  getAppleRequirements,
   getHostDetection,
   getProviders,
   listConfigs,
   listModels,
   saveConfig,
   sendTest,
+  isAppleRequirements,
+  type AppleRequirements,
   type HostDetection,
   type ModelsResponse,
   type Provider,
@@ -51,9 +57,69 @@ import { failureReason, isPromptStatus } from "@/features/changes/prompt";
 import { ApiError } from "@/config/api";
 import { ExternalLink } from "@/components/ui/external-link";
 import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
-import { useLocale } from "@/i18n/LocaleContext";
+import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
+
+/**
+ * The saved Apple card's three requirements (#1185), read while the card is on screen and again
+ * whenever what is saved for it changes (`stamp`). `check` asks the server to measure the window.
+ * `settle` is what Save calls: it reads, and measures only when the window has no measurement for
+ * the card as it now stands, so a Save that changed nothing about the endpoint sends fm serve
+ * nothing. A failure replaces the last verdict; nothing reads as met after one.
+ */
+function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
+  const copy = appleRequirementsCopy(locale);
+  const [reading, setReading] = useState<AppleReading>(null);
+  const [checking, setChecking] = useState(false);
+  // Only the newest answer lands: a slow first read must not put back what a check replaced.
+  const asks = useRef(0);
+
+  function land(ask: number, body: unknown, fallback: string): AppleRequirements | null {
+    const requirements = isAppleRequirements(body) ? body : null;
+    if (ask === asks.current) setReading(requirements ? { requirements } : { failure: fallback });
+    return requirements;
+  }
+
+  function fail(ask: number, error: unknown, fallback: string) {
+    if (ask === asks.current) setReading({ failure: error instanceof ApiError && error.detail ? error.detail : fallback });
+    return null;
+  }
+
+  function read(): Promise<AppleRequirements | null> {
+    const ask = ++asks.current;
+    return getAppleRequirements().then(
+      (body) => land(ask, body, copy.loadFailed),
+      (error: unknown) => fail(ask, error, copy.loadFailed)
+    );
+  }
+
+  async function check(): Promise<void> {
+    const ask = ++asks.current;
+    setChecking(true);
+    try {
+      land(ask, await checkAppleRequirements(), copy.checkFailed);
+    } catch (error) {
+      fail(ask, error, copy.checkFailed);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function settle(mayCheck: boolean): Promise<void> {
+    const now = await read();
+    if (mayCheck && now?.saved && now.checks.some((entry) => entry.code === "window_not_measured")) await check();
+  }
+
+  useEffect(() => {
+    if (shown) void read();
+    // The read follows the card on screen and what is saved for it; `read` is new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, stamp]);
+
+  const met = reading !== null && "requirements" in reading && reading.requirements.met;
+  return { reading, met, checking, check, settle };
+}
 
 function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading, saved: SavedConfig | undefined, base: string) {
   if (seen?.runtime === "mac_app" && saved?.baseUrl === base) {
@@ -141,6 +207,16 @@ export function AISettingsPage() {
   // own, possibly older, read said. `keepSaved`, `fillCard` and the opening effect are the
   // only writers, so each stays level with its state.
   const savedLatest = useRef<SavedByProvider>({});
+  // The Apple card's three requirements (#1185), read once the page's own reads have settled
+  // on that card and again when what is saved for it moves. Send on that card waits for all
+  // three; Save, Remove and Load models do not, and no other card reads this.
+  const appleSaved = saved.apple_fm;
+  const appleShown = providers !== null && provider === "apple_fm" && offeredProviders(detection, saved).includes("apple_fm");
+  const apple = useAppleRequirements(
+    appleShown,
+    appleSaved ? [appleSaved.baseUrl, appleSaved.model, appleSaved.hostReach, appleSaved.updatedAt].join(" ") : "",
+    locale
+  );
   const providerLatest = useRef<Provider>("apple_fm");
   const detectionLatest = useRef<DetectionReading>(null);
   // Remove is the one control that works before the page's reads settle (it needs only the
@@ -307,6 +383,7 @@ export function AISettingsPage() {
     setSavingConfig(true);
     setConfigError(null);
     setConfigNotice(null);
+    let appleSavedNow = false;
     try {
       const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
       const config = await saveConfig(provider, {
@@ -327,6 +404,7 @@ export function AISettingsPage() {
       if (apiKey) clearModelListing();
       setApiKey("");
       setConfigNotice(t.ai.savedNotice);
+      appleSavedNow = provider === "apple_fm";
       await reloadSaved();
     } catch (error) {
       // reloadSaved() reports its own failures, so this catch is the save's.
@@ -334,6 +412,10 @@ export function AISettingsPage() {
     } finally {
       setSavingConfig(false);
     }
+    // The Save sent nothing. The window is then measured for the card as it now stands, when it
+    // has no measurement and the flag and the consent allow a call; the button does the same on
+    // request. After the Save has let go of the page: a measurement can take a minute.
+    if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
   }
 
   // The transitions live in savedState.ts, where the test lane holds them to the rule:
@@ -453,9 +535,11 @@ export function AISettingsPage() {
   const cardHelp = (candidate: Provider) =>
     candidate === "openai_compatible" && openaiAway === true ? t.ai.openaiHelpNoLocalDefault : t.ai.providerHelp[candidate];
   const switchesOn = canWrite && flagOn && consent === true;
+  const appleUnmet = provider === "apple_fm" && !apple.met;
   const canSend =
     (!ollamaPolicy || (preview?.identity === previewIdentity && !!preview.result.model)) &&
     switchesOn &&
+    !appleUnmet &&
     !sending &&
     baseUrl.trim() !== "" &&
     model.trim() !== "" &&
@@ -618,6 +702,16 @@ export function AISettingsPage() {
           </p>
         )}
       </div>
+
+      {appleShown && (
+        <AppleRequirementsBlock
+          reading={apple.reading}
+          checking={apple.checking}
+          canCheck={switchesOn && !cardsLocked}
+          onCheck={() => void apple.check()}
+          locale={locale}
+        />
+      )}
 
       <div className="grid gap-4 rounded-lg border bg-card p-4 md:grid-cols-2">
         <label className="space-y-1 text-sm"><span className="font-medium">{de ? "Dienstname für KI-Aktivität" : "Service label for AI Activity"}</span>
@@ -863,6 +957,9 @@ export function AISettingsPage() {
             ))}
         </div>
         {!canSend && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
+        {appleUnmet && !sending && (
+          <p className="text-xs text-muted-foreground md:col-span-2">{appleRequirementsCopy(locale).sendBlocked}</p>
+        )}
         {!canSave && !savingConfig && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.saveBlocked}</p>}
         {sendError && <p className="text-sm text-destructive md:col-span-2">{sendError}</p>}
         {configError && <p className="text-sm text-destructive md:col-span-2">{configError}</p>}
