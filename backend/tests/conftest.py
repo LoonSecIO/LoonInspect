@@ -140,7 +140,7 @@ def apple_stand_in(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
     async def stated(card):
         return False, "27.2", "Apple M2"
 
-    def measured(stored, bound):
+    def measured(stored, bound, others_pass=True):
         return requirements.Check("window", requirements.PASS, "window_ok")
 
     monkeypatch.setattr(requirements, "host_facts", stated)

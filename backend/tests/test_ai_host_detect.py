@@ -121,7 +121,14 @@ async def test_the_chip_is_read_once_and_a_failed_read_is_asked_again(monkeypatc
 
 
 def _stored(card, macos, chip, outcome="at_least"):
-    return requirements.to_store(card, macos, chip, requirements.Measurement(outcome))
+    """A measurement as it is stored, bound to this Mac. Written out, since `to_store` keeps none
+    for a Mac that fails and these tests leave one on such a Mac to show it does not count."""
+    return {
+        "binding": requirements.binding(card, macos, chip),
+        "outcome": outcome,
+        "tokens": requirements.MIN_WINDOW_TOKENS,
+        "measured_at": "2026-12-19T06:35:01+00:00",
+    }
 
 
 async def _judged(monkeypatch, *, macos, chip, stored=..., native=True, base_url=LOCAL):
@@ -140,7 +147,18 @@ async def _judged(monkeypatch, *, macos, chip, stored=..., native=True, base_url
 
 
 @pytest.mark.parametrize("native", [True, False])
-@pytest.mark.parametrize(("macos", "chip"), [("27.2", "Apple M2"), ("27.3.1", "Apple M4 Max"), ("28.0", "Apple M10 Ultra")])
+@pytest.mark.parametrize(
+    ("macos", "chip"),
+    [
+        ("27.2", "Apple M2"),
+        ("27.3.1", "Apple M4 Max"),
+        ("28.0", "Apple M10 Ultra"),
+        # Numbers, not text and not a decimal: 27.10 comes after 27.2, and 100.0 after 27.2.
+        ("27.10", "Apple M2"),
+        ("27.10.1", "Apple M12"),
+        ("100.0", "Apple M2"),
+    ],
+)
 async def test_all_three_met_at_the_minimum_and_above(monkeypatch, real_apple_requirements, native, macos, chip):
     judged = await _judged(monkeypatch, macos=macos, chip=chip, native=native, base_url=LOCAL if native else ALIAS)
     assert judged.met and judged.native is native and judged.window_tokens == 8192
@@ -150,17 +168,24 @@ async def test_all_three_met_at_the_minimum_and_above(monkeypatch, real_apple_re
     assert requirements.refusal(judged) is None
 
 
+OLD_MACOS = "the Mac that runs fm serve is on a macOS older than 27.2"
+OLD_CHIP = "the Mac that runs fm serve does not have an M2 or newer M-series chip"
+
+
+@pytest.mark.parametrize("native", [True, False])
 @pytest.mark.parametrize(
     ("facts", "failed", "code", "says"),
     [
-        ({"macos": "27.1"}, "macos", "macos_too_old", "is on macOS 27.1, and LoonInspect needs 27.2 or later"),
-        ({"macos": "27.0"}, "macos", "macos_too_old", "is on macOS 27.0, and"),
-        ({"macos": "26.4"}, "macos", "macos_too_old", "is on macOS 26.4, and"),
-        ({"macos": "27"}, "macos", "macos_too_old", "is on macOS 27, and"),
-        ({"chip": "Apple M1"}, "chip", "chip_too_old", "has an Apple M1, and LoonInspect needs an M2 or newer M-series chip"),
-        ({"chip": "Apple M1 Max"}, "chip", "chip_too_old", "has an Apple M1 Max, and"),
-        ({"chip": "Apple A18 Pro"}, "chip", "chip_too_old", "has an Apple A18 Pro, and"),  # As ruled: M-series only.
-        ({"chip": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz"}, "chip", "chip_too_old", "has an Intel(R) Core(TM) i9"),
+        ({"macos": "27.1"}, "macos", "macos_too_old", OLD_MACOS),
+        ({"macos": "27.1.9"}, "macos", "macos_too_old", OLD_MACOS),
+        ({"macos": "27.0"}, "macos", "macos_too_old", OLD_MACOS),
+        ({"macos": "26.4"}, "macos", "macos_too_old", OLD_MACOS),
+        ({"macos": "26.10"}, "macos", "macos_too_old", OLD_MACOS),  # Later than 26.2, and still not 27.
+        ({"macos": "27"}, "macos", "macos_too_old", OLD_MACOS),
+        ({"chip": "Apple M1"}, "chip", "chip_too_old", OLD_CHIP),
+        ({"chip": "Apple M1 Max"}, "chip", "chip_too_old", OLD_CHIP),
+        ({"chip": "Apple A18 Pro"}, "chip", "chip_too_old", OLD_CHIP),  # As ruled: M-series only.
+        ({"chip": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz"}, "chip", "chip_too_old", OLD_CHIP),
         (
             {"outcome": "smaller"},
             "window",
@@ -172,20 +197,27 @@ async def test_all_three_met_at_the_minimum_and_above(monkeypatch, real_apple_re
         ({"stored": "8192"}, "window", "window_not_measured", "has not been measured"),
     ],
 )
-async def test_each_requirement_fails_by_itself_and_names_itself(monkeypatch, real_apple_requirements, facts, failed, code, says):
+async def test_each_requirement_fails_by_itself_and_names_itself(
+    monkeypatch, real_apple_requirements, native, facts, failed, code, says
+):
     mac = {"macos": "27.2", "chip": "Apple M2"} | {key: facts[key] for key in ("macos", "chip") if key in facts}
-    card = requirements.card_of(LOCAL, None, "system")
+    card = requirements.card_of(LOCAL if native else ALIAS, None, "system")
     stored = facts["stored"] if "stored" in facts else _stored(card, **mac, outcome=facts.get("outcome", "at_least"))
-    judged = await _judged(monkeypatch, **mac, stored=stored)
+    judged = await _judged(monkeypatch, **mac, stored=stored, native=native, base_url=card.base_url)
     assert not judged.met and judged.window_tokens is None
-    # The other two still pass: one check, one reason.
-    assert {check.name: check.state for check in judged.checks if check.state != "pass"} == {
-        failed: "unverified" if code == "window_not_measured" else "fail"
-    }
-    assert getattr(judged, failed).code == code
+    # One check fails, with one reason. When it is the version or the chip, the window is not
+    # failing beside it: it waits, because a Mac that fails is not measured, and a measurement
+    # left on the card for that very Mac does not count.
+    states = {check.name: (check.state, check.code) for check in judged.checks if check.state != "pass"}
+    waits = {} if failed == "window" else {"window": ("unverified", "window_waits")}
+    assert states == {failed: ("unverified" if code == "window_not_measured" else "fail", code)} | waits
     sentence = requirements.refusal(judged)
-    assert sentence.startswith("Nothing was sent to Apple's on-device model: ") and says in sentence
+    assert sentence == requirements._REFUSAL.format(what=requirements._WHAT_FAILED[code]) and says in sentence
+    assert sentence.startswith("Nothing was sent to Apple's on-device model: ")
     assert "Apple Foundation Models card" in sentence and sentence.endswith("LoonInspect does not switch by itself.")
+    # The sentence goes to whoever asked a feature. The Mac's version and chip stay on the Settings card.
+    assert mac["macos"] not in sentence.replace("27.2 or later", "").replace("older than 27.2", "")
+    assert mac["chip"] not in sentence and "Intel" not in sentence and "A18" not in sentence
 
 
 @pytest.mark.parametrize(
@@ -197,6 +229,14 @@ async def test_each_requirement_fails_by_itself_and_names_itself(monkeypatch, re
         (False, "", "Apple M2", ["macos_not_stated", "chip_ok"]),
         (False, "27.2", "", ["macos_ok", "chip_not_stated"]),
         (False, "", "", ["macos_not_stated", "chip_not_stated"]),
+        # A statement that is there and cannot be read is not a missing one, and not a chip that fails.
+        (False, "27.2 beta", "Apple M2", ["macos_statement_unreadable", "chip_ok"]),
+        (False, "Tahoe", "Apple M2", ["macos_statement_unreadable", "chip_ok"]),
+        (False, "27,2", "Apple M2", ["macos_statement_unreadable", "chip_ok"]),
+        (False, "27.2", "M2Pro", ["macos_ok", "chip_statement_unreadable"]),
+        (False, "27.2", "Apple Silicon M2", ["macos_ok", "chip_statement_unreadable"]),
+        (False, "27.2", "arm64", ["macos_ok", "chip_statement_unreadable"]),
+        (False, "27.2 beta", "M2Pro", ["macos_statement_unreadable", "chip_statement_unreadable"]),
     ],
 )
 async def test_a_version_or_chip_that_cannot_be_read_is_unverified_never_assumed(
@@ -207,10 +247,86 @@ async def test_a_version_or_chip_that_cannot_be_read_is_unverified_never_assumed
     judged = await _judged(
         monkeypatch, macos=macos, chip=chip, native=native, base_url=card.base_url, stored=_stored(card, "27.2", "Apple M2")
     )
-    assert [check.code for check in judged.checks] == [*codes, "window_not_measured"]
+    assert [check.code for check in judged.checks] == [*codes, "window_waits"]
+    assert {check.state for check in judged.checks if not check.code.endswith("_ok")} == {"unverified"}
     assert not judged.met and "could not be verified" in requirements.refusal(judged)
-    assert not requirements.facts_known(card, macos, chip)
+    # An unreadable statement is shown back to the operator on its own line, never in the refusal.
+    for check in (judged.macos, judged.chip):
+        if check.code.endswith("statement_unreadable"):
+            assert check.value in (macos, chip) and check.source == "statement"
+            assert check.value not in requirements.refusal(judged)
+    assert not requirements.may_measure(macos, chip)
     assert requirements.to_store(card, macos, chip, requirements.Measurement("at_least")) is None
+
+
+@pytest.mark.parametrize(
+    ("stated", "codes"),
+    [
+        # Nothing stated at all.
+        ({"endpoint": "", "version": "", "chip": ""}, ["macos_not_stated", "chip_not_stated"]),
+        # The endpoint is this card's and the two values are missing.
+        ({"version": "", "chip": ""}, ["macos_not_stated", "chip_not_stated"]),
+        ({"chip": ""}, ["macos_ok", "chip_not_stated"]),
+        # A statement that names another endpoint, or the same address reached another way.
+        ({"endpoint": "http://host.docker.internal:1977/v1"}, ["macos_stated_elsewhere", "chip_stated_elsewhere"]),
+        ({"reach": "custom"}, ["macos_stated_elsewhere", "chip_stated_elsewhere"]),
+    ],
+)
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+async def test_a_missing_statement_and_one_about_another_endpoint_read_differently(
+    monkeypatch, real_apple_requirements, system, stated, codes
+):
+    """In a container, and in the Mac app when its card names an address that is not this Mac's:
+    both go by the operator's statement, and neither line may say which of the two it is."""
+    monkeypatch.setattr(host_detect.platform, "system", lambda: system)
+    for name, value in ({"endpoint": ALIAS, "reach": "docker_desktop", "version": "27.2", "chip": "Apple M2"} | stated).items():
+        monkeypatch.setattr(settings, f"apple_fm_host_{name}", value)
+    judged = await requirements.judge(requirements.card_of(ALIAS, None, "system"), None)
+    assert not judged.native and [check.code for check in judged.checks] == [*codes, "window_waits"]
+
+
+@pytest.mark.parametrize(
+    ("macos", "chip", "may"),
+    [
+        ("27.2", "Apple M2", True),
+        ("27.10", "Apple M4 Max", True),
+        ("27.1", "Apple M2", False),
+        ("26.4", "Apple M4 Max", False),
+        ("27.2", "Apple M1", False),
+        ("27.2", "Apple A18 Pro", False),
+        ("", "Apple M2", False),
+        ("27.2", "", False),
+        ("27.2 beta", "Apple M2", False),
+        ("27.2", "M2Pro", False),
+    ],
+)
+def test_only_a_mac_whose_version_and_chip_pass_may_be_measured(macos, chip, may):
+    card = requirements.card_of(ALIAS, None, "system")
+    assert requirements.may_measure(macos, chip) is may
+    for outcome in ("at_least", "smaller"):
+        assert (requirements.to_store(card, macos, chip, requirements.Measurement(outcome)) is not None) is may
+    assert requirements.to_store(card, macos, chip, requirements.Measurement("unmeasurable", "why")) is None
+
+
+def test_every_code_has_its_refusal_and_its_line_on_the_card():
+    """One list of codes in three places: the judgment, the response schema and the page. A code
+    added to one and not the others is a line the card cannot show or a refusal that raises."""
+    import re
+    from typing import get_args
+
+    from app.schemas.ai import AppleCheckOut
+
+    schema = set(get_args(AppleCheckOut.model_fields["code"].annotation))
+    passing = {"macos_ok", "chip_ok", "window_ok"}
+    assert schema == set(requirements._WHAT_FAILED) | passing
+    root = Path(__file__).resolve().parents[2] / "frontend" / "src" / "features" / "ai"
+    listed = re.search(r"APPLE_CHECK_CODES = \[(.*?)\] as const", (root / "api.ts").read_text(), re.S).group(1)
+    assert set(re.findall(r'"(\w+)"', listed)) == schema
+    copy = (root / "appleRequirementsCopy.ts").read_text()
+    for code in schema:
+        assert copy.count(f"    {code}: ") == 2, f"{code} needs one line in English and one in German"
+    # No refusal carries a value: the sentence is the same for every Mac that fails the same way.
+    assert not any("{" in sentence for sentence in requirements._WHAT_FAILED.values())
 
 
 @pytest.mark.parametrize(
@@ -285,7 +401,7 @@ async def test_the_stand_in_steps_aside_when_a_test_asks_for_the_real_judgment(
     assert apple_stand_in is False
     monkeypatch.setattr(host_detect.platform, "system", lambda: "Linux")
     judged = await requirements.judge(requirements.card_of("https://nowhere.invalid/v1", None, "system"), None)
-    assert [check.code for check in judged.checks] == ["macos_not_stated", "chip_not_stated", "window_not_measured"]
+    assert [check.code for check in judged.checks] == ["macos_not_stated", "chip_not_stated", "window_waits"]
 
 
 def test_the_refusal_names_the_card_as_settings_does():

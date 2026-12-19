@@ -19,20 +19,23 @@ import json
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.ai.providers import Provider
 from app.core import apple_requirements as requirements
-from app.core.ai_configs import keep_window
+from app.core.ai_configs import keep_window, save_config, saved_config
+from app.core.audit import AuditAction
 from app.core.config import settings
 from tests.explain_http_fixtures import click  # noqa: F401
 from tests.test_changes_prompt_db import (  # noqa: F401
+    ADMIN,
     QUESTION,
     _ai_rows,
     _reset,
     _saved,
     _switches,
     accounts,
+    audit_records,
     client,
     db,
     pytestmark,
@@ -61,17 +64,26 @@ class FakeFM:
         self.refusal = 500
         self.reports_at_most: int | None = None
         self.down = False
+        # By request number, from 0: an HTTP status to answer with whatever the window is, and
+        # something to do before answering (a Save made while the measurement runs).
+        self.forced: dict[int, int] = {}
+        self.during: dict[int, object] = {}
         self.requests: list[httpx.Request] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        number = len(self.requests)
         self.requests.append(request)
+        if number in self.during:
+            await self.during[number]()
         if self.down:
             raise httpx.ConnectError("connection refused")
+        if request.method == "GET":
+            return httpx.Response(200, json={"object": "list", "data": [{"id": "system", "object": "model"}]})
         body = json.loads(request.content)
         counted = OVERHEAD + self.per_word * len(body["messages"][-1]["content"].split())
-        if counted >= self.window:
+        if number in self.forced or counted >= self.window:
             error = {"message": "The session's transcript exceeded the model's context size.", "type": "server_error"}
-            return httpx.Response(self.refusal, json={"error": error})
+            return httpx.Response(self.forced.get(number, self.refusal), json={"error": error})
         reply = {"model": "system", "choices": [{"message": {"role": "assistant", "content": "I"}, "finish_reason": "length"}]}
         if self.usage:
             reported = min(counted, self.reports_at_most or counted)
@@ -80,7 +92,7 @@ class FakeFM:
 
     @property
     def bodies(self) -> list[dict]:
-        return [json.loads(request.content) for request in self.requests]
+        return [json.loads(request.content) for request in self.requests if request.method == "POST"]
 
     @property
     def words(self) -> list[int]:
@@ -94,9 +106,16 @@ def _state(monkeypatch, *, version: str = "27.2", chip: str = "Apple M2", endpoi
 
 
 async def _keep(db, *, version: str = "27.2", chip: str = "Apple M2", outcome: str = "at_least") -> None:
-    """A measurement already on the saved card, taken against this version and chip."""
+    """A measurement already on the saved card, bound to this version and chip. Written as the
+    record is stored, because `to_store` keeps none for a Mac that fails, and a test of such a
+    Mac wants one on the card to show that it does not count."""
     card = requirements.card_of(BASE, None, "system")
-    record = requirements.to_store(card, version, chip, requirements.Measurement(outcome))
+    record = {
+        "binding": requirements.binding(card, version, chip),
+        "outcome": outcome,
+        "tokens": requirements.MIN_WINDOW_TOKENS,
+        "measured_at": "2026-12-19T06:35:01+00:00",
+    }
     assert await keep_window(db, Provider.apple_fm, base_url=BASE, model="system", host_reach="docker_desktop", window=record)
 
 
@@ -145,8 +164,9 @@ async def test_check_requirements_measures_the_window_and_keeps_the_verdict(clie
     assert body["checks"][2]["measuredAt"]
 
     # Two small requests a hundred words apart, then one of exactly 8,191 prompt tokens. Made-up
-    # words only, one token asked back, and to the saved card's own address.
-    assert fm.words == [1, 101, 8191 - OVERHEAD]
+    # words only, one token asked back, and to the saved card's own address. A refusal is not
+    # taken at its word: a small request is answered again and the large one refused again.
+    assert fm.words == [1, 101, 8191 - OVERHEAD] + ([] if met else [1, 8191 - OVERHEAD])
     for request, sent in zip(fm.requests, fm.bodies, strict=True):
         assert request.url.path == "/v1/chat/completions" and request.headers["host"] == "127.0.0.1:1976"
         assert sent["model"] == "system" and sent["stream"] is False
@@ -186,6 +206,41 @@ async def test_a_measurement_that_does_not_add_up_is_never_a_verdict(client, db,
     assert _codes((await client.get(REQUIREMENTS)).json()) == ["macos_ok", "chip_ok", "window_not_measured"]
 
 
+@pytest.mark.parametrize("status", sorted(requirements._REFUSED_STATUSES))
+async def test_a_refusal_repeated_around_an_answered_small_request_is_the_verdict(client, fm, status):
+    fm.window, fm.refusal = 4096, status
+    body = (await client.post(CHECK)).json()
+    assert _codes(body) == ["macos_ok", "chip_ok", "window_too_small"] and body["measurementError"] is None
+    assert fm.words == [1, 101, 8191 - OVERHEAD, 1, 8191 - OVERHEAD]
+
+
+@pytest.mark.parametrize(
+    ("forced", "asked", "says"),
+    [
+        # Refused once and accepted the second time: the refusal was the server's trouble, not its window.
+        ({2: 500}, 5, "refused the measuring request once (HTTP 500) and accepted it the second time"),
+        ({2: 413}, 5, "refused the measuring request once (HTTP 413) and accepted it the second time"),
+        # Refused, and then a one-word request is not answered either: it is failing, not full.
+        ({2: 500, 3: 500}, 4, "then did not answer a one-word request, so the refusal says nothing about its window"),
+        ({2: 400, 3: 503}, 4, "then did not answer a one-word request"),
+        # Refused, the small one answered, and the second try fails in a way that is not a refusal.
+        ({2: 500, 4: 503}, 5, "and the second try failed another way"),
+        ({2: 422, 4: 429}, 5, "and the second try failed another way"),
+    ],
+)
+async def test_one_refusal_is_never_a_verdict(client, fm, forced, asked, says):
+    """A Mac whose window is large enough, behind an `fm serve` that answers an error once. It
+    must not be told its window is too small (#1185): nothing is kept, and the next check passes."""
+    fm.window, fm.forced = 99999, forced
+    body = (await client.post(CHECK)).json()
+    assert _codes(body) == ["macos_ok", "chip_ok", "window_not_measured"] and not body["met"]
+    assert says in body["measurementError"], body["measurementError"]
+    assert len(fm.requests) == asked and fm.words[:3] == [1, 101, 8191 - OVERHEAD]
+    assert _codes((await client.get(REQUIREMENTS)).json())[2] == "window_not_measured"
+    fm.forced = {}
+    assert (await client.post(CHECK)).json()["met"]
+
+
 async def test_a_measurement_that_cannot_finish_leaves_the_last_verdict_standing(client, fm):
     assert (await client.post(CHECK)).json()["met"]
     fm.down = True
@@ -193,14 +248,83 @@ async def test_a_measurement_that_cannot_finish_leaves_the_last_verdict_standing
     assert again["met"] and _codes(again)[2] == "window_ok" and "Connection refused" in again["measurementError"]
 
 
-async def test_nothing_is_measured_until_the_version_and_chip_are_known(client, db, fm, monkeypatch):
-    _state(monkeypatch, version="", chip="")
-    body = (await client.post(CHECK)).json()
-    assert _codes(body) == ["macos_not_stated", "chip_not_stated", "window_not_measured"] and body["measurementError"] is None
+@pytest.mark.parametrize(
+    ("mac", "codes"),
+    [
+        # Unknown: nothing stated, a statement about another endpoint, a statement that cannot be read.
+        ({"version": "", "chip": ""}, ["macos_not_stated", "chip_not_stated"]),
+        ({"endpoint": "http://host.docker.internal:1977/v1"}, ["macos_stated_elsewhere", "chip_stated_elsewhere"]),
+        ({"version": "27.2 beta"}, ["macos_statement_unreadable", "chip_ok"]),
+        ({"chip": "M2Pro"}, ["macos_ok", "chip_statement_unreadable"]),
+        # Known to fail: no window could make this Mac qualify, so it is sent nothing.
+        ({"version": "26.4"}, ["macos_too_old", "chip_ok"]),
+        ({"version": "27.1"}, ["macos_too_old", "chip_ok"]),
+        ({"chip": "Apple M1"}, ["macos_ok", "chip_too_old"]),
+        ({"version": "27.1", "chip": "Apple M1"}, ["macos_too_old", "chip_too_old"]),
+    ],
+)
+async def test_only_a_mac_whose_version_and_chip_pass_is_measured(client, db, fm, monkeypatch, audit_records, mac, codes):
+    """Check requirements, and the check the page runs by itself after a Save, dial nothing for a
+    Mac that is unknown or already known to fail. The window line says that it waits."""
+    _state(monkeypatch, **mac)
+    for answer in (await client.get(REQUIREMENTS), await client.post(CHECK)):
+        body = answer.json()
+        assert answer.status_code == 200 and _codes(body) == [*codes, "window_waits"], answer.text
+        assert not body["met"] and body["measurementError"] is None and body["checks"][2]["state"] == "unverified"
     assert fm.requests == [] and await _ai_rows(db) == []
-    # A statement about another endpoint is no statement about this one.
-    _state(monkeypatch, endpoint="http://host.docker.internal:1977/v1")
-    assert _codes((await client.post(CHECK)).json())[:2] == ["macos_not_stated", "chip_not_stated"] and fm.requests == []
+    assert [record for record in audit_records if record["action"] == AuditAction.AI_APPLE_REQUIREMENTS_CHECKED] == []
+    # A measurement left on the card for this very version and chip does not count either.
+    await _keep(db, version=mac.get("version", "27.2"), chip=mac.get("chip", "Apple M2"))
+    assert _codes((await client.get(REQUIREMENTS)).json()) == [*codes, "window_waits"]
+    refused = await client.post("/api/system/ai/test", json=TEST_BOX)
+    assert refused.status_code == 409 and fm.requests == []
+
+
+async def test_the_audit_record_says_what_the_answer_says(client, db, fm, monkeypatch, audit_records):
+    """One record for each check that dialled, with the outcome the answer shows. When a Save
+    moves the card while its window is being measured, nothing is kept, and both say so."""
+    from app.api.ai import APPLE_CARD_MOVED
+    from app.models.schema import AIProviderConfig
+
+    def checked() -> list[tuple]:
+        mine = [record for record in audit_records if record["action"] == AuditAction.AI_APPLE_REQUIREMENTS_CHECKED]
+        return [(record["outcome"], record["target_type"], record["target_id"], record["metadata"]) for record in mine]
+
+    where = ("ai_endpoint", "http://host.docker.internal:1976", {"provider": "apple_fm"})
+    assert (await client.post(CHECK)).json()["met"]
+    fm.window = 4096
+    assert _codes((await client.post(CHECK)).json())[2] == "window_too_small"
+    fm.down = True
+    assert "Connection refused" in (await client.post(CHECK)).json()["measurementError"]
+    assert checked() == [("at_least", *where), ("smaller", *where), ("unmeasurable", *where)]
+
+    # The large request is in flight when another administrator saves the card at another address.
+    moved = "http://host.docker.internal:1977/v1"
+
+    async def save_elsewhere() -> None:
+        await save_config(
+            db,
+            Provider.apple_fm,
+            host_reach=None,
+            clear_key=False,
+            updated_by=ADMIN[0],
+            base_url=moved,
+            model="system",
+            reasoning_effort=None,
+            api_key=None,
+        )
+
+    fm.down, fm.window = False, 8192
+    fm.during = {len(fm.requests) + 2: save_elsewhere}
+    body = (await client.post(CHECK)).json()
+    assert body["measurementError"] == APPLE_CARD_MOVED and not body["met"]
+    assert checked()[-1] == ("not_kept", *where) and len(checked()) == 4
+    # The answer is about the card as it is saved now, as the next read is, and nothing is on it.
+    assert _codes(body) == _codes((await client.get(REQUIREMENTS)).json())
+    assert _codes(body) == ["macos_stated_elsewhere", "chip_stated_elsewhere", "window_waits"]
+    await db.rollback()
+    kept = (await db.execute(select(AIProviderConfig.base_url, AIProviderConfig.verified_window))).all()
+    assert (moved, None) in [tuple(row) for row in kept]
 
 
 async def test_a_save_keeps_the_measurement_only_while_the_endpoint_stays(client, fm, monkeypatch):
@@ -218,6 +342,54 @@ async def test_a_save_keeps_the_measurement_only_while_the_endpoint_stays(client
     assert (await client.put(path, json=card)).status_code == 200
     _state(monkeypatch)
     assert _codes((await client.get(REQUIREMENTS)).json())[2] == "window_not_measured"
+
+
+async def test_a_save_that_moves_the_reach_drops_the_measurement_from_the_card(client, db, fm):
+    """Read from the row, not from a judgment: after such a Save the statement no longer covers
+    the card and the binding no longer matches, and either would hide a measurement left behind."""
+    from app.models.schema import AIProviderConfig
+
+    async def on_the_card():
+        await db.rollback()
+        return await db.scalar(select(AIProviderConfig.verified_window).where(AIProviderConfig.provider == "apple_fm"))
+
+    path, card = "/api/system/ai/configs/apple_fm", {"baseUrl": BASE, "model": "system"}
+    assert (await client.post(CHECK)).json()["met"]
+    assert (await on_the_card())["outcome"] == "at_least"
+    assert (await client.put(path, json=card)).status_code == 200
+    assert (await on_the_card())["outcome"] == "at_least"
+    assert (await client.put(path, json=card | {"hostReach": "custom"})).status_code == 200
+    assert await on_the_card() is None
+    # Saved back as it was, the card has no measurement: the old one did not wait anywhere.
+    assert (await client.put(path, json=card)).status_code == 200
+    assert await on_the_card() is None
+
+
+async def test_a_second_tenant_cannot_read_or_reuse_the_firsts_measurement(client, db, fm, summary_db, monkeypatch):
+    """Two tenants with the same Apple card, behind the same Mac. One measures. The other's card
+    holds nothing, is refused, and what it stores does not reach the first."""
+    from app.models.schema import AIProviderConfig
+
+    other, _ = summary_db
+    await other.execute(update(AIProviderConfig).values(base_url=BASE, host_reach=None))
+    await other.commit()
+    assert (await client.post(CHECK)).json()["met"]
+
+    card = requirements.card_of(BASE, None, "system")
+    theirs = await saved_config(other, Provider.apple_fm)
+    assert (theirs.base_url, theirs.model, theirs.verified_window) == (BASE, "system", None)
+    judged = await requirements.judge(card, theirs.verified_window)
+    assert [check.code for check in judged.checks] == ["macos_ok", "chip_ok", "window_not_measured"]
+    with pytest.raises(requirements.AppleRequirementsUnmet):
+        await requirements.refuse_unless_met(card, theirs.verified_window)
+
+    # What the second tenant keeps is its own: the first still reads its own verdict.
+    record = requirements.to_store(card, "27.2", "Apple M2", requirements.Measurement("smaller"))
+    assert await keep_window(other, Provider.apple_fm, base_url=BASE, model="system", host_reach="docker_desktop", window=record)
+    assert (await saved_config(other, Provider.apple_fm)).verified_window["outcome"] == "smaller"
+    assert _codes((await client.get(REQUIREMENTS)).json()) == ["macos_ok", "chip_ok", "window_ok"]
+    await db.rollback()
+    assert (await saved_config(db, Provider.apple_fm)).verified_window["outcome"] == "at_least"
 
 
 async def test_a_macos_minor_update_unbinds_the_measurement_and_a_patch_update_keeps_it(client, db, fm, monkeypatch):
@@ -251,11 +423,12 @@ async def test_check_requirements_needs_the_flag_the_consent_a_saved_card_and_wr
 
 # --- the refusal, in each place an Apple call passes ----------------------------------------------
 
+OLD_MACOS, OLD_CHIP = "is on a macOS older than 27.2", "does not have an M2 or newer M-series chip"
 EXCLUSIONS = [
-    pytest.param({"version": "27.1"}, "is on macOS 27.1, and LoonInspect needs 27.2 or later", id="macos-27.1"),
-    pytest.param({"version": "27.0"}, "is on macOS 27.0, and LoonInspect needs 27.2 or later", id="macos-27.0"),
-    pytest.param({"version": "26.4"}, "is on macOS 26.4, and LoonInspect needs 27.2 or later", id="macos-26"),
-    pytest.param({"chip": "Apple M1"}, "has an Apple M1, and LoonInspect needs an M2 or newer M-series chip", id="m1"),
+    pytest.param({"version": "27.1"}, OLD_MACOS, id="macos-27.1"),
+    pytest.param({"version": "27.0"}, OLD_MACOS, id="macos-27.0"),
+    pytest.param({"version": "26.4"}, OLD_MACOS, id="macos-26"),
+    pytest.param({"chip": "Apple M1"}, OLD_CHIP, id="m1"),
     pytest.param(
         {"outcome": "smaller"}, "refused a request of 8,192 tokens, so its context window is too small", id="window-small"
     ),
@@ -282,6 +455,8 @@ async def test_one_failed_requirement_refuses_apple_and_leaves_the_other_card_us
     assert box.status_code == 409 and says in box.json()["detail"], box.text
     assert box.json()["detail"].startswith("Nothing was sent to Apple's on-device model: ")
     assert box.json()["detail"].endswith("Another provider can be chosen there; LoonInspect does not switch by itself.")
+    # The sentence reaches whoever asked the feature: it names what failed, never this Mac's version or chip.
+    assert not any(value in box.json()["detail"] for value in ("27.1", "27.0", "26.4", "Apple M1"))
 
     # A feature naming the Apple card, and one naming none (Apple is the first saved card): the same
     # sentence, and neither endpoint is dialled. Nothing switched to the other card.
@@ -298,9 +473,17 @@ async def test_one_failed_requirement_refuses_apple_and_leaves_the_other_card_us
     assert request.url.port == 11434 and json.loads(request.content)["model"] == "qwen3.5:2b-mlx"
     assert [row.payload["feature"] for row in await _ai_rows(db)] == ["changes_prompt"]
 
-    # Save, Load models and Remove still work on the Apple card.
+    # Save, Load models and Remove still work on the Apple card. Load models dials it, as it
+    # must to show whether fm serve answers, and declares nothing of the fleet.
     card = {"baseUrl": BASE, "model": "system"}
     assert (await client.put("/api/system/ai/configs/apple_fm", json=card)).status_code == 200
+    fm.requests.clear()
+    listed = await client.post("/api/system/ai/models", json={"provider": "apple_fm", "baseUrl": BASE})
+    assert listed.status_code == 200 and listed.json()["error"] is None, listed.text
+    assert [model["id"] for model in listed.json()["models"]] == ["system"]
+    (asked,) = fm.requests
+    assert (asked.method, asked.url.path, asked.url.port) == ("GET", "/v1/models", 1976)
+    assert {"feature": "ai_model_listing", "fields": []} in [row.payload for row in await _ai_rows(db)]
     assert (await client.delete("/api/system/ai/configs/apple_fm")).status_code == 204
 
 
@@ -327,8 +510,8 @@ async def test_a_short_prompt_cannot_get_past_the_minimum(client, db, fm):
         refused = await client.post("/api/system/ai/test", json=TEST_BOX)
         assert refused.status_code == 409, refused.text
         assert ("is too small" if measured else "has not been measured") in refused.json()["detail"]
-    # The stand-in answered both small measuring requests, and neither made a pass of it.
-    assert fm.words == [1, 101, 8191 - OVERHEAD]
+    # The stand-in answered every small measuring request, and none made a pass of it.
+    assert fm.words == [1, 101, 8191 - OVERHEAD, 1, 8191 - OVERHEAD]
     assert all("hi" not in body["messages"][-1]["content"].split() for body in fm.bodies)
     assert [row.payload["feature"] for row in await _ai_rows(db)] == [requirements.FEATURE]
 
@@ -394,7 +577,10 @@ async def test_the_summary_worker_fails_the_job_with_its_reason_and_dials_nothin
     monkeypatch.setattr(settings, "apple_fm_host_reach", "custom")
     if mac.get("outcome", "at_least"):
         card = requirements.card_of(local, "custom", "system")
-        record = requirements.to_store(card, facts["version"], facts["chip"], requirements.Measurement("at_least"))
+        record = {
+            "binding": requirements.binding(card, facts["version"], facts["chip"]),
+            "outcome": mac.get("outcome", "at_least"),
+        }
         assert await keep_window(session, Provider.apple_fm, base_url=local, model="system", host_reach="custom", window=record)
     await emit(session, snapshot())
     await collect(session)
@@ -406,3 +592,38 @@ async def test_the_summary_worker_fails_the_job_with_its_reason_and_dials_nothin
     assert tuple(job) == ("failed", "apple_requirements_unmet")
     assert await session.scalar(select(ShareLog.id).where(ShareLog.tier == "ai")) is None
     assert REASONS["apple_requirements_unmet"] in caplog.text
+
+
+async def test_the_summary_worker_asks_a_mac_that_meets_all_three(summary_db, monkeypatch, real_apple_requirements):
+    """The real requirements, no stand-in, and a Mac that passes: the job completes on the Apple
+    card. Without this a worker that failed every Apple job would pass the test above."""
+    from app.ai import host_detect
+    from app.models.schema import InventorySummaryJob as Job
+    from app.models.schema import ShareLog
+    from app.summaries.service import collect, work_one
+
+    session, tenant = summary_db
+    local = "http://127.0.0.1:1976/v1"
+    monkeypatch.setattr(host_detect.platform, "system", lambda: "Linux")
+    _state(monkeypatch, endpoint=local)
+    monkeypatch.setattr(settings, "apple_fm_host_reach", "custom")
+    card = requirements.card_of(local, "custom", "system")
+    record = requirements.to_store(card, "27.2", "Apple M2", requirements.Measurement("at_least"))
+    assert await keep_window(session, Provider.apple_fm, base_url=local, model="system", host_reach="custom", window=record)
+    await emit(session, snapshot())
+    await collect(session)
+    source = await emit(session, snapshot(version="2"))
+    await collect(session)
+    calls = []
+
+    async def respond(request):
+        calls.append(request)
+        reply = {"choices": [{"message": {"content": "Chrome moved to version 2."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, json=reply)
+
+    await work_one(tenant, transport=httpx.MockTransport(respond))
+    await session.rollback()
+    job = (await session.execute(select(Job.status, Job.reason).where(Job.source_id == source))).one()
+    assert tuple(job) == ("completed", None)
+    assert [(call.url.host, call.url.port) for call in calls if call.method == "POST"] == [("127.0.0.1", 1976)]
+    assert await session.scalar(select(ShareLog.id).where(ShareLog.tier == "ai")) is not None

@@ -154,12 +154,17 @@ class AppleCheckOut(BaseModel):
         "macos_too_old",
         "macos_unreadable",
         "macos_not_stated",
+        "macos_stated_elsewhere",
+        "macos_statement_unreadable",
         "chip_ok",
         "chip_too_old",
         "chip_unreadable",
         "chip_not_stated",
+        "chip_stated_elsewhere",
+        "chip_statement_unreadable",
         "window_ok",
         "window_not_measured",
+        "window_waits",
         "window_too_small",
     ]
     # The macOS version or chip name judged: read from the Mac, or the operator's statement.

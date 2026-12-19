@@ -149,6 +149,8 @@ APPLE_FM_SYSTEM_ONLY = (
 APPLE_CARD_NOT_SAVED = (
     f"The {CARD_LABELS[Provider.apple_fm]} card is not saved in Settings › AI. Save it, then choose Check requirements."
 )
+# Shown after "LoonInspect could not measure the context window:" on the card.
+APPLE_CARD_MOVED = "The card was saved with other settings while the measurement ran, so its result was not kept."
 
 
 def _bounded_key(api_key: str | None) -> None:
@@ -676,6 +678,12 @@ async def read_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleRe
     """The three checks as the saved Apple card stands, or as the card's defaults stand when none
     is saved. Reads this Mac or the operator's statements and the stored measurement; sends nothing."""
     await _flag_or_409(db, AI_APPLE_REQUIREMENTS_FEATURE)
+    return await _apple_reading(db)
+
+
+async def _apple_reading(db: AsyncSession, measurement_error: str | None = None) -> AppleRequirementsOut:
+    """The Apple card as it is saved now, judged. Both routes answer with this, so what Check
+    requirements returns is what the next read returns, plus why a measurement did not finish."""
     stored = await saved_config(db, Provider.apple_fm)
     if stored is not None:
         card = apple_requirements.card_of(stored.base_url, stored.host_reach, stored.model)
@@ -684,7 +692,7 @@ async def read_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleRe
         base = defaults.base_url.format(host="127.0.0.1") if is_native_mac_app() else default_base_url(Provider.apple_fm)
         card = apple_requirements.card_of(base, None, defaults.model)
     requirements = await apple_requirements.judge(card, stored.verified_window if stored else None)
-    return _requirements_out(stored is not None, requirements)
+    return _requirements_out(stored is not None, requirements, measurement_error)
 
 
 @router.post(
@@ -696,7 +704,8 @@ async def check_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleR
     """Check requirements: read the version and chip again, measure the window through `fm serve`
     with made-up words, and keep the result on the saved card. The order is the test box's: the
     URL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is
-    measured only once the version and chip are known, since a measurement counts only for them."""
+    measured only for a Mac whose version and chip both pass: one already known to fail, or one
+    whose version or chip is unknown, is sent nothing, and the answer says which line to fix."""
     await _flag_or_409(db, AI_APPLE_REQUIREMENTS_FEATURE)
     config = await get_config(db, Provider.apple_fm)
     if config is None:
@@ -711,7 +720,7 @@ async def check_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleR
     card = apple_requirements.card_of(base_url, config.host_reach, config.model)
     _, macos, chip = await apple_requirements.host_facts(card)
     measurement_error = None
-    if apple_requirements.facts_known(card, macos, chip):
+    if apple_requirements.may_measure(macos, chip):
         try:
             measurement = await apple_requirements.measure(
                 db,
@@ -725,22 +734,22 @@ async def check_apple_requirements(db: AsyncSession = Depends(get_db)) -> AppleR
             )
         except (AIFeaturesDisabled, AIConsentMissing) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        outcome, measurement_error = measurement.outcome, measurement.reason
         record = apple_requirements.to_store(card, macos, chip, measurement)
-        if record is not None:
-            await keep_window(
-                db, Provider.apple_fm, base_url=card.base_url, model=card.model, host_reach=card.host_reach, window=record
-            )
-        measurement_error = measurement.reason
+        if record is not None and not await keep_window(
+            db, Provider.apple_fm, base_url=card.base_url, model=card.model, host_reach=card.host_reach, window=record
+        ):
+            # A Save moved the card while its window was being measured. Nothing was kept, and the
+            # answer and the audit record both say so, where the verdict would be read as stored.
+            outcome, measurement_error = "not_kept", APPLE_CARD_MOVED
         audit(
-            "ai.apple-requirements.checked",
+            AuditAction.AI_APPLE_REQUIREMENTS_CHECKED,
             target_type="ai_endpoint",
             target_id=destination,
             provider=Provider.apple_fm.value,
-            outcome=measurement.outcome,
+            outcome=outcome,
         )
-    stored = await saved_config(db, Provider.apple_fm)
-    requirements = await apple_requirements.judge(card, stored.verified_window if stored else None)
-    return _requirements_out(stored is not None, requirements, measurement_error)
+    return await _apple_reading(db, measurement_error)
 
 
 @router.get("/usage", dependencies=[Depends(require(Permission.SYSTEM_READ))])

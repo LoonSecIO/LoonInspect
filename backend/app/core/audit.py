@@ -122,6 +122,7 @@ class AuditAction(StrEnum):
     # prompt, never the key.
     AI_TEST_SENT = "ai.test.sent"
     AI_MODELS_LISTED = "ai.models.listed"
+    AI_APPLE_REQUIREMENTS_CHECKED = "ai.apple-requirements.checked"
     # A Settings > AI card's Save, and its removal: which provider, where, which model,
     # whether a key is stored. Never the key.
     AI_CONFIG_SAVED = "ai.config.saved"

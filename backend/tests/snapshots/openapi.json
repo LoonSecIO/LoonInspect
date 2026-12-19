@@ -1119,12 +1119,17 @@
               "macos_too_old",
               "macos_unreadable",
               "macos_not_stated",
+              "macos_stated_elsewhere",
+              "macos_statement_unreadable",
               "chip_ok",
               "chip_too_old",
               "chip_unreadable",
               "chip_not_stated",
+              "chip_stated_elsewhere",
+              "chip_statement_unreadable",
               "window_ok",
               "window_not_measured",
+              "window_waits",
               "window_too_small"
             ],
             "title": "Code",
@@ -23494,7 +23499,7 @@
     },
     "/api/system/ai/apple/requirements/check": {
       "post": {
-        "description": "Check requirements: read the version and chip again, measure the window through `fm serve`\nwith made-up words, and keep the result on the saved card. The order is the test box's: the\nURL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is\nmeasured only once the version and chip are known, since a measurement counts only for them.",
+        "description": "Check requirements: read the version and chip again, measure the window through `fm serve`\nwith made-up words, and keep the result on the saved card. The order is the test box's: the\nURL is judged, the gate is asked (inside ``measure``), then the adapter dials. The window is\nmeasured only for a Mac whose version and chip both pass: one already known to fail, or one\nwhose version or chip is unknown, is sent nothing, and the answer says which line to fix.",
         "operationId": "check_apple_requirements_api_system_ai_apple_requirements_check_post",
         "responses": {
           "200": {
