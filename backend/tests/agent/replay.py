@@ -10,12 +10,17 @@ reply recorded for one prompt says nothing about another, so `tests/agent/test_a
 refuses a recording whose prompt has moved and says to record again. That takes a Mac with both
 models loaded in turn and about twenty minutes under the model lock; CI cannot make one.
 
+To record again: measure a baseline pass of each model with `MEASURE_RAW` naming a folder outside
+the repository (`tests/agent/measure.py` says how a pass is measured; the raw files hold whole
+requests and are never committed), then run the command above on the kept folder and that one.
+
 An id or a time differs in every seeded database. Where a recorded tool argument or a recorded
 answer holds one, the recording keeps a pointer to where an earlier result of the same run held that
 value, and `Replayed` writes the replaying run's own value in its place. Every other word a model
 wrote is played back as it was written. A run is left out, and named in the first line, where the
-clock or a fault ended it or where it holds an id or a time that no result of its own held: those do
-not come out the same twice.
+clock or a fault ended it, where it holds an id or a time that no result of its own held, or where
+one of its token checks came within `NEAR` of going the other way (`token_room`): those do not
+come out the same twice.
 """
 
 from __future__ import annotations
@@ -43,6 +48,8 @@ ID_ARGUMENTS = frozenset({"device_id", "connection_id"})  # the whole numbers a 
 REPLAYABLE = frozenset(
     {"answered", "answer_refused", "no_answer", "model_call_cap", "tool_call_cap", "token_cap", "reply_cut_off", "empty_reply"}
 )
+NEAR = 2_000  # tokens: a tool result holds ids and times, so its size differs a little in every seeded database
+HOW = "tests/agent/replay.py says how to record again"
 
 
 def prompt() -> dict[str, str]:
@@ -160,9 +167,41 @@ def _points(reply: dict, results: dict[int, Any], made: int, tools: dict[int, st
     return points
 
 
+def token_room(kept: dict) -> int | None:
+    """How near a kept run's nearest token check came to going the other way, in tokens, or None
+    for a run that made no such check.
+
+    Before each model call after the first, the run stops if either of two lines is passed
+    (`run._ask`): the input so far with an estimate of the next prompt, against the cap less its
+    margin; and the input so far with the next prompt at a token a byte, against the cap. A check
+    that let the run go on would have stopped it over either line, so its room is the smaller of the
+    two. A check that stopped the run would have let it go on only under both, so its room is the
+    larger of the two it passed. The first call's check is of the instructions and the definitions
+    alone, far under both, and is not counted."""
+    spent, rooms = 0, []
+    for number, call in enumerate(kept["calls"], start=1):
+        if call.get("prompt_tokens") is None:
+            return None  # the clock or a fault ended it: `recorded` leaves it out for that
+        spent += call["prompt_tokens"]
+        results = [entry for entry in kept["trail"] if entry["model_call"] == number and entry["call"] is not None]
+        new = sum(entry["block_bytes"] + len(f'{{"call":{entry["call"]},"result":}}') for entry in results)
+        last = call["prompt_tokens"] + call["completion_tokens"]
+        over = (
+            spent + last + run._estimate(new) - (run.MAX_INPUT_TOKENS - run.TOKEN_MARGIN),
+            spent + last + new + run._TURN_TOKENS * (1 + len(results)) - run.MAX_INPUT_TOKENS,
+        )
+        if number < len(kept["calls"]):
+            rooms.append(-max(over))  # it went on: under both
+        elif kept["outcome"] == "token_cap":
+            rooms.append(max(over))  # it stopped here: over one at least
+    return min(rooms, default=None)
+
+
 def recorded(kept: dict, last_request: str) -> dict | None:
     """One kept run as a recording holds it, or None where it would not come out the same twice."""
     if kept["outcome"] not in REPLAYABLE or any("text" not in call for call in kept["calls"]):
+        return None
+    if (room := token_room(kept)) is not None and room < NEAR:
         return None
     results, replies, made = results_in(last_request) if last_request else {}, [], 0
     tools = {entry["call"]: entry["tool"] for entry in kept["trail"] if entry["call"]}
@@ -191,13 +230,21 @@ class Replayed(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self.asked == len(self.replies):
-            raise AssertionError(f"the run asked the model a {self.asked + 1}th time; the recording holds {self.asked} replies")
+            raise AssertionError(
+                f"the run asked the model a {self.asked + 1}th time; the recording holds {self.asked} replies. {HOW}"
+            )
         reply, results = copy.deepcopy(self.replies[self.asked]), results_in(request.content)
         self.asked += 1
         text, calls = reply["text"], reply["tool_calls"]
         found, answer = _answer(text) if not calls else ("", None)
         for point in reply["points"]:
-            value = at(results[point["call"]], point["path"])
+            try:
+                value = at(results[point["call"]], point["path"])
+            except (LookupError, TypeError):
+                raise AssertionError(
+                    f"reply {self.asked} takes a value from call {point['call']} at {point['path']}, and this run's result "
+                    f"holds none there. {HOW}"
+                ) from None
             if "answer" in point:
                 holder, key = at(answer, point["answer"][:-1]), point["answer"][-1]
                 holder[key] = holder[key].replace(point["part"], str(value)) if "part" in point else str(value)

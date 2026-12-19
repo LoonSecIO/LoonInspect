@@ -687,7 +687,10 @@ def _said(answer: Any) -> dict:
 
 def _measured(*calls: dict, outcome: str = "answered", tools: tuple[str, ...] = ("list_connections", "list_runs")) -> dict:
     """A kept run as the harness writes one, with the fields a recording is made from."""
-    trail = [{"call": n, "tool": tool, "ok": True, "reason": None} for n, tool in enumerate(tools, start=1)]
+    trail = [
+        {"call": n, "model_call": n, "tool": tool, "ok": True, "reason": None, "block_bytes": 200}
+        for n, tool in enumerate(tools, start=1)
+    ]
     fact = {"kind": "value", "record": JOB, "field": "status", "value": "failed"}
     counts = {"model_calls": len(calls), "tool_calls": len(tools), "input_tokens": 21800, "seconds": 4.2}
     right = {"own_words": True, "everything": True, "prose_scorer": True, "cause_counted": True}
@@ -748,8 +751,12 @@ def test_a_recording_keeps_a_pointer_for_each_id_and_the_replay_writes_this_data
     assert json.loads(asked["arguments"]) == {"connection_id": 2, "status": "failed"}
     answer = json.loads(play(*NOW)["content"])
     assert answer == {"facts": [{"kind": "value", "cites": {"call": 2, "record": JOB_NOW, "field": "status"}, "says": "failed"}]}
-    with pytest.raises(AssertionError, match="a 4th time"):
+    with pytest.raises(AssertionError, match=r"a 4th time.*says how to record again"):
         play(*NOW)
+    # A result that no longer holds what a pointer names is the recording grown old, said as that.
+    model = replay.Replayed(made["replies"][1:2])
+    with pytest.raises(AssertionError, match=r"call 1 at \['items', 1, 'id'\].*says how to record again"):
+        play({"items": [{"id": 1, "name": "New Jamf"}], "total": 1})
 
 
 @pytest.mark.parametrize(
@@ -768,6 +775,56 @@ def test_a_recording_keeps_a_pointer_for_each_id_and_the_replay_writes_this_data
 def test_a_run_that_would_not_come_out_the_same_twice_is_left_out_of_a_recording(kept: dict) -> None:
     assert replay.recorded(_measured(*WHOLE), _turns(*THEN)) is not None
     assert replay.recorded(kept, _turns(*THEN)) is None
+
+
+def _tokens(prompt: int, block: int, *, stopped: bool = False) -> dict:
+    """A kept run of one tool call: the model call that asked for it was sent `prompt` tokens and
+    its result came to `block` bytes. Then the run answered, or its token check stopped it."""
+    asked = _asked(("list_connections", {})) | {"prompt_tokens": prompt, "completion_tokens": 0}
+    calls = (asked,) if stopped else (asked, _said({"facts": []}))
+    kept = _measured(*calls, outcome="token_cap" if stopped else "no_answer", tools=("list_connections",))
+    kept["trail"][0]["block_bytes"] = block
+    return kept
+
+
+def test_a_run_whose_token_check_nearly_went_the_other_way_is_left_out_of_a_recording() -> None:
+    """A tool result holds ids and times, so its size moves a little with each seeded database, and
+    a run that stopped or went on by a few tokens may do the other when played back. The run has
+    two lines and stops over either, so a check is near only where the nearer way to turn it is."""
+    assert (run.MAX_INPUT_TOKENS, run.TOKEN_MARGIN, run._TURN_TOKENS, run._estimate(5)) == (100_000, 10_000, 16, 2), (
+        "the sums below are of these"
+    )
+    then = _turns(THEN[0])
+    far = _tokens(43_000, 1_230)  # it went on, 3,500 under the estimate's line
+    assert replay.token_room(far) == 3_500 and replay.recorded(far, then) is not None
+    under = _tokens(44_000, 1_230)  # it went on, 1,500 under that line
+    assert replay.token_room(under) == 1_500 and replay.recorded(under, then) is None
+    other = _tokens(30_000, 38_448)  # it went on, 14,612 under that line and 1,500 under the line a byte a token
+    assert replay.token_room(other) == 1_500 and replay.recorded(other, then) is None
+    over = _tokens(45_000, 1_230, stopped=True)  # it stopped, 500 over the first line and under the second
+    assert replay.token_room(over) == 500 and replay.recorded(over, then) is None
+    # It stopped 544 over the first line and 9,103 over the second: a result a tenth shorter still stops it.
+    both = _tokens(39_096, 30_859, stopped=True)
+    assert replay.token_room(both) == 9_103 and replay.recorded(both, then) is not None
+    assert replay.token_room(_measured(_said({"facts": []}), tools=())) is None, "one model call: no check after the first"
+    assert replay.token_room(_measured(*WHOLE[:2], {"seconds": 60.0, "unanswered": True})) is None
+
+
+@pytest.mark.parametrize("folder", FOLDERS, ids=lambda path: path.name)
+def test_the_token_check_rebuilt_from_a_kept_run_is_the_one_the_run_made(folder: Path) -> None:
+    """`replay.token_room` works the run's two lines out again from a kept line's tokens and sizes.
+    Held to every kept run: none went on over a line, and each the token check stopped is over one."""
+    kept = [json.loads(line) for path in sorted(folder.glob("runs/*.jsonl")) for line in path.read_text("utf-8").splitlines()]
+    rooms = [(replay.token_room(each), each) for each in kept]
+    assert all(room is None or room > 0 for room, _ in rooms), [
+        (each["arm"], each["model"], each["question"]) for room, each in rooms if room is not None and room <= 0
+    ]
+    assert all(room is not None for room, each in rooms if each["outcome"] == "token_cap")
+    if (folder / replay.NAME).exists():
+        recorded = {(each["model"], each["question"]) for each in replay.load(folder)[1]}
+        first = [(room, each) for room, each in rooms if each["arm"] == "baseline" and each["pass"] == 1]
+        near = {(each["model"], each["question"]) for room, each in first if room is not None and room < replay.NEAR}
+        assert not near & recorded, f"recorded, and a token check was within {replay.NEAR}: {replay.HOW}"
 
 
 RECORDED = [folder for folder in FOLDERS if (folder / replay.NAME).exists()]
