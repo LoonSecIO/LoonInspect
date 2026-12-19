@@ -2642,9 +2642,10 @@ Report the sentence from the box, the build from Settings › Support, and `dock
 
 ## 18. "Posture is not in my sidebar, or Vulnerabilities lists nothing"
 
-**Posture › Vulnerabilities** opens **Patch policy** for readers with `app:read` (§22 and §33).
-The **Current findings** tab requires `vuln:read`. It appears when a vulnerability corpus
-is available to the organization or an administrator enables the listing override.
+**Posture › Vulnerabilities** opens **Current findings** for readers with `vuln:read` when a
+vulnerability corpus is available to the organization or an administrator enables the listing
+override. Without one, the tab is not listed and the page opens **Patch policy** for readers
+with `app:read` (§22 and §33).
 
 1. **Current findings is missing.** Open `/posture/vulnerabilities/findings` directly.
    With no assessment available, expand **How to get vulnerability assessments**. Follow §5
@@ -3314,9 +3315,10 @@ that log, then repeat the act.
 
 ## 22. "Patch policy is not in my sidebar, an app cannot be picked, or its file was refused"
 
-Open **Posture › Vulnerabilities › Patch policy** at `/posture/vulnerabilities` with
-`app:read`. Existing `/posture/patch-policy` bookmarks preserve their release source,
-including the former Public default. Each simulation follows one hypothetical Mac.
+Open **Posture › Vulnerabilities › Patch policy** at `/posture/vulnerabilities/patch-policy`
+with `app:read`. Existing `/posture/patch-policy` bookmarks preserve their release source,
+including the former Public default, and a `/posture/vulnerabilities` bookmark that carries
+patch-policy parameters opens this tab with them. Each simulation follows one hypothetical Mac.
 The slider offers 0, 1, 3, 7, 14, 30 and 60 days, and Never. Day 0 is the release date
 on the selected timeline. Day 1 is the following day.
 Choose **Reference** on a day-by-day simulation to load a built-in policy definition
