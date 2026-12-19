@@ -26,21 +26,35 @@ HTTP 500 with no size in it (macOS 27.3, Apple M4 Max, 2026-12-19).
 
 - *Version and chip.* LoonInspect.app reads them from the Mac it runs on, when its Apple card
   names a loopback address: `platform.mac_ver()` and `sysctl -n machdep.cpu.brand_string`. A
-  container cannot read its host, so there the operator states them: `APPLE_FM_HOST_VERSION` and
-  the new `APPLE_FM_HOST_CHIP`, which count only for the endpoint `APPLE_FM_HOST_ENDPOINT` and
-  `APPLE_FM_HOST_REACH` name. A fact that cannot be read or is not stated is *not verified*,
-  which refuses like a failure and says what to run. "M2 or newer" is read from the chip's
-  name: `Apple M2`, `Apple M3 Pro`, `Apple M4 Max` pass; `Apple M1` and its variants, an Intel
-  name and an A-series name such as `Apple A18 Pro` do not.
+  container cannot read its host, and neither can the app when its card names another machine,
+  so there the operator states them: `APPLE_FM_HOST_VERSION` and the new `APPLE_FM_HOST_CHIP`,
+  which count only for the endpoint `APPLE_FM_HOST_ENDPOINT` and `APPLE_FM_HOST_REACH` name.
+  The statement goes in the deployment's `.env` for a container and in
+  `~/Library/Application Support/LoonInspect/.env` for the app, whose backend runs in that
+  directory. A fact that cannot be verified refuses like a failure, and the card has a line
+  for each way of not knowing: this Mac could not be read; nothing is stated; a statement
+  names another endpoint; a statement is there and cannot be read (`27.2 beta`, `M2Pro`), with
+  the command that prints the right form. "M2 or newer" is read from the chip's name:
+  `Apple M2`, `Apple M3 Pro`, `Apple M4 Max` pass; `Apple M1` and its variants, an Intel name
+  and an A-series name such as `Apple A18 Pro` do not. The version is compared as numbers, so
+  27.10 is later than 27.2.
 - *Window.* Measured through `fm serve`, with made-up words only. Two small requests of 1 and
   101 words come first; the measurement goes on only if `usage.prompt_tokens` grew by exactly
   the 100 words added, which is what lets LoonInspect size the third request at exactly 8,191
   prompt tokens with one token of output. Accepted with 8,191 counted, the window is at least
-  8,192. Refused with 400, 413, 422 or 500 after the calibration held, it is smaller. Anything
-  else is *could not be measured*, with the reason, and is never a pass: a missing token count,
-  a count that does not match, a 200 that reports fewer than 8,191, a timeout, a connection
-  failure. Each request asks for one token (`max_completion_tokens: 1`, which `fm serve`
-  honours; it ignores `max_tokens`).
+  8,192. Refused with 400, 413, 422 or 500, it may be smaller, and one refusal does not show
+  it: none of those answers says "too long", a 500 least of all. So the one-word request is
+  sent again and must be answered, and the large one is sent again and must be refused again.
+  Only then is the window *smaller*. That is five requests at most, and five only on that
+  path. Anything else is *could not be measured*, with the reason, and is never a pass and
+  never "too small": a missing token count, a count that does not match, a 200 that reports
+  fewer than 8,191, a timeout, a connection failure, a refusal that is not repeated, a
+  one-word request that is not answered after a refusal. Each request asks for one token
+  (`max_completion_tokens: 1`, which `fm serve` honours; it ignores `max_tokens`).
+- *Only a Mac that passes the first two is measured.* `may_measure` decides it. A Mac already
+  known to fail on its version or chip is sent nothing, because no window could make it
+  qualify, and one whose version or chip is unknown has nothing to bind a measurement to.
+  Until both pass, the window line says that it is not measured and why (`window_waits`).
 
 **What a measurement is bound to.** The result is kept on the saved Apple card, in
 `verified_window`, with what it was measured against: base URL, host reach, model, macOS
@@ -55,8 +69,15 @@ leaves the last verdict standing. The browser cannot set or clear it: a Save ign
 (`POST /api/system/ai/apple/requirements/check`, `system:write`, the flag and the consent), which
 the page also runs once after a Save that leaves the card without a measurement. The gate is
 asked once, under the feature name `apple_requirements_check`; the share-log row declares
-nothing of the fleet (`fields: []`) and names the model, and the three requests are metered in
-AI Activity. `GET /api/system/ai/apple/requirements` reads the three checks and sends nothing.
+nothing of the fleet (`fields: []`) and names the model, and the requests, three or up to
+five, are metered in AI Activity. Each check that dials writes one audit record,
+`ai.apple-requirements.checked`, whose outcome is `at_least`, `smaller`, `unmeasurable`, or
+`not_kept` when a Save moved the card while its window was being measured; the answer then
+says the same and nothing is stored. A check for a Mac that may not be measured dials
+nothing, so it asks no consent and writes no row and no audit record: it reads the version
+and chip again and answers with the lines to fix. Both routes answer with the card as it is
+saved at that moment. `GET /api/system/ai/apple/requirements` reads the three checks and
+sends nothing.
 LoonInspect never measures by itself, so after the upgrade to 1.8.0, and after a macOS minor
 update, a saved Apple card sends nothing until an administrator chooses Check requirements.
 Changing that to an automatic measurement is a change to `stored_window` and its callers, and
@@ -67,17 +88,27 @@ refusal (#738): the test box, `chosen_config` (the Prompt bars, Explain, the fle
 patch-rule drafting, exclusion ranking, device-scope proposals and patch-plan research) and
 the inventory-summary worker. Each asks before its gate writes a share-log row, so a refused
 call leaves no row and dials nothing. The answer is HTTP 409 with one sentence naming the
-first failed check; Explain shows its own reason, `apple_unavailable`; the summary worker fails
+first failed check. The sentence says what failed and never the Mac's version or chip: anyone
+who may use the feature reads it, and the values are on the Settings card, behind
+`system:read`. Explain shows its own reason, `apple_unavailable`; the summary worker fails
 the job with `apple_requirements_unmet`. Where a feature names no provider and Apple is the
 first saved card, the feature is refused and does not move to the next card: choosing another
 provider is an administrator's act. Save, Remove and Load models still work on the Apple card.
+That a feature takes its card from `chosen_config` is a convention, so
+`backend/tests/test_apple_gate_scan.py` pins it: a whole saved card is loaded (`get_config`,
+`first_config`, or a query on the row) only in the places that file lists, and each of them
+asks the requirements in the same function.
 
 **What is tested, and with what.** `backend/tests/test_apple_requirements_db.py` and
 `backend/tests/test_ai_host_detect.py` use a stand-in `fm serve` and stated or patched Mac facts:
 the minimum (27.2, M2, exactly 8,192) and a larger window pass; 27.1, 27.0, 26.4, an M1, 8,191
 tokens and an unmeasured window each fail by themselves, naming the check; a short prompt
 cannot pass the minimum; with Apple refused, the OpenAI-compatible card still answers when
-named and nothing switches. Every other test gets a passing stand-in Mac from
+named and nothing switches; a Mac that fails on version or chip is not dialled by Check
+requirements; one refusal of the large request, or a refusal the second try does not repeat,
+is never "too small"; a second tenant neither reads nor reuses the first's measurement; a Save
+that moves the reach removes the measurement from the row; the summary worker completes a job
+on a Mac that passes, with the real requirements. Every other test gets a passing stand-in Mac from
 `backend/tests/conftest.py`, which the new tests turn off. On real hardware only one Mac was
 measured (macOS 27.3, Apple M4 Max). An M1, macOS 27.1 and macOS 26 were tested with stand-ins
 only. Two things rest on that one Mac: that 27.2 reports `usage.prompt_tokens` and honours
