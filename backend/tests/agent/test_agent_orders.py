@@ -82,4 +82,4 @@ def test_the_order_table_is_named_only_in_the_modules_listed_here() -> None:
     modules' queries, so another module that reads the table has to be put on this list first."""
     names = re.compile(r"\bAgentOrder\b|[\"' ]agent_orders[\"' ]")
     naming = {p.relative_to(_APP).as_posix() for p in _APP.rglob("*.py") if names.search(p.read_text())}
-    assert naming == {"models/schema.py", "agent/orders.py"}, f"the order table is named in: {naming}"
+    assert naming == {"models/schema.py", "agent/orders.py", "agent/findings.py"}, f"the order table is named in: {naming}"
