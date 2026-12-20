@@ -118,7 +118,7 @@ mechanisms that make it hold against §1.
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
   tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16, 2026-12-17 and 2026-12-18, #1169).
+  2026-12-16, 2026-12-17, 2026-12-18 and 2026-12-20, #1169).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -127,11 +127,11 @@ mechanisms that make it hold against §1.
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
   outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16,
-  2026-12-18 and 2026-12-19, #1169).
+  2026-12-18, 2026-12-19 and 2026-12-20, #1169).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
   over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16, 2026-12-17, 2026-12-18 and 2026-12-19, #1169).
+  2026-12-16, 2026-12-17, 2026-12-18, 2026-12-19 and 2026-12-20, #1169).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
   asked. For an agent, see §9 (2026-12-14, #1136; 2026-12-18, #1169).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
@@ -519,6 +519,73 @@ start, the name of the actor type that a run's calls carry, and how a standing o
 granted, since it has no session to start from. The value of the daily token budget stays open
 from the 2026-12-18 entry.
 
+Kyle, 2026-12-20, on how a person starts a run and reads it (#1169). He ruled the seven
+decisions put to him as recommended, in one answer. They settle what the route that starts a
+run needs beside the 2026-12-19 entry's grant, and they change no earlier ruling. With them
+are the two names that entry left open, which he ruled later on 2026-12-19. The routes are
+built with this entry; no page asks through them yet.
+
+- **P8, the two names (ruled 2026-12-19).** The audit action that records a run's start is
+  `agent.run.started`. The actor type a run's calls carry is `agent_run`, labelled
+  `<email> via agent run <run id>`. That settles two of the three points the 2026-12-19 entry
+  left open. The third, how a standing order's run is granted, is not settled here.
+- **P8, which model may answer.** Only the OpenAI-compatible card, and only when it points at
+  this machine or a private network. So no question to the agent and no tool result leaves for
+  a hosted model, whichever card the other AI features use. The 2026-12-15 entry's list of
+  models still decides which model on that card. Whether an address is this machine or a
+  private network is judged by two rules the product already has, each called as it stands.
+  The first is in `app/core/egress.py`. Nothing was written in that file, and a change there
+  needs Kyle's own word naming it. It reads the address's text and looks nothing up:
+  `localhost`, a name ending `.localhost` or `.internal`, or an IP address that is loopback or
+  private. A model reached by any other name is refused, a private DNS name included; its IP
+  address works. That rule was written to say when a key may travel over plain http, and
+  alone it does not decide this: it takes a name by its ending whatever the name resolves to,
+  it takes a link-local address as private, and it pins nothing. So the second rule decides:
+  `pinned_address` in `app/core/local_inference.py`, the one exclusion ranking uses. It looks
+  the name up once, when the question is asked. Every address the name answers with must be
+  loopback, RFC 1918 or `fc00::/7`; a lookup that fails or takes more than two seconds
+  refuses; and it gives back one address. The run dials that address for its model selection
+  and for every model call, with the card's name as the `Host` and as the name a certificate
+  is checked for, so what the name answers later changes nothing. A call to a pinned address
+  uses no proxy named in the environment. Both checks are made when a question is asked. The
+  product's judgement of every model endpoint is still made when the run begins, so the new
+  checks can only refuse more. No sentence that names the card's address is stored on a run
+  or shown to the person who asked; the log has it.
+- **P7, how many at once.** One run on a pod, and no queue. A second question is refused with
+  a sentence that says to wait, whoever asks it. On a pod that several people share, someone
+  waits up to the run's clock.
+- **P5, how long a question and its answer are kept.** 30 days, then the nightly cleanup
+  deletes them. There is no setting. The run table of the 2026-12-14 entry's P5 ruling holds
+  them, with the trail and the provenance that ruling names.
+- **P5, who reads them.** Only the person who asked. An administrator sees who asked, when and
+  how it ended, and never the question or the answer: the audit trail holds that much, and no
+  route reads another person's run. So an administrator cannot review what people ask.
+- **P7, leaving the page.** A run does not stop when the person leaves the page. It ends
+  inside its clock, and its answer is kept for them. Until then a run nobody is watching holds
+  the pod's one place. The person who asked can stop their own run.
+- **Who may ask.** Asking has no permission of its own in 1.8.0. The organization's switch
+  decides whether anyone there may ask, and the 2026-12-19 entry's grant decides what a run
+  reads: a person with none of the read permissions the tools need starts no run. So an
+  administrator cannot let one role ask and not another.
+- **The names and the words.** The switch is the feature flag `agent`, shown as **Ask**, off
+  for each organization until an administrator turns it on. A run's end is recorded by the
+  audit action `agent.run.ended`: the run's id, the outcome word and two counts made by code,
+  which is what the 2026-12-14 entry's P5 ruling lets the audit log hold. Two outcome words
+  join the run's own: `stopped`, when the person who asked stopped it, and `interrupted`, when
+  the product stopped before the run ended. The eight sentences a person can meet at these
+  routes are as proposed; `troubleshooting.md` §56 lists them. A run in progress when the
+  switch is turned off ends before its next model call, as `agent_off`, with the sentence the
+  routes refuse with while it is off: off, its own person could not stop it either. Each run
+  has one end record, written by whichever write ended its row, so the record and the row
+  agree; a row left by a process that is gone is recorded when it is marked `interrupted`.
+  Two labels of a run's own bounds are reworded with them: *Stopped at the limit of 8 model
+  calls* and *Stopped at the limit of 16 tool calls*. A run ends on the tool-call limit when
+  one reply asks for more calls than are left, so it can have made far fewer than 16, and
+  "after 16 tool calls" was then untrue.
+
+These rulings leave the rest as it was: every bound of a run, the answer's check, the tools
+offered, and the grant, with its refusal of a token and of an empty set of permissions.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -725,3 +792,33 @@ Both components are in S4's text-only scan
 (`features/catalog/PatchPlanWorkspace.tsx` and `features/catalog/PatchRecommendations.tsx`),
 S5 names this module among the callers its scan must find, and S2 walks it with the rest of
 `app/`.
+
+## Agent run boundary (#1169, 2026-12-20)
+
+What a person can reach of the agent, as built. The rulings are the §9 entries from 2026-12-14
+to 2026-12-20, and the grant a run reads under is `auth-design.md` §4.11.
+
+A signed-in session sends one question, at most 500 characters once it is cut to plain text,
+in an organization whose `agent` switch is on. Nothing else of the request reaches a model: no
+page text, no selection, and no choice of model, card, tool or bound. A run starts only for the
+OpenAI-compatible card whose name, looked up when the question is asked, answers with addresses
+of this machine or a private network alone. The run dials one of them for every call, and it
+answers on the listed models alone. A process holds one run at a time.
+
+The run reads the fleet through the listed read-only tools, as the person who asked and with
+no more than they hold (P8). Fleet values in the tools' results are untrusted data in the next
+prompt (P1, P3). Each model call is gated and logged before it is sent (P6), and the run is
+bounded in calls, tokens and time (P7).
+
+What comes back is the checked answer and never the model's reply: facts written by code from
+the tools' results, an optional likely cause labelled as the model's, or a refusal. The trail
+of tool calls comes with it and holds the model's own arguments, so a page shows it as text
+(P4). The run's row keeps the question, the checked answer and the trail for 30 days, and only
+the person who asked reads it. The audit trail holds a start record and an end record with an
+outcome word. Neither holds the question or the answer, and nothing of a run goes to a
+destination (P5).
+
+Every refusal is a sentence of the product's own, with a word of the product's own for a page.
+A question refused for its length is not repeated in the refusal, and the card's address is not
+shown to the person who asked. A person told the agent is busy with another person's question
+is told that and nothing more: not who asked, and not which run.

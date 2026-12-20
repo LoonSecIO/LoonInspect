@@ -1027,7 +1027,7 @@ async def test_each_tools_attempt_is_metered_once_with_the_outcome_that_happened
     assert meter.seen == ["start", "dispatch", "sent", finish]
     # A 200 that answers nothing says what to check next, and nothing the model wrote is logged.
     stopped = outcome in (OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED)
-    assert ("nothing it wrote was kept" in caplog.text) == ("docs/troubleshooting.md §54" in caplog.text) == stopped
+    assert ("nothing it wrote was kept" in caplog.text) == ("docs/troubleshooting.md §56" in caplog.text) == stopped
     assert "PARTIAL" not in caplog.text
 
 
@@ -1175,6 +1175,26 @@ def limits(monkeypatch) -> list[httpx.Timeout]:
 
     monkeypatch.setattr(adapters.httpx, "AsyncClient", client)
     return seen
+
+
+async def test_a_call_pinned_to_an_address_trusts_no_proxy_of_the_environment_and_any_other_does(monkeypatch):
+    """A pinned call is for one address. A proxy named in the environment (`HTTP_PROXY`,
+    `ALL_PROXY`) would stand between, so the door's client for that call does not read the
+    environment. A call that is not pinned keeps httpx's own reading of it."""
+    trusted: list[bool] = []
+    real = httpx.AsyncClient
+
+    def client(*args, **kwargs):
+        trusted.append(kwargs["trust_env"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(adapters.httpx, "AsyncClient", client)
+    answer = _server(lambda request: httpx.Response(200, json=OLLAMA_REPLY))
+    await complete_with_tools(Wire.openai_chat, TOOLS_REQ, transport=answer)
+    await complete_with_tools(Wire.openai_chat, replace(TOOLS_REQ, connect_ip="10.0.0.5"), transport=answer)
+    await complete(Wire.openai_chat, REQ, transport=answer)
+    await complete(Wire.openai_chat, replace(REQ, connect_ip="10.0.0.5"), transport=answer)
+    assert trusted == [True, False, True, False]
 
 
 async def test_every_call_that_does_not_ask_keeps_the_sixty_second_read_bound(limits):

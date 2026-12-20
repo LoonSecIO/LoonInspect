@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from app.agent import bridge, run, runs
+from app.core import run_grant
 from app.core.feature_flags import AGENT_FLAG, FEATURE_FLAG_REGISTRY
 from app.models.schema import AgentRun
 
@@ -23,9 +24,12 @@ def test_every_word_a_row_can_hold_has_a_label_and_fits_the_column() -> None:
     assert max(map(len, runs.LABELS)) <= width, f"an outcome word is longer than the column's {width} characters"
 
 
-def test_a_row_is_called_left_behind_only_after_a_run_could_not_still_be_going() -> None:
-    """A run stops at its clock, and a tool call it began before that may still take its own time."""
-    assert runs.LONGEST_RUN_SECONDS > run.RUN_SECONDS + bridge.TOOL_TIMEOUT_SECONDS
+def test_a_row_is_called_left_behind_only_after_a_run_could_not_still_be_going(monkeypatch) -> None:
+    """A run stops at its clock, and a tool call it began before that may still take its own time.
+    The wait is its grant's lifetime, read when asked, so it moves with the run's clock."""
+    assert runs.longest_run_seconds() == run_grant.lifetime_seconds() > run.RUN_SECONDS + bridge.TOOL_TIMEOUT_SECONDS
+    monkeypatch.setattr(run, "RUN_SECONDS", run.RUN_SECONDS + 60)
+    assert runs.longest_run_seconds() == run_grant.lifetime_seconds() > run.RUN_SECONDS + bridge.TOOL_TIMEOUT_SECONDS
 
 
 def test_the_flag_is_a_registry_key_with_a_name_and_a_sentence() -> None:

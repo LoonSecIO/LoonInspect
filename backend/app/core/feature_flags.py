@@ -17,8 +17,9 @@ APP_PROMOTION_FLAG = "app_promotion"
 FLEET_MAINTAINED_APPS_FLAG = "fleet_maintained_apps"
 
 # The agent (#1169): a person asks a question, and a listed local model answers it through the
-# read-only tools as that person. The flag is the area's switch for an organization. Nothing reads
-# it yet: no route starts a run.
+# read-only tools as that person. The flag is the area's switch for an organization, read by each
+# of the agent's routes (`app.api.agent`): off, they answer 409 and no run starts. A run in progress
+# reads it before each model call, and ends there when it is off.
 AGENT_FLAG = "agent"
 
 FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
@@ -65,7 +66,7 @@ FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
         "description": (
             "Let a signed-in person ask a question that a local model answers through the read-only "
             "tools, as that person. It also needs AI features on, the AI-inference consent and a local "
-            "OpenAI-compatible model. Nothing in this build reads the switch yet, so it changes nothing."
+            "OpenAI-compatible model. A run in progress when this is turned off ends at its next model call."
         ),
     },
     AI_FEATURES_FLAG: {
