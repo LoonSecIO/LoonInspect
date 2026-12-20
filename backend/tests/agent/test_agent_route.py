@@ -843,16 +843,21 @@ async def test_a_task_whose_write_ended_nothing_writes_no_end_record(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_a_task_cancelled_before_its_first_line_still_ends_its_grant_and_frees_its_place(monkeypatch, trail) -> None:  # noqa: F811
+@pytest.mark.parametrize("by", ["the loop", "a stop"])
+async def test_a_task_cancelled_before_its_first_line_still_ends_its_grant_and_frees_its_place(monkeypatch, trail, by) -> None:  # noqa: F811
     world = World(monkeypatch, person())
     task = world.start()
-    task.cancel()
+    if by == "a stop":  # the person's own, before the task has run a line: its row gets their word
+        assert await agent_runs.stop(world.run_id) is True
+    else:
+        task.cancel()
     await _done(task)
+    word = "stopped" if by == "a stop" else "interrupted"
 
     assert not world.place.entered, "the task ran no line, so it wrote no ending of its own"
-    assert world.endings == [(world.grant.acting_tenant_id, "end", world.run_id, "interrupted", None)], "written for it"
+    assert world.endings == [(world.grant.acting_tenant_id, "end", world.run_id, word, None)], "written for it"
     assert run_grant.live(world.grant) is None and agent_runs.held(world.run_id) is None and world.closed == 0
-    assert _ended_records(trail, world) == [(str(world.run_id), "interrupted", {"model_calls": 0, "tool_calls": 0})]
+    assert _ended_records(trail, world) == [(str(world.run_id), word, {"model_calls": 0, "tool_calls": 0})]
 
 
 @pytest.mark.asyncio
@@ -903,6 +908,36 @@ async def test_a_fault_or_a_run_past_its_grants_time_ends_as_the_products_own_er
     assert "the run broke" not in caplog.text and "How many Macs?" not in caplog.text
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", ["stop", "stop_all"])
+async def test_a_stop_while_a_faults_ending_is_written_waits_and_cancels_nothing(monkeypatch, trail, asked) -> None:  # noqa: F811
+    """A run that raised is over, as one that returned is. A stop that cancelled the task while its
+    ending was on the way to the row would drop that write: the row would stay running, and be
+    settled later as interrupted with nothing of what the run did."""
+    world = World(monkeypatch, person())
+    world.hold = asyncio.Event()
+    handed_on = []
+
+    async def broken(db, question, **keywords):
+        handed_on.append(Run(keywords["run_id"], "internal_error", "openai_compatible", "a", counts=Counts(2, 1, 900)))
+        keywords["unfinished"].extend(handed_on)
+        raise RuntimeError("the run broke")
+
+    monkeypatch.setattr(routes, "run_question", broken)
+    task = world.start()
+    await world.writing.wait()  # the fault's ending is on its way to the row
+    stopping = asyncio.create_task(agent_runs.stop(world.run_id) if asked == "stop" else agent_runs.stop_all())
+    await asyncio.sleep(0.02)
+    assert not stopping.done() and not task.done(), "the stop waits"
+    world.hold.set()
+    assert await stopping in (True, 1)
+    await _done(task)
+    assert not task.cancelled() and not world.place.stop_asked, "nothing was cancelled, and the stop left no word"
+    assert world.endings == [(world.grant.acting_tenant_id, "end", world.run_id, "internal_error", handed_on[0])]
+    assert _ended_records(trail, world) == [(str(world.run_id), "internal_error", {"model_calls": 2, "tool_calls": 1})]
+    assert world.over()
+
+
 LISTENER = LISTENER_NOT_THIS_ACCOUNT.format(where="{where}", port=11434)
 
 
@@ -915,8 +950,20 @@ LISTENER = LISTENER_NOT_THIS_ACCOUNT.format(where="{where}", port=11434)
         ("http://models.internal:11434/v1", "10.0.0.5", "10.0.0.5:11434"),
         ("http://Models.Internal:11434/v1", "10.0.0.5", "Models.Internal:11434"),
         ("http://models.internal:11434/v1", "FD00::5", "[fd00::5]:11434"),
+        ("http://xn--mnchen-3ya.internal:11434/v1", "10.0.0.5", "münchen.internal:11434"),
+        ("http://xn--a.internal:11434/v1", "10.0.0.5", "xn--a.internal:11434"),
+        ("http://a\x00b.internal:11434/v1", "10.0.0.5", "a\x00b.internal:11434"),
     ],
-    ids=["a literal", "the card's name", "the address pinned", "the name as it was typed", "the address in other letters"],
+    ids=[
+        "a literal",
+        "the card's name",
+        "the address pinned",
+        "the name as it was typed",
+        "the address in other letters",
+        "an encoded name as the door decodes it",
+        "a name the door cannot decode",
+        "a name the door cannot read",
+    ],
 )
 @pytest.mark.parametrize("said_by", ["the run", "the model selection"])
 async def test_a_sentence_that_names_where_the_model_is_is_not_kept_on_the_run(

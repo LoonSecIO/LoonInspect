@@ -208,7 +208,7 @@ class Held:
     ending: str = INTERRUPTED
     entered: bool = False  # the task ran its first line, so it writes its own ending
     stop_asked: bool = False  # a stop has cancelled the task; the next one only waits
-    returned: bool = False  # the run has returned and its result is being written; a stop only waits
+    returned: bool = False  # the run returned or raised and its ending is being written; a stop only waits
 
 
 class Busy(Exception):
@@ -255,7 +255,8 @@ def _cancel(run: Held, ending: str) -> None:
     first one's ending, so the first word holds. The place keeps that mark itself. The task's own
     count of cancellations is no test of it: that is also above zero while one of the task's
     timeouts unwinds, and a stop that took that for an earlier stop would be dropped. A run that
-    has returned is not cancelled either: its result is being written, and the first ending holds."""
+    has returned, or raised, is not cancelled either: its ending is being written, and the first
+    ending holds."""
     if run.stop_asked or run.returned:
         return
     run.stop_asked, run.ending = True, ending

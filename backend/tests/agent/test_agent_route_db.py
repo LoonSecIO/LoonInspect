@@ -361,6 +361,42 @@ async def test_a_personal_api_token_is_refused_on_each_route(ready, monkeypatch)
     assert await _rows() == [] and server.bodies == [] and _nothing_held()
 
 
+async def test_a_grant_that_refuses_after_the_routes_own_checks_is_answered_with_its_word(ready, monkeypatch) -> None:
+    """The route asks the grant's two questions of a person first, and the grant decides again when
+    it is made. A refusal it gives then is answered as the route's own, and the place taken for the
+    run is given back."""
+    server = _stands_in(monkeypatch, answers())
+
+    def refuses(principal, run_id):
+        raise run_grant.RunRefused("no_read_permissions", "a sentence of the grant's own")
+
+    monkeypatch.setattr(run_grant, "acting_for", refuses)
+    async with signed_in(ready.asker) as browser:
+        asked = await _ask(browser)
+    status, sentence = routes.REFUSALS["no_read_permissions"]
+    assert (asked.status_code, asked.json()) == (status, {"detail": sentence, "reason": "no_read_permissions"})
+    assert await _rows() == [] and server.bodies == [] and _nothing_held()
+    assert _records("agent.run.started", ready.asker_id) == []
+
+
+async def test_an_mcp_connections_credential_is_refused_on_each_route(ready, monkeypatch) -> None:
+    """A credential made for an MCP client is good at the MCP endpoint and nowhere else. The sign-in
+    check refuses it before any of these routes runs, so its answer is that check's own."""
+    server = _stands_in(monkeypatch, answers())
+    token = await minted(ready.asker_id, ["mcp:connect", "device:read"], name="an MCP client")
+    run_id = uuid.uuid4()
+    async with client() as caller:
+        caller.headers["Authorization"] = f"Bearer {token}"
+        refused = [
+            await _ask(caller),
+            await caller.get(f"/api/agent/runs/{run_id}"),
+            await caller.post(f"/api/agent/runs/{run_id}/stop"),
+        ]
+    not_here = (403, {"detail": "MCP connection credentials can only be used through the MCP endpoint."})
+    assert [(answer.status_code, answer.json()) for answer in refused] == [not_here] * 3, "no word of these routes' own"
+    assert await _rows() == [] and server.bodies == [] and _nothing_held()
+
+
 async def test_a_session_that_owes_its_second_factor_is_refused_on_each_route_by_the_sign_in_check(ready, monkeypatch) -> None:
     """The organization asks everyone for two-step sign-in and this person has not set it up. The
     sign-in check refuses every route but the ones that set it up, these three among the refused,
@@ -600,17 +636,22 @@ async def test_a_fault_ends_the_run_as_an_error_of_the_products_own(ready, monke
 
 @pytest.mark.parametrize("row_written", [False, True])
 async def test_a_start_that_fails_after_its_grant_leaves_no_grant_no_place_and_no_running_row(
-    ready, monkeypatch, row_written
+    ready, monkeypatch, caplog, row_written
 ) -> None:
     def broken(*_, **__):
         raise RuntimeError("the start broke")
 
     # Before the row is written, or after it and before the task exists.
     monkeypatch.setattr(routes, "_asked_from", broken) if row_written else monkeypatch.setattr(agent_runs, "start", broken)
+    caplog.set_level(logging.INFO)
     async with signed_in(ready.asker) as browser:
         with pytest.raises(RuntimeError, match="the start broke"):
             await _ask(browser)
     assert _nothing_held()
+    # The request log has the fault, as for every route: its type, its text and where it was raised.
+    failed = [record for record in caplog.records if (record.name, record.levelname) == ("app.request", "ERROR")]
+    assert len(failed) == 1 and "RuntimeError: the start broke" in caplog.text
+    assert QUESTION not in caplog.text, "and nothing logged on the way holds the question"
     (begun,), (over,) = _records("agent.run.started", ready.asker_id), _records("agent.run.ended", ready.asker_id)
     assert (over["target_id"], over["outcome"]) == (begun["target_id"], "internal_error")
     written = [(str(row.id), row.outcome, row.finished_at is not None) for row in await _rows()]

@@ -1177,6 +1177,26 @@ def limits(monkeypatch) -> list[httpx.Timeout]:
     return seen
 
 
+async def test_a_call_pinned_to_an_address_trusts_no_proxy_of_the_environment_and_any_other_does(monkeypatch):
+    """A pinned call is for one address. A proxy named in the environment (`HTTP_PROXY`,
+    `ALL_PROXY`) would stand between, so the door's client for that call does not read the
+    environment. A call that is not pinned keeps httpx's own reading of it."""
+    trusted: list[bool] = []
+    real = httpx.AsyncClient
+
+    def client(*args, **kwargs):
+        trusted.append(kwargs["trust_env"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(adapters.httpx, "AsyncClient", client)
+    answer = _server(lambda request: httpx.Response(200, json=OLLAMA_REPLY))
+    await complete_with_tools(Wire.openai_chat, TOOLS_REQ, transport=answer)
+    await complete_with_tools(Wire.openai_chat, replace(TOOLS_REQ, connect_ip="10.0.0.5"), transport=answer)
+    await complete(Wire.openai_chat, REQ, transport=answer)
+    await complete(Wire.openai_chat, replace(REQ, connect_ip="10.0.0.5"), transport=answer)
+    assert trusted == [True, False, True, False]
+
+
 async def test_every_call_that_does_not_ask_keeps_the_sixty_second_read_bound(limits):
     answer = _server(lambda request: httpx.Response(200, json=OLLAMA_REPLY))
     listing = _server(lambda request: httpx.Response(200, json={"data": [{"id": REQ.model, "max_model_len": 8192}]}))

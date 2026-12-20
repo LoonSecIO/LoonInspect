@@ -6837,8 +6837,9 @@ beside each status here.
    - *Stopped: the run could no longer read as the person who asked*: §55.
    - *Stopped by the person who asked*: a stop from the session that asked. The `trail` and the
      `counts` hold what the run had done by then. A model call the stop cut off is not counted:
-     its reply never came. A stop that arrives after the run has finished its work, while
-     its result is being stored, changes nothing: the run reads with the outcome it reached.
+     its reply never came. A stop that arrives after the run has finished its work or failed,
+     while its ending is being stored, changes nothing: the run reads with the outcome it
+     reached.
    - *Stopped: the agent was turned off for this organization*: the **Ask** switch was turned
      off while the run was going. The run reads the switch before each model call and ended
      there, without sending the next one. The `trail` and the `counts` hold what it had done.

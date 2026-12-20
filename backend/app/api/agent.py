@@ -35,8 +35,8 @@ told anything of another person's run but that the agent is busy.
 **Endings.** Each writes the row once, ends the grant and frees the place: an answer, a stop the
 run names, the person's stop, the switch turned off (the run ends at its next model call), the
 application stopping, and a fault. A run stopped or faulted part-way keeps the calls it had made
-and its counts, up to the moment its result is written; from then a stop only waits. A run does not
-stop when the page is left.
+and its counts, up to the moment its result is written; from then a stop only waits, as it does
+while a fault's ending is written. A run does not stop when the page is left.
 
 **One end record.** `agent.run.ended` is written by whichever write ended the row, with the word
 and the counts that write put there. A task whose write ended nothing writes no record: another
@@ -58,6 +58,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
@@ -377,11 +378,21 @@ async def _cut(grant: run_grant.RunGrant, word: str, so_far: Run | None = None) 
     return ended
 
 
+def _shown_host(url: str) -> str | None:
+    """The card's host as the model door's own sentences show it. httpx decodes a name written in
+    its encoded form (`xn--`), so the sentence can hold letters the card's address does not. None
+    when httpx cannot read the name at all."""
+    try:
+        return httpx.URL(url).host
+    except (httpx.InvalidURL, UnicodeError):
+        return None
+
+
 def _unaddressed(run: Run, card: Any, address: str) -> Run:
-    """The run without a sentence that says where its model is: the card's host as written, or the
-    address dialled. The person who asked may not be one who may read the card. The log keeps the
-    sentence, for whoever runs the deployment."""
-    named = (urlsplit(card.base_url).hostname, address)
+    """The run without a sentence that says where its model is: the card's host as written or as
+    the model door shows it, or the address dialled. The person who asked may not be one who may
+    read the card. The log keeps the sentence, for whoever runs the deployment."""
+    named = (urlsplit(card.base_url).hostname, _shown_host(card.base_url), address)
     said = (run.detail or "").casefold()  # a sentence can carry the name as it was typed
     if not any(name and name.casefold() in said for name in named):
         return run
@@ -479,6 +490,9 @@ async def _answer(
         raise
     except Exception as fault:
         logger.error("an agent run failed: %s (run %s)", _where(fault), run_id)
+        # The run is over, as one that returned is. A stop from here only waits: cancelled, this
+        # write would be dropped and the row left running with nothing of what the run did.
+        place.returned = True
         await _cut(grant, INTERNAL_ERROR, *did[-1:])
     finally:
         await _within(ENDING_SECONDS, dispatcher.close())
