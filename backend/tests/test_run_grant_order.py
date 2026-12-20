@@ -69,6 +69,17 @@ async def no_database(_organization: uuid.UUID):
     yield None
 
 
+@pytest.fixture(autouse=True)
+def binds_no_organization(monkeypatch: pytest.MonkeyPatch):
+    """Every read in this file is refused, or stood in, before the sign-in binds an organization to
+    read the database in. One that got that far was judged as something these tests say it is not."""
+
+    async def bound(_db, tenant_id: uuid.UUID) -> None:
+        pytest.fail(f"the sign-in went on to read the database, in {tenant_id}")
+
+    monkeypatch.setattr(auth, "act_as_tenant", bound)
+
+
 @pytest.fixture
 def order(monkeypatch: pytest.MonkeyPatch):
     """One order of one organization and its author, whose home is another. `refused` is the word
