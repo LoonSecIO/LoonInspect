@@ -2,6 +2,7 @@ import { historyGerman } from "@/features/devices/historyCopy";
 import { patchPolicyGerman } from "@/features/patchPolicy/copy";
 import { walkGerman } from "@/features/patchPolicy/walkCopy";
 import { mcpGerman } from "@/features/mcp/copy";
+import { askGerman } from "@/features/ask/copy";
 import { aiActivityGerman } from "@/features/ai/activityCopy";
 import { fleetPlanningGerman } from "@/features/fleetCatalog/planningCopy";
 import { fleetDetailGerman } from "@/features/fleetCatalog/detailCopy";
@@ -30,6 +31,7 @@ export const de: Translations = {
   patchPolicy: patchPolicyGerman,
   patchPolicyWalk: walkGerman,
   mcp: mcpGerman,
+  ask: askGerman,
   explain: { action: "Dies erklären", facts: "Was ist das?",
     close: "Schließen", loading: "Belege werden gelesen…", verified: "Verifizierte Fakten", empty: "Keine verifizierten Fakten verfügbar.",
     qualityWarning: "In Tests waren KI-Erklärungen oft fehlerhaft. Die Zuverlässigkeit hängt stark vom Modell ab. Prüfen Sie die Erklärung anhand der verifizierten Fakten, bevor Sie handeln.",
@@ -412,6 +414,10 @@ export const de: Translations = {
         offTitle: "Der Fleet-Katalog ist aus",
         offDescription:
           "Der Fleet-Katalog ist für diese Organisation aus; Fleets Repository wird in ihrem Namen nicht gelesen. Eine Administratorin oder ein Administrator schaltet ihn unter Einstellungen › Feature-Flags ein."
+      },
+      agent: {
+        offTitle: "Fragen ist aus",
+        offDescription: askGerman.refusals.agent_off
       }
     }
   },
@@ -669,6 +675,7 @@ export const de: Translations = {
     attributes: "Attribute",
     patchPlans: "Patch-Pläne",
     overview: "Übersicht",
+    ask: "Fragen",
     devices: "Geräte",
     applications: "Anwendungen",
     smartGroupCost: "Gruppenkosten",

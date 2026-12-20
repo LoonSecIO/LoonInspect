@@ -11,6 +11,7 @@ import {
   KeyRound,
   LifeBuoy,
   ListChecks,
+  MessageCircleQuestionMark,
   Plug,
   Send,
   Settings,
@@ -70,6 +71,10 @@ const vulnerabilities: NavItem = {
 
 export const navigationItems: NavItem[] = [
   { labelKey: "overview", icon: Home, to: "/", end: true },
+  // Ask (#1169): one question to the read-only agent. Listed only while the `agent` flag is on.
+  // Asking has no permission of its own; the entry carries the one every role holds, as Support's
+  // does, so an account with no role is not pointed at a page that refuses it.
+  { labelKey: "ask", icon: MessageCircleQuestionMark, to: "/ask", end: false, flag: "agent", permission: PERMISSIONS.DEVICE_READ },
   {
     labelKey: "devices",
     icon: Database,
