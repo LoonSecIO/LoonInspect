@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { listCatalog, type CatalogQuery } from "@/features/catalog/api";
+import { listApplications } from "@/features/devices/applicationsApi";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { en } from "@/i18n/en";
 import { appliedScope } from "./coverage";
@@ -18,6 +19,8 @@ const { SCOPE, EMPTY } = vi.hoisted(() => ({
 
 vi.mock("@/config/api", async original => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
 vi.mock("@/features/catalog/api", () => ({ listCatalog: vi.fn() }));
+// The by-app list has its own tests (`FindingsByApp.test.tsx`); here it reads no app.
+vi.mock("@/features/devices/applicationsApi", () => ({ listApplications: vi.fn() }));
 // The builder is the Catalog tab's and has its own tests; here it is the two moves it can make.
 vi.mock("@/features/catalog/DeviceScopeBuilder", () => ({
   DeviceScopeBuilder: ({ value, onChange }: { value: string; onChange: (next: string) => void }) => (
@@ -46,6 +49,7 @@ function open(permissions: string[], at = PAGE, lists: (query: CatalogQuery) => 
   useAuthStore.setState({ user: { id: "u", displayName: "A", email: "a@example.test", permissions, roles: [],
     tenant: null, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false } });
   vi.mocked(listCatalog).mockImplementation(async (query = {}) => lists(query) as ReturnType<typeof answer>);
+  vi.mocked(listApplications).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 10, corpusAsOf: "2026-12-01", corpusRelease: null });
   vi.mocked(apiRequest).mockImplementation(async path => (String(path).startsWith("/posture")
     ? { items: [{ key: "vuln.findings_open", value: 134, capturedAt: "2026-12-03T15:00:00Z", fullSweepRunId: null }] }
     : { available: false, providers: [], reason: null }));
@@ -97,7 +101,8 @@ it("says the count could not be read and still draws the lists", async () => {
     return answer(query);
   });
   expect(await screen.findByText(short.coverageFailed)).toBeTruthy();
-  expect(await screen.findByText(copy.noFindings)).toBeTruthy();
+  expect(await screen.findByText(short.appsNone)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: copy.longestExposed })).toBeTruthy();
 });
 
 it("reads every list inside the device filter, keeps it through a filter chip, and clears it", async () => {

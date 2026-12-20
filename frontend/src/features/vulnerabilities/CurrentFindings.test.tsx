@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { listCatalog } from "@/features/catalog/api";
+import { listApplications } from "@/features/devices/applicationsApi";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { de } from "@/i18n/de";
 import { en } from "@/i18n/en";
@@ -14,6 +15,7 @@ import { VulnerabilityLookupPage } from "./VulnerabilityLookupPage";
 
 vi.mock("@/config/api", async original => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
 vi.mock("@/features/catalog/api", () => ({ listCatalog: vi.fn() }));
+vi.mock("@/features/devices/applicationsApi", () => ({ listApplications: vi.fn() }));
 afterEach(() => { cleanup(); useAuthStore.setState({ user: null }); vi.resetAllMocks(); localStorage.removeItem("locale"); });
 
 it.each(["en", "de"] as const)("keeps the date, filters, ID lookup and coverage limits accessible in %s", async locale => {
@@ -27,6 +29,7 @@ it.each(["en", "de"] as const)("keeps the date, filters, ID lookup and coverage 
     tenant: null, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false } });
   vi.mocked(listCatalog).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 10, corpusAsOf,
     corpusRelease: null, vulnJudged: true, summary: null });
+  vi.mocked(listApplications).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 10, corpusAsOf, corpusRelease: null });
   vi.mocked(apiRequest).mockResolvedValueOnce({ items: [{ key: "vuln.apps_affected", value: 12345, capturedAt, fullSweepRunId: null }] })
     .mockResolvedValueOnce({ available: false, providers: [], reason: null })
     .mockResolvedValueOnce({ corpusAsOf, builds: [], detected: null, truncatedBuilds: 2 });
