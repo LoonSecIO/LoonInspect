@@ -31,7 +31,7 @@ pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
     pytest.mark.asyncio(loop_scope="session"),
 ]
-FOLDER = Path(__file__).parent / "measured" / "2026-12"
+FOLDER = Path(__file__).parent / "measured" / "2026-12-score"
 HEADER, RUNS = replay.load(FOLDER)
 Q = {question.id: question for question in QUESTIONS}
 AGAIN = (
