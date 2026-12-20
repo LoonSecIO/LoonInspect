@@ -6727,6 +6727,27 @@ file.
       gives the account a role that can read, on **Settings › Accounts**.
     - *Your administrator requires two-step sign-in for this account…*: set it up on **My Account**
       (§20), then ask.
+11. **A standing order's run: `order_ended` or `setting_off`.** A standing order's run reads with
+    nobody signed in, under the order itself, and its lines carry `order_id` beside `run_id`. Its
+    `agent.run.started` entry is under the `system` actor and names the order and its author in
+    its metadata. Nothing starts an order's run in this build, so these lines do not appear yet.
+    - `order_ended`: its author deleted the order, an administrator stopped it, it was paused or
+      it expired, or its author renewed it after this run began. The order's state and expiry
+      say which. A stopped order cannot be renewed: its author keeps the question again.
+    - `setting_off`: the organization's switch for standing orders is off. An administrator
+      turns it on, and the order's next run starts.
+    - a reason of steps 3 to 6: the same fact, about the order's author. Step 2 does not apply,
+      since an order's run has no session to end. For `generation`, and after a disabled account
+      is enabled again, the order waits until its author signs in and renews it. For
+      `second_factor_owed`, the organization requires two-step sign-in and the sign-in the order
+      was kept or last renewed from did not use it, or an administrator has since removed that
+      second factor or those passkeys. The author sets it up (§20), signs in with it and renews
+      the order. Where the organization does not require two-step sign-in, a removed second
+      factor does not stop an order.
+12. **A standing order's run did not start.** `docker compose logs app` has `standing order's run
+    not started: …` with `reason`, `order_id`, `run_id` and `account_id`. The reasons are those of
+    step 11 and are read the same way. Nothing was read, and no `agent.run.started` entry was
+    written.
 
 **AI.** An agent run's read was refused for a reason only LoonInspect itself can cause. Report
 these (§8):

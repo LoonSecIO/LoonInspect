@@ -1,11 +1,12 @@
 """A run's grant: how an agent's run reads the API as the person who asked (#1169).
 
 Owns the grant object, the table of live ones, the routes and permissions a run may use, the
-grant's lifetime, and `acting_for`, the one way a grant is made. A grant is held in this process:
+grant's lifetime, and the two ways a grant is made: `acting_for`, for the session that asked, and
+`acting_for_order`, for a standing order, with nobody signed in. A grant is held in this process:
 it has no row and no secret, and nothing that arrives over the network can be one. It does not
-judge a request that carries one (app.core.auth, `_authenticate_run`), carry one into a request
-(app.mcp.dispatch, `Dispatcher.read`), or start a run (app.agent.run). The design is
-docs/auth-design.md §4.11.
+judge a request that carries one or read an order's row (app.core.auth, `_authenticate_run` and
+`order_standing`), carry one into a request (app.mcp.dispatch, `Dispatcher.read`), start a run
+(app.agent.run), or decide when an order's run is due. The design is docs/auth-design.md §4.11.
 """
 
 from __future__ import annotations
@@ -13,17 +14,19 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from fastapi.routing import APIRoute
 
 from app.core.audit import AuditAction, audit
-from app.core.context import Actor
+from app.core.context import Actor, get_actor, system_actor_for
+from app.core.database import session_for_tenant
 from app.core.permissions import Permission
+from app.core.tenancy import reset_tenant_id, set_tenant_id
 
 if TYPE_CHECKING:
     from app.core.auth import Principal
@@ -86,9 +89,25 @@ ROUTE_REFUSED = "An agent run can read only through the routes its tools name."
 SESSION_ONLY = "Only a signed-in session can ask the agent."
 NO_READ_PERMISSIONS = "This account holds none of the read permissions the agent's tools need."
 
+# The organization's switch for standing orders, as its feature-flag row is keyed (ruled
+# 2026-12-20). Named here by its text: the registry gains the key with the orders' own routes, and
+# until it does no organization can turn it on, so no order's grant is made.
+ORDER_SETTING = "agent_standing_orders"
+NOT_THE_WORKER = "A standing order's run is started only by a scheduled job acting for one organization."
+
 
 class RunRefused(Exception):
     """No run starts for this caller. `reason` is a word for a log; `detail` is the sentence the person reads."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
+
+
+class OrderNotGranted(Exception):
+    """No run starts for this standing order. `reason` is a word for the caller to keep and
+    `detail` the sentence the log says. Neither is an answer to anyone: no person asked."""
 
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(detail)
@@ -100,10 +119,13 @@ class RunRefused(Exception):
 class RunGrant:
     """What one run may read as, fixed when the run begins.
 
-    It names its person, the organization they acted in, the session they asked from and the
-    account's credential generation at that moment, the permissions it may use, and when it
-    stops. Every call rereads the account and that session; nothing here is trusted to still
-    be true. It stops at `deadline`, a reading of the monotonic clock, or at `expires_at`,
+    It names its person, the organization they acted in, what stands behind it, the account's
+    credential generation, the permissions it may use, and when it stops. Behind a person's
+    run is the session they asked from, and the generation is that session's at that moment.
+    Behind a standing order's run is the order, and the generation is the one its row held
+    when the run began. A grant names one of the two and never both (`stands_on`). Every call
+    rereads the account and that session or that order; nothing here is trusted to still be
+    true. It stops at `deadline`, a reading of the monotonic clock, or at `expires_at`,
     the same moment on the wall clock to the whole second the start's audit record names,
     whichever a read meets first. The monotonic clock stands still while the host sleeps and
     the wall clock can be set, so neither alone bounds a run; a clock set forward ends one early."""
@@ -113,11 +135,12 @@ class RunGrant:
     email: str  # for the actor's label, as it stood when the run began
     home_tenant_id: uuid.UUID
     acting_tenant_id: uuid.UUID
-    session_id: str
+    session_id: str | None
     credential_generation: int
     permissions: frozenset[Permission]
     deadline: float
     expires_at: datetime
+    order_id: uuid.UUID | None = None
 
     def actor(self) -> Actor:
         """The actor of each read this run makes. Its type is set here and its label is built
@@ -153,6 +176,15 @@ def lifetime_seconds() -> float:
     from app.agent import run
 
     return run.RUN_SECONDS + run.TOOL_TIMEOUT_SECONDS + SLACK_SECONDS
+
+
+def stands_on(grant: RunGrant) -> str | None:
+    """What stands behind the grant: `session` for a person's run, `order` for a standing order's.
+    None when it names both or neither. Neither way of making a grant does that, and the sign-in
+    refuses one that does."""
+    if bool(grant.session_id) == (grant.order_id is not None):
+        return None
+    return "session" if grant.order_id is None else "order"
 
 
 def live(value: object) -> RunGrant | None:
@@ -200,9 +232,7 @@ def acting_for(principal: Principal, run_id: uuid.UUID) -> Iterator[RunGrant]:
     if run_id in _live:
         raise ValueError("this run already holds a grant")
 
-    lifetime = lifetime_seconds()
-    # To the whole second, so the grant's expiry and the one the audit record names are one value.
-    expires_at = (_wall_now() + timedelta(seconds=lifetime)).replace(microsecond=0)
+    lifetime, deadline, expires_at = _clocks()
     grant = RunGrant(
         run_id=run_id,
         account_id=principal.account.id,
@@ -212,26 +242,118 @@ def acting_for(principal: Principal, run_id: uuid.UUID) -> Iterator[RunGrant]:
         session_id=session.id,
         credential_generation=session.credential_generation,
         permissions=permissions,
-        deadline=_now() + lifetime,
+        deadline=deadline,
         expires_at=expires_at,
     )
-    audit(
-        AuditAction.AGENT_RUN_STARTED,
-        target_type=ACTOR_TYPE,
-        target_id=str(run_id),
-        actor=Actor(
-            type="account",
-            id=grant.account_id,
-            label=grant.email,
-            tenant_id=grant.acting_tenant_id,
-            account_id=grant.account_id,
-        ),
-        permissions=sorted(permission.value for permission in permissions),
-        expires_at=expires_at.isoformat().replace("+00:00", "Z"),
-        lifetime_seconds=lifetime,
+    asker = Actor(
+        type="account",
+        id=grant.account_id,
+        label=grant.email,
+        tenant_id=grant.acting_tenant_id,
+        account_id=grant.account_id,
+    )
+    _record_start(grant, lifetime, asker)
+    _live[run_id] = grant
+    try:
+        yield grant
+    finally:
+        end(grant)
+
+
+@asynccontextmanager
+async def acting_for_order(order_id: uuid.UUID, run_id: uuid.UUID) -> AsyncIterator[RunGrant]:
+    """Let the run `run_id` read as the author of the standing order `order_id`, with nobody
+    signed in, until the block ends or the lifetime is up.
+
+    For the worker alone. It takes no person, account, role or permission: whom the run reads as,
+    and with what, comes from the order's row, read in the organization the calling job acts for.
+    Any caller but a scheduled job acting for one organization is refused (`OrderNotGranted`)
+    before anything is read; a request's actor is an account, a token or a run, never that.
+
+    The grant is made only if a read through it would be answered at this moment: what is made
+    from the row is asked of `order_standing`, the function every later read asks, so the two
+    cannot differ. Its permissions are the row's, cut to the roles the author holds now. The
+    reads are made on a session of its own, and the caller's session and organization are left
+    as they were. Nothing is written but the start record, under the system actor for the
+    organization, naming the order and its author; then the grant exists, as in `acting_for`.
+    A refusal is logged once here with its word, and the word is the caller's to keep."""
+    job = get_actor()
+    if job.type != "system" or job.tenant_id is None:
+        raise OrderNotGranted("not_the_worker", NOT_THE_WORKER)
+    if run_id in _live:
+        raise ValueError("this run already holds a grant")
+    from app.core import auth  # the sign-in imports this module
+
+    organization = job.tenant_id
+    lifetime, deadline, expires_at = _clocks()
+    author, account, refused = None, None, "order_ended"
+    bound = set_tenant_id(organization)
+    try:
+        async with session_for_tenant(organization) as db:
+            row = await auth.order_facts(db, order_id)
+            if row is not None:
+                author = row.account_id
+                made = RunGrant(
+                    run_id=run_id,
+                    account_id=row.account_id,
+                    email="",  # the account's, once it is read
+                    home_tenant_id=row.home_tenant_id,
+                    acting_tenant_id=organization,
+                    session_id=None,
+                    credential_generation=row.credential_generation,
+                    permissions=frozenset(_READS[value] for value in row.permissions or () if value in _READS),
+                    deadline=deadline,
+                    expires_at=expires_at,
+                    order_id=order_id,
+                )
+                account, permissions, refused = await auth.order_standing(db, made)
+    finally:
+        reset_tenant_id(bound)  # the checks read at the author's home; the job goes on where it was
+    if refused is not None:
+        detail = auth.order_refusal(refused)
+        logger.warning(
+            "standing order's run not started: %s",
+            detail,
+            extra={"reason": refused, "order_id": str(order_id), "run_id": str(run_id), "account_id": author},
+        )
+        raise OrderNotGranted(refused, detail)
+
+    grant = replace(made, email=account.email, permissions=permissions)
+    _record_start(
+        grant,
+        lifetime,
+        system_actor_for(organization),
+        order_id=str(order_id),
+        author_account_id=grant.account_id,
+        author=grant.email,
     )
     _live[run_id] = grant
     try:
         yield grant
     finally:
         end(grant)
+
+
+_READS = {permission.value: permission for permission in RUN_PERMISSIONS}
+
+
+def _clocks() -> tuple[float, float, datetime]:
+    """A new grant's lifetime, its deadline on the monotonic clock, and the same moment on the wall
+    clock, to the whole second so the grant's expiry and the one its start record names are one value."""
+    lifetime = lifetime_seconds()
+    expires_at = (_wall_now() + timedelta(seconds=lifetime)).replace(microsecond=0)
+    return lifetime, _now() + lifetime, expires_at
+
+
+def _record_start(grant: RunGrant, lifetime: float, actor: Actor, **named: str) -> None:
+    """Hand the run's start to the audit trail. Called before the grant is registered, so before any read."""
+    audit(
+        AuditAction.AGENT_RUN_STARTED,
+        target_type=ACTOR_TYPE,
+        target_id=str(grant.run_id),
+        actor=actor,
+        permissions=sorted(permission.value for permission in grant.permissions),
+        expires_at=grant.expires_at.isoformat().replace("+00:00", "Z"),
+        lifetime_seconds=lifetime,
+        **named,
+    )
