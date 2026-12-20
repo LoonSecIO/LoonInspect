@@ -560,8 +560,8 @@ refuses:
 It writes `agent.run.started` to the audit trail and only then registers the grant, so the record
 comes before the first read. That record is best effort, as every audit record is: a write that
 fails, on a full or read-only audit volume, is logged as `audit write failed` and the run reads
-all the same. When the block ends, by an answer, a stop, a fault or a cancelled request, the grant
-is removed. One grant serves one answer.
+all the same. When the block ends, the grant is removed, whatever ended it. One grant serves one
+answer.
 
 **What it holds.** The run's id; the account's id and its email as it then stood; the account's
 home tenant and the tenant the session acted for; the id of the session that asked; the credential
@@ -656,9 +656,53 @@ started it. No session and no token is given that type, whatever its owner names
 - and it refuses a person with none of the seven permissions with *This account holds none of the
   read permissions the agent's tools need.*
 
-**Not here.** The route a person asks from, and the page that shows a run, are separate work. A
-grant lives in the memory of the process that runs its run, and the run's reads are made inside
-that process, so nothing here is shared between workers and nothing outlives a restart.
+**The routes that ask (2026-12-20).** `POST /api/agent/runs` starts a run, `GET
+/api/agent/runs/{run_id}` reads it and `POST /api/agent/runs/{run_id}/stop` ends it
+(`api/agent.py`). Each is `require_session`, with the sentence above, so a token, an MCP
+connection and a run's own read are refused before the organization's `agent` switch is read;
+and none is on the list a grant reads through, so a run cannot start a run. There is no
+permission of its own: the refusals of `acting_for` are the gate, and they answer 403 before a
+row is written.
+
+Each refusal carries its sentence in `detail` and a word for a page in `reason` (`REFUSALS` in
+`api/agent.py`). A request that names another organization than the session's
+(`X-Expected-Tenant-ID`) is refused on all three before the switch is read, and a start that
+names none is refused too. A person whose own run is still going is told which it is, when it
+runs in the organization they ask in; nobody is told anything of another person's run but that
+the agent is busy.
+
+The start makes the run's id and enters `acting_for` in the request that asked, from that
+request's own principal, and answers 202. The run then works in a task the process holds, and
+the grant's block is closed by that task's ending and not by the request: an answer, a stop the
+run names, the person's stop, the switch turned off, the application stopping, or a fault. It is closed in the task's
+done callback, so a task cancelled before its first line ends its grant too, and a start that
+fails after the grant is made closes it in the request. Leaving the page ends nothing; the
+session ending does, at the run's next read, as above. Each ending writes `agent.run.ended`
+to the audit trail, with the run's id, the person who asked as its actor and the ending's word
+as its outcome ([the vocabulary](splunk-wire-vocabulary.md#agent-run-audit-action-and-actor-1169)).
+The entry is written by whichever write ended the run's row, with the word and the counts that
+write stored: the task's own, or, for a row left by a process that is gone, the settle's. A task
+whose write ended nothing writes no entry, so a run has one end entry and it agrees with its row.
+A run reads as running until the process that holds it has closed its grant, so one that reads
+as ended is over. A second factor owed and a person with no read permission are refused before
+the organization's AI switches, its card and the pod's one place are read.
+The task is bounded by the grant's own deadline, past which nothing could be read.
+
+A run's reads are given a cut of the asking request, not the request: where it came from, its
+user agent and its request id. The session's cookie and the request's principal are not in it,
+and the dispatcher keeps of a scope only what it names. A process holds one run at a time.
+
+**Who reads a run.** The person who asked, in the organization they asked in: the row is read by
+its id and that account's id under the organization's row-level security, and another person's
+run, another organization's and an id nobody holds answer the same 404. An administrator has no
+route to another person's question or answer; the audit trail says who asked, when and how it
+ended. A stored answer was read with the permissions its person then held, which the row keeps,
+and it is refused to that person, with 403, while they hold fewer.
+
+**Not here.** The page that shows a run is separate work. A grant lives in the memory of the
+process that runs its run, and the run's reads are made inside that process, so nothing here is
+shared between workers and nothing outlives a restart: a run cut off with its process reads as
+interrupted once its grant's lifetime has passed.
 
 ## 5. Authorization
 

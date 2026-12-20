@@ -207,6 +207,7 @@ RETENTION_CLOCKS=(
   'submission-content|coverage request or match report'
   'change-log|change log'
   'passkey-challenges|passkey challenges'
+  'agent-runs|asked of the agent'
 )
 
 # file:Model of every statement-level delete that is not a clock.
@@ -245,6 +246,8 @@ RETENTION_NOT_A_CLOCK=(
   # The second sign-in step's failure counters: cleared by a sign-in, and a challenge's row once
   # the challenge itself has expired (five minutes). State a lockout reads, never a record.
   backend/app/api/auth.py:LoginAttempt
+  # A person deleted their own standing order (#1169): their act, at no age.
+  backend/app/agent/orders.py:AgentOrder
 )
 
 # `comm` wants one line per item and an empty set as an empty stream, not a blank line.

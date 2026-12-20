@@ -16,6 +16,12 @@ APP_PROMOTION_FLAG = "app_promotion"
 # (`app.core.fleet_catalog`), and the tab under Devices > Applications is not listed.
 FLEET_MAINTAINED_APPS_FLAG = "fleet_maintained_apps"
 
+# The agent (#1169): a person asks a question, and a listed local model answers it through the
+# read-only tools as that person. The flag is the area's switch for an organization, read by each
+# of the agent's routes (`app.api.agent`): off, they answer 409 and no run starts. A run in progress
+# reads it before each model call, and ends there when it is off.
+AGENT_FLAG = "agent"
+
 FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
     "jamf_patch": {
         "label": "Jamf Patch feed",
@@ -53,6 +59,14 @@ FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
             "the titles installed here from the same repository, slowly, and sends nothing about this "
             "organization. The catalog's files are under the licence in that repository's ee/ folder, which "
             "says production use needs a Fleet subscription."
+        ),
+    },
+    AGENT_FLAG: {
+        "label": "Ask",
+        "description": (
+            "Let a signed-in person ask a question that a local model answers through the read-only "
+            "tools, as that person. It also needs AI features on, the AI-inference consent and a local "
+            "OpenAI-compatible model. A run in progress when this is turned off ends at its next model call."
         ),
     },
     AI_FEATURES_FLAG: {

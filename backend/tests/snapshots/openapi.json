@@ -843,6 +843,546 @@
         "title": "Activation",
         "type": "object"
       },
+      "AgentAnswerOut": {
+        "properties": {
+          "causeWithheld": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefusalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFactOut"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "likelyCause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentLikelyCauseOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "causeWithheld",
+          "facts",
+          "likelyCause"
+        ],
+        "title": "AgentAnswerOut",
+        "type": "object"
+      },
+      "AgentCountsOut": {
+        "properties": {
+          "inputTokens": {
+            "default": 0,
+            "title": "Inputtokens",
+            "type": "integer"
+          },
+          "modelCalls": {
+            "default": 0,
+            "title": "Modelcalls",
+            "type": "integer"
+          },
+          "outputTokens": {
+            "default": 0,
+            "title": "Outputtokens",
+            "type": "integer"
+          },
+          "seconds": {
+            "default": 0.0,
+            "title": "Seconds",
+            "type": "number"
+          },
+          "toolCalls": {
+            "default": 0,
+            "title": "Toolcalls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "modelCalls",
+          "outputTokens",
+          "seconds",
+          "toolCalls"
+        ],
+        "title": "AgentCountsOut",
+        "type": "object"
+      },
+      "AgentFactOut": {
+        "description": "One fact of an answer. `text` is the line code wrote from the tool's result; `value` is the\nrecord's own value, apart from it, so a page can show it as a quoted value.",
+        "properties": {
+          "call": {
+            "title": "Call",
+            "type": "integer"
+          },
+          "coverage": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Coverage",
+            "type": "object"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "record": {
+            "title": "Record",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "call",
+          "coverage",
+          "field",
+          "kind",
+          "record",
+          "source",
+          "text",
+          "tool",
+          "value"
+        ],
+        "title": "AgentFactOut",
+        "type": "object"
+      },
+      "AgentLikelyCauseOut": {
+        "properties": {
+          "by": {
+            "const": "model",
+            "default": "model",
+            "title": "By",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by",
+          "text"
+        ],
+        "title": "AgentLikelyCauseOut",
+        "type": "object"
+      },
+      "AgentQuestion": {
+        "additionalProperties": false,
+        "description": "One question. It is cleaned as every typed question is, and one that is empty afterwards or\nlonger than a run takes is refused: a question is never cut to fit.",
+        "properties": {
+          "question": {
+            "maxLength": 2000,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "AgentQuestion",
+        "type": "object"
+      },
+      "AgentRefusalOut": {
+        "properties": {
+          "fact": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fact",
+          "message",
+          "reason"
+        ],
+        "title": "AgentRefusalOut",
+        "type": "object"
+      },
+      "AgentRequestRefusedOut": {
+        "description": "A start, a read or a stop that is refused. `detail` is the sentence a person reads and\n`reason` its word, so a page tells its state without comparing sentences. `run_id` is there\nonly beside `own_run`: the caller's own run that is still going, in the organization they ask in.\nIt is the one key of these routes that is left out when there is nothing to say.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "not_a_session",
+              "organization_changed",
+              "agent_off",
+              "ai_off",
+              "no_card",
+              "card_not_local",
+              "own_run",
+              "other_run",
+              "second_factor_owed",
+              "no_read_permissions",
+              "not_found",
+              "permissions_lowered",
+              "held_elsewhere"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runid"
+          }
+        },
+        "required": [
+          "detail",
+          "reason"
+        ],
+        "title": "AgentRequestRefusedOut",
+        "type": "object"
+      },
+      "AgentRunOut": {
+        "description": "A run as its row holds it. While it is running: the id, the question and when it was asked,\nand nothing else. Ended: the outcome word with the label code wrote for it, and whatever that\nending left.",
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAnswerOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answerTrimmed": {
+            "default": false,
+            "title": "Answertrimmed",
+            "type": "boolean"
+          },
+          "askedAt": {
+            "format": "date-time",
+            "title": "Askedat",
+            "type": "string"
+          },
+          "callsLeftOut": {
+            "default": 0,
+            "title": "Callsleftout",
+            "type": "integer"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentCountsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "endedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endedat"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "outcomeLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcomelabel"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRefusalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "running",
+              "ended"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trail": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTrailOut"
+            },
+            "title": "Trail",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer",
+          "answerTrimmed",
+          "askedAt",
+          "callsLeftOut",
+          "counts",
+          "detail",
+          "endedAt",
+          "id",
+          "model",
+          "outcome",
+          "outcomeLabel",
+          "provider",
+          "question",
+          "refusal",
+          "status",
+          "trail"
+        ],
+        "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentTrailOut": {
+        "description": "One tool call the model asked for. `arguments` and `ran` are the model's own words.",
+        "properties": {
+          "arguments": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arguments"
+          },
+          "blockBytes": {
+            "default": 0,
+            "title": "Blockbytes",
+            "type": "integer"
+          },
+          "call": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call"
+          },
+          "modelCall": {
+            "title": "Modelcall",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "omitted": {
+            "default": 0,
+            "title": "Omitted",
+            "type": "integer"
+          },
+          "ran": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ran"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sameAs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sameas"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "arguments",
+          "blockBytes",
+          "call",
+          "modelCall",
+          "ok",
+          "omitted",
+          "ran",
+          "reason",
+          "sameAs",
+          "status",
+          "tool"
+        ],
+        "title": "AgentTrailOut",
+        "type": "object"
+      },
       "AlertListResponse": {
         "properties": {
           "items": {
@@ -15679,6 +16219,279 @@
         "summary": "Reset Password",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/api/agent/runs": {
+      "post": {
+        "description": "Start a run for one question. Nothing of a run is written before the grant is made; reading\nthe consent makes the organization's settings row with its defaults when there is none.",
+        "operationId": "start_run_api_agent_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentQuestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          }
+        },
+        "summary": "Start Run",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/runs/{run_id}": {
+      "get": {
+        "description": "The caller's own run. One left running by a process that stopped reads as interrupted.",
+        "operationId": "read_run_api_agent_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Run",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/runs/{run_id}/stop": {
+      "post": {
+        "description": "End the caller's own run. One that has ended comes back as it is.",
+        "operationId": "stop_run_api_agent_runs__run_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRequestRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Run",
+        "tags": [
+          "agent"
         ]
       }
     },

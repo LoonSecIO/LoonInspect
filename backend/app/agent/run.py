@@ -5,14 +5,18 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
 - A listed local model is asked through `complete_with_tools`, the one door. Apple's on-device
   model and any wire but the OpenAI chat wire are refused before anything is sent or metered.
 - Its tool calls go through `ToolBridge` one at a time. Each result goes back as one numbered
-  JSON block, built from the bridge's own text.
+  JSON block, built from the bridge's own text. A call that returns again what an earlier call of
+  the run returned goes back as a short block that names that call (`_REPEAT`).
 - The model's answer goes to `check_answer` with the run's tool results. Code writes every fact
-  from the result it cites, or the answer is refused. The check is not loosened here.
+  from the result it cites, or the answer is refused. The check is not loosened here. An answer
+  whose likely cause the check withheld alone is still `answered`: `Run.answer.cause_withheld`
+  holds the check's reason, and nothing of that cause is in the run.
 - Four caps and a bound on one model call are fixed below. Each stops a run under its own word.
 - Every model call has its share-log row committed first, inside the door's `before_send`, and is
   one attempt in AI Activity under the run's one work id.
 
-No route, table or page: `run_question` returns a `Run` and stores nothing but those rows.
+No route, table or page here: `run_question` returns a `Run` and stores nothing but those rows. The
+routes are `app.api.agent`, and a run's own row is `app.agent.runs`.
 A run replays the model's own turn as the model wrote it, as the door's `ChatTurn` says. What a
 model writes there is its own; what a tool returned reaches it only through the bridge's bound.
 """
@@ -20,17 +24,18 @@ model writes there is its own; what a tool returned reaches it only through the 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import time
 import uuid
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.agent.answer import CheckedAnswer, ToolResult, check_answer
-from app.agent.bridge import TOOL_TIMEOUT_SECONDS, ToolBridge
+from app.agent.bridge import AGENT_TOOLS, TOOL_TIMEOUT_SECONDS, ToolBridge
 from app.ai.adapters import (
     DEFAULT_TIMEOUT_SECONDS,
     OUTCOME_CONTEXT_WINDOW_EXCEEDED,
@@ -49,7 +54,7 @@ from app.ai.providers import APPLE_FM_MODELS, Provider, Wire
 from app.core.ai import AIRefused, require_ai
 from app.core.ai_usage import UsageRecorder, recording_failure, work_event
 from app.core.database import bound_tenant_id, session_for_tenant
-from app.mcp.tools import ApiRequest
+from app.mcp.tools import TOOLS, ApiRequest
 
 FEATURE = "agent"
 # The models the caps were measured on (the ruling of 2026-12-16). A name, matched as typed.
@@ -59,9 +64,15 @@ MAX_TOOL_CALLS = 16
 MAX_INPUT_TOKENS = 100_000
 # The check before each call is made on an estimate, and stops this far short.
 TOKEN_MARGIN = 10_000
-RUN_SECONDS = 60.0
-# One model call. `_metered` takes the lesser of this and what is left of the run, so while the
-# run is shorter a call stops alone only on the door's own connect and stalled-read bounds.
+# The run's clock (the ruling of 2026-12-19: 120 seconds for every run; it was 60). The Work row's
+# deadline and the time-cap label are made from it.
+RUN_SECONDS = 120.0
+# One model call. `_metered` takes the lesser of this and what is left of the run, and the run is
+# no longer than this, so a call's bound is what is left of the run. The door's stalled-read bound
+# is given the same number (`read_timeout_seconds`), which the door reads as no more than that.
+# The request is not streamed, so a server writes nothing until its whole reply is ready, and at
+# the door's default a reply that took over 60 seconds would end the run with half its clock
+# unused. A call stops alone, as `call_timeout`, on the door's connect and write bounds.
 CALL_SECONDS = DEFAULT_TIMEOUT_SECONDS
 # As the spike measured them. The card's own reasoning setting is not used.
 MAX_REPLY_TOKENS = 1024
@@ -102,14 +113,36 @@ A list result holds one page. More remain while "hasMore" is true, or while "pag
 "likely_cause" is null unless the question asks why. Then it is one plain sentence of your own, with no number or version and nothing copied from a result.
 Your last reply is always that JSON object, never prose. If the tools cannot answer, it is {{"facts": []}} and nothing else: no explanation and no offer of help."""  # noqa: E501
 
+# What follows `SYSTEM` for a person who is not offered every listed tool. Without it a model went
+# on paging through the lists it had, looking for what only a tool it was not offered reads. The
+# names are the product's own, from `AGENT_TOOLS`: a tool's name, never data.
+NOT_OFFERED = (
+    "The person who asked may not use these tools, so they are not offered here: {}. If the question needs what only "
+    'one of them reads, reply {{"facts": []}} at once and call nothing more.'
+)
+# What a model is sent in place of a result it already holds: the call returned the same block as an
+# earlier call of this run, for the same tool and the same arguments as run. Fixed words and that
+# call's number. The check is still given the result itself, under both numbers.
+_REPEAT = (
+    '{{"sameAsCall":{0},"note":"The same tool, arguments and result as call {0}. Read call {0}\'s result above: '
+    'asking again will not change it."}}'
+)
+
+
+def instructions(offered: Collection[str]) -> str:
+    """The instructions for a run: `SYSTEM`, and one more sentence when some listed tool is not offered."""
+    missing = [name for name in AGENT_TOOLS if name not in offered]
+    return SYSTEM if not missing else SYSTEM + "\n" + NOT_OFFERED.format(", ".join(missing))
+
+
 # Each outcome word: its label, and the run's final outcome in AI Activity. `None` there means the
 # run ended before anything was sent or metered, so AI Activity holds nothing for it.
 OUTCOMES: dict[str, tuple[str, str | None]] = {
     "answered": ("Answered", "completed"),
     "answer_refused": ("Answer withheld: it failed the check", "unusable"),
     "no_answer": ("No answer: the tools could not answer this", "unsupported"),
-    "model_call_cap": (f"Stopped after {MAX_MODEL_CALLS} model calls", "failed"),
-    "tool_call_cap": (f"Stopped after {MAX_TOOL_CALLS} tool calls", "failed"),
+    "model_call_cap": (f"Stopped at the limit of {MAX_MODEL_CALLS} model calls", "failed"),
+    "tool_call_cap": (f"Stopped at the limit of {MAX_TOOL_CALLS} tool calls", "failed"),
     "token_cap": ("Stopped at the input token limit", "failed"),
     "time_cap": (f"Stopped after {RUN_SECONDS:g} seconds", "failed"),
     "call_timeout": ("Stopped: the model did not reply in time", "failed"),
@@ -121,10 +154,13 @@ OUTCOMES: dict[str, tuple[str, str | None]] = {
     "busy": ("Another AI request from this account was running", "failed"),
     "model_error": ("The model server failed", "failed"),
     "ai_off": ("AI features or AI-inference consent is off", "skipped"),
+    "agent_off": ("Stopped: the agent was turned off for this organization", "skipped"),
     "model_not_listed": ("Not run: this model is not on the agent's list", None),
     "apple_model": ("Not run: the agent does not use Apple's on-device model", None),
     "anthropic_route": ("Not run: the agent is off on the Anthropic card", None),
 }
+# The sentence of a run that ends as `agent_off`, and of a route that refuses with that word.
+AGENT_OFF = "The agent is off for this organization. An administrator turns it on under Settings › Feature Flags."
 # The reason on the Work row of a run that raised. It is no outcome word, because the caller gets the
 # exception and no `Run`. Every other reason a run writes is a word above or AI Activity's own
 # `interrupted`, and each of those has a label, so this one has a label too.
@@ -148,6 +184,10 @@ class ModelTarget:
     api_key: str | None = field(default=None, repr=False)
     host_header: str | None = None
     config: Any = None  # the card, for AI Activity's service identity
+    # The one address every model call of the run dials, where the caller looked the card's name up
+    # and pinned it. The name is still the `Host` sent and the name a certificate is checked for,
+    # and a pinned call uses no proxy named in the environment (`app.ai.adapters`).
+    connect_ip: str | None = None
 
 
 @dataclass(frozen=True)
@@ -157,7 +197,9 @@ class TrailEntry:
     model's own words, and so is a `tool` that is not on the list: each is text as `_kept` writes
     it, never the object. The call's id is kept nowhere. A call the run did not make has no `call`
     number, and its `reason` is the word that stopped the run. A trail lists at most MAX_TOOL_CALLS of
-    those: `Run.calls_left_out` counts the rest."""
+    those: `Run.calls_left_out` counts the rest. `block_bytes` is the block the model was sent. For a
+    call that returned again what an earlier call returned, that is the short block that names the
+    earlier call, and `same_as` is that call's number: the call is still one of the run's own."""
 
     call: int | None
     model_call: int
@@ -169,6 +211,7 @@ class TrailEntry:
     status: int | None
     block_bytes: int
     omitted: int
+    same_as: int | None = None
 
 
 @dataclass(frozen=True)
@@ -184,7 +227,7 @@ class Counts:
 @dataclass(frozen=True)
 class Run:
     id: uuid.UUID  # also the run's work id in AI Activity
-    outcome: str  # a key of OUTCOMES
+    outcome: str  # a key of OUTCOMES; of a run handed on unfinished, its Work row's reason
     provider: str
     model: str
     answer: CheckedAnswer | None = None  # the written facts as `_returned` hands them on, or the check's refusal
@@ -215,10 +258,13 @@ class _State:
     output_tokens: int = 0
     final_output_tokens: int | None = None
     left_out: int = 0
+    system: str = SYSTEM  # the instructions every call of the run is sent
+    returned: dict[str, tuple[int, str]] = field(default_factory=dict)  # a tool and its arguments: the last block sent whole
     last: int = 0  # the last call's prompt and reply, in tokens
     new_bytes: int = 0  # tool results added since that call
     new_turns: int = 0
     trimmed: bool = False
+    switched_on: Callable[[], Awaitable[bool]] | None = None  # the caller's switch, asked before each model call
 
 
 def _estimate(size: int) -> int:
@@ -272,12 +318,13 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         model=target.model,
         messages=tuple(state.messages),
         tools=tools,
-        system=SYSTEM,
+        system=state.system,
         api_key=target.api_key,
         reasoning_effort=REASONING_EFFORT,
         max_tokens=MAX_REPLY_TOKENS,
         temperature=TEMPERATURE,
         host_header=target.host_header,
+        connect_ip=target.connect_ip,
         request_deadline=deadline,
     )
     if state.model_calls:
@@ -301,6 +348,9 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         # Awaited by the door once the call holds its slot: a call that never gets one logs nothing.
         if loop.time() >= deadline.when():
             raise TimeoutError
+        # The caller's switch first, so a call that is not sent logs nothing in the share log.
+        if state.switched_on is not None and not await state.switched_on():
+            raise _Stop("agent_off", detail=AGENT_OFF)
         await require_ai(
             db, feature=FEATURE, destination=target.destination, fields=fields, model=target.model, retention_checked=not first
         )
@@ -311,6 +361,7 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         transport=transport,
         timeout_seconds=CALL_SECONDS,
         before_send=before_send,
+        read_timeout_seconds=CALL_SECONDS,
     )
     state.model_calls += 1
     prompt = most if result.input_tokens is None else result.input_tokens
@@ -380,6 +431,36 @@ def _returned(checked: CheckedAnswer, trail: list[TrailEntry]) -> CheckedAnswer:
     return checked.model_copy(update={"facts": facts})
 
 
+def _asked(tool: str, ran: dict[str, Any]) -> str:
+    """A call's tool and the arguments it ran with, every default written out by the tool's own input
+    model: a call that spells a default out is the same call as one that leaves it to the tool."""
+    # No listed tool's result fails either step. Were one to, the arguments are compared as run.
+    with contextlib.suppress(KeyError, ValueError):
+        ran = TOOLS[tool].input_model.model_validate(ran).model_dump(mode="json")
+    return json.dumps([tool, ran], sort_keys=True)
+
+
+def _block(state: _State, number: int, outcome) -> tuple[str, int | None]:
+    """The block a call's tool turn holds, and the earlier call it repeats, if any.
+
+    A result is sent whole once. When a later call of the same tool, with the same arguments as run,
+    returns the same block byte for byte, the model already holds it, so it is sent `_REPEAT` with
+    that call's number: about a hundredth of a full page, for a model that asks twice. The
+    arguments are compared with every default written out (`_asked`): the measured models ask
+    again with `page` 1 or a filter's default spelled out as often as not. A block that differs at
+    all is sent whole and is what the next one is compared with. A refusal is always sent whole:
+    its sentence is what the model acts on. The repeat is still a call: it has its own number,
+    counts toward `MAX_TOOL_CALLS`, and the check is given its result."""
+    if not outcome.ok:
+        return outcome.block, None
+    key = _asked(outcome.tool, outcome.ran or {})
+    earlier = state.returned.get(key)
+    if earlier is not None and earlier[1] == outcome.block:
+        return _REPEAT.format(earlier[0]), earlier[0]
+    state.returned[key] = (number, outcome.block)
+    return outcome.block, None
+
+
 async def _steps(db, run_id, target: ModelTarget, state: _State, bridge: ToolBridge, deadline, transport) -> _Stop:
     """Ask, run the tools asked for, ask again, until a stop. The run's clock ends it from outside."""
     try:
@@ -444,6 +525,9 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
         state.results.append(
             ToolResult(call=number, tool=outcome.tool, arguments=outcome.ran or {}, ok=outcome.ok, result=outcome.data)
         )
+        # From the block's own text, never an encoding of `data`: the bridge's `\u003c` and
+        # `\u003e` arrive as written, so no angle bracket a tool returned reaches a prompt.
+        block, same_as = _block(state, number, outcome)
         state.trail.append(
             TrailEntry(
                 number,
@@ -454,13 +538,12 @@ async def _step(db, run_id, target: ModelTarget, state: _State, bridge: ToolBrid
                 outcome.ok,
                 outcome.reason,
                 outcome.status,
-                outcome.block_bytes,
+                len(block.encode()),
                 outcome.omitted,
+                same_as,
             )
         )
-        # From the block's own text, never an encoding of `data`: the bridge's `\u003c` and
-        # `\u003e` arrive as written, so no angle bracket a tool returned reaches a prompt.
-        content = f'{{"call":{number},"result":{outcome.block}}}'
+        content = f'{{"call":{number},"result":{block}}}'
         state.messages.append(ChatTurn("tool", content, tool_call_id=call.id))
         state.new_bytes += len(content.encode())
         state.new_turns += 1
@@ -478,6 +561,9 @@ async def run_question(
     request: ApiRequest,
     permissions: Collection[str] | None,
     transport=None,
+    run_id: uuid.UUID | None = None,
+    unfinished: list[Run] | None = None,
+    switched_on: Callable[[], Awaitable[bool]] | None = None,
 ) -> Run:
     """Take one question to a checked answer or to a named stop.
 
@@ -485,9 +571,15 @@ async def run_question(
     `request` reads the API as that person, and `permissions` is theirs as a plain set: the model
     is offered only the listed tools it holds. `None` offers all 22 and leaves every refusal to
     the API, so there is no default: a caller says which it means. Where the model runs is the
-    caller's to have judged; the list here is matched on the model's name alone."""
-    run_id, started = uuid.uuid4(), time.monotonic()
-    state = _State(messages=[ChatTurn("user", plain_text(question))])
+    caller's to have judged; the list here is matched on the model's name alone. `run_id` is the id
+    a caller has already given the run, on its row and its grant; without one the run makes its own.
+    A run that is cancelled or raises returns nothing: what it had done by then, its trail and its
+    counts, is first appended to `unfinished`, as `interrupted` or INTERNAL_ERROR. That holds until
+    the run returns, so also after the model's last reply. `switched_on` is the caller's own switch
+    for the agent, if it has one. It is asked before each model call, in the door's `before_send`
+    beside the AI switches: False sends nothing and ends the run as `agent_off`."""
+    run_id, started = run_id or uuid.uuid4(), time.monotonic()
+    state = _State(messages=[ChatTurn("user", plain_text(question))], switched_on=switched_on)
 
     def ended(outcome: str, *, detail: str | None = None, answer: CheckedAnswer | None = None) -> Run:
         counts = Counts(
@@ -511,6 +603,10 @@ async def run_question(
             state.left_out,
         )
 
+    def left(reason: str) -> None:
+        if unfinished is not None:
+            unfinished.append(ended(reason))
+
     if target.provider is Provider.apple_fm or target.model in APPLE_FM_MODELS:
         return ended("apple_model")
     if target.provider is Provider.anthropic or target.wire is not Wire.openai_chat:
@@ -522,15 +618,18 @@ async def run_question(
     except AIRefused as exc:
         return ended("ai_off", detail=str(exc))
 
+    bridge = ToolBridge(request, permissions)
+    state.system = instructions([entry["function"]["name"] for entry in bridge.definitions()])
     tenant, arrived = bound_tenant_id(db), datetime.now(UTC)
     await _work(tenant, run_id, target, "waiting", arrived)
     try:
         async with asyncio.timeout(RUN_SECONDS) as deadline:
-            stop = await _steps(db, run_id, target, state, ToolBridge(request, permissions), deadline, transport)
+            stop = await _steps(db, run_id, target, state, bridge, deadline, transport)
     except TimeoutError:
         stop = _Stop("time_cap")
     except asyncio.CancelledError:
         # The caller went away. The row is closed in the background, and the cancellation goes on.
+        left("interrupted")
         closing = asyncio.create_task(_work(tenant, run_id, target, "failed", arrived, "interrupted"))
         _closing.add(closing)
         closing.add_done_callback(_closing.discard)
@@ -538,10 +637,16 @@ async def run_question(
     except Exception:
         # None of the run's own stops: a fault of the product's own, which stays loud. The row is
         # closed now, where it would wait for its deadline, and the fault goes on to the caller.
+        left(INTERNAL_ERROR)
         await _work(tenant, run_id, target, "failed", arrived, INTERNAL_ERROR)
         raise
     final = OUTCOMES[stop.outcome][1]
-    if stop.meter is not None and final in _VERDICTS:
-        await stop.meter.accepted(final)
-    await _work(tenant, run_id, target, final, arrived, None if final in _VERDICTS else stop.outcome)
+    try:
+        if stop.meter is not None and final in _VERDICTS:
+            await stop.meter.accepted(final)
+        await _work(tenant, run_id, target, final, arrived, None if final in _VERDICTS else stop.outcome)
+    except BaseException as gone:
+        # After the last reply and before the caller has the result: what the run did is still handed on.
+        left("interrupted" if isinstance(gone, asyncio.CancelledError) else INTERNAL_ERROR)
+        raise
     return ended(stop.outcome, detail=stop.detail, answer=stop.answer)
