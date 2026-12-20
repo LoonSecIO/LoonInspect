@@ -427,6 +427,7 @@ def test_two_changes_to_one_mac_s_section_seen_at_once_stay_two() -> None:
 def _change(change_id: int, subject_kind: str, label: str, **extra: object) -> dict:
     return {
         "id": change_id,
+        "mdmConnectionId": 2,
         "subjectKind": subject_kind,
         "subjectId": label,
         "subjectLabel": label,
@@ -543,12 +544,14 @@ def test_a_build_cited_by_its_application_alone_is_refused_where_that_fits_no_on
 _SEEN = "2026-12-13T07:15:42Z"
 
 
-def _os_change(change_id: int, host: str, serial: str, field: str, old: str, new: str) -> dict:
-    """A list_changes row as the API returns it: `subjectId` is the MDM's id for the Mac, as text."""
+def _os_change(change_id: int, host: str | None, serial: str, field: str, old: str, new: str, *, connection: int = 2) -> dict:
+    """A list_changes row as the API returns it: `subjectId` is the MDM's id for the Mac, as text, so
+    every change to one Mac holds the same one. The label is the name the Mac had at that change."""
     return {
         "id": change_id,
+        "mdmConnectionId": connection,
         "subjectKind": "computer",
-        "subjectId": str(90000 + change_id),
+        "subjectId": str(90000 + int(serial[-3:])),
         "subjectLabel": host,
         "serialNumber": serial,
         "section": "operating_system",
@@ -615,13 +618,76 @@ def test_several_changes_to_one_mac_are_not_told_apart_by_the_value_the_fact_giv
         (_fact("reason", 1, "newValue.value", record="syn-fin-02"), "ambiguous_record"),
         (_fact("value", 1, "newValue.value", record="syn-fin-03", says="27.2"), "no_record"),  # no change to that Mac
         (_fact("value", 1, "newValue.value", record="syn-fin-05", says="27.2"), "no_record"),  # a group of that name
-        (_fact("value", 1, "newValue.value", record="90100", says="27.2"), "no_record"),  # the MDM's id names no Mac
+        (_fact("value", 1, "newValue.value", record="90004", says="27.2"), "no_record"),  # the MDM's id names no Mac
         (_fact("value", 1, "newValue.value", record="syn-fin-04", within="syn-fin-04", says="27.2"), "no_record"),
         (_fact("value", 1, "newValue.value", record="syn-fin-04", says="27.3"), "mismatch"),
     ],
 )
 def test_a_change_cited_by_its_mac_alone_is_refused_where_that_fits_no_one_change(fact, reason) -> None:
     assert _refused(_check([_UPDATED], fact)) == reason
+
+
+def _renamed(label_now: str | None) -> ToolResult:
+    """One Mac with two changes in the call. Its first row has the hostname it had then."""
+    rows = [
+        _os_change(201, "syn-old-07", "SYNFIN007", "version", "26.7.1", "27.2"),
+        _os_change(202, label_now, "SYNFIN007", "fileVault2Status", "NOT_ENCRYPTED", "ENCRYPTED"),
+        _os_change(203, "syn-fin-08", "SYNFIN008", "version", "26.7.1", "27.2"),
+    ]
+    return _call(1, "list_changes", _page(rows), section="operating_system")
+
+
+@pytest.mark.parametrize(
+    ("label_now", "record"),
+    [
+        ("syn-fin-07", "syn-old-07"),  # the name it had at its first change: one row holds it
+        ("syn-fin-07", "syn-fin-07"),  # the name it has now: one row holds it
+        ("syn-fin-07", "SYNFIN007"),  # its serial, which both rows hold
+        (None, "syn-old-07"),  # its second row holds no label at all
+    ],
+)
+def test_a_mac_s_changes_are_counted_by_the_mac_and_not_by_the_name_the_fact_gives(label_now, record) -> None:
+    """A change row keeps the label its Mac had when the change was derived, so a renamed Mac has
+    rows under two names and each name finds one of them. The Mac still has two changes in the
+    call, so neither name says which was meant. The Mac beside it has one, and is cited as before."""
+    renamed = _renamed(label_now)
+    for field, says in (("section", "operating_system"), ("newValue.value", "27.2"), ("newValue.value", "ENCRYPTED")):
+        assert _refused(_check([renamed], _fact("value", 1, field, record=record, says=says))) == "ambiguous_record"
+    by_id = _check([renamed], _fact("value", 1, "newValue.value", record="201", says="27.2"))
+    assert _texts(by_id) == [f"change 201 on syn-old-07 (operating_system version, observed {_SEEN}): newValue.value is 27.2"]
+    beside = _check([renamed], _fact("value", 1, "newValue.value", record="syn-fin-08", says="27.2"))
+    assert _texts(beside) == [f"change 203 on syn-fin-08 (operating_system version, observed {_SEEN}): newValue.value is 27.2"]
+
+
+def test_a_mac_is_its_connection_and_its_id_there_so_the_same_id_elsewhere_is_another_record() -> None:
+    """An MDM numbers its own Macs, so a second connection can hold a Mac 90007 too, and a group on
+    the first connection can hold that number. Neither is a second change to the Mac the fact names."""
+    rows = [
+        _os_change(301, "syn-fin-07", "SYNFIN007", "version", "26.7.1", "27.2"),
+        _os_change(302, "syn-eng-07", "SYNENG007", "version", "26.7.1", "27.3", connection=3),
+        {**_change(303, "computer_group", "Finance"), "subjectId": "90007", "field": "criteria", "newValue": {"value": "27.2"}},
+    ]
+    assert {row["subjectId"] for row in rows} == {"90007"}
+    checked = _check(
+        [_call(1, "list_changes", _page(rows))],
+        _fact("value", 1, "newValue.value", record="syn-fin-07", says="27.2"),
+        _fact("value", 1, "newValue.value", record="SYNENG007", says="27.3"),
+    )
+    assert _texts(checked) == [
+        f"change 301 on syn-fin-07 (operating_system version, observed {_SEEN}): newValue.value is 27.2",
+        f"change 302 on syn-eng-07 (operating_system version, observed {_SEEN}): newValue.value is 27.3",
+    ]
+
+
+@pytest.mark.parametrize("held", [{"mdmConnectionId": None}, {"subjectId": None}, {"subjectId": ""}, {"subjectId": ["90009"]}])
+def test_a_change_that_does_not_say_which_mac_it_is_about_is_not_cited_by_a_mac_s_name(held) -> None:
+    """Without the connection or the id there, nothing says whether another row in the call is the
+    same Mac under another name. The change's own id still names it."""
+    row = {**_os_change(401, "syn-fin-09", "SYNFIN009", "version", "26.7.1", "27.2"), **held}
+    lone = _call(1, "list_changes", _page([row]))
+    assert _refused(_check([lone], _fact("value", 1, "newValue.value", record="syn-fin-09", says="27.2"))) == "ambiguous_record"
+    by_id = _check([lone], _fact("value", 1, "newValue.value", record="401", says="27.2"))
+    assert _texts(by_id) == [f"change 401 on syn-fin-09 (operating_system version, observed {_SEEN}): newValue.value is 27.2"]
 
 
 def test_a_change_s_id_is_read_before_a_mac_of_the_same_name() -> None:

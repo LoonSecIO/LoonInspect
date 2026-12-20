@@ -32,7 +32,9 @@ cited call, which code names in full:
 - A build cited by its application alone, or a change cited by its Mac alone, when the call holds
   one such record. Where it holds several builds, the version the fact gives must be held by
   exactly one of them. Several changes to one Mac are never told apart this way: the fact is
-  refused, and a change is then cited by its id (`_OWNED`).
+  refused, and a change is then cited by its id (`_OWNED`). The name finds the Mac and the Mac's
+  changes are then counted by the Mac itself, its connection and its id there: a change keeps the
+  label its Mac had then, so a renamed Mac has changes under two names.
 - A row cited by its place, `items.0.deviceCount`, when the list holds exactly one row.
 - A run log's line cited by its id within its run, and that run as any other run.
 
@@ -307,7 +309,8 @@ _SITES: dict[str, dict[str, str]] = {
 # it has several (None: any field; none listed: nothing does, so several are ambiguous). A
 # change's owner is its Mac, so only a computer's change, and only where the call holds one change
 # to that Mac: a Mac's section changes several fields at once, and a value two of them could hold
-# is no way to say which was meant. Such a change is cited by its id.
+# is no way to say which was meant. Such a change is cited by its id. Which changes are one Mac's
+# is read from the Mac and not from the name (`_subject`).
 _OWNED: dict[str, tuple[tuple[str, ...], tuple[str, ...] | None]] = {
     "build": (("name", "bundleId"), ("version", "shortVersion")),
     "change": (("subjectLabel", "serialNumber"), ()),
@@ -549,22 +552,40 @@ def _owned(fact: ProposedFact, result: ToolResult, sites: dict[str, str], root: 
     One such record is the record. Of several builds, the one that holds the value the fact gives
     at the cited field, and only if exactly one does: two that hold it are ambiguous, and a value
     none holds is a mismatch. A count, a reason and a "none" give no value that tells records
-    apart, and nothing tells several changes to one Mac apart: those are ambiguous."""
+    apart, and nothing tells several changes to one Mac apart: those are ambiguous.
+
+    The name a fact gives finds a Mac; it does not count that Mac's changes. A change row keeps the
+    label its Mac had when the change was derived, so a renamed Mac has rows under two names, or
+    under none, and one name finds only some of them. Every change in the call to the Mac a named
+    row is about (`_subject`) is counted, and a row that does not say which Mac it is about cannot
+    be counted for, so it is not cited this way."""
     citation = fact.cites
     if citation.within is not None:
         return None
     for key, kind in sites.items():
         owners, apart = _OWNED.get(kind, ((), None))
-        rows = root.get(key) if key and owners else None
-        rows = [
+        held = root.get(key) if key and owners else None
+        held = [
             row
-            for row in (rows if isinstance(rows, list) else [])
-            if isinstance(row, dict)
-            and (kind != "change" or row.get("subjectKind") == "computer")
-            and any(_same(row.get(owner), citation.record) for owner in owners)
+            for row in (held if isinstance(held, list) else [])
+            if isinstance(row, dict) and (kind != "change" or row.get("subjectKind") == "computer")
         ]
+        rows = [row for row in held if any(_same(row.get(owner), citation.record) for owner in owners)]
         if not rows:
             continue
+        if kind == "change":
+            macs = {_subject(row) for row in rows}
+            if None in macs:
+                raise _Refused(
+                    "ambiguous_record",
+                    f"Call {citation.call} ({result.tool}) does not say which Mac that change is about, so that Mac's "
+                    "changes cannot be counted.",
+                )
+            if len(rows := [row for row in held if _subject(row) in macs]) > 1:
+                raise _Refused(
+                    "ambiguous_record",
+                    f"Call {citation.call} ({result.tool}) holds more than one change to the Mac the fact names.",
+                )
         if len(rows) == 1:
             return kind, rows[0]
         many = _Refused(
@@ -586,6 +607,18 @@ def _owned(fact: ProposedFact, result: ToolResult, sites: dict[str, str], root: 
             "holds the fact's value at the cited field.",
         )
     return None
+
+
+def _subject(row: dict) -> tuple[int | str, int | str] | None:
+    """The Mac a change row is about, as the product tells one subject from another: the connection
+    it was read through and its id there. An MDM numbers its own Macs, so the id alone is not a
+    Mac. None when the row holds either as nothing a row can be counted by."""
+    connection, subject = row.get("mdmConnectionId"), row.get("subjectId")
+    if isinstance(connection, bool | float) or not isinstance(connection, int | str):
+        return None
+    if isinstance(subject, bool | float) or not isinstance(subject, int | str) or subject == "":
+        return None
+    return connection, subject
 
 
 def _plain(record: dict, path: str) -> str | int | float | bool | None:

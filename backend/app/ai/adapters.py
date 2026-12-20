@@ -1027,10 +1027,11 @@ async def complete_with_tools(
     ``read_timeout_seconds`` is how long the server may send nothing before the call ends as a
     stalled ``timeout``. Left out, it is the door's 60 seconds, as for every other call. A
     caller whose server writes nothing until its whole reply is ready passes the time that
-    reply may take. It is read as no more than this call's own wall-clock bound: the lesser of
-    ``timeout_seconds`` and what is left of ``request_deadline``. The wall-clock bound, the
-    size cap, the slots and the account's turn are as they were, so the most one call can
-    hold a slot is unchanged: ``timeout_seconds``."""
+    reply may take. It is read as no more than this call's own wall-clock bound. That bound is
+    not ``timeout_seconds`` as given: the meter first cuts it to what is left of
+    ``request_deadline`` and hands the result to the exchange below as ``bound``. The wall-clock
+    bound, the size cap, the slots and the account's turn are as they were, so the most one call
+    can hold a slot is unchanged: ``timeout_seconds``."""
     if wire is not Wire.openai_chat:
         raise AdapterError(UNSUPPORTED_WIRE, TOOLS_NEED_OPENAI_CHAT)
     url, headers, body = build_tools_request(req)
@@ -1039,18 +1040,18 @@ async def complete_with_tools(
         await before_send()
         return body
 
-    async def unmetered(timeout_seconds: float, on_dispatch: Callable[[], None] | None) -> ToolsResult:
+    async def unmetered(bound: float, on_dispatch: Callable[[], None] | None) -> ToolsResult:
         reply = await _request(
             "POST",
             url,
             headers=headers,
             json_body=body,
             transport=transport,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=bound,
             connect_ip=req.connect_ip,
             on_dispatch=on_dispatch,
             prepare_body=prepare_body if before_send is not None else None,
-            read_timeout_seconds=None if read_timeout_seconds is None else min(read_timeout_seconds, timeout_seconds),
+            read_timeout_seconds=None if read_timeout_seconds is None else min(read_timeout_seconds, bound),
         )
         logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
         result = parse_tools_response(_json_or_raise(reply))
