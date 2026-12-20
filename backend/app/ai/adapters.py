@@ -1062,7 +1062,7 @@ async def complete_with_tools(
                 "ai wire: %s ended a tool-calling reply without an answer (finish_reason %s; input tokens: %s), "
                 "and nothing it wrote was kept. For a refusal or a content filter, sending it again to the same "
                 "model is not the fix; for a full context window, ask about less at once or choose a model with "
-                "a larger window (docs/troubleshooting.md §54)",
+                "a larger window (docs/troubleshooting.md §56)",
                 httpx.URL(url).host,
                 result.finish_reason,
                 result.input_tokens if result.input_tokens is not None else "not reported",

@@ -89,6 +89,10 @@ SHARED = {
     "full_path": "devices",
     "key": "jamf_patch",
     "provider": "openai_compatible",
+    # An agent's run (#1169). No tenant's row here: a run is read by the person who asked alone, and the
+    # sweep's tenants have the switch off, so each route is refused before a run is read
+    # (tests/agent/test_agent_route_db.py holds who reads one, with the switch on).
+    "run_id": "00000000-0000-4000-8000-00000000a6e7",
     "slot": "security.firewallEnabled",  # a history value every layout can name (#617)
     "slug": "route-sweep",  # a Fleet catalog title (#838): global, like Jamf's patch titles
     "title_id": "route-sweep",
@@ -129,6 +133,7 @@ BODIES: dict[str, dict] = {
     "POST /api/mdm/connections/test": JAMF,
     "POST /api/mdm/connections/{connection_id}/collections": {"name": "route sweep", "kind": "catalog", **HOURLY},
     "POST /api/changes/prompt": {"question": "What changed?"},
+    "POST /api/agent/runs": {"question": "How many Macs are there?"},
     "POST /api/destinations": {"name": "route sweep", "url": "https://siem.sweep.example/hook"},
     "PUT /api/settings/patching-policy": {"statement": "Patch within thirty days."},
     "PUT /api/settings/mfa-policy": {"mfaRequired": "off"},
@@ -208,6 +213,9 @@ STOPS = {
         *("POST /api/fleet-catalog/refresh", "GET /api/fleet-catalog/{slug}/history", "POST /api/fleet-catalog/{slug}/history"),
         *("GET /api/fleet-catalog/migration/apps/{app_hash}", "GET /api/fleet-catalog/migration/titles/{slug}"),
         *("GET /api/fleet-catalog/briefing", "POST /api/fleet-catalog/briefing"),
+    ],
+    "the agent's switch is off: each is refused at the switch, before a run is started, read or stopped": [
+        *("POST /api/agent/runs", "GET /api/agent/runs/{run_id}", "POST /api/agent/runs/{run_id}/stop"),
     ],
     # LoonInspect.app's shell asks it with a token no session holds; on a container it is not there (#1089).
     "the sweep is no Mac app's shell": ["GET /api/shell/runs-in-progress"],

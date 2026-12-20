@@ -246,6 +246,8 @@ RETENTION_NOT_A_CLOCK=(
   # The second sign-in step's failure counters: cleared by a sign-in, and a challenge's row once
   # the challenge itself has expired (five minutes). State a lockout reads, never a record.
   backend/app/api/auth.py:LoginAttempt
+  # A person deleted their own standing order (#1169): their act, at no age.
+  backend/app/agent/orders.py:AgentOrder
 )
 
 # `comm` wants one line per item and an empty set as an empty stream, not a blank line.
