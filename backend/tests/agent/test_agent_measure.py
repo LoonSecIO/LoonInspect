@@ -125,6 +125,7 @@ def test_a_kept_run_holds_its_cost_its_facts_and_its_verdicts_and_nothing_of_the
             "status": None,
             "block_bytes": 200,
             "omitted": 0,
+            "same_as": None,
         }
     ]
     assert (record["first_tool_right"], record["answer_tool_read"], record["repeats"]) == (True, True, [])

@@ -11,7 +11,7 @@ import asyncio
 import json
 import os
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -177,6 +177,7 @@ async def test_a_run_logs_each_call_before_it_leaves_and_reads_back_in_ai_activi
     (work,) = await _rows(AIUsageWork)
     assert (work.id, work.feature, work.outcome, work.reason, work.requested) == (done.id, "agent", "completed", None, MODEL)
     assert work.arrived_at <= work.started_at <= work.finished_at <= work.deadline_at
+    assert work.deadline_at - work.arrived_at == timedelta(seconds=run.RUN_SECONDS + 30) == timedelta(seconds=150)
 
     # And AI Activity shows it: one question, three calls, two of them steps that asked for tools.
     today = datetime.now(UTC).date()

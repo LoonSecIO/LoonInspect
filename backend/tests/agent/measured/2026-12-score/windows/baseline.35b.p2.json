@@ -1,0 +1,70 @@
+{
+ "alone": true,
+ "arm": "baseline",
+ "attempt": 1,
+ "began": "2026-12-20T02:39:21+00:00",
+ "database": "looninspect_measure",
+ "ended": "2026-12-20T02:42:23+00:00",
+ "fault": null,
+ "head": "27aa5a98",
+ "left_at": "2026-12-20T02:42:30.457069+00:00",
+ "load_seconds": 4.9,
+ "locks": [
+  "suite.lock",
+  "model.lock"
+ ],
+ "log": {
+  "model_starts": [
+   "qwen4:35b-a3b-nvfp4"
+  ],
+  "prompts": 98,
+  "requests": {
+   "/api/generate": 1,
+   "/v1/chat/completions": 97
+  }
+ },
+ "model": "qwen4:35b-a3b-nvfp4",
+ "note": null,
+ "offered": 22,
+ "order": [
+  "q11",
+  "q12",
+  "q13",
+  "q14",
+  "q15",
+  "q16",
+  "q17",
+  "q18",
+  "q19",
+  "q20",
+  "q21",
+  "q22",
+  "q23",
+  "q24",
+  "q25",
+  "q26",
+  "q27",
+  "q28",
+  "q01",
+  "q02",
+  "q03",
+  "q04",
+  "q05",
+  "q06",
+  "q07",
+  "q08",
+  "q09",
+  "q10"
+ ],
+ "own_requests": {
+  "generates": 1,
+  "model_calls": 97
+ },
+ "pass": 2,
+ "problems": [],
+ "rounds": 1,
+ "runs": 28,
+ "second_client": null,
+ "unloaded_at_end": true,
+ "viewer": false
+}

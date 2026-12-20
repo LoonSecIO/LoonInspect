@@ -319,7 +319,8 @@ async def test_the_exchange_is_what_loads_it_end_to_end(db, empty, monkeypatch) 
         assert loaded_corpus().as_of == TODAY
         # The share log still records the day exactly as it did before the corpus channel
         # existed — and the signed link is nowhere in it.
-        log = (await db.execute(select(ShareLog).where(ShareLog.tier != "ai"))).scalars().all()[-1]
+        # Sorted, so the last row is the newest and not whichever lies last in the table.
+        log = (await db.execute(select(ShareLog).where(ShareLog.tier != "ai").order_by(ShareLog.id))).scalars().all()[-1]
         assert log.outcome == "sent"
         assert "corpus" not in json.dumps(log.payload)
     finally:
