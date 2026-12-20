@@ -14,7 +14,9 @@ import { SearchBox } from "@/features/vulnerabilities/SearchBox";
 import type { AppChip, NumbersRead, PostureRow } from "@/features/vulnerabilities/pageBands";
 import { NUMBER_KEYS, VULN_KEYS, agedList, emptySays, exploreByApp, listQuery, payoffList, planNumbers, readNumbers } from "@/features/vulnerabilities/pageBands";
 import { findingsCopy } from "./findingsCopy";
+import { appQuery, groupingOf, type Grouping } from "./byApp";
 import { appliedScope, useCoverage } from "./coverage";
+import { AppsWithFindings } from "./FindingsByApp";
 import { Coverage, DeviceFilter } from "./FindingsScope";
 import { pageView, type Load } from "@/features/vulnerabilities/pageView";
 import { ReportMatch, RequestCoverage } from "@/features/submissions/SubmissionDialog";
@@ -43,6 +45,10 @@ import type { Translations } from "@/i18n/en";
  * Above the lists, one sentence says how many installed builds the corpus checked and how many
  * have no verdict, and a device filter narrows every list to some Macs (`FindingsScope.tsx`). Both
  * count builds, from totals one response already carries.
+ *
+ * The first list is grouped by app unless the address says `group=build`: one row per app, with its
+ * builds behind the row (`FindingsByApp.tsx`). That holds wherever the filter means something one
+ * grain up, which `byApp.ts` decides; every other list here is a list of builds, as above.
  */
 
 const TOP = 10;
@@ -67,10 +73,11 @@ const NO_PERMISSIONS: string[] = [];
 
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1 text-sm ${on ? "border-foreground bg-foreground text-background" : "hover:bg-muted"}`;
-/** A filter move keeps the device filter: a chip or an answer replaces the list filters, and whose
- *  Macs are being read is not one of them. */
-function inScope(next: URLSearchParams, scope: string | undefined): URLSearchParams {
+/** A filter move keeps the device filter and the grouping: a chip or an answer replaces the list
+ *  filters, and neither whose Macs are being read nor how the list is grouped is one of them. */
+function inScope(next: URLSearchParams, scope: string | undefined, group: Grouping): URLSearchParams {
   if (scope !== undefined) next.set("deviceScope", scope);
+  if (group === "build") next.set("group", "build");
   return next;
 }
 const recordHref = (entry: CatalogEntry) => `/devices/applications/${encodeURIComponent(entry.appHash)}`;
@@ -171,6 +178,23 @@ export function ListRows({ list, ranked, t, locale }: { list: CatalogListRespons
     ranked ? <PatchableRow key={entry.id} entry={entry} t={t} {...acts} /> : <ExposedRow key={entry.id} entry={entry} t={t} locale={locale} {...acts} />);
 }
 
+/** *Most exposed*'s seven columns by build, which an app's builds are drawn under too. */
+const exposedColumns = (copy: Translations["vulnerabilities"]) =>
+  [copy.colBuild, copy.colFindings, copy.colKev, copy.colMacs, copy.colOldest, copy.colSeenHere, copy.colFix];
+
+/** One app's installed builds, under its row in the by-app list: the build list's own columns and
+ *  rows, so a build reads the same wherever it is drawn. */
+function AppBuilds({ list, t, locale }: { list: CatalogListResponse; t: Translations; locale: Locale }) {
+  return (
+    <table className="w-full text-sm">
+      <thead className="text-left text-muted-foreground">
+        <tr>{exposedColumns(t.vulnerabilities).map((label) => <th key={label} className="px-4 py-2 font-medium">{label}</th>)}</tr>
+      </thead>
+      <tbody><ListRows list={list} ranked={false} t={t} locale={locale} /></tbody>
+    </table>
+  );
+}
+
 export function VulnerabilitiesPage() {
   const { t, locale } = useLocale();
   const short = findingsCopy[locale];
@@ -184,7 +208,8 @@ export function VulnerabilitiesPage() {
   const [asks, setAsks] = useState(false);
   const [askedFor, setAskedFor] = useState("");
   const search = listQuery(asks, term, askedFor);
-  const [expanded, setExpanded] = useState(false);
+  // What *See all* pressed. Whether the build list IS expanded is `expanded`, below.
+  const [wide, setWide] = useState(false);
   const [order, setOrder] = useState<"exposure" | "age">("exposure");
   const [page, setPage] = useState(1);
   const [answer, setAnswer] = useState<CatalogListResponse | null>(null);
@@ -197,7 +222,7 @@ export function VulnerabilitiesPage() {
   const [params, setParams] = useSearchParams();
   const vuln = FILTERS.find((value) => value === params.get("vuln")) ?? "findings";
   const band = BANDS.find((value) => value === params.get("band")) ?? null;
-  const byAge = agedList(expanded, order, vuln, band);
+  const byAge = agedList(wide, order, vuln, band);
   // #532's two chips, in the URL beside the other two so a ranked or unmatched list is a link
   // somebody can send. The chip writes `order=payoff` and the filter carries its own ranking, so
   // an address that lost the order on the way is still this list and not *Most exposed* twice.
@@ -207,6 +232,15 @@ export function VulnerabilitiesPage() {
   const scope = appliedScope(params);
   const canScope = useHasPermission(PERMISSIONS.DEVICE_READ);
   const byPayoff = payoffList(vuln);
+  // How the first list is grouped. By app holds only where the filter has a meaning one grain up
+  // and the list is not *Longest exposed*, which is a list of builds. Derived and never stored, as
+  // `byAge` is, so the address alone decides which list this is.
+  const group = groupingOf(params);
+  const perApp = appQuery(vuln, band, jamf);
+  const canGroup = perApp !== null && !byAge;
+  const byApp = canGroup && group === "app";
+  // The by-app list pages itself, so the build list behind it is never the expanded one.
+  const expanded = wide && !byApp;
   const permissions = useAuthStore((state) => state.user?.permissions ?? NO_PERMISSIONS);
   const plansNumbers = useMemo(() => planNumbers(permissions), [permissions]);
   const [numbers, setNumbers] = useState<NumbersRead | null>(null);
@@ -302,12 +336,14 @@ export function VulnerabilitiesPage() {
   const onMode = useCallback((next: boolean) => { setAsks(next); setAskedFor(""); setPage(1); }, []);
   const onApply = useCallback((filters: VulnPromptFilters) => {
     setAskedFor(filters.q ?? "");
-    setParams(inScope(leverParams(filters), scope));
+    // By build, whatever the grouping was: the answer's count is `GET /api/catalog`'s, in builds,
+    // and the list under it has to be the one that was counted.
+    setParams(inScope(leverParams(filters), scope, "build"));
     // `age` is this page's expanded list of builds with findings and nothing else
     // (`agedList`) — where its own *See all* sends it; set anywhere else it is ignored.
     const aged = filters.order === "age";
     setOrder(aged ? "age" : "exposure");
-    setExpanded(aged);
+    setWide(aged);
     setPage(1);
   }, [setParams, scope]);
 
@@ -315,13 +351,20 @@ export function VulnerabilitiesPage() {
     // One chip is one whole URL state: pressing another replaces it rather than adding to it.
     // `patchable` carries its order, because the ranking is the half that makes it an answer.
     setParams(inScope(new URLSearchParams([...(next ? [["vuln", next]] : []), ...(nextBand ? [["band", nextBand]] : []),
-      ...(nextJamf ? [["jamf", nextJamf]] : []), ...(next === "patchable" ? [["order", "payoff"]] : [])]), scope)); setPage(1);
+      ...(nextJamf ? [["jamf", nextJamf]] : []), ...(next === "patchable" ? [["order", "payoff"]] : [])]), scope, group)); setPage(1);
+  }
+
+  function groupTo(next: Grouping) {
+    const moved = new URLSearchParams(params);
+    moved.delete("group");
+    // Each grouping opens on its own first ten: an expanded build list is not what *By app* asked for.
+    setParams(inScope(moved, undefined, next)); setWide(false); setOrder("exposure"); setPage(1);
   }
 
   function scopeTo(next: string | undefined) {
     const moved = new URLSearchParams(params);
     moved.delete("deviceScope");
-    setParams(inScope(moved, next)); setPage(1);
+    setParams(inScope(moved, next, "app")); setPage(1);
   }
 
   return (
@@ -375,6 +418,25 @@ export function VulnerabilitiesPage() {
 
           <DeviceFilter value={scope} canEdit={canScope} onChange={scopeTo} locale={locale} />
 
+          {/* Offered where both groupings exist. A list of builds by definition has no switch. */}
+          {canGroup && (
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-medium text-muted-foreground">{short.group}</h2>
+              {(["app", "build"] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={group === value} className={chip(group === value)} onClick={() => groupTo(value)}>
+                  {value === "app" ? short.groupApp : short.groupBuild}</button>
+              ))}
+            </div>
+          )}
+
+          {byApp && perApp !== null && (
+            <AppsWithFindings query={perApp} search={search} scope={scope} heading={copy.mostExposed} canReadDevices={canScope}
+              buildTotal={shown.rows ? total : null} narrowed={vuln !== "findings" || band !== null}
+              builds={(list) => <AppBuilds list={list} t={t} locale={locale} />} t={t} locale={locale} />
+          )}
+
+          {!byApp && (<>
+
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
             <h2 className="text-lg font-medium">{byPayoff ? copy.easilyPatchable : byAge ? copy.longestExposed
               : vuln === "clean" ? short.clean : vuln === "unknown_app" ? copy.numAppsUnknown : copy.mostExposed}</h2>
@@ -384,7 +446,7 @@ export function VulnerabilitiesPage() {
             {/* Offered off a settled count only: mid-read the total belongs to the term
                 before this one, and a button is no place to print it. */}
             {!expanded && shown.rows && total > rows.length && (
-              <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => setExpanded(true)}>
+              <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => setWide(true)}>
                 {copy.seeAll(total)}
               </button>
             )}
@@ -399,7 +461,7 @@ export function VulnerabilitiesPage() {
                       either way since #591, so the sentences below still span the table. */}
                   {(byPayoff
                     ? [copy.colBuild, copy.colFindings, copy.colMacs, copy.colUpdateTo, copy.colCloses, copy.colOldest, copy.colSeenHere]
-                    : [copy.colBuild, copy.colFindings, copy.colKev, copy.colMacs, copy.colOldest, copy.colSeenHere, copy.colFix]
+                    : exposedColumns(copy)
                   ).map((label) => (
                     <th key={label} className="px-4 py-2 font-medium">
                       {label}
@@ -452,6 +514,7 @@ export function VulnerabilitiesPage() {
               </button>
             </div>
           )}
+          </>)}
 
           {!expanded && (
             <>
@@ -461,7 +524,7 @@ export function VulnerabilitiesPage() {
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
                 <h2 className="text-lg font-medium">{copy.easilyPatchable}</h2>
                 <p className="text-sm text-muted-foreground">{short.patchable}</p>
-                {patchableSays === null && patchableTotal > TOP && <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => { filterTo("patchable", null); setExpanded(true); }}>{copy.seeAll(patchableTotal)}</button>}</div>
+                {patchableSays === null && patchableTotal > TOP && <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => { filterTo("patchable", null); setWide(true); }}>{copy.seeAll(patchableTotal)}</button>}</div>
               <div className="overflow-x-auto rounded-lg border bg-card">
                 <table className="w-full text-sm">
                   <thead className="border-b bg-muted/30 text-left text-muted-foreground"><tr>
@@ -478,7 +541,7 @@ export function VulnerabilitiesPage() {
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
                 <h2 className="text-lg font-medium">{copy.longestExposed}</h2>
                 <p className="text-sm text-muted-foreground">{short.oldestList}</p>
-                {oldestSays === null && oldestTotal > TOP && <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => { filterTo(null, null); setOrder("age"); setExpanded(true); }}>{copy.seeAll(oldestTotal)}</button>}</div>
+                {oldestSays === null && oldestTotal > TOP && <button type="button" className="ml-auto text-sm underline underline-offset-4" onClick={() => { filterTo(null, null); setOrder("age"); setWide(true); }}>{copy.seeAll(oldestTotal)}</button>}</div>
               <ul className="divide-y rounded-lg border bg-card text-sm">
                 {oldestSays !== null && <li className="px-4 py-4 text-muted-foreground">{oldestSays}</li>}
                 {(oldestSays === null ? (oldest?.items ?? []) : []).map((entry) => (
