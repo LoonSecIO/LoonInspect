@@ -238,7 +238,8 @@ async def test_the_exchange_end_to_end_records_what_each_response_said(db, clean
         await sharing.run_exchange(db, transport=answering({"contract": "v1", "patch_policy": pointer}))
         assert await _held(db) == [(DOC["doc_id"], True)]
         assert (await _state(db)).outcome == "stored"
-        log = (await db.execute(select(ShareLog).where(ShareLog.tier != "ai"))).scalars().all()[-1]
+        # Sorted, so the last row is the newest and not whichever lies last in the table.
+        log = (await db.execute(select(ShareLog).where(ShareLog.tier != "ai").order_by(ShareLog.id))).scalars().all()[-1]
         assert log.outcome == "sent" and "X-Amz-Signature" not in json.dumps(log.payload)
 
         await sharing.run_exchange(db, transport=answering({"contract": "v1"}))
