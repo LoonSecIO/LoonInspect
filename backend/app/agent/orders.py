@@ -3,7 +3,9 @@
 **What is kept.** Never typed text. A person keeps a run of their own that ended `answered` in the
 last KEPT_WITHIN, by its id; the order takes that run's question, its read permissions, and its
 checked facts as the first answer to compare with. So an order never holds a question that a
-signed-in person did not ask and the check did not pass.
+signed-in person did not ask and the check did not pass. A run that read with a permission its
+person has since lost is not kept, as a read of that run refuses it, and the row keeps what its
+stored answer was read with.
 
 **What the row stands for.** With nobody signed in, the row is what a run is granted from: the
 account, its home organization, and the credential generation and read permissions as they stood
@@ -69,6 +71,7 @@ REASONS: dict[str, tuple[str, str]] = {
 # Why an order was not kept or renewed: the word, and the sentence for the person who pressed.
 REFUSALS: dict[str, str] = {
     "no_run": "No run of yours with that id is kept here. Ask the question again, then keep it.",
+    "permissions_lowered": "This answer was read with permissions this account no longer holds.",
     "not_answered": "Only a question that has just been answered can be kept, and that run did not end with a checked answer.",
     "too_old": f"That answer is more than {KEPT_WITHIN // timedelta(minutes=1)} minutes old. Ask it again, then keep it.",
     "already_kept": "A standing order was already kept from that run.",
@@ -146,12 +149,16 @@ def _reads(permissions: Iterable[str]) -> list[str]:
 async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrder:
     """Keep the author's own run `run_id` as an order in the session's organization.
 
-    Refused (`OrderRefused`) unless that run is theirs, here, ended `answered` with facts no more
-    than KEPT_WITHIN ago, was not kept already, and both limits have room. The order's permissions
-    are the ones that run read with; nothing is worked out again."""
+    Refused (`OrderRefused`) unless that run is theirs, here, read with nothing the author has
+    since lost, ended `answered` with facts no more than KEPT_WITHIN ago, was not kept already, and
+    both limits have room. The order's permissions are the ones that run read with; nothing is
+    worked out again."""
     kept = await runs.read(db, run_id, author.account_id)
     if kept is None:
         raise OrderRefused("no_run")
+    read_with = sorted(set(kept.permissions or []))
+    if not set(read_with) <= author.permissions:  # asked before anything of the answer is said
+        raise OrderRefused("permissions_lowered")
     facts = (kept.answer or {}).get("facts") if kept.outcome == ANSWERED else None
     if not facts or kept.finished_at is None:
         raise OrderRefused("not_answered")
@@ -171,6 +178,7 @@ async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrde
         expires_at=now + LIFE,
         next_run_at=now + INTERVAL,
         last_answer=facts,
+        last_answer_permissions=read_with,
         last_answered_at=kept.finished_at,
     )
     async with db.begin_nested():  # a refusal below gives the lock back

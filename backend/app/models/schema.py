@@ -2681,7 +2681,9 @@ class AgentOrder(Base):
     (`app.agent.orders`). The row is what stands in for a sign-in when nobody is signed in: the
     account, its home organization, and the credential generation and read permissions as they
     stood at the keep or the last renewal. `last_answer` is the checked facts of the last run that
-    ended `answered`, which the next one is compared with.
+    ended `answered`, which the next one is compared with. `last_answer_permissions` is what that
+    run read with, which can be less than `permissions`; a read of the answer refuses a person who
+    no longer holds all of it.
 
     Row-level security knows the tenant and not the person. Every read and write that is a
     person's own filters on `account_id`.
@@ -2715,6 +2717,7 @@ class AgentOrder(Base):
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     misses: Mapped[int] = mapped_column(Integer, default=0)
     last_answer: Mapped[list] = mapped_column(JSONB)
+    last_answer_permissions: Mapped[list] = mapped_column(JSONB)  # what the run that gave `last_answer` read with
     last_answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -2728,7 +2731,8 @@ class AgentFinding(Base):
     can outlive it.
 
     Its author alone reads it. Row-level security holds the tenant and not the person, so the one
-    read of this table filters on `account_id`.
+    read of this table filters on `account_id`. `permissions` is every permission either of its two
+    answers was read with, so that read can refuse an author who has since lost one.
     """
 
     __tablename__ = "agent_findings"
@@ -2740,6 +2744,7 @@ class AgentFinding(Base):
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(32))
     changes: Mapped[list] = mapped_column(JSONB)
+    permissions: Mapped[list] = mapped_column(JSONB)  # every permission either of its two answers was read with
     provider: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(200))
     tools: Mapped[list] = mapped_column(JSONB)

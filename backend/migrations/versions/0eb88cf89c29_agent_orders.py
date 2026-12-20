@@ -6,6 +6,11 @@ was kept or last renewed, with the checked facts of its last answered run. A fin
 code found different between two such answers: where each fact is, its value before and after,
 and what produced the later answer. Neither table holds a tool result or any of the model's words.
 
+Each stored answer keeps the permissions it was read with: an order's row for its last answer,
+and a finding for both of its answers. A run of an order can read with less than the order may,
+and a run's own row goes after 30 days, so the list is kept beside what it describes and a read
+can refuse a person who has since lost one of them.
+
 Both are tenant-owned, with row-level security enabled and forced as on every tenant table. The
 policy knows the organization and not the person, so the modules that read them filter on the
 account wherever a read or a write is a person's own. A row goes with its account
@@ -57,6 +62,7 @@ def upgrade():
         sa.Column("last_run_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("misses", sa.Integer(), nullable=False),
         sa.Column("last_answer", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("last_answer_permissions", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("last_answered_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["account_id"], ["accounts.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["home_tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
@@ -78,6 +84,7 @@ def upgrade():
         sa.Column("account_id", sa.String(length=36), nullable=False),
         sa.Column("kind", sa.String(length=32), nullable=False),
         sa.Column("changes", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("permissions", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("provider", sa.String(length=32), nullable=False),
         sa.Column("model", sa.String(length=200), nullable=False),
         sa.Column("tools", postgresql.JSONB(astext_type=sa.Text()), nullable=False),

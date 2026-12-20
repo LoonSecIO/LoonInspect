@@ -186,6 +186,7 @@ async def test_an_order_is_kept_from_the_person_s_own_answered_run(db, people) -
     assert [(held["record"], held["field"], held["value"]) for held in row.last_answer] == [
         ("syn-eng-07", "serialNumber", SERIAL)
     ]
+    assert row.last_answer_permissions == sorted(READS)  # what that answer was read with
     assert row.last_answered_at == (await runs.read(db, run_id, asker)).finished_at
     assert before <= row.created_at <= datetime.now(UTC)
     assert row.expires_at - row.created_at == orders.LIFE
@@ -224,8 +225,30 @@ async def test_a_run_that_read_with_nothing_an_order_may_use_is_not_kept(db, peo
     run_id = await answered(db, asker)
     await db.execute(update(AgentRun).where(AgentRun.id == run_id).values(permissions=["feature-flag:write"]))
     await db.commit()
-    assert await _refused(orders.keep(db, run_id, author(asker))) == "no_read_permissions"
+    holding = author(asker, permissions=(*READS, "feature-flag:write"))  # all the run read with, so it is not lowered
+    assert await _refused(orders.keep(db, run_id, holding)) == "no_read_permissions"
     assert await _counted(db) == 0
+
+
+async def test_a_run_read_with_a_permission_its_person_has_since_lost_is_not_kept(db, people) -> None:
+    """As a read of that run refuses it: a stored answer goes to nobody who holds less than it was read with."""
+    asker = people[0]
+    run_id = await answered(db, asker)  # read with all three
+    lowered = author(asker, permissions=("vuln:read", "device:read", "audit:read"))  # one lost; a gain does not make up for it
+    assert await _refused(orders.keep(db, run_id, lowered)) == "permissions_lowered"
+    # Asked before anything of the answer is said: a run that gave no answer is refused with the same word.
+    assert await _refused(orders.keep(db, await ended(db, asker, "no_answer"), lowered)) == "permissions_lowered"
+    assert await _counted(db) == 0
+
+    # The run's own list is what is asked, whatever it holds, and it is what the row keeps for the answer.
+    wide = await answered(db, asker)
+    await db.execute(update(AgentRun).where(AgentRun.id == wide).values(permissions=[*READS, "feature-flag:write"]))
+    await db.commit()
+    assert await _refused(orders.keep(db, wide, author(asker))) == "permissions_lowered"
+    kept = await orders.keep(db, wide, author(asker, permissions=(*READS, "audit:read", "feature-flag:write")))
+    row = await order_row(db, kept.id)
+    assert row.permissions == sorted(READS)  # the most a run of this order may read with
+    assert row.last_answer_permissions == sorted((*READS, "feature-flag:write"))  # what that answer was read with
 
 
 async def test_another_organization_neither_keeps_reads_renews_stops_nor_deletes(db, people, elsewhere) -> None:
@@ -262,7 +285,7 @@ async def test_an_order_cannot_be_written_into_another_organization(db, people, 
         AgentOrder(
             tenant_id=elsewhere, account_id=people[0], home_tenant_id=OPERATIONAL_TENANT_ID, author_label="a", question="q",
             from_run_id=uuid.uuid4(), credential_generation=1, permissions=[], expires_at=now, next_run_at=now, last_answer=[],
-            last_answered_at=now,
+            last_answer_permissions=[], last_answered_at=now,
         )
     )  # fmt: skip
     with pytest.raises(DBAPIError, match="row-level security"):
@@ -424,6 +447,11 @@ async def test_a_renewal_writes_the_generation_and_the_permissions_again_and_wak
     assert (row.next_run_at, row.created_at) == (soon, kept.created_at)  # the schedule is not the renewal's to move
     assert [held["value"] for held in row.last_answer] == [SERIAL]
 
+    # A renewal with less narrows what later runs may read with. The stored answer still says what it was read with.
+    await orders.renew(db, kept.id, author(asker, generation=3, permissions=("vuln:read",)))
+    row = await order_row(db, kept.id)
+    assert (row.permissions, row.last_answer_permissions) == (["vuln:read"], sorted(READS))
+
 
 async def test_a_renewal_is_refused_for_another_person_a_stopped_order_and_no_read_permission(db, people) -> None:
     asker, other, *_ = people
@@ -470,7 +498,8 @@ async def test_the_author_deletes_their_own_order_and_nobody_else_s(db, people) 
     theirs = await orders.keep(db, await answered(db, other), author(other))
     db.add(
         AgentFinding(
-            order_id=kept.id, run_id=uuid.uuid4(), account_id=asker, kind="changed", changes=[], provider="p", model="m", tools=[]
+            order_id=kept.id, run_id=uuid.uuid4(), account_id=asker, kind="changed", changes=[], permissions=[],
+            provider="p", model="m", tools=[],
         )
     )  # fmt: skip
     await db.commit()
@@ -529,7 +558,8 @@ async def test_removing_the_account_removes_its_orders_and_their_findings(db, pe
     theirs = await orders.keep(db, await answered(db, other), author(other))
     db.add(
         AgentFinding(
-            order_id=kept.id, run_id=uuid.uuid4(), account_id=asker, kind="changed", changes=[], provider="p", model="m", tools=[]
+            order_id=kept.id, run_id=uuid.uuid4(), account_id=asker, kind="changed", changes=[], permissions=[],
+            provider="p", model="m", tools=[],
         )
     )  # fmt: skip
     await db.commit()
