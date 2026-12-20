@@ -476,6 +476,24 @@ refused.
 **What retires it.** A memory limit on regex compilation in Postgres, which has none short of
 its fixed 160 MB allowance; or matching EA values once a request, as the OS version is.
 
+## 12. The Ask page keeps no list of past questions
+
+**The limit.** A question asked of the agent (#1169) and its answer are stored for 30 days,
+and only the person who asked can read them. The **Ask** page shows one run at a time: the
+one whose address is open (`/ask/<run id>`), and, on the empty page, the last question asked
+from this browser. For that it keeps one thing in the browser's local storage, the id of
+that run, under the account and the organization it was asked in. No page and no API route
+lists a person's runs.
+
+**Where it bites.** Someone who asked from another browser, who cleared this browser's site
+data, or who asked a second question without keeping the first one's address cannot open the
+earlier answer again, though it stays stored until its 30 days are up. An administrator reads
+in the audit file that a question was asked, when, and how it ended (`agent.run.started`,
+`agent.run.ended`), never the question or the answer.
+
+**What retires it.** A route that lists the caller's own runs, and a list on the page that
+reads it.
+
 ## Checked, and not an issue
 
 Recorded because "we looked" is worth more on an inspection day than silence, and
