@@ -35,6 +35,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Route
 
+from app.agent import runs as agent_runs
 from app.alerts.service import purge_closed_alerts
 from app.api.accounts import router as accounts_router
 from app.api.ai import router as ai_router
@@ -486,10 +487,14 @@ async def run_cleanup() -> None:
     The change log rides the same night on its own clock (#785), `change_log_retention_days`, and
     only once an operator has set it: at the default of 0 every `device_changes` row is kept for
     ever, as it always was. A step of its own as well, for the same reason.
+
+    The agent's run records ride the same night on a clock of their own (#1169): `agent_runs.RETENTION_DAYS`
+    from a run's start. A step of its own again.
     """
     for tenant_id in await operational_tenant_ids():
         await _forget_closed_cases(tenant_id)
         await _purge_change_log(tenant_id)
+        await _tidy_agent_runs(tenant_id)
         async with tenant_job(tenant_id) as db:
             try:
                 purged = await purge_runs(db, settings.run_retention_days)
@@ -512,6 +517,33 @@ async def run_cleanup() -> None:
                 "purged closed alerts",
                 extra={"tenant_id": str(tenant_id), "count": closed_alerts},
             )
+
+
+async def _tidy_agent_runs(tenant_id: uuid.UUID) -> None:
+    """The agent's run records' step of the night (#1169): a row that a stopped process left running gets
+    its ending, and rows past their days go. A failure names the next check and keeps no other purge from its own."""
+    try:
+        async with tenant_job(tenant_id) as db:
+            interrupted = await agent_runs.settle(db)
+            purged = await agent_runs.purge(db)
+    except Exception:
+        logger.exception(
+            "agent run cleanup failed for this tenant; nothing was purged for it tonight and its agent run records "
+            "keep growing until a later night succeeds; check the database container is healthy (docker compose ps db) "
+            "and has room to write",
+            extra={"tenant_id": str(tenant_id)},
+        )
+        return
+    if interrupted or purged:
+        logger.info(
+            "tidied agent run records",
+            extra={
+                "tenant_id": str(tenant_id),
+                "interrupted": interrupted,
+                "count": purged,
+                "retention_days": agent_runs.RETENTION_DAYS,
+            },
+        )
 
 
 async def _purge_change_log(tenant_id: uuid.UUID) -> None:

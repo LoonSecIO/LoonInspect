@@ -55,9 +55,15 @@ def two_tenants(monkeypatch: pytest.MonkeyPatch) -> None:
         # this process's to run; the refusal path is `test_outbox_tick_lock_db.py`.
         yield True
 
+    async def no_agent_runs(db: uuidlib.UUID) -> int:
+        # The nightly cleanup's agent run step (#1169) reads the database; here it finds nothing to end or purge.
+        return 0
+
     monkeypatch.setattr(main, "operational_tenant_ids", tenant_ids)
     monkeypatch.setattr(main, "tenant_job", tenant_job)
     monkeypatch.setattr(main, "outbox_tick_lock", outbox_tick_lock)
+    monkeypatch.setattr(main.agent_runs, "settle", no_agent_runs)
+    monkeypatch.setattr(main.agent_runs, "purge", no_agent_runs)
 
 
 def _dies_for_a(seen: list[uuidlib.UUID], result: int = 0) -> Callable[..., Any]:
@@ -193,6 +199,34 @@ async def test_the_change_log_purge_is_a_step_of_its_own(
     assert "CHANGE_LOG_RETENTION_DAYS" in message  # the next check, in the operator's words
     [done] = [r for r in caplog.records if r.getMessage() == "purged old change-log rows"]
     assert (done.tenant_id, done.count, done.retention_days) == (str(TENANT_B), 4, 90)
+
+
+async def test_the_agent_run_step_is_a_step_of_its_own(
+    two_tenants: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#1169: the agent's run records are ended and purged per tenant, a failure in the step names the
+    next check in the operator's words, and the run and alert purges still run for the tenant it failed in."""
+    settled: list[uuidlib.UUID] = []
+    purged: list[uuidlib.UUID] = []
+    runs: list[uuidlib.UUID] = []
+    monkeypatch.setattr(main.agent_runs, "settle", _counts(settled, result=1))
+    monkeypatch.setattr(main.agent_runs, "purge", _dies_for_a(purged, result=5))
+    monkeypatch.setattr(main, "purge_runs", _counts(runs))
+    monkeypatch.setattr(main, "purge_closed_alerts", _counts([]))
+    monkeypatch.setattr(main, "forget_closed", _counts([]))
+
+    with caplog.at_level(logging.INFO, logger="app.main"):
+        await main.run_cleanup()
+
+    assert settled == [TENANT_A, TENANT_B]
+    assert purged == [TENANT_A, TENANT_B]
+    assert runs == [TENANT_A, TENANT_B]  # A's runs are purged all the same
+    message = _failure(caplog).getMessage()
+    assert message.startswith("agent run cleanup failed for this tenant")
+    assert "docker compose ps db" in message  # the next check, in the operator's words
+    [done] = [r for r in caplog.records if r.getMessage() == "tidied agent run records"]
+    assert (done.tenant_id, done.interrupted, done.count) == (str(TENANT_B), 1, 5)
+    assert done.retention_days == main.agent_runs.RETENTION_DAYS
 
 
 async def test_the_change_log_purge_is_skipped_while_its_clock_is_off(

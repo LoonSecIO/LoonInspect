@@ -185,6 +185,9 @@ def archived_passkey_scripts(tmp_path: Path, lineage: str) -> Path:
         file = next((scripts / "versions").glob(f"{current}_*.py"))
         source = file.read_text().replace(f'revision = "{current}"', f'revision = "{old}"')
         file.write_text(re.sub(r"^down_revision = .*$", f"down_revision = {parent!r}", source, flags=re.MULTILINE))
+    # The archived builds end with the passkey chain: what main added after it revises an ID they never had.
+    for later in SCRIPTS[[script.revision for script in SCRIPTS].index("f958d63e1b21") + 1 :]:
+        next((scripts / "versions").glob(f"{later.revision}_*.py")).unlink()
     return scripts
 
 

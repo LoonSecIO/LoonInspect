@@ -177,8 +177,8 @@ curl -s -b jar $BASE/api/posture                                # last night's p
 **The container log.** `docker compose logs app --since 30m` (add `db` for the
 database). This is where the app speaks before there is a run to write to. A scheduled
 pass that could not finish says so here and nowhere else: `outbox tick failed`,
-`outbox cleanup failed` and `run cleanup failed` each name what was not done, when it is
-tried again, and what to check. The paths below quote it at the default `LOG_LEVEL=INFO`:
+`outbox cleanup failed`, `run cleanup failed` and `agent run cleanup failed` each name what
+was not done, when it is tried again, and what to check. The paths below quote it at the default `LOG_LEVEL=INFO`:
 with `LOG_LEVEL` set to `WARNING` or above in `.env`, informational lines such as
 `scheduler started` are never written, so an empty `grep` for one answers nothing until
 the level is back at `INFO`.

@@ -207,6 +207,7 @@ RETENTION_CLOCKS=(
   'submission-content|coverage request or match report'
   'change-log|change log'
   'passkey-challenges|passkey challenges'
+  'agent-runs|asked of the agent'
 )
 
 # file:Model of every statement-level delete that is not a clock.
