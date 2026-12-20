@@ -68,6 +68,12 @@ async def _read_with(db, run_id: uuid.UUID, permissions) -> uuid.UUID:
 
 
 OLD_MACS = {"os_version": "26.0", "os_version_operator": "lt"}
+FINANCE = {**OLD_MACS, "department": "Finance"}
+
+
+def _ran(asked: dict[str, Any]) -> str:
+    """What `_counted` has a call run with, as the trail keeps it."""
+    return run._kept({**asked, "page_size": 50})
 
 
 async def _counted(db, account_id: str, *lists: tuple[dict[str, Any], int]) -> uuid.UUID:
@@ -108,24 +114,21 @@ async def _counted(db, account_id: str, *lists: tuple[dict[str, Any], int]) -> u
 
 
 async def test_an_argument_the_model_adds_is_another_list_and_not_a_changed_count(db, people) -> None:  # noqa: F811
-    """The measured case. One day the answer counts the Macs under 26.0; the next the model adds a
+    """A measured run did this: on one pass the model gave a call an argument it had left out
+    before. Here the answer counts the Macs under 26.0 one day, and the next the model adds a
     department and counts fewer. Those are two lists, and nothing in the fleet changed."""
     asker = people[0]
     order = await orders.keep(db, await _counted(db, asker, (OLD_MACS, 4)), author(asker))
 
-    narrower = await _counted(db, asker, ({**OLD_MACS, "department": "Finance"}, 1))
+    narrower = await _counted(db, asker, (FINANCE, 1))
     assert (await findings.record(db, order.id, narrower)).finding is not None
 
     [finding] = await _rows(db, order.id)
     assert finding.kind == findings.STATED_DIFFERENTLY
-
-
-FINANCE = {**OLD_MACS, "department": "Finance"}
-
-
-def _ran(asked: dict[str, Any]) -> str:
-    """What `_counted` has a call run with, as the trail keeps it."""
-    return run._kept({**asked, "page_size": 50})
+    # Each list is named with its own count: one was not read again, and one was not read before.
+    dropped, appeared = sorted(finding.changes, key=lambda change: change["before"] is None)
+    assert (dropped["before"], dropped["before_read"]["ran"], dropped["after"]) == (4, _ran(OLD_MACS), None)
+    assert (appeared["before"], appeared["after"], appeared["after_read"]["ran"]) == (None, 1, _ran(FINANCE))
 
 
 async def test_one_of_two_lists_an_answer_reads_changes_and_the_change_names_that_list(db, people) -> None:  # noqa: F811
