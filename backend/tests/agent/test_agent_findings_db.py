@@ -9,19 +9,24 @@ Gated on RUN_DB_TESTS. The people, the second organization and the runs are
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import uuid
 from datetime import UTC, datetime
 from itertools import pairwise
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
 
 from app.agent import findings, orders, run, runs
+from app.agent.answer import CheckedAnswer, WrittenFact
 from app.core.permissions import Permission
 from app.models.schema import AgentFinding, AgentOrder, AgentRun
 from tests.agent.test_agent_orders_db import (  # noqa: F401 — `people` and `elsewhere` are fixtures, injected by name
+    QUESTION,
+    RAN,
     READS,
     SERIAL,
     answered,
@@ -62,6 +67,155 @@ async def _read_with(db, run_id: uuid.UUID, permissions) -> uuid.UUID:
     return run_id
 
 
+OLD_MACS = {"os_version": "26.0", "os_version_operator": "lt"}
+
+
+async def _counted(db, account_id: str, *lists: tuple[dict[str, Any], int]) -> uuid.UUID:
+    """A run of the person's that read `list_devices` once for each pair of arguments and total, and
+    answered with each list's total: its id. It is made the way a run returns one. The check's facts
+    go through `run._returned`, so a fact's own arguments are empty and what its call ran with is on
+    the trail alone, as text."""
+    run_id = uuid.uuid4()
+    await runs.start(db, run_id, account_id=account_id, question=QUESTION, permissions=READS)
+    trail, facts = [], []
+    for number, (asked, total) in enumerate(lists, start=1):
+        ran = {**asked, "page_size": 50}  # the bridge's page bound, which the model did not write
+        trail.append(
+            run.TrailEntry(
+                call=number, model_call=number, tool="list_devices", arguments=run._kept(asked), ran=run._kept(ran),
+                ok=True, reason=None, status=200, block_bytes=412, omitted=0,
+            )
+        )  # fmt: skip
+        facts.append(
+            WrittenFact(
+                kind="count", record=f"list_devices (call {number})", field="total", value=total,
+                text=f"list_devices (call {number}): total is {total}", source=f"call {number}: list_devices {run._kept(ran)}",
+                call=number, tool="list_devices", arguments=ran,
+            )
+        )  # fmt: skip
+    returned = run.Run(
+        id=run_id,
+        outcome="answered",
+        provider="openai_compatible",
+        model=run.AGENT_MODELS[0],
+        answer=run._returned(CheckedAnswer(outcome="answered", facts=tuple(facts)), trail),
+        trail=tuple(trail),
+        counts=run.Counts(model_calls=len(trail) + 1, tool_calls=len(trail), input_tokens=900, output_tokens=40, seconds=3.5),
+    )
+    assert returned.answer.facts[0].arguments == {}  # as a run returns it
+    assert await runs.finish(db, returned) is True
+    return run_id
+
+
+async def test_an_argument_the_model_adds_is_another_list_and_not_a_changed_count(db, people) -> None:  # noqa: F811
+    """The measured case. One day the answer counts the Macs under 26.0; the next the model adds a
+    department and counts fewer. Those are two lists, and nothing in the fleet changed."""
+    asker = people[0]
+    order = await orders.keep(db, await _counted(db, asker, (OLD_MACS, 4)), author(asker))
+
+    narrower = await _counted(db, asker, ({**OLD_MACS, "department": "Finance"}, 1))
+    assert (await findings.record(db, order.id, narrower)).finding is not None
+
+    [finding] = await _rows(db, order.id)
+    assert finding.kind == findings.STATED_DIFFERENTLY
+
+
+FINANCE = {**OLD_MACS, "department": "Finance"}
+
+
+def _ran(asked: dict[str, Any]) -> str:
+    """What `_counted` has a call run with, as the trail keeps it."""
+    return run._kept({**asked, "page_size": 50})
+
+
+async def test_one_of_two_lists_an_answer_reads_changes_and_the_change_names_that_list(db, people) -> None:  # noqa: F811
+    """An answer that reads two lists states two totals. With no arguments to tell them apart both
+    are at one place, which reads as two records under one name and is never a change."""
+    asker = people[0]
+    order = await orders.keep(db, await _counted(db, asker, (OLD_MACS, 4), (FINANCE, 7)), author(asker))
+    assert [held["ran"] for held in (await order_row(db, order.id)).last_answer] == [_ran(OLD_MACS), _ran(FINANCE)]
+
+    # The next day the lists are read in the other order, and one total has moved.
+    moved = await _counted(db, asker, (FINANCE, 8), (OLD_MACS, 4))
+    assert (await findings.record(db, order.id, moved)).finding is not None
+
+    [finding] = await _rows(db, order.id)
+    assert finding.kind == findings.CHANGED
+    assert finding.changes == [
+        {
+            "tool": "list_devices",
+            "record": "list_devices",
+            "field": "total",
+            "before": 7,
+            "after": 8,
+            "before_read": {"ran": _ran(FINANCE), "coverage": {}},
+            "after_read": {"ran": _ran(FINANCE), "coverage": {}},
+        }
+    ]
+    assert [(held["ran"], held["value"]) for held in (await order_row(db, order.id)).last_answer] == [
+        (_ran(FINANCE), 8),
+        (_ran(OLD_MACS), 4),
+    ]
+
+
+async def test_the_same_lists_again_are_no_finding_however_the_trail_wrote_them(db, people) -> None:  # noqa: F811
+    asker = people[0]
+    order = await orders.keep(db, await _counted(db, asker, (OLD_MACS, 4), (FINANCE, 7)), author(asker))
+
+    # The same two lists, cited from the other calls, with the arguments written in another order.
+    backwards = dict(reversed(FINANCE.items()))
+    again = await _counted(db, asker, (backwards, 7), (OLD_MACS, 4))
+    assert _ran(backwards) != _ran(FINANCE)
+
+    recorded = await findings.record(db, order.id, again)
+    assert (recorded.outcome, recorded.finding) == ("answered", None)
+    assert await _stored(db, order.id) == 0
+
+
+def _keys(stored: Any) -> set[str]:
+    """Every key of every object anywhere in what a row holds."""
+    if isinstance(stored, dict):
+        return set(stored) | {key for value in stored.values() for key in _keys(value)}
+    return {key for value in stored for key in _keys(value)} if isinstance(stored, list) else set()
+
+
+async def test_what_a_call_ran_with_is_stored_as_the_trail_s_text_and_never_as_an_object(db, people) -> None:  # noqa: F811
+    """The model chose the arguments. A run keeps them as text the trail has escaped and bounded,
+    and so do an order's row and a finding's row: nothing reads that text back into an object and
+    stores it, where an angle bracket or a key of the model's choosing would be loose again."""
+    asker = people[0]
+    marked = {**OLD_MACS, "department": "R<D>"}
+    text = _ran(marked)
+    assert "<" not in text and ">" not in text and "\\u003c" in text  # as the trail writes it
+
+    order = await orders.keep(db, await _counted(db, asker, (marked, 4), (OLD_MACS, 9)), author(asker))
+    assert (await findings.record(db, order.id, await _counted(db, asker, (marked, 5), (OLD_MACS, 9)))).finding is not None
+
+    row = await order_row(db, order.id)
+    [finding] = await _rows(db, order.id)
+    [change] = finding.changes
+    assert [(held["ran"], held["arguments"]) for held in row.last_answer] == [(text, {}), (_ran(OLD_MACS), {})]
+    assert (finding.kind, change["before_read"]["ran"], change["after_read"]["ran"]) == (findings.CHANGED, text, text)
+
+    for stored in (row.last_answer, finding.changes):
+        written = json.dumps(stored, ensure_ascii=False)
+        assert "<" not in written and ">" not in written, written
+        # No object holds an argument's name as a key: the arguments are inside `ran`'s text alone.
+        assert not _keys(stored) & {*marked, "page_size", "page", "paging"}, _keys(stored)
+        assert all(type(found["ran"]) is str for found in stored if "ran" in found)
+    assert _keys(finding.changes) == {
+        "tool",
+        "record",
+        "field",
+        "before",
+        "after",
+        "before_read",
+        "after_read",
+        "ran",
+        "coverage",
+    }
+
+
 async def test_a_changed_value_is_a_finding_that_only_its_author_reads(db, people) -> None:  # noqa: F811
     from app.core.database import bound_tenant_id
 
@@ -80,13 +234,12 @@ async def test_a_changed_value_is_a_finding_that_only_its_author_reads(db, peopl
     assert finding.changes == [
         {
             "tool": "get_device",
-            "arguments": {"id": "syn-eng-07"},
             "record": "syn-eng-07",
             "field": "serialNumber",
             "before": SERIAL,
             "after": NEW_SERIAL,
-            "before_read": {"paging": {}, "coverage": {}},
-            "after_read": {"paging": {}, "coverage": {}},
+            "before_read": {"ran": RAN, "coverage": {}},  # what each call ran with, as the trail's text
+            "after_read": {"ran": RAN, "coverage": {}},
         }
     ]
     # What produced the later answer. The call the model asked for under a name of its own returned nothing.

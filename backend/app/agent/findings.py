@@ -5,6 +5,18 @@ the order's last such run, which the order's row keeps. A fact's place is the to
 the call ran with, the record and the field; its value is what code read there from the tool's
 result. The model's likely cause is never compared and never stored here.
 
+**Where a place's arguments come from.** Not from the fact: a run returns its facts with none. They
+are on the run's trail, as the text of what each call ran with, and `orders.kept_facts` puts that
+text on each fact an order keeps as `ran`. `place` reads the text back into an object to compare
+by, and that object is never stored. A `ran` that is not the whole of the arguments (the trail cut
+it at its limit, it is not a JSON object, or the trail lists no such call) is a place by its text
+as it stands, the page included, and such a place never says CHANGED: what list it is cannot be
+known, so a value that differs there is stated differently.
+
+**What a reader of a finding is given.** For each side of a change, the value, what a zero left
+out, and `ran`: that same text, which says the list and the page. The page that shows a finding
+draws it as it draws a trail. A finding holds no arguments as an object.
+
 **A place holds no call number and no kind.** A run numbers its calls as it makes them, so the same
 count cited from call 2 the next day is the same fact: the arguments stand for the call, with the
 page left out, and a list's own name `list_devices (call 1)` is read without its number. A record's
@@ -56,7 +68,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import runs
-from app.agent.orders import ACTIVE, ANSWERED, NO_CHECKED_ANSWER, PAUSED, STOPPED
+from app.agent.orders import ACTIVE, ANSWERED, NO_CHECKED_ANSWER, PAUSED, STOPPED, kept_facts
 from app.agent.run import INTERNAL_ERROR
 from app.models.schema import AgentFinding, AgentOrder
 
@@ -114,7 +126,10 @@ PAGING = frozenset({"page", "page_size", "after"})
 # `total` is the one field beside them, and it counts every page.
 PAGE_FIELDS = frozenset({"page", "pageSize", "hasMore"})
 
-Place = tuple[str, str, str, str]  # tool, the arguments less the page as JSON, record, field
+Place = tuple[str, str, str, str]  # tool, what the call ran with less the page, record, field
+# What begins the second part of a place whose `ran` is not the whole of its call's arguments. The
+# whole ones are a JSON object's text, which begins with a brace.
+NOT_WHOLE = "…"
 
 
 @dataclass(frozen=True)
@@ -142,12 +157,30 @@ class Shown:
     tools: list[str] | None = None
 
 
+def _asked(fact: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What a kept fact's call ran with, read back from the trail's text (`ran`) to compare by and
+    never stored. None when the text is not the whole of it: cut, not a JSON object, or missing."""
+    try:
+        asked = json.loads(fact.get("ran") or "")
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return asked if isinstance(asked, dict) else None
+
+
 def place(fact: Mapping[str, Any]) -> Place:
-    """Where a written fact is, the same from one run to the next."""
+    """Where a kept fact is, the same from one run to the next."""
     tool = str(fact["tool"])
-    asked = {name: value for name, value in (fact.get("arguments") or {}).items() if name not in PAGING}
+    if (asked := _asked(fact)) is None:
+        listed = NOT_WHOLE + str(fact.get("ran") or "")
+    else:
+        listed = json.dumps({name: asked[name] for name in asked.keys() - PAGING}, sort_keys=True, ensure_ascii=True)
     record = str(fact["record"]).replace(f"{tool} (call {fact['call']})", tool)
-    return (tool, json.dumps(asked, sort_keys=True, ensure_ascii=True), record, str(fact["field"]))
+    return (tool, listed, record, str(fact["field"]))
+
+
+def _whole(where: Place) -> bool:
+    """Whether a place's arguments are all of what its call ran with, so that it names one list."""
+    return not where[1].startswith(NOT_WHOLE)
 
 
 def _same(before: Any, after: Any) -> bool:
@@ -156,10 +189,9 @@ def _same(before: Any, after: Any) -> bool:
 
 
 def _read(fact: Mapping[str, Any]) -> dict[str, Any]:
-    """How a fact was read, kept beside its value and never compared: the page its call ran with,
-    which `place` leaves out, and what the check wrote that a zero leaves out."""
-    asked = fact.get("arguments") or {}
-    return {"paging": {name: asked[name] for name in sorted(PAGING & asked.keys())}, "coverage": dict(fact.get("coverage") or {})}
+    """How a fact was read, kept beside its value and never compared: what its call ran with, as
+    the trail's own text, and what the check wrote that a zero leaves out."""
+    return {"ran": fact.get("ran"), "coverage": dict(fact.get("coverage") or {})}
 
 
 def _of_the_page(where: Place) -> bool:
@@ -205,9 +237,10 @@ def compare(before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, An
     numbers of the calls they cite, their kinds, and a fact at a list's own PAGE_FIELDS make no
     difference either.
 
-    A value is `changed` only where each answer holds one value at the place. Where either holds
-    two, the name does not say which record a value is of, so values that differ there are stated
-    differently and never changed."""
+    A value is `changed` only where each answer holds one value at the place and the place's
+    arguments are whole. Where either answer holds two, the name does not say which record a value
+    is of; where the arguments are not whole, the place does not say which list. Values that differ
+    there are stated differently and never changed."""
     was, now = _stated(before), _stated(after)
     differs = {
         where
@@ -215,18 +248,17 @@ def compare(before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, An
         if len(was[where]) != len(now[where])
         or not all(any(_same(old["value"], new["value"]) for new in now[where]) for old in was[where])
     }
-    changed = {where for where in differs if len(was[where]) == len(now[where]) == 1}
+    changed = {where for where in differs if len(was[where]) == len(now[where]) == 1 and _whole(where)}
     moved = (was.keys() ^ now.keys()) | (differs - changed)
     if not changed and not moved:
         return None
     changes = []
     for where in sorted(changed | moved):
-        tool, asked, record, field = where
+        tool, _, record, field = where
         (old, old_read), (new, new_read) = _side(was.get(where, ())), _side(now.get(where, ()))
         changes.append(
             {
                 "tool": tool,
-                "arguments": json.loads(asked),
                 "record": record,
                 "field": field,
                 "before": old,
@@ -250,7 +282,7 @@ async def _record(db: AsyncSession, order: AgentOrder | None, run_id: uuid.UUID)
         raise ValueError("the run is not an ended run of this order's author")
 
     order.last_run_id, order.last_outcome, order.last_run_at = run_id, ended.outcome, ended.started_at
-    facts = (ended.answer or {}).get("facts") if ended.outcome == ANSWERED else None
+    facts = kept_facts(ended.answer, ended.trail) if ended.outcome == ANSWERED else None
     finding, paused = None, False
     if facts:
         read_with, last_read_with = sorted(set(ended.permissions or [])), order.last_answer_permissions
@@ -289,11 +321,15 @@ async def _record(db: AsyncSession, order: AgentOrder | None, run_id: uuid.UUID)
 async def record(db: AsyncSession, order_id: uuid.UUID, run_id: uuid.UUID) -> Recorded | None:
     """Write on the order what its run `run_id` came to, in the session's organization.
 
-    The run is read as the order's author's own, and it has ended. Stores the outcome word. For an
-    answered run it compares the facts with the last answer, stores a finding when they differ,
-    keeps the new facts and what they were read with to compare with, and clears the misses; when
-    the two were read with different permissions it compares nothing and stores a NOT_COMPARED
-    finding. For a miss it counts it and pauses the order at MISSES_TO_PAUSE.
+    The run is read as the order's author's own, and it has ended. Which of the author's runs is
+    this order's is the caller's to vouch for: any ended run of theirs is written, so only what
+    started the run for the order may call this with it.
+
+    Stores the outcome word. For an answered run it compares the facts with the last answer, stores
+    a finding when they differ, keeps the new facts and what they were read with to compare with,
+    and clears the misses; when the two were read with different permissions it compares nothing
+    and stores a NOT_COMPARED finding. For a miss it counts it and pauses the order at
+    MISSES_TO_PAUSE.
 
     None, with nothing written, when no order here has the id, an administrator stopped it, or this
     run is already the one recorded. The order's row is held until the commit, so a stop or a

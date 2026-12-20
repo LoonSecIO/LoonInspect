@@ -1,6 +1,7 @@
-"""Findings without a database (#1169): where a fact is from one run to the next, what of a list is
-not a fact about the fleet, the kinds of finding, the kept measured runs replayed as three days,
-which outcome words are a miss, and that one function hands out a finding."""
+"""Findings without a database (#1169): where a fact is from one run to the next and that its
+arguments come from the trail's text, what of a list is not a fact about the fleet, the kinds of
+finding, the kept measured runs replayed as three days, which outcome words are a miss, and that
+one function hands out a finding."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from app.agent import bridge, findings, orders, runs
+from app.agent import bridge, findings, orders, run, runs
 from app.mcp import tools as mcp_tools
 from app.models.schema import AgentFinding
 
@@ -22,12 +23,26 @@ _MEASURED = Path(__file__).resolve().parent / "measured" / "2026-12" / "runs"
 _MEASURED_AGAIN = Path(__file__).resolve().parent / "measured" / "2026-12-score" / "runs"
 
 
-def _fact(record: str, field: str, value: Any, *, kind="value", tool="get_device", call=1, **asked: Any) -> dict:
-    """A written fact as a run's row keeps it. `asked` is what the call ran with."""
-    return {
+def _ran(**ran: Any) -> str:
+    """What a call ran with, as the trail keeps it: text."""
+    return run._kept(ran)
+
+
+def _kept(returned: dict, ran: str | None) -> dict:
+    """A returned fact as an order keeps it, by the product's own function. `ran` is its call's text on the trail."""
+    [kept] = orders.kept_facts({"facts": [returned]}, [{"call": returned["call"], "tool": returned["tool"], "ran": ran}])
+    return kept
+
+
+def _fact(record: str, field: str, value: Any, *, kind="value", tool="get_device", call=1, **ran: Any) -> dict:
+    """A fact as an order keeps it. `ran` is what its call ran with. The fact is as a run returns
+    one, with no arguments of its own (`run._returned`), and is given the trail's text."""
+    text = _ran(**ran)
+    returned = {
         "kind": kind, "record": record, "field": field, "value": value, "coverage": {}, "text": f"{record}: {field} is {value}",
-        "source": f"call {call}: {tool} {json.dumps(asked, sort_keys=True)}", "call": call, "tool": tool, "arguments": asked,
+        "source": f"call {call}: {tool} {text}", "call": call, "tool": tool, "arguments": {},
     }  # fmt: skip
+    return _kept(returned, text)
 
 
 def _total(value: int, *, call: int = 1, kind: str = "count", **asked: Any) -> dict:
@@ -37,7 +52,14 @@ def _total(value: int, *, call: int = 1, kind: str = "count", **asked: Any) -> d
 
 SERIAL = _fact("syn-eng-07", "serialNumber", "SYNENG007", device_id="syn-eng-07")
 OLD_MACS = {"os_version": "26.0", "os_version_operator": "lt"}
-READ_PLAINLY = {"paging": {}, "coverage": {}}  # no page asked for, and no zero that leaves something out
+
+
+def _read(**ran: Any) -> dict:
+    """How a value was read, as a change keeps it: the call's text, and no zero that leaves something out."""
+    return {"ran": _ran(**ran), "coverage": {}}
+
+
+ONE_MAC = _read(device_id="syn-eng-07")
 
 
 def test_a_place_holds_the_arguments_and_neither_the_call_number_nor_the_page() -> None:
@@ -48,6 +70,59 @@ def test_a_place_holds_the_arguments_and_neither_the_call_number_nor_the_page() 
     assert findings.place(_total(4, department="Finance")) != findings.place(first)  # another list
     # The page's arguments are the bridge's own, so a new one there is left out here too.
     assert bridge._PLACE == findings.PAGING
+
+
+def test_a_place_s_arguments_are_the_trail_s_text_and_never_the_fact_s_own() -> None:
+    """A run returns a fact with no arguments, and an order keeps what its call ran with as the
+    trail's text. The place is read from that text, whatever order it writes the arguments in."""
+    assert SERIAL["arguments"] == {} and SERIAL["ran"] == '{"device_id":"syn-eng-07"}'
+    assert findings.place(SERIAL)[1] == json.dumps({"device_id": "syn-eng-07"})
+
+    one_way = _total(4, os_version="26.0", os_version_operator="lt", page_size=50)
+    another = _total(4, call=2, page=1, page_size=25, os_version_operator="lt", os_version="26.0")
+    assert one_way["ran"] != another["ran"] and findings.place(one_way) == findings.place(another)
+    assert findings.compare([one_way], [another]) is None
+
+    # Arguments on the fact itself, as the check writes them before a run returns, place nothing.
+    assert findings.place({**one_way, "arguments": {"department": "Finance"}}) == findings.place(one_way)
+    # Two lists are two places, so a count beside another list's count is no change: the measured case.
+    fewer = _total(1, department="Finance", **OLD_MACS)
+    kind, changes = findings.compare([one_way], [fewer])
+    assert kind == findings.STATED_DIFFERENTLY
+    assert {(change["before"], change["after"]) for change in changes} == {(4, None), (None, 1)}
+
+
+def _unplaced(value: Any, ran: str | None, *, call: int = 1) -> dict:
+    """A list's count whose call the trail holds as `ran`, which is not the whole of its arguments."""
+    returned = {**_total(value, call=call), "source": f"call {call}: list_devices {ran}"}
+    del returned["ran"]
+    return _kept(returned, ran)
+
+
+CUT = run._kept({"names": ["syn-eng-07"] * 200})  # longer than the trail keeps: cut, and no longer JSON
+
+
+@pytest.mark.parametrize(
+    "ran", [CUT, "…", None, "[1]", '"26.0"', "not JSON"], ids=["cut", "too deep", "missing", "a list", "a word", "no JSON"]
+)
+def test_arguments_that_are_not_whole_make_a_place_that_never_says_changed(ran: str | None) -> None:
+    """The trail cuts what a call ran with at its limit, and the text is then no longer JSON. What
+    list such a call read cannot be known, so its place is the text as it stands, and a value that
+    differs there is stated differently: it is never called a change."""
+    assert len(CUT) == run.TRAIL_CHARS and CUT.endswith("…")
+    where = findings.place(_unplaced(4, ran))
+    assert where == ("list_devices", findings.NOT_WHOLE + (ran or ""), "list_devices", "total") and not findings._whole(where)
+
+    assert findings.compare([_unplaced(4, ran)], [_unplaced(4, ran, call=3)]) is None  # the same text, the same count
+    kind, [change] = findings.compare([_unplaced(4, ran)], [_unplaced(5, ran)])
+    assert (kind, change["before"], change["after"]) == (findings.STATED_DIFFERENTLY, 4, 5)
+    assert (change["before_read"], change["after_read"]) == ({"ran": ran, "coverage": {}},) * 2  # the text, as it was
+
+    # It is not taken for the list with no arguments, and beside a real change it is still not one.
+    assert where != findings.place(_total(4))
+    kind, changes = findings.compare([SERIAL, _unplaced(4, ran)], [{**SERIAL, "value": "SYNENG008"}, _unplaced(5, ran)])
+    assert kind == findings.CHANGED and sorted(change["field"] for change in changes) == ["serialNumber", "total"]
+    assert findings.compare([SERIAL, _unplaced(4, ran)], [SERIAL, _unplaced(5, ran)])[0] == findings.STATED_DIFFERENTLY
 
 
 def test_a_record_s_name_tells_records_apart_only_inside_one_call() -> None:
@@ -71,19 +146,20 @@ def test_the_same_answer_is_no_finding_whatever_its_order_its_calls_or_its_kinds
 
 
 def test_a_value_that_differs_at_the_same_place_is_changed() -> None:
-    asked = {"device_id": "syn-eng-07"}
     kind, changes = findings.compare([SERIAL], [{**SERIAL, "value": "SYNENG008"}])
     assert kind == findings.CHANGED
     assert changes == [
-        {"tool": "get_device", "arguments": asked, "record": "syn-eng-07", "field": "serialNumber", "before": "SYNENG007",
-         "after": "SYNENG008", "before_read": READ_PLAINLY, "after_read": READ_PLAINLY}
+        {"tool": "get_device", "record": "syn-eng-07", "field": "serialNumber", "before": "SYNENG007", "after": "SYNENG008",
+         "before_read": ONE_MAC, "after_read": ONE_MAC}
     ]  # fmt: skip
 
     # A count that moves, cited from another call and another page size.
     kind, changes = findings.compare([_total(4, call=1, page_size=1, **OLD_MACS)], [_total(5, call=2, page_size=50, **OLD_MACS)])
     assert kind == findings.CHANGED
-    assert [(change["record"], change["arguments"], change["before"], change["after"]) for change in changes] == [
-        ("list_devices", OLD_MACS, 4, 5)
+    assert [(change["record"], change["before"], change["after"]) for change in changes] == [("list_devices", 4, 5)]
+    # Each side names its list and its page, as the trail wrote what the call ran with.
+    assert [(change["before_read"], change["after_read"]) for change in changes] == [
+        (_read(page_size=1, **OLD_MACS), _read(page_size=50, **OLD_MACS))
     ]
 
     # "None" is a count of 0 at the same place, so a none that becomes a count is a changed value.
@@ -127,9 +203,11 @@ def _days(model: str, measured: Path = _MEASURED) -> dict[str, dict[int, dict]]:
 
 
 def _kept_facts(row: dict) -> list[dict]:
-    """A kept run's facts with the arguments each cited call ran with, as a run's row holds them."""
-    ran = {entry["call"]: json.loads(entry["ran"]) for entry in row["trail"] if entry["call"] is not None and entry["ran"]}
-    return [{**fact, "arguments": ran[fact["call"]]} for fact in row["facts"]]
+    """A measured run's facts as an order would keep them, by the product's own function: the row's
+    checked facts and its trail, which holds what each call ran with as text."""
+    kept = orders.kept_facts({"facts": row["facts"]}, row["trail"])
+    assert all(findings._whole(findings.place(fact)) for fact in kept), "a measured call's arguments were cut"
+    return kept
 
 
 def test_the_measured_runs_replayed_as_three_days_never_say_changed() -> None:
@@ -168,12 +246,12 @@ def test_a_change_keeps_how_each_value_was_read_and_none_of_it_is_compared() -> 
     count_after = _total(5, call=4, page=2, page_size=25, **OLD_MACS)
     kind, changes = findings.compare([none_found, count_before], [count_after, found])
     assert kind == findings.CHANGED
-    first_page, second_page = ({"paging": {"page": page, "page_size": size}, "coverage": {}} for page, size in ((1, 50), (2, 25)))
+    first_page, second_page = (_read(page=page, page_size=size, **OLD_MACS) for page, size in ((1, 50), (2, 25)))
     assert [tuple(change[key] for key in ("field", "before", "before_read", "after", "after_read")) for change in changes] == [
-        ("vulnApps.withFindings", 0, {"paging": {}, "coverage": unassessed}, 2, READ_PLAINLY),
+        ("vulnApps.withFindings", 0, {**ONE_MAC, "coverage": unassessed}, 2, ONE_MAC),
         ("total", 4, first_page, 5, second_page),
     ]
-    assert changes[1]["arguments"] == OLD_MACS  # the place still leaves the page out
+    assert findings.place(count_before) == findings.place(count_after)  # the place still leaves the page out
 
     # The same value read from another page, and a zero that leaves out something else: no finding.
     assert (
@@ -184,7 +262,7 @@ def test_a_change_keeps_how_each_value_was_read_and_none_of_it_is_compared() -> 
     )
     # A fact that was not stated one day has no read that day.
     [appeared] = findings.compare([SERIAL], [SERIAL, found])[1]
-    assert (appeared["before"], appeared["before_read"], appeared["after_read"]) == (None, None, READ_PLAINLY)
+    assert (appeared["before"], appeared["before_read"], appeared["after_read"]) == (None, None, ONE_MAC)
 
 
 def _own(field: str, value: Any, *, call: int = 1, **asked: Any) -> dict:
@@ -279,7 +357,7 @@ def test_a_name_two_records_share_never_says_changed() -> None:
     for later in ([first, {**second, "value": "14.3"}], [first], [first, second, {**second, "value": "14.3"}]):
         kind, [change] = findings.compare([first, second], later)
         assert kind == findings.STATED_DIFFERENTLY
-        assert (change["before"], change["before_read"]) == (["15.1", "14.2"], [READ_PLAINLY, READ_PLAINLY])
+        assert (change["before"], change["before_read"]) == (["15.1", "14.2"], [_read(), _read()])
     assert change["after"] == ["15.1", "14.2", "14.3"]
     assert findings.compare([first], [first, second])[0] == findings.STATED_DIFFERENTLY
     # One value each day at a place is still a change, and True beside 1 is two values, not one.
