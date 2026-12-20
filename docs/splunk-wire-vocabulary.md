@@ -599,3 +599,23 @@ keeps the existing `current_password_incorrect` reason. A request that needs a f
 with an existing factor records `recent_factor_required`. A session that ends during the
 change records `session_ended`. A concurrent password change, reset or disable keeps the
 existing `contained_in_flight` reason.
+
+### Agent run audit action and actor (#1169)
+
+Both names below were ruled on 2026-12-19: the action `agent.run.started`, and the actor type
+`agent_run` with its label `<email> via agent run <run UUID>`.
+
+The audit vocabulary adds `agent.run.started`, written when an agent's run begins and before it
+reads anything. Its actor is the account that asked. `target_type` is `agent_run` and `target_id`
+is the run's UUID. Its metadata is `permissions` (the sorted read permissions the run holds),
+`expires_at` (an ISO 8601 UTC string to the whole second, at or after which the run reads nothing)
+and `lifetime_seconds` (a number). It carries no question, no
+answer and no session identifier.
+
+It also adds one `actor_type`, `agent_run`, for the reads a run makes: `actor_id` is the run's UUID
+and `actor_label` is `<email> via agent run <run UUID>`. Today that actor appears on
+`authz.denied`, which a run's refused read writes as any caller's does; a read refused because its
+route is not one a run may use has `metadata.reason` set to `agent_run_route`. A consumer that
+groups by `actor_type` sees a new value beside `account`, `api_token`, `system` and `anonymous`.
+Audit events ride no destination yet, so no sourcetype changes. Existing event families, envelopes
+and posture keys keep their meanings.

@@ -540,6 +540,126 @@ record (§6.4). A refusal that names an account, `counter_went_backwards`, is wr
 authenticator models, removing the password, API tokens and MCP credentials (which mint no session), OIDC, SAML,
 SCIM and `local_login_policy` (#303), and the Mac app's window (#956), which is at `127.0.0.1` besides.
 
+### 4.11 An agent run's grant (INSPECT-1169)
+
+An agent's run answers one question by calling read-only tools, and each call is a request to this
+API made inside the process, as the person who asked. The run holds no session and no token. It
+reads under a **grant**: an object in this process, with no row and no secret. There is nothing to
+take from the database or a backup, nothing a client can send that is one, and a restart ends every
+run.
+
+**Making one.** `acting_for(principal, run_id)` in `core/run_grant.py` is the only way, and it
+refuses:
+
+- anything but a signed-in session: a personal API token, an MCP connection's token and a run's own
+  principal start no run. A run ends with the session that asked (below), and none of them has one;
+- a session that owes a second factor the organization's policy asks for;
+- a person who holds none of the seven read permissions the tools name. The grant holds the ones of
+  those seven the person holds when the run begins, and never any other permission.
+
+It writes `agent.run.started` to the audit trail and only then registers the grant, so the record
+comes before the first read. That record is best effort, as every audit record is: a write that
+fails, on a full or read-only audit volume, is logged as `audit write failed` and the run reads
+all the same. When the block ends, by an answer, a stop, a fault or a cancelled request, the grant
+is removed. One grant serves one answer.
+
+**What it holds.** The run's id; the account's id and its email as it then stood; the account's
+home tenant and the tenant the session acted for; the id of the session that asked; the credential
+generation that session held at that moment, which is the account's; the permissions; a deadline on
+the monotonic clock; and the same moment on the wall clock, cut to the whole second, which is the
+`expires_at` the start record names. It is frozen, and nothing in it is trusted to still be true:
+every read rereads the account and the session.
+
+**How long.** The run's clock, one tool call and 30 seconds of slack. Both constants are read from
+`agent/run.py` each time a grant is made: `RUN_SECONDS`, and `TOOL_TIMEOUT_SECONDS` as the run takes
+it from the tool bridge and gives it to each call. So the lifetime follows either when it changes.
+The run's own clock stops a run first; the deadline is what holds if it does not.
+
+A read is refused past either clock. The monotonic clock does not move while the host sleeps, so
+alone it would let a run on a host that slept read long after the expiry the audit trail names.
+The wall clock can be set, so alone it could be moved back. A clock set forward ends a run early.
+
+**Carrying it.** `Dispatcher.read` in `mcp/dispatch.py` makes the request: a `GET` with no body, or
+nothing is sent. The scope is built new. It carries the grant as an object under the key
+`looninspect.run_grant`, beside the marker the MCP dispatch already sets on its own requests. Of the
+asking request's scope it keeps the HTTP version, the scheme, and the server's and the client's
+addresses, and of its headers the request id and the user agent. It carries no `Authorization` and
+no `Cookie` header.
+
+**Judging it.** A request whose scope has that key is judged by `_authenticate_run` in
+`core/auth.py` and by nothing else: before the public allowlist of §4.4, and never by the bearer or
+the session path. In order:
+
+| # | Refused when | Answer | Ends the run |
+| --- | --- | --- | --- |
+| 1 | the object is not the one `acting_for` registered: a copy, one built elsewhere, or one whose run is over | 401 | - |
+| 2 | the dispatch marker is absent | 401 | yes |
+| 3 | the request also carries an `Authorization` or `Cookie` header | 401 | yes |
+| 4 | the deadline or the wall-clock expiry has passed | 401 | yes |
+| 5 | the grant holds no permission, or names no session | 401 | yes |
+| 6 | the method is not `GET`, or the route the router matched is not one the tools name | 403, and an `authz.denied` record under the run's actor | no |
+| 7 | the session that asked is gone, revoked, expired, or another account's | 401 | yes |
+| 8 | the account is not active, or its credential generation is not the one the grant recorded, or the session's is not the account's | 401 | yes |
+| 9 | the account holds no membership in the tenant the run reads | 401 | yes |
+| 10 | the roles held now, cut to the grant's permissions, leave nothing | 401 | yes |
+| 11 | the tenant's policy now asks that session for a second factor it lacks | 401 | yes |
+
+Steps 1 to 6 read memory only. Steps 7 to 11 read the database at the account's home, as a
+session's own request does (§4.9), and the request is then bound to the tenant the run reads. The
+account's standing in steps 8 and 9 is asked by the function that asks it of a token
+(`_standing`). A `401` here says nothing to the caller; the container log says which step and what
+to check (`agent run's read refused: …`, with `reason`, `run_id` and `account_id`), and
+[`troubleshooting.md`](troubleshooting.md) §55 walks each reason.
+
+**A run ends with the session that asked.** Signing out, switching tenant (§4.9), expiry, an
+administrator removing the account's second factor or passkeys, and the person removing the passkey
+that signed that session in each end the session, and the run's next read is refused. Another
+session of the same person does not keep it going.
+
+**Why the grant records the generation.** A disable and an administrator's reset end the session,
+so step 7 catches them. A person's own password change carries their session forward to the new
+generation (Phase 5 notes), so the session is still good and step 7 passes: step 8 compares the
+generation the run began under, and the run ends.
+
+**Every 401 is final.** Steps 2 to 5 and 7 to 11 remove the grant. A membership or a role given
+back a moment later does not bring the run back, and a request that carries a live grant in a way
+no run's read does (steps 2 and 3) ends the run it names. Step 6 does not: one
+read is refused, as a missing permission refuses one, and the run goes on. A role taken away
+mid-run takes its reads at the next call (the permissions are the grant's cut again to what the
+person holds now), and a role gained mid-run adds nothing.
+
+**The routes.** A run may read the 20 routes its 22 tools ask for, written out in
+`core/run_grant.py`, and no other. The check reads the route the router matched
+(`scope["route"]`), never the text of the path: `/api/devices/export.csv` fits the text of
+`/api/devices/{device_id}` and is another route. A route a new tool needs is added to the list by
+a person, and `tests/test_run_grant.py` fails until the list and the tools agree.
+
+**Nothing is written.** A run's reads are not its person's activity. The session is not touched or
+slid, no cookie is set, and no row is revoked.
+
+**The principal and the actor.** The principal of a run's read names no session and no token
+(`auth_method` is `agent_run`), so every check that asks for either refuses it: `require_session`,
+the lock a password or factor change takes, token minting and the MCP endpoint. Its actor is the
+run's own, set as soon as the grant is found live (after step 1) and nowhere else: `actor_type`
+`agent_run`, the run's id, and a label built from the account's email and the run's id (§6.3). So
+the log lines of a read refused at any later step name the run, not the person whose request
+started it. No session and no token is given that type, whatever its owner names it.
+
+**The names and the sentences (ruled 2026-12-19, #1169).** Kyle ruled them as built:
+
+- the audit action for a run's start is `agent.run.started`;
+- the actor type for a run's reads is `agent_run`, labelled `<email> via agent run <run id>`;
+- a read off the route list answers 403 with *An agent run can read only through the routes its
+  tools name.*;
+- `acting_for` refuses anything but a signed-in session with *Only a signed-in session can ask the
+  agent.*;
+- and it refuses a person with none of the seven permissions with *This account holds none of the
+  read permissions the agent's tools need.*
+
+**Not here.** The route a person asks from, and the page that shows a run, are separate work. A
+grant lives in the memory of the process that runs its run, and the run's reads are made inside
+that process, so nothing here is shared between workers and nothing outlives a restart.
+
 ## 5. Authorization
 
 ### 5.1 Permissions, not role strings
@@ -627,6 +747,8 @@ Middleware assigns a UUID per request, stored in a `contextvar` so it reaches ev
 Each event carries `actor_id` (stable, for correlation) *and* `actor_label` — the email as it was at the moment of the action. When someone's email changes, or an IdP rewrites it during a domain migration, the historical record still reads correctly.
 
 This matters more in a file than it would in a table: there's no join to resolve `actor_id` back to a human-readable name, and by the time anyone reads a 3-week-old line the account may have been renamed or disabled. Every event has to be self-describing on its own line.
+
+An agent run's reads (§4.11) have an actor of their own: `actor_type` is `agent_run`, `actor_id` is the run's id, and `actor_label` is the person's email as it stood when the run began, then `via agent run` and the run's id. The run's `agent.run.started` record is the person's own, and ties the two together by the run's id in `target_id`.
 
 ### 6.4 The audit file
 
