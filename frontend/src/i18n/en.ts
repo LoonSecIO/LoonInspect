@@ -3,6 +3,7 @@ import { historyEnglish } from "@/features/devices/historyCopy";
 import { patchPolicyEnglish } from "@/features/patchPolicy/copy";
 import { walkEnglish } from "@/features/patchPolicy/walkCopy";
 import { mcpEnglish } from "@/features/mcp/copy";
+import { askEnglish } from "@/features/ask/copy";
 import { aiActivityEnglish } from "@/features/ai/activityCopy";
 import { fleetPlanningEnglish } from "@/features/fleetCatalog/planningCopy";
 import { fleetDetailEnglish } from "@/features/fleetCatalog/detailCopy";
@@ -29,6 +30,7 @@ export const en = {
   patchPolicy: patchPolicyEnglish,
   patchPolicyWalk: walkEnglish,
   mcp: mcpEnglish,
+  ask: askEnglish,
   explain: { action: "Explain this", facts: "What is this?",
     close: "Close", loading: "Reading evidence…", verified: "Verified facts", empty: "No verified facts available.",
     qualityWarning: "In testing, AI explanations had a low success rate. Accuracy depends heavily on the model. Check its interpretation against the verified facts before acting.",

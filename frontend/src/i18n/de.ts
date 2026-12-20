@@ -2,6 +2,7 @@ import { historyGerman } from "@/features/devices/historyCopy";
 import { patchPolicyGerman } from "@/features/patchPolicy/copy";
 import { walkGerman } from "@/features/patchPolicy/walkCopy";
 import { mcpGerman } from "@/features/mcp/copy";
+import { askGerman } from "@/features/ask/copy";
 import { aiActivityGerman } from "@/features/ai/activityCopy";
 import { fleetPlanningGerman } from "@/features/fleetCatalog/planningCopy";
 import { fleetDetailGerman } from "@/features/fleetCatalog/detailCopy";
@@ -30,6 +31,7 @@ export const de: Translations = {
   patchPolicy: patchPolicyGerman,
   patchPolicyWalk: walkGerman,
   mcp: mcpGerman,
+  ask: askGerman,
   explain: { action: "Dies erklären", facts: "Was ist das?",
     close: "Schließen", loading: "Belege werden gelesen…", verified: "Verifizierte Fakten", empty: "Keine verifizierten Fakten verfügbar.",
     qualityWarning: "In Tests waren KI-Erklärungen oft fehlerhaft. Die Zuverlässigkeit hängt stark vom Modell ab. Prüfen Sie die Erklärung anhand der verifizierten Fakten, bevor Sie handeln.",
