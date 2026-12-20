@@ -318,6 +318,8 @@ async def acting_for_order(order_id: uuid.UUID, run_id: uuid.UUID) -> AsyncItera
         )
         raise OrderNotGranted(refused, detail)
 
+    if run_id in _live:  # asked again: the reads above gave way to other tasks
+        raise ValueError("this run already holds a grant")
     grant = replace(made, email=account.email, permissions=permissions)
     _record_start(
         grant,

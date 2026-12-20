@@ -155,7 +155,7 @@ async def test_an_orders_grant_built_by_hand_or_copied_is_not_a_grant(order, cap
     assert await answered("GET", "/api/devices", carrying(grant)) == SIGNED_OUT, "after its run, a grant is nothing"
 
 
-async def test_one_run_holds_one_grant_a_persons_or_an_orders(order) -> None:
+async def test_one_run_holds_one_grant_a_persons_or_an_orders(order, trail, monkeypatch: pytest.MonkeyPatch) -> None:
     run_id = uuid.uuid4()
     with run_grant.acting_for(person(), run_id) as asked, as_job(order.organization):
         with pytest.raises(ValueError, match="already holds a grant"):
@@ -166,6 +166,40 @@ async def test_one_run_holds_one_grant_a_persons_or_an_orders(order) -> None:
         with pytest.raises(ValueError, match="already holds a grant"), run_grant.acting_for(person(), run_id):
             pytest.fail("a second grant under one run's id")
         assert run_grant.live(kept) is kept
+
+    # Two starts of one run at the same moment. Both are past the first look before either holds a
+    # grant, since the order's reads give way to other tasks; the one that finishes them second is refused.
+    reread, checking, both, gate, finish = auth.order_standing, [], asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def held(db, grant: RunGrant):
+        checking.append(grant)
+        if len(checking) == 2:
+            both.set()
+        await gate.wait()
+        return await reread(db, grant)
+
+    async def one_start() -> RunGrant:
+        async with running(order, run_id) as grant:
+            await finish.wait()
+            return grant
+
+    monkeypatch.setattr(auth, "order_standing", held)
+    before = len(trail(order.organization))
+    starts = {asyncio.create_task(one_start()), asyncio.create_task(one_start())}
+    try:
+        await asyncio.wait_for(both.wait(), 5)
+        assert run_grant._live == {}, "both are inside their checks, and neither holds a grant yet"
+        gate.set()
+        refused, going = await asyncio.wait(starts, timeout=1, return_when=asyncio.FIRST_COMPLETED)
+        assert len(refused) == 1 and len(going) == 1, "the second start of one run was not refused"
+        assert isinstance(next(iter(refused)).exception(), ValueError)
+        assert len(run_grant._live) == 1 and len(trail(order.organization)) == before + 1, "one grant, one start record"
+    finally:
+        gate.set()
+        finish.set()
+        ended = await asyncio.gather(*starts, return_exceptions=True)
+    (granted,) = [grant for grant in ended if isinstance(grant, RunGrant)]
+    assert granted.run_id == run_id and run_grant._live == {}
 
 
 # --- who may make one ----------------------------------------------------------------------------
