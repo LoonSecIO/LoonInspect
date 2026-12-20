@@ -116,9 +116,12 @@ def order(monkeypatch: pytest.MonkeyPatch):
 @contextlib.asynccontextmanager
 async def running(order, run_id: uuid.UUID | None = None):
     """A run of this order, started as the worker will, for as long as the block lasts."""
-    with as_job(order.organization):
-        async with run_grant.acting_for_order(order.id, run_id or uuid.uuid4()) as grant:
-            yield grant
+    try:
+        with as_job(order.organization):
+            async with run_grant.acting_for_order(order.id, run_id or uuid.uuid4()) as grant:
+                yield grant
+    except OrderNotGranted as refused:
+        pytest.fail(f"the order's run was not started: {refused.reason}")
 
 
 async def not_started(order, order_id: uuid.UUID | None = None) -> OrderNotGranted:
@@ -148,8 +151,16 @@ async def test_a_grant_that_names_both_or_neither_is_refused_by_the_sign_in_itse
         run_grant._live[hollow.run_id] = hollow
         assert await answered("GET", "/api/system/version", carrying(hollow)) == SIGNED_OUT
         assert run_grant.live(hollow) is None
-    assert refusals(caplog) == [("incomplete", True)] * 3
-    assert order.asked[2:] == [], "a grant that names both is not judged as an order's: the order is not read"
+    # One with nothing to read with is refused at the same step, whichever of the two it names.
+    nothing = {"permissions": frozenset()}
+    for change in (nothing, nothing | {"session_id": None, "order_id": order.id}):
+        empty = dataclasses.replace(asked, run_id=uuid.uuid4(), **change)
+        assert run_grant.stands_on(empty) is not None
+        run_grant._live[empty.run_id] = empty
+        assert await answered("GET", "/api/system/version", carrying(empty)) == SIGNED_OUT
+        assert run_grant.live(empty) is None
+    assert refusals(caplog) == [("incomplete", True)] * 5
+    assert order.asked[2:] == [], "none of them is judged as an order's: the order is not read"
 
 
 async def test_an_orders_grant_built_by_hand_or_copied_is_not_a_grant(order, caplog) -> None:

@@ -171,8 +171,11 @@ def started(tenant_id: uuid.UUID, run_id: uuid.UUID) -> list[dict]:
 @asynccontextmanager
 async def running(order_id: uuid.UUID, tenant_id: uuid.UUID = HOME):
     """A run of this order for as long as the block lasts, started inside one organization's job."""
-    async with tenant_job(tenant_id), run_grant.acting_for_order(order_id, uuid.uuid4()) as grant:
-        yield grant
+    try:
+        async with tenant_job(tenant_id), run_grant.acting_for_order(order_id, uuid.uuid4()) as grant:
+            yield grant
+    except OrderNotGranted as refused:
+        pytest.fail(f"the order's run was not started: {refused.reason}")
 
 
 async def not_started(order_id: uuid.UUID, tenant_id: uuid.UUID = HOME) -> str:
