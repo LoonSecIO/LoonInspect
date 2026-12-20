@@ -38,6 +38,9 @@ from starlette.routing import Route
 from app.agent import runs as agent_runs
 from app.alerts.service import purge_closed_alerts
 from app.api.accounts import router as accounts_router
+from app.api.agent import Refused as AgentRefused
+from app.api.agent import refusal_response as agent_refusal_response
+from app.api.agent import router as agent_router
 from app.api.ai import router as ai_router
 from app.api.alerts import router as alerts_router
 from app.api.application_patch_plans import router as application_patch_plans_router
@@ -822,6 +825,9 @@ async def _application_lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.pause()
     await stop_held_runs(last=True)
+    # An agent's run is a task and no request, so no drain waits for it: each ends here as
+    # interrupted, with its grant.
+    await agent_runs.stop_all()
 
     for task in (summary_task, history_task):
         if task is not None:
@@ -1008,6 +1014,8 @@ app.include_router(shell_router)
 app.include_router(promotions_router)
 app.include_router(settings_router)
 app.include_router(ai_router)
+app.include_router(agent_router)
+app.add_exception_handler(AgentRefused, agent_refusal_response)
 app.include_router(inventory_summaries_router)
 app.include_router(explain_router)
 app.include_router(device_history_router)

@@ -1027,7 +1027,7 @@ async def test_each_tools_attempt_is_metered_once_with_the_outcome_that_happened
     assert meter.seen == ["start", "dispatch", "sent", finish]
     # A 200 that answers nothing says what to check next, and nothing the model wrote is logged.
     stopped = outcome in (OUTCOME_REFUSED, OUTCOME_CONTEXT_WINDOW_EXCEEDED)
-    assert ("nothing it wrote was kept" in caplog.text) == ("docs/troubleshooting.md §54" in caplog.text) == stopped
+    assert ("nothing it wrote was kept" in caplog.text) == ("docs/troubleshooting.md §56" in caplog.text) == stopped
     assert "PARTIAL" not in caplog.text
 
 

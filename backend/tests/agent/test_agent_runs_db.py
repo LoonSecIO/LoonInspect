@@ -8,8 +8,10 @@ removed after each test; removing an account removes its rows, which is one of t
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -21,6 +23,7 @@ from app.agent import run, runs
 from app.agent.answer import CheckedAnswer, WrittenFact
 from app.core.feature_flags import AGENT_FLAG
 from app.models.schema import Account, AgentRun, Tenant
+from tests.test_run_grant_db import trail
 from tests.test_tenant_switch_db import accounts, admin  # noqa: F401 — fixtures, injected by name
 
 pytestmark = [
@@ -186,6 +189,28 @@ async def test_a_stop_that_lands_first_holds_and_the_run_s_result_is_not_written
     assert row.finished_at is not None
 
 
+@pytest.mark.parametrize("word", [runs.STOPPED, runs.INTERRUPTED, run.INTERNAL_ERROR])
+async def test_a_run_ended_part_way_keeps_what_it_had_done_and_no_word_of_its_own(db, people, word) -> None:
+    """The person who stopped a run sees what ran, and the tokens it read are counted."""
+    asker, _ = people
+    run_id, other = await _begin(db, asker), await _begin(db, asker)
+    so_far = replace(_returned(run_id), outcome="interrupted", detail="a sentence of the run's own")
+
+    with pytest.raises(ValueError, match="not written on another's row"):
+        await runs.end(db, other, word, so_far)
+    assert (await _stored(db, other)).outcome is None, "refused before anything was written"
+
+    assert await runs.end(db, run_id, word, so_far) is True
+    row = await _stored(db, run_id)
+    assert (row.outcome, row.provider, row.model) == (word, "openai_compatible", run.AGENT_MODELS[0])
+    assert [(entry["call"], entry["tool"], entry["status"]) for entry in row.trail] == [(1, "get_device", 200)]
+    counts = (row.model_calls, row.tool_calls, row.input_tokens, row.output_tokens, row.seconds, row.calls_left_out)
+    assert counts == (2, 1, 900, 40, 3.5, 1)
+    # Nothing a run says of itself is kept from one that did not finish: no answer, sentence or mark.
+    assert (row.answer, row.detail, row.answer_trimmed) == (None, None, False) and row.finished_at is not None
+    assert await runs.end(db, run_id, word, so_far) is False, "and once"
+
+
 async def test_an_ending_takes_only_a_word_of_its_own_kind(db, people) -> None:
     asker, _ = people
     run_id = await _begin(db, asker)
@@ -199,8 +224,8 @@ async def test_an_ending_takes_only_a_word_of_its_own_kind(db, people) -> None:
 
 async def test_a_row_left_running_by_a_stopped_process_is_ended_and_no_other_row_is(db, people) -> None:
     asker, _ = people
-    left = await _begin(db, asker, ago=timedelta(seconds=runs.LONGEST_RUN_SECONDS + 5))
-    going = await _begin(db, asker, ago=timedelta(seconds=runs.LONGEST_RUN_SECONDS - 30))
+    left = await _begin(db, asker, ago=timedelta(seconds=runs.longest_run_seconds() + 5))
+    going = await _begin(db, asker, ago=timedelta(seconds=runs.longest_run_seconds() - 30))
     ended = await _begin(db, asker, ago=timedelta(hours=1))
     assert await runs.finish(db, _returned(ended)) is True
 
@@ -210,6 +235,132 @@ async def test_a_row_left_running_by_a_stopped_process_is_ended_and_no_other_row
     assert (await _stored(db, going)).outcome is None
     assert (await _stored(db, ended)).outcome == "answered"
     assert await runs.settle(db) == 0
+
+
+def _end_records(tenant_id: uuid.UUID, *run_ids: uuid.UUID) -> list[tuple]:
+    """The audit records of these runs' ends, in the order written."""
+    named = {str(run_id) for run_id in run_ids}
+    written = [row for row in trail(tenant_id, "agent.run.ended") if row["target_id"] in named]
+    return [
+        (row["target_id"], row["outcome"], row["actor_type"], row["actor_id"], row["target_type"], row["metadata"])
+        for row in written
+    ]
+
+
+async def test_a_settle_writes_the_end_record_of_each_row_it_ends_and_of_no_other(db, people) -> None:
+    """A row left by a process that is gone has a start record and no task to write its end. The
+    settle that ends the row writes it, once, under the row's word and for the person who asked."""
+    from app.core.database import bound_tenant_id
+
+    asker, other = people
+    old = timedelta(seconds=runs.longest_run_seconds() + 5)
+    left, theirs = await _begin(db, asker, ago=old), await _begin(db, other, ago=old)
+    going = await _begin(db, asker, ago=timedelta(seconds=runs.longest_run_seconds() - 30))
+    ended = await _begin(db, asker, ago=timedelta(hours=1))
+    assert await runs.finish(db, _returned(ended)) is True
+    here, every = bound_tenant_id(db), (left, theirs, going, ended)
+    assert _end_records(here, *every) == [], "a write here records nothing: the task that made it does"
+
+    assert await runs.settle(db, only=left) == 1
+    nothing = {"model_calls": 0, "tool_calls": 0}
+    one = (str(left), runs.INTERRUPTED, "account", asker, "agent_run", nothing)
+    assert _end_records(here, *every) == [one]
+    assert await runs.settle(db, only=left) == 0 and await runs.settle(db) == 1 and await runs.settle(db) == 0
+    assert _end_records(here, *every) == [one, (str(theirs), runs.INTERRUPTED, "account", other, "agent_run", nothing)]
+    assert [(await _stored(db, run_id)).outcome for run_id in (going, ended)] == [None, "answered"]
+
+
+async def test_a_settle_that_is_not_committed_writes_no_record(db, people, monkeypatch) -> None:
+    from app.core.database import bound_tenant_id
+
+    asker, _ = people
+    left = await _begin(db, asker, ago=timedelta(seconds=runs.longest_run_seconds() + 5))
+
+    async def refused() -> None:
+        await db.rollback()
+        raise RuntimeError("the commit was refused")
+
+    with monkeypatch.context() as down:
+        down.setattr(db, "commit", refused)
+        with pytest.raises(RuntimeError, match="refused"):
+            await runs.settle(db)
+    assert (await _stored(db, left)).outcome is None and _end_records(bound_tenant_id(db), left) == []
+    assert await runs.settle(db) == 1 and len(_end_records(bound_tenant_id(db), left)) == 1
+
+
+async def test_one_run_is_settled_alone_and_a_run_this_process_holds_is_never_settled(db, people) -> None:
+    asker, _ = people
+    old = timedelta(seconds=runs.longest_run_seconds() + 5)
+    asked_for, another, held = [await _begin(db, asker, ago=old) for _ in range(3)]
+    place = runs.take(held, asker, uuid.uuid4())
+    try:
+        assert await runs.settle(db, only=held) == 0, "its task writes its ending"
+        assert await runs.settle(db, only=asked_for) == 1
+        assert [(await _stored(db, run_id)).outcome for run_id in (asked_for, another, held)] == [runs.INTERRUPTED, None, None]
+        assert await runs.settle(db) == 1
+        assert [(await _stored(db, run_id)).outcome for run_id in (another, held)] == [runs.INTERRUPTED, None]
+    finally:
+        runs.give_back(place.run_id)
+    assert await runs.settle(db) == 1 and (await _stored(db, held)).outcome == runs.INTERRUPTED
+
+
+def _a_result(session, run_id):
+    return runs.finish(session, _returned(run_id))
+
+
+def _a_stop(session, run_id):
+    return runs.end(session, run_id, runs.STOPPED)
+
+
+def _a_settle(session, run_id):
+    return runs.settle(session, only=run_id)
+
+
+@pytest.mark.parametrize(
+    ("ahead", "behind", "stands"),
+    [
+        (_a_result, _a_settle, "answered"),
+        (_a_stop, _a_settle, runs.STOPPED),
+        (_a_settle, _a_result, runs.INTERRUPTED),
+        (_a_settle, _a_stop, runs.INTERRUPTED),
+    ],
+    ids=["result-then-settle", "stop-then-settle", "settle-then-result", "settle-then-stop"],
+)
+async def test_of_two_writes_at_once_the_first_stands_and_the_second_changes_nothing(
+    db, people, monkeypatch, ahead, behind, stands
+) -> None:
+    """Two processes on one database: the one that holds a run writes its ending in the instant
+    another settles the row. Each write is one update that applies only while the row is still
+    running, so the second waits for the first and then finds nothing to change."""
+    from app.core.database import session_for_tenant
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+
+    asker, _ = people
+    run_id = await _begin(db, asker, ago=timedelta(seconds=runs.longest_run_seconds() + 5))
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as one, session_for_tenant(OPERATIONAL_TENANT_ID) as two:
+        reached, go, commit = asyncio.Event(), asyncio.Event(), one.commit
+
+        async def held_before_its_commit() -> None:
+            reached.set()
+            await go.wait()
+            await commit()
+
+        monkeypatch.setattr(one, "commit", held_before_its_commit)
+        first = asyncio.create_task(ahead(one, run_id))
+        await asyncio.wait_for(reached.wait(), 5)  # the first has changed the row and not committed
+        second = asyncio.create_task(behind(two, run_id))
+        done, _ = await asyncio.wait({second}, timeout=0.5)
+        assert not done, "the second write waits for the first: both name the one row"
+        assert (await _stored(db, run_id)).outcome is None, "an ending that is not committed is nobody else's to read"
+        go.set()
+        applied = [bool(await asyncio.wait_for(write, 5)) for write in (first, second)]
+    assert applied == [True, False]
+    row = await _stored(db, run_id)
+    assert row.outcome == stands
+    # Nothing of the second write is on the row: a run's result is whole or absent.
+    assert (row.answer is not None, row.model, row.model_calls) == (
+        (True, run.AGENT_MODELS[0], 2) if stands == "answered" else (False, "", 0)
+    )
 
 
 async def test_rows_go_after_their_days_and_not_before(db, people) -> None:
@@ -244,6 +395,8 @@ async def test_the_night_ends_the_row_left_behind_and_purges_the_old_one(db, peo
 
     assert (await _stored(db, left)).outcome == runs.INTERRUPTED
     assert await _stored(db, old) is None
+    # The night's settle records the end it wrote, for the person who asked.
+    assert [row[:4] for row in _end_records(bound_tenant_id(db), left, old)] == [(str(left), runs.INTERRUPTED, "account", asker)]
     [done] = [record for record in logged if record.getMessage() == "tidied agent run records"]
     assert (done.interrupted, done.count, done.retention_days) == (1, 1, runs.RETENTION_DAYS)
 

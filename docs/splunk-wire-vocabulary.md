@@ -612,6 +612,22 @@ is the run's UUID. Its metadata is `permissions` (the sorted read permissions th
 and `lifetime_seconds` (a number). It carries no question, no
 answer and no session identifier.
 
+It adds `agent.run.ended` (ruled 2026-12-20), written once when that run is over, however it ended.
+Its actor is the account that asked, as on the start record, and never the run's own actor.
+`target_type` is `agent_run` and `target_id` is the run's UUID. `outcome` is the word the run
+ended with, not `success` or `failure`: `answered`; one of the run's own stops, such as
+`time_cap`, `no_answer` or `model_error`; `stopped`, when the person who asked stopped it;
+`agent_off`, when the organization's switch was turned off while it ran; `interrupted`, when
+the application stopped first; or `internal_error`. Its metadata is `model_calls` and
+`tool_calls`, two counts. The record is written by whichever write ended the run's stored row,
+with the word and the counts that write stored, so a run has one end record and it says what the
+row says; a run stopped part-way carries the calls it had made. A run whose process was killed,
+or whose last write the database did not take, has a start record and no end record until its
+row is marked `interrupted`: by the person's next read or stop of it, or by the nightly
+cleanup, from three minutes after the question. That record's `actor_id` and `actor_label` are
+both the account's id, and both its counts are 0. It carries no question, no answer and no
+session identifier.
+
 It also adds one `actor_type`, `agent_run`, for the reads a run makes: `actor_id` is the run's UUID
 and `actor_label` is `<email> via agent run <run UUID>`. Today that actor appears on
 `authz.denied`, which a run's refused read writes as any caller's does; a read refused because its
