@@ -13,9 +13,10 @@ arguments are part of the place. The value is read from the field whatever kind 
 fact, so a "none" that becomes a count, or a count stated as a value, is the same place.
 
 **How a list was read is not a fact about the fleet.** A fact at a list's own PAGE_FIELDS is left
-out of both answers: the page a call asked for, and a page read again smaller because it did not
-fit, move those from one day to the next when nothing else did. The list's `total` counts every
-page and is compared.
+out of both answers, and so is one at the same fields of the page envelope a record holds for a
+list inside it (a Mac's `pagination.apps`, an application's `buildsPagination`): the page a call
+asked for, and a page read again smaller because it did not fit, move those from one day to the
+next when nothing else did. A `total` counts every page and is compared.
 
 **Three kinds.** CHANGED: a fact stated both times has another value. STATED_DIFFERENTLY: facts
 appeared or dropped out and no fact stated both times changed. The second says the answer was put
@@ -108,8 +109,9 @@ NOT_COUNTED = frozenset(
 
 # The arguments that say which page of a list a call read, and nothing about which list.
 PAGING = frozenset({"page", "page_size", "after"})
-# What a list's own record says of the page that was read, as every paged list echoes it. `total`
-# is the one field beside them, and it counts every page.
+# What a page envelope says of the page that was read, as every paged list echoes it: beside a
+# list's own rows, or under `pagination` or a `...Pagination` key for a list inside a record.
+# `total` is the one field beside them, and it counts every page.
 PAGE_FIELDS = frozenset({"page", "pageSize", "hasMore"})
 
 Place = tuple[str, str, str, str]  # tool, the arguments less the page as JSON, record, field
@@ -161,9 +163,14 @@ def _read(fact: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _of_the_page(where: Place) -> bool:
-    """Whether a place is a list's own record at a field that says which page was read."""
+    """Whether a place says which page of a list was read: a PAGE_FIELDS field of a list's own
+    record, or of the page envelope a record holds for a list inside it (`buildsPagination.hasMore`,
+    `pagination.apps.pageSize`)."""
     tool, _, record, field = where
-    return record == tool and field in PAGE_FIELDS
+    *within, name = field.split(".")
+    if name not in PAGE_FIELDS:
+        return False
+    return (not within and record == tool) or any(part == "pagination" or part.endswith("Pagination") for part in within)
 
 
 def _stated(facts: Sequence[Mapping[str, Any]]) -> dict[Place, list[Mapping[str, Any]]]:

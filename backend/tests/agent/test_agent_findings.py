@@ -214,6 +214,48 @@ def test_how_a_list_was_read_is_no_finding(field: str, one_day: Any, the_next: A
     assert findings.compare([row], [moved])[0] == findings.CHANGED
 
 
+# Where the tools put the page envelope of a list that is inside a record.
+_ENVELOPES = (
+    "pagination", "pagination.apps", "pagination.extensionAttributes", "rowsPagination", "applicationsPagination",
+    "buildsPagination", "choicesPagination", "cvesPagination", "exclusions.cvesPagination",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("envelope", _ENVELOPES)
+def test_how_a_list_inside_a_record_was_read_is_no_finding_and_its_total_is(envelope: str) -> None:
+    """A Mac's record pages its apps, and an application's its builds, each with the same envelope
+    under a key of its own. What that says of the page is left out like a list's own."""
+
+    def held(name: str, value: Any) -> dict:
+        return _fact("syn-eng-07", f"{envelope}.{name}", value, device_id="syn-eng-07")
+
+    for name, one_day, the_next in (("page", 1, 2), ("pageSize", 50, 25), ("hasMore", True, False)):
+        assert findings.compare([SERIAL, held(name, one_day)], [SERIAL, held(name, the_next)]) is None, name
+        assert findings.compare([SERIAL], [SERIAL, held(name, the_next)]) is None, name
+    kind, [change] = findings.compare([held("total", 4), held("page", 1)], [held("total", 5), held("page", 2)])
+    assert (kind, change["field"], change["before"], change["after"]) == (findings.CHANGED, f"{envelope}.total", 4, 5)
+
+
+def test_a_field_is_of_the_page_only_inside_an_envelope_and_the_envelopes_are_the_tools_own() -> None:
+    # A record's own field that happens to end in a page field's name is a fact like any other.
+    for field in ("page", "layout.page", "paginationPolicy.pageSize", "more.hasMore"):
+        one_day, the_next = (_fact("syn-eng-07", field, value, device_id="syn-eng-07") for value in (1, 2))
+        assert findings.compare([one_day], [the_next])[0] == findings.CHANGED, field
+    # Every key the tools put an envelope under is `pagination` or ends in `Pagination`, and each is
+    # tried above. A new one fails here until it is.
+    source = (_APP / "mcp" / "tools.py").read_text()
+    keys = set(re.findall(r'"(\w*[pP]agination)"', source))
+    assert keys == {
+        "pagination",
+        "rowsPagination",
+        "applicationsPagination",
+        "buildsPagination",
+        "choicesPagination",
+        "cvesPagination",
+    }
+    assert keys == {part for envelope in _ENVELOPES for part in envelope.split(".") if part.lower().endswith("pagination")}
+
+
 def test_a_list_s_total_is_still_compared_and_the_page_fields_are_the_envelope_s() -> None:
     kind, [change] = findings.compare(
         [_own("total", 4, page_size=50, **OLD_MACS)], [_own("total", 5, call=2, page_size=25, **OLD_MACS)]
