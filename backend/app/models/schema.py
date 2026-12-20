@@ -20,6 +20,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -2638,6 +2639,39 @@ class ApplicationPatchPlan(Base):
     research_status: Mapped[str] = mapped_column(String(24), default="not_started")
     research_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     research: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+
+class AgentRun(Base):
+    """One question asked of the agent, by one person in one organization (#1169).
+
+    Written when the run starts and once more when it ends (`app.agent.runs`); `outcome` is NULL while
+    it runs. `answer` is the checked answer and `trail` the tool calls the model asked for: no tool
+    result is stored and none of the model's turns. Row-level security knows the tenant and not the
+    person, so `app.agent.runs.read` is the one read, and it filters on `account_id`.
+    """
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_tenant_account_started", "tenant_id", "account_id", "started_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)  # the run's one id, which the caller makes
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    question: Mapped[str] = mapped_column(String(500))
+    provider: Mapped[str] = mapped_column(String(32), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    permissions: Mapped[list] = mapped_column(JSONB)  # what the run could read with
+    answer: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    trail: Mapped[list] = mapped_column(JSONB, default=list)
+    model_calls: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    answer_trimmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    calls_left_out: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class SchemaRelease(Base):

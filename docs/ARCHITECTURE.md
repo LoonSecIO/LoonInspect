@@ -145,7 +145,7 @@ jobs fire in `SYNC_TIMEZONE`, not UTC.
 | `hourly_session_cleanup` | hourly, :30 | Deletes sessions a day past expiry or revocation. |
 | `fleet_catalog_tick` | hourly, :20 | Checks Fleet's maintained-apps catalog on GitHub at most once a day, and only while some organization has the `fleet_maintained_apps` flag on; with it off everywhere it makes no request ([`fleet-catalog.md`](fleet-catalog.md), #794). |
 | `outbox_cleanup` | daily, 02:45 | Purges events past retention, held ones included — age is the candidate test, and a delivery still pending or a dead letter inside its own window is what holds an event back. |
-| `run_cleanup` | daily, 02:50 | Purges finished runs, their log lines and closed alert latches past `run_retention_days`, and clears the URL, text and contact of submission cases 90 days after they close or once they expire; with `CHANGE_LOG_RETENTION_DAYS` set, deletes change-log rows older than it, in batches (#785). |
+| `run_cleanup` | daily, 02:50 | Purges finished runs, their log lines and closed alert latches past `run_retention_days`, and clears the URL, text and contact of submission cases 90 days after they close or once they expire; with `CHANGE_LOG_RETENTION_DAYS` set, deletes change-log rows older than it, in batches (#785). It also ends the agent run records a stopped process left running, and deletes those started more than 30 days ago (#1169). |
 
 Beside the ten, two loops start under the same switch and wait after each pass rather than
 fire on a clock, so a slow pass is never an overlapping run: the inventory summaries worker,
