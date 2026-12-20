@@ -2,7 +2,7 @@ import { InventoryPanel } from "../devices/InventoryPanel";
 import { resultsLink } from "../devices/inventoryNavigation";
 import { inventoryCopy } from "../devices/inventoryCopy";
 import { attributeText } from "./attributeText";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, apiRequest } from "@/config/api";
 import { defaultScope, scopeJson, type ScopeRule } from "@/features/catalog/deviceScope";
@@ -51,7 +51,11 @@ function Chart({ data, attribute, filter, narrowingRef }: { data: Breakdown; att
   const w = useLocale().t.attributeDetail;
   const [pie, setPie] = useState(false);
   const list = useRef<HTMLUListElement>(null);
-  useEffect(() => {
+  // A layout effect, so it runs in the commit that puts this chart on screen. A plain effect
+  // runs after React has yielded to the browser, and a press on this chart's own bucket can
+  // land in between: the effect then took that press for one in the chart it replaced, handed
+  // the focus back to the pressed bucket as it went, and left the keyboard on <body>.
+  useLayoutEffect(() => {
     // This chart replaced the one a bucket was pressed in. If the box still holds the focus
     // and the answer has that bucket, the bucket takes it back; otherwise it stays on the box.
     const { box, label } = narrowingRef.current;

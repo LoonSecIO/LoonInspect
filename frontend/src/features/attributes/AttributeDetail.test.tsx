@@ -304,3 +304,25 @@ it("keeps the keyboard's place across a bucket press: on the selection while the
   await waitFor(() => expect(document.activeElement).toBe(again));
   expect(box.hasAttribute("tabindex")).toBe(false); // Focusable only while it held the focus: a pointer press inside lands as before.
 });
+
+it("keeps the keyboard's place when a bucket is pressed as its chart lands, before the chart's effects have run (#1163)", async () => {
+  open(() => Response.json(usual));
+  fireEvent.click(await screen.findByRole("button", { name: "Pilot (1)" })); // A pointer press: nothing is parked.
+  // React commits the new chart and yields to the browser before it runs the effects; input can land
+  // in between. An observer's callback runs there: after the commit's task, before the next one.
+  const seen = await new Promise<unknown[]>(resolve => {
+    const landed = new MutationObserver(() => {
+      const pressed = screen.queryByRole("button", { name: "Pilot (1)" });
+      if (!pressed) return;
+      landed.disconnect();
+      pressed.focus();
+      fireEvent.click(pressed);
+      const box = document.activeElement as HTMLElement;
+      resolve([pressed.isConnected, box.getAttribute("tabindex"), box.contains(screen.getByRole("heading", { level: 1 }))]);
+    });
+    landed.observe(document.body, { childList: true, subtree: true });
+  });
+  expect(seen).toEqual([false, "-1", true]);
+  const again = await screen.findByRole("button", { name: "Pilot (1)" });
+  await waitFor(() => expect(document.activeElement).toBe(again));
+});
