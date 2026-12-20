@@ -248,6 +248,9 @@ RETENTION_NOT_A_CLOCK=(
   backend/app/api/auth.py:LoginAttempt
   # A person deleted their own standing order (#1169): their act, at no age.
   backend/app/agent/orders.py:AgentOrder
+  # A standing order's findings past its latest 30 (#1169): by count when a newer one is stored,
+  # never by age.
+  backend/app/agent/findings.py:AgentFinding
 )
 
 # `comm` wants one line per item and an empty set as an empty stream, not a blank line.

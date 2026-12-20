@@ -7,6 +7,12 @@ signed-in person did not ask and the check did not pass. A run that read with a 
 person has since lost is not kept, as a read of that run refuses it, and the row keeps what its
 stored answer was read with.
 
+**What a kept fact says of its call.** A returned fact holds no arguments: the model chose those
+values, and a run keeps them only on its trail, as text. `kept_facts` gives each fact that text
+(`ran`) as the trail holds it, and it is the one function that makes an answer for an order, at the
+keep and for every run recorded after it (`app.agent.findings`). The text is never read back into
+an object that is stored.
+
 **What the row stands for.** With nobody signed in, the row is what a run is granted from: the
 account, its home organization, and how that session had signed in, the credential generation and
 the read permissions as they stood at the keep or the last renewal. A renewal is one press from a
@@ -29,9 +35,10 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select, text, update
@@ -147,6 +154,19 @@ def _reads(permissions: Iterable[str]) -> list[str]:
     return cut
 
 
+def kept_facts(answer: Mapping[str, Any] | None, trail: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
+    """An answered run's checked facts as an order keeps them: each as the run's row holds it, and
+    with it `ran`, what its call ran with. `answer` and `trail` are the run row's own.
+
+    `ran` is the trail's text for the fact's call, as it is: what the tool ran with after the
+    bridge's page bound, never what the model wrote. It is one line of compact JSON with the
+    trail's escapes, at most `run.TRAIL_CHARS` characters; one that was longer is cut, ends in `…`
+    and is no longer JSON. None for a fact whose call the trail does not list. The fact's own
+    `arguments` stays as the run returned it, empty."""
+    ran = {entry.get("call"): entry.get("ran") for entry in trail or () if entry.get("call") is not None}
+    return [{**fact, "ran": ran.get(fact.get("call"))} for fact in (answer or {}).get("facts") or ()]
+
+
 async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrder:
     """Keep the author's own run `run_id` as an order in the session's organization.
 
@@ -160,7 +180,7 @@ async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrde
     read_with = sorted(set(kept.permissions or []))
     if not set(read_with) <= author.permissions:  # asked before anything of the answer is said
         raise OrderRefused("permissions_lowered")
-    facts = (kept.answer or {}).get("facts") if kept.outcome == ANSWERED else None
+    facts = kept_facts(kept.answer, kept.trail) if kept.outcome == ANSWERED else None
     if not facts or kept.finished_at is None:
         raise OrderRefused("not_answered")
     now = datetime.now(UTC)

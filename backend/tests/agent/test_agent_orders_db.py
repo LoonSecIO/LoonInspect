@@ -34,27 +34,32 @@ READS = ("vuln:read", "device:read", "app:read")
 QUESTION = "Which Mac has serial SYNENG007?"
 SERIAL = "SYNENG007"
 _EMAIL = "agent-orders-"
+# What the model asked `get_device` for, and what the tool ran with after the bridge's page bound,
+# each as the trail keeps it: text.
+ASKED = run._kept({"id": "syn-eng-07"})
+RAN = run._kept({"id": "syn-eng-07", "page_size": 50})
 
 
 def fact(value: str = SERIAL, *, call: int = 1) -> WrittenFact:
-    """One Mac's serial number, as the check writes a fact. `call` is the call it is cited from."""
+    """One Mac's serial number, as a run returns a fact: no arguments of its own, and a source
+    written from the trail (`run._returned`). `call` is the call it is cited from."""
     return WrittenFact(
         kind="value",
         record="syn-eng-07",
         field="serialNumber",
         value=value,
         text=f"syn-eng-07 serialNumber: {value}",
-        source=f'call {call}: get_device {{"id": "syn-eng-07"}}',
+        source=f"call {call}: get_device {RAN}",
         call=call,
         tool="get_device",
-        arguments={"id": "syn-eng-07"},
+        arguments={},
     )
 
 
 def _trail(call: int) -> tuple[run.TrailEntry, ...]:
     made = [
         run.TrailEntry(
-            call=number, model_call=number, tool="get_device", arguments='{"id": "syn-eng-07"}', ran='{"id": "syn-eng-07"}',
+            call=number, model_call=number, tool="get_device", arguments=ASKED, ran=RAN,
             ok=True, reason=None, status=200, block_bytes=412, omitted=0,
         )
         for number in range(1, call + 1)
@@ -69,7 +74,8 @@ def _trail(call: int) -> tuple[run.TrailEntry, ...]:
 
 async def answered(db, account_id: str, *, value: str = SERIAL, call: int = 1, ago: timedelta | None = None) -> uuid.UUID:
     """A run of the person's that ended `answered` with one fact, in the session's organization: its
-    id. `ago` moves its end back."""
+    id. It is as a run returns it: the fact holds no arguments, and what its call ran with is on
+    the trail. `ago` moves its end back."""
     run_id = uuid.uuid4()
     await runs.start(db, run_id, account_id=account_id, question=QUESTION, permissions=READS)
     returned = run.Run(
@@ -169,6 +175,15 @@ async def _counted(db) -> int:
     return await db.scalar(select(func.count()).select_from(AgentOrder))
 
 
+async def test_the_helpers_build_a_run_as_a_run_returns_it() -> None:
+    """`fact` and `answered` stand for a returned run here and in the findings tests. A run hands on
+    what the check wrote through `run._returned`, and this is that function's own result."""
+    checked = fact(call=2).model_copy(update={"arguments": {"id": "syn-eng-07"}, "source": "as the check wrote it"})
+    returned = run._returned(CheckedAnswer(outcome="answered", facts=(checked,)), list(_trail(2)))
+    assert returned.facts == (fact(call=2),)
+    assert (fact().arguments, ASKED, RAN) == ({}, '{"id":"syn-eng-07"}', '{"id":"syn-eng-07","page_size":50}')
+
+
 async def test_an_order_is_kept_from_the_person_s_own_answered_run(db, people) -> None:
     from app.core.database import bound_tenant_id
     from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -189,6 +204,9 @@ async def test_an_order_is_kept_from_the_person_s_own_answered_run(db, people) -
     assert [(held["record"], held["field"], held["value"]) for held in row.last_answer] == [
         ("syn-eng-07", "serialNumber", SERIAL)
     ]
+    # What its call ran with, as the trail's text and not as what the model asked for; the fact's own arguments stay empty.
+    assert [(held["ran"], held["arguments"]) for held in row.last_answer] == [(RAN, {})]
+    assert row.last_answer == orders.kept_facts({"facts": [fact().model_dump(mode="json")]}, [{"call": 1, "ran": RAN}])
     assert row.last_answer_permissions == sorted(READS)  # what that answer was read with
     assert row.last_answered_at == (await runs.read(db, run_id, asker)).finished_at
     assert before <= row.created_at <= datetime.now(UTC)
