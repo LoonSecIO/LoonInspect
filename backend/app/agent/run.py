@@ -8,7 +8,9 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
   JSON block, built from the bridge's own text. A call that returns again what an earlier call of
   the run returned goes back as a short block that names that call (`_REPEAT`).
 - The model's answer goes to `check_answer` with the run's tool results. Code writes every fact
-  from the result it cites, or the answer is refused. The check is not loosened here.
+  from the result it cites, or the answer is refused. The check is not loosened here. An answer
+  whose likely cause the check withheld alone is still `answered`: `Run.answer.cause_withheld`
+  holds the check's reason, and nothing of that cause is in the run.
 - Four caps and a bound on one model call are fixed below. Each stops a run under its own word.
 - Every model call has its share-log row committed first, inside the door's `before_send`, and is
   one attempt in AI Activity under the run's one work id.

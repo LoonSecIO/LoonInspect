@@ -19,6 +19,10 @@ The rules are Kyle's, in docs/ai-threat-model.md §9 (the agent entries of 2026-
   numeral they may hold is the hostname or serial number of a Mac, read from that Mac's own record
   (a Mac, an alert on it, a change to it), and only when it holds a letter that is not a numeral:
   a group or a Mac named 24 or 三 does not let a likely cause say it.
+- A likely cause whose only fault is a number is withheld alone (ruled 2026-12-19): the answer is
+  its written facts with no likely cause, and `cause_withheld` says why for the page. Less of the
+  model is shown, never more. Any other fault of the cause refuses the whole answer, and so does a
+  number in a cause that also repeats a tool value at length.
 - Anything else is refused, and the refusal names its reason.
 
 Within those rules, a citation finds its record by the record's own name first (`_KINDS`). Three
@@ -183,6 +187,9 @@ class CheckedAnswer(BaseModel):
     outcome: Literal["answered", "refused"]
     facts: tuple[WrittenFact, ...] = ()
     likely_cause: LikelyCause | None = None
+    # Why an answered answer shows no likely cause though the model wrote one: the check's reason and
+    # its own sentence, and none of the model's words. Only ever `cause_has_number`.
+    cause_withheld: Refusal | None = None
     refusal: Refusal | None = None
 
 
@@ -347,10 +354,10 @@ def check_answer(proposed: str, results: Sequence[ToolResult]) -> CheckedAnswer:
             number = place
             written.append(_write(fact, calls, names))
         number = None
-        cause = _cause(answer.likely_cause, calls.values())
+        cause, withheld = _cause(answer.likely_cause, calls.values())
     except _Refused as refused:
         return CheckedAnswer(outcome="refused", refusal=Refusal(reason=refused.reason, fact=number, message=refused.message))
-    return CheckedAnswer(outcome="answered", facts=tuple(written), likely_cause=cause)
+    return CheckedAnswer(outcome="answered", facts=tuple(written), likely_cause=cause, cause_withheld=withheld)
 
 
 def _parse(proposed: str) -> ProposedAnswer:
@@ -741,31 +748,23 @@ def _same_time(says: str, held: str) -> bool:
     return (other.tzinfo is None) == (moment.tzinfo is None) and other.replace(microsecond=0) == moment.replace(microsecond=0)
 
 
-def _cause(text: str | None, results: Any) -> LikelyCause | None:
-    """The model's own words: one plain line, no number, and no tool value repeated at length."""
+def _cause(text: str | None, results: Any) -> tuple[LikelyCause | None, Refusal | None]:
+    """The model's own words: one plain line, no number, and no tool value repeated at length.
+
+    Returns the cause to show, or why it is withheld alone. A cause whose only fault is a number is
+    withheld and the facts stand without it: the number was the model's to leave out, and nothing
+    of the cause is shown. Every other fault raises, which refuses the whole answer. The repeat of
+    a tool value is read before a number is acted on, so a cause with both faults is refused whole:
+    words copied from a result are a reason to doubt the answer, not only its last line."""
     if text is None:
-        return None
+        return None, None
     if not text.strip() or any(unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in text):
         raise _Refused("cause_not_plain", "The likely cause is not one plain line of text.")
     text = " ".join(text.split())
     if len(text) > CAUSE_CHARS:
         raise _Refused("cause_too_long", f"The likely cause is {len(text)} characters; the most is {CAUSE_CHARS}.")
     results = [result for result in results if result.ok]
-    macs = _mac_names(results)
-    for token in text.split():
-        if not any(_numeral(char) for char in token):
-            continue
-        core = re.sub(r"['\u2019]s$", "", token.strip(_EDGES)).strip(_EDGES)
-        # A token whose only letters are numerals (24, 三) is a bare number, even where a Mac is named it.
-        if not any(char.isalpha() and not _numeral(char) for char in core) or core.casefold() not in macs:
-            raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
     readings = _readings(text)
-    if any(
-        word in _NUMBER_WORDS or word.startswith(_TENS) or any(scale in word for scale in _SCALES)
-        for words in readings
-        for word in words
-    ):
-        raise _Refused("cause_has_number", "The likely cause holds a number. Code writes every number, from a tool result.")
     runs = [_runs(words) for words in readings]
     for value in _strings([result.result for result in results]):
         if any(mine.intersection(_runs(theirs)) for mine, theirs in zip(runs, _readings(value), strict=True)):
@@ -774,7 +773,26 @@ def _cause(text: str | None, results: Any) -> LikelyCause | None:
                 f"The likely cause repeats {AT_LENGTH_WORDS} or more words in a row from a tool result. Code writes "
                 "what a tool returned; the model's words may not.",
             )
-    return LikelyCause(text=text)
+    if _has_number(text, readings, _mac_names(results)):
+        message = "The likely cause holds a number. Code writes every number, from a tool result."
+        return None, Refusal(reason="cause_has_number", message=message)
+    return LikelyCause(text=text), None
+
+
+def _has_number(text: str, readings: Any, macs: set[str]) -> bool:
+    """Whether a likely cause holds a number, as the module's account of a number reads one."""
+    for token in text.split():
+        if not any(_numeral(char) for char in token):
+            continue
+        core = re.sub(r"['\u2019]s$", "", token.strip(_EDGES)).strip(_EDGES)
+        # A token whose only letters are numerals (24, 三) is a bare number, even where a Mac is named it.
+        if not any(char.isalpha() and not _numeral(char) for char in core) or core.casefold() not in macs:
+            return True
+    return any(
+        word in _NUMBER_WORDS or word.startswith(_TENS) or any(scale in word for scale in _SCALES)
+        for words in readings
+        for word in words
+    )
 
 
 def _mac_names(results: Sequence[ToolResult]) -> set[str]:

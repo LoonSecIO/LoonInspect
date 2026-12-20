@@ -1000,7 +1000,8 @@ async def test_no_facts_is_the_models_no_answer_and_not_a_failed_check(world: Wo
     [
         (answer({**SERIAL, "cites": {"call": 7, "record": "lab-mac-01", "field": "serialNumber"}}), "unknown_call"),
         (answer({**SERIAL, "says": "LAB0000009"}), "mismatch"),
-        (answer(TOTAL, cause="There are 3 Macs."), "cause_has_number"),
+        (answer({**SERIAL, "says": "LAB0000009"}, cause="There are 3 Macs."), "mismatch"),
+        (answer(TOTAL, cause="There are 3 Macs.\nAll of them."), "cause_not_plain"),
         ("The fleet has three Macs.", "unparsable"),
         (answer(TOTAL) + " " + answer(SERIAL), "unparsable"),
         (answer(TOTAL).replace('"says"', '"says" :: '), "unparsable"),
@@ -1021,7 +1022,7 @@ MARK = "MARKER-7731"
         (f"{MARK} is the answer, and there is no object here", "answer_refused"),
         (answer({"kind": "value", "cites": {"call": 1, "record": MARK, "field": MARK}, "says": MARK}), "answer_refused"),
         (answer(SERIAL | {"says": MARK}), "answer_refused"),
-        (answer(TOTAL, cause=f"{MARK} 12 <b>"), "answer_refused"),
+        (answer(TOTAL, cause=f"{MARK}\n12 <b>"), "answer_refused"),
         (json.dumps({"facts": [], MARK: MARK}), "answer_refused"),
         (f'{MARK} {{"facts": []}} {MARK}', "no_answer"),
         ("  \n ", "empty_reply"),
@@ -1034,6 +1035,20 @@ async def test_what_the_model_wrote_is_in_no_detail_and_nowhere_in_a_run_that_ha
     assert (done.outcome, done.detail) == (word, None)
     assert done.answer is None or done.answer.facts == ()
     assert MARK not in repr(done), "the check's own sentence, and none of the model's words"
+
+
+async def test_a_likely_cause_that_holds_a_number_is_withheld_alone_and_comes_back_nowhere_in_the_run(world: World) -> None:
+    told = answer(TOTAL, cause=f"{MARK} is probably why 12 <b> are missing.")
+    done = await ask(Model(world, asks(("list_devices", {})), says(told)))
+    assert (done.outcome, done.detail) == ("answered", None)
+    assert [fact.text for fact in done.answer.facts] == ["list_devices (call 1): total 3"], "the facts stand"
+    assert (done.answer.likely_cause, done.answer.refusal) == (None, None)
+    assert (done.answer.cause_withheld.reason, done.answer.cause_withheld.fact) == ("cause_has_number", None)
+    assert MARK not in repr(done), "the check's own sentence, and none of the model's words"
+    assert world.meters[-1].verdict == "completed" and world.of("work")[-1][:2] == ("completed", None)
+    # But for the reason kept beside it, the run's answer is the one with no likely cause written.
+    plain = await ask(Model(world, asks(("list_devices", {})), says(answer(TOTAL))))
+    assert done.answer.model_copy(update={"cause_withheld": None}) == plain.answer
 
 
 @pytest.mark.parametrize(
