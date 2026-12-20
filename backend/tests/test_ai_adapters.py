@@ -10,13 +10,16 @@ content. That second case is an outcome of its own, never "the model said nothin
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextvars
 import ipaddress
 import json
 import logging
+import re
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import pytest
@@ -1155,3 +1158,109 @@ async def test_a_tools_call_leaves_the_callers_deadline_armed_for_the_next_call(
                 await complete_with_tools(Wire.openai_chat, req, transport=answer, before_send=hook)
             ).outcome == OUTCOME_ANSWERED
             assert deadline.when() is not None
+
+
+# --- how long a server may send nothing --------------------------------------------------------
+
+
+@pytest.fixture
+def limits(monkeypatch) -> list[httpx.Timeout]:
+    """The limits of every client the door builds."""
+    seen: list[httpx.Timeout] = []
+    real = httpx.AsyncClient
+
+    def client(*args, **kwargs):
+        seen.append(kwargs["timeout"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(adapters.httpx, "AsyncClient", client)
+    return seen
+
+
+async def test_every_call_that_does_not_ask_keeps_the_sixty_second_read_bound(limits):
+    answer = _server(lambda request: httpx.Response(200, json=OLLAMA_REPLY))
+    listing = _server(lambda request: httpx.Response(200, json={"data": [{"id": REQ.model, "max_model_len": 8192}]}))
+    await complete(Wire.openai_chat, REQ, transport=answer)
+    await complete_with_tools(Wire.openai_chat, TOOLS_REQ, transport=answer)
+    await list_models(Wire.openai_chat, REQ.base_url, None, transport=listing)
+    assert await _window(listing) == await _window(listing, background=False) == 8192
+    assert len(limits) == 5 and all(each == httpx.Timeout(60.0, connect=10.0) for each in limits)
+    assert [(each.connect, each.read, each.write, each.pool) for each in limits[:1]] == [(10, 60, 60, 60)]
+    assert (adapters._READ_TIMEOUT_SECONDS, adapters._CONNECT_TIMEOUT_SECONDS, adapters.DEFAULT_TIMEOUT_SECONDS) == (60, 10, 120)
+
+
+def test_only_the_agents_model_call_asks_for_another_read_bound():
+    """Read from the source: the argument is passed in two places, the agent's one model call and
+    the door's own hand-on of it. Every other caller of the door is as it was."""
+    app = Path(adapters.__file__).parents[1]
+    asked: set[tuple[str, str]] = set()
+    for path in sorted(app.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call) and any(keyword.arg in ("read_timeout_seconds", None) for keyword in node.keywords):
+                named = any(keyword.arg == "read_timeout_seconds" for keyword in node.keywords)
+                if named or ast.unparse(node.func) in ("complete_with_tools", "_request", "adapters.complete_with_tools"):
+                    asked.add((path.relative_to(app).as_posix(), ast.unparse(node.func)))
+    assert asked == {("agent/run.py", "complete_with_tools"), ("ai/adapters.py", "_request")}
+    door = ast.parse(Path(adapters.__file__).read_text())
+    hands_on = [
+        function.name
+        for function in door.body
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        and any(
+            isinstance(node, ast.Call) and any(keyword.arg == "read_timeout_seconds" for keyword in node.keywords)
+            for node in ast.walk(function)
+        )
+    ]
+    assert hands_on == ["complete_with_tools"]
+
+
+async def test_a_tools_call_can_wait_longer_for_a_silent_server_and_never_longer_than_the_call(limits):
+    answer = _server(lambda request: httpx.Response(200, json=OLLAMA_REPLY))
+
+    async def read_bound(req=TOOLS_REQ, **given) -> float:
+        limits.clear()
+        assert (await complete_with_tools(Wire.openai_chat, req, transport=answer, **given)).outcome == OUTCOME_ANSWERED
+        (made,) = limits
+        assert (made.connect, made.write, made.pool) == (10, 60, 60), "only the wait for the server's bytes moves"
+        return made.read
+
+    assert await read_bound() == 60
+    assert await read_bound(read_timeout_seconds=120) == 120
+    assert await read_bound(read_timeout_seconds=20) == 20, "a caller may also stop a stalled socket sooner"
+    assert await read_bound(read_timeout_seconds=300) == adapters.DEFAULT_TIMEOUT_SECONDS == 120
+    assert await read_bound(read_timeout_seconds=300, timeout_seconds=90) == 90
+    async with asyncio.timeout(30) as deadline:
+        left = await read_bound(replace(TOOLS_REQ, request_deadline=deadline), read_timeout_seconds=120)
+    assert 29 < left <= 30, "what is left of the caller's own deadline"
+
+
+async def test_a_server_silent_past_the_default_read_bound_answers_only_the_call_that_asked(monkeypatch):
+    """On a real socket: a stand-in transport never waits. The default bound is 0.2 s here and the
+    server says nothing for 0.6 s, as a server does while it writes a reply that is not streamed."""
+    monkeypatch.setattr(adapters, "_READ_TIMEOUT_SECONDS", 0.2)
+    body = json.dumps(OLLAMA_REPLY).encode()
+    head = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: %d\r\nconnection: close\r\n\r\n"
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            asked = await reader.readuntil(b"\r\n\r\n")
+            await reader.readexactly(int(re.search(rb"content-length: (\d+)", asked, re.IGNORECASE).group(1)))
+            await asyncio.sleep(0.6)
+            writer.write(head % len(body) + body)
+            await writer.drain()
+        except OSError:
+            pass  # the caller that would not wait has gone
+        finally:
+            writer.close()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        # Pinned to the address, so no proxy from the environment stands between.
+        req = replace(TOOLS_REQ, base_url=f"http://127.0.0.1:{port}/v1", connect_ip="127.0.0.1")
+        with pytest.raises(AdapterError) as stalled:
+            await complete_with_tools(Wire.openai_chat, req)
+        assert (stalled.value.kind, stalled.value.message) == ("timeout", "the endpoint stalled (ReadTimeout)")
+        assert (await complete_with_tools(Wire.openai_chat, req, read_timeout_seconds=5)).outcome == OUTCOME_ANSWERED
+        # The wall-clock bound is the same as ever, and the read bound is read as no more than it.
+        with pytest.raises(AdapterError, match=r"no complete reply within 0\.3 s"):
+            await complete_with_tools(Wire.openai_chat, req, read_timeout_seconds=5, timeout_seconds=0.3)

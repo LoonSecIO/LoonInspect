@@ -1,7 +1,7 @@
 """The agent's run on what real models replied (#1169): every recorded run played back over the
 made-up fleet with no model, and held to what it came to when it was measured.
 
-The recording is `measured/2026-12/recorded.jsonl` (`tests/agent/replay.py` says how it is made).
+The recording is `measured/2026-12-score/recorded.jsonl` (`tests/agent/replay.py` says how it is made).
 It is of one prompt. When the instructions or a tool's definition change, every test here fails and
 says to record again: a reply to the old prompt says nothing about a run under the new one. A run
 that comes out differently for any other reason fails with `DIFFERS`, which says the same: either
@@ -31,7 +31,7 @@ pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
     pytest.mark.asyncio(loop_scope="session"),
 ]
-FOLDER = Path(__file__).parent / "measured" / "2026-12"
+FOLDER = Path(__file__).parent / "measured" / "2026-12-score"
 HEADER, RUNS = replay.load(FOLDER)
 Q = {question.id: question for question in QUESTIONS}
 AGAIN = (

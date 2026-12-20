@@ -12,7 +12,10 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
 - **The endpoint is hostile on the way back.** Every call goes through one door,
   ``_request``: a wall-clock bound on the whole exchange (``asyncio.timeout``, because
   httpx's read timeout is per chunk and a one-byte-per-minute drip would otherwise hold
-  a worker for as long as it liked), a size cap read while streaming (a reply to "tell
+  a worker for as long as it liked; that per-chunk bound is 60 seconds for every caller
+  but one that asks: ``complete_with_tools`` takes ``read_timeout_seconds`` for a server that
+  writes nothing until its whole reply is ready, and never reads it as more than that
+  call's own wall-clock bound), a size cap read while streaming (a reply to "tell
   me a joke" is bytes, and a gigabyte is an attack), redirects never followed (a 302 to
   ``169.254.169.254`` would turn the URL rule into a bypass), at most two calls in
   flight per process (never a fan-out, by mechanism), and at most one call in flight or
@@ -88,7 +91,9 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 BACKGROUND_WINDOW_WAIT_SECONDS = 60
 WINDOW_TIMEOUT_SECONDS = 5
 _CONNECT_TIMEOUT_SECONDS = 10.0
-# Per chunk. The total above is the real bound; this only stops a stalled socket sooner.
+# Per chunk. The total above is the real bound; this only stops a stalled socket sooner. Every
+# caller gets this one. `complete_with_tools` alone can be given another for one call, never
+# more than that call's whole bound (`read_timeout_seconds`).
 _READ_TIMEOUT_SECONDS = 60.0
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_CONCURRENT_CALLS = 2
@@ -743,9 +748,12 @@ async def _request(
     admit_metadata: Callable[[], Awaitable[None]] | None = None,
     on_dispatch: Callable[[], None] | None = None,
     prepare_body: PreparedBody | None = None,
+    read_timeout_seconds: float | None = None,
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
-    limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)
+    # Only the wait for the server's next bytes moves. Writing and the pool keep the default.
+    read = _READ_TIMEOUT_SECONDS if read_timeout_seconds is None else read_timeout_seconds
+    limits = httpx.Timeout(_READ_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS, read=read)
     loop = asyncio.get_running_loop()
     waiting = background_slot_deadline is not None
     try:
@@ -996,6 +1004,7 @@ async def complete_with_tools(
     transport=None,
     timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
     before_send: Callable[[], Awaitable[None]] | None = None,
+    read_timeout_seconds: float | None = None,
 ) -> ToolsResult:
     """One model call that carries a conversation and tool definitions, on the OpenAI chat wire only.
 
@@ -1013,7 +1022,16 @@ async def complete_with_tools(
     reaches the caller as raised (a ``TimeoutError`` as the door's ``timeout``, as from
     ``prepare_body``), and the meter finishes the attempt as ``interrupted`` without a dispatch.
     Unlike ``complete()`` with ``prepare_body``, the caller's ``request_deadline`` stays armed
-    when the call returns, so one deadline can bound a run of several calls."""
+    when the call returns, so one deadline can bound a run of several calls.
+
+    ``read_timeout_seconds`` is how long the server may send nothing before the call ends as a
+    stalled ``timeout``. Left out, it is the door's 60 seconds, as for every other call. A
+    caller whose server writes nothing until its whole reply is ready passes the time that
+    reply may take. It is read as no more than this call's own wall-clock bound. That bound is
+    not ``timeout_seconds`` as given: the meter first cuts it to what is left of
+    ``request_deadline`` and hands the result to the exchange below as ``bound``. The wall-clock
+    bound, the size cap, the slots and the account's turn are as they were, so the most one call
+    can hold a slot is unchanged: ``timeout_seconds``."""
     if wire is not Wire.openai_chat:
         raise AdapterError(UNSUPPORTED_WIRE, TOOLS_NEED_OPENAI_CHAT)
     url, headers, body = build_tools_request(req)
@@ -1022,17 +1040,18 @@ async def complete_with_tools(
         await before_send()
         return body
 
-    async def unmetered(timeout_seconds: float, on_dispatch: Callable[[], None] | None) -> ToolsResult:
+    async def unmetered(bound: float, on_dispatch: Callable[[], None] | None) -> ToolsResult:
         reply = await _request(
             "POST",
             url,
             headers=headers,
             json_body=body,
             transport=transport,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=bound,
             connect_ip=req.connect_ip,
             on_dispatch=on_dispatch,
             prepare_body=prepare_body if before_send is not None else None,
+            read_timeout_seconds=None if read_timeout_seconds is None else min(read_timeout_seconds, bound),
         )
         logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
         result = parse_tools_response(_json_or_raise(reply))
