@@ -8,6 +8,7 @@ Gated on RUN_DB_TESTS. The people, the second organization and the runs are
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from datetime import UTC, datetime
@@ -298,6 +299,31 @@ async def test_a_run_is_recorded_once_and_a_stopped_order_takes_nothing(db, peop
     row = await order_row(db, order_id)
     assert (row.state, row.last_run_id, row.last_outcome) == (orders.STOPPED, miss, "answer_refused")
     assert [held["value"] for held in row.last_answer] == [SERIAL] and await _stored(db, order_id) == 0
+
+
+async def test_a_stop_that_has_the_order_s_row_first_is_waited_for_and_not_written_over(db, people) -> None:  # noqa: F811
+    """`record` reads the order under a lock on its row, so a stop lands before all of it or after.
+    Here the stop has the row first and is still open. Read without the lock, the order would look
+    active, and the run's outcome and a finding would be written on an order that is then stopped."""
+    from app.core.database import bound_tenant_id, session_for_tenant
+
+    asker = people[0]
+    order_id = await _kept(db, asker)
+    kept_run = (await order_row(db, order_id)).last_run_id
+    run_id = await answered(db, asker, value=NEW_SERIAL)
+
+    async with session_for_tenant(bound_tenant_id(db)) as stopping:
+        # The stop's own write, not yet committed: it holds the row, and nobody else sees the order stopped.
+        await stopping.execute(update(AgentOrder).where(AgentOrder.id == order_id).values(state=orders.STOPPED))
+        recording = asyncio.create_task(findings.record(db, order_id, run_id))
+        _, waiting = await asyncio.wait({recording}, timeout=0.5)
+        assert waiting, "the run was recorded while a stop held the order's row"
+        await stopping.commit()
+
+    assert await recording is None
+    row = await order_row(db, order_id)
+    assert (row.state, row.last_run_id, [held["value"] for held in row.last_answer]) == (orders.STOPPED, kept_run, [SERIAL])
+    assert await _stored(db, order_id) == 0
 
 
 async def test_a_call_that_writes_nothing_lets_the_order_s_row_go(db, people) -> None:  # noqa: F811
