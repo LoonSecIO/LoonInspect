@@ -2674,6 +2674,78 @@ class AgentRun(Base):
     calls_left_out: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class AgentOrder(Base):
+    """A standing order: one question the agent asks again every 24 hours for the person who kept it (#1169).
+
+    Kept from a run of that person's that had just ended `answered`, never from typed text
+    (`app.agent.orders`). The row is what stands in for a sign-in when nobody is signed in: the
+    account, its home organization, and the credential generation and read permissions as they
+    stood at the keep or the last renewal. `last_answer` is the checked facts of the last run that
+    ended `answered`, which the next one is compared with.
+
+    Row-level security knows the tenant and not the person. Every read and write that is a
+    person's own filters on `account_id`.
+    """
+
+    __tablename__ = "agent_orders"
+    __table_args__ = (
+        Index("ix_agent_orders_tenant_account", "tenant_id", "account_id"),
+        Index("ix_agent_orders_tenant_state_next_run", "tenant_id", "state", "next_run_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    # Where the account's own row is: a member of this organization can have another as home.
+    home_tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("tenants.id", ondelete="RESTRICT"))
+    author_label: Mapped[str] = mapped_column(String(320))  # the email as it was, as an audit actor's label is kept
+    question: Mapped[str] = mapped_column(String(500))
+    from_run_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # the run it was kept from; no foreign key, the run's row goes first
+    credential_generation: Mapped[int] = mapped_column(Integer)
+    permissions: Mapped[list] = mapped_column(JSONB)  # the most a run of this order may read with
+    state: Mapped[str] = mapped_column(String(16), default="active")
+    state_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    renewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ask_again: Mapped[bool] = mapped_column(Boolean, default=False)  # the one run owed after an interruption
+    last_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    last_outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    misses: Mapped[int] = mapped_column(Integer, default=0)
+    last_answer: Mapped[list] = mapped_column(JSONB)
+    last_answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AgentFinding(Base):
+    """What differed between two checked answers to one standing order (#1169).
+
+    `changes` is written by code from the two answers' facts: where each fact is, its value before
+    and its value after, and how each was read. No words of the model's are stored. `provider`,
+    `model` and `tools` say what produced the later answer. A row goes with its order, and an order
+    keeps its latest 30. `run_id` has no foreign key: a run's row goes after 30 days and a finding
+    can outlive it.
+
+    Its author alone reads it. Row-level security holds the tenant and not the person, so the one
+    read of this table filters on `account_id`.
+    """
+
+    __tablename__ = "agent_findings"
+    __table_args__ = (Index("ix_agent_findings_tenant_order_created", "tenant_id", "order_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = tenant_id_column()
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_orders.id", ondelete="CASCADE"))
+    run_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(32))
+    changes: Mapped[list] = mapped_column(JSONB)
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(200))
+    tools: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class SchemaRelease(Base):
     """The oldest release whose image can read this schema: one row, written only by migrations (#672).
 
