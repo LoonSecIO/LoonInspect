@@ -729,8 +729,9 @@ _RUN_REFUSALS = {
 # The same for a standing order's run, where the cause or the next check is the order's. Nobody asked,
 # so nobody asks again: the order is asked again when it is next due, once what stopped it is put right.
 _ORDER_REFUSALS = {
-    "order_ended": "its standing order is gone, stopped, paused or expired, or was renewed after the run began; "
-    "nothing was read. The order's state and its expiry say which; its author renews it or keeps the question again",
+    "order_ended": "its standing order is gone, stopped, paused or expired, or was renewed after a password change "
+    "or reset made since the run began; nothing was read. The order's state and its expiry say which; its author "
+    "renews it or keeps the question again",
     "setting_off": "standing orders are turned off for this organization; nothing was read. An administrator turns them on again",
     "inactive": "the account that kept the standing order is no longer active. Check its status in Settings > Accounts",
     "generation": "the password of the account that kept the standing order was changed or reset, or the account "

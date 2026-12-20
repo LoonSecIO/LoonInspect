@@ -455,12 +455,16 @@ async def test_a_role_gained_after_the_keep_widens_nothing_until_a_renewal(peopl
             assert grant.permissions == VIEWER_READS
             assert await read(grant, "/api/mdm/connections") == 403
             assert isinstance(await read(grant, "/api/devices", pageSize=1), dict)
-        assert (await the_order(order_id)).permissions == KEPT_WITH, "no run widens its order"
+            assert (await the_order(order_id)).permissions == KEPT_WITH, "no run widens its order"
 
-        await renew(viewer, order_id)
-        assert (await the_order(order_id)).permissions == EVERY_READ
-        async with running(order_id) as grant:
-            assert grant.permissions == run_grant.RUN_PERMISSIONS and isinstance(await read(grant, "/api/mdm/connections"), list)
+            await renew(viewer, order_id)
+            assert (await the_order(order_id)).permissions == EVERY_READ
+            # No password was changed, so the renewal ends no run in flight, and it widens none.
+            assert isinstance(await read(grant, "/api/devices", pageSize=1), dict), "a plain renewal ended a run in flight"
+            assert await read(grant, "/api/mdm/connections") == 403, "a renewal widened a run in flight"
+        async with running(order_id) as later:
+            assert later.permissions == run_grant.RUN_PERMISSIONS
+            assert isinstance(await read(later, "/api/mdm/connections"), list)
 
 
 # --- whose order, and one fact at a time --------------------------------------------------------

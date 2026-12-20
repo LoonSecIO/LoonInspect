@@ -744,9 +744,12 @@ two statements. No gap between them matters: a credential generation only rises.
 the switch turned off. A disable. A password change by the author and an administrator's reset:
 each moves the account's credential generation past the one the order holds, so no run starts
 until the author signs in and renews the order, which writes the generation, the sign-in method
-and the read permissions again. A run made before a renewal does not come through it. A disable
-moves the generation too, so enabling the account again does not bring its orders back: they
-wait for a renewal.
+and the read permissions again. A run made before that change does not come through the renewal:
+its grant holds the generation the order held when the run began, the order now holds a later
+one, and the run's next read is refused with `order_ended`. A renewal with no such change before
+it ends no run in flight, and that run keeps the read permissions it began with. A disable moves
+the generation too, so enabling the account again does not bring its orders back: they wait for
+a renewal.
 
 *Roles.* A role taken from the author takes its reads from a run in flight at the next call, and
 from every later run. A role gained after the order was kept adds nothing until a renewal: the

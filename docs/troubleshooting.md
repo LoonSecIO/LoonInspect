@@ -6732,8 +6732,9 @@ file.
     `agent.run.started` entry is under the `system` actor and names the order and its author in
     its metadata. Nothing starts an order's run in this build, so these lines do not appear yet.
     - `order_ended`: its author deleted the order, an administrator stopped it, it was paused or
-      it expired, or its author renewed it after this run began. The order's state and expiry
-      say which. A stopped order cannot be renewed: its author keeps the question again.
+      it expired, or its author renewed it after a password change or reset made since this run
+      began. The order's state and expiry say which. A renewal with no such change before it
+      ends no run. A stopped order cannot be renewed: its author keeps the question again.
     - `setting_off`: the organization's switch for standing orders is off. An administrator
       turns it on, and the order's next run starts.
     - a reason of steps 3 to 6: the same fact, about the order's author. Step 2 does not apply,
