@@ -419,7 +419,7 @@ export const TOOL_CALL_CAP: AgentRun = {
   id: "7b0c5d1e-0000-4000-8000-000000000022",
   status: "ended",
   outcome: "tool_call_cap",
-  outcomeLabel: "Stopped after 16 tool calls",
+  outcomeLabel: "Stopped at the limit of 16 tool calls",
   question: "Which Mac had FileVault turned off?",
   askedAt: "2026-12-20T02:37:00Z",
   endedAt: "2026-12-20T02:37:41.375000Z",
@@ -459,7 +459,7 @@ export const MODEL_CALL_CAP: AgentRun = {
   id: "7b0c5d1e-0000-4000-8000-000000000023",
   status: "ended",
   outcome: "model_call_cap",
-  outcomeLabel: "Stopped after 8 model calls",
+  outcomeLabel: "Stopped at the limit of 8 model calls",
   question: "Which Macs changed their Google Chrome version in the latest inventory? Give their hostnames.",
   askedAt: "2026-12-20T02:51:17Z",
   endedAt: "2026-12-20T02:51:27.557000Z",
@@ -592,7 +592,29 @@ export const ANSWERED_ZERO_WITH_COVERAGE: AgentRun = {
   counts: {"modelCalls": 2, "toolCalls": 1, "inputTokens": 0, "outputTokens": 0, "seconds": 3.5},
 };
 
-// One ended run for each of the 22 words a run's outcome can hold.
+// From the routes' test test_the_switch_turned_off_ends_a_run_in_progress_at_its_next_model_call, on the routes' test's ended run.
+export const AGENT_OFF_PART_WAY: AgentRun = {
+  id: "7b0c5d1e-0000-4000-8000-000000000042",
+  status: "ended",
+  outcome: "agent_off",
+  outcomeLabel: "Stopped: the agent was turned off for this organization",
+  question: "How many Macs?",
+  askedAt: "2026-12-20T05:00:00Z",
+  endedAt: "2026-12-20T05:01:00Z",
+  provider: "openai_compatible",
+  model: "a-model",
+  answer: null,
+  refusal: null,
+  detail: "The agent is off for this organization. An administrator turns it on under Settings › Feature Flags.",
+  trail: [
+    {"call": 1, "modelCall": 1, "tool": "list_connections", "arguments": "{}", "ran": "{}", "ok": true, "reason": null, "status": 200, "blockBytes": 512, "omitted": 0, "sameAs": null},
+  ],
+  callsLeftOut: 0,
+  answerTrimmed: false,
+  counts: {"modelCalls": 1, "toolCalls": 1, "inputTokens": 1000, "outputTokens": 0, "seconds": 3.5},
+};
+
+// One ended run for each of the 23 words a run's outcome can hold.
 export const ENDED_BY_WORD: Record<string, AgentRun> = {
   answered: ANSWERED_IN_ROUTE_TEST,
   answer_refused: REFUSED_BY_CHECK,
@@ -601,6 +623,7 @@ export const ENDED_BY_WORD: Record<string, AgentRun> = {
   model_call_cap: MODEL_CALL_CAP,
   time_cap: TIME_CAP,
   token_cap: TOKEN_CAP,
+  agent_off: AGENT_OFF_PART_WAY,
   call_timeout: leftNothing("7b0c5d1e-0000-4000-8000-000000000050", "call_timeout", "Stopped: the model did not reply in time"),
   model_refused: leftNothing("7b0c5d1e-0000-4000-8000-000000000051", "model_refused", "The model declined"),
   context_window_exceeded: leftNothing("7b0c5d1e-0000-4000-8000-000000000052", "context_window_exceeded", "The model's context window filled"),
@@ -641,4 +664,12 @@ export const REFUSALS = {
 export const OWN_RUN_GOING = {
   status: 429,
   body: { detail: "Your last question is still being answered. Wait for it or stop it, then ask again.", reason: "own_run", runId: RUNNING.id },
+} as const;
+
+// A session that owes its second factor is refused by the sign-in check before these routes, on
+// each of the three: the sentence alone, with no word beside it. From the routes' test
+// test_a_session_that_owes_its_second_factor_is_refused_on_each_route_by_the_sign_in_check.
+export const SECOND_FACTOR_OWED_AT_SIGN_IN = {
+  status: 403,
+  body: { detail: "Your administrator requires two-step sign-in for this account. Set it up on My Account; nothing else opens until then." },
 } as const;

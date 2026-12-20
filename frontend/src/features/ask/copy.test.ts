@@ -41,6 +41,10 @@ describe("the Ask page's words", () => {
     for (const words of [askEnglish, askGerman]) {
       expect(words.factCount(1)).not.toBe(words.factCount(4).replace("4", "1"));
       expect(words.trailSummary(1, 1)).not.toBe(words.trailSummary(3, 2).replace("3", "1").replace("2", "1"));
+      expect(words.trailSummaryNoAnswer(1, 1)).not.toBe(words.trailSummaryNoAnswer(3, 2).replace("3", "1").replace("2", "1"));
+      // The two headings differ in their first words alone: the counts read the same under both.
+      expect(words.trailSummaryNoAnswer(3, 2).split(": ")[1]).toBe(words.trailSummary(3, 2).split(": ")[1]);
+      expect(words.trailSummaryNoAnswer(3, 2).split(": ")[0]).not.toBe(words.trailSummary(3, 2).split(": ")[0]);
       expect(words.omitted(1)).not.toBe(words.omitted(12).replace("12", "1"));
       expect(words.moreNotMade(1)).not.toBe(words.moreNotMade(3).replace("3", "1"));
     }
@@ -49,6 +53,8 @@ describe("the Ask page's words", () => {
     expect(askEnglish.factCount(4)).toBe("4 facts");
     expect(askEnglish.trailSummary(3, 2)).toBe("How it was answered: 3 tool calls in 2 model calls");
     expect(askGerman.trailSummary(1, 1)).toBe("So wurde geantwortet: 1 Werkzeugaufruf in 1 Modellaufruf");
+    expect(askEnglish.trailSummaryNoAnswer(3, 2)).toBe("What the agent did: 3 tool calls in 2 model calls");
+    expect(askGerman.trailSummaryNoAnswer(1, 1)).toBe("Das hat der Agent getan: 1 Werkzeugaufruf in 1 Modellaufruf");
     expect(askEnglish.tokens(18204, 311)).toBe("18,204 input tokens · 311 output tokens");
     expect(askGerman.tokens(18204, 311)).toBe("18.204 Eingabe-Token · 311 Ausgabe-Token");
   });
@@ -67,11 +73,23 @@ describe("the Ask page's words", () => {
     }
   });
 
-  it("keep a German label for each of the 22 outcome words, and none of its own in English", () => {
-    expect(Object.keys(ENDED_BY_WORD)).toHaveLength(22);
+  it("keep a German label for each of the 23 outcome words, and none of its own in English", () => {
+    expect(Object.keys(ENDED_BY_WORD)).toHaveLength(23);
     expect(Object.keys(askGerman.outcomeWords).sort()).toEqual(Object.keys(ENDED_BY_WORD).sort());
     expect(askEnglish.outcomeWords).toEqual({});
-    expect(new Set(Object.values(askGerman.outcomeWords)).size).toBe(22);
+    expect(new Set(Object.values(askGerman.outcomeWords)).size).toBe(23);
+  });
+
+  it("word the two limits and the switch's ending as they were ruled, in the server's label and in German", () => {
+    const ruled: [string, string, string][] = [
+      ["tool_call_cap", "Stopped at the limit of 16 tool calls", "An der Grenze von 16 Werkzeugaufrufen gestoppt"],
+      ["model_call_cap", "Stopped at the limit of 8 model calls", "An der Grenze von 8 Modellaufrufen gestoppt"],
+      ["agent_off", "Stopped: the agent was turned off for this organization", "Gestoppt: Der Agent wurde für diese Organisation ausgeschaltet"],
+    ];
+    for (const [word, english, german] of ruled) {
+      expect(ENDED_BY_WORD[word].outcomeLabel, word).toBe(english);
+      expect(askGerman.outcomeWords[word], word).toBe(german);
+    }
   });
 
   it("write in each German label the numbers the server's label holds", () => {

@@ -232,6 +232,29 @@ describe("how a run ended", () => {
     expect(text(ended(ENDED_BY_WORD.busy, "de").container)).toContain(de.explain.reason.busy);
   });
 
+  it("shows a run the switch ended under its label, with the page's sentence for the switch once, what the run had done, and no link to the switch", () => {
+    const run = fixtures.AGENT_OFF_PART_WAY;
+    const sentences = (container: HTMLElement) => [...container.querySelectorAll("section[aria-labelledby='ask-outcome'] > p.text-sm")].map((line) => line.textContent);
+    // Also for a person who may change flags: the run reads again only once the switch is back on.
+    signIn(ADMINISTRATOR);
+    const { container } = ended(run);
+    expect(heading().textContent).toBe("Stopped: the agent was turned off for this organization");
+    expect(run.detail).toBe(askEnglish.refusals.agent_off);
+    expect(sentences(container)).toEqual([askEnglish.refusals.agent_off]);
+    expect(container.querySelector("details > summary")?.textContent).toBe("What the agent did: 1 tool call in 1 model call");
+    expect(links(container)).toEqual(["/ask"]);
+    expect(text(container)).not.toContain(askEnglish.cap);
+    cleanup();
+    // In German the sentence is the page's own, not the server's English one marked as English.
+    const german = ended(run, "de").container;
+    expect(heading().textContent).toBe("Gestoppt: Der Agent wurde für diese Organisation ausgeschaltet");
+    expect(sentences(german)).toEqual([askGerman.refusals.agent_off]);
+    expect(german.querySelector("section[aria-labelledby='ask-outcome'] [lang]")).toBeNull();
+    cleanup();
+    // The sentence goes with the word: it is there when the server left none beside it.
+    expect(sentences(ended({ ...run, detail: null }).container)).toEqual([askEnglish.refusals.agent_off]);
+  });
+
   it("says when it was asked, which model answered and how long it took", () => {
     const run = fixtures.ANSWERED_COUNT;
     const line = (container: HTMLElement) => container.querySelector("section[aria-labelledby='ask-outcome'] > p")?.textContent ?? "";
@@ -255,10 +278,28 @@ describe("how a run ended", () => {
     }
   );
 
+  // A stop that lands during the first model call: the call is cut off and not counted, and the
+  // time up to the stop is kept, with the model. No kept response holds one, so the kept stopped
+  // run is given the model and the seconds such a run keeps.
+  it("shows the seconds of a run stopped during its first model call, and no list of calls", () => {
+    const line = (container: HTMLElement) => container.querySelector("section[aria-labelledby='ask-outcome'] > p")?.textContent ?? "";
+    const cut: AgentRun = { ...ENDED_BY_WORD.stopped, provider: "openai_compatible", model: "a-model", counts: { modelCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, seconds: 12.4 } };
+    const { container } = ended(cut);
+    expect(line(container)).toMatch(/· OpenAI-compatible· a-model· 12 s$/);
+    expect(container.querySelector("details")).toBeNull();
+    cleanup();
+    // Less than half a second rounds to none: no "0 s".
+    const instant = ended({ ...cut, counts: { modelCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, seconds: 0.4 } }).container;
+    expect(line(instant)).toMatch(/· a-model$/);
+    cleanup();
+    // And a run with no counts at all shows none.
+    expect(line(ended({ ...cut, counts: null }).container)).toMatch(/· a-model$/);
+  });
+
   it("still shows the trail of a run that made model calls and no tool call", () => {
     const run: AgentRun = { ...ENDED_BY_WORD.stopped, counts: { modelCalls: 2, toolCalls: 0, inputTokens: 900, outputTokens: 40, seconds: 12.4 } };
     const { container } = ended(run);
-    expect(container.querySelector("details > summary")?.textContent).toBe("How it was answered: 0 tool calls in 2 model calls");
+    expect(container.querySelector("details > summary")?.textContent).toBe("What the agent did: 0 tool calls in 2 model calls");
     expect(container.querySelector("section[aria-labelledby='ask-outcome'] > p")?.textContent).toMatch(/· 12 s$/);
   });
 
@@ -608,11 +649,32 @@ describe("how it was answered (the trail)", () => {
     expect(text(container)).not.toContain("512");
   });
 
+  // "How it was answered" over a run that gave no answer would say there was one.
+  it("is headed How it was answered over a run that answered, and What the agent did over every other", () => {
+    const drawn = KEPT.filter((run) => (run.counts?.modelCalls ?? 0) > 0);
+    expect(new Set(drawn.map((run) => run.outcome)).size).toBeGreaterThan(6);
+    for (const run of drawn) {
+      for (const [locale, words] of [["en", askEnglish], ["de", askGerman]] as const) {
+        const { container } = ended(run, locale);
+        const counts = [run.counts?.toolCalls ?? -1, run.counts?.modelCalls ?? -1] as const;
+        const [answered, other] = [words.trailSummary(...counts), words.trailSummaryNoAnswer(...counts)];
+        expect(container.querySelector("details > summary")?.textContent, `${run.outcome} ${locale}`).toBe(run.outcome === "answered" ? answered : other);
+        cleanup();
+      }
+    }
+    expect(askEnglish.trailSummaryNoAnswer(3, 3)).toBe("What the agent did: 3 tool calls in 3 model calls");
+  });
+
   it("reads in German", () => {
+    const answered = ended(fixtures.ANSWERED_CHANGES, "de").container;
+    expect(answered.querySelector("details > summary")?.textContent).toBe(
+      `So wurde geantwortet: ${fixtures.ANSWERED_CHANGES.counts?.toolCalls} Werkzeugaufrufe in ${fixtures.ANSWERED_CHANGES.counts?.modelCalls} Modellaufrufen`
+    );
+    cleanup();
     const { container } = ended(fixtures.TOOL_CALL_CAP, "de");
     const counts = fixtures.TOOL_CALL_CAP.counts;
     expect(container.querySelector("details > summary")?.textContent).toBe(
-      `So wurde geantwortet: ${counts?.toolCalls} Werkzeugaufrufe in ${counts?.modelCalls} Modellaufrufen`
+      `Das hat der Agent getan: ${counts?.toolCalls} Werkzeugaufrufe in ${counts?.modelCalls} Modellaufrufen`
     );
     expect(text(container)).toContain("Angefordert, nicht ausgeführt");
     expect(text(container)).toContain("4 weitere Aufrufe wurden angefordert und nicht ausgeführt.");
@@ -722,7 +784,7 @@ describe("a response that holds less, or something else, than the routes describ
       ["", "–", "get_device", "Asked for, not made"],
       ["", "–", "list_devices", "Asked for, not made"],
     ]);
-    expect(container.querySelector("summary")?.textContent).toBe("How it was answered: 0 tool calls in 1 model call");
+    expect(container.querySelector("summary")?.textContent).toBe("What the agent did: 0 tool calls in 1 model call");
     // No seconds and no token counts were sent, so none is shown: not a zero, and not "undefined".
     expect(container.querySelector("#ask-outcome + p")?.textContent).toMatch(/^Asked [^·]+$/);
     expect(text(container)).not.toMatch(/tokens|undefined|NaN|null/);

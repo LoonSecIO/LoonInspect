@@ -286,9 +286,9 @@ function TrailRow({ entry, shownCall }: { entry: AgentTrailEntry; shownCall: num
   );
 }
 
-/** Whether anything of the run's work was kept. A run that was stopped, cut short or ended before a model
- *  was asked has zeros where its counts would be and no trail, and a zero there is not a measurement: the
- *  page shows no seconds and no trail for it instead of "0 s" and "0 tool calls". */
+/** Whether a model call of the run was counted. A run that ended before a model was asked, or was
+ *  stopped during its first model call, has zeros where its calls would be and no trail, and a zero
+ *  there is not a measurement: the page shows no trail for it instead of "0 tool calls". */
 function leftWork(run: AgentRun): boolean {
   return (run.counts?.modelCalls ?? 0) > 0;
 }
@@ -302,7 +302,10 @@ function Trail({ run, shownCall, details }: { run: AgentRun; shownCall: number |
   return (
     <details ref={details} className="rounded-lg border bg-card text-sm">
       <summary className="cursor-pointer px-4 py-3 font-medium">
-        {copy.trailSummary(counts?.toolCalls ?? run.trail.filter((entry) => entry.call !== null).length, counts?.modelCalls ?? 0)}
+        {(run.outcome === "answered" ? copy.trailSummary : copy.trailSummaryNoAnswer)(
+          counts?.toolCalls ?? run.trail.filter((entry) => entry.call !== null).length,
+          counts?.modelCalls ?? 0,
+        )}
       </summary>
       <div className="space-y-2 border-t px-4 py-3">
         {run.trail.length > 0 && (
@@ -358,7 +361,11 @@ function Ended({ run, stopHadFocus }: { run: AgentRun; stopHadFocus: boolean }) 
   const answer = outcome === "answered" ? run.answer : null;
   const asked = new Date(run.askedAt);
   const provider = ownWord(t.ai.providerLabels, run.provider) ?? null;
-  const seconds = leftWork(run) ? (run.counts?.seconds ?? null) : null;
+  // How long the run took, shown whenever at least one second was measured. A run stopped during its
+  // first model call counts no call and keeps its seconds; one that never reached a model has a zero
+  // there, and "0 s" would read as a measurement.
+  const measured = run.counts?.seconds ?? null;
+  const seconds = measured !== null && Math.round(measured) >= 1 ? measured : null;
   // A cause the check withheld is never drawn, whatever else the response holds beside it.
   const withheld = answer?.causeWithheld ?? null;
   const cause = withheld ? null : (answer?.likelyCause ?? null);
@@ -422,8 +429,12 @@ function Ended({ run, stopHadFocus }: { run: AgentRun; stopHadFocus: boolean }) 
             )}
           </p>
         )}
-        {/* The server's own sentence for this ending, where it left one. Busy has the product's own above. */}
-        {run.detail && outcome !== "busy" && (
+        {/* The switch went off under the run. The sentence is the one a refusal for the switch shows,
+            in the page's language. No link: the run reads again only once the switch is back on. */}
+        {outcome === "agent_off" && <p className="text-sm">{copy.refusals.agent_off}</p>}
+        {/* The server's own sentence for this ending, where it left one. Busy and the switch have the
+            product's own above. */}
+        {run.detail && outcome !== "busy" && outcome !== "agent_off" && (
           <p className="text-sm">
             <Untrusted text={run.detail} lang={serverLanguage} />
           </p>

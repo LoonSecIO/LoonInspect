@@ -9,7 +9,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRun } from "@/features/ask/api";
 import { askEnglish, askGerman } from "@/features/ask/copy";
-import { ANSWERED_COUNT, ENDED_BY_WORD, OWN_RUN_GOING, REFUSALS, RUNNING } from "@/features/ask/fixtures";
+import { AGENT_OFF_PART_WAY, ANSWERED_COUNT, ENDED_BY_WORD, OWN_RUN_GOING, REFUSALS, RUNNING, SECOND_FACTOR_OWED_AT_SIGN_IN } from "@/features/ask/fixtures";
 import { ACCOUNT, ADMINISTRATOR, ORGANIZATION, OTHER_ORGANIZATION, READER, signIn } from "@/features/ask/testing";
 import { useAuthStore } from "@/features/auth/store";
 import { useFeatureFlagStore } from "@/features/settings/flagStore";
@@ -423,6 +423,8 @@ describe("a start that is refused", () => {
     ["not a session (403)", () => REFUSALS.not_a_session, askEnglish.refusals.not_a_session, askGerman.refusals.not_a_session],
     ["no read permissions (403)", () => REFUSALS.no_read_permissions, askEnglish.refusals.no_read_permissions, askGerman.refusals.no_read_permissions],
     ["held for two-step set-up (403)", () => REFUSALS.second_factor_owed, REFUSALS.second_factor_owed.body.detail, null],
+    // The same account as the sign-in check refuses it, before the routes: the sentence with no word beside it.
+    ["held for two-step set-up by the sign-in check (403, no word)", () => SECOND_FACTOR_OWED_AT_SIGN_IN, SECOND_FACTOR_OWED_AT_SIGN_IN.body.detail, null],
     ["the organization changed (409)", () => REFUSALS.organization_changed, askEnglish.refusals.organization_changed, askGerman.refusals.organization_changed],
     ["AI turned off (409)", () => REFUSALS.ai_off, askEnglish.refusals.ai_off, askGerman.refusals.ai_off],
     ["no saved card (409)", () => REFUSALS.no_card, askEnglish.refusals.no_card, askGerman.refusals.no_card],
@@ -549,6 +551,42 @@ describe("coming back", () => {
     expect(sent).toHaveLength(1);
     // Opening a run by its address does not make it this browser's last question.
     expect(window.localStorage.getItem(KEY)).toBeNull();
+  });
+
+  // The switch went off while the run was being answered. Off, every read and stop of it is refused,
+  // so the refusal is what the page meets first; the ending is read once the switch is on again.
+  it("says the agent is off when the switch goes off under a run being answered, asks no more, and shows how the run ended once it is on again", async () => {
+    let on = true;
+    server = (request) => {
+      if (request.method === "POST") return { status: 202, body: RUNNING };
+      return on ? { status: 200, body: RUNNING } : REFUSALS.agent_off;
+    };
+    open("/ask");
+    await settle();
+    type(QUESTION);
+    fireEvent.click(askButton());
+    await settle();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    on = false;
+    await pass(2000);
+    expect(screen.getByRole("alert").textContent).toContain(REFUSALS.agent_off.body.detail);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Answering…" })).toBeNull();
+    const asked = toAgent();
+    expect(asked).toEqual(["POST /api/agent/runs", `GET ${RUN}`]);
+    await pass(60_000);
+    expect(toAgent()).toEqual(asked);
+    // The run is still this browser's last question: it reads again when the switch is back on.
+    expect(window.localStorage.getItem(KEY)).toBe(RUNNING.id);
+    cleanup();
+
+    server = () => ({ status: 200, body: later(AGENT_OFF_PART_WAY) });
+    open(`/ask/${RUNNING.id}`);
+    await settle();
+    expect(screen.getByRole("heading", { name: "Stopped: the agent was turned off for this organization" })).toBeTruthy();
+    expect(screen.getByText(askEnglish.refusals.agent_off)).toBeTruthy();
+    expect(screen.getByText("What the agent did: 1 tool call in 1 model call")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("opening a run that is still going shows it being answered, with Stop, and goes on reading it", async () => {

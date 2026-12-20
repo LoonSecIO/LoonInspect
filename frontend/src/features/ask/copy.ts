@@ -77,6 +77,9 @@ export const askEnglish = {
 
   trailSummary: (tools: number, models: number) =>
     `How it was answered: ${tools} ${plural(tools, "tool call", "tool calls")} in ${models} ${plural(models, "model call", "model calls")}`,
+  // Over the same list on a run that gave no answer.
+  trailSummaryNoAnswer: (tools: number, models: number) =>
+    `What the agent did: ${tools} ${plural(tools, "tool call", "tool calls")} in ${models} ${plural(models, "model call", "model calls")}`,
   call: "Call",
   tool: "Tool",
   ranWith: "Ran with",
@@ -189,6 +192,8 @@ export const askGerman: AskCopy = {
 
   trailSummary: (tools, models) =>
     `So wurde geantwortet: ${tools} ${plural(tools, "Werkzeugaufruf", "Werkzeugaufrufe")} in ${models} ${plural(models, "Modellaufruf", "Modellaufrufen")}`,
+  trailSummaryNoAnswer: (tools, models) =>
+    `Das hat der Agent getan: ${tools} ${plural(tools, "Werkzeugaufruf", "Werkzeugaufrufe")} in ${models} ${plural(models, "Modellaufruf", "Modellaufrufen")}`,
   call: "Aufruf",
   tool: "Werkzeug",
   ranWith: "Ausgeführt mit",
@@ -242,8 +247,8 @@ export const askGerman: AskCopy = {
     answered: "Beantwortet",
     answer_refused: "Antwort zurückgehalten: Sie hat die Prüfung nicht bestanden",
     no_answer: "Keine Antwort: Die Werkzeuge konnten das nicht beantworten",
-    model_call_cap: "Nach 8 Modellaufrufen gestoppt",
-    tool_call_cap: "Nach 16 Werkzeugaufrufen gestoppt",
+    model_call_cap: "An der Grenze von 8 Modellaufrufen gestoppt",
+    tool_call_cap: "An der Grenze von 16 Werkzeugaufrufen gestoppt",
     token_cap: "An der Grenze für Eingabe-Token gestoppt",
     time_cap: "Nach 120 Sekunden gestoppt",
     call_timeout: "Gestoppt: Das Modell hat nicht rechtzeitig geantwortet",
@@ -255,6 +260,7 @@ export const askGerman: AskCopy = {
     busy: "Eine andere KI-Anfrage dieses Kontos lief gerade",
     model_error: "Fehler beim Modellserver",
     ai_off: "KI-Funktionen oder die Einwilligung zur KI-Inferenz sind aus",
+    agent_off: "Gestoppt: Der Agent wurde für diese Organisation ausgeschaltet",
     model_not_listed: "Nicht ausgeführt: Dieses Modell steht nicht auf der Liste des Agenten",
     apple_model: "Nicht ausgeführt: Der Agent verwendet Apples On-Device-Modell nicht",
     anthropic_route: "Nicht ausgeführt: Der Agent ist für die Anthropic-Karte aus",
