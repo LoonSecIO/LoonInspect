@@ -156,6 +156,43 @@ describe("visibleNavigation", () => {
     });
   });
 
+  describe("Ask (#1169)", () => {
+    const AGENT_ON: ReadonlySet<string> = new Set(["agent"]);
+    const top = (items: NavItem[]) => items.map((item) => item.labelKey);
+
+    it("is listed directly under Overview for every role while the agent flag is on", () => {
+      for (const permissions of [VIEWER, AUDITOR, EVERYTHING]) {
+        const items = visibleNavigation(permissions, AGENT_ON);
+        expect(top(items).slice(0, 3)).toEqual(["overview", "ask", "devices"]);
+        expect(items[1]).toMatchObject({ to: "/ask", end: false, flag: "agent", permission: PERMISSIONS.DEVICE_READ });
+        expect(items[1].children).toBeUndefined();
+      }
+    });
+
+    it("is hidden while the flag is off, and when the flags could not be read", () => {
+      // A flag read that failed hands the tree the empty set (`flagStore`), as a flag that is off
+      // does: the entry is hidden either way, and the route's guard is what tells the two apart.
+      for (const permissions of [VIEWER, EVERYTHING]) {
+        expect(top(visibleNavigation(permissions, NO_FLAGS))).not.toContain("ask");
+      }
+    });
+
+    it("follows its own flag alone: no other flag and no answering data lists it", () => {
+      expect(top(visibleNavigation(EVERYTHING, AI_ON, ANSWERING))).not.toContain("ask");
+      expect(top(visibleNavigation(EVERYTHING, new Set(["ai_features", "vulnerabilities", "fleet_maintained_apps"]), ANSWERING))).not.toContain("ask");
+      // And its flag lists nothing but it.
+      const without = (items: NavItem[]) => JSON.stringify(items.filter((item) => item.labelKey !== "ask"));
+      expect(without(visibleNavigation(EVERYTHING, AGENT_ON))).toBe(without(visibleNavigation(EVERYTHING, NO_FLAGS)));
+    });
+
+    it("is hidden from an account without device:read, whatever else it holds", () => {
+      const noDeviceRead = EVERYTHING.filter((permission) => permission !== PERMISSIONS.DEVICE_READ);
+      for (const permissions of [[], undefined, [PERMISSIONS.SYSTEM_READ], noDeviceRead]) {
+        expect(top(visibleNavigation(permissions, AGENT_ON))).not.toContain("ask");
+      }
+    });
+  });
+
   it("an unknown grant is ignored rather than trusted", () => {
     const items = visibleNavigation(["connection:read ", "CONNECTION:READ", "everything"], NO_FLAGS);
     expect(settingsChildren(items)).toEqual(["myAccount"]);

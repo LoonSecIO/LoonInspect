@@ -414,6 +414,10 @@ export const de: Translations = {
         offTitle: "Der Fleet-Katalog ist aus",
         offDescription:
           "Der Fleet-Katalog ist für diese Organisation aus; Fleets Repository wird in ihrem Namen nicht gelesen. Eine Administratorin oder ein Administrator schaltet ihn unter Einstellungen › Feature-Flags ein."
+      },
+      agent: {
+        offTitle: "Fragen ist aus",
+        offDescription: askGerman.refusals.agent_off
       }
     }
   },
@@ -671,6 +675,7 @@ export const de: Translations = {
     attributes: "Attribute",
     patchPlans: "Patch-Pläne",
     overview: "Übersicht",
+    ask: "Fragen",
     devices: "Geräte",
     applications: "Anwendungen",
     smartGroupCost: "Gruppenkosten",

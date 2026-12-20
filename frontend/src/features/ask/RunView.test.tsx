@@ -1015,7 +1015,7 @@ describe("this folder's source", () => {
 
   it("is read whole by this test", () => {
     expect(product.map(([path]) => path).sort()).toEqual(
-      ["./RunView.tsx", "./Untrusted.tsx", "./api.ts", "./copy.ts", "./lastRun.ts", "./useAgentRun.ts"].sort()
+      ["./AskPage.tsx", "./RunView.tsx", "./Untrusted.tsx", "./api.ts", "./copy.ts", "./lastRun.ts", "./useAgentRun.ts"].sort()
     );
   });
 
@@ -1033,6 +1033,7 @@ describe("this folder's source", () => {
     const allowed = new Set([
       '"/ask"',
       "{`/ask/${running}`}",
+      "{`/ask/${lastId}`}",
       '"/settings/feature-flags"',
       '"/settings/data-sharing"',
       '"/settings/ai"',
@@ -1042,5 +1043,18 @@ describe("this folder's source", () => {
     const found = product.flatMap(([path, source]) => [...source.matchAll(/\bto=("[^"]*"|\{[^}]*\}`?\}?)/g)].map((match) => [path, match[1]]));
     expect(found.length).toBeGreaterThan(6);
     for (const [path, target] of found) expect(allowed.has(target), `${path} links to ${target}`).toBe(true);
+  });
+
+  it("moves only to the empty page, or to a run whose id it has just checked", () => {
+    const moves = product.flatMap(([path, source]) => [...source.matchAll(/\bnavigate\(([^,)]*)/g)].map((match) => [path, match[1]]));
+    expect(moves.map(([, target]) => target).sort()).toEqual(['"/ask"', "`/ask/${read.run.id}`", "`/ask/${read.run.id}`"]);
+    const page = sources["./AskPage.tsx"];
+    // Each such move is the next thing after the check, in the same function.
+    expect(page.match(/if \(!isRunId\(read\.run\.id\)\) return;[\s\S]{0,420}?navigate\(`\/ask\/\$\{read\.run\.id\}`/g)).toHaveLength(2);
+    for (const [path, source] of product) {
+      for (const word of ["window.location.assign", "window.location.href", "location.replace", "window.location ="]) {
+        expect(source.includes(word), `${path} holds ${word}`).toBe(false);
+      }
+    }
   });
 });

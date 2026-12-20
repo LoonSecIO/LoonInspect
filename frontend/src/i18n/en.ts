@@ -455,6 +455,11 @@ export const en = {
         offTitle: "The Fleet catalog is off",
         offDescription:
           "The Fleet catalog is off for this organization, so Fleet's repository is not read on its behalf. An administrator turns it on under Settings › Feature Flags."
+      },
+      // The sentence is the one the agent's routes refuse with while the flag is off.
+      agent: {
+        offTitle: "Ask is off",
+        offDescription: askEnglish.refusals.agent_off
       }
     }
   },
@@ -551,6 +556,7 @@ export const en = {
     attributes: "Attributes",
     patchPlans: "Patch Plans",
     overview: "Overview",
+    ask: "Ask",
     devices: "Devices",
     applications: "Applications",
     smartGroupCost: "Group cost",
