@@ -22,6 +22,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.agent import orders, run, runs
 from app.agent.answer import CheckedAnswer, Refusal, WrittenFact
+from app.core import mfa, passkeys
 from app.models.schema import Account, AgentFinding, AgentOrder, AgentRun, Tenant
 
 pytestmark = [
@@ -101,7 +102,7 @@ async def ended(db, account_id: str, outcome: str) -> uuid.UUID:
     return run_id
 
 
-def author(account_id: str, *, generation: int = 1, permissions=READS) -> orders.Author:
+def author(account_id: str, *, generation: int = 1, permissions=READS, signed_in: str = "password") -> orders.Author:
     """The person as a signed-in session of theirs stands: at home in the operational organization."""
     from app.core.tenancy import OPERATIONAL_TENANT_ID
 
@@ -109,6 +110,7 @@ def author(account_id: str, *, generation: int = 1, permissions=READS) -> orders
         account_id=account_id,
         home_tenant_id=OPERATIONAL_TENANT_ID,
         label=f"{account_id}@example.com",
+        auth_method=signed_in,
         credential_generation=generation,
         permissions=frozenset(permissions),
     )
@@ -175,12 +177,13 @@ async def test_an_order_is_kept_from_the_person_s_own_answered_run(db, people) -
     run_id = await answered(db, asker)
     before = datetime.now(UTC)
 
-    kept = await orders.keep(db, run_id, author(asker, generation=7))
+    kept = await orders.keep(db, run_id, author(asker, generation=7, signed_in=mfa.METHOD_TOTP))
 
     row = await order_row(db, kept.id)
     assert (row.tenant_id, row.account_id, row.home_tenant_id) == (bound_tenant_id(db), asker, OPERATIONAL_TENANT_ID)
     assert (row.question, row.from_run_id, row.author_label) == (QUESTION, run_id, f"{asker}@example.com")
     assert (row.credential_generation, row.permissions) == (7, sorted(READS))  # the run's own, not worked out again
+    assert row.auth_method == mfa.METHOD_TOTP  # how the keeping session had signed in
     assert (row.state, row.state_reason, row.misses, row.ask_again) == (orders.ACTIVE, None, 0, False)
     assert (row.last_run_id, row.last_outcome, row.last_run_at, row.renewed_at, row.claimed_until) == (None,) * 5
     assert [(held["record"], held["field"], held["value"]) for held in row.last_answer] == [
@@ -285,7 +288,7 @@ async def test_an_order_cannot_be_written_into_another_organization(db, people, 
         AgentOrder(
             tenant_id=elsewhere, account_id=people[0], home_tenant_id=OPERATIONAL_TENANT_ID, author_label="a", question="q",
             from_run_id=uuid.uuid4(), credential_generation=1, permissions=[], expires_at=now, next_run_at=now, last_answer=[],
-            last_answer_permissions=[], last_answered_at=now,
+            last_answer_permissions=[], last_answered_at=now, auth_method="password",
         )
     )  # fmt: skip
     with pytest.raises(DBAPIError, match="row-level security"):
@@ -435,12 +438,13 @@ async def test_a_renewal_writes_the_generation_and_the_permissions_again_and_wak
     before = datetime.now(UTC)
 
     wider = (*READS, "audit:read", "feature-flag:write")
-    renewed = await orders.renew(db, kept.id, author(asker, generation=2, permissions=wider))
+    assert (await order_row(db, kept.id)).auth_method == "password"
+    renewed = await orders.renew(db, kept.id, author(asker, generation=2, permissions=wider, signed_in=passkeys.METHOD))
 
     row = await order_row(db, kept.id)
     assert renewed.id == row.id
     assert (row.state, row.state_reason, row.misses) == (orders.ACTIVE, None, 0)
-    assert row.credential_generation == 2
+    assert (row.credential_generation, row.auth_method) == (2, passkeys.METHOD)  # as the renewing session stands
     assert row.permissions == sorted((*READS, "audit:read"))  # a role gained since the keep, and never a write
     assert before <= row.renewed_at <= datetime.now(UTC)
     assert row.expires_at - row.renewed_at == orders.LIFE

@@ -2679,11 +2679,11 @@ class AgentOrder(Base):
 
     Kept from a run of that person's that had just ended `answered`, never from typed text
     (`app.agent.orders`). The row is what stands in for a sign-in when nobody is signed in: the
-    account, its home organization, and the credential generation and read permissions as they
-    stood at the keep or the last renewal. `last_answer` is the checked facts of the last run that
-    ended `answered`, which the next one is compared with. `last_answer_permissions` is what that
-    run read with, which can be less than `permissions`; a read of the answer refuses a person who
-    no longer holds all of it.
+    account, its home organization, and how that session had signed in, the credential generation
+    and the read permissions as they stood at the keep or the last renewal. `last_answer` is the
+    checked facts of the last run that ended `answered`, which the next one is compared with.
+    `last_answer_permissions` is what that run read with, which can be less than `permissions`; a
+    read of the answer refuses a person who no longer holds all of it.
 
     Row-level security knows the tenant and not the person. Every read and write that is a
     person's own filters on `account_id`.
@@ -2702,6 +2702,9 @@ class AgentOrder(Base):
     author_label: Mapped[str] = mapped_column(String(320))  # the email as it was, as an audit actor's label is kept
     question: Mapped[str] = mapped_column(String(500))
     from_run_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # the run it was kept from; no foreign key, the run's row goes first
+    # How the session that kept or last renewed it had signed in, as `UserSession.auth_method` holds it:
+    # what the second-factor rule asks of a sign-in, kept because an order's run has no session to ask.
+    auth_method: Mapped[str] = mapped_column(String(32))
     credential_generation: Mapped[int] = mapped_column(Integer)
     permissions: Mapped[list] = mapped_column(JSONB)  # the most a run of this order may read with
     state: Mapped[str] = mapped_column(String(16), default="active")

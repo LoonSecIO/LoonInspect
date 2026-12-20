@@ -13,7 +13,7 @@ import pytest
 from app.agent import orders, runs
 from app.core.permissions import Permission
 from app.core.run_grant import RUN_PERMISSIONS
-from app.models.schema import AgentOrder, AgentRun
+from app.models.schema import AgentOrder, AgentRun, UserSession
 
 _APP = Path(__file__).resolve().parents[2] / "app"
 
@@ -39,6 +39,9 @@ def test_every_word_a_row_can_hold_fits_its_column_and_has_a_sentence() -> None:
     assert columns.last_outcome.type.length == AgentRun.__table__.c.outcome.type.length
     assert orders.ANSWERED in runs.LABELS
     assert columns.question.type.length == AgentRun.__table__.c.question.type.length
+    # How a session signed in is a session's own word, in a column as wide as the session's, and never guessed.
+    assert columns.auth_method.type.length == UserSession.__table__.c.auth_method.type.length
+    assert columns.auth_method.default is None and columns.auth_method.server_default is None
 
 
 def test_a_refusal_holds_its_word_and_its_sentence() -> None:

@@ -1,8 +1,9 @@
 """agent_orders and agent_findings: a question the agent asks again each day, and what differed between two of its answers (#1169).
 
 An order is kept from a run that had just ended with a checked answer. Its row holds the person,
-their home organization, and the credential generation and read permissions as they stood when it
-was kept or last renewed, with the checked facts of its last answered run. A finding holds what
+their home organization, and the credential generation, how that session had signed in and the
+read permissions as they stood when it was kept or last renewed, with the checked facts of its
+last answered run. A finding holds what
 code found different between two such answers: where each fact is, its value before and after,
 and what produced the later answer. Neither table holds a tool result or any of the model's words.
 
@@ -47,6 +48,7 @@ def upgrade():
         sa.Column("author_label", sa.String(length=320), nullable=False),
         sa.Column("question", sa.String(length=500), nullable=False),
         sa.Column("from_run_id", sa.Uuid(), nullable=False),
+        sa.Column("auth_method", sa.String(length=32), nullable=False),
         sa.Column("credential_generation", sa.Integer(), nullable=False),
         sa.Column("permissions", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("state", sa.String(length=16), nullable=False),

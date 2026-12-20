@@ -8,9 +8,9 @@ person has since lost is not kept, as a read of that run refuses it, and the row
 stored answer was read with.
 
 **What the row stands for.** With nobody signed in, the row is what a run is granted from: the
-account, its home organization, and the credential generation and read permissions as they stood
-at the keep or the last renewal. A renewal is one press from a signed-in session and writes both
-again, so it is never more than LIFE old.
+account, its home organization, and how that session had signed in, the credential generation and
+the read permissions as they stood at the keep or the last renewal. A renewal is one press from a
+signed-in session and writes all three again, so none is ever more than LIFE old.
 
 **The limits.** PER_PERSON for a person in an organization and PER_ORGANIZATION for the
 organization. A paused order counts; a stopped or an expired one does not. Both counts are read and
@@ -103,6 +103,7 @@ class Author:
     account_id: str
     home_tenant_id: uuid.UUID
     label: str  # the email, as an audit actor's label is written
+    auth_method: str  # how this session signed in: its row's `auth_method`, not a principal's, which says "session"
     credential_generation: int
     permissions: frozenset[str]  # what the person holds in the session's organization
 
@@ -171,6 +172,7 @@ async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrde
         author_label=author.label,
         question=kept.question,
         from_run_id=run_id,
+        auth_method=author.auth_method,
         credential_generation=author.credential_generation,
         permissions=_reads(kept.permissions),
         state=ACTIVE,
@@ -194,10 +196,11 @@ async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrde
 async def renew(db: AsyncSession, order_id: uuid.UUID, author: Author) -> AgentOrder:
     """Give the author's own order another LIFE from now, as their session stands now.
 
-    Writes the credential generation and the read permissions again, makes a paused order active
-    and clears its misses. Refused (`OrderRefused`) for an order that is not theirs, one an
-    administrator stopped, an author with no read permission, and an expired order when a limit
-    has no room for it. The write is one conditional UPDATE, so a stop that commits first holds."""
+    Writes how the session signed in, the credential generation and the read permissions again,
+    makes a paused order active and clears its misses. Refused (`OrderRefused`) for an order that
+    is not theirs, one an administrator stopped, an author with no read permission, and an expired
+    order when a limit has no room for it. The write is one conditional UPDATE, so a stop that
+    commits first holds."""
     permissions = _reads(author.permissions)
     own = (AgentOrder.id == order_id, AgentOrder.account_id == author.account_id)
     async with db.begin_nested():  # a refusal below gives the lock back
@@ -213,6 +216,7 @@ async def renew(db: AsyncSession, order_id: uuid.UUID, author: Author) -> AgentO
             .where(*own, AgentOrder.state != STOPPED)
             .values(
                 author_label=author.label,
+                auth_method=author.auth_method,
                 credential_generation=author.credential_generation,
                 permissions=permissions,
                 state=ACTIVE,
