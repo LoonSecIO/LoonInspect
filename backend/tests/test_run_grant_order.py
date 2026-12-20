@@ -170,6 +170,9 @@ async def test_an_orders_grant_built_by_hand_or_copied_is_not_a_grant(order, cap
         assert built is not grant and built != grant, "equal fields do not make it the same grant"
         named = {"order_id": grant.order_id, "run_id": grant.run_id}
         not_grants = [dataclasses.replace(grant), built, str(grant.order_id), grant.order_id, named, order.row]
+        # Were one of these taken for the grant, the order's reread would answer for it. It answers no,
+        # so that would show as the run ending, and as another word than the one each is refused with.
+        order.refused = "order_ended"
         for offered in not_grants:
             assert await answered("GET", "/api/devices", carrying(offered)) == SIGNED_OUT
         assert run_grant.live(grant) is grant, "a forged grant does not end the real one"
@@ -483,6 +486,8 @@ async def test_nothing_a_client_sends_is_an_orders_grant(over: str, order) -> No
         await app(scope, receive, send)
 
     async with running(order) as grant:
+        # Were a request of a client's judged as this run's, the order's reread would be asked, and the run ended.
+        order.refused = "order_ended"
         server = serving = None
         if over == "a real socket":
             server = uvicorn.Server(
