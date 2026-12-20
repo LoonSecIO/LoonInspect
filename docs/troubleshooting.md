@@ -6663,8 +6663,8 @@ By design, the log keeps no response body, so those lines and the time are what 
 An agent's run reads LoonInspect as the person who asked, and only while that person could read it
 themselves from the session they asked in ([the design](auth-design.md#411-an-agent-runs-grant-inspect-1169)).
 When that stops being true the run's next read is refused and the run stops with *Stopped: the run
-could no longer read as the person who asked*. No page starts a run in this build, so no page shows
-those words yet; they are the run's own, and the steps below use the container log and the audit
+could no longer read as the person who asked*. The **Ask** page shows those words over the run
+(§56 step 7); they are the run's own, and the steps below use the container log and the audit
 file.
 
 1. **Find the line.** `docker compose logs app` has `agent run's read refused: …` at the time the
@@ -6886,6 +6886,35 @@ beside each status here.
    compose logs app` has `an agent run failed` at that time, with the fault's type, the file
    and line that raised it, and the run's id. The line never holds the fault's own text, which
    can hold a question or what a tool returned. That is state **AJ**.
+7. **On the Ask page.** A person asks at **Ask** (`/ask`, listed under Overview while the
+   switch is on) and reads the run at `/ask/<run id>`. The page shows each sentence and
+   label above as LoonInspect sends it, and in German its own translation. Six sentences are
+   the page's own, for what no route words:
+   - *No question of yours is kept at this address…*: the 404 of step 2, or an address whose
+     last part is not a run's id, which the page does not ask LoonInspect about.
+   - *The question was not accepted. It must hold 1 to 500 characters of plain text.*: the
+     422 of step 1.
+   - *LoonInspect reported an error of its own, and the question was not started…*: a 5xx
+     to the question. `docker compose logs app` has the request's line at that time; report
+     it with that line (§8).
+   - *LoonInspect did not answer, so this page does not know whether the question was
+     started…*: no reply to the question within 10 seconds. If it did start, the next
+     question is answered *Your last question is still being answered…*, with a link to it.
+   - *LoonInspect is not answering. The run goes on without this page, and the page keeps
+     asking.* (before the run has been shown once: *…so this question cannot be shown
+     yet…*): two reads of the run in a row got no reply or a 5xx. The page reads a run every
+     2 seconds, and after a miss waits 2, then 4, then 8 seconds; **Check again** reads at
+     once. The run does not depend on the page, and leaving the page stops nothing.
+   - *LoonInspect refused this request and gave no reason.*: a refusal whose body holds no
+     sentence. None of LoonInspect's is like that, so something in front of it answered
+     (§0, *A proxy in front answers for itself*).
+
+   *The 120 seconds are over. Waiting for the run to end…* is the page past the run's clock
+   while the run still reads as running. It ends within seconds, or, when its process was
+   cut off, within three minutes of the question (step 4). The page keeps one run for this
+   browser, the last one asked from it, and lists no others
+   ([KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §12). While the switch is off the address says
+   *Ask is off* and asks LoonInspect nothing.
 
 **AJ.** An agent's run ended *Stopped: an unexpected error in LoonInspect*; or a run reads as
 running more than three minutes after its question, after a read of it. Report these (§8):
