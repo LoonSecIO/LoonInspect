@@ -271,7 +271,7 @@ def test_every_word_a_run_can_end_with_is_an_answer_a_miss_or_neither() -> None:
         "answer_refused", "no_answer", "model_call_cap", "tool_call_cap", "token_cap", "model_refused",
         "context_window_exceeded", "reply_cut_off", "empty_reply",
     } == findings.COUNTED  # fmt: skip
-    assert {"time_cap", "call_timeout", "busy", "model_error", runs.INTERRUPTED} <= findings.NOT_COUNTED
+    assert {"time_cap", "call_timeout", "busy", "model_error", "agent_off", runs.INTERRUPTED} <= findings.NOT_COUNTED
     assert findings.COUNTED.isdisjoint(findings.NOT_COUNTED)
     assert orders.ANSWERED not in findings.COUNTED | findings.NOT_COUNTED
     assert findings.COUNTED | findings.NOT_COUNTED | {orders.ANSWERED} == set(runs.LABELS)

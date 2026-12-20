@@ -247,7 +247,8 @@ async def test_a_run_with_no_checked_answer_writes_no_finding_and_the_third_miss
 
     assert await after("answer_refused") == (1, orders.ACTIVE, None, False)
     # The model server's own stops and the product's are stored and are no miss; they do not end the row of misses either.
-    for not_counted in ("time_cap", "call_timeout", "busy", "model_error", "access_ended", runs.INTERRUPTED, runs.STOPPED):
+    not_misses = ("time_cap", "call_timeout", "busy", "model_error", "access_ended", "agent_off", runs.INTERRUPTED, runs.STOPPED)
+    for not_counted in not_misses:
         assert await after(not_counted) == (1, orders.ACTIVE, None, False), not_counted
     assert await after("no_answer") == (2, orders.ACTIVE, None, False)
     assert await after("token_cap") == (3, orders.PAUSED, orders.NO_CHECKED_ANSWER, True)
