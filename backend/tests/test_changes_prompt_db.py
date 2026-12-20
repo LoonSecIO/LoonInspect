@@ -288,11 +288,16 @@ async def _saved(db, provider: str = "apple_fm", model: str | None = None) -> No
 
 
 async def _ai_rows(db) -> list:
+    """The AI rows of the share log, in the order they were written. The sort is what makes that
+    true: with none, Postgres answers in the order the rows lie in the table, and each pooled
+    connection goes on writing to the page it last wrote to, so a row one connection writes later
+    can lie ahead of a row another wrote earlier. A test that reads a sequence here would then
+    fail on rows that were all written, and in order."""
     from app.core.ai import AI_SHARE_TIER
     from app.models.schema import ShareLog
 
     await db.rollback()
-    return (await db.execute(select(ShareLog).where(ShareLog.tier == AI_SHARE_TIER))).scalars().all()
+    return (await db.execute(select(ShareLog).where(ShareLog.tier == AI_SHARE_TIER).order_by(ShareLog.id))).scalars().all()
 
 
 class Recorder:
