@@ -586,6 +586,37 @@ built with this entry; no page asks through them yet.
 These rulings leave the rest as it was: every bound of a run, the answer's check, the tools
 offered, and the grant, with its refusal of a token and of an empty set of permissions.
 
+Kyle, 2026-12-20, on how a standing order's run is granted (#1169). This is the third point the
+2026-12-19 entry left open. He ruled it as recommended, with the other decisions on standing
+orders. The grant is built with this entry. The worker that starts an order's run is not, so
+nothing calls it yet.
+
+- **P8, the saved order stands in for the sign-in.** A standing order's run has no session to
+  start from. It reads under the 2026-12-19 entry's grant, made a second way: from the order's
+  own row, by a scheduled job acting for the order's organization, and by nothing a request can
+  reach. The order holds the account's credential generation as it stood when the order was
+  kept or last renewed. A disable stops the order. A password change or an administrator's
+  reset pauses it until its author signs in and renews it. The grant holds the order's read
+  permissions cut to what its author holds when the run begins, and every read rereads the
+  order, the organization's switch for standing orders, the account, its membership and roles,
+  and the second-factor policy. A role gained after the order was kept adds nothing until a
+  renewal. `auth-design.md` §4.11 has each check and its word.
+- **P5, the record of a start.** `agent.run.started`, under the system actor of the order's
+  organization, since nobody asked. It names the order and its author. An order's run writes
+  nothing else: not the order's row, not the account and not a session.
+- **P7, how long.** The grant of an order's run lasts as long as a person's, by the same two
+  constants.
+
+One point is built and not ruled. The second-factor policy is asked of the sign-in the order
+was kept or last renewed from, as it is asked of a session: the order's row holds how that
+session signed in. An administrator's removal of the author's second factor or passkeys ends
+the author's sessions and does not move the credential generation. So the order is refused
+where the organization's policy asks for a second factor, and it runs on where the policy does
+not ask. Whether such a removal should hold an order everywhere comes back to Kyle.
+
+This ruling changes nothing for a person's own question. It does not read the switch for
+standing orders, and it is granted as before.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -822,3 +853,8 @@ Every refusal is a sentence of the product's own, with a word of the product's o
 A question refused for its length is not repeated in the refusal, and the card's address is not
 shown to the person who asked. A person told the agent is busy with another person's question
 is told that and nothing more: not who asked, and not which run.
+
+Nothing here runs a standing order yet. The grant its run will read under is built
+(`auth-design.md` §4.11): only a scheduled job acting for the order's organization makes one,
+from the order's own row, and its run reads no more than the order holds and its author still
+holds.

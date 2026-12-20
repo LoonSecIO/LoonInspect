@@ -612,6 +612,11 @@ is the run's UUID. Its metadata is `permissions` (the sorted read permissions th
 and `lifetime_seconds` (a number). It carries no question, no
 answer and no session identifier.
 
+A standing order's run (ruled 2026-12-20) writes the same action with nobody signed in. Its actor
+is then the `system` actor of the order's organization and not an account, so `actor_id` is null.
+Its metadata adds `order_id` (the order's UUID), `author_account_id` and `author` (the id and the
+email of the account that kept the order). Nothing starts such a run in this build.
+
 It adds `agent.run.ended` (ruled 2026-12-20), written once when that run is over, however it ended.
 Its actor is the account that asked, as on the start record, and never the run's own actor.
 `target_type` is `agent_run` and `target_id` is the run's UUID. `outcome` is the word the run

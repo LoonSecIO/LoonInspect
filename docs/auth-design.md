@@ -546,10 +546,11 @@ An agent's run answers one question by calling read-only tools, and each call is
 API made inside the process, as the person who asked. The run holds no session and no token. It
 reads under a **grant**: an object in this process, with no row and no secret. There is nothing to
 take from the database or a backup, nothing a client can send that is one, and a restart ends every
-run.
+run. A standing order's run is granted a second way, with nobody signed in; that is its own part
+below, and the rest of this section is a person's question unless it says otherwise.
 
-**Making one.** `acting_for(principal, run_id)` in `core/run_grant.py` is the only way, and it
-refuses:
+**Making one.** For a person's question `acting_for(principal, run_id)` in `core/run_grant.py` is
+the only way, and it refuses:
 
 - anything but a signed-in session: a personal API token, an MCP connection's token and a run's own
   principal start no run. A run ends with the session that asked (below), and none of them has one;
@@ -596,7 +597,7 @@ the session path. In order:
 | 2 | the dispatch marker is absent | 401 | yes |
 | 3 | the request also carries an `Authorization` or `Cookie` header | 401 | yes |
 | 4 | the deadline or the wall-clock expiry has passed | 401 | yes |
-| 5 | the grant holds no permission, or names no session | 401 | yes |
+| 5 | the grant holds no permission, or names neither a session nor a standing order, or both | 401 | yes |
 | 6 | the method is not `GET`, or the route the router matched is not one the tools name | 403, and an `authz.denied` record under the run's actor | no |
 | 7 | the session that asked is gone, revoked, expired, or another account's | 401 | yes |
 | 8 | the account is not active, or its credential generation is not the one the grant recorded, or the session's is not the account's | 401 | yes |
@@ -699,7 +700,87 @@ route to another person's question or answer; the audit trail says who asked, wh
 ended. A stored answer was read with the permissions its person then held, which the row keeps,
 and it is refused to that person, with 403, while they hold fewer.
 
-**Not here.** The page that shows a run is separate work. A grant lives in the memory of the
+**A standing order's grant (ruled 2026-12-20, #1169).** A standing order asks one kept question
+again on a schedule, with nobody signed in. Its run reads under the same kind of grant, made a
+second way: the saved order stands where the asking session stands for a person's run. The order
+is a row in `agent_orders` (`agent/orders.py`). Nothing of a grant is stored in it or anywhere
+else.
+
+*Making one.* `acting_for_order(order_id, run_id)` in `core/run_grant.py`. It takes the order's id
+and the run's and nothing else: there is no parameter a person, an account, a role or a
+permission fits, and `acting_for` cannot name an order. It refuses any caller that is not a
+scheduled job acting for one organization, which is the system actor `tenant_job` sets and no
+request holds. It reads the order in that organization only, so a job reaches no other
+organization's orders. The grant is made from the row: the author's account and its home, the
+credential generation the order holds, and the order's permissions cut to the seven. The checks
+below are then asked once before anything is registered, so no grant is made that its first read
+would refuse. A refusal raises `OrderNotGranted` with the check's word, logs `standing order's
+run not started: …`, registers nothing and writes no audit record. The worker that calls this is
+separate work. Until it exists nothing in the application starts an order's run, and
+`tests/test_run_grant_order.py` fails if any other module names the entry.
+
+*What it holds.* What a person's grant holds, with the order's id where the session's id is and
+no session. Its permissions are the order's, cut to what the author holds when the run begins. A
+grant names a session or an order, never both and never neither; step 5 refuses one that does
+not.
+
+*Judging it.* Steps 1 to 6 are the same. In place of steps 7 to 11, `order_standing` in
+`core/auth.py` rereads at every read:
+
+| # | Refused when | `reason` |
+| --- | --- | --- |
+| 7 | the order is not in the organization the run reads, is not this account's, is not `active`, has expired, or holds another credential generation than the grant recorded | `order_ended` |
+| 7 | the organization's switch for standing orders is off or has no row | `setting_off` |
+| 8 | the author's account is not active, or its credential generation is not the one the order holds | `inactive`, `generation` |
+| 9 | the account holds no membership in the organization the order reads | `membership` |
+| 10 | the roles held now, cut to the order's permissions, leave nothing | `no_permissions` |
+| 11 | the organization's policy asks for a second factor that the sign-in the order was kept or last renewed from does not answer | `second_factor_owed` |
+
+Each answers 401 and ends the run, as for a person's. The order and the switch are read in the
+order's organization and the account at its home, which can be another organization, so they are
+two statements. No gap between them matters: a credential generation only rises.
+
+*What ends it.* The author's delete, an administrator's stop, a pause, the order's expiry, and
+the switch turned off. A disable. A password change by the author and an administrator's reset:
+each moves the account's credential generation past the one the order holds, so no run starts
+until the author signs in and renews the order, which writes the generation, the sign-in method
+and the read permissions again. A run made before that change does not come through the renewal:
+its grant holds the generation the order held when the run began, the order now holds a later
+one, and the run's next read is refused with `order_ended`. A renewal with no such change before
+it ends no run in flight, and that run keeps the read permissions it began with. A disable moves
+the generation too, so enabling the account again does not bring its orders back: they wait for
+a renewal.
+
+*Roles.* A role taken from the author takes its reads from a run in flight at the next call, and
+from every later run. A role gained after the order was kept adds nothing until a renewal: the
+order's permissions are the most any run of it reads with.
+
+*The second factor.* Step 11 is the session's rule asked of the order: `mfa.enrolment_required`,
+with the sign-in method the order's row holds (`auth_method`, written at the keep and at each
+renewal) and read from the row at each call. So an order kept from a password-only session is
+refused where the policy asks for a second factor, as that session would be held to enrolment,
+and one kept from a session that proved a code or a passkey is not. An administrator's removal
+of the author's second factor or passkeys ends the author's sessions and does not move the
+credential generation. The order is then refused where the organization's policy asks for a
+second factor, and **it runs on where the policy does not ask**. Whether such a removal should
+hold an order everywhere is not decided.
+
+*The start record.* `agent.run.started`, written before the grant is registered, in the
+organization the order reads. Nobody asked, so its actor is the system's and not the author. Its
+metadata names the order (`order_id`) and the author (`author_account_id`, `author`) beside the
+permissions, the expiry and the lifetime. The run's reads are under the run's own actor,
+labelled with the author's email, as a person's are.
+
+*Nothing is written.* An order's run writes its start record and nothing else: not the order's
+row, not the account and not a session. A refused order is not marked by the grant. Pausing it
+and saying why is the worker's.
+
+*The switch.* The feature flag `agent_standing_orders`, read by its key. The key is not in the
+feature-flag registry until the orders' routes are, so no organization can turn it on yet and
+every order's run is refused with `setting_off`. A person's own question does not read it.
+
+**Not here.** The page that shows a run is separate work, and so is the worker that runs a
+standing order. A grant lives in the memory of the
 process that runs its run, and the run's reads are made inside that process, so nothing here is
 shared between workers and nothing outlives a restart: a run cut off with its process reads as
 interrupted once its grant's lifetime has passed.

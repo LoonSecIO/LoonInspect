@@ -34,7 +34,17 @@ from app.core.permissions import Permission, permissions_for
 from app.core.security import generate_token, hash_token, tokens_equal
 from app.core.tenancy import set_tenant_id
 from app.core.tokens import parse_token
-from app.models.schema import Account, AccountTenant, ApiToken, ApiTokenTenant, SessionTenant, Tenant, UserSession
+from app.models.schema import (
+    Account,
+    AccountTenant,
+    AgentOrder,
+    ApiToken,
+    ApiTokenTenant,
+    FeatureFlag,
+    SessionTenant,
+    Tenant,
+    UserSession,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -702,8 +712,8 @@ _RUN_REFUSALS = {
     "deadline": "the run's time to read is up, by its own timer or by the server's clock passing the expiry its "
     "agent.run.started record names. A run's own clock stops it first, so check AI Activity for a run that did not end, "
     "and whether the server slept or its clock was set forward",
-    "incomplete": "the run names no session or no permission to read with; nothing was read. This is a fault in "
-    "LoonInspect: report it with this request id",
+    "incomplete": "the run names no permission to read with, or neither a session nor a standing order, or both; "
+    "nothing was read. This is a fault in LoonInspect: report it with this request id",
     "session_ended": "the session that asked has ended: its person signed out or switched organization, it expired, or "
     "an administrator removed the sign-in method it used. The person signs in and asks again",
     "inactive": "the account that asked is no longer active. Check its status in Settings > Accounts",
@@ -716,6 +726,30 @@ _RUN_REFUSALS = {
     "second_factor_owed": "the organization now requires two-step sign-in and this account has not set it up. The "
     "person sets it up on My Account and asks again",
 }
+# The same for a standing order's run, where the cause or the next check is the order's. Nobody asked,
+# so nobody asks again: the order is asked again when it is next due, once what stopped it is put right.
+_ORDER_REFUSALS = {
+    "order_ended": "its standing order is gone, stopped, paused or expired, or was renewed after a password change "
+    "or reset made since the run began; nothing was read. The order's state and its expiry say which; its author "
+    "renews it or keeps the question again",
+    "setting_off": "standing orders are turned off for this organization; nothing was read. An administrator turns them on again",
+    "inactive": "the account that kept the standing order is no longer active. Check its status in Settings > Accounts",
+    "generation": "the password of the account that kept the standing order was changed or reset, or the account "
+    "disabled, after the order was kept or last renewed. Read the audit trail's account.* events around this time; "
+    "the order waits until its author renews it from a new sign-in",
+    "membership": "the account that kept the standing order no longer holds a membership in the organization the "
+    "order reads. No page grants one yet: whoever runs this deployment restores it",
+    "no_permissions": "the account that kept the standing order now holds none of the read permissions the order "
+    "was kept with. Check its roles in Settings > Accounts",
+    "second_factor_owed": "the organization requires two-step sign-in, and the sign-in the standing order was kept "
+    "or last renewed from does not answer that: it used none, or the factor it used has been removed. Its author "
+    "sets one up on My Account, signs in with it and renews the order",
+}
+
+
+def order_refusal(reason: str) -> str:
+    """Why a standing order's run reads nothing, as the container log says it."""
+    return _ORDER_REFUSALS.get(reason) or _RUN_REFUSALS[reason]
 
 
 def _refuse_run(reason: str, grant: run_grant.RunGrant | None = None) -> HTTPException:
@@ -723,14 +757,16 @@ def _refuse_run(reason: str, grant: run_grant.RunGrant | None = None) -> HTTPExc
     hand back the 401 to raise. The answer says nothing: the log line is the diagnostic."""
     if grant is not None:
         run_grant.end(grant)
+    of_an_order = grant is not None and grant.order_id is not None
     logger.warning(
         "agent run's read refused: %s",
-        _RUN_REFUSALS[reason],
+        order_refusal(reason) if of_an_order else _RUN_REFUSALS[reason],
         extra={
             "reason": reason,
             "run_id": str(grant.run_id) if grant is not None else None,
             "account_id": grant.account_id if grant is not None else None,
             "run_ended": grant is not None,
+            **({"order_id": str(grant.order_id)} if of_an_order else {}),
         },
     )
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
@@ -744,7 +780,8 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> Principal:
     dispatch and with no other credential, its time is not up, and the request is a GET to a
     route the run's tools name, as the router matched it. Then the database, at the account's
     home: the session the person asked from, the account and its credential generation, its
-    membership and roles where the run reads, and the second-factor policy.
+    membership and roles where the run reads, and the second-factor policy. A standing order's
+    run has no session: its order is reread in the session's place (`order_standing`).
 
     Nothing is written. A run's reads are not its person's activity, so the session is not
     touched or slid, and no row is revoked. Every 401 given to a live grant ends it, so a
@@ -762,7 +799,8 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> Principal:
         raise _refuse_run("second_credential", grant)
     if run_grant.expired(grant):
         raise _refuse_run("deadline", grant)
-    if not grant.permissions or not grant.session_id:
+    behind = run_grant.stands_on(grant)
+    if not grant.permissions or behind is None:
         raise _refuse_run("incomplete", grant)
 
     route = request.scope.get("route")
@@ -786,41 +824,46 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> Principal:
         )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=run_grant.ROUTE_REFUSED)
 
-    # The session and the account live at home, as for a session's own request.
-    await act_as_tenant(db, grant.home_tenant_id)
-    row = (
-        await db.execute(
-            select(Account, UserSession)
-            .join(UserSession, UserSession.account_id == Account.id)
-            .where(UserSession.id == grant.session_id)
-            .execution_options(populate_existing=True)
-        )
-    ).first()
-    account, session = row if row is not None else (None, None)
-    now = datetime.now(UTC)
-    if (
-        session is None
-        or account.id != grant.account_id
-        or session.revoked_at is not None
-        or (session.expires_at is not None and as_utc(session.expires_at) <= now)
-    ):
-        raise _refuse_run("session_ended", grant)
+    if behind == "order":
+        account, permissions, refused = await order_standing(db, grant)
+        if refused is not None:
+            raise _refuse_run(refused, grant)
+    else:
+        # The session and the account live at home, as for a session's own request.
+        await act_as_tenant(db, grant.home_tenant_id)
+        row = (
+            await db.execute(
+                select(Account, UserSession)
+                .join(UserSession, UserSession.account_id == Account.id)
+                .where(UserSession.id == grant.session_id)
+                .execution_options(populate_existing=True)
+            )
+        ).first()
+        account, session = row if row is not None else (None, None)
+        now = datetime.now(UTC)
+        if (
+            session is None
+            or account.id != grant.account_id
+            or session.revoked_at is not None
+            or (session.expires_at is not None and as_utc(session.expires_at) <= now)
+        ):
+            raise _refuse_run("session_ended", grant)
 
-    # The generation the run began under, not the session's as it stands: a person's own
-    # password change carries their session forward with the account, and must still end the run.
-    roles, refused = await _standing(db, account, grant.credential_generation, grant.acting_tenant_id)
-    if refused is not None:
-        raise _refuse_run(refused, grant)
-    if session.credential_generation != account.credential_generation:
-        raise _refuse_run("generation", grant)
+        # The generation the run began under, not the session's as it stands: a person's own
+        # password change carries their session forward with the account, and must still end the run.
+        roles, refused = await _standing(db, account, grant.credential_generation, grant.acting_tenant_id)
+        if refused is not None:
+            raise _refuse_run(refused, grant)
+        if session.credential_generation != account.credential_generation:
+            raise _refuse_run("generation", grant)
 
-    # Always an intersection, and an empty one is refused here: not every route a run reads
-    # asks for a permission of its own.
-    permissions = permissions_for(roles) & grant.permissions
-    if not permissions:
-        raise _refuse_run("no_permissions", grant)
-    if await mfa.enrolment_required(db, account, roles, grant.acting_tenant_id, session.auth_method):
-        raise _refuse_run("second_factor_owed", grant)
+        # Always an intersection, and an empty one is refused here: not every route a run reads
+        # asks for a permission of its own.
+        permissions = permissions_for(roles) & grant.permissions
+        if not permissions:
+            raise _refuse_run("no_permissions", grant)
+        if await mfa.enrolment_required(db, account, roles, grant.acting_tenant_id, session.auth_method):
+            raise _refuse_run("second_factor_owed", grant)
 
     principal = Principal(
         account=account,
@@ -831,6 +874,75 @@ async def _authenticate_run(db: AsyncSession, request: Request) -> Principal:
         acting_tenant_id=grant.acting_tenant_id,
     )
     return principal
+
+
+async def order_facts(db: AsyncSession, order_id: uuid.UUID):
+    """What a standing order's grant is made from, read in the organization `db` is bound to: the
+    author's account and its home, and the credential generation and read permissions the row
+    holds. None when that organization has no such order. For the order's entry in
+    app.core.run_grant alone, which then asks `order_standing` of what it made."""
+    held = select(AgentOrder.account_id, AgentOrder.home_tenant_id, AgentOrder.credential_generation, AgentOrder.permissions)
+    return (await db.execute(held.where(AgentOrder.id == order_id))).first()
+
+
+async def order_standing(db: AsyncSession, grant: run_grant.RunGrant) -> tuple[Account | None, frozenset[Permission], str | None]:
+    """May a run that stands on an order still read? The author's account and the permissions the
+    read may use, or the reason it may not.
+
+    The order is to this run what the asking session is to a person's: reread at every read, and
+    asked the same way before the grant is made, so nothing is granted that the next read would
+    refuse. First the order's organization, in one statement: the row is there (row-level security
+    shows it only where it lives), it is this account's, it is active and not expired, it holds
+    the credential generation the grant recorded, and the organization's switch for standing
+    orders is on. Then the account's home, as for a session: the account and its generation, its
+    membership and roles where the order reads, and the second-factor policy, asked of the
+    sign-in the order was kept or last renewed from. Two bindings and so two statements, and no
+    gap between them matters: a generation only rises, so an account that holds the grant's at
+    the second read held it at the first.
+
+    Nothing is written, and `db` is left bound to the account's home; the caller binds it next."""
+    no = (None, frozenset())
+    await act_as_tenant(db, grant.acting_tenant_id)
+    setting = select(FeatureFlag.enabled).where(FeatureFlag.key == run_grant.ORDER_SETTING).scalar_subquery()
+    order = (
+        await db.execute(
+            select(
+                AgentOrder.account_id,
+                AgentOrder.home_tenant_id,
+                AgentOrder.state,
+                AgentOrder.expires_at,
+                AgentOrder.credential_generation,
+                AgentOrder.auth_method,
+                setting.label("setting"),
+            ).where(AgentOrder.id == grant.order_id)
+        )
+    ).first()
+    if (
+        order is None
+        or order.account_id != grant.account_id
+        or order.home_tenant_id != grant.home_tenant_id
+        or order.state != "active"
+        or as_utc(order.expires_at) <= datetime.now(UTC)
+        or order.credential_generation != grant.credential_generation
+    ):
+        return *no, "order_ended"
+    if not order.setting:
+        return *no, "setting_off"
+
+    await act_as_tenant(db, grant.home_tenant_id)
+    account = (
+        await db.execute(select(Account).where(Account.id == grant.account_id).execution_options(populate_existing=True))
+    ).scalar_one_or_none()
+    roles, refused = await _standing(db, account, grant.credential_generation, grant.acting_tenant_id)
+    if refused is not None:
+        return *no, refused
+    # The grant's are the order's, so a role gained since the keep adds nothing until a renewal.
+    permissions = permissions_for(roles) & grant.permissions
+    if not permissions:
+        return *no, "no_permissions"
+    if await mfa.enrolment_required(db, account, roles, grant.acting_tenant_id, order.auth_method):
+        return *no, "second_factor_owed"
+    return account, permissions, None
 
 
 async def _authenticate_session(db: AsyncSession, request: Request, response: Response) -> Principal | None:
