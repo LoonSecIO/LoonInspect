@@ -24,7 +24,22 @@ export const findingsCopy = {
     macsFiltered: "Device filter applied",
     macsClear: "Clear device filter",
     numbersUnits: "The build figures count installed builds. The finding figures count one per Mac, app and finding at each Mac’s last inventory, so they will not match a sum of the rows above.",
-    numbersUnscoped: "These figures cover every Mac. The device filter above does not narrow them."
+    numbersUnscoped: "These figures cover every Mac. The device filter above does not narrow them.",
+    group: "Group",
+    groupApp: "By app",
+    groupBuild: "By build",
+    appsHint: "Apps on the most Macs first. A finding counts once per Mac and build, so a CVE in several builds counts in each.",
+    appsRule: "An app is listed once one of its findings has a severity. By build lists every build with a finding.",
+    colApp: "App",
+    colBuilds: "Installed builds",
+    builds: (count: number) => `${count} ${count === 1 ? "build" : "builds"}`,
+    buildsFailed: "This app’s builds could not be read. Close the row and open it again.",
+    appsFailed: "The list of apps could not be read. Reload the page to try again.",
+    appsNoMatch: "No app with findings matches that search.",
+    appsNoRows: "No app matches this filter.",
+    appsNone: "No app the fleet carries has a finding with a severity in this corpus.",
+    appsByBuild: (count: number, shown: string) => `No app is listed here, but By build lists ${shown} ${count === 1 ? "build" : "builds"}.`,
+    appsFewer: "Show the first 10"
   },
   de: {
     clean: "Builds ohne Funde",
@@ -52,6 +67,23 @@ export const findingsCopy = {
     macsFiltered: "Gerätefilter aktiv",
     macsClear: "Gerätefilter entfernen",
     numbersUnits: "Die Build-Zahlen zählen installierte Builds. Die Fund-Zahlen zählen je Mac, App und Fund zum Zeitpunkt der letzten Inventur des jeweiligen Macs und entsprechen daher nicht der Summe der Zeilen oben.",
-    numbersUnscoped: "Diese Zahlen gelten für alle Macs. Der Gerätefilter oben schränkt sie nicht ein."
+    numbersUnscoped: "Diese Zahlen gelten für alle Macs. Der Gerätefilter oben schränkt sie nicht ein.",
+    group: "Gruppierung",
+    groupApp: "Nach App",
+    groupBuild: "Nach Build",
+    appsHint: "Apps auf den meisten Macs zuerst. Ein Fund zählt einmal je Mac und Build, eine CVE in mehreren Builds also für jeden Build.",
+    appsRule: "Eine App erscheint, sobald einer ihrer Funde einen Schweregrad hat. „Nach Build“ zeigt jeden Build mit einem Fund.",
+    colApp: "App",
+    colBuilds: "Installierte Builds",
+    builds: (count: number) => `${count} ${count === 1 ? "Build" : "Builds"}`,
+    buildsFailed: "Die Builds dieser App konnten nicht gelesen werden. Schließen Sie die Zeile und öffnen Sie sie erneut.",
+    appsFailed: "Die Liste der Apps konnte nicht gelesen werden. Laden Sie die Seite neu.",
+    appsNoMatch: "Keine App mit Funden passt zu dieser Suche.",
+    appsNoRows: "Keine App passt zu diesem Filter.",
+    appsNone: "Keine App im Bestand hat in diesem Korpus einen Fund mit Schweregrad.",
+    appsByBuild: (count: number, shown: string) => count === 1
+      ? "Hier ist keine App aufgeführt, „Nach Build“ zeigt aber einen Build."
+      : `Hier ist keine App aufgeführt, „Nach Build“ zeigt aber ${shown} Builds.`,
+    appsFewer: "Nur die ersten 10 anzeigen"
   }
 };
