@@ -32,8 +32,13 @@ def stored_answer(epoch: str | None):
     return and_(served(app.vuln_assessment, app.vuln_signature, epoch=epoch), *(v.is_not(None) for v in counts.values())), counts
 
 
-def application_rows(scope, app_scope: ApplicationScope, epoch: str | None, *, app_hashes=None, now=None):
-    """One row per app, counting a repeated path only once per device/build."""
+def application_rows(scope, app_scope: ApplicationScope, epoch: str | None, *, app_hashes=None, now=None, any_finding=False):
+    """One row per app, counting a repeated path only once per device/build.
+
+    `any_finding` keeps an app with at least one finding on an assessed build, in a severity band or
+    in none. It is the list's own question and not part of `ApplicationScope`, which a patch plan
+    stores: asking for all four bands is not the same question, because a finding the corpus carries
+    with no severity is in `total` and in no band."""
     app = InstalledApp
     known, counts = stored_answer(epoch)
     builds = select(
@@ -75,7 +80,18 @@ def application_rows(scope, app_scope: ApplicationScope, epoch: str | None, *, a
         grouped = grouped.having(or_(*(func.sum(b.c[band]).filter(b.c.assessed) > 0 for band in set(app_scope.severities))))
     if app_scope.has_kev:
         grouped = grouped.having(func.sum(b.c.kev).filter(b.c.assessed) > 0)
+    if any_finding:
+        grouped = grouped.having(func.sum(b.c.total).filter(b.c.assessed) > 0)
     return grouped
+
+
+def exposure_order(rows) -> tuple:
+    """`ORDER BY` for `application_rows` under `order=exposure`: on KEV first, then the most findings,
+    then the most Macs. Findings come before Macs because `device_count` is every Mac carrying the
+    app, a clean build included, while a finding is already counted once per Mac and build. An app
+    with no assessed build has no counts; its `kev` is NULL and it sorts after every app that has
+    an answer, where DESC alone would put it first."""
+    return ((rows.c.kev > 0).desc().nulls_last(), rows.c.total.desc(), rows.c.device_count.desc(), rows.c.name, rows.c.app_hash)
 
 
 def risk_output(row, *, available: bool) -> ApplicationRisk:
