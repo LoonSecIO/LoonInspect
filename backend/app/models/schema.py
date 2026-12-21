@@ -1297,6 +1297,14 @@ class Account(Base):
     # does not carry this one — so a credential committed after the containment, by a sign-in
     # or a mint that authenticated before it, is ended with the rest (app.core.auth).
     credential_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), default=0)
+    # Written by two routes only, an administrator's removal of this account's second factor
+    # (`DELETE /api/accounts/{id}/mfa`) and of its passkeys (`DELETE /api/accounts/{id}/passkeys`):
+    # each ended every session the account had, and this is the latest moment any of those was
+    # made. Null until one of them runs. It is not a record of every act that ends sessions: a
+    # sign-out, a disable, a password reset or change, and a person's own removal of a passkey
+    # do not write it. A standing order kept or last renewed from a session made at or before
+    # it is held until its author renews it from a new sign-in (`app.core.auth.order_standing`).
+    sessions_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     identities: Mapped[list[AuthIdentity]] = relationship(back_populates="account", cascade="all, delete-orphan", lazy="selectin")
     roles: Mapped[list[AccountRole]] = relationship(back_populates="account", cascade="all, delete-orphan", lazy="selectin")
@@ -2679,9 +2687,10 @@ class AgentOrder(Base):
 
     Kept from a run of that person's that had just ended `answered`, never from typed text
     (`app.agent.orders`). The row is what stands in for a sign-in when nobody is signed in: the
-    account, its home organization, and how that session had signed in, the credential generation
-    and the read permissions as they stood at the keep or the last renewal. `last_answer` is the
-    checked facts of the last run that ended `answered`, which the next one is compared with.
+    account, its home organization, and how that session had signed in, when that session was
+    made, the credential generation and the read permissions as they stood at the keep or the
+    last renewal. `last_answer` is the checked facts of the last run that ended `answered`, which
+    the next one is compared with.
     `last_answer_permissions` is what that run read with, which can be less than `permissions`; a
     read of the answer refuses a person who no longer holds all of it.
 
@@ -2705,6 +2714,10 @@ class AgentOrder(Base):
     # How the session that kept or last renewed it had signed in, as `UserSession.auth_method` holds it:
     # what the second-factor rule asks of a sign-in, kept because an order's run has no session to ask.
     auth_method: Mapped[str] = mapped_column(String(32))
+    # When that session was made, as `UserSession.created_at` holds it: what an administrator's
+    # removal of the author's second factor or passkeys is compared with (`Account.sessions_ended_at`),
+    # kept because the session's own row goes a day after it ends.
+    session_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     credential_generation: Mapped[int] = mapped_column(Integer)
     permissions: Mapped[list] = mapped_column(JSONB)  # the most a run of this order may read with
     state: Mapped[str] = mapped_column(String(16), default="active")
