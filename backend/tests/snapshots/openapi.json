@@ -17037,7 +17037,7 @@
     },
     "/api/applications": {
       "get": {
-        "description": "Applications and known vulnerability findings within the selected device population.\n\nSeverity selections match any selected band; KEV and name narrow that result further.\nTotals count findings once per device/build, not unique CVEs across different builds.\nUnknown builds contribute no zeroes to the average over assessed devices. Filters and\npagination share one repeatable-read aggregate, including when a page has no rows.",
+        "description": "Applications and known vulnerability findings within the selected device population.\n\nSeverity selections match any selected band; KEV and name narrow that result further.\n`hasFindings` keeps an app with at least one finding on an assessed build, whether or not\nthe finding has a severity band, which selecting every band does not. `order=exposure`\nlists apps with a KEV finding first, then by findings, then by devices; the default is\nby devices. Without vulnerability data that order has nothing to rank by and falls back\nto devices, while a filter is refused.\nTotals count findings once per device/build, not unique CVEs across different builds.\nUnknown builds contribute no zeroes to the average over assessed devices. Filters and\npagination share one repeatable-read aggregate, including when a page has no rows.",
         "operationId": "list_applications_api_applications_get",
         "parameters": [
           {
@@ -17108,6 +17108,30 @@
               "default": false,
               "title": "Haskev",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hasFindings",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Hasfindings",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "devices",
+              "enum": [
+                "devices",
+                "exposure"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           },
           {

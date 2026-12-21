@@ -142,20 +142,24 @@ async def test_reader_and_attempt_deadlines(db, admin, click, monkeypatch, deadl
 
 
 @pytest.mark.parametrize(("method", "stall"), [("GET", True), ("POST", True), ("POST", False)])
-async def test_sources_withdrawn_in_flight(db, admin, click, monkeypatch, method, stall):  # noqa: F811
+async def test_sources_withdrawn_in_flight(db, admin, click, monkeypatch, deadlines, method, stall):  # noqa: F811
     target, provider = click
     sources = [] if method == "GET" else ["change_log", "definitions"]
     provider.body = _reply('{"summary":"Previous inventory was available.","inference":"Earlier inventory may explain this."}')
+    budget = 30
 
+    # A stalled exchange spends the call's whole budget once the sources are withdrawn. At
+    # 0.5 s the budget also raced the work before the exchange, and with a starved database it
+    # ended before the provider was asked, so nothing was withdrawn (measured 2026-12-18).
     async def withdraw(req):
         if req.method == method:
             updated = await admin.put(URL + "/settings", json={"enabled": True, "provider": "apple_fm", "sources": sources})
             assert updated.status_code == 200
             if stall:
-                await asyncio.sleep(3)
+                await deadlines.spend(budget)
 
     provider.on_exchange = withdraw
-    monkeypatch.setattr(explain, "CALL_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(explain, "CALL_TIMEOUT_SECONDS", budget)
     answer = (await admin.post(URL, json=target)).json()
     assert answer["summary"] is answer["inference"] is answer["omittedFacts"] is None
     assert set(answer["omittedSources"]) == {"inventory", "change_log", "definitions"} - set(sources)

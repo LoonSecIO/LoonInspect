@@ -178,3 +178,103 @@ it("words the section cards for a Mac nothing assesses and no connection scopes"
   expect(cards.getByText(en.devices.detail.changes.noConnection)).toBeTruthy();
   expect(cards.queryByText(en.devices.detail.changes.loading)).toBeNull();
 });
+
+// A Mac's page keeps the operator's place in its address (#1196, #1163), tested here on the app's own router, whose
+// entries are the window's history: Device history's page and observation, and the installed apps' order.
+function signIn() {
+  const user: AuthUser = { id: "reader", email: "reader@example.test", displayName: "Reader", roles: ["viewer"],
+    permissions: [PERMISSIONS.DEVICE_READ, PERMISSIONS.APP_READ, PERMISSIONS.DEVICE_SYNC],
+    tenant: { id: "org-a", name: "A", slug: "a" }, tenants: [], isBreakGlass: false, mfaEnrolmentRequired: false };
+  useAuthStore.setState({ status: "authenticated", user });
+}
+/** Fourteen recorded states, newest first: two timeline pages, answered by the page asked for. */
+function serveHistory(record: Parameters<typeof serve>[0] = {}) {
+  serve(record);
+  const rest = vi.mocked(apiRequest).getMockImplementation()!;
+  const state = (n: number) => ({ id: `p${n}`, kind: "inventory", observedAt: `2026-11-${n + 10}T12:00:00Z`, collectedAt: `2026-11-${n + 10}T18:00:00Z` });
+  const states = Array.from({ length: 14 }, (_, i) => state(14 - i));
+  vi.mocked(apiRequest).mockImplementation(async (path: string, options?: Parameters<typeof apiRequest>[1]) => {
+    const query = new URLSearchParams(path.split("?")[1]);
+    if (path.startsWith("/devices/1/history?")) {
+      const page = Number(query.get("page"));
+      return { items: states.slice((page - 1) * 12, page * 12), hasMore: states.length > page * 12, page };
+    }
+    if (path.startsWith("/devices/1/history/point?")) return { ...states.find((s) => s.id === query.get("point")), spanId: "span", values: [],
+      choices: [], baseline: false, assessment: null, summary: { status: "unavailable", text: null, provider: null, reason: null } };
+    if (path === "/devices/1/refresh") return { jobId: "job", outcome: "updated" };
+    return rest(path, options);
+  });
+  return (n: number) => `${en.deviceHistory.observed}: ${new Date(state(n).observedAt).toLocaleString("en")} ·`;
+}
+const pressedDots = () => screen.getAllByRole("button", { pressed: true }).map((dot) => dot.getAttribute("aria-label"));
+const asked = (start: string) => vi.mocked(apiRequest).mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith(start));
+
+it("keeps the apps' order in the address: a press pushes one entry that keeps the entry's state, and Back and Forward follow it", async () => {
+  signIn();
+  serve({ apps: [{ ...editor, patchState: "latest" }, { ...editor, id: 6, name: "Writer.app", appHash: "writer", patchState: "behind" }] });
+  const results = { inventoryResults: { pathname: "/devices", search: "?q=Synthetic" } };
+  window.history.replaceState({ usr: results, key: "arrived", idx: 0 }, "", "/devices/1?appsOrder=name");
+  app();
+  const box = () => screen.getByRole("checkbox", { name: en.devices.detail.apps.orderByPatch }) as HTMLInputElement;
+  const order = () => screen.getAllByRole("link", { name: /\.app$/ }).map((link) => link.textContent);
+  await screen.findByRole("link", { name: editor.name });
+  expect([box().checked, order()]).toEqual([false, ["Editor.app", "Writer.app"]]); // Only `patch` is the patch-state order.
+  const entries = window.history.length;
+  fireEvent.click(box());
+  await waitFor(() => expect(box().checked).toBe(true));
+  expect([window.location.search, order(), window.history.state.usr, window.history.length - entries])
+    .toEqual(["?appsOrder=patch", ["Writer.app", "Editor.app"], results, 1]);
+  const traverse = (by: -1 | 1) => act(async () => {
+    const popped = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+    window.history.go(by);
+    await popped;
+  });
+  await traverse(-1);
+  expect([window.location.search, box().checked, order(), window.history.state.usr]).toEqual(["?appsOrder=name", false, ["Editor.app", "Writer.app"], results]);
+  await traverse(1);
+  expect([window.location.search, box().checked, order()]).toEqual(["?appsOrder=patch", true, ["Writer.app", "Editor.app"]]);
+  fireEvent.click(box()); // Unticked, the address says nothing of the order: by name is the page as it opens.
+  await waitFor(() => expect(box().checked).toBe(false));
+  expect([window.location.search, window.history.state.usr]).toEqual(["", results]);
+});
+
+it("keeps Device history's place through Update this device", async () => {
+  signIn();
+  const label = serveHistory();
+  window.history.replaceState(null, "", "/devices/1?historyPage=2&historyPoint=p1");
+  app();
+  await waitFor(() => expect(pressedDots()).toEqual([expect.stringContaining(label(1))]));
+  const entries = window.history.length;
+  fireEvent.click(screen.getByRole("button", { name: en.devices.detail.updateDevice }));
+  // The card is a fresh one after the update, and reads the same place again from the address.
+  await waitFor(() => expect(asked("/devices/1/history?")).toEqual(["/devices/1/history?page=2", "/devices/1/history?page=2"]));
+  await waitFor(() => expect(pressedDots()).toEqual([expect.stringContaining(label(1))]));
+  expect([window.location.search, window.history.length - entries, screen.getByText(en.deviceHistory.historical).tagName])
+    .toEqual(["?historyPage=2&historyPoint=p1", 0, "SPAN"]);
+});
+
+it("takes a press again after a Back that lands before the router has rendered the press", async () => {
+  signIn();
+  serveHistory({ apps: [editor] });
+  window.history.replaceState(null, "", "/devices/1");
+  app();
+  const older = () => screen.getByRole("button", { name: en.deviceHistory.older });
+  const box = () => screen.getByRole("checkbox", { name: en.devices.detail.apps.orderByPatch }) as HTMLInputElement;
+  await screen.findByRole("link", { name: en.deviceHistory.evidence });
+  // The router takes the push and the pop together and arrives on the entry it is already showing, so nothing
+  // below it renders again. The Back itself frees the control: waiting for a new entry, it would stay deaf.
+  const pressThenBack = (control: HTMLElement) => act(async () => {
+    const popped = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+    fireEvent.click(control);
+    window.history.back();
+    await popped;
+  });
+  await pressThenBack(older());
+  expect(window.location.search).toBe("");
+  fireEvent.click(older());
+  await waitFor(() => expect(window.location.search).toBe("?historyPage=2"));
+  await pressThenBack(box());
+  expect(window.location.search).toBe("?historyPage=2");
+  fireEvent.click(box());
+  await waitFor(() => expect(window.location.search).toBe("?historyPage=2&appsOrder=patch"));
+});
