@@ -720,9 +720,9 @@ organization's orders. The grant is made from the row: the author's account and 
 credential generation the order holds, and the order's permissions cut to the seven. The checks
 below are then asked once before anything is registered, so no grant is made that its first read
 would refuse. A refusal raises `OrderNotGranted` with the check's word, logs `standing order's
-run not started: …`, registers nothing and writes no audit record. The worker that calls this is
-separate work. Until it exists nothing in the application starts an order's run, and
-`tests/test_run_grant_order.py` fails if any other module names the entry.
+run not started: …`, registers nothing and writes no audit record. The standing orders' worker
+(`app/agent/worker.py`) is its one caller, and `tests/test_run_grant_order.py` fails if any other
+module names the entry.
 
 *What it holds.* What a person's grant holds, with the order's id where the session's id is and
 no session. Its permissions are the order's, cut to what the author holds when the run begins. A
@@ -834,8 +834,7 @@ feature-flag registry and is off until an administrator turns it on under **Sett
 Flags**; while it is off, every order's run is refused with `setting_off`. The routes that keep
 and renew an order read the same key. A person's own question does not read it.
 
-**Not here.** The page that shows a run is separate work, and so is the worker that runs a
-standing order. A grant lives in the memory of the
+**Not here.** The page that shows a run is separate work. A grant lives in the memory of the
 process that runs its run, and the run's reads are made inside that process, so nothing here is
 shared between workers and nothing outlives a restart: a run cut off with its process reads as
 interrupted once its grant's lifetime has passed.

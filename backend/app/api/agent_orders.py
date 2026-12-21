@@ -232,7 +232,9 @@ def _labels(state_reason: str | None, last_outcome: str | None) -> dict[str, str
     reason = orders.REASONS.get(state_reason) if state_reason else None
     return {
         "state_label": reason[1] if reason else None,
-        "last_outcome_label": agent_runs.LABELS.get(last_outcome) if last_outcome else None,
+        "last_outcome_label": (orders.OUTCOMES.get(last_outcome) or agent_runs.LABELS.get(last_outcome))
+        if last_outcome
+        else None,
     }
 
 

@@ -24,7 +24,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import ValidationError
 
 from app import main
-from app.agent import findings, orders, run
+from app.agent import findings, orders, run, worker
 from app.agent import runs as agent_runs
 from app.api import agent as run_routes
 from app.api import agent_orders as routes
@@ -240,6 +240,9 @@ def test_a_page_that_names_another_organization_is_refused_and_one_that_names_no
 
 # --- The switch ----------------------------------------------------------------------------------
 
+# What the registry and the flags document say the switch does, now that the worker asks again.
+SAYS_IT_RUNS = "While it is on, each kept question is asked again every 24 hours as the person who kept it"
+
 
 @pytest.mark.asyncio
 async def test_the_switch_is_a_registry_key_and_the_grant_reads_the_same_text() -> None:
@@ -247,8 +250,8 @@ async def test_the_switch_is_a_registry_key_and_the_grant_reads_the_same_text() 
     assert key == "agent_standing_orders" == run_grant.ORDER_SETTING, "the switch on the page is the row the grant reads"
     entry = feature_flags.FEATURE_FLAG_REGISTRY[key]
     assert entry["label"] == "Standing orders"
-    # True of this build, and the worker's change takes the sentence out.
-    assert entry["description"].endswith("In this build nothing asks a kept question again.")
+    # The worker asks a kept question again while the switch is on, and the sentence says so.
+    assert SAYS_IT_RUNS in entry["description"] and "nothing asks a kept question again" not in entry["description"]
 
     class Asked:
         async def scalar(self, statement):
@@ -384,6 +387,7 @@ def _row(**values: Any) -> AgentOrder:
         "expires_at": now + timedelta(days=29),
         "next_run_at": now + timedelta(hours=3),
         "claimed_until": now + timedelta(minutes=3),
+        "stopped_at": None,
         "ask_again": True,
         "last_run_id": uuid.uuid4(),
         "last_outcome": "answered",
@@ -425,6 +429,10 @@ def test_an_orders_shape_has_no_answer_no_permission_and_no_credential() -> None
         said = routes._shown(_row(state=state, state_reason=reason))
         assert (said.state, said.state_reason, said.state_label) == (state, reason, sentence)
     for outcome, label in agent_runs.LABELS.items():
+        assert routes._shown(_row(last_outcome=outcome)).last_outcome_label == label
+    # A word no run wrote: the budget had no room, so the order was not run.
+    assert set(orders.OUTCOMES).isdisjoint(agent_runs.LABELS)
+    for outcome, label in orders.OUTCOMES.items():
         assert routes._shown(_row(last_outcome=outcome)).last_outcome_label == label
     new = routes._shown(_row(last_outcome=None, last_run_id=None, last_run_at=None, renewed_at=None))
     assert (new.last_outcome, new.last_outcome_label, new.last_run_id, new.last_run_at, new.renewed_at) == (None,) * 5
@@ -747,10 +755,30 @@ def test_the_routes_name_neither_table() -> None:
 
 
 def test_the_audit_names_are_the_ruled_ones_and_a_refusal_writes_none() -> None:
-    ruled = ("agent.order.created", "agent.order.renewed", "agent.order.stopped", "agent.order.deleted")
-    named = (*("AGENT_ORDER_CREATED", "AGENT_ORDER_RENEWED"), *("AGENT_ORDER_STOPPED", "AGENT_ORDER_DELETED"))
+    ruled = ("agent.order.created", "agent.order.renewed", "agent.order.stopped", "agent.order.deleted", "agent.order.paused")
+    named = (
+        *("AGENT_ORDER_CREATED", "AGENT_ORDER_RENEWED"),
+        *("AGENT_ORDER_STOPPED", "AGENT_ORDER_DELETED"),
+        "AGENT_ORDER_PAUSED",
+    )
     assert tuple(getattr(AuditAction, name) for name in named) == ruled
     assert {str(action) for action in AuditAction if action.startswith("agent.order.")} == set(ruled)
+    # The worker's pause is written in one place, by the worker, and holds ids and words only.
+    paused = [
+        node
+        for node in ast.walk(ast.parse(inspect.getsource(worker)))
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "audit"
+    ]
+    assert [ast.unparse(call.args[0]) for call in paused] == ["AuditAction.AGENT_ORDER_PAUSED"]
+    assert "AGENT_ORDER_PAUSED" not in inspect.getsource(routes)
+    assert {keyword.arg for keyword in paused[0].keywords} == {
+        "target_type",
+        "target_id",
+        "reason",
+        "author_account_id",
+        "run_id",
+    }
+    assert not any(word in ast.unparse(paused[0]) for word in ("question", "answer"))
     # Each is written by one route, after the module's write returned, and nothing a record names is the question.
     source = inspect.getsource(routes)
     for name, endpoint in (
@@ -779,14 +807,15 @@ def test_the_two_documents_name_the_switch_each_audit_action_and_each_key_a_reco
     ]
     cells = [cell.strip() for cell in row.strip("|").split("|")]
     assert cells[1:4] == ["area switch", "#1169", "off"] and "`app/api/agent_orders.py`" in cells[4]
-    # True of this build: the change that starts an order's runs takes the sentence out, here and in the registry.
-    assert "In this build nothing asks a kept question again." in cells[5]
+    # The row says what the registry says: while the switch is on, a kept question is asked again.
+    assert SAYS_IT_RUNS in re.sub(r"\s+", " ", cells[5])
 
     vocabulary = re.sub(r"\s+", " ", (docs / "splunk-wire-vocabulary.md").read_text())
     section = vocabulary.split("### Standing order audit actions (#1169)", 1)[1]
     written = [
         node
-        for node in ast.walk(ast.parse(inspect.getsource(routes)))
+        for module in (routes, worker)
+        for node in ast.walk(ast.parse(inspect.getsource(module)))
         if getattr(getattr(node, "func", None), "id", "") == "audit"
     ]
     actions = {str(getattr(AuditAction, call.args[0].attr)) for call in written}

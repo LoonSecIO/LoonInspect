@@ -5,8 +5,13 @@ word, the checked answer and the tool calls the model asked for. No tool result 
 of the model's turns.
 
 **Who reads a row.** The database's policy knows the organization and not the person. So `read` is
-the only read of the table, and it takes the account: a caller gets its own run or nothing.
+the only read of a row, and it takes the account: a caller gets its own run or nothing. The one
+other read is `order_tokens`, a sum over standing orders' rows that hands out a number and no row.
 `tests/agent/test_agent_runs.py` fails when another module under `app/` names the table.
+
+**A standing order's run** is a row of its author's, with `order_id` naming the order
+(`app.agent.worker`). Its author reads and stops it as their own. Nobody asked it, so its end record
+is the system's for the organization, as its start record is, and names the order and its author.
 
 **One ending.** `finish` and `end` write only while `outcome` is NULL, so the first ending holds: a
 stop that lands after the run returned changes nothing, and neither does the reverse. A run that
@@ -27,6 +32,9 @@ Each write commits, because another request's session reads the row.
 moment it may start until its task is done. One on a pod (ruled 2026-12-20), and no queue: `take`
 refuses the next at once. The count is this process's own, as the model door's is; a second web
 container counts its own. `stop` and `stop_all` cancel the task and say which word the row gets.
+A standing order's run takes the same place (`take_for_order`, ruled 2026-12-21) and never counts as
+its author's own, so whoever asks meanwhile, its author included, is told the agent is answering
+another question.
 """
 
 from __future__ import annotations
@@ -38,14 +46,14 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.run import INTERNAL_ERROR, INTERNAL_ERROR_LABEL, OUTCOMES, Run
+from app.agent.run import INTERNAL_ERROR, INTERNAL_ERROR_LABEL, MAX_INPUT_TOKENS, OUTCOMES, Run
 from app.core import run_grant
 from app.core.audit import AuditAction, audit
-from app.core.context import Actor
+from app.core.context import Actor, system_actor_for
 from app.models.schema import AgentRun
 
 # Two endings that are not `run_question`'s: the person stopped the run, or the process that held it
@@ -80,10 +88,19 @@ def longest_run_seconds() -> float:
     return run_grant.lifetime_seconds()
 
 
-async def start(db: AsyncSession, run_id: uuid.UUID, *, account_id: str, question: str, permissions: Iterable[str]) -> None:
-    """Write the row of a run that is starting, in the session's organization. `permissions` is
-    what the run may read with."""
-    db.add(AgentRun(id=run_id, account_id=account_id, question=question, permissions=sorted(permissions)))
+async def start(
+    db: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    account_id: str,
+    question: str,
+    permissions: Iterable[str],
+    order_id: uuid.UUID | None = None,
+) -> None:
+    """Write the row of a run that is starting, in the session's organization, and commit it with
+    whatever the session holds. `permissions` is what the run may read with. `order_id` names the
+    standing order a run was started for; a person's question has none."""
+    db.add(AgentRun(id=run_id, account_id=account_id, question=question, permissions=sorted(permissions), order_id=order_id))
     await db.commit()
 
 
@@ -143,18 +160,29 @@ def record_end(
     email: str | None = None,
     model_calls: int = 0,
     tool_calls: int = 0,
+    order_id: uuid.UUID | None = None,
 ) -> None:
     """The audit record of a run's end, under the word and the counts its row holds. Its actor is
-    the person who asked, as on the start record. A settle knows them by their id alone: the
-    process that knew their address is gone."""
+    whoever is on the start record: the person who asked, or for a standing order's run the system
+    acting for the organization, with the order and its author named beside it. A settle knows the
+    person by their id alone: the process that knew their address is gone."""
+    if order_id is None:
+        actor, named = (
+            Actor(type="account", id=account_id, label=email or account_id, tenant_id=tenant_id, account_id=account_id),
+            {},
+        )
+    else:
+        actor = system_actor_for(tenant_id)
+        named = {"order_id": str(order_id), "author_account_id": account_id, "author": email or account_id}
     audit(
         AuditAction.AGENT_RUN_ENDED,
         outcome=outcome,
         target_type=run_grant.ACTOR_TYPE,
         target_id=str(run_id),
-        actor=Actor(type="account", id=account_id, label=email or account_id, tenant_id=tenant_id, account_id=account_id),
+        actor=actor,
         model_calls=model_calls,
         tool_calls=tool_calls,
+        **named,
     )
 
 
@@ -171,17 +199,30 @@ async def settle(db: AsyncSession, *, only: uuid.UUID | None = None) -> int:
         left = left.where(AgentRun.id == only)
     if _held:
         left = left.where(AgentRun.id.not_in(list(_held)))
-    ended = left.values(outcome=INTERRUPTED, finished_at=now).returning(AgentRun.id, AgentRun.tenant_id, AgentRun.account_id)
+    ended = left.values(outcome=INTERRUPTED, finished_at=now).returning(
+        AgentRun.id, AgentRun.tenant_id, AgentRun.account_id, AgentRun.order_id
+    )
     settled = (await db.execute(ended)).all()
     await db.commit()
-    for run_id, tenant_id, account_id in settled:
-        record_end(run_id, tenant_id, account_id, INTERRUPTED)
+    for run_id, tenant_id, account_id, order_id in settled:
+        record_end(run_id, tenant_id, account_id, INTERRUPTED, order_id=order_id)
     return len(settled)
 
 
 async def read(db: AsyncSession, run_id: uuid.UUID, account_id: str) -> AgentRun | None:
     """A person's own run in the session's organization, or None."""
     return await db.scalar(select(AgentRun).where(AgentRun.id == run_id, AgentRun.account_id == account_id))
+
+
+async def order_tokens(db: AsyncSession, since: datetime) -> int:
+    """The input tokens used by the standing orders' runs of the session's organization that
+    started at or after `since`. A row with no ending yet, and one `settle` ended with nothing of
+    what it did, counts as `run.MAX_INPUT_TOKENS`, the most a run may use: what it used is not
+    known. A person's rows never count. A number and no row: nothing of a run leaves here."""
+    unknown = or_(AgentRun.outcome.is_(None), and_(AgentRun.outcome == INTERRUPTED, AgentRun.provider == ""))
+    used = case((unknown, MAX_INPUT_TOKENS), else_=AgentRun.input_tokens)
+    summed = select(func.coalesce(func.sum(used), 0)).where(AgentRun.order_id.is_not(None), AgentRun.started_at >= since)
+    return int(await db.scalar(summed))
 
 
 async def purge(db: AsyncSession) -> int:
@@ -209,6 +250,7 @@ class Held:
     entered: bool = False  # the task ran its first line, so it writes its own ending
     stop_asked: bool = False  # a stop has cancelled the task; the next one only waits
     returned: bool = False  # the run returned or raised and its ending is being written; a stop only waits
+    order_id: uuid.UUID | None = None  # the standing order it runs for; a person's question has none
 
 
 class Busy(Exception):
@@ -229,7 +271,7 @@ def take(run_id: uuid.UUID, account_id: str, tenant_id: uuid.UUID) -> Held:
     """Take a place for a run that is about to start, or raise Busy. Nothing is awaited between
     the count and the entry, so two starts cannot both pass it."""
     held = list(_held.values())
-    mine = [run for run in held if run.account_id == account_id]
+    mine = [run for run in held if run.account_id == account_id and run.order_id is None]
     if len(mine) >= RUNS_A_PERSON:
         # A place without a task has no row yet, so its id would read as not found.
         here = [run.run_id for run in mine if run.tenant_id == tenant_id and run.task is not None]
@@ -237,6 +279,19 @@ def take(run_id: uuid.UUID, account_id: str, tenant_id: uuid.UUID) -> Held:
     if len(held) >= RUNS_A_POD or sum(1 for run in held if run.tenant_id == tenant_id) >= RUNS_AN_ORGANIZATION:
         raise Busy(own=False)
     _held[run_id] = taken = Held(run_id, account_id, tenant_id)
+    return taken
+
+
+def take_for_order(run_id: uuid.UUID, order_id: uuid.UUID, account_id: str, tenant_id: uuid.UUID) -> Held:
+    """Take a place for a standing order's run, or raise Busy, never as `own`. It counts against
+    the pod and the organization as a person's run does, and never as its author's own place: a
+    person who asks meanwhile, its author included, is told the agent is answering another
+    question, and is never handed this run's id. Nothing is awaited between the count and the
+    entry, as in `take`."""
+    held = list(_held.values())
+    if len(held) >= RUNS_A_POD or sum(1 for run in held if run.tenant_id == tenant_id) >= RUNS_AN_ORGANIZATION:
+        raise Busy(own=False)
+    _held[run_id] = taken = Held(run_id, account_id, tenant_id, order_id=order_id)
     return taken
 
 

@@ -35,7 +35,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Route
 
+from app.agent import orders as agent_orders
 from app.agent import runs as agent_runs
+from app.agent import worker as order_worker
 from app.alerts.service import purge_closed_alerts
 from app.api.accounts import router as accounts_router
 from app.api.agent import Refused as AgentRefused
@@ -496,11 +498,16 @@ async def run_cleanup() -> None:
 
     The agent's run records ride the same night on a clock of their own (#1169): `agent_runs.RETENTION_DAYS`
     from a run's start. A step of its own again.
+
+    So do standing orders an administrator stopped or that expired (#1169), with their findings,
+    `agent_orders.KEPT_AFTER` from the stop or the expiry. A step of its own as well: the worker passes
+    over an organization whose switch is off, and the days keep counting there.
     """
     for tenant_id in await operational_tenant_ids():
         await _forget_closed_cases(tenant_id)
         await _purge_change_log(tenant_id)
         await _tidy_agent_runs(tenant_id)
+        await _purge_agent_orders(tenant_id)
         async with tenant_job(tenant_id) as db:
             try:
                 purged = await purge_runs(db, settings.run_retention_days)
@@ -549,6 +556,26 @@ async def _tidy_agent_runs(tenant_id: uuid.UUID) -> None:
                 "count": purged,
                 "retention_days": agent_runs.RETENTION_DAYS,
             },
+        )
+
+
+async def _purge_agent_orders(tenant_id: uuid.UUID) -> None:
+    """The standing orders' step of the night (#1169): stopped and expired orders past their days go,
+    with their findings. A failure names the next check and keeps no other purge from its own."""
+    try:
+        async with tenant_job(tenant_id) as db:
+            purged = await agent_orders.purge(db)
+    except Exception:
+        logger.exception(
+            "standing order cleanup failed for this tenant; no stopped or expired order was deleted for it tonight and "
+            "they stay until a later night succeeds; check the database container is healthy (docker compose ps db)",
+            extra={"tenant_id": str(tenant_id)},
+        )
+        return
+    if purged:
+        logger.info(
+            "deleted stopped and expired standing orders",
+            extra={"tenant_id": str(tenant_id), "count": purged, "kept_days": agent_orders.KEPT_AFTER.days},
         )
 
 
@@ -736,6 +763,7 @@ async def _application_lifespan(app: FastAPI):
 
     summary_task = None
     history_task = None
+    order_task = None
     if settings.scheduler_enabled:
         scheduler.add_job(
             collections_tick,
@@ -806,6 +834,9 @@ async def _application_lifespan(app: FastAPI):
         # organization has the Fleet catalog flag on and only for titles installed there. A
         # loop rather than a job, so a slow title is never an overlapping run.
         history_task = asyncio.create_task(fleet_history_worker(), name="fleet_version_history")
+        # Standing orders (#1169): one pass a minute, at most one order's run in it, and the run
+        # itself awaited. A loop rather than a job, so a run is never cut by a tick's overlap rule.
+        order_task = asyncio.create_task(order_worker.run_worker(app), name="standing_orders")
         logger.info(
             "scheduler started",
             extra={
@@ -828,6 +859,8 @@ async def _application_lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.pause()
     await stop_held_runs(last=True)
+    # The standing orders' worker first, so it records its run's ending and owes the order once more.
+    await order_worker.stop(order_task)
     # An agent's run is a task and no request, so no drain waits for it: each ends here as
     # interrupted, with its grant.
     await agent_runs.stop_all()
