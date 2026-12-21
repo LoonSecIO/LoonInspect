@@ -44,6 +44,8 @@ macOS versions LoonInspect inventories and reports on, are unchanged.
 - **A newer macOS.** The app does not refuse one, because `LSMinimumSystemVersion` sets only the
   oldest. macOS 28 and later are unsupported until a release names them. Scope a deployment to 26
   and 27 by name: a minimum version alone includes every later release.
+  [`macos-jamf-deployment.md`](macos-jamf-deployment.md#which-macs) has a Jamf Pro group that names
+  them.
 
 ### Using the app on this Mac
 
@@ -707,6 +709,8 @@ property list:
 
 Before uploading the sample, put your organization's name in `PayloadOrganization` and give both
 `PayloadUUID`s new values (`uuidgen`). Scope it to the computers on which IT installs LoonInspect.
+[`macos-jamf-deployment.md`](macos-jamf-deployment.md) puts the profile beside the package, the
+policy and inventory, and says which of those steps have been run.
 
 **Checking a Mac.**
 

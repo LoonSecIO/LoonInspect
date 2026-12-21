@@ -12,6 +12,7 @@ from app.core.database import bound_tenant_id, session_for_tenant
 from app.core.tenancy import OPERATIONAL_TENANT_ID, get_tenant_id
 from app.models.schema import DeviceExtensionAttribute, ExplainSettings, MdmConnection
 from app.schemas.explain import AttributeRequest, ChangeRequest, GroupRequest
+from tests.deadline_fixtures import deadlines  # noqa: F401
 from tests.explain_reader_fixtures import attribute_subject, change_subject, group_subject, quarantine, wait_for_blocked_reader
 from tests.test_departure_db import connection  # noqa: F401
 from tests.test_tenant_switch_db import accounts, admin, pytestmark, second_tenant  # noqa: F401
@@ -86,7 +87,7 @@ async def test_row_wait_precedes_credential_and_missing_subject(db, admin, conne
 
 
 @pytest.mark.parametrize("stage", ["regex", "plain", "history"])
-async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkeypatch, stage):  # noqa: F811
+async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkeypatch, deadlines, stage):  # noqa: F811
     data = await attribute_subject(db, connection, {"id": "9", "name": "Filter"})
     db.add(DeviceExtensionAttribute(device_id=data["subject"]["deviceId"], definition_id="9", values=["x"], source="general"))
     await db.commit()
@@ -94,19 +95,32 @@ async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkey
     payload = AttributeRequest(**data, deviceScope=None if stage == "plain" else scope)
     await explain.save(explain.ExplainOptions(), db)
     prepare = explain_attribute.prepare_scope
+    budget, sleep = 80, text("SELECT pg_sleep(:seconds)")
+
+    # The read's budget ends while Postgres sleeps inside the statement, as it did at 0.3 s.
+    # That budget also raced the statements before the sleep, and with a starved database it
+    # ended inside one of them: `history` got the scope query's 408 (measured 2026-12-18). Now
+    # the budget is far longer than that work can take, and it is spent once the sleeping
+    # statement has gone to Postgres. The sleep stays shorter than the regex statement bound,
+    # so a read with no deadline of its own returns and fails the test.
+    async def sleep_in_postgres(reader):
+        await reader.execute(sleep, {"seconds": 0})  # prepared here, so the next run is one exchange
+        spent = asyncio.create_task(deadlines.spend(budget))  # runs when this task waits on Postgres
+        await reader.execute(sleep, {"seconds": 2})
+        await spent
 
     async def slow_scope(reader, criteria):
         await prepare(reader, criteria)
-        await reader.execute(text("SELECT pg_sleep(2)"))
+        await sleep_in_postgres(reader)
 
     async def slow_history(reader, *args):
-        await reader.execute(text("SELECT pg_sleep(2)"))
+        await sleep_in_postgres(reader)
 
     if stage == "history":
         monkeypatch.setattr(explain_attribute, "_last_change", slow_history)
     else:
         monkeypatch.setattr(explain_attribute, "prepare_scope", slow_scope)
-    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", 0.3)
+    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", budget)
     with pytest.raises(HTTPException if stage == "regex" else explain.LocalReadTimeout) as timeout:
         await read(db, admin, payload)
     if stage == "regex":

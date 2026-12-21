@@ -14,6 +14,9 @@ python3 "$macos/tests/test_maintenance_gate.py"
 python3 "$macos/tests/test_inventory_socket_trust.py"
 python3 "$macos/tests/test_mgmt_guards.py"
 python3 "$macos/tests/test_mgmt_pkg_build.py"
+# The two Jamf policy examples in macos/mgmt, run in sh and in dash against the same disposable fixtures, and
+# the lines and exit statuses docs/macos-jamf-deployment.md shows for them (#1118, #1129).
+python3 "$macos/tests/test_jamf_policy_examples.py"
 # The order of the app's build number, which Sparkle orders releases by (#1074).
 python3 "$macos/tests/test_build_number.py"
 # What build-app.sh stamps into Info.plist for each state of macos/update-feed.conf (#1087).
