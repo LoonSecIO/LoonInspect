@@ -17,7 +17,7 @@ It orchestrates the hybrid sync architecture (webhook ingestion plus scheduled *
 ## 🏗 Architecture
 
 The backend is structured to separate HTTP routing logic from Jamf sync logic. `app/mdm/`
-is Jamf-only by design (#79) — `factory.py` builds a `JamfClient` directly rather than
+is Jamf-only by design (#79) — `factory.py` returns a `JamfClient` directly rather than
 dispatching through an abstraction. A `provider` column and a credential-schema registry
 (`app/mdm/credentials.py`) are the seam a second MDM would plug into as a sibling
 vertical in this repo, not a class dropped into this package; see "MDM support" below.
@@ -39,7 +39,7 @@ backend/
     ├── baseline/           # Compliance baseline rules (docs/baseline-rules.yml) and the evidence report
     ├── ai/                 # The AI layer: providers, the bounded adapter door, the two prompt slots
     └── mdm/                # Jamf sync and diff logic
-        ├── factory.py      # Builds a JamfClient from a connection's stored credentials; api/connections.py and api/routes.py reach jamf/ only through it
+        ├── factory.py      # Forwards to jamf/ for a run's client, the held sign-in, Test connection and privileges; api/connections.py and api/routes.py import nothing from jamf/
         ├── collections.py  # What to read and when: the rows the minute tick claims
         ├── service.py      # Orchestrates one connection's sync: diffs inventory, then hands off to core's hashing and streaming
         ├── jamf/           # Jamf API client and payload normalizers

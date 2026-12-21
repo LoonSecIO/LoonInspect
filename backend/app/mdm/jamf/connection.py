@@ -1,19 +1,28 @@
-"""Jamf's half of Test connection: build the client, exchange a token, and say what came back (#1243).
+"""Jamf's side of a connection (#1243): a run's client, the held sign-in, and Jamf's half of Test connection.
 
-Moved out of the route (app.api.connections.test_connection), which keeps the half any provider shares:
-the URL refusal, the stored secret pinned to the stored URL, "Enter a client secret to test.", the audit
-record, stamping `last_successful_auth_at` and the response model. The route reaches this module only
-through app.mdm.factory. Every sentence, detail and audit reason here is the one the route used to write.
+Building the client and holding the sign-in moved here from app.mdm.factory, whose get_mdm_client and
+keep_sign_in forward to client_for_run and hold_sign_in. Test connection's half moved here from
+app.api.connections.test_connection, which keeps the half any provider shares: the URL refusal, the stored
+secret pinned to the stored URL, "Enter a client secret to test.", the audit record, stamping
+`last_successful_auth_at` and the response model. app.api.connections imports nothing from app.mdm.jamf; it
+calls check_token_exchange through app.mdm.factory.check_connection. Every sentence, detail and audit reason
+here is the one the route used to write.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
+from pydantic import ValidationError
 
+from app.mdm.credentials import CredentialUnusable, JamfCredentials, decoded_credentials, refusal_sentence
 from app.mdm.jamf.client import JamfClient
+from app.mdm.jamf.sign_in import SIGN_INS, HeldSignIn
+from app.models.schema import MdmConnection
+from app.schemas.payload import MdmProvider
 
 # How much of an upstream answer may come back to the caller. Small on purpose: 500
 # characters is more than every Jamf OAuth error body ("invalid_client" and friends are
@@ -104,3 +113,53 @@ async def check_token_exchange(base_url: str, client_id: str, client_secret: str
         message="Connected — received a short-lived access token.",
         detail=json.dumps(token_info, indent=2),
     )
+
+
+def client_for_run(connection: MdmConnection) -> JamfClient:
+    """A fresh client for one run, borrowing the connection's held sign-in. Behind app.mdm.factory.get_mdm_client."""
+    credentials = _credentials(connection)
+    build = _builder(connection, credentials)
+    return build(SIGN_INS.held_for(connection, credentials, build))
+
+
+def hold_sign_in(connection: MdmConnection) -> None:
+    """Hold the connection's sign-in without a run to serve. Behind app.mdm.factory.keep_sign_in."""
+    credentials = _credentials(connection)
+    SIGN_INS.held_for(connection, credentials, _builder(connection, credentials))
+
+
+def _credentials(connection: MdmConnection) -> JamfCredentials:
+    """The connection's credential, or a refusal in words.
+
+    This is the construction site #393 was filed against: a connection whose stored
+    credentials decrypt to `{}` reached `model_validate` and the sweep recorded pydantic's
+    two-paragraph report — a diagnostic that needs source code to read — into `runs.error`,
+    on every tick, for as long as the connection stayed active. The validation still
+    happens here, at the top of every sweep before a single request leaves; what changed is
+    what comes out of it.
+    """
+    try:
+        return JamfCredentials.model_validate(decoded_credentials(connection.credentials_encrypted))
+    except ValidationError as exc:
+        raise CredentialUnusable(refusal_sentence(MdmProvider(connection.provider), connection.name, exc)) from exc
+
+
+def _builder(connection: MdmConnection, credentials: JamfCredentials) -> Callable[[HeldSignIn | None], JamfClient]:
+    """A client factory over plain values. A held sign-in outlives the database session
+    that loaded the row, and its renewal builds clients long after — an ORM attribute read
+    then would be a detached-instance error, so nothing here reads the row lazily."""
+    base_url = connection.base_url
+    user_agent_override = connection.user_agent_override
+    client_id = credentials.client_id
+    client_secret = credentials.client_secret
+
+    def build(held: HeldSignIn | None = None) -> JamfClient:
+        return JamfClient(
+            base_url=base_url,
+            client_id=client_id,
+            client_secret=client_secret,
+            user_agent_override=user_agent_override,
+            held=held,
+        )
+
+    return build
