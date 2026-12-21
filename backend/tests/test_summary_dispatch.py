@@ -80,13 +80,20 @@ async def test_human_gets_the_next_slot_even_when_a_summary_was_already_queued(s
 
 async def test_cancelling_a_waiter_does_not_block_background_admission():
     slots = adapters._wire_slots()
+
+    async def interactive():
+        async with slots:
+            pytest.fail("all slots are still held")
+
     async with asyncio.timeout(2), slots:
         async with slots:
-            pending = asyncio.create_task(slots.acquire())
+            pending = asyncio.create_task(interactive())
             await asyncio.sleep(0)
+            assert slots.interactive_waiters == 1
             pending.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await pending
+            assert slots.interactive_waiters == 0
         async with slots.background():
             assert slots.locked()
 
