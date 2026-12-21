@@ -6,9 +6,9 @@ import type { RiskSeverity } from "@/features/devices/applicationsApi";
  *
  * The main list is grouped by app unless the address says `group=build`. One app is one row, read
  * from `GET /api/applications`, which is the read Devices › Applications draws: the two pages count
- * an app the same way, a finding once per Mac and build. That route narrows by severity band and by
- * KEV and by nothing else, so a list filter either has an exact meaning there or is a list of
- * builds, and `appQuery` is the one place that says which.
+ * an app the same way, a finding once per Mac and build. That route narrows by any finding, by
+ * severity band and by KEV and by nothing else, so a list filter either has an exact meaning there
+ * or is a list of builds, and `appQuery` is the one place that says which.
  */
 
 export type Grouping = "app" | "build";
@@ -21,6 +21,8 @@ export const groupingOf = (params: URLSearchParams): Grouping => (params.get("gr
 export interface AppQuery {
   severities: RiskSeverity[];
   hasKev: boolean;
+  /** An app with at least one finding, in a severity band or in none. */
+  hasFindings: boolean;
 }
 
 const BANDS: readonly RiskSeverity[] = ["critical", "high", "medium", "low"];
@@ -29,14 +31,16 @@ const BANDS: readonly RiskSeverity[] = ["critical", "high", "medium", "low"];
  *  meaning one grain up: outside the corpus, no findings, easily patchable and no Jamf fix path
  *  are each a statement about one build.
  *
- *  *With findings* asks for every band, because the route has no filter for *any finding*. A
- *  finding the corpus carries with no severity is in no band, so an app whose findings all lack one
- *  is not on this list; `appsEmptySays` and the line under the table are how the page says so. */
+ *  *With findings* asks for any finding and not for every band: a finding the corpus carries with
+ *  no severity is in no band, and an app whose findings all lack one belongs on this list as much
+ *  as its builds belong on the build list. A band, or KEV, is already a finding, so it is asked
+ *  alone. */
 export function appQuery(vuln: string, band: string | null, jamf: string | null): AppQuery | null {
   if (jamf !== null) return null;
   const one = BANDS.find((value) => value === band);
-  if (vuln === "findings") return { severities: one ? [one] : [...BANDS], hasKev: false };
-  if (vuln === "kev") return { severities: one ? [one] : [], hasKev: true };
+  const severities = one ? [one] : [];
+  if (vuln === "findings") return { severities, hasKev: false, hasFindings: one === undefined };
+  if (vuln === "kev") return { severities, hasKev: true, hasFindings: false };
   return null;
 }
 
@@ -46,7 +50,7 @@ export type AppsEmpty = "appsNoMatch" | "appsByBuild" | "appsNoRows" | "appsNone
  *  `builds` is how many builds the same filter and search list under By build, or `null` while that
  *  read is out. Where it lists some and this list has none, *no app has a finding* and *nothing
  *  matches that search* would both be false, so the sentence points at the list that has them. That
- *  is asked first because it is also what a search for a version meets: the build list searches
+ *  is asked first because it is what a search for a version meets: the build list searches
  *  versions and the by-app read matches name and bundle ID only. */
 export function appsEmptySays(searched: boolean, narrowed: boolean, builds: number | null): AppsEmpty {
   if (builds !== null && builds > 0) return "appsByBuild";

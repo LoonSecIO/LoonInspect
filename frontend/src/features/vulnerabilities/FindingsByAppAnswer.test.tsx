@@ -55,5 +55,5 @@ it("opens the build list for an applied answer, and By app is still one press aw
 
   fireEvent.click(screen.getByRole("button", { name: short.groupApp }));
   expect(await screen.findByText(short.appsNoRows)).toBeTruthy();
-  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: [], hasKev: true, page: 1, pageSize: 10 }]);
+  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: [], hasKev: true, hasFindings: false, order: "exposure", page: 1, pageSize: 10 }]);
 });
