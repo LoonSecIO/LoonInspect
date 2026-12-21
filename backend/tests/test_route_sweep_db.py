@@ -418,8 +418,10 @@ async def _tidy(rows: dict[str, dict], since: datetime) -> None:
 
     for tenant in rows.values():
         async with session_for_tenant(tenant["tenant_id"]) as db:
-            # The orders `_order` kept, and each one's run: an order the own lane deleted leaves its run behind.
-            await db.execute(delete(s.AgentOrder).where(s.AgentOrder.author_label == "route sweep"))
+            # Every order of the tenant's admin, and each one's run: an order the own lane deleted leaves its run
+            # behind. By account and not by `_order`'s label, so an order a failed run kept through the route goes too
+            # and the next run's keeps meet no limit.
+            await db.execute(delete(s.AgentOrder).where(s.AgentOrder.account_id == tenant["account_id"]))
             asked = s.AgentRun.account_id == tenant["account_id"], s.AgentRun.question == QUESTION
             await db.execute(delete(s.AgentRun).where(*asked))
             await db.execute(delete(s.ApplicationPatchPlan).where(s.ApplicationPatchPlan.title.like("route sweep%")))

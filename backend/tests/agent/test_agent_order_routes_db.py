@@ -102,6 +102,8 @@ NEEDS = (KEY, AGENT_FLAG, AI_FEATURES_FLAG)
 NEXT_SERIAL = "SYNENG008"
 MARK = "ZQ-ORDER-MARKER"
 NO_STORE = "no-store"
+# How long a test waits for a request that should be on its way, on a runner with other work. No passing run waits it out.
+PATIENCE = 60
 
 
 def _refusal(word: str) -> tuple[int, dict[str, str]]:
@@ -423,7 +425,9 @@ async def test_with_standing_orders_off_keep_and_renew_answer_409_and_the_other_
         assert (await _held(), _written()) == (before, records), "a refused keep or renewal wrote something"
 
         # What is kept is still read, by its author and by an administrator.
-        assert [order["id"] for order in (await asker.get(ORDERS)).json()["orders"]] == [mine["id"]]
+        listed = await asker.get(ORDERS)
+        assert listed.status_code == 200, "a person's own list reads no switch"
+        assert [order["id"] for order in listed.json()["orders"]] == [mine["id"]]
         [finding] = (await asker.get(f"{ORDERS}/{mine['id']}/findings")).json()["findings"]
         assert finding["kind"] == "changed"
         everyone = await asker.get(f"{ORDERS}/all")
@@ -503,9 +507,12 @@ async def test_a_personal_api_token_is_refused_on_each_of_the_seven(on) -> None:
     async with client() as caller:
         caller.headers["Authorization"] = f"Bearer {token}"
         assert (await caller.get("/api/devices", params={"pageSize": 1})).status_code == 200, "the token is good elsewhere"
+        # The reads on their own first: they are what would answer a token that got past the session check.
+        reads = [await caller.get(path) for path in (ORDERS, f"{ORDERS}/all", f"{ORDERS}/{mine['id']}/findings")]
+        assert [_said(answer) for answer in reads] == [_refusal("not_a_session")] * 3
         refused = await _each(caller, mine["id"], fresh)
     assert [_said(answer) for answer in refused] == [_refusal("not_a_session")] * 7
-    assert all(answer.headers["cache-control"] == NO_STORE for answer in refused)
+    assert all(answer.headers.get("cache-control") == NO_STORE for answer in refused)
     assert (await _held(), _written()) == (before, records)
     denied = [row for row in trail(HOME, "authz.denied") if row["metadata"].get("reason") == "session_only"]
     assert [(row["metadata"]["method"], row["target_id"]) for row in denied[-7:]] == [
@@ -582,7 +589,7 @@ async def test_a_page_of_another_organization_touches_nothing(on, second) -> Non
         before, records = await _held(), _written()
         refused = await _each(asker, mine["id"], fresh, **{"X-Expected-Tenant-ID": str(second)})
         assert [_said(answer) for answer in refused] == [_refusal("organization_changed")] * 7
-        assert all(answer.headers["cache-control"] == NO_STORE for answer in refused)
+        assert all(answer.headers.get("cache-control") == NO_STORE for answer in refused)
         assert (await _held(), _written()) == (before, records)
 
         # A page that names the session's own organization, or none, is answered.
@@ -756,9 +763,9 @@ async def _at_once(first, second) -> tuple[httpx.Response, httpx.Response, bool]
     orders._room = held
     one = asyncio.create_task(first())
     try:
-        await asyncio.wait_for(inside.wait(), 10)
+        await asyncio.wait_for(inside.wait(), PATIENCE)
         two = asyncio.create_task(second())
-        deadline = loop.time() + 10
+        deadline = loop.time() + PATIENCE
         while not two.done() and not await _waiting_for_a_lock():
             assert loop.time() < deadline, "the second keep neither answered nor waited"
             await asyncio.sleep(0.02)
@@ -888,6 +895,8 @@ async def test_a_renewal_is_refused_for_a_stopped_order_no_read_role_and_an_expi
         await change(update(AgentOrder).where(this).values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
         [shown] = (await asker.get(ORDERS)).json()["orders"]
         assert shown["expired"] is True and shown["state"] == "active"
+        [seen] = [row for row in (await admin.get(f"{ORDERS}/all")).json()["orders"] if row["id"] == expired["id"]]
+        assert seen["expired"] is True, "and the administrator's list says so too"
         newer = [await _keep(asker, on.asker_id) for _ in range(orders.PER_PERSON)]  # an expired order takes no place
         before, records = await _held(), _written()
         assert _said(await asker.post(f"{ORDERS}/{expired['id']}/renew")) == _refusal("person_limit")
@@ -956,7 +965,7 @@ async def test_another_persons_order_another_organizations_and_nobodys_answer_th
             assert [(answer.status_code, answer.content) for answer in answers] == [(404, _wire("no_order"))] * 3, (
                 f"{_own_three('{order_id}')[which]} with the switches {switches}"
             )
-            assert all(answer.headers["cache-control"] == NO_STORE for answer in answers)
+            assert all(answer.headers.get("cache-control") == NO_STORE for answer in answers)
         # An administrator's stop reaches another person's order here, and no other organization's.
         stops = [await asker.post(f"{ORDERS}/{order_id}/stop") for order_id in (elsewhere["id"], nobodys)]
         assert [(answer.status_code, answer.content) for answer in stops] == [(404, _wire("no_order_here"))] * 2
@@ -1371,4 +1380,4 @@ async def test_every_answer_of_the_seven_says_no_store(on) -> None:
         refused.append(await asker.post(ORDERS, json={"runId": await _run(on.asker_id)}))
         assert refused[-1].status_code == 409
         for answer in (*answers, *refused):
-            assert answer.headers["cache-control"] == NO_STORE, f"{answer.request.method} {answer.request.url.path}"
+            assert answer.headers.get("cache-control") == NO_STORE, f"{answer.request.method} {answer.request.url.path}"

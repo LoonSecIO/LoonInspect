@@ -194,13 +194,13 @@ def test_every_refusal_has_a_word_a_status_and_one_sentence_and_every_word_of_th
 
 @pytest.mark.asyncio
 async def test_a_refusals_body_is_the_sentence_and_its_word_and_is_not_stored() -> None:
-    assert main.app.exception_handlers[routes.Refused] is routes.refusal_response
+    assert main.app.exception_handlers.get(routes.Refused) is routes.refusal_response
     # Its own class: the run's handler, which can name a run that is still going, never answers for it.
     assert not issubclass(routes.Refused, run_routes.Refused) and not issubclass(run_routes.Refused, routes.Refused)
     for word, (status, sentence) in REFUSALS.items():
         answered = await routes.refusal_response(None, routes.Refused(word))
         assert (answered.status_code, json.loads(answered.body)) == (status, {"detail": sentence, "reason": word})
-        assert answered.headers["cache-control"] == "no-store"
+        assert answered.headers.get("cache-control") == "no-store"
 
 
 def test_a_token_is_refused_with_the_orders_sentence(monkeypatch) -> None:
@@ -227,13 +227,15 @@ def test_a_token_is_refused_with_the_orders_sentence(monkeypatch) -> None:
 
 
 def test_a_page_that_names_another_organization_is_refused_and_one_that_names_none_is_not() -> None:
+    # The organization the session acts in, which is not always its home.
     here = uuid.uuid4()
-    principal = SimpleNamespace(tenant_id=here)
+    principal = SimpleNamespace(tenant_id=here, home_tenant_id=uuid.uuid4(), acting_tenant_id=here)
     assert routes._same_organization(expected=here, principal=principal) is None
     assert routes._same_organization(expected=None, principal=principal) is None
-    with pytest.raises(routes.Refused) as refused:
-        routes._same_organization(expected=uuid.uuid4(), principal=principal)
-    assert (refused.value.status_code, refused.value.reason) == (409, "organization_changed")
+    for another in (uuid.uuid4(), principal.home_tenant_id):
+        with pytest.raises(routes.Refused) as refused:
+            routes._same_organization(expected=another, principal=principal)
+        assert (refused.value.status_code, refused.value.reason) == (409, "organization_changed")
 
 
 # --- The switch ----------------------------------------------------------------------------------
