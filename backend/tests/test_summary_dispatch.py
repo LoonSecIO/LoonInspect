@@ -3,7 +3,7 @@
 import asyncio
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -29,7 +29,7 @@ async def test_only_unstarted_jobs_can_move_and_lost_leases_remain_pinned():
     first, other = target(), target(Provider.apple_fm, "127.0.0.1")
     clock = datetime.now(UTC)
     db = SimpleNamespace(scalars=AsyncMock(return_value=[first.provider.value]))
-    job = SimpleNamespace(id=1, attempts=0, status="pending", correlation={"deviceMeta": {"source": "fixture"}})
+    job = SimpleNamespace(id=1, tenant_id="one", attempts=0, status="pending", correlation={"deviceMeta": {"source": "fixture"}})
     routes = [first, other]
     assert await dispatch.choose_target(db, job, routes, clock) is other
     assert await dispatch.choose_target(db, job, [first], clock) is None
@@ -46,6 +46,42 @@ async def test_only_unstarted_jobs_can_move_and_lost_leases_remain_pinned():
     assert not dispatch.still_eligible(job, routes)
     with pytest.raises(dispatch.RouteChanged):
         await dispatch.choose_target(db, job, routes, clock)
+
+
+async def test_refusal_is_scoped_to_tenant_and_socket_and_skips_do_not_extend_it(monkeypatch):
+    monkeypatch.setattr(dispatch, "_refused_until", {})
+    clock = datetime.now(UTC)
+    db = SimpleNamespace(scalars=AsyncMock(return_value=[]))
+    job = SimpleNamespace(id=1, tenant_id="one", attempts=0, status="pending", correlation={})
+    original = target()
+    alias = target(Provider.apple_fm)
+    moved = target(ip="192.168.20.11")
+    other_port = target()
+    other_port.address = (IP, 443)
+    dispatch.record_refusal(job, original, clock)
+    before = clock + timedelta(seconds=30, microseconds=-1)
+    assert await dispatch.choose_target(db, job, [alias], before) is None
+    assert await dispatch.choose_target(db, job, [moved], before) is moved
+    assert await dispatch.choose_target(db, job, [other_port], before) is other_port
+    assert await dispatch.choose_target(db, job, [alias], before, refused=moved) is None
+    job.tenant_id = "two"
+    assert await dispatch.choose_target(db, job, [original], before) is original
+    job.tenant_id = "one"
+    assert await dispatch.choose_target(db, job, [original], clock + timedelta(seconds=30)) is original
+    assert not dispatch._refused_until
+
+
+async def test_refusal_history_is_bounded_and_retains_the_most_recent_refusals(monkeypatch):
+    monkeypatch.setattr(dispatch, "_refused_until", {})
+    monkeypatch.setattr(dispatch, "_MAX_COOLDOWNS", 2)
+    clock = datetime.now(UTC)
+    job = SimpleNamespace(tenant_id="one")
+    first, second, third = (target(ip=f"192.168.20.{i}") for i in range(1, 4))
+    for service in (first, second, first, third):
+        dispatch.record_refusal(job, service, clock)
+    assert list(dispatch._refused_until) == [("one", first.address), ("one", third.address)]
+    dispatch.record_refusal(job, second, clock + timedelta(seconds=30))
+    assert list(dispatch._refused_until) == [("one", second.address)]
 
 
 @pytest.mark.parametrize("serial", [True, False])

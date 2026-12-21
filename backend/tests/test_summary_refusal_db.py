@@ -1,5 +1,6 @@
 """Only a proven pre-send refusal can move Automatic work to a different service."""
 
+import asyncio
 import os
 from datetime import timedelta
 
@@ -18,7 +19,7 @@ from app.models.schema import (
     InventorySummaryJob,
     InventorySummarySettings,
 )
-from app.summaries import service
+from app.summaries import dispatch, service
 from app.summaries.provenance import destination_id
 from tests.test_inventory_summary import snapshot
 from tests.test_inventory_summary_db import emit
@@ -61,6 +62,71 @@ def answer():
     return httpx.Response(200, json={"model": "reported", "choices": [{"message": {"content": "Chrome changed version."}}]})
 
 
+async def test_second_worker_skips_refused_endpoint_while_first_is_still_answering(summary_db, monkeypatch):
+    db, tenant = summary_db
+    first = await prepare(db, monkeypatch)
+    source = await emit(db, snapshot(version="3"))
+    await service.collect(db)
+    second = await db.scalar(select(InventorySummaryJob).where(InventorySummaryJob.source_id == source))
+    deadline = second.expires_at
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def send(request):
+        calls.append(request.url.host)
+        if request.url.host == APPLE:
+            refuse()
+        started.set()
+        await release.wait()
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        tasks.create_task(service.work_one(tenant, transport=transport))
+        await started.wait()
+        try:
+            assert not await service.work_one(tenant, transport=transport)
+        finally:
+            release.set()
+    await db.refresh(first)
+    await db.refresh(second)
+    assert calls == [APPLE, PRIVATE]
+    assert first.status == "completed"
+    assert (second.reason, second.attempts, second.expires_at) == ("waiting_for_service", 0, deadline)
+    clock = second.next_attempt_at
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(second)
+    assert calls == [APPLE, PRIVATE, PRIVATE]
+    assert (second.status, second.attempts, second.expires_at) == ("completed", 1, deadline)
+
+
+async def test_new_jobs_skip_only_until_thirty_seconds_after_the_actual_refusal(summary_db, monkeypatch):
+    db, tenant = summary_db
+    await prepare(db, monkeypatch)
+    origin = clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+
+    def send(request):
+        nonlocal clock
+        calls.append((request.url.host, (clock - origin).total_seconds()))
+        if len(calls) == 1:
+            clock += timedelta(seconds=2)
+            refuse()
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    for version, offset in (("3", 3), ("4", 31), ("5", 32), ("6", 33)):
+        clock = origin + timedelta(seconds=offset)
+        await emit(db, snapshot(version=version))
+        await service.collect(db)
+        assert await service.work_one(tenant, transport=transport)
+    assert calls == [(APPLE, 0), (PRIVATE, 2), (PRIVATE, 3), (PRIVATE, 31), (APPLE, 32), (APPLE, 33)]
+
+
 @pytest.mark.parametrize("discovery", [True, False])
 async def test_compatible_refusal_can_move_to_apple(summary_db, monkeypatch, discovery):
     db, tenant = summary_db
@@ -90,6 +156,71 @@ async def test_compatible_refusal_can_move_to_apple(summary_db, monkeypatch, dis
         "completed",
     )
     assert (await db.get(AIUsageWork, job.id)).provider == "apple_fm"
+    await emit(db, snapshot(version="3"))
+    await service.collect(db)
+    assert await service.work_one(tenant, transport=httpx.MockTransport(send))
+    assert calls[1:] == [(APPLE, "POST"), (APPLE, "POST")]
+
+
+async def test_refused_discovery_without_an_alternative_waits_without_sending_inventory(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch, discovery=True)
+    deadline, clock = job.expires_at, service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    apple = AIProviderConfig.provider == "apple_fm"
+    original = await db.scalar(select(AIProviderConfig.base_url).where(apple))
+    await db.execute(update(AIProviderConfig).where(apple).values(base_url="https://8.8.8.8/v1"))
+    await db.commit()
+    calls = []
+
+    def send(request):
+        calls.append((request.url.host, request.method))
+        if request.url.host == PRIVATE:
+            refuse()
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.status, job.attempts, job.reason, job.expires_at) == ("pending", 0, "waiting_for_service", deadline)
+    clock = job.next_attempt_at
+    assert not await service.work_one(tenant, transport=transport)
+    assert calls == [(PRIVATE, "GET")]
+    await db.execute(update(AIProviderConfig).where(apple).values(base_url=original))
+    await db.commit()
+    await db.refresh(job)
+    clock = job.next_attempt_at
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [(PRIVATE, "GET"), (APPLE, "POST")]
+    assert (job.status, job.attempts, job.expires_at) == ("completed", 1, deadline)
+
+
+async def test_late_discovery_refusal_does_not_release_an_expired_lease(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch, discovery=True)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    eligible = service.eligible_targets
+
+    async def compatible_first(session):
+        return tuple(reversed(await eligible(session)))
+
+    def send(request):
+        nonlocal clock
+        assert (request.url.host, request.method) == (PRIVATE, "GET")
+        clock += timedelta(minutes=2)
+        refuse()
+
+    monkeypatch.setattr(service, "eligible_targets", compatible_first)
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.status, job.provider, job.attempts) == ("processing", "openai_compatible", 0)
+    assert job.correlation.get("automaticRoute")
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.provider, job.reason, job.attempts) == ("openai_compatible", "waiting_for_service", 0)
 
 
 async def test_busy_alternative_releases_before_second_refusal(summary_db, monkeypatch):
@@ -181,7 +312,6 @@ async def test_uncertain_delivery_or_ineligible_route_never_switches(summary_db,
     db, tenant = summary_db
     job = await prepare(db, monkeypatch, automatic=case != "manual", other="8.8.8.8" if case == "hosted" else PRIVATE)
     if case == "lease":
-        from app.summaries import dispatch
         from app.summaries.eligibility import eligible_targets
 
         dispatch.pin_target(job, (await eligible_targets(db))[0])
@@ -208,6 +338,7 @@ async def test_uncertain_delivery_or_ineligible_route_never_switches(summary_db,
     assert await service.work_one(tenant, transport=transport)
     await db.refresh(job)
     assert calls == [APPLE]
+    assert ((tenant, (APPLE, 1976)) in dispatch._refused_until) == (case in ("hosted", "lease"))
     if case == "access":
         assert job.status == "failed"
         return
@@ -258,3 +389,9 @@ async def test_second_choice_rechecks_current_policy_and_bounds_attempts(summary
             assert await service.work_one(tenant, transport=transport)
             await db.refresh(job)
             assert job.status == "failed" and job.attempts == len(calls) == 3
+            # The terminal refusal also cools the second socket. A fresh
+            # job can try Apple again but must skip the second service.
+            await emit(db, snapshot(version="3"))
+            await service.collect(db)
+            assert await service.work_one(tenant, transport=transport)
+            assert calls == [APPLE, PRIVATE, PRIVATE, APPLE]
