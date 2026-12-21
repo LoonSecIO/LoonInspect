@@ -426,8 +426,12 @@ async def _work_one(tenant_id, answered, transport):
                 await finish(db, job, "dropped", reason="configuration_changed")
                 return True
             if target is None:
+                # A pinned retry considered only its original service. Keep
+                # draining so fresh work can use the other one. A fresh job
+                # already tried every route, so stop until the next tick.
+                pinned_retry = bool(job.correlation.get("automaticRoute"))
                 await dispatch.defer_job(db, job, clock)
-                return False
+                return pinned_retry
             config = await get_config(db, target.provider)
             if config is None or config.updated_at != target.config.updated_at:
                 await finish(db, job, "dropped", reason="configuration_changed")

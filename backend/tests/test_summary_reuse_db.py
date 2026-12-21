@@ -13,6 +13,7 @@ from app.ai import adapters, host_detect
 from app.models.schema import AIProviderConfig, AIUsageWork, DataSharingSettings, EventOutbox
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummarySettings as Settings
+from app.summaries import service
 from app.summaries.dispatch import pin_target
 from app.summaries.eligibility import eligible_targets
 from app.summaries.evidence import digest
@@ -118,6 +119,59 @@ async def test_mac_queues_unstarted_work_until_a_local_listener_is_available(sum
     assert calls == [8090, 8090]
     results = (await db.execute(select(Job.status, Job.provider, Job.attempts))).all()
     assert [tuple(row) for row in results] == [("completed", "openai_compatible", 1)] * 2
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+async def test_pinned_retries_do_not_end_the_pass_while_another_service_is_free(summary_db, monkeypatch, workers):
+    db, tenant = summary_db
+    await db.execute(update(Settings).values(automatic=True, interval_seconds=0))
+    db.add(AIProviderConfig(provider="openai_compatible", base_url="https://192.168.1.2/v1", host_reach="custom", model="local"))
+    await db.commit()
+    devices = range(1, workers + 2)
+    for device in devices:
+        await emit(db, snapshot(), device=str(device))
+    await collect(db)
+    for device in devices:
+        await emit(db, snapshot(version=f"2.{device}"), device=str(device))
+    await collect(db)
+
+    # One due Apple retry for each worker, then a fresh job. Freeze the
+    # clock so a second pass cannot hide a worker stopping prematurely.
+    apple = next(t for t in await eligible_targets(db) if t.provider.value == "apple_fm")
+    clock = now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    jobs = (await db.scalars(select(Job).order_by(Job.created_at, Job.id))).all()
+    assert len(jobs) == workers + 1
+    deadlines = [job.expires_at for job in jobs]
+    for i, job in enumerate(jobs[:-1]):
+        pin_target(job, apple)
+        job.created_at = clock - timedelta(seconds=45 - i)
+        job.attempts, job.reason = 1, "unreachable"
+        job.next_attempt_at = clock - timedelta(seconds=1)
+    await db.commit()
+
+    async def stopped(address, port):
+        assert (address, port) == ("127.0.0.1", 1976)
+        return False
+
+    calls = []
+
+    def reply(request):
+        calls.append(request.url.host)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome changed version."}}]})
+
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "listening_in_this_account", stopped)
+    transport = httpx.MockTransport(reply)
+    await asyncio.gather(*(service.drain(tenant, transport=transport) for _ in range(workers)))
+    for job in jobs:
+        await db.refresh(job)
+    assert [job.expires_at for job in jobs] == deadlines
+    for job in jobs[:-1]:
+        assert (job.provider, job.reason, job.attempts) == ("apple_fm", "waiting_for_service", 1)
+        assert job.next_attempt_at == clock + timedelta(seconds=5)
+    assert calls == ["192.168.1.2"]
+    assert (jobs[-1].status, jobs[-1].provider) == ("completed", "openai_compatible")
 
 
 async def test_identical_changes_racing_across_workers_make_one_call_and_two_receipts(summary_db):
