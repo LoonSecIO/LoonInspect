@@ -9,7 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import select, update
 
-from app.ai import adapters
+from app.ai import adapters, host_detect
 from app.models.schema import AIProviderConfig, AIUsageWork, DataSharingSettings, EventOutbox
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummarySettings as Settings
@@ -74,6 +74,50 @@ async def test_original_completion_must_still_be_authorized_valid_and_in_lifetim
     await session.flush()
     await session.execute(update(DataSharingSettings).values(ai_inference=False))
     assert await reusable(session, pending, await eligible_targets(session), at=clock) is None
+
+
+async def test_mac_queues_unstarted_work_until_a_local_listener_is_available(summary_db, monkeypatch):
+    db, tenant = summary_db
+    await db.execute(update(Settings).values(automatic=True, interval_seconds=0))
+    db.add(
+        AIProviderConfig(provider="openai_compatible", base_url="http://127.0.0.1:8090/v1", host_reach="custom", model="local")
+    )
+    await db.commit()
+    available = set()
+    calls = []
+
+    async def listening(address, port):
+        assert address == "127.0.0.1"
+        return port in available
+
+    def reply(request):
+        calls.append(request.url.port)
+        return httpx.Response(200, json={"model": "local", "choices": [{"message": {"content": "Chrome changed version."}}]})
+
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "listening_in_this_account", listening)
+    transport = httpx.MockTransport(reply)
+    await emit(db, snapshot())
+    await collect(db)
+    await emit(db, snapshot(version="2"))
+    await collect(db)
+    assert len(await eligible_targets(db)) == 2  # Saved cards survive an outage.
+    deadline = await db.scalar(select(Job.expires_at))
+    assert not await work_one(tenant, transport=transport)
+    waiting = (await db.execute(select(Job.reason, Job.attempts, Job.expires_at))).one()
+    assert tuple(waiting) == ("waiting_for_service", 0, deadline)
+    assert not calls
+
+    available.add(8090)
+    await db.execute(update(Job).values(next_attempt_at=now()))
+    await db.commit()
+    assert await work_one(tenant, transport=transport)
+    await emit(db, snapshot(version="3"))
+    await collect(db)
+    assert await work_one(tenant, transport=transport)
+    assert calls == [8090, 8090]
+    results = (await db.execute(select(Job.status, Job.provider, Job.attempts))).all()
+    assert [tuple(row) for row in results] == [("completed", "openai_compatible", 1)] * 2
 
 
 async def test_identical_changes_racing_across_workers_make_one_call_and_two_receipts(summary_db):
