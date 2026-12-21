@@ -878,6 +878,10 @@ async def test_a_removed_second_factor_or_removed_passkeys_holds_the_order_whate
         await set_policy("everyone")
         assert await not_started(order_id) == "session_ended"
         await set_policy("off")
+        # Setting a factor up again and signing in with it lifts nothing: only a renewal does.
+        async with client() as back:
+            await prove(back, people)
+            assert await not_started(order_id) == "session_ended"
         held = await the_order(order_id)
         assert (held.state, held.state_reason, held.credential_generation, held.expires_at, held.session_created_at) == (
             orders.ACTIVE,
