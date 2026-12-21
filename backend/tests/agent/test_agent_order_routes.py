@@ -793,3 +793,37 @@ def test_the_two_documents_name_the_switch_each_audit_action_and_each_key_a_reco
     assert actions == {str(action) for action in AuditAction if action.startswith("agent.order.")}
     for named in (*actions, routes.TARGET, *(keyword.arg for call in written for keyword in call.keywords)):
         assert f"`{named}`" in section, f"docs/splunk-wire-vocabulary.md does not name {named}"
+
+
+def test_every_refusal_and_every_state_of_an_order_has_its_step_in_the_step_through() -> None:
+    """The step-through quotes each refusal by its first sentence with its status and its word, as
+    the runs' step-through quotes its own, and each sentence an order's state shows. The numbers it
+    gives are the code's, and the design says of the switch what the registry holds."""
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    runbook = (docs / "troubleshooting.md").read_text()
+    assert "\n## 57. A standing order " in runbook, "the step-through has no path for standing orders"
+    path = re.sub(r"\s+", " ", runbook.split("\n## 57. ", 1)[1])
+    for word, (status, sentence) in routes.REFUSALS.items():
+        first = sentence.split(". ")[0].rstrip(".")
+        assert f"*{first}" in path, f"the step-through does not quote {sentence!r}"
+        assert f"({status}, `{word}`)" in path, f"the step-through does not give {word!r} its status and its word"
+    for _, label in orders.REASONS.values():
+        assert f"*{label}*" in path, f"the step-through has no step for an order that reads {label!r}"
+    for action in AuditAction:
+        assert not action.startswith("agent.order.") or f"`{action}`" in path, f"the step-through does not name {action}"
+    assert f"`reason: {orders.BY_ADMINISTRATOR}`" in path and f"`{routes.TARGET}`" in path
+
+    assert f"another {orders.LIFE.days} days" in path and f"newest {findings.KEPT} findings" in path
+    assert findings.MISSES_TO_PAUSE == 3 and "three runs in a row" in path
+    switch = feature_flags.FEATURE_FLAG_REGISTRY[feature_flags.AGENT_STANDING_ORDERS_FLAG]["label"]
+    assert f"the **{switch}** switch on **Settings › Feature Flags**" in path
+    # The step an order's refused run sends its reader to says where the same switch is.
+    refused_run = re.sub(r"\s+", " ", runbook.split("\n## 55. ", 1)[1].split("\n## 56. ", 1)[0])
+    assert f"turns **{switch}** on under **Settings › Feature Flags** (§57 step 2)" in refused_run
+
+    design = re.sub(r"\s+", " ", (docs / "auth-design.md").read_text())
+    said = design.split("*The switch.* The feature flag `agent_standing_orders`, read by its key.", 1)[1].split(
+        "**Not here.**", 1
+    )[0]
+    assert "The key is in the feature-flag registry and is off until an administrator turns it on" in said
+    assert "The routes that keep and renew an order read the same key." in said

@@ -607,12 +607,13 @@ nothing calls it yet.
 - **P7, how long.** The grant of an order's run lasts as long as a person's, by the same two
   constants.
 
-One point is built and not ruled. The second-factor policy is asked of the sign-in the order
-was kept or last renewed from, as it is asked of a session: the order's row holds how that
-session signed in. An administrator's removal of the author's second factor or passkeys ends
-the author's sessions and does not move the credential generation. So the order is refused
-where the organization's policy asks for a second factor, and it runs on where the policy does
-not ask. Whether such a removal should hold an order everywhere comes back to Kyle.
+One point was built before it was ruled, and is ruled since (2026-12-21). The second-factor
+policy is asked of the sign-in the order was kept or last renewed from, as it is asked of a
+session: the order's row holds how that session signed in. An administrator's removal of the
+author's second factor or passkeys ends the author's sessions and does not move the credential
+generation. It holds every standing order of the account, in every organization and whatever
+the policy, until the author renews it from a new sign-in (`docs/auth-design.md` §4.11). A
+person's own removal of a passkey holds no order.
 
 This ruling changes nothing for a person's own question. It does not read the switch for
 standing orders, and it is granted as before.
