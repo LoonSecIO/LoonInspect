@@ -112,12 +112,12 @@ async def capture_at(db, *, device, event, span, observed_at, last_check_in=None
     return point
 
 
-async def retain_summary(db, source_id, status, summary=None, provider=None, reason=None):
+async def retain_summary(db, source_id, status, summary=None, provider=None, reason=None, *, model=None):
     if source_id is None:
         return  # A reassessment has no inventory source or corresponding AI summary.
     # Exact source receipt, never nearest timestamp: sweep time and inventory time differ.
     await db.execute(
         update(DeviceHistoryPoint)
         .where(DeviceHistoryPoint.source_id == source_id)
-        .values(summary_status=status, summary=summary, summary_provider=provider, summary_reason=reason)
+        .values(summary_status=status, summary=summary, summary_provider=provider, summary_reason=reason, summary_model=model)
     )
