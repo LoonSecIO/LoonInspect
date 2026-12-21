@@ -90,9 +90,9 @@ silicon and macOS 26.0 or later (`-target arm64-apple-macosx26.0` in
 `macos/scripts/build-mgmt-pkg.sh`). What Installer reports on an Intel Mac, or on an older macOS
 where the tools may not start at all, was not tried.
 
-So scope the profile, the package and every policy on this page to those Macs by name. A minimum
-version alone is wrong: it takes in macOS 28 and every later release, where the app is unsupported
-until a release names it and the package refuses.
+Use the group below to identify supported Macs. A minimum version alone would include macOS 28
+and later releases, which the package refuses. Within this group, select the Macs IT intends to
+manage. Keep that selection independent of the installed build.
 
 **A Smart Computer Group** (*not tried in Jamf Pro*):
 
@@ -140,8 +140,9 @@ macOS 26 to 27 with LoonInspect installed is **Not walked.**
 
 To keep updates with IT, deploy
 [`macos/profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig`](../macos/profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig)
-to the same Smart Computer Group as the package, with your organization's name in
-`PayloadOrganization` and a new value from `uuidgen` in each `PayloadUUID`.
+to the [Macs IT manages](#which-macs), with your organization's name in `PayloadOrganization`
+and a new value from `uuidgen` in each `PayloadUUID`. Keep the profile in scope after a successful
+install. Only the [install policy](#deferral-and-retry) needs a group that changes with the build.
 [`macos-app.md`](macos-app.md#updates-managed-by-an-organization) has what the app does while the
 profile is installed, how to upload it in Jamf Pro, and four checks to make on a Mac.
 
@@ -211,7 +212,7 @@ One policy installs LoonInspect or updates it (*not tried in Jamf Pro*):
 | Packages | The package, with **Install Cached** after a policy that caches it, or with **Install** |
 | Scripts | [`macos/mgmt/jamf-policy-verify.sh`](../macos/mgmt/jamf-policy-verify.sh), priority **After**, parameter 4 the build the policy installs |
 | Maintenance | Update Inventory |
-| Scope | The [Smart Computer Group](#which-macs), narrowed as [Deferral and retry](#deferral-and-retry) describes |
+| Scope | A separate [install group](#deferral-and-retry) for this build, with [exclusions for removal and rollback](#going-back-removal-and-reinstalling) |
 
 Jamf's [Policy Payload Reference][jamf-payloads] lists these payloads. Its Scripts payload sets when
 a script runs in relation to the policy's other tasks and takes values for the script's parameters.
@@ -241,7 +242,7 @@ tool's own words and exit status (**Ran**):
 
 | The Mac | The script prints | Exit |
 | --- | --- | --- |
-| No managed copy yet | `No LoonInspect management tool at /Library/LoonInspect/bin/looninspect-mgmt: nothing to prepare.` | 0 |
+| Management tool missing or not executable | `No LoonInspect management tool at /Library/LoonInspect/bin/looninspect-mgmt: nothing to prepare.` | 0 |
 | Ready | `ready` | 0 |
 | LoonInspect is open in some login session | `looninspect-mgmt: LoonInspect or a bundled service is running. Save work and quit in every session, then retry.` | 75 |
 | Another installation or removal is under way | `looninspect-mgmt: Maintenance already in progress. Retry after the installer finishes.` | 75 |
@@ -264,8 +265,8 @@ For all three reasons the package makes the check again itself, and only that ch
 
 Jamf's pages do not say whether a policy goes on to its package after a script exits other than 0,
 or how it records such a run: *not tried in Jamf Pro*. The example does not depend on the answer.
-If the policy stops, its log has the reason and nothing was touched. If it goes on, the package
-refuses for the same reason, before anything is replaced.
+If the policy stops, check its log for the reason. If it continues, the package checks again
+before replacing anything. A condition such as an open app may have changed in the meantime.
 
 ### The package's own check
 
@@ -280,8 +281,9 @@ What the check answers: **Ran**. Through Installer: **Not walked.**
    On any refusal it releases the reservation and nothing is replaced.
 3. While the reservation stands, LoonInspect refuses to open and says *LoonInspect cannot open
    during maintenance*.
-4. With the files in place, the postinstall script checks the new app and both tools against the
-   package's build and signing team, then releases the reservation.
+4. The postinstall script checks ownership, permissions, code signatures, identifiers and signing
+   team for the app and both tools. It compares only the app's `CFBundleVersion` with the package
+   build, then releases the reservation.
 
 Installer may report a script's refusal under an exit code of its own. §53, step 3, has an
 administrator look in `/var/log/install.log` for the package's identifier.
@@ -300,20 +302,26 @@ frequency, and [Execution Frequency for Policies][jamf-frequency] describes thes
   to ten times after a failure. A Mac with a log entry for the policy does not run it again until
   that log is flushed.
 
-Which refusals Jamf Pro counts as a failure, a script's or Installer's, was *not tried in Jamf
-Pro*. So let the scope decide when a Mac is done, not the frequency: narrow the group to Macs whose
-**LoonInspect build** attribute ([Inventory](#inventory)) *is not* the build the policy installs. A
-Mac that deferred stays in scope for the next run. A Mac that installed leaves the group when it
-next submits inventory.
+For this example, create a separate Smart Computer Group for the install policy (*not tried in
+Jamf Pro*). Include only [managed Macs](#which-macs) selected for this rollout whose
+[**LoonInspect build**](#inventory) *is not* the target build. A Mac that defers stays in the
+group. The trigger and frequency still determine when the policy can run again. We did not
+test which refusals Jamf Pro counts as failures.
+
+After a successful install, refresh inventory. Check that the Mac leaves the install group and
+keeps the [update profile](#the-profile). A different build can also be newer than the target.
+Check unexpected values before retrying. For a planned downgrade or uninstall,
+[exclude the Mac first](#going-back-removal-and-reinstalling).
 
 ### Verification
 
 `jamf-policy-verify.sh` runs after the package. Parameter 4 is the build the policy installs.
 [Scripts][jamf-scripts] describes labelled parameters and shows the first as `$4`. What Jamf Pro
 passes as `$1` to `$3` is not on the pages read, and the script reads none of them. It exits 0 only
-when three readings agree: parameter 4, the build `looninspect-mgmt verify` reports after checking
-the installed files against the receipt, and the build `looninspectctl build` reads from the app
-(**Ran**):
+when parameter 4 matches both the receipt version reported by `looninspect-mgmt verify` and the
+app's `CFBundleVersion` read by `looninspectctl build`. The management tool also checks the
+installed files and compares the receipt with the app's build and its own compiled-in build
+(**Ran**).
 
 | The Mac | The script prints | Exit |
 | --- | --- | --- |
@@ -360,9 +368,10 @@ date, and an attribute can be a criterion in a smart group
 | LoonInspect device sweep | `device-sweep` | String | `true`, `false`, `unknown` |
 | LoonInspect catalog refresh | `catalog-refresh` | String | `true`, `false`, `unknown` |
 
-Every attribute can also read `unavailable`. That word is the template's, not the tool's: there is
-no tool at `/Library/LoonInspect/bin/looninspectctl`, which is every Mac without the managed
-package, a Mac with only a personal copy included. What the tool and the template answer: **Ran.**
+Every attribute can also read `unavailable`. The template returns it if
+`/Library/LoonInspect/bin/looninspectctl` is missing, cannot run or exits with an error.
+This is expected on a Mac with only a personal copy. The value alone cannot confirm removal.
+What the tool and the template answer: **Ran.**
 Collected by Jamf Pro, and which account runs an attribute's script: *not tried in Jamf Pro*.
 
 Three rules:
@@ -416,12 +425,22 @@ installation is running, restart the Mac, then check the receipt and the app. **
 
 ## Going back, removal and reinstalling
 
-**Going back a version.** The package refuses to go over a newer build, and no option forces it. To
-go back, remove the managed copy, then install the older package. The older app then meets the
-database the newer one left, and the rule for that is the app's own
-([`macos-app.md`](macos-app.md#updates), *Stepping back*): it starts without migrating when its
-release is at or above the one the database records, and refuses to start when it is below
-([`troubleshooting.md`](troubleshooting.md) §25, step 5). **Not walked** for a managed copy.
+**Before removal or rollback**, add the Mac to **Scope › Exclusions** on every policy that
+could reinstall the build ([Adding Exclusions][jamf-exclusions], *not tried in Jamf Pro*).
+Include **Install Cached** and any [Maintenance payload][jamf-payloads] that installs all
+cached packages. Save the changes and confirm the exclusions before uninstalling.
+
+Keep the exclusions until you intend to deploy that build again. At the next inventory, both
+`unavailable` after removal and an older build after rollback match the install group's *is not*
+rule. The Mac can rejoin the group while remaining excluded from the policy.
+
+**Going back a version.** First check [database compatibility](macos-app.md#updates) under
+*Stepping back*. Removal leaves the database in place. An app older than the release the
+database records refuses to start ([`troubleshooting.md`](troubleshooting.md) §25, step 5).
+The package refuses to install over a newer build. Remove the managed copy, take the Mac out
+of any removal policy, then install the older package. [Verify](#verification) against the
+older build and refresh inventory. Confirm the Mac remains excluded from the newer build's
+policy. **Not walked** for a managed copy.
 
 **Removal.** `looninspect-mgmt uninstall --dry-run` lists what would be removed and changes
 nothing. `looninspect-mgmt uninstall` removes the app, both tools and the receipt, and prints
@@ -433,14 +452,16 @@ stand-ins. On a managed Mac: **Not walked.**)
   uninstall`. This page has no example script for it. The package action **Uninstall** is not the
   way: [Package Deployment][jamf-packages] says it works only for packages indexed with Jamf Admin,
   which Jamf removed in Jamf Pro 11.7.
-- After removal the tools are gone, so every attribute reads `unavailable`. Check the receipt and
-  the three paths before calling a removal complete.
+- After removal, confirm the receipt, the app and both tools are gone. Refresh inventory and
+  check that the attributes read `unavailable` and the Mac remains excluded from install policies.
+  Review the profile separately if IT will no longer manage updates on this Mac.
 - Never run **LoonInspect-Uninstall** through Jamf Pro. It is the interactive reset that
   permanently deletes one person's data
   ([Clean uninstall and reinstall](macos-app.md#clean-uninstall-and-reinstall)).
 
-**Reinstalling.** Install the package again. The data was left in place, so each person's app opens
-the same instance. **Not walked.**
+**Reinstalling.** Take the Mac out of any removal policy first. Restore install scope only for
+the intended build. Install it, [verify the build](#verification) and refresh inventory.
+Each person's data stays in place. **Not walked.**
 
 ## Not yet available, and not validated
 
@@ -463,6 +484,7 @@ the same instance. **Not walked.**
 
 [jamf-ea]: https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Computer_Extension_Attributes
 [jamf-ea-input]: https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Extension_Attribute_Input_Types_macOS
+[jamf-exclusions]: https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Adding_Exclusions
 [jamf-frequency]: https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Execution_Frequency_for_Policies
 [jamf-hardware]: https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Hardware_Category_macOS
 [jamf-logs]: https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Viewing_and_Flushing_Logs_for_a_Policy
