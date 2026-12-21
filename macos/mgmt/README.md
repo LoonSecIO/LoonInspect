@@ -38,7 +38,8 @@ them, an example policy, and what has been run where.
 3. Use the MDM package install action. The PKG independently reserves maintenance, checks the
    installed build and looks for running processes across sessions. New launches of this build
    wait for maintenance to finish by refusing to start. The postinstall check verifies the
-   replacement's identity and version before releasing the reservation.
+   identities and signatures of the app and both tools. It checks the app's build against
+   the package build before releasing the reservation.
 4. After Installer completes, run `looninspect-mgmt verify` and compare `looninspectctl build`
    with the expected receipt version. Reopen as a standard user and check existing connections,
    history and collection. See [troubleshooting §53](../../docs/troubleshooting.md#mac-mgmt).
@@ -50,7 +51,9 @@ in #1116.
 
 To keep updates with IT, deploy
 [LoonInspect-UpdateAuthority-MDM.mobileconfig](../profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig)
-(new `PayloadUUID`s and your organization's name) to the same Smart Group as the PKG.
+(new `PayloadUUID`s and your organization's name) to the Macs whose updates IT manages.
+Keep the profile in scope when a Mac leaves the
+[install group](../../docs/macos-jamf-deployment.md#deferral-and-retry) after an update.
 [Updates managed by an organization](../../docs/macos-app.md#updates-managed-by-an-organization)
 has the checks. The app has read the profile since 1.7.0 (#1149): it starts no updater, and its
 menu and Settings page say that the organization installs updates. The PKG's receipt alone already
@@ -73,6 +76,10 @@ insufficient access 77. Installer may wrap a script failure in its own exit code
 An absent helper after successful removal is expected. Check the receipt and payload paths
 before marking removal complete. No resident service is installed.
 
+Before removal or rollback, [exclude the Mac from install policies](../../docs/macos-jamf-deployment.md#going-back-removal-and-reinstalling)
+so the next inventory update cannot put it back in scope for the build you removed.
+Take it out of any removal policy before installing again.
+
 Managed uninstall leaves personal copies, local accounts, database files, Keychain items,
 preferences, logs and exports in place. It removes the managed directories only if empty.
 
@@ -88,7 +95,8 @@ Reinstall to reopen the same instance. The separate interactive
 ## Inventory
 
 Use [jamf-ea.sh](jamf-ea.sh) as a template for each query once the managed package is verified.
-It returns `unavailable` if the executable is absent. There is no fallback to a personal bundle.
+It returns `unavailable` if the tool is absent, cannot run or exits with an error.
+There is no fallback to a personal bundle.
 [jamf-policy-prepare.sh](jamf-policy-prepare.sh) and [jamf-policy-verify.sh](jamf-policy-verify.sh)
 are a policy's two scripts, before and after the PKG.
 [The Jamf deployment page](../../docs/macos-jamf-deployment.md#inventory) has each attribute's name,
