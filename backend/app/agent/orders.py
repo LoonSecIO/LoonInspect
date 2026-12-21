@@ -14,9 +14,13 @@ keep and for every run recorded after it (`app.agent.findings`). The text is nev
 an object that is stored.
 
 **What the row stands for.** With nobody signed in, the row is what a run is granted from: the
-account, its home organization, and how that session had signed in, the credential generation and
-the read permissions as they stood at the keep or the last renewal. A renewal is one press from a
-signed-in session and writes all three again, so none is ever more than LIFE old.
+account, its home organization, and how that session had signed in, when it was made, the
+credential generation and the read permissions as they stood at the keep or the last renewal. A
+renewal is one press from a signed-in session and writes all four again, so none was read more than
+LIFE ago. When the session was made is what an administrator's removal of the author's second
+factor or passkeys is compared with: that removal ends every session the account has, and an order
+kept or last renewed from one of them reads nothing until a renewal from a session made since
+(`app.core.auth.order_standing`).
 
 **The limits.** PER_PERSON for a person in an organization and PER_ORGANIZATION for the
 organization. A paused order counts; a stopped or an expired one does not. Both counts are read and
@@ -111,6 +115,7 @@ class Author:
     home_tenant_id: uuid.UUID
     label: str  # the email, as an audit actor's label is written
     auth_method: str  # how this session signed in: its row's `auth_method`, not a principal's, which says "session"
+    session_created_at: datetime  # when this session was made: its row's `created_at`, never the time of the press
     credential_generation: int
     permissions: frozenset[str]  # what the person holds in the session's organization
 
@@ -193,6 +198,7 @@ async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrde
         question=kept.question,
         from_run_id=run_id,
         auth_method=author.auth_method,
+        session_created_at=author.session_created_at,
         credential_generation=author.credential_generation,
         permissions=_reads(kept.permissions),
         state=ACTIVE,
@@ -216,11 +222,11 @@ async def keep(db: AsyncSession, run_id: uuid.UUID, author: Author) -> AgentOrde
 async def renew(db: AsyncSession, order_id: uuid.UUID, author: Author) -> AgentOrder:
     """Give the author's own order another LIFE from now, as their session stands now.
 
-    Writes how the session signed in, the credential generation and the read permissions again,
-    makes a paused order active and clears its misses. Refused (`OrderRefused`) for an order that
-    is not theirs, one an administrator stopped, an author with no read permission, and an expired
-    order when a limit has no room for it. The write is one conditional UPDATE, so a stop that
-    commits first holds."""
+    Writes how the session signed in, when it was made, the credential generation and the read
+    permissions again, makes a paused order active and clears its misses. Refused (`OrderRefused`)
+    for an order that is not theirs, one an administrator stopped, an author with no read
+    permission, and an expired order when a limit has no room for it. The write is one conditional
+    UPDATE, so a stop that commits first holds."""
     permissions = _reads(author.permissions)
     own = (AgentOrder.id == order_id, AgentOrder.account_id == author.account_id)
     async with db.begin_nested():  # a refusal below gives the lock back
@@ -237,6 +243,7 @@ async def renew(db: AsyncSession, order_id: uuid.UUID, author: Author) -> AgentO
             .values(
                 author_label=author.label,
                 auth_method=author.auth_method,
+                session_created_at=author.session_created_at,
                 credential_generation=author.credential_generation,
                 permissions=permissions,
                 state=ACTIVE,
