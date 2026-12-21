@@ -41,6 +41,9 @@ from app.api.accounts import router as accounts_router
 from app.api.agent import Refused as AgentRefused
 from app.api.agent import refusal_response as agent_refusal_response
 from app.api.agent import router as agent_router
+from app.api.agent_orders import Refused as AgentOrderRefused
+from app.api.agent_orders import refusal_response as agent_order_refusal_response
+from app.api.agent_orders import router as agent_orders_router
 from app.api.ai import router as ai_router
 from app.api.alerts import router as alerts_router
 from app.api.application_patch_plans import router as application_patch_plans_router
@@ -1016,6 +1019,8 @@ app.include_router(settings_router)
 app.include_router(ai_router)
 app.include_router(agent_router)
 app.add_exception_handler(AgentRefused, agent_refusal_response)
+app.include_router(agent_orders_router)
+app.add_exception_handler(AgentOrderRefused, agent_order_refusal_response)
 app.include_router(inventory_summaries_router)
 app.include_router(explain_router)
 app.include_router(device_history_router)

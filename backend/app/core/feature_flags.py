@@ -22,6 +22,13 @@ FLEET_MAINTAINED_APPS_FLAG = "fleet_maintained_apps"
 # reads it before each model call, and ends there when it is off.
 AGENT_FLAG = "agent"
 
+# Standing orders (#1169): a person keeps a question the agent has just answered, to be asked again
+# for them every 24 hours with nobody signed in. The flag is the organization's switch for that.
+# Off, a keep and a renewal answer 409 (`app.api.agent_orders`) and no order's run is granted:
+# `app.core.run_grant` reads this same row, by the key's text (ORDER_SETTING). Off deletes nothing.
+# A person still reads and deletes what they kept, and an administrator still lists and stops.
+AGENT_STANDING_ORDERS_FLAG = "agent_standing_orders"
+
 FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
     "jamf_patch": {
         "label": "Jamf Patch feed",
@@ -67,6 +74,15 @@ FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
             "Let a signed-in person ask a question that a local model answers through the read-only "
             "tools, as that person. It also needs AI features on, the AI-inference consent and a local "
             "OpenAI-compatible model. A run in progress when this is turned off ends at its next model call."
+        ),
+    },
+    AGENT_STANDING_ORDERS_FLAG: {
+        "label": "Standing orders",
+        "description": (
+            "Let a signed-in person keep a question that Ask has just answered as a standing order, and renew "
+            "one. It also needs Ask on, AI features on and the AI-inference consent. Turning this off deletes "
+            "nothing: people still read and delete their own orders, and an administrator still lists and stops "
+            "them. In this build nothing asks a kept question again."
         ),
     },
     AI_FEATURES_FLAG: {
