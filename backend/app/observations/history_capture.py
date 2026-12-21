@@ -122,16 +122,17 @@ async def capture_at(db, *, device, event, span, observed_at, last_check_in=None
 EXPIRED_WAITING = "expired_waiting_for_service"
 
 
-def summary_history_reason(job):
+def summary_history_reason(reason, correlation):
     """The worker and history import must agree even after a service recovers."""
-    if job.reason == "expired" and job.correlation.get("expiredWaitingForService") is True:
+    if reason == "expired" and correlation and correlation.get("expiredWaitingForService") is True:
         return EXPIRED_WAITING
-    return job.reason
+    return reason
 
 
-async def retain_summary(db, source_id, status, summary=None, provider=None, reason=None, *, model=None):
+async def retain_summary(db, source_id, status, summary=None, provider=None, reason=None, *, model=None, correlation=None):
     if source_id is None:
         return  # A reassessment has no inventory source or corresponding AI summary.
+    reason = summary_history_reason(reason, correlation)
     # Exact source receipt, never nearest timestamp: sweep time and inventory time differ.
     await db.execute(
         update(DeviceHistoryPoint)

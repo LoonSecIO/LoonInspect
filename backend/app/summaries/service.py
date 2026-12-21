@@ -32,7 +32,7 @@ from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummaryMetric as Metric
 from app.models.schema import InventorySummarySettings as Settings
 from app.models.schema import InventorySummaryState as State
-from app.observations.history_capture import retain_summary, summary_history_reason
+from app.observations.history_capture import retain_summary
 from app.summaries.diagnostics import REASONS, safe_exception
 from app.summaries.evidence import (
     EXTENSION_ATTRIBUTES,
@@ -92,7 +92,7 @@ async def finish(db, job, status, summary=None, reason=None):
     if state and state.source_id == job.source_id:
         state.summary_status, state.short_summary = status, summary
     model = (job.reported_model or job.requested_model) if status in ("completed", "cached") else None
-    await retain_summary(db, job.source_id, status, summary, job.provider, summary_history_reason(job), model=model)
+    await retain_summary(db, job.source_id, status, summary, job.provider, reason, model=model, correlation=job.correlation)
     await queue_event(
         db,
         job.provider,

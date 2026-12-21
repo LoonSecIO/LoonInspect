@@ -153,10 +153,9 @@ async def test_expiry_preserves_the_cause_and_counts_one_drop(summary_db, monkey
     assert (metric.status, metric.reason, metric.count) == ("dropped", "expired", 1)
     assert len([r for r in caplog.records if getattr(r, "source_event_id", None) == source_id]) == 1
     expected = "expired_waiting_for_service" if waiting else "expired"
-    assert summary_history_reason(job) == expected
-    point = DeviceHistoryPoint(
-        source_id=source_id, collected_at=enqueued, summary_status=job.status, summary_reason=summary_history_reason(job)
-    )
+    saved_reason = summary_history_reason(job.reason, job.correlation)
+    assert saved_reason == expected
+    point = DeviceHistoryPoint(source_id=source_id, collected_at=enqueued, summary_status=job.status, summary_reason=saved_reason)
     assert (await summary_for(db, point))["expiresAt"] == deadline
     # Normal retention removes the job, leaving no live reason or deadline.
     clock += timedelta(days=9)
