@@ -369,26 +369,6 @@ async def _recheck(db, job, settings):
         raise _NoLongerEligible("configuration_changed")
 
 
-async def _alternative(db, job, settings, refused):
-    """Reserve a distinct private service under the same lock as initial dispatch."""
-    targets = await _checked_targets(db, job, settings, reserve=True)
-    clock = now()
-    # A recovered lease may already have delivered this work. Never move it.
-    if clock >= as_utc(job.next_attempt_at):
-        return None
-    target = await dispatch.choose_target(db, job, targets, clock, refused=refused)
-    if target is None:
-        return None
-    config = await get_config(db, target.provider)
-    if config is None or config.updated_at != target.config.updated_at:
-        raise _NoLongerEligible("configuration_changed")
-    if now() >= as_utc(job.expires_at):
-        raise _NoLongerEligible("expired")
-    dispatch.pin_target(job, target)
-    job.requested_model = job.reported_model = job.destination_id = None
-    return target, config
-
-
 async def _work_one(tenant_id, answered, transport):
     async with tenant_job(tenant_id) as db:
         settings = await db.scalar(select(Settings).with_for_update())
@@ -424,6 +404,31 @@ async def _work_one(tenant_id, answered, transport):
         if settings.automatic != job.automatic:
             await finish(db, job, "dropped", reason="configuration_changed")
             return True
+
+        async def reserve(candidate):
+            # Only load a key after eligibility, Apple requirements, listener
+            # ownership and capacity have been checked for this exact card.
+            card = await get_config(db, candidate.provider)
+            if card is None or card.updated_at != candidate.config.updated_at:
+                raise _NoLongerEligible("configuration_changed")
+            if now() >= as_utc(job.expires_at):
+                raise _NoLongerEligible("expired")
+            dispatch.pin_target(job, candidate)
+            return card
+
+        async def alternative(refused):
+            # Serialize the new reservation with the other worker. Never
+            # transfer a lease that another worker could already have taken.
+            targets = await _checked_targets(db, job, settings, reserve=True)
+            at = now()
+            if at >= as_utc(job.next_attempt_at):
+                return None
+            candidate = await dispatch.choose_target(db, job, targets, at, refused=refused)
+            if candidate is None:
+                return None
+            card = await reserve(candidate)
+            job.requested_model = job.reported_model = job.destination_id = None
+            return candidate, card
 
         target = None
         # An ambiguous failure, a prior build's retry or a recovered lease
@@ -468,11 +473,11 @@ async def _work_one(tenant_id, answered, transport):
                 pinned_retry = bool(job.correlation.get("automaticRoute"))
                 await dispatch.defer_job(db, job, clock)
                 return pinned_retry
-            config = await get_config(db, target.provider)
-            if config is None or config.updated_at != target.config.updated_at:
-                await finish(db, job, "dropped", reason="configuration_changed")
+            try:
+                config = await reserve(target)
+            except _NoLongerEligible as exc:
+                await finish(db, job, "dropped", reason=str(exc))
                 return True
-            dispatch.pin_target(job, target)
         else:
             config = await get_config(db, Provider(settings.provider))
             if not config or config_key(settings, config) != job.config_key:
@@ -493,10 +498,10 @@ async def _work_one(tenant_id, answered, transport):
             if cached:
                 await use_cache(db, job, cached)
                 return True
-        return await _deliver(db, job, settings, target, config, clock, can_move, answered, transport)
+        return await _deliver(db, job, settings, target, config, clock, alternative if can_move else None, answered, transport)
 
 
-async def _deliver(db, job, settings, target, config, clock, can_move, answered, transport):
+async def _deliver(db, job, settings, target, config, clock, alternative, answered, transport):
     """At most one immediate change of service per worker turn, on the same job."""
 
     async def before_send():
@@ -533,12 +538,16 @@ async def _deliver(db, job, settings, target, config, clock, can_move, answered,
                 host=host,
                 key=config.api_key_encrypted,
                 transport=transport,
-                **({"gate_at_admission": True, "report_refusal": can_move and not switched, **pinned, **guard} if target else {}),
+                **(
+                    {"gate_at_admission": True, "report_refusal": alternative is not None and not switched, **pinned, **guard}
+                    if target
+                    else {}
+                ),
             )
             # Model discovery sends no inventory. If this socket refused the
             # connection, try another service before any same-socket fallback.
-            if selection.get("connection_refused"):
-                alternate = await _alternative(db, job, settings, target)
+            if alternative and not switched and selection.get("connection_refused"):
+                alternate = await alternative(target)
                 if alternate:
                     target, config = alternate
                     switched, clock = True, now()
@@ -698,11 +707,11 @@ async def _deliver(db, job, settings, target, config, clock, can_move, answered,
                 "inventory summary attempt failed; " + REASONS[reason], extra={"summary_id": str(job.id), "reason": reason}
             )
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
-                if can_move and reason == "unreachable" and is_connection_refused(exc.__cause__):
+                if alternative and reason == "unreachable" and is_connection_refused(exc.__cause__):
                     job.correlation = {**job.correlation, "refusedAttempts": job.attempts}
                     if not switched:
                         try:
-                            alternate = await _alternative(db, job, settings, target)
+                            alternate = await alternative(target)
                         except _NoLongerEligible as policy:
                             await finish(db, job, "dropped", reason=str(policy))
                             return True
