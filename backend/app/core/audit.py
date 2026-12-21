@@ -157,6 +157,14 @@ class AuditAction(StrEnum):
     TOKEN_REVOKED = "token.revoked"
     MCP_ACCESS_CHANGED = "mcp.access.changed"
     MCP_TOOL_CALLED = "mcp.tool.called"
+    # An agent's run began to read as the person who asked (#1169): the run, the permissions it may
+    # use at most and when it stops. Written before its first read. The reads it then makes carry an
+    # `agent_run` actor with the run's id, on a refusal's record and on each log line from the moment
+    # the run's grant is found live. A request naming a run that is not in progress has none to carry.
+    AGENT_RUN_STARTED = "agent.run.started"
+    # The run is over: `outcome` is its outcome word, beside the run's id and how many model and tool
+    # calls it made. Written once for every start record, by the account that asked.
+    AGENT_RUN_ENDED = "agent.run.ended"
 
     ACCOUNT_CREATED = "account.created"
     ACCOUNT_UPDATED = "account.updated"

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§54, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§56, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -102,6 +102,10 @@ they were written — §9 ends by saying the paths continue at §10.
 - **§53** [Mac installation, inventory or managed removal fails](#53-mac-installation-inventory-or-managed-removal-fails)
 - **§54** ["AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget
   exhausted while thinking*"](#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)
+- **§55** [An agent's run stopped: it could no longer read as the person who
+  asked](#55-an-agents-run-stopped-it-could-no-longer-read-as-the-person-who-asked)
+- **§56** [A question to the agent is refused, or its run ends without an
+  answer](#56-a-question-to-the-agent-is-refused-or-its-run-ends-without-an-answer)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -144,6 +148,8 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
 | **AG** | §52 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
 | **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145 and an organization that keeps data for 30 days |
+| **AI** | §55 | An agent run's read is refused for a reason only LoonInspect itself can cause, or after its run's own clock should have stopped it |
+| **AJ** | §56 | An agent's run ends *Stopped: an unexpected error in LoonInspect*, or stays running past three minutes after a read of it |
 
 ## 0. The four things you can read
 
@@ -174,8 +180,8 @@ curl -s -b jar $BASE/api/posture                                # last night's p
 **The container log.** `docker compose logs app --since 30m` (add `db` for the
 database). This is where the app speaks before there is a run to write to. A scheduled
 pass that could not finish says so here and nowhere else: `outbox tick failed`,
-`outbox cleanup failed` and `run cleanup failed` each name what was not done, when it is
-tried again, and what to check. The paths below quote it at the default `LOG_LEVEL=INFO`:
+`outbox cleanup failed`, `run cleanup failed` and `agent run cleanup failed` each name what
+was not done, when it is tried again, and what to check. The paths below quote it at the default `LOG_LEVEL=INFO`:
 with `LOG_LEVEL` set to `WARNING` or above in `.env`, informational lines such as
 `scheduler started` are never written, so an empty `grep` for one answers nothing until
 the level is back at `INFO`.
@@ -6651,3 +6657,271 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 - the time of one failure, and the `ai wire: anthropic_messages POST api.anthropic.com -> 400` line beside it.
 
 By design, the log keeps no response body, so those lines and the time are what there is to go on.
+
+## 55. An agent's run stopped: it could no longer read as the person who asked
+
+An agent's run reads LoonInspect as the person who asked, and only while that person could read it
+themselves from the session they asked in ([the design](auth-design.md#411-an-agent-runs-grant-inspect-1169)).
+When that stops being true the run's next read is refused and the run stops with *Stopped: the run
+could no longer read as the person who asked*. The **Ask** page shows those words over the run
+(§56 step 7); they are the run's own, and the steps below use the container log and the audit
+file.
+
+1. **Find the line.** `docker compose logs app` has `agent run's read refused: …` at the time the
+   run stopped. The sentence says what happened, and the line carries `reason`, `run_id`,
+   `account_id` and `run_ended`. Unless the reason is `not_live`, the line and the `request` line
+   with the same request id name the run as their actor (`… via agent run <run id>`), not the
+   person. The audit file's `agent.run.started` entry with that run's id as
+   `target_id` says who asked, when, and with which permissions. Then go to the step for the
+   `reason`. No such line, and the run stopped with other words: this is not that path; the run's
+   own stop names its cause.
+2. **`session_ended`.** The session the person asked from ended while the run was going. By
+   design a run does not outlive it, and being signed in on another machine does not keep it
+   going. The audit file around that time says which of these it was:
+   - `auth.logout`: they signed out;
+   - `auth.tenant.switched`: they switched organization, which is a new session;
+   - `auth.mfa.removed`, or `auth.passkey.removed` with `by_administrator: true`: an administrator
+     removed their second factor or passkeys on **Settings › Accounts**, which signs them out
+     everywhere;
+   - `auth.passkey.removed` with `by_administrator: false`: they removed the passkey that signed
+     that session in;
+   - `account.password.reset` or `account.disabled`: an administrator's reset or disable;
+   - none of these: the session reached the end of its lifetime (`SESSION_LIFETIME_SECONDS`).
+
+   They sign in and ask again.
+3. **`generation`.** The account's password was changed or reset, or the account was disabled,
+   after the run began. A person's own password change on **My Account** keeps their browser signed
+   in and still ends every run started before it, by design. The audit file has
+   `account.password.changed`, `account.password.reset` or `account.disabled` from that minute.
+   They ask again.
+4. **`inactive` or `membership`.** `inactive`: the account was disabled; check its status on
+   **Settings › Accounts**. `membership`: it no longer holds a membership in the organization the
+   run was reading; memberships have no page in this build, so whoever runs the deployment restores
+   it. Given back, a new question works; the stopped run does not resume.
+5. **`no_permissions`.** The account's roles changed during the run and it now holds none of the
+   read permissions the agent's tools need. The audit file has `account.roles.changed`. An
+   administrator gives it a role that can read, and the person asks again. A role that lost only
+   some of them does not stop a run: the reads it lost are refused one at a time, and each is an
+   `authz.denied` entry whose `actor_type` is `agent_run`.
+6. **`second_factor_owed`.** The organization began requiring two-step sign-in during the run
+   (`settings.mfa_policy.changed`) and this account has not set it up. They set it up on **My
+   Account** (§20) and ask again.
+7. **`deadline`.** The run's time to read ran out: by its own timer, or because the server's clock
+   reached the `expires_at` in the run's `agent.run.started` entry. Compare that entry's time and
+   `expires_at` with the time on this line. If the server slept or its clock was set forward
+   during the run (a Mac that slept with LoonInspect running on it), that is the cause, and the
+   person asks again. If not, a run kept reading past its own clock, which stops it first with
+   *Stopped after … seconds*: AI Activity has the run's row, and that is state **AI**.
+8. **`not_live`, `not_dispatched`, `second_credential` or `incomplete`.** Each names a request that
+   was not a run's read as LoonInspect makes one, and each but `not_live` ends the run it names.
+   One `not_live` line right after a run stopped for another reason is that run's last read
+   arriving late, and needs nothing. Any other is state **AI**.
+9. **A read refused with *An agent run can read only through the routes its tools name.*** The log
+   has `agent run's read refused: the route is not one the agent's tools name…` with the method and
+   route, and the audit file an `authz.denied` entry with `reason: agent_run_route`. The run goes
+   on without that read. A tool in this build asks for a route a run may not use: state **AI**.
+10. **A question is refused before any run starts.** The sentence says why:
+    - *Only a signed-in session can ask the agent.*: the request carried an API token or an AI
+      connection's credential. Ask from a browser signed in to LoonInspect.
+    - *This account holds none of the read permissions the agent's tools need.*: an administrator
+      gives the account a role that can read, on **Settings › Accounts**.
+    - *Your administrator requires two-step sign-in for this account…*: set it up on **My Account**
+      (§20), then ask.
+11. **A standing order's run: `order_ended` or `setting_off`.** A standing order's run reads with
+    nobody signed in, under the order itself, and its lines carry `order_id` beside `run_id`. Its
+    `agent.run.started` entry is under the `system` actor and names the order and its author in
+    its metadata. Nothing starts an order's run in this build, so these lines do not appear yet.
+    - `order_ended`: its author deleted the order, an administrator stopped it, it was paused or
+      it expired, or its author renewed it after a password change or reset made since this run
+      began. The order's state and expiry say which. A renewal with no such change before it
+      ends no run. A stopped order cannot be renewed: its author keeps the question again.
+    - `setting_off`: the organization's switch for standing orders is off. An administrator
+      turns it on, and the order's next run starts.
+    - a reason of steps 3 to 6: the same fact, about the order's author. Step 2 does not apply,
+      since an order's run has no session to end. For `generation`, and after a disabled account
+      is enabled again, the order waits until its author signs in and renews it. For
+      `second_factor_owed`, the organization requires two-step sign-in and the sign-in the order
+      was kept or last renewed from did not use it, or an administrator has since removed that
+      second factor or those passkeys. The author sets it up (§20), signs in with it and renews
+      the order. Where the organization does not require two-step sign-in, a removed second
+      factor does not stop an order.
+12. **A standing order's run did not start.** `docker compose logs app` has `standing order's run
+    not started: …` with `reason`, `order_id`, `run_id` and `account_id`. The reasons are those of
+    step 11 and are read the same way. Nothing was read, and no `agent.run.started` entry was
+    written.
+
+**AI.** An agent run's read was refused for a reason only LoonInspect itself can cause. Report
+these (§8):
+
+- the build, from Settings › Support;
+- the `agent run's read refused` line, with its `reason`, `run_id` and request id;
+- the `request` line with the same request id;
+- the audit file's `agent.run.started` entry for that run.
+
+## 56. A question to the agent is refused, or its run ends without an answer
+
+A signed-in person asks the agent a question with `POST /api/agent/runs`. The answer is 202 with
+the run's `id`, at once; the run works on its own, and `GET /api/agent/runs/{id}` reads it until
+its `status` is `ended`. `POST /api/agent/runs/{id}/stop` ends it early. A refusal carries one
+sentence in `detail` and that sentence's word in `reason`; an ended run carries a word in
+`outcome` and that word's label in `outcomeLabel`. The sentences and labels below are the
+product's own, wherever they are shown. The words are for a page to compare, and are given
+beside each status here.
+
+1. **The question is refused, and no run starts.** The sentence says why:
+   - *The agent is off for this organization…* (409, `agent_off`): the **Ask** switch on **Settings
+     › Feature Flags** is off for this organization, which is how it ships. Off, all three routes
+     answer this, so a stored answer cannot be read either; turned on again, it can. A run in
+     progress when the switch goes off ends before its next model call (step 3).
+   - *Your active organization changed. Reload the page before you ask again.* (409,
+     `organization_changed`): the request named another organization than the one the session
+     now acts for (`X-Expected-Tenant-ID`), or a question named none. A read or a stop that
+     names none is answered. It comes before the switch, which would be the other
+     organization's. Reload and ask again.
+   - *AI features or AI-inference consent is off* (409, `ai_off`): every AI feature needs both. Turn
+     on **AI features** on **Settings › Feature Flags** (§13), and grant AI-inference consent on
+     **Settings › AI**.
+   - *The agent needs a saved OpenAI-compatible card with one of its listed models…* (409,
+     `no_card`): no OpenAI-compatible card is saved. The agent runs on that card alone, whichever
+     card the other AI features use. An administrator saves one under **Settings › AI**, with one of
+     the agent's two models (step 3).
+   - *The agent runs only on a model on this machine or a private network…* (409, `card_not_local`):
+     the card's address is judged twice when a question is asked. First by its text. Accepted:
+     `localhost`; a name ending `.localhost` or `.internal`, such as `host.docker.internal`; and
+     an IP address that is loopback or private, such as `127.0.0.1`, `10.1.2.3` or `[::1]`. Any
+     other name is refused, whatever it resolves to: a compose service's name
+     (`http://ollama:11434/v1`), a name on a private DNS zone, an mDNS `.local` name. Then an
+     accepted name is looked up, once, from where LoonInspect runs. Every address it answers
+     with must be loopback, in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, or in
+     `fc00::/7`. A name that answers with any other address, that does not resolve, or whose
+     lookup takes more than two seconds is refused with this same sentence, and so is a
+     link-local address such as `169.254.169.254`. The run then dials the one address the name
+     answered with, for every model call, with the card's name still sent as `Host`; what the
+     name answers later changes nothing for that run. A call to that address uses no proxy named
+     in the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), so a model server that is
+     reachable only through one is not reached. Save the card with the model server's IP address.
+   - *Your last question is still being answered…* (429, `own_run`): one run for a person at a
+     time. Wait for it, or stop it. When that run was asked in this organization, the refusal
+     names it in `runId`, so a page can show it and stop it.
+   - *The agent is answering another question…* (429, `other_run`): one run on a LoonInspect
+     process at a time, and no queue. Ask again when that run has ended. Nothing says whose run
+     it is, or which.
+   - *Only a signed-in session can ask the agent.* (`not_a_session`), *This account holds none
+     of the read permissions…* (`no_read_permissions`), or the two-step sign-in sentence
+     (`second_factor_owed`), each 403: §55 step 10. A question from someone these refuse is
+     answered so before the AI switches, the card and the place are read, so the sentences
+     above about those are not shown to them.
+   - `422` with *a question is at most 500 characters* or *a question is needed*: counted
+     after the question is cut to plain text. The answer does not repeat the question.
+2. **Reading or stopping a run is refused.** The switch, the session and the organization
+   refuse here as in step 1.
+   - *Run not found* (404, `not_found`): the run is not yours, was asked in another organization, or
+     is older than 30 days, when the nightly cleanup deletes it. Only the person who asked reads a
+     run. An administrator reads who asked, when and how it ended in the audit file (step 5), never
+     the question or the answer.
+   - *This answer was read with permissions this account no longer holds.* (403,
+     `permissions_lowered`): the account lost a read permission the run used. Given back, the run
+     reads again until its 30 days.
+   - *This run is held by another LoonInspect process…* (409, `held_elsewhere`, on a stop): the
+     process that answered is not the one running the run. Ask for the run again in a few seconds;
+     if the process that held it is gone, the run reads *Interrupted* within three minutes of the
+     question (step 4).
+3. **The run ended, and `outcome` is not `answered`.** Read `outcomeLabel`, and `detail` where
+   there is one:
+   - *Not run: this model is not on the agent's list*, or *Not run: the agent does not use
+     Apple's on-device model*: the card's model is not one of the two the agent was measured on,
+     which `detail` names for the first. Choose one of them on the card and save.
+   - *Answer withheld: it failed the check*: the model wrote an answer and LoonInspect's check of
+     it against the tools' results refused it; `refusal` says which check. Nothing the model
+     wrote is shown. Ask again, or ask a narrower question.
+   - *No answer: the tools could not answer this*: the model found nothing in the tools' results
+     to answer with. The `trail` lists what it read.
+   - *Stopped at the limit of 8 model calls*, *Stopped at the limit of 16 tool calls*, *Stopped at
+     the input token limit*, *Stopped after 120 seconds*: the run's own bounds. Ask about less at
+     once.
+   - *Stopped: the model did not reply in time*, *The model server failed*, *The model returned
+     nothing*, *The model's reply was cut off*: the model server. Check that it is running and
+     reachable from LoonInspect at the card's address, and that the model is loaded; a test sent
+     from the card on **Settings › AI** uses the same address. *The model server failed* with
+     no `detail` can also mean the card's address was refused when the run began: `docker
+     compose logs app` has `an agent run could not use its card: …` with the reason and the
+     run's id. In the Mac app it can mean that no program of the macOS account running
+     LoonInspect listens at the card's port: a run keeps no sentence that names the card's
+     address, and the log has it, after `an agent run's ending named its card's address`.
+   - *The model declined*: sending the same question to the same model again is not the fix.
+     Choose the other listed model on the card.
+   - *The model's context window filled*: the question and what the tools returned filled the
+     model's window. Ask about less at once, or raise the context length the model server
+     gives that model.
+   - *Another AI request from this account was running*: wait for it and ask again.
+   - *AI features or AI-inference consent is off*: one was switched off after the question was
+     accepted. Step 1 has the fix.
+   - *Stopped: the run could no longer read as the person who asked*: §55.
+   - *Stopped by the person who asked*: a stop from the session that asked. The `trail` and the
+     `counts` hold what the run had done by then. A model call the stop cut off is not counted:
+     its reply never came. A stop that arrives after the run has finished its work or failed,
+     while its ending is being stored, changes nothing: the run reads with the outcome it
+     reached.
+   - *Stopped: the agent was turned off for this organization*: the **Ask** switch was turned
+     off while the run was going. The run reads the switch before each model call and ended
+     there, without sending the next one. The `trail` and the `counts` hold what it had done.
+     While the switch is off the run cannot be read or stopped; turned on again, it reads so.
+4. ***Interrupted: LoonInspect stopped before the run ended*.** LoonInspect was restarted,
+   updated or shut down while the run was going, and a run does not resume. One the process
+   could close itself reads *Interrupted* at once, with the `trail` and the `counts` of what it
+   had done. One it could not, because the process was killed, reads as running until three
+   minutes after the question; then the next read of it, a stop, or the nightly cleanup marks
+   it, and it has neither. Ask again.
+5. **Find a run in the audit file.** Each run writes `agent.run.started` and `agent.run.ended`,
+   both with the run's id as `target_id` and the person who asked as the actor. The second
+   one's `outcome` is the word from step 3 or 4, with `model_calls` and `tool_calls`. It is
+   written by whichever write ended the run's record, so a run has one and it says what the
+   record says: the run's own process, or, for a run cut off with its process, the read, the
+   stop or the nightly cleanup that marked it *Interrupted*. That one names the person by
+   account id alone, in `actor_label` too, and both its counts are 0. Neither entry holds the
+   question or the answer. AI Activity lists the same run under the same id, as the feature
+   `agent`. A run with a start and no end was cut off with its process, or the database did
+   not take its last write (`an agent run's ending was not written` in the log): its end is
+   written when it is marked *Interrupted*, from three minutes after the question (step 4).
+6. ***Stopped: an unexpected error in LoonInspect*.** A fault in LoonInspect itself. `docker
+   compose logs app` has `an agent run failed` at that time, with the fault's type, the file
+   and line that raised it, and the run's id. The line never holds the fault's own text, which
+   can hold a question or what a tool returned. That is state **AJ**.
+7. **On the Ask page.** A person asks at **Ask** (`/ask`, listed under Overview while the
+   switch is on) and reads the run at `/ask/<run id>`. The page shows each sentence and
+   label above as LoonInspect sends it, and in German its own translation. Six sentences are
+   the page's own, for what no route words:
+   - *No question of yours is kept at this address…*: the 404 of step 2, or an address whose
+     last part is not a run's id, which the page does not ask LoonInspect about.
+   - *The question was not accepted. It must hold 1 to 500 characters of plain text.*: the
+     422 of step 1.
+   - *LoonInspect reported an error of its own, and the question was not started…*: a 5xx
+     to the question. `docker compose logs app` has the request's line at that time; report
+     it with that line (§8).
+   - *LoonInspect did not answer, so this page does not know whether the question was
+     started…*: no reply to the question within 10 seconds. If it did start, the next
+     question is answered *Your last question is still being answered…*, with a link to it.
+   - *LoonInspect is not answering. The run goes on without this page, and the page keeps
+     asking.* (before the run has been shown once: *…so this question cannot be shown
+     yet…*): two reads of the run in a row got no reply or a 5xx. The page reads a run every
+     2 seconds, and after a miss waits 2, then 4, then 8 seconds; **Check again** reads at
+     once. The run does not depend on the page, and leaving the page stops nothing.
+   - *LoonInspect refused this request and gave no reason.*: a refusal whose body holds no
+     sentence. None of LoonInspect's is like that, so something in front of it answered
+     (§0, *A proxy in front answers for itself*).
+
+   *The 120 seconds are over. Waiting for the run to end…* is the page past the run's clock
+   while the run still reads as running. It ends within seconds, or, when its process was
+   cut off, within three minutes of the question (step 4). The page keeps one run for this
+   browser, the last one asked from it, and lists no others
+   ([KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §12). While the switch is off the address says
+   *Ask is off* and asks LoonInspect nothing.
+
+**AJ.** An agent's run ended *Stopped: an unexpected error in LoonInspect*; or a run reads as
+running more than three minutes after its question, after a read of it. Report these (§8):
+
+- the build, from Settings › Support;
+- the `an agent run failed` line, or any `an agent run's ending was not written` line, with
+  its time;
+- the audit file's `agent.run.started` and `agent.run.ended` entries for that run;
+- the card's model, and the run's `outcome` and `counts`.

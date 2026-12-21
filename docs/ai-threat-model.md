@@ -118,7 +118,7 @@ mechanisms that make it hold against §1.
   provenance-flagged column), the outbox and every wire destination, any number, the
   evidence chain, alerts, the audit log beyond an outcome word. Enforced by the structural
   tests in §6, not by review. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16 and 2026-12-17, #1169).
+  2026-12-16, 2026-12-17, 2026-12-18 and 2026-12-20, #1169).
 - **P6. Every egress is gated and disclosed per call.** Flag, consent, one share-log row
   naming the destination, the model asked for and the field names, committed before the
   first byte. The field list is derived from the builder (P2), never typed by hand, and a
@@ -126,13 +126,14 @@ mechanisms that make it hold against §1.
   origin can serve `system` on the Mac and `pcc` on Apple's servers (#739).
 - **P7. Bounded, by mechanism.** Total time (`asyncio.timeout`), response size, concurrency,
   prompt length, `max_tokens`, one request per human action, never on the sweep, webhook or
-  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16, #1169).
+  outbox path. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138; 2026-12-16,
+  2026-12-18, 2026-12-19 and 2026-12-20, #1169).
 - **P8. The endpoint is hostile on the way back.** No redirects, bounded error rendering, no
   execution of anything it returns, no tool calls until a ruling designs them, a key only
   over TLS or to a local address. For an agent, see §9 (2026-12-14, #1136; 2026-12-15, #1138;
-  2026-12-16 and 2026-12-17, #1169).
+  2026-12-16, 2026-12-17, 2026-12-18, 2026-12-19 and 2026-12-20, #1169).
 - **P9. Interactive and human-initiated only.** A model is never asked a question no person
-  asked. For an agent, see §9 (2026-12-14, #1136).
+  asked. For an agent, see §9 (2026-12-14, #1136; 2026-12-18, #1169).
 - **P10. The tests are the contract.** A slot without the tests in §6 is not done.
 
 ## 6. The tests each slot ships with, and the ones that guard the whole layer
@@ -406,6 +407,216 @@ agent has shipped.
   tool it had not listed. This narrows the 2026-12-14 entry, which lets the model call the
   tools marked read-only.
 
+Kyle, 2026-12-18, on the always-on design (#1169): how a run calls tools as the person who
+asked, what starts a standing order's run, and what bounds an order and its findings. These
+rulings shape the 1.8.0 release, and the cuts among them are for that release alone, as the
+end of this entry says. They amend the 2026-12-14 entry above where they say so, for the agent
+alone, and settle the two points its P9 ruling left to this design: who else sees a finding,
+and whether an order expires. No agent has shipped.
+
+- **P8, calling a tool as the person who asked.** Each run was to get its own short-lived API
+  token and make every tool call through the API's existing token sign-in. That was how the
+  in-process dispatch of the 2026-12-14 entry's P8 ruling would act for the person asking.
+  The token's exact shape was left to a security review of its own, for Kyle to confirm. The
+  2026-12-19 entry below replaces the token with a grant held in process before any of it was
+  built, and says what each call checks.
+- **P7, what starts a standing order's run.** The schedule only. The 2026-12-14 entry lets an
+  event queue a run for a standing order that asked for it; that is cut from 1.8.0, and no
+  event starts a run in this release.
+- **P7, how often.** Once every 24 hours, fixed. The 2026-12-14 entry gives a standing order a
+  minimum interval between its runs, fixed in code; this fixes the interval itself at 24 hours.
+  If the instance was off when a run was due, it makes one run at the next start, never a
+  backlog.
+- **P9, who sees a finding.** Its author alone, as the 2026-12-14 entry's P9 ruling had it in
+  the interim. An administrator sees that an order exists, with its author, its question, its
+  state and its last outcome, and can stop it, but never sees its findings. This settles the
+  first point that ruling waited on.
+- **P9, expiry.** An order expires 30 days after it was made or renewed, and its author renews
+  it with one press. This settles the second point.
+- **P7, how many, and the budget.** At most 3 active orders for each person and 10 for each
+  tenant. The tenant's daily token budget, which the 2026-12-14 entry fixes in code, is not set
+  now: the agent's measurement run proposes it from real figures, and Kyle rules it before the
+  agent's worker is merged.
+- **P9, what stops an order.** Its author losing their grants or their account, as already
+  ruled: the 2026-12-14 entry's P9 ruling checks the grants on each run. In addition, three
+  runs in a row with no checked answer pause it, with the reason shown.
+- **P9, what may become an order.** Only a question that has just produced a checked answer:
+  one that passed the check the 2026-12-15 entry gives the agent's answer.
+- **P5, how long findings are kept.** The latest 30 for each order, deleted with the order. A
+  run whose answer fails the check stores its outcome and no finding.
+- **P5, leaving the product.** In 1.8.0 a finding does not leave the product. The 2026-12-14
+  entry's P5 ruling lets a finding leave as an `advisory: true` event to a destination the
+  tenant opts into, the one exception its P9 ruling makes to a finding going to its author
+  alone. Advisory events to a destination and notifications are both cut from 1.8.0, so a
+  finding is read on the page or not at all.
+- **The switches.** Three layers: the existing AI switch and consent (P6); one new flag for the
+  agent as a whole, so it can be turned off; and one tenant setting an administrator turns on
+  for standing orders, as the 2026-12-14 entry's P9 ruling has it. The new flag adds a row to
+  the release's feature-flag gate.
+- **The name on the page.** A plain word such as "Ask" for 1.8.0. A product name waits for the
+  redesign.
+- **The Mac app.** The agent runs only while the app is open and awake, and the page says so. A
+  run cut off by quitting is recorded as interrupted and asked once at the next start. A login
+  item that keeps the agent running while the app is closed is cut from 1.8.0.
+
+The cuts here are for the 1.8.0 release, not permanent rules: no event starts a run, no finding
+leaves the product, and no login item keeps the Mac app's agent running. Two points stayed open
+for Kyle: the run token's exact shape, which the 2026-12-19 entry below settles by replacing
+the token, and the value of the daily token budget, which is still open.
+
+Kyle, 2026-12-19, on how a run acts for the person who asked, and on the run's clock (#1169).
+These rulings replace the 2026-12-18 entry's P8 ruling and amend the run's clock, which the
+2026-12-15 entry set and the 2026-12-16 entry amended, for the agent alone. Kyle chose the
+grant below after a security review of the token's shape. No agent has shipped, and none of the
+grant is built.
+
+- **P8, a grant held in process, not a token for each run.** A run acts for the person who
+  asked through a grant. A grant is an object built in memory that names the account, the
+  acting organization, the session that started the run, the read permissions the person held
+  when it started, a deadline and the run. The dispatcher puts the grant in the in-process
+  request's scope and sends no `Authorization` header. The API's sign-in gains a third branch,
+  beside a session and a token, for a request that carries a grant. Nothing arriving over the
+  network can put an object in a request's scope, the property the in-process dispatch already
+  rests on to mark its own requests. This is the path with no token that the 2026-12-18 entry
+  did not choose.
+- **P8, what each call checks.** On every call, the grant's branch rereads the account, its
+  credential generation, the person's membership and roles in that tenant, and the session that
+  started the run. A call has only those of the person's current permissions that the grant
+  also holds. It refuses the call once the account is not active, its credential generation is
+  no longer the one the run started under, or that session is missing, revoked or expired. So a
+  disable, an administrator's reset and the person's own password change each end a run at its
+  next call, and so does the end of that session, such as a sign-out. Rereading the session is
+  one more read a call, at most 16 a run. The grant is accepted only for GET requests to the
+  routes that the tools on the 2026-12-16 entry's list call.
+- **P8, the audit trail.** A run writes one audit record at its start, before its first call,
+  and each of its calls carries an actor of its own, labelled by the run and never by a name a
+  person chose; the names of that record's action and of that actor's type are still open, as
+  the end of this entry says.
+- **P8, no token.** There is no token row and no secret. So nothing is stored, nothing can be
+  returned by an API or listed or counted among the person's tokens, and nothing has to be kept
+  out of the logs. The token's expiry in minutes becomes the grant's deadline, below. The
+  token's revocation when the run ends becomes the grant being marked ended then and refused
+  from then on.
+- **P8, who may ask.** Only a signed-in session can ask the agent. A personal API token cannot.
+  The Mac app signs in with a session, so it is unaffected. A person who holds none of the read
+  permissions the tools need starts no run, and the grant's branch refuses an empty set of
+  permissions itself.
+- **P8, the grant's lifetime.** It is computed from the run's clock, the tool timeout and 30
+  seconds of slack. With the clock below that is 180 seconds: 120, plus 30, plus 30. A test
+  fails if either constant moves and the lifetime no longer covers them.
+- **P7, the clock.** 120 seconds for every run, whether a person is waiting on it or a standing
+  order started it, in place of 60 seconds. The three counts stand: 8 model calls, 16 tool
+  calls and 100,000 input tokens. The rest of the 2026-12-16 entry's P7 ruling stands: the
+  clock counts only the product's working time, and each model call has the product's 120
+  seconds or what is left of the run, whichever is less. The reason was measured, with a second
+  model in use on the same model server. There, the 60 seconds stopped one listed model in 10
+  runs of 28. In 27 of its 28 runs the server held none of that model's prompt, so the run
+  first read its instructions and tool definitions afresh, for 37 to 55 seconds before its
+  first tool call. That case is measured again at 120 seconds before the number is relied on.
+
+Three points stay open and come back to Kyle: the name of the audit action that records a run's
+start, the name of the actor type that a run's calls carry, and how a standing order's run is
+granted, since it has no session to start from. The value of the daily token budget stays open
+from the 2026-12-18 entry.
+
+Kyle, 2026-12-20, on how a person starts a run and reads it (#1169). He ruled the seven
+decisions put to him as recommended, in one answer. They settle what the route that starts a
+run needs beside the 2026-12-19 entry's grant, and they change no earlier ruling. With them
+are the two names that entry left open, which he ruled later on 2026-12-19. The routes are
+built with this entry; no page asks through them yet.
+
+- **P8, the two names (ruled 2026-12-19).** The audit action that records a run's start is
+  `agent.run.started`. The actor type a run's calls carry is `agent_run`, labelled
+  `<email> via agent run <run id>`. That settles two of the three points the 2026-12-19 entry
+  left open. The third, how a standing order's run is granted, is not settled here.
+- **P8, which model may answer.** Only the OpenAI-compatible card, and only when it points at
+  this machine or a private network. So no question to the agent and no tool result leaves for
+  a hosted model, whichever card the other AI features use. The 2026-12-15 entry's list of
+  models still decides which model on that card. Whether an address is this machine or a
+  private network is judged by two rules the product already has, each called as it stands.
+  The first is in `app/core/egress.py`. Nothing was written in that file, and a change there
+  needs Kyle's own word naming it. It reads the address's text and looks nothing up:
+  `localhost`, a name ending `.localhost` or `.internal`, or an IP address that is loopback or
+  private. A model reached by any other name is refused, a private DNS name included; its IP
+  address works. That rule was written to say when a key may travel over plain http, and
+  alone it does not decide this: it takes a name by its ending whatever the name resolves to,
+  it takes a link-local address as private, and it pins nothing. So the second rule decides:
+  `pinned_address` in `app/core/local_inference.py`, the one exclusion ranking uses. It looks
+  the name up once, when the question is asked. Every address the name answers with must be
+  loopback, RFC 1918 or `fc00::/7`; a lookup that fails or takes more than two seconds
+  refuses; and it gives back one address. The run dials that address for its model selection
+  and for every model call, with the card's name as the `Host` and as the name a certificate
+  is checked for, so what the name answers later changes nothing. A call to a pinned address
+  uses no proxy named in the environment. Both checks are made when a question is asked. The
+  product's judgement of every model endpoint is still made when the run begins, so the new
+  checks can only refuse more. No sentence that names the card's address is stored on a run
+  or shown to the person who asked; the log has it.
+- **P7, how many at once.** One run on a pod, and no queue. A second question is refused with
+  a sentence that says to wait, whoever asks it. On a pod that several people share, someone
+  waits up to the run's clock.
+- **P5, how long a question and its answer are kept.** 30 days, then the nightly cleanup
+  deletes them. There is no setting. The run table of the 2026-12-14 entry's P5 ruling holds
+  them, with the trail and the provenance that ruling names.
+- **P5, who reads them.** Only the person who asked. An administrator sees who asked, when and
+  how it ended, and never the question or the answer: the audit trail holds that much, and no
+  route reads another person's run. So an administrator cannot review what people ask.
+- **P7, leaving the page.** A run does not stop when the person leaves the page. It ends
+  inside its clock, and its answer is kept for them. Until then a run nobody is watching holds
+  the pod's one place. The person who asked can stop their own run.
+- **Who may ask.** Asking has no permission of its own in 1.8.0. The organization's switch
+  decides whether anyone there may ask, and the 2026-12-19 entry's grant decides what a run
+  reads: a person with none of the read permissions the tools need starts no run. So an
+  administrator cannot let one role ask and not another.
+- **The names and the words.** The switch is the feature flag `agent`, shown as **Ask**, off
+  for each organization until an administrator turns it on. A run's end is recorded by the
+  audit action `agent.run.ended`: the run's id, the outcome word and two counts made by code,
+  which is what the 2026-12-14 entry's P5 ruling lets the audit log hold. Two outcome words
+  join the run's own: `stopped`, when the person who asked stopped it, and `interrupted`, when
+  the product stopped before the run ended. The eight sentences a person can meet at these
+  routes are as proposed; `troubleshooting.md` §56 lists them. A run in progress when the
+  switch is turned off ends before its next model call, as `agent_off`, with the sentence the
+  routes refuse with while it is off: off, its own person could not stop it either. Each run
+  has one end record, written by whichever write ended its row, so the record and the row
+  agree; a row left by a process that is gone is recorded when it is marked `interrupted`.
+  Two labels of a run's own bounds are reworded with them: *Stopped at the limit of 8 model
+  calls* and *Stopped at the limit of 16 tool calls*. A run ends on the tool-call limit when
+  one reply asks for more calls than are left, so it can have made far fewer than 16, and
+  "after 16 tool calls" was then untrue.
+
+These rulings leave the rest as it was: every bound of a run, the answer's check, the tools
+offered, and the grant, with its refusal of a token and of an empty set of permissions.
+
+Kyle, 2026-12-20, on how a standing order's run is granted (#1169). This is the third point the
+2026-12-19 entry left open. He ruled it as recommended, with the other decisions on standing
+orders. The grant is built with this entry. The worker that starts an order's run is not, so
+nothing calls it yet.
+
+- **P8, the saved order stands in for the sign-in.** A standing order's run has no session to
+  start from. It reads under the 2026-12-19 entry's grant, made a second way: from the order's
+  own row, by a scheduled job acting for the order's organization, and by nothing a request can
+  reach. The order holds the account's credential generation as it stood when the order was
+  kept or last renewed. A disable stops the order. A password change or an administrator's
+  reset pauses it until its author signs in and renews it. The grant holds the order's read
+  permissions cut to what its author holds when the run begins, and every read rereads the
+  order, the organization's switch for standing orders, the account, its membership and roles,
+  and the second-factor policy. A role gained after the order was kept adds nothing until a
+  renewal. `auth-design.md` §4.11 has each check and its word.
+- **P5, the record of a start.** `agent.run.started`, under the system actor of the order's
+  organization, since nobody asked. It names the order and its author. An order's run writes
+  nothing else: not the order's row, not the account and not a session.
+- **P7, how long.** The grant of an order's run lasts as long as a person's, by the same two
+  constants.
+
+One point is built and not ruled. The second-factor policy is asked of the sign-in the order
+was kept or last renewed from, as it is asked of a session: the order's row holds how that
+session signed in. An administrator's removal of the author's second factor or passkeys ends
+the author's sessions and does not move the credential generation. So the order is refused
+where the organization's policy asks for a second factor, and it runs on where the policy does
+not ask. Whether such a removal should hold an order everywhere comes back to Kyle.
+
+This ruling changes nothing for a person's own question. It does not read the switch for
+standing orders, and it is granted as before.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -612,3 +823,38 @@ Both components are in S4's text-only scan
 (`features/catalog/PatchPlanWorkspace.tsx` and `features/catalog/PatchRecommendations.tsx`),
 S5 names this module among the callers its scan must find, and S2 walks it with the rest of
 `app/`.
+
+## Agent run boundary (#1169, 2026-12-20)
+
+What a person can reach of the agent, as built. The rulings are the §9 entries from 2026-12-14
+to 2026-12-20, and the grant a run reads under is `auth-design.md` §4.11.
+
+A signed-in session sends one question, at most 500 characters once it is cut to plain text,
+in an organization whose `agent` switch is on. Nothing else of the request reaches a model: no
+page text, no selection, and no choice of model, card, tool or bound. A run starts only for the
+OpenAI-compatible card whose name, looked up when the question is asked, answers with addresses
+of this machine or a private network alone. The run dials one of them for every call, and it
+answers on the listed models alone. A process holds one run at a time.
+
+The run reads the fleet through the listed read-only tools, as the person who asked and with
+no more than they hold (P8). Fleet values in the tools' results are untrusted data in the next
+prompt (P1, P3). Each model call is gated and logged before it is sent (P6), and the run is
+bounded in calls, tokens and time (P7).
+
+What comes back is the checked answer and never the model's reply: facts written by code from
+the tools' results, an optional likely cause labelled as the model's, or a refusal. The trail
+of tool calls comes with it and holds the model's own arguments, so a page shows it as text
+(P4). The run's row keeps the question, the checked answer and the trail for 30 days, and only
+the person who asked reads it. The audit trail holds a start record and an end record with an
+outcome word. Neither holds the question or the answer, and nothing of a run goes to a
+destination (P5).
+
+Every refusal is a sentence of the product's own, with a word of the product's own for a page.
+A question refused for its length is not repeated in the refusal, and the card's address is not
+shown to the person who asked. A person told the agent is busy with another person's question
+is told that and nothing more: not who asked, and not which run.
+
+Nothing here runs a standing order yet. The grant its run will read under is built
+(`auth-design.md` §4.11): only a scheduled job acting for the order's organization makes one,
+from the order's own row, and its run reads no more than the order holds and its author still
+holds.

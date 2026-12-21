@@ -29,9 +29,11 @@ class Actor:
     `account_id` is the signed-in account behind an `account` or `api_token` actor (a
     token's `id` is the token's), so a limit per person — one model call at a time
     (app.ai.adapters.MAX_CALLS_PER_ACCOUNT) — counts a session and its tokens together.
+    An `agent_run` actor is one run of the agent reading as the person who asked: its `id`
+    is the run's and its `account_id` that person's (app.core.run_grant).
     """
 
-    type: str  # account | api_token | system | anonymous
+    type: str  # account | api_token | agent_run | system | anonymous
     id: str | None = None
     label: str = "-"
     tenant_id: uuid.UUID | None = None

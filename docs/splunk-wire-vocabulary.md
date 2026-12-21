@@ -599,3 +599,44 @@ keeps the existing `current_password_incorrect` reason. A request that needs a f
 with an existing factor records `recent_factor_required`. A session that ends during the
 change records `session_ended`. A concurrent password change, reset or disable keeps the
 existing `contained_in_flight` reason.
+
+### Agent run audit action and actor (#1169)
+
+Both names below were ruled on 2026-12-19: the action `agent.run.started`, and the actor type
+`agent_run` with its label `<email> via agent run <run UUID>`.
+
+The audit vocabulary adds `agent.run.started`, written when an agent's run begins and before it
+reads anything. Its actor is the account that asked. `target_type` is `agent_run` and `target_id`
+is the run's UUID. Its metadata is `permissions` (the sorted read permissions the run holds),
+`expires_at` (an ISO 8601 UTC string to the whole second, at or after which the run reads nothing)
+and `lifetime_seconds` (a number). It carries no question, no
+answer and no session identifier.
+
+A standing order's run (ruled 2026-12-20) writes the same action with nobody signed in. Its actor
+is then the `system` actor of the order's organization and not an account, so `actor_id` is null.
+Its metadata adds `order_id` (the order's UUID), `author_account_id` and `author` (the id and the
+email of the account that kept the order). Nothing starts such a run in this build.
+
+It adds `agent.run.ended` (ruled 2026-12-20), written once when that run is over, however it ended.
+Its actor is the account that asked, as on the start record, and never the run's own actor.
+`target_type` is `agent_run` and `target_id` is the run's UUID. `outcome` is the word the run
+ended with, not `success` or `failure`: `answered`; one of the run's own stops, such as
+`time_cap`, `no_answer` or `model_error`; `stopped`, when the person who asked stopped it;
+`agent_off`, when the organization's switch was turned off while it ran; `interrupted`, when
+the application stopped first; or `internal_error`. Its metadata is `model_calls` and
+`tool_calls`, two counts. The record is written by whichever write ended the run's stored row,
+with the word and the counts that write stored, so a run has one end record and it says what the
+row says; a run stopped part-way carries the calls it had made. A run whose process was killed,
+or whose last write the database did not take, has a start record and no end record until its
+row is marked `interrupted`: by the person's next read or stop of it, or by the nightly
+cleanup, from three minutes after the question. That record's `actor_id` and `actor_label` are
+both the account's id, and both its counts are 0. It carries no question, no answer and no
+session identifier.
+
+It also adds one `actor_type`, `agent_run`, for the reads a run makes: `actor_id` is the run's UUID
+and `actor_label` is `<email> via agent run <run UUID>`. Today that actor appears on
+`authz.denied`, which a run's refused read writes as any caller's does; a read refused because its
+route is not one a run may use has `metadata.reason` set to `agent_run_route`. A consumer that
+groups by `actor_type` sees a new value beside `account`, `api_token`, `system` and `anonymous`.
+Audit events ride no destination yet, so no sourcetype changes. Existing event families, envelopes
+and posture keys keep their meanings.

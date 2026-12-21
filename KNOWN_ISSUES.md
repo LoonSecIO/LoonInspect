@@ -22,7 +22,8 @@ lines after 30 (`run_retention_days`), the closed alert latches that ride that s
 setting, the audit log by daily file rotation keeping `audit_retention_days` files, the
 share log of what left the box after 90 days, terminal inventory summary jobs and cached
 prose after 8 days (including while summaries are disabled), summary metric counters (25 hours), AI usage aggregates and lifecycle metadata (90 UTC days), the URL, text and
-contact written on a coverage request or match report 90 days after its case closes, expired or revoked sessions a day after
+contact written on a coverage request or match report 90 days after its case closes, each question asked of the agent
+with its answer and the tool calls behind it 30 days after it started (#1169), expired or revoked sessions a day after
 they die, and the passkey challenges nobody answered once their five minutes are up, as the next is handed out. The change log is not one of them by default: nothing deletes a
 `device_changes` row while `CHANGE_LOG_RETENTION_DAYS` is `0`, which it is unless you set
 it. Set to a number of days (#785), rows observed longer ago than that are deleted
@@ -474,6 +475,24 @@ refused.
 
 **What retires it.** A memory limit on regex compilation in Postgres, which has none short of
 its fixed 160 MB allowance; or matching EA values once a request, as the OS version is.
+
+## 12. The Ask page keeps no list of past questions
+
+**The limit.** A question asked of the agent (#1169) and its answer are stored for 30 days,
+and only the person who asked can read them. The **Ask** page shows one run at a time: the
+one whose address is open (`/ask/<run id>`), and, on the empty page, the last question asked
+from this browser. For that it keeps one thing in the browser's local storage, the id of
+that run, under the account and the organization it was asked in. No page and no API route
+lists a person's runs.
+
+**Where it bites.** Someone who asked from another browser, who cleared this browser's site
+data, or who asked a second question without keeping the first one's address cannot open the
+earlier answer again, though it stays stored until its 30 days are up. An administrator reads
+in the audit file that a question was asked, when, and how it ended (`agent.run.started`,
+`agent.run.ended`), never the question or the answer.
+
+**What retires it.** A route that lists the caller's own runs, and a list on the page that
+reads it.
 
 ## Checked, and not an issue
 
