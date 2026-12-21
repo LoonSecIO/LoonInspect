@@ -1013,6 +1013,29 @@ async def test_the_hold_reaches_every_session_the_removal_ended_whatever_the_clo
         assert await not_started(order_id) == "session_ended"
 
 
+async def test_a_removal_holds_an_order_whose_own_session_is_long_gone(people, orders_on, read) -> None:
+    """The order was kept from a session that has since ended and been purged, and the author's
+    other session is older than that one. The removal's own time is in the mark, so the order is
+    held though no session row left on the account is as late as the order's."""
+    prove, _, removal = FACTORS["a passkey"]
+    async with client() as elder, client() as writer, client() as admin:
+        await prove(elder, people)  # signed in first, and still signed in when the passkeys are removed
+        await sign_in(writer, people.asker)
+        await sign_in(admin, people.admin)
+        order_id = await keep(writer)
+        kept_from = await made_at(writer)
+        assert await made_at(elder) < kept_from
+        # The author signs out there, and a day on the hourly cleanup removes the row. Here it is removed at once.
+        assert (await writer.post("/api/auth/logout")).status_code == 204
+        await change(delete(UserSession).where(UserSession.account_id == people.asker_id, UserSession.revoked_at.is_not(None)))
+        async with running(order_id) as grant:
+            assert await reads(grant, read), "a sign-out is not a removal: the order runs on"
+
+        await remove(admin, people, removal)
+        assert (await marked(people))[0] > kept_from
+        assert await not_started(order_id) == "session_ended"
+
+
 @pytest.mark.parametrize("factor", FACTORS)
 async def test_a_removal_leaves_the_accounts_api_tokens_and_its_generation_as_they_were(people, orders_on, factor) -> None:
     prove, _, removal = FACTORS[factor]
@@ -1101,6 +1124,10 @@ async def test_the_accounts_own_standing_is_asked_before_the_hold(people, orders
         order_id = await keep(writer)
         await remove(admin, people, removal)
         assert await not_started(order_id) == "session_ended"
+        # And the hold is asked before what the account may read: with every read role gone, the word still names the removal.
+        await change(delete(AccountRole).where(AccountRole.account_id == people.asker_id))
+        assert await not_started(order_id) == "session_ended"
+        await change(AccountRole.__table__.insert().values(account_id=people.asker_id, role="admin"))
 
         # A disabled account says so, held or not. Enabled again it is past the order's generation, and says that.
         assert (await admin.patch(account, json={"status": "disabled"})).status_code == 200

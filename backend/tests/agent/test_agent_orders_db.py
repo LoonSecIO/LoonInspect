@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 
@@ -110,6 +114,8 @@ async def ended(db, account_id: str, outcome: str) -> uuid.UUID:
 
 # When the session an author of these tests acts from was made: days before any keep or renewal here.
 SIGNED_IN_AT = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+# The migration that added that time to an order's row, which one test here loads from its file and walks.
+HOLD_MIGRATION = Path(__file__).resolve().parents[2] / "migrations/versions/9bb667a3084a_sessions_ended_at.py"
 
 
 def author(
@@ -338,6 +344,82 @@ async def test_both_tables_have_row_level_security_forced_and_the_one_policy(db)
         (table, "tenant_isolation", "ALL") for table in sorted(tables)
     ]
     assert all("looninspect.tenant_id" in qual and "looninspect.tenant_id" in check for *_, qual, check in found)
+
+
+async def test_the_upgrade_gives_each_order_already_kept_the_later_of_its_keep_and_its_last_renewal(db) -> None:
+    """`9bb667a3084a` over orders two organizations already hold, in a schema of this test's own with
+    the policy forced as it is on the real table. The session an order was kept or last renewed from
+    was made no later than that keep or renewal, so that is the time each row takes; the column then
+    refuses a row without one, the downgrade takes both columns away and the upgrade runs again."""
+    spec = importlib.util.spec_from_file_location("sessions_ended_at", HOLD_MIGRATION)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    kept, renewed = SIGNED_IN_AT + timedelta(days=1), SIGNED_IN_AT + timedelta(days=9)
+    organizations = [uuid.uuid4(), uuid.uuid4()]
+    held = {tenant: {uuid.uuid4(): (kept, None), uuid.uuid4(): (kept, renewed)} for tenant in organizations}
+    bind = text("SELECT set_config('looninspect.tenant_id', :tenant, true)")
+
+    def columns(connection) -> dict[str, str]:
+        found = connection.execute(
+            text(
+                "SELECT table_name || '.' || column_name, is_nullable FROM information_schema.columns "
+                "WHERE table_schema = 'order_hold_test' AND column_name IN ('sessions_ended_at', 'session_created_at')"
+            )
+        )
+        return dict(tuple(row) for row in found)
+
+    def exercise(connection) -> None:
+        connection.execute(text("CREATE SCHEMA order_hold_test"))
+        connection.execute(text("SET LOCAL search_path TO order_hold_test"))
+        connection.execute(text("CREATE TABLE tenants (id uuid PRIMARY KEY)"))
+        connection.execute(text("CREATE TABLE accounts (id varchar(36) PRIMARY KEY)"))
+        connection.execute(
+            text(
+                "CREATE TABLE agent_orders (id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES tenants (id), "
+                "created_at timestamptz NOT NULL, renewed_at timestamptz)"
+            )
+        )
+        connection.execute(text("ALTER TABLE agent_orders ENABLE ROW LEVEL SECURITY"))
+        connection.execute(text("ALTER TABLE agent_orders FORCE ROW LEVEL SECURITY"))
+        connection.execute(
+            text(
+                "CREATE POLICY tenant_isolation ON agent_orders "
+                "USING (tenant_id = current_setting('looninspect.tenant_id')::uuid) "
+                "WITH CHECK (tenant_id = current_setting('looninspect.tenant_id')::uuid)"
+            )
+        )
+        connection.execute(text("INSERT INTO accounts VALUES ('an-account')"))
+        for tenant, rows in held.items():
+            connection.execute(text("INSERT INTO tenants VALUES (:tenant)"), {"tenant": tenant})
+            connection.execute(bind, {"tenant": str(tenant)})
+            for order_id, (created_at, renewed_at) in rows.items():
+                connection.execute(
+                    text("INSERT INTO agent_orders VALUES (:id, :tenant, :created_at, :renewed_at)"),
+                    {"id": order_id, "tenant": tenant, "created_at": created_at, "renewed_at": renewed_at},
+                )
+
+        with Operations.context(MigrationContext.configure(connection)):
+            for step in (migration.upgrade, migration.downgrade, migration.upgrade):
+                try:
+                    step()
+                except DBAPIError as refused:
+                    pytest.fail(f"the {step.__name__} failed over orders already kept: {refused.orig}")
+                if step is migration.downgrade:
+                    assert columns(connection) == {}, "the downgrade leaves neither column"
+                    continue
+                assert columns(connection) == {"accounts.sessions_ended_at": "YES", "agent_orders.session_created_at": "NO"}
+                assert connection.execute(text("SELECT sessions_ended_at FROM accounts")).scalars().all() == [None]
+                for tenant, rows in held.items():
+                    connection.execute(bind, {"tenant": str(tenant)})
+                    found = connection.execute(text("SELECT id, session_created_at FROM agent_orders"))
+                    assert dict(tuple(row) for row in found) == {
+                        order_id: renewed_at or created_at for order_id, (created_at, renewed_at) in rows.items()
+                    }
+
+    try:
+        await (await db.connection()).run_sync(exercise)
+    finally:
+        await db.rollback()
 
 
 async def test_a_person_s_fourth_order_is_refused_and_a_stopped_or_expired_one_makes_room(db, people) -> None:
