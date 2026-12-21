@@ -1,6 +1,7 @@
+import { useId } from "react";
 import { inventoryHref } from "@/features/devices/inventoryNavigation";
-import { NavLink, useLocation } from "react-router";
-import type { NavItem } from "@/components/layout/navigation";
+import { matchPath, NavLink, useLocation } from "react-router";
+import { navRuns, type NavItem } from "@/components/layout/navigation";
 import { useAttentionStore } from "@/features/overview/attentionStore";
 import { useLocale } from "@/i18n/LocaleContext";
 import { cn } from "@/lib/utils";
@@ -22,6 +23,8 @@ interface NavTreeProps {
 export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) {
   const location = useLocation();
   const { t } = useLocale();
+  // The sidebar and the drawer can both be in the document, so a heading's id is per tree.
+  const treeId = useId();
   // The Needs Attention count (#106), read from the store the panel on "/" fills rather
   // than counted here. That is the ruling: the composition has exactly one
   // implementation and this badge is its only off-page rendering — a nav that ran
@@ -75,20 +78,42 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
             </NavLink>
             {!collapsed && item.children && (
               <div className="app-nav-children space-y-1">
-                {item.children.map((child) => {
-                  const ChildIcon = child.icon;
+                {navRuns(item.children).map((run) => {
+                  const links = run.items.map((child) => {
+                    const ChildIcon = child.icon;
 
+                    return (
+                      <NavLink
+                        key={child.labelKey}
+                        to={inventoryHref(child.to, location)}
+                        end={child.end}
+                        onClick={onNavigate}
+                        className={linkClasses}
+                      >
+                        <ChildIcon className="h-4 w-4 shrink-0" />
+                        {t.nav[child.labelKey]}
+                      </NavLink>
+                    );
+                  });
+                  if (!run.group) return links;
+
+                  // A heading is text, not a control: the links keep their order and the
+                  // keyboard meets nothing new. The group a person is in reads at full
+                  // strength, so the place is apparent before the eye finds the link.
+                  const headingId = `${treeId}-${run.group}`;
+                  const current = run.items.some((child) =>
+                    matchPath({ path: child.to, end: child.end }, location.pathname));
                   return (
-                    <NavLink
-                      key={child.labelKey}
-                      to={inventoryHref(child.to, location)}
-                      end={child.end}
-                      onClick={onNavigate}
-                      className={linkClasses}
-                    >
-                      <ChildIcon className="h-4 w-4 shrink-0" />
-                      {t.nav[child.labelKey]}
-                    </NavLink>
+                    <div key={run.group} role="group" aria-labelledby={headingId} className="space-y-1 pt-2 first:pt-0">
+                      <p
+                        id={headingId}
+                        data-current={current}
+                        className={cn("px-3 text-[11px] font-semibold", !current && "opacity-70")}
+                      >
+                        {t.navGroups[run.group]}
+                      </p>
+                      {links}
+                    </div>
                   );
                 })}
               </div>
