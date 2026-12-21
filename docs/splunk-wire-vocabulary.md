@@ -640,3 +640,23 @@ route is not one a run may use has `metadata.reason` set to `agent_run_route`. A
 groups by `actor_type` sees a new value beside `account`, `api_token`, `system` and `anonymous`.
 Audit events ride no destination yet, so no sourcetype changes. Existing event families, envelopes
 and posture keys keep their meanings.
+
+### Standing order audit actions (#1169)
+
+The audit vocabulary adds four actions for a standing order, a question the agent has answered
+that a person keeps. Each is written once, after its write has committed: `agent.order.created`
+when a person keeps an answered run as an order, `agent.order.renewed` when its author gives it
+another 30 days, `agent.order.stopped` when an administrator stops it, and `agent.order.deleted`
+when its author deletes it and its findings with it. The actor is the account that pressed.
+`target_type` is `agent_order` and `target_id` is the order's UUID.
+
+`agent.order.created` carries `run_id` (the UUID of the run the order was kept from), `expires_at`
+(an ISO 8601 UTC string) and `permissions` (the sorted read permissions the order holds).
+`agent.order.renewed` carries `expires_at` and `permissions` as they stand after the renewal.
+`agent.order.stopped` carries `reason`, which is `administrator`, and `author`, the email of the
+account that kept the order as it stood at the keep or the last renewal. `agent.order.deleted`
+carries nothing beside its target.
+
+None of them carries the question, an answer or a value. A keep, a renewal, a stop or a delete
+that is refused writes none, and a stop of an order that is stopped already writes none. Audit events ride
+no destination yet, so no sourcetype changes.

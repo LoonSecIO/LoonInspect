@@ -165,6 +165,16 @@ class AuditAction(StrEnum):
     # The run is over: `outcome` is its outcome word, beside the run's id and how many model and tool
     # calls it made. Written once for every start record, by the account that asked.
     AGENT_RUN_ENDED = "agent.run.ended"
+    # A standing order (#1169): kept from an answered run, given another 30 days by its author,
+    # stopped by an administrator, and deleted by its author. The target is the order's id. Beside it
+    # are ids and words only: the run it was kept from, when it expires and the names of its read
+    # permissions; for a stop, the reason word and the author's email as an actor's label holds one;
+    # for a delete, nothing. Never the question or a value. Written once the write has committed, and
+    # a refusal writes none.
+    AGENT_ORDER_CREATED = "agent.order.created"
+    AGENT_ORDER_RENEWED = "agent.order.renewed"
+    AGENT_ORDER_STOPPED = "agent.order.stopped"
+    AGENT_ORDER_DELETED = "agent.order.deleted"
 
     ACCOUNT_CREATED = "account.created"
     ACCOUNT_UPDATED = "account.updated"
