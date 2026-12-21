@@ -777,9 +777,10 @@ catalog sync, the sign-in cache renewals, the daily data-sharing exchange, the u
 at moments drawn afresh less than a day apart ([`troubleshooting.md`](troubleshooting.md)
 §10), and the daily check of Fleet's
 catalog where its flag is on ([`fleet-catalog.md`](fleet-catalog.md);
-**Check now** on that tab still works in a web-only process). It also stops the two loops
-that start beside them: inventory summaries, and the Fleet catalog's version history
-(**Read history** on a title still works). So what a
+**Check now** on that tab still works in a web-only process). It also stops the three loops
+that start beside them: inventory summaries, the Fleet catalog's version history
+(**Read history** on a title still works), and the standing orders' worker, so no kept question
+is asked again by that process (a person's own question to the agent still runs). So what a
 web-only process *queues* — a re-emit's events, a redriven dead letter — is delivered by
 the process that still has the scheduler, not by it; with no such process running, the
 queue simply grows.
@@ -802,7 +803,11 @@ at-least-once, as it is with one process.
 The other timed loops are outside that promise. Collections claim their work with a run
 row and are safe by the same argument
 ([`ingest-scheduling.md`](ingest-scheduling.md) §5), and so is the update check, claiming
-each attempt in its row before it asks; the rest have not been audited for a second process.
+each attempt in its row before it asks. So is the standing orders' worker for one order: it claims
+the order under the organization's lock before its run's grant is made, and the claim commits
+with the run's record, so two processes make one run of it and cannot both spend the last of the
+organization's daily budget. Each process still has its own one place for the agent, so two of
+them can run two questions at once. The rest have not been audited for a second process.
 One process with the scheduler on is still the supported shape.
 
 ---

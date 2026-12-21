@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appQuery, appsEmptySays, groupingOf } from "./byApp";
 
-const ALL = ["critical", "high", "medium", "low"];
-
 describe("the grouping the address asks for", () => {
   it("is by app unless the address says by build", () => {
     expect(groupingOf(new URLSearchParams())).toBe("app");
@@ -15,15 +13,15 @@ describe("the grouping the address asks for", () => {
 });
 
 describe("what the by-app read is asked", () => {
-  it("asks for every band under With findings, and for the one band the address names", () => {
-    expect(appQuery("findings", null, null)).toEqual({ severities: ALL, hasKev: false });
-    expect(appQuery("findings", "critical", null)).toEqual({ severities: ["critical"], hasKev: false });
-    expect(appQuery("findings", "low", null)).toEqual({ severities: ["low"], hasKev: false });
+  it("asks for any finding under With findings, and for the one band the address names", () => {
+    expect(appQuery("findings", null, null)).toEqual({ severities: [], hasKev: false, hasFindings: true });
+    expect(appQuery("findings", "critical", null)).toEqual({ severities: ["critical"], hasKev: false, hasFindings: false });
+    expect(appQuery("findings", "low", null)).toEqual({ severities: ["low"], hasKev: false, hasFindings: false });
   });
 
   it("asks for KEV alone under On CISA KEV, and narrows it by a band beside it", () => {
-    expect(appQuery("kev", null, null)).toEqual({ severities: [], hasKev: true });
-    expect(appQuery("kev", "high", null)).toEqual({ severities: ["high"], hasKev: true });
+    expect(appQuery("kev", null, null)).toEqual({ severities: [], hasKev: true, hasFindings: false });
+    expect(appQuery("kev", "high", null)).toEqual({ severities: ["high"], hasKev: true, hasFindings: false });
   });
 
   it("has no by-app read for a filter that is about builds", () => {
@@ -34,12 +32,12 @@ describe("what the by-app read is asked", () => {
   });
 
   it("drops a band the route does not know rather than sending it", () => {
-    expect(appQuery("findings", "severe", null)).toEqual({ severities: ALL, hasKev: false });
+    expect(appQuery("findings", "severe", null)).toEqual({ severities: [], hasKev: false, hasFindings: true });
   });
 
   it("hands back its own list each time, so a caller cannot change the next answer", () => {
-    appQuery("findings", null, null)!.severities.pop();
-    expect(appQuery("findings", null, null)!.severities).toEqual(ALL);
+    appQuery("findings", "critical", null)!.severities.pop();
+    expect(appQuery("findings", "critical", null)!.severities).toEqual(["critical"]);
   });
 });
 
