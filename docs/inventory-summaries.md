@@ -99,6 +99,16 @@ have a two-minute recovery lease. Rate-limit/timeouts/unreachable failures retry
 Cache keys include tenant isolation, selected configuration, prompt version and complete evidence.
 A process crash after inference can repeat the call; exactly-once inference is not promised.
 
+**Destination and model history (#1237).** At dispatch the worker records a digest of the
+validated service address, path and address pin on the job. The digest contains no raw URL
+or key. A cache hit keeps the original provider, destination and model. Device history keeps
+the reported model, falling back to the requested model if the service gave no name.
+
+Upgrading preserves the administrator’s manual choice and existing histories. Older jobs
+have no destination evidence. A card edit cannot supply it later. For Automatic reuse, the
+original pin must match a currently approved private destination. An unpinned manual job
+cannot satisfy that check. Downgrading the schema removes the added fields.
+
 ### Ollama memory limit
 
 Ollama runs some models on its MLX runner: `ollama ps` names it in the RUNNER column, and the
