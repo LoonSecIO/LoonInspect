@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy import delete, func, select, text, update
 
 from app import main
@@ -30,7 +31,7 @@ from app.ai.providers import Provider
 from app.api import agent as routes
 from app.core import outbox, run_grant
 from app.core.audit import audit_path_for
-from app.core.database import session_for_tenant
+from app.core.database import bound_tenant_id, session_for_tenant
 from app.core.feature_flags import AGENT_FLAG, AI_FEATURES_FLAG
 from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.core.tenant_jobs import operational_tenant_ids
@@ -70,7 +71,7 @@ from tests.agent.test_agent_route_db import (
 from tests.agent.test_agent_route_db import HOME as NAMED_HOME
 from tests.agent.test_agent_run import answer, asks, says
 from tests.test_run_grant_db import change, client, people, second, sign_in, trail  # noqa: F401
-from tests.test_run_grant_order_db import FACTORS, keep, remove, setting, switch
+from tests.test_run_grant_order_db import FACTORS, keep, remove, renew, setting, switch
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -366,7 +367,9 @@ async def test_two_workers_on_one_order_make_one_run(worked, monkeypatch) -> Non
 
 
 async def test_two_processes_cannot_both_spend_the_last_of_the_budget(worked, monkeypatch) -> None:
-    _stands_in(monkeypatch, answers())
+    # The first run's model holds its reply until the second process's places are put back, so its
+    # place is given back where it was taken.
+    server = _stands_in(monkeypatch, held())
     async with signed_in(worked.asker) as browser:
         first_order, second_order = await _order(browser), await _order(browser)
     await _due(first_order, ago=timedelta(hours=2))
@@ -395,6 +398,7 @@ async def test_two_processes_cannot_both_spend_the_last_of_the_budget(worked, mo
         gate.go.set()
         monkeypatch.setattr(runs, "_held", places)
         monkeypatch.setattr(orders, "due", real_due)
+        server.go.set()
     assert await _settled(first, PATIENCE) is True
     assert len(await _runs_of(first_order)) == 1 and await _runs_of(second_order) == []
     assert (await _row(second_order)).last_outcome == orders.BUDGET
@@ -406,10 +410,11 @@ async def test_a_hold_keeps_the_first_word_and_never_pauses_a_stopped_order(work
     await _set(stopped, state=orders.STOPPED, state_reason=orders.BY_ADMINISTRATOR, stopped_at=datetime.now(UTC))
     await _set(paused, state=orders.PAUSED, state_reason="generation")
     async with session_for_tenant(HOME) as db:
-        assert await orders.hold(db, stopped, "membership") is False
-        assert await orders.hold(db, paused, "membership") is False
+        for order_id in (stopped, paused):
+            as_read = orders.Claim(until=datetime.now(UTC), renewed_at=(await _row(order_id)).renewed_at)
+            assert await orders.hold(db, order_id, "membership", as_read) is False
         with pytest.raises(ValueError, match="not a word an order waits under"):
-            await orders.hold(db, paused, "setting_off")
+            await orders.hold(db, paused, "setting_off", as_read)
     assert [((row := await _row(order_id)).state, row.state_reason) for order_id in (stopped, paused)] == [
         (orders.STOPPED, orders.BY_ADMINISTRATOR),
         (orders.PAUSED, "generation"),
@@ -507,6 +512,56 @@ async def test_a_password_change_holds_the_order_under_its_word_with_one_record(
     assert (after.state, after.state_reason, after.claimed_until) == (orders.PAUSED, "generation", None)
     record = _one(_paused(order_id), "pause records")
     assert record["metadata"]["reason"] == "generation" and await _runs_of(order_id) == []
+
+
+async def test_a_renewal_committed_between_a_refused_grant_and_the_hold_keeps_the_order_active(worked, monkeypatch) -> None:
+    _stands_in(monkeypatch, answers())
+    async with signed_in(worked.asker) as browser:
+        order_id = await _order(browser)
+        before = await _row(order_id)
+        # Kept under a credential generation the account no longer holds: the grant is refused `generation`.
+        await _set(order_id, credential_generation=before.credential_generation + 7)
+        asked, renewed, real_hold = _grants(monkeypatch), [], orders.hold
+
+        async def after_a_renewal(db, held_id, reason, claimed):
+            await renew(browser, held_id)  # the author's renewal commits after the refusal's rollback
+            renewed.append(reason)
+            return await real_hold(db, held_id, reason, claimed)
+
+        monkeypatch.setattr(orders, "hold", after_a_renewal)
+        assert await _tick() is False
+    assert asked == [order_id] and renewed == ["generation"]
+    after = await _row(order_id)
+    assert (after.state, after.state_reason, after.claimed_until) == (orders.ACTIVE, None, None), "the renewal stands"
+    assert after.renewed_at > before.renewed_at and _paused(order_id) == []
+    # It is the order its author renewed, and it runs.
+    monkeypatch.setattr(orders, "hold", real_hold)
+    await _due(order_id)
+    assert await _tick() is True and len(await _runs_of(order_id)) == 1
+
+
+async def test_a_claim_made_after_a_wait_for_the_organization_s_lock_holds_the_whole_claim(worked, monkeypatch) -> None:
+    _stands_in(monkeypatch, answers())
+    async with signed_in(worked.asker) as browser:
+        order_id = await _order(browser)
+    made, real_claim = [], orders.claim
+
+    async def seen(*args, **kwargs):
+        made.append(await real_claim(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(orders, "claim", seen)
+    async with session_for_tenant(HOME) as holder:
+        await orders._lock(holder)  # as a keep or a renewal holds it
+        ticking = asyncio.create_task(worker.tick(app))
+        await asyncio.sleep(2)
+        assert not ticking.done() and made == [], "the claim waits for the organization's lock"
+        let_go = datetime.now(UTC)
+        await holder.commit()
+    assert await _settled(ticking, PATIENCE) is True
+    claimed = _one(made, "claims")
+    assert claimed.until >= let_go + timedelta(seconds=worker.claim_seconds()), "the wait took from the claim"
+    assert len(await _runs_of(order_id)) == 1
 
 
 # --- A stop, and the pod's one place --------------------------------------------------------------
@@ -653,6 +708,56 @@ async def test_an_organization_out_of_budget_does_not_hold_up_the_next(worked, e
     assert await _tick() is True
     assert (await _row(here)).last_outcome == orders.BUDGET and await _runs_of(here) == []
     assert len(await _runs_of(there, elsewhere)) == 1 and worker._last == elsewhere
+
+
+async def test_the_budget_s_word_is_never_written_on_an_order_stopped_after_it_was_found_due(worked, monkeypatch) -> None:
+    _stands_in(monkeypatch, answers())
+    async with signed_in(worked.asker) as browser:
+        order_id = await _order(browser)
+    before = await _row(order_id)
+    await _spent(950_000, account_id=worked.asker_id)
+    real_claim = orders.claim
+
+    async def stopped_first(db, claimed_id, **kwargs):
+        await _set(claimed_id, state=orders.STOPPED, state_reason=orders.BY_ADMINISTRATOR, stopped_at=datetime.now(UTC))
+        return await real_claim(db, claimed_id, **kwargs)
+
+    monkeypatch.setattr(orders, "claim", stopped_first)
+    assert await _tick() is False
+    after = await _row(order_id)
+    assert (after.state, after.last_outcome) == (orders.STOPPED, before.last_outcome) and before.last_outcome != orders.BUDGET
+
+
+async def test_an_organization_whose_turn_fails_holds_up_no_other_in_this_pass_or_the_next(
+    worked, elsewhere, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.ERROR, logger=worker.logger.name)
+    _stands_in(monkeypatch, answers())
+    async with signed_in(worked.asker) as browser:
+        here = await _order(browser)
+        await switch(browser, elsewhere)
+        there = await _order(browser, elsewhere)
+    real_card = routes._card
+
+    async def unreadable_at_home(db):
+        if bound_tenant_id(db) == HOME:
+            raise HTTPException(status_code=503, detail="The AI card's stored key cannot be read.")
+        return await real_card(db)
+
+    monkeypatch.setattr(routes, "_card", unreadable_at_home)
+    tenants = sorted(await operational_tenant_ids(), key=str)
+    for _ in range(2):
+        worker._last = tenants[tenants.index(HOME) - 1]  # home's turn comes first
+        await _due(there, elsewhere)
+        try:
+            ran = await _tick()
+        except HTTPException:
+            pytest.fail("one organization's fault ended the pass")
+        assert ran is True and worker._last == elsewhere
+    assert len(await _runs_of(there, elsewhere)) == 2
+    assert await _runs_of(here) == [] and (await _row(here)).claimed_until is None
+    failed = [r for r in caplog.records if r.getMessage().startswith("a standing order's turn failed in this organization")]
+    assert [(r.tenant_id, "HTTPException at test_agent_worker_db.py:" in r.getMessage()) for r in failed] == [(str(HOME), True)]
 
 
 # --- When the process stops, or is killed ---------------------------------------------------------

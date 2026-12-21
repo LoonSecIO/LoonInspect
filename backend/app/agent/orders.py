@@ -366,27 +366,42 @@ async def due(db: AsyncSession, now: datetime) -> Due | None:
 TAKEN = "taken"
 
 
-async def claim(db: AsyncSession, order_id: uuid.UUID, *, now: datetime, until: datetime, spend_up_to: int) -> str | None:
-    """Hold a due order for one run until `until`. None when it is held; the claim is not
+@dataclass(frozen=True)
+class Claim:
+    """A claim the worker holds on an order: until when, and the order's renewal as the claim read it,
+    which is what its run's grant reads. A pause for that grant's refusal is written on that order
+    alone, never on one its author has renewed since (`hold`)."""
+
+    until: datetime
+    renewed_at: datetime | None
+
+
+async def claim(db: AsyncSession, order_id: uuid.UUID, *, now: datetime, hold_for: timedelta, spend_up_to: int) -> Claim | str:
+    """Hold an order due at `now` for one run, `hold_for` from when the organization's lock is held:
+    a wait for the lock takes nothing from what the claim holds. The Claim when it is held; it is not
     committed, and the caller commits it with the run's row or rolls it back.
 
     Under the lock the keeps and renewals take, the organization's standing-order runs of the last
-    INTERVAL are summed first (`runs.order_tokens`). Over `spend_up_to`, BUDGET: the order's last
-    outcome becomes that word, written and committed only when it changes, and nothing is held.
+    INTERVAL are summed first (`runs.order_tokens`). Over `spend_up_to`, BUDGET: an active order's
+    last outcome becomes that word, written and committed only when it changes, and nothing is held.
     Then one conditional UPDATE: TAKEN, with nothing held, when the order is no longer due or
     another worker holds it. A second process waits on the lock until the first has committed its
     claim and its row, so the two cannot both spend the last of the budget, or both hold the order."""
     await _lock(db)
     if await runs.order_tokens(db, now - INTERVAL) > spend_up_to:
-        noted = update(AgentOrder).where(AgentOrder.id == order_id, AgentOrder.last_outcome.is_distinct_from(BUDGET))
+        noted = update(AgentOrder).where(
+            AgentOrder.id == order_id, AgentOrder.state == ACTIVE, AgentOrder.last_outcome.is_distinct_from(BUDGET)
+        )
         await db.execute(noted.values(last_outcome=BUDGET))
         await db.commit()
         return BUDGET
-    held = await db.execute(update(AgentOrder).where(AgentOrder.id == order_id, *_due(now)).values(claimed_until=until))
-    if not held.rowcount:
+    until = datetime.now(UTC) + hold_for
+    held = update(AgentOrder).where(AgentOrder.id == order_id, *_due(now)).values(claimed_until=until)
+    read = (await db.execute(held.returning(AgentOrder.renewed_at))).first()
+    if read is None:
         await db.rollback()
         return TAKEN
-    return None
+    return Claim(until=until, renewed_at=read.renewed_at)
 
 
 async def release(db: AsyncSession, order_id: uuid.UUID, *, claimed: datetime, until: datetime, interrupted: bool) -> bool:
@@ -412,13 +427,19 @@ async def release(db: AsyncSession, order_id: uuid.UUID, *, claimed: datetime, u
     return bool(result.rowcount)
 
 
-async def hold(db: AsyncSession, order_id: uuid.UUID, reason: str) -> bool:
+async def hold(db: AsyncSession, order_id: uuid.UUID, reason: str, claimed: Claim) -> bool:
     """Pause an active order under a word of WAITING: its run's grant was refused for a cause only
     its author can put right, and a renewal makes it active again. False, with nothing written,
-    when the order is not active now: the first word holds."""
+    when the order is not active now (the first word holds), or when it is not the order the claim
+    read: a renewal committed since the refusal has put right what the grant refused, and every
+    renewal writes `renewed_at`."""
     if reason not in WAITING:
         raise ValueError(f"{reason!r} is not a word an order waits under")
-    held = update(AgentOrder).where(AgentOrder.id == order_id, AgentOrder.state == ACTIVE)
+    held = update(AgentOrder).where(
+        AgentOrder.id == order_id,
+        AgentOrder.state == ACTIVE,
+        AgentOrder.renewed_at.is_not_distinct_from(claimed.renewed_at),
+    )
     result = await db.execute(held.values(state=PAUSED, state_reason=reason, claimed_until=None))
     await db.commit()
     return bool(result.rowcount)

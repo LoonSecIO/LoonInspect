@@ -7059,8 +7059,14 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    as their own; a stop is not a miss. `docker compose logs app` has `standing orders' worker
    started` at start and `standing orders' worker stopped` at shutdown, and, once each time it
    changes, `standing orders are not run in this organization: …` with its `reason`: a switch of
-   step 2, the consent, the AI card (§56 step 1) or the budget. Read the order's row in the
-   person's own list:
+   step 2, the consent, the AI card (§56 step 1) or the budget. `a standing order's turn failed
+   in this organization: <type> at <file>:<line>`, logged once while the same fault repeats,
+   means that organization's turn failed and its orders are tried again at each pass; the other
+   organizations' orders still run. An unreadable card key or a 503 for the card is the AI card
+   (§56 step 1); a database error is the database container (`docker compose ps db`). `standing
+   orders' pass could not run: <type> at <file>:<line>` means no organization's turn was tried
+   in that pass, most often because the database could not be reached. Neither line holds a
+   question or a value. Read the order's row in the person's own list:
    - `lastRunAt` is empty: it has not run yet. Its first run is at `nextRunAt`, at the worker's
      first pass after that with the switches on and the card usable.
    - `lastOutcome` is `budget`, *Not run: this organization's standing orders have used their

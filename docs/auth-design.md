@@ -827,7 +827,8 @@ labelled with the author's email, as a person's are.
 
 *Nothing is written.* An order's run writes its start record and nothing else: not the order's
 row, not the account and not a session. A refused order is not marked by the grant. Pausing it
-and saying why is the worker's.
+and saying why is the worker's, and it pauses only the order its claim read: a renewal committed
+after the refusal stands, and the order runs at the next pass.
 
 *The switch.* The feature flag `agent_standing_orders`, read by its key. The key is in the
 feature-flag registry and is off until an administrator turns it on under **Settings › Feature

@@ -9,7 +9,9 @@ system acting for that organization, and the session is bound to it.
 **An organization is passed over** unless standing orders, Ask and AI features are on, the
 AI-inference consent is given, and, once an order is due, the saved card resolves to a model on
 this machine or a private network, as a person's question needs (`app.api.agent._card`). Why is
-logged when it changes, not every minute.
+logged when it changes, not every minute. An organization whose turn fails (an unreadable card
+key, a database error there) is passed over in that pass, and logged once while it fails the same
+way, by the fault's type and place and never its text: one organization never stops another's.
 
 **One order's run** (design: docs/auth-design.md §4.11):
 
@@ -18,11 +20,12 @@ logged when it changes, not every minute.
    it (`runs.take_for_order`). While anyone's run holds the place nothing starts, and while this
    run holds it whoever asks is told the agent is answering another question, its author included.
 3. Under the organization's lock, the budget (DAILY_TOKENS, ruled 2026-12-20) is read and the order
-   is claimed for `claim_seconds()` (`orders.claim`). With no room left the order is not run, its
-   last outcome says `budget`, and the pass goes on to the next organization.
+   is claimed for `claim_seconds()` from then (`orders.claim`). With no room left the order is not
+   run, its last outcome says `budget`, and the pass goes on to the next organization.
 4. Only then is the run's grant asked for (`run_grant.acting_for_order`). A refusal that only the
    author can put right pauses the order under the grant's word until they renew it (`ON_REFUSAL`),
-   with one `agent.order.paused`; any other lets the claim go and writes nothing.
+   with one `agent.order.paused`, unless a renewal has landed since the claim read the order; any
+   other lets the claim go and writes nothing.
 5. The run's row is written with the claim, in one commit, and the run is the person's route's own
    task (`app.api.agent._answer`): the same model door, the same caps and the same endings.
 6. What it came to is written on the order (`findings.record`), with that run's id and no other.
@@ -158,16 +161,38 @@ def _in_turn(tenant_ids: list[uuid.UUID]) -> list[uuid.UUID]:
 
 async def tick(app: Any) -> bool:
     """One pass: at most one order's run in this process. True when one ran. While a run of
-    anyone's holds the pod's place the pass ends there, and nothing starts."""
+    anyone's holds the pod's place the pass ends there, and nothing starts. An organization whose
+    turn fails (an unreadable card key, a database error there) is logged and passed over, and the
+    next organization's turn goes on: one organization never stops another's orders."""
     global _last
     for tenant_id in _in_turn(await operational_tenant_ids()):
-        turn = await _organization(tenant_id, app)
+        try:
+            turn = await _organization(tenant_id, app)
+        except Exception as fault:
+            _failed(tenant_id, fault)
+            continue
         if turn == RAN:
             _last = tenant_id
             return True
         if turn == BUSY:
             return False
     return False
+
+
+def _failed(tenant_id: uuid.UUID, fault: Exception) -> None:
+    """Log that an organization's turn failed, once while it fails at the same place: its type and
+    where it was raised, never its text, which can hold a question or a value (`asking._where`).
+    The next turn there that runs or is passed over for a reason says so (`_note`)."""
+    where = asking._where(fault)
+    if _noted.get(tenant_id) == where:
+        return
+    _noted[tenant_id] = where
+    logger.error(
+        "a standing order's turn failed in this organization: %s. Its orders are tried again at the next pass, and "
+        "the other organizations' turns go on (docs/troubleshooting.md §57)",
+        where,
+        extra={"tenant_id": str(tenant_id), "reason": "fault"},
+    )
 
 
 async def _organization(tenant_id: uuid.UUID, app: Any) -> str:
@@ -201,35 +226,37 @@ async def _organization(tenant_id: uuid.UUID, app: Any) -> str:
 
 async def _claimed(db: AsyncSession, place: runs.Held, due: orders.Due, now: datetime, card: Any, address: str, app: Any) -> str:
     """Claim the order, ask for its grant and run it. The claim is committed with the run's row."""
-    until = now + timedelta(seconds=claim_seconds())
-    refused = await orders.claim(db, due.id, now=now, until=until, spend_up_to=DAILY_TOKENS - RESERVE)
-    if refused is not None:
-        _note(place.tenant_id, refused if refused == orders.BUDGET else None)
+    claimed = await orders.claim(
+        db, due.id, now=now, hold_for=timedelta(seconds=claim_seconds()), spend_up_to=DAILY_TOKENS - RESERVE
+    )
+    if isinstance(claimed, str):
+        _note(place.tenant_id, claimed if claimed == orders.BUDGET else None)
         return NOTHING
     _note(place.tenant_id, None)
     try:
         async with run_grant.acting_for_order(due.id, place.run_id) as grant:
-            await _run(db, place, due, grant, now, until, card, address, app)
+            await _run(db, place, due, grant, now, claimed.until, card, address, app)
             return RAN
     except run_grant.OrderNotGranted as no_grant:
         # Raised before the grant exists, so before the row: the claim goes with the rollback.
         await db.rollback()
-        await _not_granted(db, due, no_grant.reason, place.run_id)
+        await _not_granted(db, due, no_grant.reason, place.run_id, claimed)
         return NOTHING
     except BaseException:
         await db.rollback()
         raise
 
 
-async def _not_granted(db: AsyncSession, due: orders.Due, reason: str, run_id: uuid.UUID) -> None:
+async def _not_granted(db: AsyncSession, due: orders.Due, reason: str, run_id: uuid.UUID, claimed: orders.Claim) -> None:
     """What a refused grant writes. The grant has logged the refusal with its word and `run_id`,
-    the run it was asked for, which never started."""
+    the run it was asked for, which never started. A pause is written only on the order as the
+    claim read it: a renewal committed since has put right what the grant refused."""
     action = ON_REFUSAL.get(reason)
     if action is None:
         logger.error(
             "standing order's run refused with a word the worker does not know: %s", reason, extra={"order_id": str(due.id)}
         )
-    elif action == WAIT and await orders.hold(db, due.id, reason):
+    elif action == WAIT and await orders.hold(db, due.id, reason, claimed):
         _paused(due, reason, run_id)
 
 
@@ -330,10 +357,12 @@ async def run_worker(app: Any) -> None:
         while True:
             try:
                 await tick(app)
-            except Exception:
-                logger.exception(
-                    "standing orders' pass could not run; no order's run started and the next try is in a minute. "
-                    "Check the database container is healthy (docker compose ps db)"
+            except Exception as fault:
+                # Its type and where it was raised, never its text (`asking._where`).
+                logger.error(
+                    "standing orders' pass could not run: %s. No order's run started and the next try is in a "
+                    "minute. Check the database container is healthy (docker compose ps db)",
+                    asking._where(fault),
                 )
             await asyncio.sleep(PASS_GAP.total_seconds())
     finally:

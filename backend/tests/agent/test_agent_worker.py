@@ -5,9 +5,11 @@ an order's run. The worker against Postgres is tests/agent/test_agent_worker_db.
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 import logging
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -165,6 +167,89 @@ def test_a_skip_is_logged_when_its_reason_changes_and_not_every_minute(caplog) -
     # Every reason a pass can give has a sentence: the switches, the card's two and the budget.
     assert {"no_card", "card_not_local", orders.BUDGET, worker.ORDERS_OFF} <= set(worker.SKIPPED)
     assert worker.SKIPPED["no_card"] == asking.NO_CARD and worker.SKIPPED["card_not_local"] == asking.NOT_LOCAL
+
+
+PLANTED = "ZQ-PLANTED-IN-A-FAULT"
+
+
+def _nowhere_in(records: list[logging.LogRecord]) -> None:
+    """No record holds the planted value: not its message, its arguments, its extras, or a traceback."""
+    for record in records:
+        assert record.exc_info is None and record.exc_text is None, record.getMessage()
+        assert PLANTED not in repr(record.__dict__), record.getMessage()
+
+
+async def test_an_organization_whose_turn_fails_is_logged_once_and_the_next_one_s_turn_goes_on(monkeypatch, caplog) -> None:
+    failing, next_one = sorted((uuid.uuid4(), uuid.uuid4()), key=str)
+    turns: list[uuid.UUID] = []
+
+    async def tenants() -> list[uuid.UUID]:
+        return [failing, next_one]
+
+    async def turn(tenant_id: uuid.UUID, app) -> str:
+        turns.append(tenant_id)
+        if tenant_id == failing:
+            raise RuntimeError(f"a value the database refused: {PLANTED}")
+        return worker.RAN
+
+    monkeypatch.setattr(worker, "operational_tenant_ids", tenants)
+    monkeypatch.setattr(worker, "_organization", turn)
+    caplog.set_level(logging.INFO, logger=worker.logger.name)
+    for _ in range(3):
+        worker._last = None  # the failing organization's turn comes first at every pass
+        try:
+            ran = await worker.tick(app=None)
+        except RuntimeError:
+            pytest.fail("one organization's fault ended the pass")
+        assert ran is True and worker._last == next_one
+    assert turns == [failing, next_one] * 3
+    failed = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(failed) == 1, "logged once while the same fault repeats"
+    assert (
+        failed[0]
+        .getMessage()
+        .startswith(f"a standing order's turn failed in this organization: RuntimeError at {Path(__file__).name}:")
+    )
+    assert (failed[0].tenant_id, failed[0].reason) == (str(failing), "fault")
+    _nowhere_in(caplog.records)
+    # The organization's next turn that runs says so.
+    worker._note(failing, None)
+    assert caplog.records[-1].getMessage() == "standing orders are run in this organization"
+
+
+async def test_a_fault_neither_a_turn_nor_a_pass_can_put_right_logs_its_type_and_place_and_never_its_text(
+    monkeypatch, caplog
+) -> None:
+    passes, twice = 0, asyncio.Event()
+
+    async def failing_pass(app) -> bool:
+        nonlocal passes
+        passes += 1
+        if passes == 2:
+            twice.set()
+        raise RuntimeError(f"a question as it was asked: {PLANTED}")
+
+    monkeypatch.setattr(worker, "tick", failing_pass)
+    monkeypatch.setattr(worker, "PASS_GAP", timedelta(seconds=0.01))
+    caplog.set_level(logging.INFO, logger=worker.logger.name)
+    looping = asyncio.create_task(worker.run_worker(app=None))
+    try:
+        await asyncio.wait_for(twice.wait(), 10)
+    finally:
+        looping.cancel()
+        await asyncio.gather(looping, return_exceptions=True)
+    failed = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert failed and all(
+        said.startswith(f"standing orders' pass could not run: RuntimeError at {Path(__file__).name}:") for said in failed
+    )
+    _nowhere_in(caplog.records)
+
+
+async def test_a_turn_s_guard_lets_a_cancellation_through() -> None:
+    """The process's stop is not a fault of an organization's: it ends the pass, and the run in progress
+    ends as interrupted (tests/agent/test_agent_worker_db.py)."""
+    source = inspect.getsource(worker.tick)
+    assert "except Exception as fault:" in source and "BaseException" not in source
 
 
 # --- Who records an order's run, and where the worker stops -----------------------------------------
