@@ -1,6 +1,7 @@
 """Restart the real summary worker against a disposable Postgres and two fake model services."""
 
 import asyncio
+import errno
 import json
 import os
 from datetime import timedelta
@@ -77,9 +78,11 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
         completed[facts] = host
         return answer(request)
 
-    # One failed attempt puts its endpoint on cooldown. Other jobs still run.
+    # A generic connection error gives no proof of refusal. The failed job
+    # stays on its original service while other jobs use the free one.
     first = httpx.MockTransport(send)
     assert await service.work_one(tenant, transport=first)
+    assert failed and not completed
     for _ in range(COUNT // 2):
         assert await service.work_one(tenant, transport=first)
     assert len(completed) == COUNT // 2 and failed[0] not in completed.values()
@@ -107,19 +110,59 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
     assert not await service.work_one(tenant, transport=restarted)
 
 
-async def test_refused_connections_stay_pinned_while_other_work_continues(summary_db, monkeypatch):
-    """A container discovers an unavailable service when the connection is refused."""
+async def test_connection_refusal_moves_the_same_job_to_a_private_service_immediately(summary_db, monkeypatch):
+    """In a container, every first connection is refused throughout the simulated outage."""
+    db, tenant = summary_db
+    count = 120 if COUNT == 500 else 6
+    _, sources = await prepare(db, count)
+    deadlines = select(Job.source_id, Job.expires_at)
+    original = dict((await db.execute(deadlines)).all())
+    origin = clock = service.now()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+    completed = set()
+
+    def send(request):
+        facts = json.loads(request.content)["messages"][-1]["content"]
+        calls.append((request.url.host, facts))
+        if request.url.host == "127.0.0.1":
+            raise httpx.ConnectError("connect failed") from ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+        assert request.url.host == "192.168.1.2"
+        return answer(request)
+
+    transport = httpx.MockTransport(send)
+    for index in range(count):
+        # Advance time only between jobs. Both attempts must run in one worker turn.
+        clock = origin + timedelta(seconds=30 * index)
+        calls.clear()
+        assert await service.work_one(tenant, transport=transport)
+        assert [host for host, _ in calls] == ["127.0.0.1", "192.168.1.2"]
+        assert calls[0][1] == calls[1][1] and calls[1][1] not in completed
+        completed.add(calls[1][1])
+
+    assert not await service.work_one(tenant, transport=transport)
+    assert dict((await db.execute(deadlines)).all()) == original
+    rows = (await db.execute(select(Job.provider, Job.status, Job.attempts))).all()
+    assert rows == [("openai_compatible", "completed", 2)] * count
+    delivered = await deliveries(db)
+    assert {source for source, _ in delivered} == sources
+    assert len(delivered) == len({receipt for _, receipt in delivered}) == count
+
+
+async def test_ambiguous_connection_errors_stay_pinned_while_other_work_continues(summary_db, monkeypatch):
+    """Without proof of refusal, the original retry timers and route still apply."""
     db, tenant = summary_db
     windows = 40 if COUNT == 500 else 2
     await prepare(db, 3 * windows)
     origin = service.now()
     monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
     monkeypatch.setattr(service, "now", lambda: origin + timedelta(milliseconds=ms))
-    refused, healthy = [], []
+    failures, healthy = [], []
 
     def send(request):
         if request.url.host == "127.0.0.1":
-            refused.append(ms)
+            failures.append(ms)
             raise httpx.ConnectError("simulated service outage")
         assert request.url.host == "192.168.1.2"
         healthy.append(ms)
@@ -134,7 +177,7 @@ async def test_refused_connections_stay_pinned_while_other_work_continues(summar
             if ms < 3_600_000:
                 assert await service.work_one(tenant, transport=transport)
 
-    assert refused[:4] == [0, 30_000, 90_000, 90_100]
+    assert failures[:4] == [0, 30_000, 90_000, 90_100]
     assert healthy[:2] == [1_000, 31_000]
     # With 40 windows the last retry would fall just beyond the hour.
     pending = int(windows == 40)
@@ -142,7 +185,7 @@ async def test_refused_connections_stay_pinned_while_other_work_continues(summar
     rows = (await db.execute(select(Job.provider, Job.status, Job.attempts))).all()
     assert rows.count(("apple_fm", "failed", 3)) == failed
     assert rows.count(("apple_fm", "pending", 2)) == pending
-    assert len(refused) == 3 * failed + 2 * pending
+    assert len(failures) == 3 * failed + 2 * pending
     assert rows.count(("openai_compatible", "completed", 1)) == len(healthy) == 2 * windows
     assert len(await deliveries(db)) == len(healthy)
 

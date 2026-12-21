@@ -12,8 +12,15 @@ server-side. Settings and metrics are available in English and German.
 Cards with the same resolved address and port count once. If only one service still
 qualifies, Automatic stays selected and can use that service. If none qualify, unsent
 jobs wait until a service becomes eligible or their original one-hour deadline passes.
-Waiting consumes no attempts. Retries stay on the original service. Automatic never
-sends work to a hosted endpoint or changes the service used by Ask.
+Waiting consumes no attempts. Automatic never sends work to a hosted endpoint or
+changes the service used by Ask.
+
+If the operating system confirms a connection refusal before the summary could
+reach a service, Automatic immediately tries another eligible private service
+when one is free. Both attempts count toward the same three-attempt limit.
+The worker can switch once per pass. If neither service accepts the connection,
+the usual retry delay applies while attempts remain. A timeout, an HTTP response
+or an uncertain delivery keeps any retry on the original service.
 
 Code compares committed inventory, never calling a model from ingestion or waiting for SIEM
 source delivery. It compares app versions and available vulnerability assessments, OS version/build,
@@ -322,7 +329,8 @@ the database tests ran and record the build, cohort size and test output.
 
 | Exercise | Required result |
 | --- | --- |
-| One endpoint refuses a connection | The other eligible private service processes queued changes during the retry interval. The failed job keeps its original route. |
+| One endpoint refuses a connection | In the same worker turn, the other free eligible private service answers the same summary. The source keeps its original deadline and gets one receipt. |
+| Connection failure with uncertain delivery | Retries stay on the original service. The other service processes queued changes during the retry delay. |
 | Pinned retries wait for a stopped Mac listener | With one or two workers, defer each retry without another attempt. Continue the same pass and run fresh work on the free service. |
 | Restart after 250 committed answers | Reopen the tenant session, recreate the transport and resubmit all 500 observations. The first 250 answers require zero further model calls. |
 | Replay after completion | The original 500 changes have 500 distinct receipts and exactly one summary event per source in the outbox. Another pass adds no calls or summaries. |
@@ -336,17 +344,23 @@ delivery, model quality or recovery from a machine power loss.
 
 ### Sustained connection refusals in a container
 
-The Mac app checks a local listener before assigning a new job. A container
-can first learn of an outage when a connection is refused. The job stays on
-that service. Attempts at 0, 30 and 90 seconds can all fail even though the
-other service is healthy. A fresh job can then try the stopped service again.
+The Mac app checks a local listener before assigning a new job. In a container
+the first sign of an outage may be a refused connection. Check the saved
+endpoint under Settings → AI and confirm that the service is listening.
+In AI Activity, check each attempt and the service that completed the summary.
+One refused attempt can still result in a completed job.
 
-The full database run also exercises a simulated hour with 120 distinct jobs.
-It starts a new job 100 ms after each terminal failure and serves two other
-jobs during the retry delays. This schedule produced 119 refused attempts,
-39 failed jobs, 80 completions on the healthy service and one job still pending
-at the end of the measurement. Record failed jobs separately from attempts.
-The counts depend on the workload, timing and duration of the outage.
+The full database test advances a simulated clock by 30 seconds between 120
+distinct jobs. Each first connection fails with `ECONNREFUSED`. Require all
+120 summaries to complete on the other private service in the same worker
+turn as each refusal, with zero hosted calls and one receipt per source.
+
+A separate control simulates a connection error with no proof of refusal.
+The original service receives attempts at 0, 30 and 90 seconds. The test
+starts new work 100 ms after each terminal failure and runs two other jobs
+during the retry delays. For this schedule the expected totals are 119 failed
+attempts, 39 failed jobs, 80 completions and one job still pending at the
+end of the simulated hour. Record failed jobs separately from failed attempts.
 
 ### Record the hardware comparison before tagging
 
@@ -363,9 +377,11 @@ the other's answers. Preserve the site's normal pacing.
    Record when it was queued and when it started. It must get the next free
    slot after the current call, ahead of waiting summaries. Keep active calls
    on their original service.
-3. Stop one service, then both. Restore one before expiry. Record the visible
-   reason and next step, the original deadline and the service and model on
-   the result. Verify manual choices did not change.
+3. Stop one service, then both. For a confirmed refusal with a free private
+   alternative, check that the same job tries it without waiting for the retry
+   timer. Restore one service before expiry. Record the visible reason and next
+   step, the original deadline and the service and model on the result. Verify
+   manual choices did not change.
 4. In a separate trial, leave no eligible private service through expiry with
    a hosted card configured. Check service-side request counts and AI Activity.
    Require zero hosted calls, a visible expiry reason and access to local facts.
