@@ -88,7 +88,7 @@ from tests.test_run_grant_db import (  # noqa: F401
     sign_in,
     trail,
 )
-from tests.test_run_grant_order_db import not_started, running, switch, the_order, with_a_code
+from tests.test_run_grant_order_db import FACTORS, made_at, marked, not_started, remove, running, switch, the_order, with_a_code
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -932,6 +932,126 @@ async def test_an_order_held_by_a_reset_is_granted_again_only_after_its_author_r
         assert row.credential_generation == now > kept.credential_generation
         async with running(order_id) as grant:
             assert grant.credential_generation == now
+
+
+# --- E2. An administrator removes the author's second factor or passkeys ---------------------------
+#
+# That removal ends every sign-in the account has and marks the account with when the newest of
+# them was made. An order is held while the session it was kept or last renewed from was made at
+# or before the mark, so what these routes hand on is that session's own time.
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_an_order_held_by_a_removed_factor_is_granted_again_only_after_its_author_renews_from_a_new_sign_in(
+    on, factor
+) -> None:
+    prove, _, removal = FACTORS[factor]
+    async with client() as writer, signed_in(on.admin) as admin:
+        await prove(writer, on)
+        mine = await _keep(writer, on.asker_id)
+        order_id = uuid.UUID(mine["id"])
+        kept, kept_from = await the_order(order_id), await made_at(writer)
+        async with running(order_id) as grant:
+            assert grant.account_id == on.asker_id
+
+        await remove(admin, on, removal)
+        assert await not_started(order_id) == "session_ended"
+        # The session that kept it ended with the removal: it renews nothing.
+        assert _said(await writer.post(f"{ORDERS}/{mine['id']}/renew")) == (401, SIGNED_OUT)
+        assert await not_started(order_id) == "session_ended"
+        assert _columns(await the_order(order_id)) == _columns(kept), "the removal writes nothing to the order"
+
+        async with client() as again:
+            await sign_in(again, on.asker)
+            renewed = await again.post(f"{ORDERS}/{mine['id']}/renew")
+            assert renewed.status_code == 200, renewed.text
+            # Granted again: the sign-in it now stands for was made after the removal.
+            async with running(order_id) as grant:
+                assert grant.account_id == on.asker_id
+            row, (ended_at, _) = await the_order(order_id), await marked(on)
+            # Each press handed on when its own session was made, and never when it was pressed.
+            assert kept.session_created_at == kept_from < kept.created_at and kept_from <= ended_at
+            assert row.session_created_at == await made_at(again) > ended_at
+            assert row.session_created_at < row.renewed_at
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_an_order_renewed_before_a_removal_is_held_by_it(on, factor) -> None:
+    """Renewed from a second sign-in of its author, the order stands for that sign-in. The removal
+    ends that one with every other, so the order is held although it was renewed a moment before."""
+    prove, _, removal = FACTORS[factor]
+    async with client() as writer, client() as later, signed_in(on.admin) as admin:
+        await sign_in(writer, on.asker)
+        mine = await _keep(writer, on.asker_id)
+        order_id, kept_from = uuid.UUID(mine["id"]), await made_at(writer)
+        await prove(later, on)  # the same person, signed in again and with a factor
+        renewed = await later.post(f"{ORDERS}/{mine['id']}/renew")
+        assert renewed.status_code == 200, renewed.text
+        before, renewed_from = await the_order(order_id), await made_at(later)
+        async with running(order_id) as grant:
+            assert grant.account_id == on.asker_id
+
+        await remove(admin, on, removal)
+        assert await not_started(order_id) == "session_ended"
+        ended_at, _ = await marked(on)
+        assert before.session_created_at == renewed_from > kept_from and renewed_from <= ended_at
+        assert before.session_created_at < before.renewed_at, "the time of the sign-in, not of the press"
+        assert _columns(await the_order(order_id)) == _columns(before), "the removal writes nothing to the order"
+        assert [(await browser.get(ORDERS)).status_code for browser in (writer, later)] == [401, 401]
+
+
+async def _overtaken(presses, meanwhile) -> list[httpx.Response]:
+    """Presses that have passed the sign-in and written nothing yet, held there while `meanwhile`
+    runs whole, then let go. Each is stopped where it asks for its switches, which is before the
+    route builds its author. Their answers, in order."""
+    asks, let_go, loop, waiting = routes._on, asyncio.Event(), asyncio.get_running_loop(), []
+
+    async def held(db) -> None:
+        waiting.append(db)
+        await let_go.wait()
+        await asks(db)
+
+    routes._on = held
+    sent = [asyncio.create_task(press()) for press in presses]
+    try:
+        deadline = loop.time() + PATIENCE
+        while len(waiting) < len(sent):
+            assert loop.time() < deadline and not any(press.done() for press in sent), "a press did not reach its switches"
+            await asyncio.sleep(0.02)
+        await meanwhile()
+    finally:
+        let_go.set()
+        answers = [await press for press in sent]
+        routes._on = asks
+    return answers
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_a_keep_and_a_renewal_that_a_removal_overtook_leave_their_orders_held(on, factor) -> None:
+    """Each press passed the sign-in a moment before the removal and writes a moment after it.
+    A route that handed on the time of the press would give both orders a sign-in made after the
+    removal, and neither would be held. Sent one after the other they would show nothing: the
+    presses are stopped between the sign-in and the write, which is the only moment this is about."""
+    prove, _, removal = FACTORS[factor]
+    async with client() as writer, signed_in(on.admin) as admin:
+        await prove(writer, on)
+        mine = await _keep(writer, on.asker_id)
+        order_id, another, made = uuid.UUID(mine["id"]), await _run(on.asker_id), await made_at(writer)
+
+        renewed, kept = await _overtaken(
+            [lambda: writer.post(f"{ORDERS}/{mine['id']}/renew"), lambda: writer.post(ORDERS, json={"runId": another})],
+            lambda: remove(admin, on, removal),
+        )
+        assert (renewed.status_code, kept.status_code) == (200, 201), "each had passed the sign-in before the removal"
+        late = uuid.UUID(kept.json()["id"])
+        assert await not_started(order_id) == "session_ended"
+        assert await not_started(late) == "session_ended", "an order kept by such a press is held from its first run"
+
+        ended_at, _ = await marked(on)
+        rows = await the_order(order_id), await the_order(late)
+        assert rows[0].renewed_at > ended_at and rows[1].created_at > ended_at, "both were written after the removal"
+        assert rows[0].session_created_at == rows[1].session_created_at == made <= ended_at
+        assert (await writer.get(ORDERS)).status_code == 401, "and the session that pressed is ended"
 
 
 # --- F. Not yours --------------------------------------------------------------------------------

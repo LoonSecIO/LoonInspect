@@ -34,9 +34,10 @@ differs (`findings.told`), and each side's `ran` is the trail's text as stored.
 (`reason`): `REFUSALS`. The words and sentences of a keep or a renewal the module refuses are
 `orders.REFUSALS`'s own.
 
-**Audit.** A keep, a renewal and a stop each write one record once the write has committed, with
-the order's id as the target and ids and words beside it. A refusal writes none, and a stop of an
-order that is stopped already writes none.
+**Audit.** A keep, a renewal, a delete and a stop each write one record once the write has
+committed, with the order's id as the target and ids and words beside it. A refusal writes none,
+and neither does a delete of an order that is not the caller's or a stop of an order that is
+stopped already.
 """
 
 import logging
@@ -192,6 +193,7 @@ def _author(principal: Principal) -> orders.Author:
         home_tenant_id=principal.home_tenant_id,
         label=principal.account.email,
         auth_method=session.auth_method,  # how the session signed in; the principal's says only "session"
+        session_created_at=session.created_at,  # when the session was made, as its row holds it; never the time of this press
         credential_generation=session.credential_generation,
         permissions=_held(principal),
     )

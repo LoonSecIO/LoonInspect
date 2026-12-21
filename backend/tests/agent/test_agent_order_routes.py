@@ -265,14 +265,32 @@ async def test_the_switch_is_a_registry_key_and_the_grant_reads_the_same_text() 
 # --- What a keep takes ---------------------------------------------------------------------------
 
 
+MADE = datetime(2026, 12, 1, 8, 30, tzinfo=UTC)  # when the session of these tests was made: long before any press
+
+
 def _principal(**session: Any) -> SimpleNamespace:
     home, acting = uuid.uuid4(), uuid.uuid4()
     return SimpleNamespace(
-        account=SimpleNamespace(id="account-1", email="kept@example.com", tenant_id=home, credential_generation=99),
+        account=SimpleNamespace(
+            id="account-1",
+            email="kept@example.com",
+            tenant_id=home,
+            credential_generation=99,
+            created_at=MADE - timedelta(days=90),
+        ),
         home_tenant_id=home,
         tenant_id=acting,
         auth_method="session",
-        session=SimpleNamespace(auth_method="totp", credential_generation=7, **session),
+        # A session's row holds three more moments, and an author takes none of them.
+        session=SimpleNamespace(
+            auth_method="totp",
+            credential_generation=7,
+            created_at=MADE,
+            last_seen_at=MADE + timedelta(hours=1),
+            expires_at=MADE + timedelta(hours=12),
+            factor_verified_at=MADE + timedelta(seconds=30),
+            **session,
+        ),
         permissions=frozenset({Permission.DEVICE_READ, Permission.FEATURE_FLAG_WRITE}),
     )
 
@@ -285,6 +303,7 @@ def test_the_author_is_the_session_as_it_stands_and_nothing_a_request_carries() 
         home_tenant_id=principal.home_tenant_id,  # where the account's row is, not where the session acts
         label="kept@example.com",
         auth_method="totp",  # the session row's: a principal's says only "session"
+        session_created_at=MADE,  # the session row's: when it was made, not when this ran
         credential_generation=7,  # the session's
         permissions=frozenset({"device:read", "feature-flag:write"}),
     )
@@ -340,6 +359,9 @@ ORDER_KEYS = {
 }
 
 
+SIGNED_IN = datetime(2019, 3, 4, 5, 6, 7, tzinfo=UTC)  # when the row's session was made: a moment no other column holds
+
+
 def _row(**values: Any) -> AgentOrder:
     """An order's row with every column set, and a mark in each that an author's answer leaves out."""
     now = datetime.now(UTC)
@@ -352,6 +374,7 @@ def _row(**values: Any) -> AgentOrder:
         "question": "Which Mac has serial SYNENG007?",
         "from_run_id": uuid.uuid4(),
         "auth_method": f"{MARK}-method",
+        "session_created_at": SIGNED_IN,
         "credential_generation": 987654321,
         "permissions": [f"{MARK}:read"],
         "state": orders.ACTIVE,
@@ -382,6 +405,7 @@ def test_an_orders_shape_has_no_answer_no_permission_and_no_credential() -> None
     shown = routes._shown(row).model_dump(mode="json", by_alias=True)
     assert set(shown) == ORDER_KEYS
     assert MARK not in json.dumps(shown) and "987654321" not in json.dumps(shown)
+    assert "2019-03-04" not in json.dumps(shown), "when the author's session was made is not sent"
     assert (shown["id"], shown["question"], shown["fromRunId"], shown["lastRunId"]) == (
         str(row.id),
         row.question,
