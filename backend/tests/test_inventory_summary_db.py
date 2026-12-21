@@ -993,7 +993,9 @@ async def test_native_apple_endpoint_can_be_saved_then_used_for_inventory(summar
         db,
     )
     await inventory_summaries.save(options, db)
-    assert await inventory_summaries.options(db) == options
+    saved = await inventory_summaries.options(db)
+    assert saved.model_dump(exclude={"eligible_services"}) == options.model_dump()
+    assert saved.eligible_services == ["apple_fm"]
 
 
 @pytest.mark.parametrize("path", ["completion", "model_discovery"])

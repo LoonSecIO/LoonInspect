@@ -10199,6 +10199,11 @@
       },
       "Options": {
         "properties": {
+          "automatic": {
+            "default": false,
+            "title": "Automatic",
+            "type": "boolean"
+          },
           "enabled": {
             "default": false,
             "title": "Enabled",
@@ -13746,6 +13751,58 @@
           "webhookSweepsSince"
         ],
         "title": "RunSummaryOut",
+        "type": "object"
+      },
+      "SavedOptions": {
+        "properties": {
+          "automatic": {
+            "default": false,
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "eligibleServices": {
+            "items": {
+              "enum": [
+                "apple_fm",
+                "openai_compatible"
+              ],
+              "type": "string"
+            },
+            "title": "Eligibleservices",
+            "type": "array"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "intervalSeconds": {
+            "default": 2,
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Intervalseconds",
+            "type": "integer"
+          },
+          "preprompt": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Preprompt",
+            "type": "string"
+          },
+          "provider": {
+            "default": "apple_fm",
+            "enum": [
+              "apple_fm",
+              "openai_compatible"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eligibleServices"
+        ],
+        "title": "SavedOptions",
         "type": "object"
       },
       "ScopeGroup": {
@@ -21569,7 +21626,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Options"
+                  "$ref": "#/components/schemas/SavedOptions"
                 }
               }
             },
@@ -21598,7 +21655,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Options"
+                  "$ref": "#/components/schemas/SavedOptions"
                 }
               }
             },

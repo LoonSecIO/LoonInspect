@@ -6,6 +6,8 @@ export type SummaryProvider = typeof summaryProviders[number];
 export interface SummaryOptions {
   enabled: boolean;
   provider: SummaryProvider;
+  automatic?: boolean;
+  eligibleServices?: SummaryProvider[];
   preprompt: string;
   intervalSeconds: number;
 }
@@ -25,10 +27,13 @@ export interface SummaryMetrics {
 const path = "/inventory-summaries";
 export const loadSummarySettings = () =>
   apiRequest<SummaryOptions>(`${path}/settings`);
-export const saveSummarySettings = (value: SummaryOptions) =>
-  apiRequest<SummaryOptions>(`${path}/settings`, {
+export const saveSummarySettings = (value: SummaryOptions) => {
+  const json = { ...value };
+  delete json.eligibleServices;
+  return apiRequest<SummaryOptions>(`${path}/settings`, {
     method: "PUT",
-    json: value,
+    json,
   });
+};
 export const loadSummaryMetrics = () =>
   apiRequest<SummaryMetrics>(`${path}/metrics`);

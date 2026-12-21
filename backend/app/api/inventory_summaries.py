@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.providers import Provider
@@ -21,6 +21,7 @@ from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummaryMetric as Metric
 from app.models.schema import InventorySummarySettings as Settings
 from app.summaries.diagnostics import REASONS
+from app.summaries.eligibility import eligible_targets
 from app.summaries.service import bucket, now
 
 router = APIRouter(prefix="/api/inventory-summaries", tags=["inventory summaries"])
@@ -29,29 +30,50 @@ router = APIRouter(prefix="/api/inventory-summaries", tags=["inventory summaries
 class Options(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
     enabled: bool = False
+    automatic: bool = False
     provider: Literal["apple_fm", "openai_compatible"] = "apple_fm"
     preprompt: str = Field(default="", max_length=500)
     interval_seconds: int = Field(default=2, ge=1, le=60)
 
 
-@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))], response_model=Options)
+class SavedOptions(Options):
+    eligible_services: list[Literal["apple_fm", "openai_compatible"]]
+
+
+async def _eligible_services(db: AsyncSession) -> list[str]:
+    return [target.provider.value for target in await eligible_targets(db)]
+
+
+@router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))], response_model=SavedOptions)
 async def options(db: AsyncSession = Depends(get_db)):
     row = await db.scalar(select(Settings))
-    return Options(**{k: getattr(row, k) for k in Options.model_fields}) if row else Options()
+    values = {k: getattr(row, k) for k in Options.model_fields} if row else {}
+    return SavedOptions(**values, eligible_services=await _eligible_services(db))
 
 
-@router.put("/settings", dependencies=[Depends(require(Permission.SYSTEM_WRITE))], response_model=Options)
+@router.put("/settings", dependencies=[Depends(require(Permission.SYSTEM_WRITE))], response_model=SavedOptions)
 async def save(payload: Options, db: AsyncSession = Depends(get_db)):
     if payload.enabled:
         consent = await get_or_create_settings(db)
         if not await ai_features_enabled(db) or not consent.ai_inference:
             raise HTTPException(409, "Enable AI features and inference consent before enabling inventory summaries.")
-        if not await saved_config(db, Provider(payload.provider)):
-            name = "Apple Foundation Models" if payload.provider == "apple_fm" else "OpenAI-compatible"
-            raise HTTPException(
-                409, f"Under Settings › AI › Endpoint, select {name} and click Save. Then save inventory settings."
-            )
+    eligible = await _eligible_services(db)
     row = await db.scalar(select(Settings).with_for_update())
+    if row:
+        # Older clients can disable summaries without silently changing the saved choice.
+        if "automatic" not in payload.model_fields_set:
+            payload.automatic = row.automatic
+        if payload.automatic or "provider" not in payload.model_fields_set:
+            payload.provider = row.provider
+    if payload.automatic:
+        # Loss of a card never changes an existing choice or prevents disabling summaries.
+        if not (row and row.automatic) and len(eligible) < 2:
+            raise HTTPException(
+                409, "Automatic needs two eligible private services. Check saved endpoints under Settings › AI and reload."
+            )
+    elif payload.enabled and not await saved_config(db, Provider(payload.provider)):
+        name = "Apple Foundation Models" if payload.provider == "apple_fm" else "OpenAI-compatible"
+        raise HTTPException(409, f"Under Settings › AI › Endpoint, select {name} and click Save. Then save inventory settings.")
     if row is None:
         row = Settings(enabled_at=now())
         db.add(row)
@@ -61,9 +83,12 @@ async def save(payload: Options, db: AsyncSession = Depends(get_db)):
         setattr(row, key, value)
     await db.commit()
     audit(
-        AuditAction.AI_CONFIG_SAVED, target_type="inventory_summary_settings", enabled=payload.enabled, provider=payload.provider
+        AuditAction.AI_CONFIG_SAVED,
+        target_type="inventory_summary_settings",
+        enabled=payload.enabled,
+        provider="automatic" if payload.automatic else payload.provider,
     )
-    return payload
+    return SavedOptions(**payload.model_dump(), eligible_services=eligible)
 
 
 @router.get("/metrics", dependencies=[Depends(require(Permission.SYSTEM_READ))])
@@ -71,7 +96,13 @@ async def metrics(db: AsyncSession = Depends(get_db)):
     settings = await db.scalar(select(Settings))
     cutoff = bucket(now() - timedelta(hours=24))
     provider = settings.provider if settings else "apple_fm"
-    scope = [Job.created_at >= cutoff, Job.provider == provider]
+    # Automatic jobs carry the dispatched provider, but their counters use the selected mode.
+    if settings and settings.automatic:
+        provider = "automatic"
+        selected = Job.automatic.is_(True)
+    else:
+        selected = and_(Job.automatic.is_(False), Job.provider == provider)
+    scope = [Job.created_at >= cutoff, selected]
     counters = [Metric.bucket_at >= cutoff, Metric.provider == provider]
     counts = dict(
         (await db.execute(select(Metric.status, func.sum(Metric.count)).where(*counters).group_by(Metric.status))).all()
@@ -93,11 +124,7 @@ async def metrics(db: AsyncSession = Depends(get_db)):
         await db.execute(select(func.coalesce(func.sum(Job.attempts), 0), func.avg(Job.latency_ms)).where(*scope))
     ).one()
     overloads = await db.scalar(select(func.coalesce(func.sum(Job.overloads), 0)).where(*scope))
-    oldest = await db.scalar(
-        select(func.min(Job.created_at)).where(
-            Job.status.in_(("pending", "processing")), Job.provider == (settings.provider if settings else "")
-        )
-    )
+    oldest = await db.scalar(select(func.min(Job.created_at)).where(Job.status.in_(("pending", "processing")), selected))
     drops = counts.get("dropped", 0) + counts.get("failed", 0)
     total = sum(counts.values())
     return {
@@ -106,7 +133,7 @@ async def metrics(db: AsyncSession = Depends(get_db)):
             for reason, count in reasons.items()
         ],
         "enabled": bool(settings and settings.enabled),
-        "provider": settings.provider if settings else None,
+        "provider": provider if settings else None,
         "windowHours": 24,
         "counts": counts,
         "attempts": attempts,

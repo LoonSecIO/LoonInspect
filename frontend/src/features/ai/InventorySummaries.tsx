@@ -39,7 +39,9 @@ export function InventorySummaryFields({
   save: () => void;
   copy: Copy;
 }) {
-  const available = Boolean(saved?.[value.provider]);
+  const eligible = value.eligibleServices ?? [];
+  const offerAutomatic = value.automatic || (saved !== null && eligible.length >= 2);
+  const available = value.automatic || Boolean(saved?.[value.provider]);
   const canConfigure = offered.includes(value.provider);
   return (
     <fieldset disabled={!canWrite || busy} className="space-y-3">
@@ -55,12 +57,17 @@ export function InventorySummaryFields({
         {copy.provider}
         <select
           className="ml-3 rounded border bg-background p-2"
-          value={value.provider}
+          value={value.automatic ? "automatic" : value.provider}
           onChange={(e) => {
+            if (e.target.value === "automatic") {
+              setValue({ ...value, automatic: true });
+              return;
+            }
             const provider = summaryProviders.find(candidate => candidate === e.target.value);
-            if (provider) setValue({ ...value, provider });
+            if (provider) setValue({ ...value, provider, automatic: false });
           }}
         >
+          {offerAutomatic && <option value="automatic">{copy.automatic}</option>}
           {summaryProviders.filter(p => p === value.provider || offered.includes(p)).map(p => (
             <option key={p} value={p} disabled={!offered.includes(p)}>
               {p === "apple_fm" ? "Apple Foundation Models" : copy.compatible}
@@ -68,6 +75,15 @@ export function InventorySummaryFields({
           ))}
         </select>
       </label>
+      {value.automatic && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {copy.privateOnly}{" "}
+          {saved === null || !value.eligibleServices ? copy.checkingConnections :
+            eligible.length === 0 ? copy.noEligible :
+            eligible.length === 1 ? copy.oneEligible(eligible[0] === "apple_fm" ? "Apple Foundation Models" : copy.compatible) :
+            copy.bothEligible}
+        </p>
+      )}
       {!available && <p className="text-sm text-muted-foreground">
         {saved === null ? copy.checkingConnections : canConfigure ? <>
           {copy.saveEndpointFirst}{" "}
@@ -128,15 +144,19 @@ export function InventorySummarySettings(connections: Connections) {
     let alive = true;
     loadSummarySettings()
       .then((v) => {
-        if (alive) setValue(v);
+        // A card or consent change updates eligibility without losing unsubmitted edits.
+        if (alive) setValue(current => current ? { ...current, eligibleServices: v.eligibleServices } : v);
       })
       .catch(() => {
-        if (alive) setStatus("loadError");
+        if (alive) {
+          setValue(current => current && { ...current, eligibleServices: undefined });
+          setStatus("loadError");
+        }
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [connections.saved]);
   const save = () => {
     if (!value) return;
     setBusy(true);
@@ -202,7 +222,9 @@ export function InventorySummaryMetricsView({
     <section className="space-y-2 rounded-lg border bg-card p-5">
       <h2 className="text-lg font-semibold">
         {copy.metricsTitle} ·{" "}
-        {value?.provider === "apple_fm"
+        {value?.provider === "automatic"
+          ? copy.automatic
+          : value?.provider === "apple_fm"
           ? "Apple FM"
           : value?.provider === "openai_compatible"
             ? copy.compatible

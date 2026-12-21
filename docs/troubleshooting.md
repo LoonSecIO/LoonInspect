@@ -2810,6 +2810,23 @@ says under **Oldest published**.
 
 ## Inventory AI summaries
 
+**Automatic is missing under Settings → AI → Inventory summaries.** Enable AI features
+and grant inference consent. Under Endpoint, save two eligible private services and
+check the Apple requirements. Two cards that reach the same address and port count
+once. A hosted endpoint cannot qualify. Reload Settings after correcting a connection.
+
+**Automatic is selected but only one service qualifies.** Summaries can still use that
+service. Check the other saved connection or choose a provider manually. Removing a
+card does not change a saved selection. During an outage, queued work can wait until
+the original one-hour deadline. No summary under Automatic falls back to a hosted service.
+
+**Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
+to see the local evidence immediately. Check the private services under Settings → AI.
+Restore an eligible service before the displayed deadline or select a provider manually
+for future summaries. Waiting uses no attempt and never extends the original deadline.
+If the job expires, its evidence stays available. For a full queue, check **Overview →
+Inventory AI** for overloads and queue age before increasing the workload.
+
 Inventory delivery does not wait for its summary. For absent or late summaries, provider
 selection, one-hour expiry, overload/capacity logs, and Splunk time correlation, follow
 [inventory summary troubleshooting](inventory-summaries.md#metrics-and-diagnostics).

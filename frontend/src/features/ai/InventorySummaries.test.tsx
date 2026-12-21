@@ -1,8 +1,11 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   InventorySummaryFields,
   InventorySummaryMetricsView,
+  InventorySummarySettings,
 } from "./InventorySummaries";
 import {
   loadSummarySettings,
@@ -12,8 +15,10 @@ import type { SummaryMetrics } from "./inventorySummaryApi";
 import { apiRequest } from "@/config/api";
 import { en } from "@/i18n/en";
 import { de } from "@/i18n/de";
+import { LocaleProvider } from "@/i18n/LocaleContext";
 vi.mock("@/config/api", () => ({ apiRequest: vi.fn(), setUnauthorizedHandler: vi.fn() }));
-afterEach(() => vi.clearAllMocks());
+vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); });
 const options = {
   enabled: true,
   provider: "apple_fm" as const,
@@ -34,6 +39,46 @@ const empty: SummaryMetrics = {
   reasons: [],
 };
 describe("inventory summary presentation and API", () => {
+  it("only offers Automatic with two eligible services and keeps manual settings on save", async () => {
+    const manual = { ...options, provider: "openai_compatible", automatic: false };
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce({ ...manual, eligibleServices: ["apple_fm"] })
+      .mockResolvedValueOnce({ ...manual, eligibleServices: ["apple_fm", "openai_compatible"] })
+      .mockResolvedValueOnce({ ...manual, automatic: true, eligibleServices: ["apple_fm"] });
+    const page = () => <LocaleProvider>
+      <InventorySummarySettings saved={{}} offered={["apple_fm", "openai_compatible"]} openConnection={() => {}} />
+    </LocaleProvider>;
+    const { rerender } = render(page());
+    const select = await screen.findByRole("combobox") as HTMLSelectElement;
+    expect(screen.queryByRole("option", { name: "Automatic" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Shorter" } });
+    rerender(page());
+    expect(await screen.findByRole("option", { name: "Automatic" })).toBeTruthy();
+    expect(select.value).toBe("openai_compatible");
+    fireEvent.change(select, { target: { value: "automatic" } });
+    expect(screen.getByText(/only this machine or your private network/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save inventory settings" }));
+    expect(await screen.findByText(/Only Apple Foundation Models qualifies/)).toBeTruthy();
+    expect(select.value).toBe("automatic");
+    expect(apiRequest).toHaveBeenLastCalledWith("/inventory-summaries/settings", {
+      method: "PUT", json: { ...manual, automatic: true, preprompt: "Shorter" },
+    });
+    fireEvent.change(select, { target: { value: "openai_compatible" } });
+    expect(select.value).toBe("openai_compatible");
+    expect(screen.queryByText(/only this machine/)).toBeNull();
+  });
+  it("retains the German Automatic choice after all services are removed", () => {
+    const html = renderToStaticMarkup(
+      <InventorySummaryFields
+        value={{ ...options, automatic: true, eligibleServices: [] }}
+        saved={{}} offered={[]} openConnection={() => {}} copy={de.ai.inventorySummary}
+        canWrite busy={false} setValue={() => {}} save={() => {}}
+      />,
+    );
+    expect(html).toContain('value="automatic" selected="">Automatisch');
+    expect(html).toContain("Kein gespeicherter Dienst");
+    expect(html).not.toContain(de.ai.inventorySummary.providerNotOffered);
+  });
   it("uses the shared client's relative path and saves the explicit provider", async () => {
     vi.mocked(apiRequest).mockResolvedValue(options);
     await loadSummarySettings();
