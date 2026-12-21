@@ -4,7 +4,7 @@ import { resultsLink, resultsState } from "./inventoryNavigation";
 import { catalogTarget, deviceTarget } from "@/features/explain/useExplainable";
 import { ExplainRow, ExplainValue } from "@/features/explain/ExplainMark";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { ExternalLink } from "@/components/ui/external-link";
 import { Button } from "@/components/ui/button";
 import { LoonLoading } from "@/components/icons/LoonLoading";
@@ -20,6 +20,7 @@ import { getDevice, refreshDevice } from "@/features/devices/api";
 import { departureState, leavesTheFleetAt } from "@/features/devices/departure";
 import { collectedNotOnPage } from "@/features/devices/ledgerSections";
 import { DeviceHistoryCard } from "@/features/devices/DeviceHistoryCard";
+import { APPS_ORDER, usePlace } from "@/features/devices/devicePlace";
 import { InventoryLink } from "./InventoryLink";
 import { ObservationBlock } from "@/features/devices/ObservationBlock";
 import type { DeviceDetail, ExtensionAttribute } from "@/features/devices/types";
@@ -76,7 +77,7 @@ function DevicePageContent() {
   const c = inventoryCopy[locale];
   const location = useLocation();
   const back = resultsLink(location, "/devices");
-  const [params] = useSearchParams();
+  const [params, write] = usePlace();
   const deviceScope = params.get("deviceScope");
   const td = t.devices.detail;
   const tc = t.changes;
@@ -93,7 +94,14 @@ function DevicePageContent() {
   const [loaded, setLoaded] = useState<{ id: string; result: Result<DeviceDetail> } | null>(null);
   const [changesLoaded, setChangesLoaded] = useState<{ key: string; result: Result<DeviceChange[]> } | null>(null);
   const [labels, setLabels] = useState<LabelMap>({});
-  const [orderByPatch, setOrderByPatch] = useState(false);
+  // The apps' order is part of the operator's place on this page, so it sits in the address beside Device
+  // history's: Back, Forward, "Back to results" and a reload keep it (#1163, #1196).
+  const orderByPatch = params.get(APPS_ORDER) === "patch";
+  const setOrderByPatch = (on: boolean) =>
+    write((next) => {
+      if (on) next.set(APPS_ORDER, "patch");
+      else next.delete(APPS_ORDER);
+    });
   const [eaFilter, setEaFilter] = useState("");
   const [eaColumns, setEaColumns] = useState({ id: true, source: false, enabled: false });
 
