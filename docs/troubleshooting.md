@@ -136,7 +136,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **T** | §16 | A finished device sweep whose log has no *device census* line |
 | **U** | §17 | The baseline rule catalogue will not load, or a sum does not close |
 | **V** | §18 | *being judged against it* more than an hour after the corpus date moved |
-| **W** | §18 | *Longest exposed* is empty while *Most exposed* lists builds |
+| **W** | §18 | *Longest exposed* is empty while *Most exposed* lists apps or builds |
 | **X** | §20 | No phone, no recovery codes, and no other administrator to remove the second factor |
 | **Y** | §21 | A case's key and the fresh one minted in its place both refused as naming another submission |
 | **Z** | §22 | A reference replay that shipped with the build is refused after a reload, or none ships |
@@ -2694,7 +2694,9 @@ with `app:read` (§22 and §33).
    list and no band. Sign in as a role that holds it (analyst, auditor, administrator) to see
    them. A band that *is* there with a dash for a figure is a different thing, and the sentence
    under it says so: that key wrote no row that night, which is never a zero.
-7. ***Longest exposed* is empty, or shows no age, while *Most exposed* lists builds.** The band
+7. ***Longest exposed* is empty, or shows no age, while *Most exposed* lists apps or builds.**
+   *Most exposed* is grouped by app unless **By build** is pressed; *Longest exposed* is always a
+   list of builds. The band
    says which of three things happened; read its sentence. *The longest-exposed list could not be
    read, so it is not shown.* → it is a **separate request** from the list above, and either can
    fail while the other answers; reload. *No build with findings here carries a publication date.*
@@ -2716,7 +2718,8 @@ with `app:read` (§22 and §33).
    closes.** The newer build carries more findings than the one installed — the fleet's own
    Wireshark did, 17 against 94 — and this section lists what an update would *close*, so such a
    build is left off rather than ranked last. The application record's own line prints both
-   directions, and *Most exposed* still lists the build. None of the three is a fault.
+   directions, and *Most exposed* still lists the build, under **By build** or behind its
+   app's row. None of the three is a fault.
 9. **The Devices list prints that sentence where its Macs should be.**
    `GET /api/devices?vuln=findings|kev` is the same refusal one grain up (#535), and it is
    reached the other way round — by a link somebody pasted, on an organization nothing
@@ -2804,9 +2807,9 @@ grep -iE "vulnerability library|re-judged after import"` — the second pattern 
 the import writes per organization, or the `NOT re-judged` line naming why it did not.
 
 **W.** *Longest exposed* says *no build with findings here carries a publication date*, or carries
-no age at all, while *Most exposed* lists builds with **no chip pressed and the search box empty**.
-Report the corpus date, one app name and version from *Most exposed*, and what that build's row
-says under **Oldest published**.
+no age at all, while *Most exposed* lists apps or builds with **no chip pressed and the search box
+empty**. Report the corpus date, one app name and version from *Most exposed* (press **By build**,
+or open an app's row), and what that build's row says under **Oldest published**.
 
 ## Inventory AI summaries
 

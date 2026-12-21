@@ -95,6 +95,13 @@ export const historyEnglish = {
   recordedSections: (sections: string) =>
     `This observation recorded changes in: ${sections}.`,
   evidence: "View recorded changes for this observation →",
+  // The card's place, restored from the Mac's address (#1196).
+  place: {
+    observationGone: "That observation is no longer in this Mac's history. Showing the newest state instead.",
+    pageGone: "This Mac's history no longer reaches that page. Showing the newest state instead.",
+    offPage: (observed: string) =>
+      `The selected observation, from ${observed}, is not on this page of the timeline. Newer states recorded since can move it to an older page.`,
+  },
   noAssessment:
     "Historical vulnerability assessment was not recorded for this observation.",
   coverage: (covered: number, outside: number, corpus: string) =>
@@ -228,6 +235,12 @@ export const historyGerman: typeof historyEnglish = {
   recordedSections: (sections) =>
     `Diese Beobachtung hat Änderungen erfasst in: ${sections}.`,
   evidence: "Erfasste Änderungen dieser Beobachtung anzeigen →",
+  place: {
+    observationGone: "Diese Beobachtung ist nicht mehr im Verlauf dieses Macs. Angezeigt wird stattdessen der neueste Stand.",
+    pageGone: "Der Verlauf dieses Macs reicht nicht mehr bis zu dieser Seite. Angezeigt wird stattdessen der neueste Stand.",
+    offPage: (observed: string) =>
+      `Die ausgewählte Beobachtung vom ${observed} steht nicht auf dieser Seite der Zeitleiste. Seither erfasste neuere Stände können sie auf eine ältere Seite verschieben.`,
+  },
   noAssessment:
     "Für diese Beobachtung wurde keine historische Schwachstellenbewertung erfasst.",
   coverage: (covered, outside, corpus) =>

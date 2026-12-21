@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
+import { ApiError } from "@/config/api";
 import { useAuthStore } from "@/features/auth/store";
 import { useLocale } from "@/i18n/LocaleContext";
 import {
@@ -15,6 +16,7 @@ import {
   type HistoryDetail,
   type HistoryPage,
 } from "./history";
+import { HISTORY_PAGE, HISTORY_POINT, readHistoryPage, readHistoryPoint, usePlace } from "./devicePlace";
 import { resultsState } from "./inventoryNavigation";
 import { PreviousValue } from "./PreviousValue";
 import { OsTransitions } from "@/features/osPosture/OsPosturePage";
@@ -32,8 +34,19 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
   const [osOpen, setOsOpen] = useState(false);
   const copy = t.deviceHistory;
   const sectionLabels = t.changes.sections;
-  const [page, setPage] = useState(1);
-  const [selection, setSelection] = useState<string | null>(null);
+  // The card's place is read from the Mac's address on every render, so Back inside the page moves it too (#1196).
+  const [params, write] = usePlace();
+  const deviceScope = params.get("deviceScope");
+  const askedPage = readHistoryPage(params.get(HISTORY_PAGE));
+  const askedPoint = readHistoryPoint(params.get(HISTORY_POINT));
+  // What the address asks for and this Mac's history does not have: an observation that answered 404, a page
+  // above the first that came back empty. Decided when a read answers and never written: the card shows the
+  // newest state and says so.
+  const [lost, setLost] = useState<{ page: number | null; point: string | null }>({ page: null, point: null });
+  const pointGone = askedPoint !== null && lost.point === askedPoint;
+  const pageGone = lost.page === askedPage;
+  const page = pointGone || pageGone ? 1 : askedPage;
+  const selection = pointGone ? null : askedPoint;
   const [jumped, setJumped] = useState(""); // A previous value's target until its dot shows (#617).
   const [revision, setRevision] = useState(0);
   const [timeline, setTimeline] = useState<{
@@ -46,7 +59,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     value?: HistoryDetail;
     error?: boolean;
   } | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editingFor, setEditingFor] = useState<string | null>(null); // The observation Customize was opened on.
   const [draft, setDraft] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [replaceKey, setReplaceKey] = useState("");
@@ -66,7 +79,9 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     let cancelled = false;
     loadHistory(deviceId, page)
       .then((value) => {
-        if (!cancelled) setTimeline({ page, value });
+        if (cancelled) return;
+        setTimeline({ page, value });
+        if (page > 1 && value.items.length === 0) setLost((was) => ({ ...was, page }));
       })
       .catch(() => {
         if (!cancelled) setTimeline({ page, error: true });
@@ -76,11 +91,15 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     };
   }, [deviceId, page, retry]);
   const list = timeline?.page === page ? timeline : null;
-  // A jump's target stays chosen off the loaded page, where a newer state can push it, until its dot shows (#617).
-  const selected =
-    selection && (selection === jumped || list?.value?.items.some((p) => p.id === selection))
-      ? selection
-      : (list?.value?.items[0]?.id ?? null);
+  // The observation in the address stays chosen off the loaded page, where a newer state can push it (#617, #1196).
+  // With none picked, the page's newest state as it is now.
+  const selected = selection ?? list?.value?.items[0]?.id ?? null;
+  const held = selection !== null;
+  const onPage = !!list?.value?.items.some((p) => p.id === selection);
+  const offPage = held && !!list?.value && !onPage;
+  // Customize belongs to the observation it was opened on, and closes for good once another is shown.
+  if (editingFor !== null && editingFor !== selected) setEditingFor(null);
+  const editing = editingFor !== null;
   const requestKey = `${selected}:${revision}:${retry}`;
   useEffect(() => {
     if (!selected) return;
@@ -89,8 +108,11 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
       .then((value) => {
         if (!cancelled) setLoaded({ key: requestKey, value });
       })
-      .catch(() => {
-        if (!cancelled) setLoaded({ key: requestKey, error: true });
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLoaded({ key: requestKey, error: true });
+        // This Mac's history no longer has the observation. Asked for by the address, that is said, not retried.
+        if (error instanceof ApiError && error.status === 404) setLost((was) => ({ ...was, point: selected }));
       });
     return () => {
       cancelled = true;
@@ -140,7 +162,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     setSaveError(false);
     try {
       await saveHistorySlots(deviceId, selected, draft);
-      setEditing(false);
+      setEditingFor(null);
       setRevision((r) => r + 1);
     } catch {
       setSaveError(true);
@@ -197,17 +219,47 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
   const summaryReason = summary?.reason && Object.hasOwn(copy.summaryReasons, summary.reason)
     ? copy.summaryReasons[summary.reason] : null;
   const error = list?.error || result?.error;
+  /** The page and the observation in one write, so one press is one entry (#1196). Always in this order,
+   *  after the page's other parameters, so one place has one address. */
+  const go = (to: { page: number; point: string | null }, replace = false) =>
+    write((next) => {
+      next.delete(HISTORY_PAGE);
+      next.delete(HISTORY_POINT);
+      if (to.page > 1) next.append(HISTORY_PAGE, String(to.page));
+      if (to.point) next.append(HISTORY_POINT, to.point);
+    }, replace);
+  /** A timeline dot. It replaces the entry: stepping through states to compare them leaves one way Back. */
   const choose = (id: string) => {
-    setSelection(id);
-    setRevision((r) => r + 1);
-    setEditing(false);
+    if (id === selected) setRevision((r) => r + 1); // Pressing the state that is shown reads it again.
+    setEditingFor(null);
+    go({ page, point: id }, true);
   };
-  /** A previous value's action: that state, on the page holding it, through the normal selection (#617). */
+  /** A previous value's action: that state, on the page holding it, in one entry (#617). */
   const jump = (target: { id: string; page: number }) => {
-    setPage(target.page); // Reads the timeline again only when that is another page.
-    choose(target.id);
     setJumped(target.id);
+    go({ page: target.page, point: target.id }); // Reads the timeline again only when that is another page.
   };
+  /** Older or Newer. It picks no observation, and drops the one picked only when its dot is on the page it leaves. */
+  const turn = (by: 1 | -1) => go({ page: page + by, point: onPage ? null : selection });
+  // While the next page is on its way the pager stays where it is, under one key, so a keyboard press keeps
+  // its focus; removed with the timeline, it dropped the focus to the page on every press.
+  const older = !!list?.value?.hasMore && !saving;
+  const newer = page > 1 && !saving;
+  const pagerButton = "underline aria-disabled:pointer-events-none aria-disabled:opacity-40";
+  const pager = (
+    <div key="pager" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+      {/* The line below reads oldest to newest, left to right, so the control on the
+          left pages toward older states and the one on the right toward newer (#618).
+          A control with nowhere to go ignores a press and stays focusable. */}
+      <button type="button" aria-disabled={!older || undefined} className={pagerButton} onClick={() => { if (older) turn(1); }}>
+        {copy.older}
+      </button>
+      <span>{copy.recordedStates}</span>
+      <button type="button" aria-disabled={!newer || undefined} className={pagerButton} onClick={() => { if (newer) turn(-1); }}>
+        {copy.newer}
+      </button>
+    </div>
+  );
 
   return (
     <section
@@ -223,7 +275,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
           <h2 className="mt-1 text-xl font-semibold">{copy.heading}</h2>
         </div>
         <div className="flex items-center gap-3">
-          {detail && (
+          {detail && list?.value && (
             <span
               className={`rounded border px-2 py-1 font-mono text-xs uppercase tracking-wider ${latest ? "text-primary" : "text-muted-foreground"}`}
             >
@@ -236,7 +288,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
             disabled={!detail || saving}
             onClick={() => {
               setDraft(detail?.values.map((v) => v.key) ?? []);
-              setEditing(!editing);
+              setEditingFor(editing ? null : selected);
               setSearch("");
               setReplaceKey("");
               setSaveError(false);
@@ -263,46 +315,24 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
             </button>
           </div>
         ) : !list?.value ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            {copy.loading}
-          </p>
+          <>
+            {timeline?.value && pager}
+            <p role="status" className="text-sm text-muted-foreground">
+              {copy.loading}
+            </p>
+          </>
         ) : list.value.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">{copy.empty}</p>
         ) : (
           <>
-            {/* The line below reads oldest to newest, left to right, so the control on the
-                left pages toward older states and the one on the right toward newer (#618). */}
-            <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-              <button
-                type="button"
-                disabled={!list.value.hasMore || saving}
-                className="underline disabled:opacity-40"
-                onClick={() => {
-                  setTimeline(null);
-                  setRevision((r) => r + 1);
-                  setPage((p) => p + 1);
-                  setSelection(null);
-                  setEditing(false);
-                }}
-              >
-                {copy.older}
-              </button>
-              <span>{copy.recordedStates}</span>
-              <button
-                type="button"
-                disabled={page === 1 || saving}
-                className="underline disabled:opacity-40"
-                onClick={() => {
-                  setTimeline(null);
-                  setRevision((r) => r + 1);
-                  setPage((p) => p - 1);
-                  setSelection(null);
-                  setEditing(false);
-                }}
-              >
-                {copy.newer}
-              </button>
-            </div>
+            {pointGone ? (
+              <p key="place" role="status" className="text-sm">{copy.place.observationGone}</p>
+            ) : pageGone && !held ? (
+              <p key="place" role="status" className="text-sm">{copy.place.pageGone}</p>
+            ) : offPage && detail ? (
+              <p key="place" role="status" className="text-sm">{copy.place.offPage(date(detail.observedAt))}</p>
+            ) : null}
+            {pager}
             <ol
               className="flex overflow-x-auto pb-2"
               aria-label={copy.timeline}
@@ -317,7 +347,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                     disabled={saving}
                     className="relative flex w-full flex-col items-center gap-2 px-2 text-xs"
                     aria-pressed={selected === p.id}
-                    ref={(el) => { if (el && p.id === jumped) { el.focus(); setJumped(""); } }}
+                    ref={(el) => { if (el && p.id === jumped && p.id === selection) { el.focus(); setJumped(""); } }}
                     aria-label={`${copy.observed}: ${date(p.observedAt)} · ${p.kind === "assessment" ? copy.evaluated : copy.collected}: ${date(p.collectedAt)}`}
                     title={`${copy.observed}: ${date(p.observedAt)} · ${p.kind === "assessment" ? copy.evaluated : copy.collected}: ${date(p.collectedAt)}`}
                     onClick={() => choose(p.id)}
@@ -549,7 +579,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                       <button
                         type="button"
                         disabled={saving}
-                        onClick={() => setEditing(false)}
+                        onClick={() => setEditingFor(null)}
                         className="text-sm underline"
                       >
                         {copy.cancel}
@@ -589,7 +619,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                             setSearch("");
                             setReplaceKey("");
                             setSaveError(false);
-                            setEditing(true);
+                            setEditingFor(selected);
                           }}
                         >
                           {copy.add}
@@ -682,7 +712,7 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                   ) : null}
                   <Link
                     className="inline-block text-xs underline underline-offset-4"
-                    to={`/devices/changes?${new URLSearchParams({ spanId: detail.spanId })}`}
+                    to={`/devices/changes?${new URLSearchParams({ ...(deviceScope !== null ? { deviceScope } : {}), spanId: detail.spanId })}`}
                     state={resultsState(location)}
                   >
                     {copy.evidence}
