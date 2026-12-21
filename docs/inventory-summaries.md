@@ -22,6 +22,14 @@ The worker can switch once per pass. If neither service accepts the connection,
 the usual retry delay applies while attempts remain. A timeout, an HTTP response
 or an uncertain delivery keeps any retry on the original service.
 
+After a confirmed refusal, Automatic skips that private IP address and port for
+30 seconds when assigning new jobs. The cooldown applies to one tenant in the
+current application process. It covers every card that resolves to that socket
+and clears on restart. Skipping a service costs no attempt and leaves the
+original deadline unchanged. If both services are unavailable, new jobs wait.
+Once the cooldown ends, the next eligible job can try the service again.
+Another refusal starts a fresh 30-second cooldown.
+
 Code compares committed inventory, never calling a model from ingestion or waiting for SIEM
 source delivery. It compares app versions and available vulnerability assessments, OS version/build,
 `diskEncryption.fileVault2Enabled`, security SIP/Gatekeeper/firewall, and extension attribute values
@@ -330,6 +338,7 @@ the database tests ran and record the build, cohort size and test output.
 | Exercise | Required result |
 | --- | --- |
 | One endpoint refuses a connection | In the same worker turn, the other free eligible private service answers the same summary. The source keeps its original deadline and gets one receipt. |
+| One endpoint keeps refusing connections | With a new job every five seconds, only one job in six tries the unavailable service. The other five go directly to the free service. |
 | Connection failure with uncertain delivery | Retries stay on the original service. The other service processes queued changes during the retry delay. |
 | Pinned retries wait for a stopped Mac listener | With one or two workers, defer each retry without another attempt. Continue the same pass and run fresh work on the free service. |
 | Restart after 250 committed answers | Reopen the tenant session, recreate the transport and resubmit all 500 observations. The first 250 answers require zero further model calls. |
@@ -350,10 +359,13 @@ endpoint under Settings → AI and confirm that the service is listening.
 In AI Activity, check each attempt and the service that completed the summary.
 One refused attempt can still result in a completed job.
 
-The full database test advances a simulated clock by 30 seconds between 120
-distinct jobs. Each first connection fails with `ECONNREFUSED`. Require all
-120 summaries to complete on the other private service in the same worker
-turn as each refusal, with zero hosted calls and one receipt per source.
+The full database test queues 120 distinct jobs and starts one every five
+simulated seconds. The first service returns `ECONNREFUSED` at time zero and
+every 30 seconds through 570 seconds. Those 20 jobs switch to the other private
+service in the same worker turn. The other 100 go there directly and use one
+attempt each.
+Require 120 completions, unchanged deadlines, zero hosted calls and one receipt
+per source. The shorter run uses 12 jobs and expects two refusals.
 
 A separate control simulates a connection error with no proof of refusal.
 The original service receives attempts at 0, 30 and 90 seconds. The test
@@ -379,9 +391,11 @@ the other's answers. Preserve the site's normal pacing.
    on their original service.
 3. Stop one service, then both. For a confirmed refusal with a free private
    alternative, check that the same job tries it without waiting for the retry
-   timer. Restore one service before expiry. Record the visible reason and next
-   step, the original deadline and the service and model on the result. Verify
-   manual choices did not change.
+   timer. Check that new jobs skip the refusing socket for 30 seconds in that
+   process and wait when both are unavailable. Restore one service before the
+   job deadline and confirm that work resumes after its cooldown. Record the
+   visible reason and next step, the original deadline and the service and
+   model on the result. Verify manual choices did not change.
 4. In a separate trial, leave no eligible private service through expiry with
    a hosted card configured. Check service-side request counts and AI Activity.
    Require zero hosted calls, a visible expiry reason and access to local facts.

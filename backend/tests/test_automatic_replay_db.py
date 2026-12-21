@@ -111,9 +111,9 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
 
 
 async def test_connection_refusal_moves_the_same_job_to_a_private_service_immediately(summary_db, monkeypatch):
-    """In a container, every first connection is refused throughout the simulated outage."""
+    """During a sustained outage, only one job every 30 seconds sees a refusal."""
     db, tenant = summary_db
-    count = 120 if COUNT == 500 else 6
+    count = 120 if COUNT == 500 else 12
     _, sources = await prepare(db, count)
     deadlines = select(Job.source_id, Job.expires_at)
     original = dict((await db.execute(deadlines)).all())
@@ -133,18 +133,24 @@ async def test_connection_refusal_moves_the_same_job_to_a_private_service_immedi
 
     transport = httpx.MockTransport(send)
     for index in range(count):
-        # Advance time only between jobs. Both attempts must run in one worker turn.
-        clock = origin + timedelta(seconds=30 * index)
+        # The first job at each cooldown boundary must switch in the same worker turn.
+        elapsed = 5 * index
+        clock = origin + timedelta(seconds=elapsed)
         calls.clear()
         assert await service.work_one(tenant, transport=transport)
-        assert [host for host, _ in calls] == ["127.0.0.1", "192.168.1.2"]
-        assert calls[0][1] == calls[1][1] and calls[1][1] not in completed
-        completed.add(calls[1][1])
+        expected = ["127.0.0.1", "192.168.1.2"] if elapsed % 30 == 0 else ["192.168.1.2"]
+        assert [host for host, _ in calls] == expected
+        facts = calls[-1][1]
+        assert calls[0][1] == facts and facts not in completed
+        completed.add(facts)
 
     assert not await service.work_one(tenant, transport=transport)
     assert dict((await db.execute(deadlines)).all()) == original
     rows = (await db.execute(select(Job.provider, Job.status, Job.attempts))).all()
-    assert rows == [("openai_compatible", "completed", 2)] * count
+    refusals = 20 if COUNT == 500 else 2
+    assert len(rows) == count
+    assert rows.count(("openai_compatible", "completed", 2)) == refusals
+    assert rows.count(("openai_compatible", "completed", 1)) == count - refusals
     delivered = await deliveries(db)
     assert {source for source, _ in delivered} == sources
     assert len(delivered) == len({receipt for _, receipt in delivered}) == count
