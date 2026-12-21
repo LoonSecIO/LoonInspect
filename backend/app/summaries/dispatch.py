@@ -5,9 +5,11 @@ An expired worker lease is not evidence that the earlier call never left the pro
 """
 
 from datetime import timedelta
+from ipaddress import ip_address
 
 from sqlalchemy import or_, select
 
+from app.ai import host_detect
 from app.core.ai_usage import queue_event
 from app.core.auth import as_utc
 from app.models.schema import InventorySummaryJob as Job
@@ -65,7 +67,18 @@ async def choose_target(db, job, targets, clock):
             )
         )
     )
-    return next((target for target in targets if target.provider.value not in busy), None)
+    for target in targets:
+        if target.provider.value in busy:
+            continue
+        # A stopped loopback server on the Mac fails account proof before
+        # connecting, so it never enters the transport retry cooldown. Skip it
+        # before pinning new work. The adapter still checks again at the wire.
+        address, port = target.address
+        local = host_detect.is_native_mac_app() and ip_address(address).is_loopback
+        if local and not await host_detect.listening_in_this_account(address, port):
+            continue
+        return target
+    return None
 
 
 async def defer_job(db, job, clock):
