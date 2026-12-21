@@ -2,6 +2,9 @@ import { apiRequest } from "@/config/api";
 
 export type RiskSeverity = "critical" | "high" | "medium" | "low";
 export type ApplicationScope = { q: string; severities: RiskSeverity[]; hasKev: boolean };
+/** `devices` is the route's own order, the most Macs first. `exposure` is on KEV first, then the
+ *  most findings, then the most Macs. */
+export type ApplicationOrder = "devices" | "exposure";
 export type ApplicationRisk = { assessment: "off" | "unknown_app" | "partial" | "covered";
   counts: Record<RiskSeverity | "total" | "kev", number> | null; assessedDeviceCount: number;
   devicesWithUnknownBuilds: number; assessedBuildCount: number; unknownBuildCount: number; averagePerAssessedDevice: number | null };
@@ -35,12 +38,17 @@ export interface ApplicationListResponse {
 
 /** `q`, `page` and `pageSize`, like every other list — the endpoint used to take
  *  `search`, `limit` and `offset`, and refuses those names now rather than ignoring
- *  them (#137). `pageSize` is capped at 500 server-side. */
+ *  them (#137). `pageSize` is capped at 500 server-side.
+ *
+ *  `hasFindings` keeps an app with at least one finding, in a severity band or in none; asking
+ *  for all four `severities` is not that, because a finding with no severity is in no band. */
 export function listApplications(params: {
   q?: string;
   deviceScope?: string;
   severities?: RiskSeverity[];
   hasKev?: boolean;
+  hasFindings?: boolean;
+  order?: ApplicationOrder;
   page?: number;
   pageSize?: number;
 } = {}): Promise<ApplicationListResponse> {
@@ -49,6 +57,8 @@ export function listApplications(params: {
   if (params.q) query.set("q", params.q);
   for (const band of params.severities ?? []) query.append("severity", band);
   if (params.hasKev) query.set("hasKev", "true");
+  if (params.hasFindings) query.set("hasFindings", "true");
+  if (params.order !== undefined) query.set("order", params.order);
   if (params.page !== undefined) query.set("page", String(params.page));
   if (params.pageSize !== undefined) query.set("pageSize", String(params.pageSize));
 
