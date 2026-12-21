@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/config/api";
 import { DeviceHistoryCard } from "@/features/devices/DeviceHistoryCard";
 import type { HistoryDetail, HistoryPage, PreviousRead } from "@/features/devices/history";
 import { historyEnglish as copy } from "@/features/devices/historyCopy";
@@ -61,7 +62,7 @@ describe("the previous different value of a Device history value (#617)", () => 
     expect([screen.getByText(copy.historical), screen.getByRole("button", { name: /^FileVault: Disabled\./ })]).toHaveLength(2);
   });
 
-  it("opens on focus and keeps it inside until Escape, toggles on a tap, says missing evidence is missing, and selects on its page; Retry drops a lost state", async () => {
+  it("opens on focus and keeps it inside until Escape, toggles on a tap, says missing evidence is missing, and selects on its page; a state lost before the jump reads it is said to be gone", async () => {
     const value = await open({ previous: { ...at("p:mid", 13), state: "not_recorded", value: null, page: 1 }, searched: 1, complete: true });
     act(() => value.focus());
     await settle();
@@ -76,12 +77,12 @@ describe("the previous different value of a Device history value (#617)", () => 
     await tap();
     expect(action()).toBeNull();
     await tap();
-    api.loadHistoryPoint.mockRejectedValueOnce(new Error("gone")); // That state leaves the history before the jump reads it,
+    // That state leaves the history before the jump reads it, and the server answers 404: the card says so in its
+    // own words and shows the page's newest state, with no failed read and no Retry to press (#1196).
+    api.loadHistoryPoint.mockRejectedValueOnce(new ApiError(404, "Recorded observation not found for this device"));
     await press(action()!);
-    expect([api.loadHistory.mock.calls.length, api.loadHistoryPoint.mock.lastCall]).toEqual([1, [7, "p:mid"]]);
-    api.loadHistory.mockResolvedValue({ items: [at("p:new", 14)], hasMore: false, page: 1 }); // and the reloaded page lacks it:
-    await press(screen.getByRole("button", { name: copy.retry })); // the card's Retry selects that page's newest state.
-    expect(api.loadHistoryPoint.mock.lastCall).toEqual([7, "p:new"]);
+    expect([api.loadHistory.mock.calls.length, api.loadHistoryPoint.mock.calls.slice(-2)]).toEqual([1, [[7, "p:mid"], [7, "p:new"]]]);
+    expect([screen.getByRole("status").textContent, screen.queryByRole("alert")]).toEqual([copy.place.observationGone, null]);
   });
 
   it("offers no action when nothing earlier differs, says how far a cut-off read went, retries a failed read, and keeps a target a page off", async () => {
