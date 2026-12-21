@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { inventoryHref } from "@/features/devices/inventoryNavigation";
 import { matchPath, NavLink, useLocation } from "react-router";
 import { navRuns, type NavItem } from "@/components/layout/navigation";
@@ -25,6 +25,28 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
   const { t } = useLocale();
   // The sidebar and the drawer can both be in the document, so a heading's id is per tree.
   const treeId = useId();
+  // The list is longer than a phone's drawer and than a short window's sidebar, so the
+  // page a person is on can sit below the fold of the list that names it (#1248). Bring
+  // it into view when the tree is drawn and when the page changes. `nearest` moves
+  // nothing when the link is already visible, and the links scroll, never the page.
+  const tree = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const reveal = () => {
+      const current = tree.current?.querySelectorAll<HTMLElement>('[aria-current="page"]');
+      current?.[current.length - 1]?.scrollIntoView?.({ block: "nearest" });
+    };
+    reveal();
+    // Both the list and the box it scrolls in change after the tree is drawn: an entry
+    // behind a switch arrives with the switches, and the build line under the box arrives
+    // late and takes its height from the bottom, where Settings is. A person scrolling the
+    // list changes neither, so the list stays where they put it.
+    const list = tree.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(reveal);
+    watch.observe(list);
+    if (list.parentElement) watch.observe(list.parentElement);
+    return () => watch.disconnect();
+  }, [location.pathname, collapsed]);
   // The Needs Attention count (#106), read from the store the panel on "/" fills rather
   // than counted here. That is the ruling: the composition has exactly one
   // implementation and this badge is its only off-page rendering — a nav that ran
@@ -40,7 +62,7 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
   const attentionCount = useAttentionStore((state) => state.total);
 
   return (
-    <nav className="space-y-1">
+    <nav ref={tree} className="space-y-1">
       {items.map((item) => {
         const Icon = item.icon;
         const badge = item.labelKey === "overview" && attentionCount > 0 ? attentionCount : null;
