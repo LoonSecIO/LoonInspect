@@ -15,9 +15,9 @@ from app.core.auth import (
     Principal,
     current_principal,
     end_all_credentials,
+    end_sign_ins,
     require,
     require_session,
-    revoke_all_sessions,
 )
 from app.core.bootstrap import create_account
 from app.core.database import get_db
@@ -353,7 +353,9 @@ async def remove_second_factor(
     identity = mfa.identity_for(account)
     if identity is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That account has no second factor to remove.")
-    await revoke_all_sessions(db, account.id)
+    # The sessions end, and the account's standing orders are held with them, in every organization,
+    # until their author renews each from a new sign-in. Its API tokens are not touched.
+    await end_sign_ins(db, account)
     await db.execute(update(UserSession).where(UserSession.identity_id == identity.id).values(identity_id=None))
     await db.delete(identity)
     await db.commit()
@@ -385,7 +387,9 @@ async def remove_passkeys(
     found = passkeys.passkeys_of(account)
     if not found:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That account has no passkeys to remove.")
-    await revoke_all_sessions(db, account.id)
+    # As the second factor's removal does: the sessions end and the standing orders are held. My Account's
+    # removal of one's own passkey holds no order.
+    await end_sign_ins(db, account)
     await passkeys.remove(db, found, end_their_sessions=False)
     await db.commit()
     audit(

@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 from fastapi import Depends, HTTPException, Request, Response, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette._utils import get_route_path
 
@@ -457,6 +457,24 @@ async def revoke_all_sessions(db: AsyncSession, account_id: str) -> None:
     )
 
 
+async def end_sign_ins(db: AsyncSession, account: Account) -> None:
+    """An administrator's removal of this account's second factor, or of its passkeys: end every
+    session the account has, and mark the account with the latest moment any of them was made.
+
+    A standing order is not a session, so the revocation alone would leave one standing on a
+    sign-in that has just been ended. `order_standing` holds an order kept or last renewed from a
+    session made at or before the mark, in every organization, until its author renews it from a
+    new sign-in. The mark is the latest of now, the newest session the account has (a clock set
+    back can have put one later than now) and the mark as it stood, so it never moves back.
+
+    Not a containment: it moves no credential generation and touches no API token. The caller
+    holds the account row's lock, which a session's row waits on, and commits."""
+    await revoke_all_sessions(db, account.id)
+    newest = await db.scalar(select(func.max(UserSession.created_at)).where(UserSession.account_id == account.id))
+    moments = (datetime.now(UTC), newest, account.sessions_ended_at)
+    account.sessions_ended_at = max(as_utc(moment) for moment in moments if moment is not None)
+
+
 async def next_credential_generation(db: AsyncSession, account_id: str, *, expected: int | None = None) -> int | None:
     """Move the account to its next credential generation and return it.
 
@@ -733,6 +751,10 @@ _ORDER_REFUSALS = {
     "or reset made since the run began; nothing was read. The order's state and its expiry say which; its author "
     "renews it or keeps the question again",
     "setting_off": "standing orders are turned off for this organization; nothing was read. An administrator turns them on again",
+    "session_ended": "an administrator removed the second factor or the passkeys of the account that kept the "
+    "standing order, which ended every sign-in the account had, the one the order was kept or last renewed from "
+    "among them; nothing was read. The audit trail's auth.mfa.removed or auth.passkey.removed entry says when and "
+    "who; the order waits until its author renews it from a new sign-in",
     "inactive": "the account that kept the standing order is no longer active. Check its status in Settings > Accounts",
     "generation": "the password of the account that kept the standing order was changed or reset, or the account "
     "disabled, after the order was kept or last renewed. Read the audit trail's account.* events around this time; "
@@ -742,8 +764,8 @@ _ORDER_REFUSALS = {
     "no_permissions": "the account that kept the standing order now holds none of the read permissions the order "
     "was kept with. Check its roles in Settings > Accounts",
     "second_factor_owed": "the organization requires two-step sign-in, and the sign-in the standing order was kept "
-    "or last renewed from does not answer that: it used none, or the factor it used has been removed. Its author "
-    "sets one up on My Account, signs in with it and renews the order",
+    "or last renewed from does not answer that: it used none, or its author has since removed the passkey it "
+    "used. Its author sets one up on My Account, signs in with it and renews the order",
 }
 
 
@@ -900,6 +922,12 @@ async def order_standing(db: AsyncSession, grant: run_grant.RunGrant) -> tuple[A
     gap between them matters: a generation only rises, so an account that holds the grant's at
     the second read held it at the first.
 
+    Between the account's own standing and its permissions comes what a session is asked by its
+    own row: has the sign-in been ended? An administrator's removal of the author's second factor
+    or passkeys ends every session the account has and marks the account (`end_sign_ins`), and an
+    order kept or last renewed from a session made at or before that mark reads nothing, whatever
+    the policy and in every organization, until its author renews it from a session made since.
+
     Nothing is written, and `db` is left bound to the account's home; the caller binds it next."""
     no = (None, frozenset())
     await act_as_tenant(db, grant.acting_tenant_id)
@@ -913,6 +941,7 @@ async def order_standing(db: AsyncSession, grant: run_grant.RunGrant) -> tuple[A
                 AgentOrder.expires_at,
                 AgentOrder.credential_generation,
                 AgentOrder.auth_method,
+                AgentOrder.session_created_at,
                 setting.label("setting"),
             ).where(AgentOrder.id == grant.order_id)
         )
@@ -936,6 +965,11 @@ async def order_standing(db: AsyncSession, grant: run_grant.RunGrant) -> tuple[A
     roles, refused = await _standing(db, account, grant.credential_generation, grant.acting_tenant_id)
     if refused is not None:
         return *no, refused
+    # The sign-in the order stands in for was ended with every other the account had. Both sides
+    # go through `as_utc`, as every comparison with a stored time does.
+    ended = account.sessions_ended_at
+    if ended is not None and as_utc(order.session_created_at) <= as_utc(ended):
+        return *no, "session_ended"
     # The grant's are the order's, so a role gained since the keep adds nothing until a renewal.
     permissions = permissions_for(roles) & grant.permissions
     if not permissions:

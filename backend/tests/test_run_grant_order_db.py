@@ -8,7 +8,8 @@ organization's `tenant_job`. Each act on the author goes through the product's o
 there is one (a disable, a reset, a password change, a role change, a removed second factor or
 passkeys); a membership, an emptied role list, the order's expiry and the organization's switch
 are changed on the row, since no route does those today. The switch's key is not in the registry
-yet, so no route can set it.
+yet, so no route can set it. A clock that was ahead at a sign-in and has been set back since is a
+later `created_at` on that session's row, written before the order is kept from it.
 
 The people and the second organization are `tests/test_run_grant_db.py`'s; removing an account
 removes its orders and runs.
@@ -47,6 +48,7 @@ from app.models.schema import (
     AgentFinding,
     AgentOrder,
     AgentRun,
+    ApiToken,
     AuthIdentity,
     FeatureFlag,
     MdmConnection,
@@ -69,6 +71,7 @@ from tests.test_run_grant_db import (  # noqa: F401
     change,
     client,
     ended,
+    minted,
     people,
     read,
     second,
@@ -95,6 +98,7 @@ async def author(browser: httpx.AsyncClient) -> tuple[orders.Author, uuid.UUID]:
         home_tenant_id=principal.home_tenant_id,
         label=principal.account.email,
         auth_method=principal.session.auth_method,
+        session_created_at=principal.session.created_at,
         credential_generation=principal.account.credential_generation,
         permissions=frozenset(permission.value for permission in principal.permissions),
     )
@@ -535,6 +539,10 @@ ALONE = {
         "no_permissions",
         lambda o, g, p, t: delete(AccountRole).where(AccountRole.account_id == g.account_id),
     ),
+    "an administrator's removal ended the author's sign-ins": (
+        "session_ended",
+        _set(Account, sessions_ended_at=lambda g, p, t: datetime.now(UTC)),
+    ),
     "the organization now asks for a second factor": (
         "second_factor_owed",
         lambda o, g, p, t: update(Tenant).where(Tenant.id == HOME).values(mfa_required="everyone"),
@@ -809,37 +817,331 @@ async def test_an_order_answers_the_second_factor_policy_as_the_session_that_kep
             assert await reads(grant, read)
 
 
+# --- an administrator's removal of the second factor or the passkeys ------------------------------
+
+
+async def remove(admin: httpx.AsyncClient, people, removal: str) -> None:
+    """An administrator removes the asker's second factor, or their passkeys, through the product's route."""
+    assert (await admin.delete(f"/api/accounts/{people.asker_id}/{removal}")).status_code == 204
+
+
+async def marked(people) -> tuple[datetime | None, int]:
+    """The asker's account: when a removal last ended its sign-ins, and its credential generation."""
+    async with session_for_tenant(HOME) as db:
+        columns = select(Account.sessions_ended_at, Account.credential_generation).where(Account.id == people.asker_id)
+        return tuple((await db.execute(columns)).one())
+
+
+async def made_at(browser: httpx.AsyncClient) -> datetime:
+    """When this browser's session was made, as its row holds it."""
+    return (await asking(browser)).session.created_at
+
+
+def last_refusal(caplog) -> str:
+    return [record for record in caplog.records if hasattr(record, "run_ended")][-1].getMessage()
+
+
 @pytest.mark.parametrize("factor", FACTORS)
-async def test_a_removed_second_factor_or_removed_passkeys_refuses_an_order_only_where_the_policy_asks(
+async def test_a_removed_second_factor_or_removed_passkeys_holds_the_order_whatever_the_policy(
     people, orders_on, read, caplog, factor
 ) -> None:
-    """An administrator's removal ends the author's sessions and does not move the credential
-    generation. So the order runs on where no policy asks for a second factor, and is refused
-    where one does: its sign-in no longer has the factor that answered."""
+    """An administrator's removal ends every session the author has, and the sign-in the order
+    stands in for is one of them. No policy asks for a second factor here, and the order still
+    reads nothing, in flight or at its next run. The removal moves no credential generation and
+    writes nothing to the order."""
     caplog.set_level(logging.WARNING, logger="app.core.auth")
     prove, _, removal = FACTORS[factor]
     async with client() as writer, client() as admin:
         await prove(writer, people)
         await sign_in(admin, people.admin)
         order_id = await keep(writer)
-        generation = (await the_order(order_id)).credential_generation
+        before, kept_from = await the_order(order_id), await made_at(writer)
+        unmarked, generation = await marked(people)
+        assert unmarked is None, "nothing is marked before a removal"
+        assert before.session_created_at == kept_from, "the order holds when its session was made"
 
         async with running(order_id) as grant:
             assert await reads(grant, read)
-            assert (await admin.delete(f"/api/accounts/{people.asker_id}/{removal}")).status_code == 204
+            await remove(admin, people, removal)
             assert (await writer.get("/api/auth/me")).status_code == 401, "the session that kept the order is ended"
-            async with session_for_tenant(HOME) as db:
-                assert await db.scalar(select(Account.credential_generation).where(Account.id == people.asker_id)) == generation
-
-            # No policy asks: the run in flight reads on, and the next one starts.
-            assert await reads(grant, read) and run_grant.live(grant) is grant
-            async with running(order_id) as after:
-                assert await reads(after, read)
-
-            # The organization asks for a second factor: refused in flight, and before the next run.
-            await set_policy("everyone")
-            assert await read(grant, "/api/system/version") == 401 and ended(grant, caplog, "second_factor_owed")
-        assert await not_started(order_id) == "second_factor_owed"
+            ended_at, generation_now = await marked(people)
+            assert ended_at is not None and ended_at >= kept_from, "the removal marks the account"
+            assert generation_now == generation, "a removed factor is not a containment: the generation stays"
+            # In flight: refused at its next call, in the order's own words.
+            assert await read(grant, "/api/system/version") == 401 and ended(grant, caplog, "session_ended")
+            said = last_refusal(caplog)
+            assert "standing order" in said and "renews it from a new sign-in" in said
+            assert said == "agent run's read refused: " + auth.order_refusal("session_ended")
+        for _ in range(2):  # held, and asked again it is held the same
+            assert await not_started(order_id) == "session_ended"
+        # The policy does not come into it: where one asks, the word is the same.
+        await set_policy("everyone")
+        assert await not_started(order_id) == "session_ended"
         await set_policy("off")
+        held = await the_order(order_id)
+        assert (held.state, held.state_reason, held.credential_generation, held.expires_at, held.session_created_at) == (
+            orders.ACTIVE,
+            None,
+            before.credential_generation,
+            before.expires_at,
+            before.session_created_at,
+        ), "neither the removal nor the grant writes to the order; marking it as waiting is the worker's"
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_a_removal_holds_the_accounts_orders_in_every_organization_and_nobody_elses(
+    people, there, read, caplog, factor
+) -> None:
+    caplog.set_level(logging.WARNING, logger="app.core.auth")
+    prove, _, removal = FACTORS[factor]
+    async with client() as writer, client() as viewer, client() as admin:
+        await prove(writer, people)
+        await sign_in(viewer, people.viewer)
+        await sign_in(admin, people.admin)
+        at_home, theirs = await keep(writer), await keep(viewer)
+        await switch(writer, there)
+        elsewhere = await keep(writer)
+        row = await the_order(elsewhere, there)
+        assert (row.tenant_id, row.home_tenant_id) == (there, HOME)
+
+        async with running(elsewhere, there) as far, running(theirs) as other:
+            assert await reads(far, read) and await reads(other, read)
+            await remove(admin, people, removal)
+            # The mark is on the account, at its home. The order in the other organization is held by it too.
+            assert await read(far, "/api/devices", pageSize=1) == 401 and ended(far, caplog, "session_ended")
+            assert await reads(other, read), "another person's order is not this account's"
+        assert await not_started(at_home) == "session_ended"
+        assert await not_started(elsewhere, there) == "session_ended"
+        async with running(theirs) as other:
+            assert await reads(other, read)
+        async with session_for_tenant(HOME) as db:
+            others = select(Account.sessions_ended_at).where(Account.id.in_([people.viewer_id, people.admin_id]))
+            assert list(await db.scalars(others)) == [None, None], "nobody else's account is marked"
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_a_renewal_from_a_new_sign_in_lifts_the_hold_and_a_second_removal_holds_it_again(
+    people, orders_on, read, factor
+) -> None:
+    prove, _, removal = FACTORS[factor]
+    async with client() as writer, client() as admin, client() as again, client() as third, client() as fourth:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        order_id = await keep(writer)
+        # A run made before the removal, which asks for nothing until after the renewal.
+        async with running(order_id) as made_before:
+            await remove(admin, people, removal)
+            assert await not_started(order_id) == "session_ended"
+            first, _ = await marked(people)
+
+            # The author signs in again, with the password, and renews: the order stands in for that sign-in now.
+            await sign_in(again, people.asker)
+            await renew(again, order_id)
+            renewed = await the_order(order_id)
+            assert renewed.session_created_at == await made_at(again) and renewed.session_created_at > first
+            assert renewed.auth_method == "password"
+            async with running(order_id) as grant:
+                assert await reads(grant, read)
+            # The removal moved no generation, so the renewal ends no run: one made before the removal that
+            # had not asked yet reads on for what is left of its time (docs/auth-design.md §4.11).
+            assert await reads(made_before, read)
+
+        # The author sets a factor up again, and an administrator removes it again: that ends the sign-in
+        # the order was renewed from, and the order is held as it was the first time.
+        await prove(third, people)
+        await remove(admin, people, removal)
+        assert (await again.get("/api/auth/me")).status_code == 401
+        assert (await marked(people))[0] > first
+        assert await not_started(order_id) == "session_ended"
+        await sign_in(fourth, people.asker)
+        await renew(fourth, order_id)
         async with running(order_id) as grant:
             assert await reads(grant, read)
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_a_renewal_from_a_session_the_removal_ended_does_not_lift_the_hold(people, orders_on, read, factor) -> None:
+    """A press the sign-in passed a moment before the removal, which writes a moment after it. The
+    order takes when its session was made and never the time of the press, so that renewal leaves
+    the order held, and an order kept by such a press is held from its first run."""
+    prove, _, removal = FACTORS[factor]
+    async with client() as writer, client() as admin:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        order_id = await keep(writer)
+        who, where = await author(writer)  # as a route is handed them, before the removal
+        async with session_for_tenant(where) as db:
+            another_run = await an_answered_run(db, who.account_id)
+        await remove(admin, people, removal)
+        ended_at, _ = await marked(people)
+
+        async with session_for_tenant(where) as db:
+            await orders.renew(db, order_id, who)
+            late = (await orders.keep(db, another_run, who)).id
+        renewed, kept_late = await the_order(order_id), await the_order(late)
+        assert renewed.renewed_at > ended_at and kept_late.created_at > ended_at, "both were written after the removal"
+        assert renewed.session_created_at == kept_late.session_created_at == who.session_created_at <= ended_at
+        assert await not_started(order_id) == "session_ended"
+        assert await not_started(late) == "session_ended"
+
+
+async def test_the_hold_reaches_every_session_the_removal_ended_whatever_the_clock_did(people, orders_on, read) -> None:
+    """The server's clock was ahead when the author signed in and has been set back since, so the
+    session the order was kept from carries a time later than the removal's own. The mark is the
+    latest moment any ended session was made, so that order is held, at the mark as before it; and
+    a later removal, made when the ended rows are gone, does not move the mark back."""
+    prove, _, removal = FACTORS["an authenticator code"]
+    ahead = datetime.now(UTC) + timedelta(hours=1)
+    async with client() as writer, client() as admin, client() as again:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        await change(update(UserSession).where(UserSession.account_id == people.asker_id).values(created_at=ahead))
+        order_id = await keep(writer)
+        assert (await the_order(order_id)).session_created_at == ahead
+
+        await remove(admin, people, removal)
+        first, _ = await marked(people)
+        assert first == ahead, "the latest moment an ended session was made, not the removal's own time"
+        assert await not_started(order_id) == "session_ended"
+
+        # A day on, the hourly cleanup has removed the ended rows. The author sets a factor up again and it is removed again.
+        await change(delete(UserSession).where(UserSession.account_id == people.asker_id))
+        await prove(again, people)
+        assert await made_at(again) < ahead
+        await remove(admin, people, removal)
+        assert (await marked(people))[0] == first, "the mark never moves back"
+        assert await not_started(order_id) == "session_ended"
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_a_removal_leaves_the_accounts_api_tokens_and_its_generation_as_they_were(people, orders_on, factor) -> None:
+    prove, _, removal = FACTORS[factor]
+    token = {"Authorization": "Bearer " + await minted(people.asker_id, ["device:read"])}
+
+    async def tokens() -> list[tuple]:
+        async with session_for_tenant(HOME) as db:
+            table = ApiToken.__table__
+            rows = await db.execute(select(table.c.id, table.c.revoked_at, table.c.credential_generation, table.c.expires_at))
+            return [tuple(row) for row in rows]
+
+    async with client() as writer, client() as admin, client() as api:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        order_id = await keep(writer)
+        assert (await api.get("/api/devices", params={"pageSize": 1}, headers=token)).status_code == 200
+        before, (_, generation) = await tokens(), await marked(people)
+
+        await remove(admin, people, removal)
+        assert await not_started(order_id) == "session_ended"
+        # A token is not a sign-in. The removal ends the sessions and holds the orders, and the token reads as before.
+        assert (await api.get("/api/devices", params={"pageSize": 1}, headers=token)).status_code == 200
+        assert await tokens() == before and (await marked(people))[1] == generation
+
+
+async def test_a_persons_own_run_is_as_before_after_a_removal(people, read, caplog) -> None:
+    """The mark is an order's to read. A person's run stands on its own session's row, as it did:
+    one in flight ends with the removal, in a person's words, and one asked from a new sign-in
+    reads, even where a clock set back has left the mark later than that sign-in."""
+    caplog.set_level(logging.WARNING, logger="app.core.auth")
+    prove, _, removal = FACTORS["a passkey"]
+    ahead = datetime.now(UTC) + timedelta(hours=1)
+    async with client() as writer, client() as admin, client() as again:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        await change(update(UserSession).where(UserSession.account_id == people.asker_id).values(created_at=ahead))
+        async with a_run(writer) as asked:
+            assert await reads(asked, read)
+            await remove(admin, people, removal)
+            assert await read(asked, "/api/system/version") == 401 and ended(asked, caplog, "session_ended")
+            assert last_refusal(caplog) == "agent run's read refused: " + auth._RUN_REFUSALS["session_ended"]
+        assert (await marked(people))[0] == ahead
+
+        await sign_in(again, people.asker)
+        assert await made_at(again) < ahead, "a sign-in made after the removal, and before the mark"
+        async with a_run(again) as asked:
+            assert await reads(asked, read), "a person's run was refused by the mark, which is not theirs to answer"
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+async def test_where_the_policy_asks_a_removal_reads_session_ended_and_a_renewal_with_no_factor_second_factor_owed(
+    people, orders_on, read, caplog, factor
+) -> None:
+    caplog.set_level(logging.WARNING, logger="app.core.auth")
+    prove, method, removal = FACTORS[factor]
+    async with client() as writer, client() as admin, client() as plain, client() as proved:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        order_id = await keep(writer)
+        async with running(order_id) as grant:
+            assert await reads(grant, read)
+            await remove(admin, people, removal)
+            await set_policy("everyone")
+            # Both would refuse it now. The ended sign-in is asked first: its sentence names the removal.
+            assert await read(grant, "/api/system/version") == 401 and ended(grant, caplog, "session_ended")
+        assert await not_started(order_id) == "session_ended"
+
+        # Renewed from a new sign-in that proved no factor, the hold is lifted and the policy's own word is next.
+        await sign_in(plain, people.asker)
+        await renew(plain, order_id)
+        assert await not_started(order_id) == "second_factor_owed"
+        # Renewed from one that proved a factor, it reads.
+        await prove(proved, people)
+        await renew(proved, order_id)
+        assert (await the_order(order_id)).auth_method == method
+        async with running(order_id) as grant:
+            assert await reads(grant, read)
+
+
+async def test_the_accounts_own_standing_is_asked_before_the_hold(people, orders_on, read) -> None:
+    prove, _, removal = FACTORS["an authenticator code"]
+    account = f"/api/accounts/{people.asker_id}"
+    async with client() as writer, client() as admin, client() as again:
+        await prove(writer, people)
+        await sign_in(admin, people.admin)
+        order_id = await keep(writer)
+        await remove(admin, people, removal)
+        assert await not_started(order_id) == "session_ended"
+
+        # A disabled account says so, held or not. Enabled again it is past the order's generation, and says that.
+        assert (await admin.patch(account, json={"status": "disabled"})).status_code == 200
+        assert await not_started(order_id) == "inactive"
+        assert (await admin.patch(account, json={"status": "active"})).status_code == 200
+        assert await not_started(order_id) == "generation"
+        # One renewal from a new sign-in answers both: it writes the generation and the session's time again.
+        await sign_in(again, people.asker)
+        await renew(again, order_id)
+        async with running(order_id) as grant:
+            assert await reads(grant, read)
+
+
+async def test_a_persons_own_removal_of_a_passkey_holds_no_order(people, orders_on, read) -> None:
+    """My Account removes one's own passkey and ends the sessions it signed in. It marks nothing:
+    the order runs on where no policy asks for a second factor, and is refused where one does,
+    because its sign-in no longer has the passkey that answered."""
+    key = SoftPasskey()
+
+    async def passkey_sign_in(browser: httpx.AsyncClient) -> None:
+        options = await browser.post("/api/auth/login/passkey/options")
+        answer = {"credential": key.get(options.json()["publicKey"], origin=ORIGIN)}
+        assert (await browser.post("/api/auth/login/passkey", json=answer)).status_code == 200
+        browser.headers["X-CSRF-Token"] = browser.cookies.get("loon_csrf", "")
+
+    async with client() as writer, client() as elsewhere:
+        await sign_in(elsewhere, people.asker)  # the same person, signed in on another machine
+        options = await elsewhere.post("/api/auth/passkeys/options", json={"currentPassword": PASSWORD})
+        assert options.status_code == 200, options.text
+        credential = key.create(options.json()["publicKey"], origin=ORIGIN)
+        added = await elsewhere.post("/api/auth/passkeys", json={"name": "Laptop", "credential": credential})
+        assert added.status_code == 201, added.text
+        await passkey_sign_in(elsewhere)  # recent proof, for the removal below
+        await passkey_sign_in(writer)  # the session that keeps the order is one the passkey signed in
+        order_id = await keep(writer)
+        assert (await the_order(order_id)).auth_method == "passkey"
+
+        assert (await elsewhere.delete(f"/api/auth/passkeys/{added.json()['id']}")).status_code == 204
+        assert (await writer.get("/api/auth/me")).status_code == 401, "the session that kept the order ended with its passkey"
+        assert (await marked(people))[0] is None, "a person's own removal marks nothing"
+        async with running(order_id) as grant:
+            assert await reads(grant, read)
+        await set_policy("everyone")
+        assert await not_started(order_id) == "second_factor_owed"
