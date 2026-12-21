@@ -17,6 +17,7 @@ from app.core.auth import require
 from app.core.database import get_db
 from app.core.permissions import Permission
 from app.core.sharing import get_or_create_settings
+from app.models.schema import DataSharingSettings
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummaryMetric as Metric
 from app.models.schema import InventorySummarySettings as Settings
@@ -38,17 +39,30 @@ class Options(BaseModel):
 
 class SavedOptions(Options):
     eligible_services: list[Literal["apple_fm", "openai_compatible"]]
+    automatic_blocked_by: Literal["ai_disabled", "consent_missing"] | None = None
 
 
 async def _eligible_services(db: AsyncSession) -> list[str]:
     return [target.provider.value for target in await eligible_targets(db)]
 
 
+async def _saved_options(db, values, eligible):
+    # An empty list alone cannot distinguish an outage from a policy refusal.
+    # This explanation is output only. Dispatch always reads the live policy.
+    blocked = None
+    if not eligible:
+        if not await ai_features_enabled(db):
+            blocked = "ai_disabled"
+        elif not await db.scalar(select(DataSharingSettings.ai_inference)):
+            blocked = "consent_missing"
+    return SavedOptions(**values, eligible_services=eligible, automatic_blocked_by=blocked)
+
+
 @router.get("/settings", dependencies=[Depends(require(Permission.SYSTEM_READ))], response_model=SavedOptions)
 async def options(db: AsyncSession = Depends(get_db)):
     row = await db.scalar(select(Settings))
     values = {k: getattr(row, k) for k in Options.model_fields} if row else {}
-    return SavedOptions(**values, eligible_services=await _eligible_services(db))
+    return await _saved_options(db, values, await _eligible_services(db))
 
 
 @router.put("/settings", dependencies=[Depends(require(Permission.SYSTEM_WRITE))], response_model=SavedOptions)
@@ -88,7 +102,7 @@ async def save(payload: Options, db: AsyncSession = Depends(get_db)):
         enabled=payload.enabled,
         provider="automatic" if payload.automatic else payload.provider,
     )
-    return SavedOptions(**payload.model_dump(), eligible_services=eligible)
+    return await _saved_options(db, payload.model_dump(), eligible)
 
 
 @router.get("/metrics", dependencies=[Depends(require(Permission.SYSTEM_READ))])

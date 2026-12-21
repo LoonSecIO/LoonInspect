@@ -13760,6 +13760,21 @@
             "title": "Automatic",
             "type": "boolean"
           },
+          "automaticBlockedBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ai_disabled",
+                  "consent_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automaticblockedby"
+          },
           "eligibleServices": {
             "items": {
               "enum": [

@@ -70,6 +70,33 @@ async def test_enabling_automatic_still_requires_consent(store):
 
 @pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres")
 @pytest.mark.asyncio(loop_scope="session")
+async def test_empty_list_distinguishes_policy_refusal_from_no_saved_service(summary_db):  # noqa: F811
+    from sqlalchemy import delete, update
+
+    from app.models.schema import AIProviderConfig, DataSharingSettings, FeatureFlag
+
+    db, _ = summary_db
+    await db.execute(update(api.Settings).values(automatic=True))
+    await db.execute(update(DataSharingSettings).values(ai_inference=False))
+    await db.commit()
+    refused = await api.options(db)
+    assert refused.automatic and not refused.eligible_services
+    assert refused.model_dump(by_alias=True)["automaticBlockedBy"] == "consent_missing"
+    disabled = await api.save(api.Options(enabled=False, automaticBlockedBy=None), db)
+    assert disabled.automatic and disabled.automatic_blocked_by == "consent_missing"
+    await db.execute(update(FeatureFlag).where(FeatureFlag.key == "ai_features").values(enabled=False))
+    await db.commit()
+    assert (await api.options(db)).automatic_blocked_by == "ai_disabled"
+    await db.execute(update(FeatureFlag).where(FeatureFlag.key == "ai_features").values(enabled=True))
+    await db.execute(update(DataSharingSettings).values(ai_inference=True))
+    await db.execute(delete(AIProviderConfig))
+    await db.commit()
+    empty = await api.options(db)
+    assert empty.automatic and not empty.eligible_services and empty.automatic_blocked_by is None
+
+
+@pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres")
+@pytest.mark.asyncio(loop_scope="session")
 async def test_metrics_separate_manual_from_automatic_work_on_same_service(summary_db):  # noqa: F811
     db, _ = summary_db
     settings = await db.scalar(select(api.Settings))

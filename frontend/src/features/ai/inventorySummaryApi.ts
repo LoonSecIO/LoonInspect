@@ -8,6 +8,7 @@ export interface SummaryOptions {
   provider: SummaryProvider;
   automatic?: boolean;
   eligibleServices?: SummaryProvider[];
+  automaticBlockedBy?: "ai_disabled" | "consent_missing" | null;
   preprompt: string;
   intervalSeconds: number;
 }
@@ -30,6 +31,7 @@ export const loadSummarySettings = () =>
 export const saveSummarySettings = (value: SummaryOptions) => {
   const json = { ...value };
   delete json.eligibleServices;
+  delete json.automaticBlockedBy;
   return apiRequest<SummaryOptions>(`${path}/settings`, {
     method: "PUT",
     json,

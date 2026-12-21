@@ -67,6 +67,42 @@ describe("inventory summary presentation and API", () => {
     expect(select.value).toBe("openai_compatible");
     expect(screen.queryByText(/only this machine/)).toBeNull();
   });
+  it("distinguishes withdrawn consent from an outage on refresh without discarding edits", async () => {
+    const automatic = { ...options, automatic: true };
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce({ ...automatic, eligibleServices: ["apple_fm", "openai_compatible"] })
+      .mockResolvedValueOnce({ ...automatic, eligibleServices: [], automaticBlockedBy: "consent_missing" })
+      .mockResolvedValueOnce({ ...automatic, eligibleServices: [], automaticBlockedBy: null });
+    const page = () => <LocaleProvider>
+      <InventorySummarySettings saved={{}} offered={["apple_fm", "openai_compatible"]} openConnection={() => {}} />
+    </LocaleProvider>;
+    const { rerender } = render(page());
+    const field = await screen.findByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "Keep my edits" } });
+    rerender(page());
+    expect(await screen.findByText(/Inference consent is off/)).toBeTruthy();
+    expect(screen.queryByText(/wait up to one hour/)).toBeNull();
+    expect(field.value).toBe("Keep my edits");
+    rerender(page());
+    expect(await screen.findByText(/wait up to one hour/)).toBeTruthy();
+    expect(screen.queryByText(/Inference consent is off/)).toBeNull();
+  });
+  it("explains both policy refusals in German and keeps them out of the save request", async () => {
+    for (const automaticBlockedBy of ["ai_disabled", "consent_missing"] as const) {
+      const value = { ...options, automatic: true, eligibleServices: [], automaticBlockedBy };
+      const html = renderToStaticMarkup(
+        <InventorySummaryFields value={value} saved={{}} offered={[]} openConnection={() => {}}
+          copy={de.ai.inventorySummary} canWrite busy={false} setValue={() => {}} save={() => {}} />,
+      );
+      expect(html).toContain(automaticBlockedBy === "ai_disabled" ? "KI-Funktionen sind deaktiviert" : "Einwilligung zur Inferenz fehlt");
+      expect(html).not.toContain("einer Stunde");
+      vi.mocked(apiRequest).mockResolvedValueOnce(value);
+      await saveSummarySettings(value);
+      expect(apiRequest).toHaveBeenLastCalledWith("/inventory-summaries/settings", {
+        method: "PUT", json: { ...options, automatic: true },
+      });
+    }
+  });
   it("retains the German Automatic choice after all services are removed", () => {
     const html = renderToStaticMarkup(
       <InventorySummaryFields

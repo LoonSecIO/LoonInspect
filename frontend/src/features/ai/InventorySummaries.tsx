@@ -78,7 +78,9 @@ export function InventorySummaryFields({
       {value.automatic && (
         <p role="status" className="text-sm text-muted-foreground">
           {copy.privateOnly}{" "}
-          {saved === null || !value.eligibleServices ? copy.checkingConnections :
+          {value.automaticBlockedBy === "ai_disabled" ? copy.aiDisabled :
+            value.automaticBlockedBy === "consent_missing" ? copy.consentMissing :
+            saved === null || !value.eligibleServices ? copy.checkingConnections :
             eligible.length === 0 ? copy.noEligible :
             eligible.length === 1 ? copy.oneEligible(eligible[0] === "apple_fm" ? "Apple Foundation Models" : copy.compatible) :
             copy.bothEligible}
@@ -145,11 +147,13 @@ export function InventorySummarySettings(connections: Connections) {
     loadSummarySettings()
       .then((v) => {
         // A card or consent change updates eligibility without losing unsubmitted edits.
-        if (alive) setValue(current => current ? { ...current, eligibleServices: v.eligibleServices } : v);
+        if (alive) setValue(current => current ? {
+          ...current, eligibleServices: v.eligibleServices, automaticBlockedBy: v.automaticBlockedBy,
+        } : v);
       })
       .catch(() => {
         if (alive) {
-          setValue(current => current && { ...current, eligibleServices: undefined });
+          setValue(current => current && { ...current, eligibleServices: undefined, automaticBlockedBy: undefined });
           setStatus("loadError");
         }
       });

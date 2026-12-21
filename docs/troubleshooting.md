@@ -2830,11 +2830,18 @@ healthy service manually for future summaries. Check the service and outcome
 in AI Activity. If the final policy check refuses a request before sending,
 AI Activity records an interrupted attempt with no dispatch time.
 
+**Automatic is selected but inference consent or AI features are off.** The
+worker drops queued summaries when it checks the policy. They do not wait for
+a service. Enable AI features and grant consent under Settings → AI for future
+summaries. A saved Automatic choice does not grant consent.
+
 **Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
 to see the local evidence immediately. Check the private services under Settings → AI.
 Restore an eligible service before the displayed deadline or select a provider manually
 for future summaries. Waiting uses no attempt and never extends the original deadline.
-If the job expires, its evidence stays available. For a full queue, check **Overview →
+If the deadline passes while waiting for a private service, the evidence stays
+available. Check the saved endpoints and confirm that each service is running
+before relying on future summaries. For other expirations, check **Overview →
 Inventory AI** for overloads and queue age before increasing the workload.
 
 Inventory delivery does not wait for its summary. For absent or late summaries, provider
