@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§56, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§57, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -106,6 +106,8 @@ they were written — §9 ends by saying the paths continue at §10.
   asked](#55-an-agents-run-stopped-it-could-no-longer-read-as-the-person-who-asked)
 - **§56** [A question to the agent is refused, or its run ends without an
   answer](#56-a-question-to-the-agent-is-refused-or-its-run-ends-without-an-answer)
+- **§57** [A standing order is not kept or renewed, or cannot be read or
+  stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -2864,6 +2866,14 @@ the sign-in expired, the pod did not answer, or that state left this device's hi
 then reload the page; a card that then says “Device history could not be loaded” is the Retry step below.
 “No different value in the 200 recorded states before this one” is that read's bound, not the start of
 history: page back with *← Older* and open the detail on an older state to read further back.
+
+**The card says an observation or a page is no longer in this Mac's history.** The address held a
+place in Device history (`historyPage`, `historyPoint`) that this Mac's history does not have now.
+That happens with a link from an earlier visit, a bookmark, or an address copied from another
+Mac's page. It also happens to a state that had no recorded point when the link was made: once a
+point is recorded on it, it is listed under that point, and the old place answers *Recorded
+observation not found for this device*. Nothing is lost. The card has opened on the newest state.
+Use *← Older* and pick the state again by its observed time.
 
 “Not recorded” for historical findings means no assessment evidence was retained at that point.
 It does not mean zero findings. New ingestion records it automatically; the optional retained-event
@@ -6685,7 +6695,7 @@ file.
    - `auth.tenant.switched`: they switched organization, which is a new session;
    - `auth.mfa.removed`, or `auth.passkey.removed` with `by_administrator: true`: an administrator
      removed their second factor or passkeys on **Settings › Accounts**, which signs them out
-     everywhere;
+     everywhere and holds their standing orders (step 11);
    - `auth.passkey.removed` with `by_administrator: false`: they removed the passkey that signed
      that session in;
    - `account.password.reset` or `account.disabled`: an administrator's reset or disable;
@@ -6730,24 +6740,36 @@ file.
       gives the account a role that can read, on **Settings › Accounts**.
     - *Your administrator requires two-step sign-in for this account…*: set it up on **My Account**
       (§20), then ask.
-11. **A standing order's run: `order_ended` or `setting_off`.** A standing order's run reads with
-    nobody signed in, under the order itself, and its lines carry `order_id` beside `run_id`. Its
-    `agent.run.started` entry is under the `system` actor and names the order and its author in
-    its metadata. Nothing starts an order's run in this build, so these lines do not appear yet.
+11. **A standing order's run: `order_ended`, `setting_off` or `session_ended`.** A standing
+    order's run reads with nobody signed in, under the order itself, and its lines carry
+    `order_id` beside `run_id`. Its `agent.run.started` entry is under the `system` actor and
+    names the order and its author in its metadata. Nothing starts an order's run in this
+    build, so these lines do not appear yet.
     - `order_ended`: its author deleted the order, an administrator stopped it, it was paused or
       it expired, or its author renewed it after a password change or reset made since this run
       began. The order's state and expiry say which. A renewal with no such change before it
       ends no run. A stopped order cannot be renewed: its author keeps the question again.
     - `setting_off`: the organization's switch for standing orders is off. An administrator
-      turns it on, and the order's next run starts.
-    - a reason of steps 3 to 6: the same fact, about the order's author. Step 2 does not apply,
-      since an order's run has no session to end. For `generation`, and after a disabled account
-      is enabled again, the order waits until its author signs in and renews it. For
-      `second_factor_owed`, the organization requires two-step sign-in and the sign-in the order
-      was kept or last renewed from did not use it, or an administrator has since removed that
-      second factor or those passkeys. The author sets it up (§20), signs in with it and renews
-      the order. Where the organization does not require two-step sign-in, a removed second
-      factor does not stop an order.
+      turns **Standing orders** on under **Settings › Feature Flags** (§57 step 2), and the
+      order's next run starts.
+    - `session_ended`: an administrator removed the author's second factor or passkeys on
+      **Settings › Accounts**. That signs the author out everywhere, and it holds every standing
+      order the account has, in every organization, whether or not the organization requires
+      two-step sign-in. The audit file's `auth.mfa.removed` entry, or `auth.passkey.removed`
+      with `by_administrator: true`, says when and who. The author signs in again and renews
+      each order. Setting a second factor up again does not lift the hold, and neither does
+      waiting. The rest of step 2 does not apply, since an order's run has no session of its
+      own: a sign-out, an organization switch and a session's lifetime stop no order.
+    - a reason of steps 3 to 6: the same fact, about the order's author. For `generation`, and
+      after a disabled account is enabled again, the order waits until its author signs in and
+      renews it. For `second_factor_owed`, the organization requires two-step sign-in and the
+      sign-in the order was kept or last renewed from does not answer that: it used no second
+      factor, or the author has since removed, on **My Account**, the passkey it used. The
+      author sets a second factor up (§20), signs in with it and renews the order. Where the
+      organization does not require two-step sign-in, the author's own removal of a passkey
+      stops no order. An administrator's removal reads `session_ended` (above) under either
+      policy; where two-step sign-in is required, a renewal from a sign-in with no second
+      factor then reads `second_factor_owed`.
 12. **A standing order's run did not start.** `docker compose logs app` has `standing order's run
     not started: …` with `reason`, `order_id`, `run_id` and `account_id`. The reasons are those of
     step 11 and are read the same way. Nothing was read, and no `agent.run.started` entry was
@@ -6928,3 +6950,113 @@ running more than three minutes after its question, after a read of it. Report t
   its time;
 - the audit file's `agent.run.started` and `agent.run.ended` entries for that run;
 - the card's model, and the run's `outcome` and `counts`.
+
+## 57. A standing order is not kept or renewed, or cannot be read or stopped
+
+A standing order is a question the agent has just answered, kept by the person who asked it. Seven
+routes hold it, all under `/api/agent/orders`: keep (`POST`, with the answered run's `runId`), the
+caller's own list (`GET`), renew (`POST …/{id}/renew`), delete (`DELETE …/{id}`), an order's
+findings (`GET …/{id}/findings`), and for an administrator the list of every order (`GET …/all`)
+and the stop (`POST …/{id}/stop`). A refusal carries one sentence in `detail` and that sentence's
+word in `reason`, as §56's do. The sentences below are the product's own, and the status and the
+word are beside each. No page of this build uses these routes, and nothing asks a kept question
+again yet: an order's `lastRunAt` stays empty and its findings are an empty list. What stops an
+order's run, once something starts one, is §55 steps 11 and 12.
+
+1. **Every route refuses, whatever is asked.** The sentence says why:
+   - *Not authenticated* (401): nobody is signed in. Sign in.
+   - *Only a signed-in session can keep, read or change a standing order.* (403,
+     `not_a_session`): the request carried a personal API token or an AI connection's
+     credential. A read is refused the same way. Use a browser signed in to LoonInspect.
+   - *Your administrator requires two-step sign-in for this account…* (403): set it up on **My
+     Account** (§20).
+   - *Your active organization changed. Reload the page, then try again.* (409,
+     `organization_changed`): the request named another organization than the one the session
+     now acts for (`X-Expected-Tenant-ID`). A request that names none is answered. Reload.
+   - *Invalid CSRF token* (403), on a keep, a renewal, a delete or a stop: the request did not
+     carry the session's `X-CSRF-Token`. Reload the page and try again.
+2. **A keep or a renewal says something is off.** Each needs four things on, asked in this
+   order, and the sentence names the first that is not:
+   - *Standing orders are off for this organization…* (409, `orders_off`): the **Standing
+     orders** switch on **Settings › Feature Flags** is off here, which is how it ships.
+     An administrator turns it on. Off, nothing is deleted: a person still lists their orders,
+     reads their findings and deletes them, an administrator still lists and stops every order,
+     and each order's 30 days keep counting. Turned on again, every order is as it was.
+   - *The agent is off for this organization…* (409, `agent_off`): the **Ask** switch on the
+     same page (§56 step 1).
+   - *AI features or AI-inference consent is off* (409, `ai_off`): turn on **AI features** on
+     **Settings › Feature Flags** (§13), and grant AI-inference consent on **Settings › AI**.
+
+   No AI card is asked for: none of these routes calls a model.
+3. **A keep is refused.** A keep takes the id of a run and nothing typed. The order's question,
+   its read permissions and its first answer are that run's.
+   - *No run of yours with that id is kept here…* (404, `no_run`): the id is not a run this
+     person asked in this organization. Another person's run, another organization's and an id
+     nobody holds answer the same. Ask the question again, then keep it.
+   - *Only a question that has just been answered can be kept, and that run did not end with a
+     checked answer.* (409, `not_answered`): the run has not ended, or it ended some other way.
+     §56 says why a run ends so.
+   - *That answer is more than 15 minutes old…* (409, `too_old`): ask it again, then keep it.
+   - *This answer was read with permissions this account no longer holds.* (403,
+     `permissions_lowered`): a role was taken from the account after the run. An administrator
+     gives it back, or the person asks again with what they hold now.
+   - *A standing order was already kept from that run.* (409, `already_kept`): it is in the
+     person's own list.
+   - *You have 3 standing orders here, the most one person can keep…* (409, `person_limit`):
+     delete one first. A paused order counts. A stopped or an expired one does not.
+   - *This organization has 10 standing orders, the most it can hold…* (409,
+     `organization_limit`): one has to be deleted or expire first. An administrator's list
+     (step 6) shows whose they are.
+   - *Your roles here hold none of the read permissions a standing order's run needs.* (403,
+     `no_read_permissions`): an administrator gives the account a role that can read, on
+     **Settings › Accounts**.
+4. **A renewal is refused.** A renewal gives the order another 30 days and makes a paused order
+   active. It also writes again what the order stands for: how its author's session signed in,
+   when that session was made, the account's credential generation and the read permissions its
+   author holds now.
+   - *No standing order of yours has that id.*: step 5.
+   - *An administrator stopped this standing order, so it cannot be renewed…* (409, `stopped`):
+     delete it, then keep the question again.
+   - *Your roles here hold none of the read permissions…* (403, `no_read_permissions`): as in
+     step 3.
+   - *You have 3 standing orders here…* or *This organization has 10 standing orders…* (409): the
+     order had expired and its place was taken meanwhile. An expired order (`expired: true`)
+     takes no place until it is renewed. Delete one, then renew.
+5. **An order is not found.** *No standing order of yours has that id.* (404, `no_order`): a
+   renewal, a delete and an order's findings are its author's alone, in the organization the
+   order was kept in. Another person's order, another organization's and an id nobody holds
+   answer this one sentence, and an administrator is no exception. The person's own list holds
+   every order they can reach from the organization they act in now. An order kept while acting
+   for another organization is listed there, after a switch to it.
+6. **An administrator cannot list or stop.**
+   - *Listing or stopping every standing order here needs the permission to change feature
+     flags.* (403, `not_an_administrator`): the list of every order and the stop are for whoever
+     may change feature flags. An administrator gives that role on **Settings › Accounts**.
+   - *No standing order in this organization has that id.* (404, `no_order_here`): the stop
+     named an order of another organization, or an id nobody holds.
+
+   The list shows, for each order of the organization, who kept it, its question, its state,
+   when it was kept, when it expires and how its last run ended. It never shows an answer, a
+   finding or a permission: those go to the author alone. A stop is not undone. The order reads
+   *Stopped by an administrator*, and its author can still read it and delete it and cannot
+   renew it. A second stop of the same order answers as the first did and changes nothing.
+7. **An order is listed, and nothing comes of it.** Read its row in the person's own list:
+   - `lastRunAt` is empty: nothing asks a kept question again in this build. The order keeps
+     its 30 days and its place in the limits.
+   - `expired: true`: its 30 days ran out. Its author renews it (step 4) or deletes it.
+   - *Paused: its last runs gave no answer that passed the check. Renew it to try again.*: three
+     runs in a row ended without a checked answer. Its author renews it.
+   - *Stopped by an administrator*: step 6.
+   - active and not expired, and its run is refused: §55 steps 11 and 12. After a password
+     change or a reset, and after an administrator removed the author's second factor or
+     passkeys, the order waits until its author signs in again and renews it.
+8. **A finding shows an id and a time and nothing else.** Its `withheld` says
+   `permissions_lowered`: the finding was read with a permission its author no longer holds, so
+   what it found is not given. Given the role back, the same request shows it whole. The route
+   gives an order's newest 30 findings.
+9. **Who did what.** The audit file has one entry for each keep, renewal, delete and stop:
+   `agent.order.created`, `agent.order.renewed`, `agent.order.deleted` and `agent.order.stopped`.
+   Each has `agent_order` as its `target_type` and the order's id as its `target_id`. A keep adds
+   the run's id, a keep and a renewal add the expiry and the read permissions, and a stop adds
+   `reason: administrator` and the author's label. None holds a question, an answer or a value.
+   A refusal writes no entry, and neither does a second stop.

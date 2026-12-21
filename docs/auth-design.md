@@ -829,9 +829,10 @@ labelled with the author's email, as a person's are.
 row, not the account and not a session. A refused order is not marked by the grant. Pausing it
 and saying why is the worker's.
 
-*The switch.* The feature flag `agent_standing_orders`, read by its key. The key is not in the
-feature-flag registry until the orders' routes are, so no organization can turn it on yet and
-every order's run is refused with `setting_off`. A person's own question does not read it.
+*The switch.* The feature flag `agent_standing_orders`, read by its key. The key is in the
+feature-flag registry and is off until an administrator turns it on under **Settings › Feature
+Flags**; while it is off, every order's run is refused with `setting_off`. The routes that keep
+and renew an order read the same key. A person's own question does not read it.
 
 **Not here.** The page that shows a run is separate work, and so is the worker that runs a
 standing order. A grant lives in the memory of the
