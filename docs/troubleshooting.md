@@ -2820,15 +2820,22 @@ service. Check the other saved connection or choose a provider manually. Removin
 card does not change a saved selection. During an outage, queued work can wait until
 the original one-hour deadline. No summary under Automatic falls back to a hosted service.
 
-**One service is down and some summaries still fail.** In the Mac app, Automatic
-skips a local listener it cannot verify before assigning new work. In a container,
-the first sign of an outage can be a refused connection. That job stays on the
-same service and retries after 30 seconds, then another 60 seconds. During those
-delays the other eligible service can take new work. After the third failed
-attempt, another job can try the stopped service. Restore it or select the
-healthy service manually for future summaries. Check the service and outcome
-in AI Activity. If the final policy check refuses a request before sending,
-AI Activity records an interrupted attempt with no dispatch time.
+**One service refused a connection.** Check the attempts in **AI Activity**.
+When the operating system confirms that the connection was refused before the
+summary could reach the service, Automatic immediately tries another eligible
+private service if one is free. The same job can show a failed attempt on one
+service and a completed summary on the other. Check the saved address and port
+under **Settings → AI** and restart the stopped service.
+
+**A summary still waits or fails.** A timeout or interrupted response can mean
+the service already received the request. Any retry stays on that service.
+If no alternative is free or both connections are refused, the normal retry
+delay applies. The delay is 30 seconds after the first attempt and 60 seconds
+after the second. An immediate second attempt counts toward the same
+three-attempt limit and never extends the original deadline. The Mac app skips
+a local listener it cannot verify before assigning new work. If the final
+policy check stops a request before sending, AI Activity shows an interrupted
+attempt with no dispatch time.
 
 **Automatic is selected but inference consent or AI features are off.** The
 worker drops queued summaries when it checks the policy. They do not wait for
@@ -2839,8 +2846,9 @@ summaries. A saved Automatic choice does not grant consent.
 to see the local evidence immediately. Check the private services under Settings → AI.
 Restore an eligible service before the displayed deadline or select a provider manually
 for future summaries. Waiting uses no attempt and never extends the original deadline.
-If the deadline passes while waiting for a private service, the evidence stays
-available. Check the saved endpoints and confirm that each service is running
+If the deadline passes while waiting for a private service
+(`expired_waiting_for_service`), the evidence stays available.
+Check the saved endpoints and confirm that each service is running
 before relying on future summaries. For other expirations, check **Overview →
 Inventory AI** for overloads and queue age before increasing the workload.
 
