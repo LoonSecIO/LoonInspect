@@ -4,8 +4,9 @@ Eligibility belongs to the caller. This module sees only pre-approved destinatio
 An expired worker lease is not evidence that the earlier call never left the process.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from ipaddress import ip_address
+from uuid import UUID
 
 from sqlalchemy import or_, select
 
@@ -17,6 +18,34 @@ from app.summaries.evidence import digest
 
 WAITING = "waiting_for_service"
 _TRANSIENT = ("overload", "timeout", "unreachable")
+_REFUSAL_COOLDOWN = timedelta(seconds=30)
+_MAX_COOLDOWNS = 1024
+# Both drains share this process-local scheduling hint. Keep it independent
+# of the job's provider, which can change immediately after a refusal.
+_refused_until: dict[tuple[UUID, tuple[str, int]], datetime] = {}
+
+
+def record_refusal(job, target, clock):
+    """Only a confirmed refusal starts (or renews) the timer for this socket."""
+    key = (job.tenant_id, target.address)
+    _refused_until.pop(key, None)
+    while _refused_until:
+        oldest = next(iter(_refused_until))
+        if len(_refused_until) < _MAX_COOLDOWNS and _refused_until[oldest] > clock:
+            break
+        del _refused_until[oldest]
+    _refused_until[key] = clock + _REFUSAL_COOLDOWN
+
+
+def _cooling(job, target, clock):
+    key = (job.tenant_id, target.address)
+    until = _refused_until.get(key)
+    if until is None:
+        return False
+    if clock < until:
+        return True
+    del _refused_until[key]
+    return False
 
 
 class RouteChanged(Exception):
@@ -72,7 +101,7 @@ async def choose_target(db, job, targets, clock, *, refused=None):
         )
     )
     for target in targets:
-        if target.provider.value in busy:
+        if target.provider.value in busy or _cooling(job, target, clock):
             continue
         # A stopped loopback server on the Mac fails account proof before
         # connecting, so it never enters the transport retry cooldown. Skip it
