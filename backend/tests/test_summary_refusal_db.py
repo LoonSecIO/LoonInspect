@@ -1,0 +1,260 @@
+"""Only a proven pre-send refusal can move Automatic work to a different service."""
+
+import os
+from datetime import timedelta
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+
+from app.ai import host_detect
+from app.core.database import session_for_tenant
+from app.models.schema import (
+    AIProviderConfig,
+    AIUsageAttempt,
+    AIUsageWork,
+    DataSharingSettings,
+    EventOutbox,
+    InventorySummaryJob,
+    InventorySummarySettings,
+)
+from app.summaries import service
+from app.summaries.provenance import destination_id
+from tests.test_inventory_summary import snapshot
+from tests.test_inventory_summary_db import emit
+from tests.test_inventory_summary_db import summary_db as summary_db
+
+pytestmark = [
+    pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres"),
+    pytest.mark.asyncio(loop_scope="session"),
+]
+
+APPLE = "127.0.0.1"
+PRIVATE = "192.168.1.2"
+
+
+async def prepare(db, monkeypatch, *, automatic=True, other=PRIVATE, discovery=False):
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    await db.execute(update(InventorySummarySettings).values(automatic=automatic, interval_seconds=0))
+    db.add(
+        AIProviderConfig(
+            provider="openai_compatible",
+            base_url=f"https://{other}/v1",
+            host_reach="custom",
+            model="local",
+            ollama_policy={"preferences": ["local"], "fallback": "local"} if discovery else None,
+        )
+    )
+    await db.commit()
+    await emit(db, snapshot())
+    await service.collect(db)
+    await emit(db, snapshot(version="2"))
+    await service.collect(db)
+    return (await db.scalars(select(InventorySummaryJob))).one()
+
+
+def refuse():
+    raise httpx.ConnectError("All connection attempts failed") from ConnectionRefusedError()
+
+
+def answer():
+    return httpx.Response(200, json={"model": "reported", "choices": [{"message": {"content": "Chrome changed version."}}]})
+
+
+@pytest.mark.parametrize("discovery", [True, False])
+async def test_compatible_refusal_can_move_to_apple(summary_db, monkeypatch, discovery):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch, discovery=discovery)
+    eligible = service.eligible_targets
+
+    async def compatible_first(session):
+        return tuple(reversed(await eligible(session)))
+
+    monkeypatch.setattr(service, "eligible_targets", compatible_first)
+    calls = []
+
+    def send(request):
+        calls.append((request.url.host, request.method))
+        if request.url.host == PRIVATE:
+            refuse()
+        return answer()
+
+    assert await service.work_one(tenant, transport=httpx.MockTransport(send))
+    await db.refresh(job)
+    assert calls == [(PRIVATE, "GET" if discovery else "POST"), (APPLE, "POST")]
+    # Model listing has no inventory and is not an inference attempt.
+    assert (job.provider, job.requested_model, job.attempts, job.status) == (
+        "apple_fm",
+        "system",
+        1 if discovery else 2,
+        "completed",
+    )
+    assert (await db.get(AIUsageWork, job.id)).provider == "apple_fm"
+
+
+async def test_busy_alternative_releases_before_second_refusal(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    held = InventorySummaryJob(
+        source_id=await emit(db, snapshot(), device="2"),
+        created_at=clock,
+        source_at=clock,
+        expires_at=job.expires_at,
+        provider="openai_compatible",
+        automatic=True,
+        config_key="other",
+        cache_key="other",
+        evidence={},
+        correlation={},
+        status="processing",
+        next_attempt_at=clock + timedelta(minutes=2),
+    )
+    db.add(held)
+    await db.commit()
+    calls = []
+
+    def send(request):
+        calls.append(request.url.host)
+        if request.url.host == APPLE:
+            refuse()
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE] and job.status == "pending"
+    held.status = "completed"
+    await db.commit()
+    clock = job.next_attempt_at
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE, APPLE, PRIVATE]
+    assert (job.provider, job.attempts, job.status) == ("openai_compatible", 3, "completed")
+
+
+async def test_refusal_switches_immediately_with_one_receipt_and_both_attempts(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    deadline, clock = job.expires_at, service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+
+    def send(request):
+        calls.append((request.url.host, service.now()))
+        if request.url.host == APPLE:
+            refuse()
+        assert request.url.host == PRIVATE
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    assert calls == [(APPLE, clock), (PRIVATE, clock)]
+    assert not await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.status, job.provider, job.attempts, job.reason) == ("completed", "openai_compatible", 2, None)
+    assert job.expires_at == deadline and job.destination_id == destination_id(f"https://{PRIVATE}/v1", PRIVATE)
+    assert (job.requested_model, job.reported_model) == ("local", "reported")
+    work = await db.get(AIUsageWork, job.id)
+    attempts = (
+        await db.scalars(select(AIUsageAttempt).where(AIUsageAttempt.work_id == job.id).order_by(AIUsageAttempt.attempt_number))
+    ).all()
+    assert [(a.attempt_number, a.provider, a.outcome) for a in attempts] == [
+        (1, "apple_fm", "unavailable"),
+        (2, "openai_compatible", "answered"),
+    ]
+    assert attempts[0].service_id != attempts[1].service_id
+    assert (work.provider, work.service_id, work.requested, work.outcome) == (
+        job.provider,
+        attempts[1].service_id,
+        "local",
+        "completed",
+    )
+    event = (await db.scalars(select(EventOutbox).where(EventOutbox.event_type == service.EVENT))).one().payload
+    assert event["sourceEventID"] == job.source_id and event["summaryProvider"] == job.provider
+    assert event["summaryID"] == str(job.id) and event["reportedModel"] == "reported"
+
+
+@pytest.mark.parametrize("case", ["unproven", "timeout", "read", "rate", "access", "manual", "hosted", "lease"])
+async def test_uncertain_delivery_or_ineligible_route_never_switches(summary_db, monkeypatch, case):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch, automatic=case != "manual", other="8.8.8.8" if case == "hosted" else PRIVATE)
+    if case == "lease":
+        from app.summaries import dispatch
+        from app.summaries.eligibility import eligible_targets
+
+        dispatch.pin_target(job, (await eligible_targets(db))[0])
+        job.status = "processing"
+        await db.commit()
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+
+    def send(request):
+        calls.append(request.url.host)
+        if len(calls) == 1:
+            if case == "unproven":
+                raise httpx.ConnectError("connection refused")
+            if case == "timeout":
+                raise httpx.ReadTimeout("late")
+            if case == "read":
+                raise httpx.ReadError("late") from ConnectionRefusedError()
+            if case in ("rate", "access"):
+                return httpx.Response(429 if case == "rate" else 403)
+        refuse()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE]
+    if case == "access":
+        assert job.status == "failed"
+        return
+    assert (job.status, job.next_attempt_at) == ("pending", clock + timedelta(seconds=30))
+    clock = job.next_attempt_at
+    assert await service.work_one(tenant, transport=transport)
+    assert calls == [APPLE, APPLE]
+
+
+@pytest.mark.parametrize("stop", ["consent", "deadline", "hosted", "both"])
+async def test_second_choice_rechecks_current_policy_and_bounds_attempts(summary_db, monkeypatch, stop):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    deadline, clock = job.expires_at, service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+
+    async def send(request):
+        nonlocal clock
+        calls.append(request.url.host)
+        if stop == "deadline":
+            clock = deadline
+        elif stop in ("consent", "hosted"):
+            async with session_for_tenant(tenant) as other:
+                if stop == "consent":
+                    await other.execute(update(DataSharingSettings).values(ai_inference=False))
+                else:
+                    await other.execute(
+                        update(AIProviderConfig)
+                        .where(AIProviderConfig.provider == "openai_compatible")
+                        .values(base_url="https://8.8.8.8/v1")
+                    )
+                await other.commit()
+        refuse()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == ([APPLE, PRIVATE] if stop == "both" else [APPLE])
+    assert job.expires_at == deadline
+    if stop in ("deadline", "consent"):
+        assert (job.status, job.reason) == ("dropped", "expired" if stop == "deadline" else "consent_missing")
+    else:
+        assert job.status == "pending" and job.next_attempt_at > clock
+        assert not await service.work_one(tenant, transport=transport)
+        if stop == "both":
+            clock = job.next_attempt_at
+            assert await service.work_one(tenant, transport=transport)
+            await db.refresh(job)
+            assert job.status == "failed" and job.attempts == len(calls) == 3

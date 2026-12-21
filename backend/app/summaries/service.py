@@ -22,6 +22,7 @@ from app.core.ai_configs import get_config, saved_config
 from app.core.ai_usage import accepted, interrupt_attempts, prune, queue_event, recorder
 from app.core.auth import as_utc
 from app.core.ollama import hold_memory_limit, is_ollama, select_model, sibling_key, unload_finished
+from app.core.outbound_errors import is_connection_refused
 from app.core.outbox import enqueue_event
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.uuid7 import uuid7
@@ -349,18 +350,43 @@ class _NoLongerEligible(Exception):
     """The job changed while waiting for a model slot or an answer."""
 
 
-async def _recheck(db, job, settings):
-    await db.refresh(settings)
+async def _checked_targets(db, job, settings, *, reserve=False):
+    await db.refresh(settings, with_for_update=reserve)
     if not settings.enabled or not await ai_features_enabled(db):
         raise _NoLongerEligible("disabled")
     if not await db.scalar(select(DataSharingSettings.ai_inference)):
         raise _NoLongerEligible("consent_missing")
     if not settings.automatic or automatic_key(settings) != job.config_key:
         raise _NoLongerEligible("configuration_changed")
-    if not dispatch.still_eligible(job, await eligible_targets(db)):
+    targets = await eligible_targets(db)
+    if now() >= as_utc(job.expires_at):
+        raise _NoLongerEligible("expired")
+    return targets
+
+
+async def _recheck(db, job, settings):
+    if not dispatch.still_eligible(job, await _checked_targets(db, job, settings)):
+        raise _NoLongerEligible("configuration_changed")
+
+
+async def _alternative(db, job, settings, refused):
+    """Reserve a distinct private service under the same lock as initial dispatch."""
+    targets = await _checked_targets(db, job, settings, reserve=True)
+    clock = now()
+    # A recovered lease may already have delivered this work. Never move it.
+    if clock >= as_utc(job.next_attempt_at):
+        return None
+    target = await dispatch.choose_target(db, job, targets, clock, refused=refused)
+    if target is None:
+        return None
+    config = await get_config(db, target.provider)
+    if config is None or config.updated_at != target.config.updated_at:
         raise _NoLongerEligible("configuration_changed")
     if now() >= as_utc(job.expires_at):
         raise _NoLongerEligible("expired")
+    dispatch.pin_target(job, target)
+    job.requested_model = job.reported_model = job.destination_id = None
+    return target, config
 
 
 async def _work_one(tenant_id, answered, transport):
@@ -400,6 +426,16 @@ async def _work_one(tenant_id, answered, transport):
             return True
 
         target = None
+        # An ambiguous failure, a prior build's retry or a recovered lease
+        # may have sent the prompt. A later refusal cannot undo that.
+        can_move = (
+            job.automatic
+            and job.status == "pending"
+            and (
+                (not job.attempts and not job.correlation.get("automaticRoute"))
+                or job.correlation.get("refusedAttempts") == job.attempts
+            )
+        )
         if job.automatic:
             if automatic_key(settings) != job.config_key:
                 await finish(db, job, "dropped", reason="configuration_changed")
@@ -457,6 +493,17 @@ async def _work_one(tenant_id, answered, transport):
             if cached:
                 await use_cache(db, job, cached)
                 return True
+        return await _deliver(db, job, settings, target, config, clock, can_move, answered, transport)
+
+
+async def _deliver(db, job, settings, target, config, clock, can_move, answered, transport):
+    """At most one immediate change of service per worker turn, on the same job."""
+
+    async def before_send():
+        await _recheck(db, job, settings)
+
+    switched = False
+    while True:
         job.status = "processing"
         job.next_attempt_at = clock + timedelta(minutes=2)
         await db.commit()
@@ -474,9 +521,6 @@ async def _work_one(tenant_id, answered, transport):
                     carries_key=bool(config.api_key_encrypted),
                 )
 
-            async def before_send():
-                await _recheck(db, job, settings)
-
             guard = {"before_send": before_send} if target else {}
             pinned = {"connect_ip": target.connect_ip} if target else {}
             selection = await select_model(
@@ -489,8 +533,16 @@ async def _work_one(tenant_id, answered, transport):
                 host=host,
                 key=config.api_key_encrypted,
                 transport=transport,
-                **({"gate_at_admission": True, **pinned, **guard} if target else {}),
+                **({"gate_at_admission": True, "report_refusal": can_move and not switched, **pinned, **guard} if target else {}),
             )
+            # Model discovery sends no inventory. If this socket refused the
+            # connection, try another service before any same-socket fallback.
+            if selection.get("connection_refused"):
+                alternate = await _alternative(db, job, settings, target)
+                if alternate:
+                    target, config = alternate
+                    switched, clock = True, now()
+                    continue
             model = selection["model"]
             if not model:
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
@@ -646,6 +698,18 @@ async def _work_one(tenant_id, answered, transport):
                 "inventory summary attempt failed; " + REASONS[reason], extra={"summary_id": str(job.id), "reason": reason}
             )
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
+                if can_move and reason == "unreachable" and is_connection_refused(exc.__cause__):
+                    job.correlation = {**job.correlation, "refusedAttempts": job.attempts}
+                    if not switched:
+                        try:
+                            alternate = await _alternative(db, job, settings, target)
+                        except _NoLongerEligible as policy:
+                            await finish(db, job, "dropped", reason=str(policy))
+                            return True
+                        if alternate:
+                            target, config = alternate
+                            switched, clock = True, now()
+                            continue
                 job.status = "pending"
                 job.next_attempt_at = now() + timedelta(seconds=30 * job.attempts)
                 await queue_event(db, job.provider, "waiting_retry", now(), work_id=job.id, reason=reason)
