@@ -69,6 +69,7 @@ export const historyEnglish = {
   summaryReasons: {
     waiting_for_service: "Waiting for an eligible private service. Check the saved connections under Settings → AI or choose a provider manually for future summaries.",
     expired: "The AI summary expired after one hour. View the recorded changes and check queue age on Overview.",
+    expired_waiting_for_service: "The AI summary expired while waiting for an eligible private service. Check the saved connections under Settings → AI and confirm the service is running.",
     capacity: "The summary queue was full. Check provider capacity on Overview.",
     configuration_changed: "The settings changed. Check the current choice under Settings → AI.",
     consent_missing: "Inference consent was withdrawn. Check consent under Settings → AI.",
@@ -201,6 +202,7 @@ export const historyGerman: typeof historyEnglish = {
   summaryReasons: {
     waiting_for_service: "Warten auf einen geeigneten privaten Dienst. Prüfen Sie die Verbindungen unter Einstellungen → KI oder wählen Sie für künftige Zusammenfassungen manuell einen Anbieter.",
     expired: "Die Frist für die KI-Zusammenfassung ist nach einer Stunde abgelaufen. Prüfen Sie die erfassten Änderungen und die Wartezeit in der Übersicht.",
+    expired_waiting_for_service: "Die Frist für die KI-Zusammenfassung ist beim Warten auf einen geeigneten privaten Dienst abgelaufen. Prüfen Sie die gespeicherten Verbindungen unter Einstellungen → KI und ob der Dienst läuft.",
     capacity: "Die Warteschlange war voll. Prüfen Sie die Kapazität des Anbieters in der Übersicht.",
     configuration_changed: "Die Einstellungen haben sich geändert. Prüfen Sie die Auswahl unter Einstellungen → KI.",
     consent_missing: "Die Einwilligung zur Inferenz wurde widerrufen. Prüfen Sie die Einwilligung unter Einstellungen → KI.",

@@ -112,6 +112,107 @@ async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summar
     assert (await summary_for(db, point))["reason"] == "expired"
 
 
+@pytest.mark.parametrize("waiting", [True, False], ids=["service-wait", "busy-queue"])
+async def test_expiry_preserves_the_cause_and_counts_one_drop(summary_db, monkeypatch, caplog, waiting):
+    from app.api.device_history import summary_for
+    from app.models.schema import AIUsageWork, DeviceHistoryPoint, EventOutbox, InventorySummaryJob, InventorySummaryMetric
+    from app.observations.history_capture import summary_history_reason
+    from app.summaries import service
+    from tests.test_inventory_summary import snapshot
+    from tests.test_inventory_summary_db import emit
+
+    db, tenant = summary_db
+    source_id = await emit(db, snapshot())
+    enqueued = (await db.get(EventOutbox, source_id)).created_at
+    deadline = enqueued + service.TTL
+    job = InventorySummaryJob(
+        source_id=source_id,
+        created_at=enqueued + timedelta(minutes=3),
+        source_at=enqueued - timedelta(hours=2),
+        expires_at=deadline,
+        next_attempt_at=deadline,
+        provider="automatic",
+        automatic=True,
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={"deviceMeta": {"connectionID": 1, "jamfProID": "1"}},
+        status="pending",
+        reason="waiting_for_service" if waiting else None,
+    )
+    db.add(job)
+    await db.commit()
+    clock = deadline + timedelta(seconds=5)
+    monkeypatch.setattr(service, "now", lambda: clock)
+    assert await service.work_one(tenant)
+    assert not await service.work_one(tenant)
+    await db.refresh(job)
+    assert (job.status, job.reason, job.attempts) == ("dropped", "expired", 0)
+    assert (await db.get(AIUsageWork, job.id)).outcome == "expired"
+    metric = (await db.scalars(select(InventorySummaryMetric))).one()
+    assert (metric.status, metric.reason, metric.count) == ("dropped", "expired", 1)
+    assert len([r for r in caplog.records if getattr(r, "source_event_id", None) == source_id]) == 1
+    expected = "expired_waiting_for_service" if waiting else "expired"
+    assert summary_history_reason(job) == expected
+    point = DeviceHistoryPoint(
+        source_id=source_id, collected_at=enqueued, summary_status=job.status, summary_reason=summary_history_reason(job)
+    )
+    assert (await summary_for(db, point))["expiresAt"] == deadline
+    # Normal retention removes the job, leaving no live reason or deadline.
+    clock += timedelta(days=9)
+    await service.collect(db)
+    assert await db.scalar(select(InventorySummaryJob.id)) is None
+    retained = await summary_for(db, point)
+    assert retained["reason"] == expected
+    if waiting:
+        assert retained["expiresAt"] == deadline
+    else:
+        assert retained["expiresAt"] is None
+
+
+async def test_imported_service_expiry_survives_removing_the_job(admin, db, connection, jamf):
+    from app.models.schema import DeviceHistoryPoint as Point
+    from app.models.schema import InventorySummaryJob
+    from app.observations.history_import import import_retained
+    from app.summaries.service import TTL
+
+    device = await ingest(db, connection, jamf)
+    url = f"/api/devices/{device.id}/history"
+    point = await db.scalar(select(Point).where(Point.device_id == device.id))
+    source_id, deadline = point.source_id, point.collected_at + TTL
+    job = InventorySummaryJob(
+        source_id=source_id,
+        source_at=point.observed_at,
+        expires_at=deadline,
+        provider="automatic",
+        automatic=True,
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={"expiredWaitingForService": True},
+        status="dropped",
+        reason="expired",
+    )
+    await db.delete(point)
+    db.add(job)
+    await db.commit()
+    try:
+        await import_retained(db)
+        imported = await db.scalar(select(Point).where(Point.source_id == source_id))
+        assert imported.summary_reason == "expired_waiting_for_service"
+    finally:
+        await db.delete(job)
+        await db.commit()
+
+    # Read in a new request after cleanup, with no queue row to consult.
+    key = (await admin.get(url)).json()["items"][0]["id"]
+    response = await admin.get(url + "/point", params={"point": key})
+    assert response.status_code == 200, response.text
+    reopened = response.json()["summary"]
+    assert (reopened["status"], reopened["reason"]) == ("dropped", "expired_waiting_for_service")
+    assert datetime.fromisoformat(reopened["expiresAt"]) == deadline
+
+
 async def test_twenty_slots_can_be_saved_but_twenty_one_are_refused(admin, db, connection, jamf):
     from app.models.schema import DeviceHistoryPreference as Pref
 

@@ -13,7 +13,7 @@ from sqlalchemy import select, tuple_
 from app.core.database import session_for_tenant
 from app.core.tenant_jobs import operational_tenant_ids
 from app.models.schema import Device, EventOutbox, InventorySummaryJob, InventorySummaryState, ObservationSpan
-from app.observations.history_capture import capture_at, retain_summary
+from app.observations.history_capture import capture_at, retain_summary, summary_history_reason
 from app.summaries.evidence import digest
 
 
@@ -62,7 +62,9 @@ async def import_retained(db):
             job = await db.scalar(select(InventorySummaryJob).where(InventorySummaryJob.source_id == event.id))
             if job:
                 model = (job.reported_model or job.requested_model) if job.status in ("completed", "cached") else None
-                await retain_summary(db, event.id, job.status, job.summary, job.provider, job.reason, model=model)
+                await retain_summary(
+                    db, event.id, job.status, job.summary, job.provider, summary_history_reason(job), model=model
+                )
             else:
                 state = await db.get(InventorySummaryState, (device.tenant_id, digest([meta["connectionID"], meta["jamfProID"]])))
                 if state and state.source_id == event.id:

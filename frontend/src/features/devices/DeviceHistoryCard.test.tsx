@@ -62,6 +62,8 @@ describe("device summary attribution and queue state (#1240)", () => {
     ["de", "pending", "waiting_for_service"],
     ["en", "dropped", "expired"],
     ["de", "dropped", "expired"],
+    ["en", "dropped", "expired_waiting_for_service"],
+    ["de", "dropped", "expired_waiting_for_service"],
     ["en", "dropped", "capacity"],
   ] as const)("explains %s %s %s with a link to evidence", async (locale, status, reason) => {
     language.locale = locale;
@@ -70,6 +72,11 @@ describe("device summary attribution and queue state (#1240)", () => {
     await open(FOUND, { status, reason, expiresAt, text: null, provider: "automatic", model: "unconfirmed" });
     const line = screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(words.summaryReasons[reason]));
     expect(line.querySelector("time")?.dateTime ?? null).toBe(expiresAt);
+    if (reason === "expired_waiting_for_service") {
+      expect(line.textContent).not.toContain(words.summaryReasons.expired);
+      expect(line.textContent).not.toContain(words.summaryReasons.waiting_for_service);
+      expect(line.textContent).not.toContain(words.summaries.dropped);
+    }
     expect(screen.getByRole("link", { name: words.evidence }).getAttribute("href")).toContain("spanId=s");
     expect(screen.queryByText("unconfirmed")).toBeNull();
   });
