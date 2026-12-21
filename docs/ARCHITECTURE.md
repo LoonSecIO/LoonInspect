@@ -145,11 +145,16 @@ jobs fire in `SYNC_TIMEZONE`, not UTC.
 | `hourly_session_cleanup` | hourly, :30 | Deletes sessions a day past expiry or revocation. |
 | `fleet_catalog_tick` | hourly, :20 | Checks Fleet's maintained-apps catalog on GitHub at most once a day, and only while some organization has the `fleet_maintained_apps` flag on; with it off everywhere it makes no request ([`fleet-catalog.md`](fleet-catalog.md), #794). |
 | `outbox_cleanup` | daily, 02:45 | Purges events past retention, held ones included — age is the candidate test, and a delivery still pending or a dead letter inside its own window is what holds an event back. |
-| `run_cleanup` | daily, 02:50 | Purges finished runs, their log lines and closed alert latches past `run_retention_days`, and clears the URL, text and contact of submission cases 90 days after they close or once they expire; with `CHANGE_LOG_RETENTION_DAYS` set, deletes change-log rows older than it, in batches (#785). It also ends the agent run records a stopped process left running, and deletes those started more than 30 days ago (#1169). |
+| `run_cleanup` | daily, 02:50 | Purges finished runs, their log lines and closed alert latches past `run_retention_days`, and clears the URL, text and contact of submission cases 90 days after they close or once they expire; with `CHANGE_LOG_RETENTION_DAYS` set, deletes change-log rows older than it, in batches (#785). It also ends the agent run records a stopped process left running, and deletes those started more than 30 days ago (#1169), and deletes standing orders, with their findings, 30 days after an administrator stopped them or after they expired (#1169). |
 
-Beside the ten, two loops start under the same switch and wait after each pass rather than
+Beside the ten, three loops start under the same switch and wait after each pass rather than
 fire on a clock, so a slow pass is never an overlapping run: the inventory summaries worker,
-and the Fleet catalog's version history (#838). The history reads one title, then waits two
+the Fleet catalog's version history (#838), and the standing orders' worker (#1169).
+The standing orders' worker makes one pass a minute and at most one order's run in it, on the
+agent's one place in the process: it asks each kept question again 24 hours after its last run
+began, as its author, within the organization's daily budget of input tokens for standing orders
+(`app/agent/worker.py`). It is stopped before the process's agent runs are, so its run ends
+`interrupted` and the order is owed one more run. The history reads one title, then waits two
 minutes: a title installed on a Mac in an organization with `fleet_maintained_apps` on, never
 read or moved since, most-installed first. It makes no API request while GitHub says 20 or fewer
 of the hour's requests are left, and with the flag off everywhere it makes none at all
