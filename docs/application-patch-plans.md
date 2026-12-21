@@ -133,7 +133,12 @@ assessed-device denominator. A covered zero is distinct from unknown. Severity a
 counts use that same population. The page records the corpus date and release identifier.
 
 The list API accepts repeated `severity=high&severity=critical`, `hasKev=true`, and the
-existing `q`, `deviceScope`, `page` and `pageSize`. Old flat device JSON remains valid.
+existing `q`, `deviceScope`, `page` and `pageSize`. It also takes `hasFindings=true`, which
+keeps an app with at least one finding on an assessed build whether or not the finding has
+a severity band, and `order=exposure`, which lists apps with a KEV finding first, then by
+findings, then by devices (the default, `order=devices`, is by devices). Those two belong
+to the list and are not part of a plan's stored application scope; Posture ›
+Vulnerabilities › Current findings is their caller. Old flat device JSON remains valid.
 A nested example is `{ "match": "all", "rules": [{ "field": "managed", "value": "true" },
 { "match": "any", "rules": [{ "field": "contact", "operator": "within", "value": "14" },
 { "field": "ea", "key": "Update Ring", "value": "Pilot" }] }] }`.
