@@ -2,9 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
+import { ApiError, apiRequest } from "@/config/api";
+import { LocaleProvider, useLocale, type Locale } from "@/i18n/LocaleContext";
 import { DeviceScopeBuilder } from "./DeviceScopeBuilder";
 import { defaultScope, newRule } from "./deviceScope";
+import { scopeEditorCopy, type ScopeEditorCopy } from "./scopeEditorCopy";
 
 vi.mock("@/config/api", async original => ({ ...await original<typeof import("@/config/api")>(), apiRequest: vi.fn() }));
 vi.mock("@/features/auth/store", () => ({ useAuthStore: () => ({ id: "operator", tenant: { id: "org" } }) }));
@@ -15,10 +17,16 @@ beforeEach(() => {
     : { available: true, providers: [{ provider: "ollama", model: "qwen3.8:27b-mlx" }] });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-function setup() {
+/** The editor inside the app's own language provider, which reads the stored choice as the app does. */
+function setup(locale: Locale = "en") {
+  localStorage.setItem("locale", locale);
   const change = vi.fn();
-  render(<MemoryRouter><DeviceScopeBuilder value={JSON.stringify(defaultScope)} onChange={change} /></MemoryRouter>);
+  render(<MemoryRouter><LocaleProvider><Language /><DeviceScopeBuilder value={JSON.stringify(defaultScope)} onChange={change} /></LocaleProvider></MemoryRouter>);
   return change;
+}
+function Language() {
+  const { setLocale } = useLocale();
+  return <button onClick={() => setLocale("de")}>switch to German</button>;
 }
 describe("device scope builder", () => {
   it("shows and applies an imported registry condition without replacing its key or comparison", async () => {
@@ -114,4 +122,264 @@ it("switches activity windows to date pickers and preserves only compatible valu
   expect(value.value).toBe("2024-02-29");
   fireEvent.change(screen.getByLabelText("Condition 1 comparison"), { target: { value: "older" } });
   expect(value.type).toBe("number"); expect(value.value).toBe("");
+});
+
+describe("the device filter editor in German (#1163)", () => {
+  const button = (name: string) => screen.getByRole("button", { name });
+  /** A list's choices, the list found by the name a screen reader says for it. */
+  const options = (name: string) => within(screen.getByRole("combobox", { name })).getAllByRole("option").map(option => option.textContent);
+  /** Answers the editor's reads; `ai` and `scope` replace the defaults, and a function is called for its answer. */
+  function answer(over: { ai?: unknown; scope?: unknown; proposal?: () => Promise<unknown> }) {
+    const usual = request.getMockImplementation()!;
+    request.mockImplementation((path, init) => path.endsWith("propose-scope") && over.proposal ? over.proposal()
+      : path.includes("scope-options") && "scope" in over ? Promise.resolve(over.scope)
+      : path.endsWith("ai-status") && "ai" in over ? Promise.resolve(over.ai) : usual(path, init));
+  }
+
+  it("reads in German: the heading, the count, both modes, the brackets and every control", async () => {
+    setup("de");
+    // Before the count arrives.
+    expect(screen.getByText("Wählen Sie, welche Geräte installierte Anwendungen und Patch-Pläne beisteuern.")).toBeTruthy();
+    await screen.findByText("42 aktuelle Jamf-Macs entsprechen dem angewendeten Filter.");
+    expect(screen.getByRole("region", { name: "Gerätefilter" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Gerätefilter" })).toBeTruthy();
+    expect(options("Jamf-Verbindung")).toEqual(["Alle Verbindungen", "Jamf"]);
+    // The words drawn above the list, which are not its first choice.
+    expect(screen.getByRole("combobox", { name: "Jamf-Verbindung" }).closest("label")!.textContent).toMatch(/^Jamf-Verbindung /);
+
+    const modes = within(screen.getByRole("group", { name: "Suchmodus" })).getAllByRole("button");
+    expect(modes.map(mode => [mode.textContent, mode.getAttribute("aria-pressed")])).toEqual([["Erweiterte Suche", "true"], ["Im Stil smarter Gruppen", "false"]]);
+    expect(screen.getByText("Die erweiterte Suche schließt verwaltete und nicht verwaltete Geräte ein, solange Sie keine Bedingung „Verwaltet“ hinzufügen.")).toBeTruthy();
+
+    // The root bracket, empty.
+    expect(screen.getByRole("group", { name: "Hauptgruppe" })).toBeTruthy();
+    expect(options("Hauptgruppe – Verknüpfung")).toEqual(["UND", "ODER"]);
+    expect(screen.getByText("Alle in dieser Klammer")).toBeTruthy();
+    expect(screen.getByText("Alle aktuellen Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.")).toBeTruthy();
+    expect(screen.getByText("0/20 Bedingungen · 1/10 Gruppen · angewendet")).toBeTruthy();
+    for (const name of ["Bedingung hinzufügen", "Gruppe hinzufügen", "Gerätefilter anwenden", "Filter löschen"]) expect(button(name)).toBeTruthy();
+
+    // Save, copy and import.
+    fireEvent.click(screen.getByText("Filter speichern oder als JSON ansehen"));
+    expect((screen.getByLabelText("Filtername") as HTMLInputElement).placeholder).toBe("Filter benennen");
+    for (const name of ["Filter speichern", "JSON kopieren", "JSON in den Editor laden"]) expect(button(name)).toBeTruthy();
+    expect(screen.getByLabelText("JSON des aktuellen Filters")).toBeTruthy();
+    expect(screen.getByLabelText("Filter-JSON importieren")).toBeTruthy();
+    expect(screen.getByText("Jede Klammer ist eine Gruppe. Ein unbekanntes Kontaktdatum, ein nicht beobachtetes Erweiterungsattribut und eine nicht beobachtete Gruppenmitgliedschaft zählen nicht als „trifft nicht zu“.")).toBeTruthy();
+
+    // A condition, then a group beside it: the draft line, the nested bracket and its own words.
+    fireEvent.click(button("Bedingung hinzufügen"));
+    fireEvent.click(button("Gruppe hinzufügen"));
+    expect(screen.getByText("2/20 Bedingungen · 2/10 Gruppen · Entwurf geändert")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Gruppe 2" })).toBeTruthy();
+    expect((screen.getByLabelText("Gruppe 2 – Verknüpfung") as HTMLSelectElement).value).toBe("any");
+    expect(screen.getByText("Mindestens eine in dieser Klammer")).toBeTruthy();
+    expect(button("Gruppe 2 entfernen").textContent).toBe("Gruppe entfernen");
+    fireEvent.click(button("Bedingung 2.1 entfernen"));
+    expect(screen.getByText("Fügen Sie eine Bedingung hinzu oder entfernen Sie diese leere Gruppe.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Vervollständigen Sie jede Bedingung und entfernen Sie leere Untergruppen, bevor Sie den Filter anwenden. Bis zu vier Gruppenebenen sind möglich.");
+
+    // The other mode: its note, and the Managed condition it will not take.
+    fireEvent.click(button("Im Stil smarter Gruppen"));
+    expect(screen.getByText("Der Stil smarter Gruppen schließt verwaltete Geräte automatisch ein. „Betreut“ bleibt eine eigene Bedingung. Der Filter gilt nur in LoonInspect; in Jamf wird keine Gruppe angelegt.")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Entfernen Sie die Bedingungen „Verwaltet“ oder wechseln Sie zur erweiterten Suche. Ihre bisherigen Bedingungen bleiben zur Prüfung erhalten.");
+    fireEvent.click(button("Filter löschen"));
+    fireEvent.click(button("Im Stil smarter Gruppen"));
+    expect(screen.getByText("Alle aktuellen verwalteten Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.")).toBeTruthy();
+  });
+
+  it("counts conditions and groups in English as it did, and says which draft it is", async () => {
+    setup();
+    await screen.findByText("42 current Jamf Macs match the applied filter.");
+    expect(screen.getByText("0/20 conditions · 1/10 groups · applied")).toBeTruthy();
+    expect(options("Jamf connection")).toEqual(["All connections", "Jamf"]);
+    expect(screen.getByRole("combobox", { name: "Jamf connection" }).closest("label")!.textContent).toMatch(/^Jamf connection /);
+    fireEvent.click(button("Add condition"));
+    fireEvent.click(button("Add group"));
+    fireEvent.click(button("Remove condition 2.1"));
+    expect(screen.getByText("1/20 conditions · 2/10 groups · draft changes")).toBeTruthy();
+  });
+
+  it("the rule rows use the page's language", async () => {
+    setup("de");
+    await screen.findByText(/42 aktuelle Jamf-Macs/);
+    fireEvent.click(screen.getByRole("button", { name: "Bedingung hinzufügen" }));
+    expect(options("Bedingung 1 – Feld")).toEqual(["Verwaltet", "Betreut", "Jamf-Gruppe", "Letzter Kontakt", "Letzte Inventur", "Erweiterungsattribut", "Standort", "Abteilungs-ID", "Gebäude-ID", "macOS-Version"]);
+    expect(options("Bedingung 1 – Vergleich")).toEqual(["ist", "ist unbekannt"]);
+    expect(options("Bedingung 1 – Wert")).toEqual(["Ja", "Nein"]);
+    expect(screen.getByRole("button", { name: "Bedingung 1 entfernen" }).textContent).toBe("Entfernen");
+  });
+
+  it("says each message in German and shows a refusal's detail as the server sent it", async () => {
+    const saved = [{ name: "Pilot", scope: { match: "any", rules: [newRule()] } }];
+    localStorage.setItem("looninspect.device-scopes.org.operator", JSON.stringify(saved));
+    setup("de");
+    await screen.findByText(/42 aktuelle Jamf-Macs/);
+    const alert = () => screen.getByRole("alert").textContent;
+    const status = () => screen.getByRole("status").textContent;
+    fireEvent.click(screen.getByText("Filter speichern oder als JSON ansehen"));
+
+    fireEvent.click(button("Filter speichern"));
+    expect(alert()).toBe("Benennen Sie den Filter, bevor Sie ihn speichern.");
+    fireEvent.change(screen.getByLabelText("Filtername"), { target: { value: "Neu" } });
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+    fireEvent.click(button("Filter speichern"));
+    full.mockRestore();
+    expect(alert()).toBe("Dieser Browser konnte den Filter nicht speichern. Kopieren Sie das JSON, um ihn zu behalten.");
+    fireEvent.click(button("Filter speichern"));
+    expect(status()).toBe("Filter in diesem Browser gespeichert. Wenden Sie ihn an, wenn Sie so weit sind.");
+
+    expect(options("Gespeicherte Filter")).toEqual(["In diesem Browser gespeicherte Filter", "Pilot", "Neu"]);
+    fireEvent.change(screen.getByLabelText("Gespeicherte Filter"), { target: { value: "0" } });
+    expect(status()).toBe("Gespeicherter Filter als Entwurf geladen. Wenden Sie ihn an, wenn Sie so weit sind.");
+
+    fireEvent.change(screen.getByLabelText("Filter-JSON importieren"), { target: { value: '{"rules":[{"field":"script"}]}' } });
+    fireEvent.click(button("JSON in den Editor laden"));
+    expect(alert()).toBe("Dieses JSON ist kein gültiger Gerätefilter. Prüfen Sie Feldnamen und Werte, verwenden Sie höchstens 20 Bedingungen und vier Gruppenebenen und entfernen Sie leere Untergruppen.");
+    fireEvent.change(screen.getByLabelText("Filter-JSON importieren"), { target: { value: JSON.stringify({ rules: [newRule()] }) } });
+    fireEvent.click(button("JSON in den Editor laden"));
+    expect(status()).toBe("JSON in den Entwurf geladen. Prüfen Sie die Klammern und wenden Sie den Filter an, wenn Sie so weit sind.");
+
+    // jsdom has no clipboard, which is a refusal; then one that takes the text.
+    fireEvent.click(button("JSON kopieren"));
+    await waitFor(() => expect(alert()).toBe("Der Zugriff auf die Zwischenablage wurde verweigert. Markieren und kopieren Sie den JSON-Text oben."));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.resolve() } });
+    fireEvent.click(button("JSON kopieren"));
+    await waitFor(() => expect(status()).toBe("Filter-JSON kopiert."));
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("says in German that the filter could not be read, and a refusal's detail as the server sent it", async () => {
+    answer({ scope: Promise.reject(new Error("offline")) });
+    setup("de");
+    expect((await screen.findByRole("alert")).textContent).toBe("Der Gerätefilter konnte nicht gelesen werden. Prüfen Sie die Verbindung und laden Sie die Seite neu.");
+    cleanup();
+    answer({ scope: Promise.reject(new ApiError(422, "Device scope is not valid for this connection.")) });
+    setup("de");
+    expect((await screen.findByRole("alert")).textContent).toBe("Device scope is not valid for this connection.");
+  });
+
+  it("reads the AI proposal in German: the request, the wait, the result and a failure", async () => {
+    setup("de");
+    await screen.findByText(/42 aktuelle Jamf-Macs/);
+    fireEvent.click(screen.getByText("Gruppe mit KI vorschlagen"));
+    expect(screen.getByText("Beschreiben Sie die Macs, die enthalten sein sollen. Die KI entwirft einen lokalen Filter zur Prüfung. Wenn Sie ihn anwenden, filtert er LoonInspect; in Jamf wird keine Gruppe angelegt.")).toBeTruthy();
+    const question = await screen.findByLabelText("Vorgeschlagene Gerätegruppe beschreiben") as HTMLTextAreaElement;
+    expect(question.placeholder).toBe("Verwaltete Macs mit Kontakt in den letzten 14 Tagen UND (in der Pilotgruppe ODER mit Update Ring „Pilot“).");
+    expect(options("KI-Anbieter für den Gruppenvorschlag")).toEqual(["ollama · qwen3.8:27b-mlx"]);
+    expect(screen.getByText("Sendet Ihre Anfrage, die Bedingungen des Entwurfs und eine begrenzte Zahl von Namen und IDs von Verbindungen, Gruppen und Erweiterungsattributen an den gewählten Dienst. Gerätenamen, Seriennummern und gespeicherte Zugangsdaten werden nicht gesendet.")).toBeTruthy();
+
+    // A request that fails with nothing to say, one the server refuses in its own words, then one
+    // that is held open, then its answer.
+    let settle: (value: unknown) => void = () => {};
+    let next: () => Promise<unknown> = () => Promise.reject(new Error("timeout"));
+    answer({ proposal: () => next() });
+    fireEvent.change(question, { target: { value: "Verwaltete Macs" } });
+    fireEvent.click(button("Gruppe vorschlagen"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Der Gruppenvorschlag konnte nicht gelesen werden. Prüfen Sie den KI-Dienst oder versuchen Sie es mit einer kürzeren Anfrage.");
+    next = () => Promise.reject(new ApiError(422, "The request names no Macs."));
+    fireEvent.click(button("Gruppe vorschlagen"));
+    expect((await screen.findByText("The request names no Macs.")).getAttribute("role")).toBe("alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    next = () => new Promise(resolve => { settle = resolve; });
+    fireEvent.click(button("Gruppe vorschlagen"));
+    expect(button("Gruppe wird vorgeschlagen…")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Der Vorschlag kann bis zu zwei Minuten dauern. Ihr angewendeter Filter bleibt aktiv.");
+    settle({ outcome: "proposed", scope: { match: "all", rules: [newRule()] }, detail: "Review proposed scope", matchedDevices: 1234, warnings: ["Group names were matched by name."], provider: "ollama", model: "Qwen" });
+    const result = await screen.findByLabelText("KI-Gruppenvorschlag");
+    // The proposal's own text and its warnings are the server's, and stay as sent.
+    expect(within(result).getByText("Review proposed scope")).toBeTruthy();
+    expect(within(result).getByText("Group names were matched by name.")).toBeTruthy();
+    expect(within(result).getByText("1.234 Macs entsprachen dem Vorschlag, als er erstellt wurde.")).toBeTruthy();
+    expect(within(result).getByText("Vorgeschlagenes JSON")).toBeTruthy();
+    expect(within(result).getByText("ollama · Qwen · Prüfung erforderlich")).toBeTruthy();
+    fireEvent.click(within(result).getByRole("button", { name: "Vorschlag in den Editor laden" }));
+    expect(screen.getByRole("status").textContent).toBe("KI-Vorschlag als Entwurf geladen. Prüfen Sie den Gerätefilter und wenden Sie ihn an, wenn Sie so weit sind.");
+  });
+
+  it.each([
+    ["en", "flag_off", "AI features are off. AI settings Check again"],
+    ["en", "consent_off", "AI inference is off in Data Sharing. AI settings Check again"],
+    ["en", "no_provider", "No AI provider is saved. AI settings Check again"],
+    ["en", "rate_limited", "AI unavailable. Check AI settings. AI settings Check again"],
+    ["en", null, "AI unavailable. Check AI settings. AI settings Check again"],
+    ["de", "flag_off", "Die KI-Funktionen sind ausgeschaltet. KI-Einstellungen Erneut prüfen"],
+    ["de", "no_provider", "Es ist kein KI-Anbieter gespeichert. KI-Einstellungen Erneut prüfen"],
+    ["de", "rate_limited", "KI nicht verfügbar. Prüfen Sie die KI-Einstellungen. KI-Einstellungen Erneut prüfen"],
+  ] as const)("says why AI is unavailable in the plan's own sentence (%s, %s)", async (locale, reason, line) => {
+    answer({ ai: { available: false, reason, providers: [] } });
+    setup(locale);
+    const link = await screen.findByRole("link", { name: locale === "de" ? "KI-Einstellungen" : "AI settings" });
+    expect(link.getAttribute("href")).toBe("/settings/ai");
+    expect(link.parentElement!.textContent).toBe(line);
+  });
+
+  it("says it is checking the AI services, and that they could not be reached, in each language", async () => {
+    for (const [locale, checking, unreachable] of [["en", "Checking AI services…", "AI availability could not be checked."], ["de", "KI-Dienste werden geprüft…", "KI-Verfügbarkeit konnte nicht geprüft werden."]] as const) {
+      let refuse: (reason: unknown) => void = () => {};
+      answer({ ai: new Promise((_, reject) => { refuse = reject; }) });
+      setup(locale);
+      expect((await screen.findByText(checking, { exact: false })).textContent).toContain(checking + " ");
+      refuse(new Error("offline"));
+      expect((await screen.findByText(unreachable, { exact: false })).textContent).toContain(unreachable + " ");
+      cleanup();
+    }
+  });
+
+  it.each([
+    ["en", 1, "1 current Jamf Mac matches the applied filter.", "1 Mac matched when proposed."],
+    ["en", 12345, "12,345 current Jamf Macs match the applied filter.", "12,345 Macs matched when proposed."],
+    ["de", 1, "1 aktueller Jamf-Mac entspricht dem angewendeten Filter.", "1 Mac entsprach dem Vorschlag, als er erstellt wurde."],
+    ["de", 12345, "12.345 aktuelle Jamf-Macs entsprechen dem angewendeten Filter.", "12.345 Macs entsprachen dem Vorschlag, als er erstellt wurde."],
+  ] as const)("says one Mac in the singular and groups thousands by the app's language (%s, %i)", async (locale, devices, counted, matched) => {
+    answer({ scope: { devices, connections: [], groups: [], attributes: [] },
+      proposal: () => Promise.resolve({ outcome: "proposed", scope: defaultScope, detail: "", matchedDevices: devices, warnings: [], provider: "ollama", model: "Qwen" }) });
+    setup(locale);
+    expect(await screen.findByText(counted)).toBeTruthy();
+    const c = scopeEditorCopy[locale].propose;
+    fireEvent.change(await screen.findByLabelText(c.describe), { target: { value: "Macs" } });
+    fireEvent.click(screen.getByRole("button", { name: c.go }));
+    expect(await screen.findByText(matched)).toBeTruthy();
+  });
+
+  it("says no count for a proposal the server sent without one", async () => {
+    answer({ proposal: () => Promise.resolve({ outcome: "proposed", scope: defaultScope, detail: "Review proposed scope", warnings: [], provider: "ollama", model: "Qwen" }) });
+    setup();
+    fireEvent.change(await screen.findByLabelText("Describe the proposed device group"), { target: { value: "Macs" } });
+    fireEvent.click(screen.getByRole("button", { name: "Propose a group" }));
+    const result = await screen.findByLabelText("AI group proposal");
+    expect(within(result).getByRole("button", { name: "Load proposal into builder" })).toBeTruthy();
+    expect(result.textContent).toBe("Review proposed scopeProposed JSON" + JSON.stringify(defaultScope, null, 2) + "Load proposal into builderollama · Qwen · review required");
+  });
+
+  it("says a message it is showing again when the language changes", async () => {
+    answer({ proposal: () => Promise.reject(new Error("timeout")) });
+    setup();
+    await screen.findByText(/42 current Jamf Macs/);
+    fireEvent.change(await screen.findByLabelText("Describe the proposed device group"), { target: { value: "Macs" } });
+    fireEvent.click(screen.getByRole("button", { name: "Propose a group" }));
+    await screen.findByText("The group proposal could not be read. Check the AI service or try a shorter request.");
+    fireEvent.click(screen.getByRole("button", { name: "Save filter" }));
+    expect(screen.getByText("Name this filter before saving it.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "switch to German" }));
+    expect(screen.getByText("Der Gruppenvorschlag konnte nicht gelesen werden. Prüfen Sie den KI-Dienst oder versuchen Sie es mit einer kürzeren Anfrage.")).toBeTruthy();
+    expect(screen.getByText("Benennen Sie den Filter, bevor Sie ihn speichern.")).toBeTruthy();
+    expect(screen.queryByText(/Name this filter before/)).toBeNull();
+  });
+
+  it("has no sentence that reads the same in both languages, and the same sentences in each", () => {
+    // Every sentence the file holds, by its path; a function is said for one and for several.
+    function sentences(copy: object, path = ""): [string, string][] {
+      return Object.entries(copy).flatMap(([key, value]): [string, string][] => typeof value === "string" ? [[path + key, value]]
+        : typeof value === "function" ? [] : sentences(value, `${path}${key}.`));
+    }
+    const said = (c: ScopeEditorCopy): [string, string][] => [...sentences(c),
+      ["matching(1)", c.matching(1)], ["matching(2)", c.matching(2)], ["size, draft", c.size(3, 2, true)], ["size, applied", c.size(3, 2, false)],
+      ["group()", c.group("")], ["group(2)", c.group("2")], ["operator", c.operator("x")], ["removeNamed", c.removeNamed("2")],
+      ["matched(1)", c.propose.matched(1)], ["matched(2)", c.propose.matched(2)]];
+    const english = said(scopeEditorCopy.en), german = said(scopeEditorCopy.de);
+    expect(german.map(([path]) => path)).toEqual(english.map(([path]) => path));
+    expect(english.filter(([, text], i) => text === german[i][1]).map(([path]) => path)).toEqual([]);
+    expect([...english, ...german].filter(([, text]) => !text.trim()).map(([path]) => path)).toEqual([]);
+  });
 });
