@@ -457,9 +457,10 @@ async def revoke_all_sessions(db: AsyncSession, account_id: str) -> None:
     )
 
 
-async def end_sign_ins(db: AsyncSession, account: Account) -> None:
-    """An administrator's removal of this account's second factor, or of its passkeys: end every
-    session the account has, and mark the account with the latest moment any of them was made.
+async def mark_sign_ins_ended(db: AsyncSession, account: Account) -> None:
+    """An administrator's removal of this account's second factor, or of its passkeys, ends every
+    session the account has (`revoke_all_sessions`, by the same caller in the same transaction).
+    This marks the account with the latest moment any of those sessions was made.
 
     A standing order is not a session, so the revocation alone would leave one standing on a
     sign-in that has just been ended. `order_standing` holds an order kept or last renewed from a
@@ -469,7 +470,6 @@ async def end_sign_ins(db: AsyncSession, account: Account) -> None:
 
     Not a containment: it moves no credential generation and touches no API token. The caller
     holds the account row's lock, which a session's row waits on, and commits."""
-    await revoke_all_sessions(db, account.id)
     newest = await db.scalar(select(func.max(UserSession.created_at)).where(UserSession.account_id == account.id))
     moments = (datetime.now(UTC), newest, account.sessions_ended_at)
     account.sessions_ended_at = max(as_utc(moment) for moment in moments if moment is not None)
@@ -924,7 +924,7 @@ async def order_standing(db: AsyncSession, grant: run_grant.RunGrant) -> tuple[A
 
     Between the account's own standing and its permissions comes what a session is asked by its
     own row: has the sign-in been ended? An administrator's removal of the author's second factor
-    or passkeys ends every session the account has and marks the account (`end_sign_ins`), and an
+    or passkeys ends every session the account has and marks the account (`mark_sign_ins_ended`), and an
     order kept or last renewed from a session made at or before that mark reads nothing, whatever
     the policy and in every organization, until its author renews it from a session made since.
 

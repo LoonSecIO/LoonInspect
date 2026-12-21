@@ -778,14 +778,14 @@ has. An order is not a session, and it stands in for one of the sign-ins that re
 the same act holds every order of the account, in every organization and whatever the policy,
 until its author renews it from a new sign-in.
 
-Both routes call `end_sign_ins` in `core/auth.py`, under the account row's lock and in the
-removal's own transaction. It revokes the sessions and writes `accounts.sessions_ended_at`: the
-latest of the removal's own time, the newest `created_at` among the account's sessions, and the
-mark as it stood. So the mark is at or after the making of every session the removal ended,
-whatever a clock did in between, and it never moves back. It moves no credential generation and
-touches no API token: a token reads after the removal as it did before. Nothing else writes the
-mark: not a sign-out, a disable, a password reset or change, nor a person's own removal of a
-passkey.
+Both routes revoke the sessions as they did, and then call `mark_sign_ins_ended` in
+`core/auth.py`, under the account row's lock and in the removal's own transaction. It writes
+`accounts.sessions_ended_at`: the latest of the removal's own time, the newest `created_at` among
+the account's sessions, and the mark as it stood. So the mark is at or after the making of every
+session the removal ended, whatever a clock did in between, and it never moves back. It moves no
+credential generation and touches no API token: a token reads after the removal as it did before.
+Nothing else writes the mark: not a sign-out, a disable, a password reset or change, nor a
+person's own removal of a passkey.
 
 An order's row holds `session_created_at`: when the session it was kept or last renewed from was
 made, as that session's row held it. `keep` and `renew` in `agent/orders.py` write it from the
