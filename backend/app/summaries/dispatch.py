@@ -43,8 +43,8 @@ def still_eligible(job, targets):
     return any(job.provider == target.provider.value and _route(target) == route for target in targets)
 
 
-async def choose_target(db, job, targets, clock):
-    """Return a free route or None. Never move a retry or a recovered lease.
+async def choose_target(db, job, targets, clock, *, refused=None):
+    """Return a free route or None. Only a proven pre-send refusal releases a pin.
 
     A transport failure puts *that service* on the job's existing retry timer.
     The second drain can take a different job to another service in parallel.
@@ -52,7 +52,11 @@ async def choose_target(db, job, targets, clock):
     before releasing the lock, so another worker sees this reservation.
     """
     route = job.correlation.get("automaticRoute")
-    if route or job.attempts or job.status == "processing":
+    if refused is not None:
+        # Neither a new address on the same card nor an alias of the same
+        # socket counts as another service.
+        targets = [t for t in targets if t.provider != refused.provider and t.address != refused.address]
+    elif route or job.attempts or job.status == "processing":
         targets = [target for target in targets if target.provider.value == job.provider and _route(target) == route]
         if not targets:
             raise RouteChanged
