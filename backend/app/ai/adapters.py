@@ -637,11 +637,13 @@ class _WireSlots(asyncio.Semaphore):
         self.quiet = asyncio.Event()
         self.quiet.set()
 
-    async def acquire(self):
+    async def __aenter__(self):
+        # Count only interactive callers. Both paths still use the same
+        # semaphore acquisition point, including for queued metadata reads.
         self.interactive_waiters += 1
         self.quiet.clear()
         try:
-            return await super().acquire()
+            return await super().__aenter__()
         finally:
             self.interactive_waiters -= 1
             if not self.interactive_waiters:
@@ -651,7 +653,7 @@ class _WireSlots(asyncio.Semaphore):
     async def background(self):
         while True:
             await self.quiet.wait()
-            await super().acquire()
+            await self.acquire()
             # An interactive caller may have queued behind us on the semaphore.
             # Hand the slot back before starting the exchange in that case.
             if self.quiet.is_set():
