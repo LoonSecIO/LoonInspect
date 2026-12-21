@@ -323,6 +323,7 @@ the database tests ran and record the build, cohort size and test output.
 | Exercise | Required result |
 | --- | --- |
 | One endpoint refuses a connection | The other eligible private service processes queued changes during the retry interval. The failed job keeps its original route. |
+| Pinned retries wait for a stopped Mac listener | With one or two workers, defer each retry without another attempt. Continue the same pass and run fresh work on the free service. |
 | Restart after 250 committed answers | Reopen the tenant session, recreate the transport and resubmit all 500 observations. The first 250 answers require zero further model calls. |
 | Replay after completion | The original 500 changes have 500 distinct receipts and exactly one summary event per source in the outbox. Another pass adds no calls or summaries. |
 | Cancel after dispatch | A worker can lose an answer before committing it. A repeated call stays on the same service and yields one committed event. |
@@ -332,6 +333,20 @@ the database tests ran and record the build, cohort size and test output.
 The test clock advances through retry and expiry. The Apple pacing delay is
 disabled for the stub. These checks do not measure throughput, external SIEM
 delivery, model quality or recovery from a machine power loss.
+
+### Sustained connection refusals in a container
+
+The Mac app checks a local listener before assigning a new job. A container
+can first learn of an outage when a connection is refused. The job stays on
+that service. Attempts at 0, 30 and 90 seconds can all fail even though the
+other service is healthy. A fresh job can then try the stopped service again.
+
+The full database run also exercises a simulated hour with 120 distinct jobs.
+It starts a new job 100 ms after each terminal failure and serves two other
+jobs during the retry delays. This schedule produced 119 refused attempts,
+39 failed jobs, 80 completions on the healthy service and one job still pending
+at the end of the measurement. Record failed jobs separately from attempts.
+The counts depend on the workload, timing and duration of the outage.
 
 ### Record the hardware comparison before tagging
 

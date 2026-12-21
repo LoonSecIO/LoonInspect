@@ -9,6 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import select, update
 
+from app.ai import host_detect
 from app.core.outbox import enqueue_events
 from app.core.tenant_jobs import tenant_job
 from app.models.schema import AIProviderConfig, EventOutbox, InventorySummarySettings
@@ -104,6 +105,46 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
         assert len(delivered) == len({receipt for _, receipt in delivered}) == COUNT
         assert list(await fresh.scalars(select(Job.status))) == ["completed"] * COUNT
     assert not await service.work_one(tenant, transport=restarted)
+
+
+async def test_refused_connections_stay_pinned_while_other_work_continues(summary_db, monkeypatch):
+    """A container discovers an unavailable service when the connection is refused."""
+    db, tenant = summary_db
+    windows = 40 if COUNT == 500 else 2
+    await prepare(db, 3 * windows)
+    origin = service.now()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    monkeypatch.setattr(service, "now", lambda: origin + timedelta(milliseconds=ms))
+    refused, healthy = [], []
+
+    def send(request):
+        if request.url.host == "127.0.0.1":
+            refused.append(ms)
+            raise httpx.ConnectError("simulated service outage")
+        assert request.url.host == "192.168.1.2"
+        healthy.append(ms)
+        return answer(request)
+
+    transport = httpx.MockTransport(send)
+    for window in range(windows):
+        # One fresh job 100 ms after each terminal failure. The other service
+        # takes a job during each cooldown. Keep all calls in the first hour.
+        for offset in (0, 1_000, 30_000, 31_000, 90_000):
+            ms = window * 90_100 + offset
+            if ms < 3_600_000:
+                assert await service.work_one(tenant, transport=transport)
+
+    assert refused[:4] == [0, 30_000, 90_000, 90_100]
+    assert healthy[:2] == [1_000, 31_000]
+    # With 40 windows the last retry would fall just beyond the hour.
+    pending = int(windows == 40)
+    failed = windows - pending
+    rows = (await db.execute(select(Job.provider, Job.status, Job.attempts))).all()
+    assert rows.count(("apple_fm", "failed", 3)) == failed
+    assert rows.count(("apple_fm", "pending", 2)) == pending
+    assert len(refused) == 3 * failed + 2 * pending
+    assert rows.count(("openai_compatible", "completed", 1)) == len(healthy) == 2 * windows
+    assert len(await deliveries(db)) == len(healthy)
 
 
 @pytest.mark.parametrize("restore", [True, False])
