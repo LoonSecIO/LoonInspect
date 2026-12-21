@@ -27,13 +27,15 @@ from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.uuid7 import uuid7
 from app.core.wire import ENVELOPE
 from app.core.wire_vocabulary import INVENTORY_SUMMARY_EVENT_TYPE
-from app.models.schema import EventOutbox, FeatureFlag
+from app.models.schema import DataSharingSettings, EventOutbox, FeatureFlag
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummaryMetric as Metric
 from app.models.schema import InventorySummarySettings as Settings
 from app.models.schema import InventorySummaryState as State
 from app.observations.history_capture import retain_summary
+from app.summaries import dispatch
 from app.summaries.diagnostics import REASONS, safe_exception
+from app.summaries.eligibility import eligible_targets
 from app.summaries.evidence import (
     EXTENSION_ATTRIBUTES,
     PROMPT_VERSION,
@@ -46,6 +48,7 @@ from app.summaries.evidence import (
     prompt,
 )
 from app.summaries.provenance import destination_id
+from app.summaries.reuse import automatic_key, reusable
 
 logger = logging.getLogger(__name__)
 EVENT = INVENTORY_SUMMARY_EVENT_TYPE
@@ -84,7 +87,7 @@ def log_drop(source_id, reason, **extra):
     )
 
 
-async def finish(db, job, status, summary=None, reason=None):
+async def finish(db, job, status, summary=None, reason=None, *, config=None):
     """Persist outcome; emit only successful briefings of meaningful changes."""
     job.status, job.summary, job.reason, job.finished_at = status, summary, reason, now()
     meta = job.correlation["deviceMeta"]
@@ -99,12 +102,13 @@ async def finish(db, job, status, summary=None, reason=None):
         reason if reason == "expired" else status,
         job.finished_at,
         work_id=job.id,
+        config=config,
         arrived_at=job.created_at,
         deadline_at=job.expires_at,
         requested=job.requested_model or "",
         reason=reason,
     )
-    await count_outcome(db, job.provider, status, reason=reason, at=job.created_at)
+    await count_outcome(db, "automatic" if job.automatic else job.provider, status, reason=reason, at=job.created_at)
     if status in ("dropped", "failed"):
         log_drop(job.source_id, reason, summary_id=str(job.id), age_seconds=(now() - as_utc(job.created_at)).total_seconds())
     if status in ("completed", "cached") and job.evidence["kind"] == "changed":
@@ -155,12 +159,12 @@ async def cached_job(db, key):
     )
 
 
-async def use_cache(db, job, cached):
+async def use_cache(db, job, cached, *, config=None):
     job.provider = cached.provider
     job.destination_id = cached.destination_id
     job.requested_model = cached.requested_model
     job.reported_model = cached.reported_model
-    await finish(db, job, "cached", cached.summary)
+    await finish(db, job, "cached", cached.summary, config=config)
 
 
 async def collect(db):
@@ -201,6 +205,8 @@ async def collect(db):
             continue
         clock = now()
         event.summary_collected_at = clock
+        mode = "automatic" if settings.automatic else settings.provider
+        intake_reason = None
         state = None
         payload = event.payload
         meta = payload.get("deviceMeta") or {}
@@ -213,13 +219,13 @@ async def collect(db):
             current = compact(payload, extension_attributes=policy.extension_attribute_summarised)
         except (ValueError, KeyError, TypeError, AttributeError):
             log_drop(event.id, "invalid_observation")
-            await count_outcome(db, settings.provider, "dropped", reason="invalid_observation")
+            await count_outcome(db, mode, "dropped", reason="invalid_observation")
         else:
             device_key = digest([meta["connectionID"], meta["jamfProID"]])
             state = await db.get(State, (event.tenant_id, device_key))
             if state and source_at < as_utc(state.source_at):
                 log_drop(event.id, "stale_observation")
-                await count_outcome(db, settings.provider, "dropped", reason="stale_observation")
+                await count_outcome(db, mode, "dropped", reason="stale_observation")
             else:
                 evidence = compare(state.facts if state else None, current)
                 if state:
@@ -242,11 +248,11 @@ async def collect(db):
                 state.source_id = event.id
                 kind = evidence["kind"]
                 work_id = uuid7() if kind == "changed" else None
-                config = await saved_config(db, Provider(settings.provider)) if kind == "changed" else None
+                config = await saved_config(db, Provider(mode)) if kind == "changed" and not settings.automatic else None
                 if kind == "changed":
                     await queue_event(
                         db,
-                        settings.provider,
+                        mode,
                         "received",
                         clock,
                         work_id=work_id,
@@ -257,24 +263,27 @@ async def collect(db):
                     status = "no_updates" if kind == "unchanged" else kind
                     state.summary_status = status
                     state.short_summary = "No updates" if status == "no_updates" else None
-                    await count_outcome(db, settings.provider, status)
+                    await count_outcome(db, mode, status)
                 elif as_utc(event.created_at) + TTL <= clock:
                     state.summary_status, state.short_summary = "dropped", None
+                    intake_reason = "expired"
                     log_drop(event.id, "expired")
-                    await queue_event(db, settings.provider, "expired", clock, work_id=work_id, config=config)
-                    await count_outcome(db, settings.provider, "dropped", reason="expired")
+                    await queue_event(db, mode, "expired", clock, work_id=work_id, config=config)
+                    await count_outcome(db, mode, "dropped", reason="expired")
                 else:
-                    key = config_key(settings, config)
+                    key = automatic_key(settings) if settings.automatic else config_key(settings, config)
                     cache_key = digest([key, evidence])
-                    cached = None if config and config.ollama_policy else await cached_job(db, cache_key)
+                    # Only the worker can verify the original private destination before reuse.
+                    cached = None if settings.automatic or (config and config.ollama_policy) else await cached_job(db, cache_key)
                     pending = await db.scalar(
                         select(func.count()).select_from(Job).where(Job.status.in_(("pending", "processing")))
                     )
                     if not cached and pending >= MAX_PENDING:
                         state.summary_status, state.short_summary = "dropped", None
+                        intake_reason = "capacity"
                         log_drop(event.id, "capacity")
-                        await queue_event(db, settings.provider, "capacity", clock, work_id=work_id, config=config)
-                        await count_outcome(db, settings.provider, "dropped", reason="capacity")
+                        await queue_event(db, mode, "capacity", clock, work_id=work_id, config=config)
+                        await count_outcome(db, mode, "dropped", reason="capacity")
                     else:
                         job = Job(
                             id=work_id,
@@ -282,7 +291,8 @@ async def collect(db):
                             created_at=clock,
                             expires_at=as_utc(event.created_at) + TTL,
                             source_at=source_at,
-                            provider=settings.provider,
+                            provider=mode,
+                            automatic=settings.automatic,
                             config_key=key,
                             cache_key=cache_key,
                             evidence=evidence,
@@ -307,7 +317,7 @@ async def collect(db):
                             await use_cache(db, job, cached)
         # An intake cache hit already wrote the original provider and model in finish().
         if state and state.source_id == event.id and state.summary_status != "cached":
-            await retain_summary(db, event.id, state.summary_status, state.short_summary, settings.provider)
+            await retain_summary(db, event.id, state.summary_status, state.short_summary, mode, intake_reason)
         await db.commit()
         await db.refresh(settings, with_for_update=True)
         if not settings.enabled:
@@ -335,10 +345,28 @@ async def work_one(tenant_id, *, transport=None):
                 )
 
 
+class _NoLongerEligible(Exception):
+    """The job changed while waiting for a model slot or an answer."""
+
+
+async def _recheck(db, job, settings):
+    await db.refresh(settings)
+    if not settings.enabled or not await ai_features_enabled(db):
+        raise _NoLongerEligible("disabled")
+    if not await db.scalar(select(DataSharingSettings.ai_inference)):
+        raise _NoLongerEligible("consent_missing")
+    if not settings.automatic or automatic_key(settings) != job.config_key:
+        raise _NoLongerEligible("configuration_changed")
+    if not dispatch.still_eligible(job, await eligible_targets(db)):
+        raise _NoLongerEligible("configuration_changed")
+    if now() >= as_utc(job.expires_at):
+        raise _NoLongerEligible("expired")
+
+
 async def _work_one(tenant_id, answered, transport):
     async with tenant_job(tenant_id) as db:
-        clock = now()
         settings = await db.scalar(select(Settings).with_for_update())
+        clock = now()
         if not settings:
             return False
         # An abandoned lease can be retried after two minutes; its original TTL stands.
@@ -367,25 +395,64 @@ async def _work_one(tenant_id, answered, transport):
         if not settings.enabled or not await ai_features_enabled(db):
             await finish(db, job, "dropped", reason="disabled")
             return True
-        config = await get_config(db, Provider(settings.provider))
-        if not config or config_key(settings, config) != job.config_key:
+        if settings.automatic != job.automatic:
             await finish(db, job, "dropped", reason="configuration_changed")
             return True
-        # An Apple card an older build saved naming `pcc`: never dialled, no share-log row (#738).
-        if apple_model_refused(Provider(settings.provider), config.model):
-            await finish(db, job, "failed", reason="apple_model_refused")
-            return True
-        # Apple's three requirements (#1185): the same place, the same rule. Nothing is dialled, no
-        # share-log row is written, and the job says why rather than trying the other card.
-        if Provider(settings.provider) is Provider.apple_fm:
-            card = apple_requirements.card_of(config.base_url, config.host_reach, config.model)
-            if not (await apple_requirements.judge(card, config.verified_window)).met:
-                await finish(db, job, "failed", reason="apple_requirements_unmet")
+
+        target = None
+        if job.automatic:
+            if automatic_key(settings) != job.config_key:
+                await finish(db, job, "dropped", reason="configuration_changed")
                 return True
-        cached = None if config.ollama_policy else await cached_job(db, job.cache_key)
-        if cached:
-            await use_cache(db, job, cached)
-            return True
+            if not await db.scalar(select(DataSharingSettings.ai_inference)):
+                await finish(db, job, "dropped", reason="consent_missing")
+                return True
+            targets = await eligible_targets(db)
+            cached = await reusable(db, job, targets, at=clock)
+            if cached is not None:
+                # An earlier completion is evidence of a prior decision, never permission
+                # to publish it again. Recheck the origin after reading the candidate.
+                original = next((t for t in await eligible_targets(db) if dispatch.still_eligible(cached, (t,))), None)
+                if now() >= as_utc(job.expires_at):
+                    await finish(db, job, "dropped", reason="expired")
+                elif original is None:
+                    await finish(db, job, "dropped", reason="configuration_changed")
+                else:
+                    await use_cache(db, job, cached, config=original.config)
+                return True
+            try:
+                target = await dispatch.choose_target(db, job, targets, clock)
+            except dispatch.RouteChanged:
+                await finish(db, job, "dropped", reason="configuration_changed")
+                return True
+            if target is None:
+                await dispatch.defer_job(db, job, clock)
+                return False
+            config = await get_config(db, target.provider)
+            if config is None or config.updated_at != target.config.updated_at:
+                await finish(db, job, "dropped", reason="configuration_changed")
+                return True
+            dispatch.pin_target(job, target)
+        else:
+            config = await get_config(db, Provider(settings.provider))
+            if not config or config_key(settings, config) != job.config_key:
+                await finish(db, job, "dropped", reason="configuration_changed")
+                return True
+            # An Apple card an older build saved naming `pcc`: never dialled, no share-log row (#738).
+            if apple_model_refused(Provider(settings.provider), config.model):
+                await finish(db, job, "failed", reason="apple_model_refused")
+                return True
+            # Apple's three requirements (#1185): the same place, the same rule. Nothing is dialled, no
+            # share-log row is written, and the job says why rather than trying the other card.
+            if Provider(settings.provider) is Provider.apple_fm:
+                card = apple_requirements.card_of(config.base_url, config.host_reach, config.model)
+                if not (await apple_requirements.judge(card, config.verified_window)).met:
+                    await finish(db, job, "failed", reason="apple_requirements_unmet")
+                    return True
+            cached = None if config.ollama_policy else await cached_job(db, job.cache_key)
+            if cached:
+                await use_cache(db, job, cached)
+                return True
         job.status = "processing"
         job.next_attempt_at = clock + timedelta(minutes=2)
         await db.commit()
@@ -393,12 +460,21 @@ async def _work_one(tenant_id, answered, transport):
         start = time.monotonic()
         try:
             provider = Provider(job.provider)
-            wire, base, destination, host = await judged_endpoint(
-                provider,
-                HostReach(config.host_reach) if config.host_reach else None,
-                config.base_url,
-                carries_key=bool(config.api_key_encrypted),
-            )
+            if target:
+                wire, base, destination, host = target.wire, target.base, target.destination, target.host
+            else:
+                wire, base, destination, host = await judged_endpoint(
+                    provider,
+                    HostReach(config.host_reach) if config.host_reach else None,
+                    config.base_url,
+                    carries_key=bool(config.api_key_encrypted),
+                )
+
+            async def before_send():
+                await _recheck(db, job, settings)
+
+            guard = {"before_send": before_send} if target else {}
+            pinned = {"connect_ip": target.connect_ip} if target else {}
             selection = await select_model(
                 db,
                 provider=provider,
@@ -409,12 +485,18 @@ async def _work_one(tenant_id, answered, transport):
                 host=host,
                 key=config.api_key_encrypted,
                 transport=transport,
+                **({"gate_at_admission": True, **pinned, **guard} if target else {}),
             )
             model = selection["model"]
             if not model:
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
                 return True
-            if config.ollama_policy:
+            if target:
+                job.correlation = {
+                    **job.correlation,
+                    "automaticUnverifiedFallback": selection.get("reason") == "discovery_failed_fallback",
+                }
+            elif config.ollama_policy:
                 # A fallback after failed discovery lacks a verified digest. Keep that answer private to this job.
                 identity = selection["digest"] or (str(job.id) if selection["reason"] == "discovery_failed_fallback" else model)
                 job.cache_key = digest([job.config_key, job.evidence, model, identity])
@@ -474,23 +556,41 @@ async def _work_one(tenant_id, answered, transport):
                 reasoning_effort=None if provider is Provider.apple_fm else config.reasoning_effort,
                 serial=provider is Provider.apple_fm,
                 background=True,
+                **pinned,
                 minimum_interval=settings.interval_seconds if provider is Provider.apple_fm else 0,
             )
             # Read from the card before the call: the memory check runs once this session has closed.
             ollama = (
-                {"base": base, "destination": destination, "host": host, "model": model, "api_key": sibling_key(config)}
+                {"base": base, "destination": destination, "host": host, "model": model, "api_key": sibling_key(config), **pinned}
                 if is_ollama(config, base)
                 else {}
             )
             # Capture the actual request before an in-flight edit can change the card.
             job.destination_id = destination_id(request.base_url, request.connect_ip)
             result = await complete(
-                wire, request, transport=transport, timeout_seconds=min(60, (as_utc(job.expires_at) - now()).total_seconds())
+                wire,
+                request,
+                transport=transport,
+                timeout_seconds=min(60, (as_utc(job.expires_at) - now()).total_seconds()),
+                **guard,
             )
-            answered.update(ollama)
+            if not target:
+                answered.update(ollama)
             job.reported_model = result.model[:200] if result.model else None
             answer = checked_reply(result.content, job.evidence["facts"])
             job.latency_ms = int((time.monotonic() - start) * 1000)
+            if target:
+                # The saved connection may have been edited while the inference was in flight.
+                try:
+                    await _recheck(db, job, settings)
+                except _NoLongerEligible as exc:
+                    await accepted(result, "expired" if str(exc) == "expired" else "skipped")
+                    raise
+                answered.update(ollama)
+                await finish(db, job, "completed", answer)
+                await accepted(result)
+                return True
+
             # Recheck consent/config after the network hop; never publish a stale setting's result.
             await db.refresh(settings)
             latest = await saved_config(db, Provider(settings.provider))
@@ -503,7 +603,7 @@ async def _work_one(tenant_id, answered, transport):
                 await finish(db, job, "dropped", reason="consent_missing")
             elif not settings.enabled or not flag_on:
                 await finish(db, job, "dropped", reason="disabled")
-            elif config_key(settings, latest) != job.config_key:
+            elif settings.automatic or config_key(settings, latest) != job.config_key:
                 await finish(db, job, "dropped", reason="configuration_changed")
             elif now() >= as_utc(job.expires_at):
                 await finish(db, job, "dropped", reason="expired")
@@ -512,6 +612,8 @@ async def _work_one(tenant_id, answered, transport):
                 await accepted(result)
             if job.status != "completed":
                 await accepted(result, "expired" if job.reason == "expired" else "skipped")
+        except _NoLongerEligible as exc:
+            await finish(db, job, "dropped", reason=str(exc))
         except InvalidSummary as exc:
             await accepted(result, "unusable")
             await finish(db, job, "failed", reason=str(exc))

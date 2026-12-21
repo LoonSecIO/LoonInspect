@@ -1,0 +1,175 @@
+"""Original Automatic dispatches, independent device histories and bounded replay (#1238)."""
+
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+
+from app.ai import adapters
+from app.models.schema import AIProviderConfig, AIUsageWork, DataSharingSettings, EventOutbox
+from app.models.schema import InventorySummaryJob as Job
+from app.models.schema import InventorySummarySettings as Settings
+from app.summaries.dispatch import pin_target
+from app.summaries.eligibility import eligible_targets
+from app.summaries.evidence import digest
+from app.summaries.provenance import destination_id
+from app.summaries.reuse import automatic_key, reusable
+from app.summaries.service import collect, now, work_one
+from tests.test_inventory_summary import snapshot
+from tests.test_inventory_summary_db import emit
+from tests.test_inventory_summary_db import summary_db as summary_db
+
+pytestmark = [
+    pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres"),
+    pytest.mark.asyncio(loop_scope="session"),
+]
+
+
+async def test_original_completion_must_still_be_authorized_valid_and_in_lifetime(summary_db, db):
+    session, _ = summary_db
+    targets = await eligible_targets(session)
+    target = targets[0]
+    clock = now()
+    evidence = {"facts": "Chrome version 2"}
+    key = automatic_key(await session.scalar(select(Settings)))
+    common = {"automatic": True, "evidence": evidence, "config_key": key, "cache_key": digest([key, evidence])}
+    pending = Job(**common, status="pending", correlation={})
+    origin = Job(
+        **common,
+        source_id=await emit(session, snapshot()),
+        correlation={"automaticUnverifiedFallback": False},
+        source_at=clock,
+        created_at=clock - timedelta(minutes=2),
+        finished_at=clock - timedelta(minutes=1),
+        expires_at=clock + timedelta(minutes=58),
+        status="completed",
+        summary="Chrome updated to version 2.",
+        requested_model=target.config.model,
+        destination_id=destination_id(target.base, target.connect_ip),
+    )
+    pin_target(origin, target)
+    session.add(origin)
+    await session.commit()
+    assert await reusable(session, pending, targets, at=clock) is origin
+    # Another real tenant cannot see that result even with the same evidence, policy and destination.
+    assert await reusable(db, pending, targets, at=clock) is None
+    assert await reusable(session, pending, targets, at=origin.created_at + timedelta(days=8)) is None
+    for field, invalid in [
+        ("automatic", False),
+        ("status", "cached"),
+        ("status", "failed"),
+        ("destination_id", None),
+        ("summary", "Chrome updated to version 999."),
+        ("summary", ""),
+    ]:
+        original = getattr(origin, field)
+        setattr(origin, field, invalid)
+        await session.flush()
+        assert await reusable(session, pending, targets, at=clock) is None
+        setattr(origin, field, original)
+    await session.flush()
+    await session.execute(update(DataSharingSettings).values(ai_inference=False))
+    assert await reusable(session, pending, await eligible_targets(session), at=clock) is None
+
+
+async def test_identical_changes_racing_across_workers_make_one_call_and_two_receipts(summary_db):
+    db, tenant = summary_db
+    await db.execute(update(Settings).values(automatic=True))
+    await db.commit()
+    for device in ("1", "2"):
+        await emit(db, snapshot(), device=device)
+    await collect(db)
+    sources = {await emit(db, snapshot(version="2"), device=device): device for device in ("1", "2")}
+    await collect(db)
+    calls = []
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def reply(request):
+        calls.append(request)
+        started.set()
+        await resume.wait()
+        return httpx.Response(
+            200, json={"model": "system-reported", "choices": [{"message": {"content": "Chrome updated to version 2."}}]}
+        )
+
+    transport = httpx.MockTransport(reply)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        tasks.create_task(work_one(tenant, transport=transport))
+        await started.wait()
+        # Another worker sees the active lease and cannot claim its twin.
+        assert not await work_one(tenant, transport=transport)
+        resume.set()
+
+    # A fresh worker session can use the committed result even with the service now offline.
+    offline = httpx.MockTransport(lambda _: pytest.fail("cache hit must not dial a service"))
+    assert await work_one(tenant, transport=offline)
+    await collect(db)
+    assert not await work_one(tenant, transport=offline)
+    assert len(calls) == 1
+    jobs = (await db.scalars(select(Job))).all()
+    assert sorted(job.status for job in jobs) == ["cached", "completed"]
+    for job in jobs:
+        assert job.provider == "apple_fm" and job.reported_model == "system-reported"
+        assert job.destination_id == destination_id("http://127.0.0.1:1976/v1", "127.0.0.1")
+    work = (await db.scalars(select(AIUsageWork))).all()
+    assert len(work) == 2
+    assert {row.provider for row in work} == {"apple_fm"}
+    assert len({(row.service_id, row.service_label) for row in work}) == 1
+    events = (await db.scalars(select(EventOutbox.payload).where(EventOutbox.event_type == "device.inventory.summary"))).all()
+    assert len(events) == 2
+    assert {event["sourceEventID"]: event["deviceMeta"]["jamfProID"] for event in events} == sources
+    assert all(event["reportedModel"] == "system-reported" and event["summaryProvider"] == "apple_fm" for event in events)
+
+
+@pytest.mark.parametrize("while_waiting", [True, False], ids=["wire-wait", "in-flight"])
+@pytest.mark.parametrize("reason", ["consent_missing", "configuration_changed"])
+async def test_worker_rechecks_the_destination_and_consent(summary_db, monkeypatch, while_waiting, reason):
+    db, tenant = summary_db
+    await db.execute(update(Settings).values(automatic=True))
+    await db.commit()
+    await emit(db, snapshot())
+    await collect(db)
+    await emit(db, snapshot(version="2"))
+    await collect(db)
+    calls = []
+
+    async def change():
+        if reason == "consent_missing":
+            await db.execute(update(DataSharingSettings).values(ai_inference=False))
+        else:
+            await db.execute(update(AIProviderConfig).values(base_url="http://127.0.0.1:1977/v1", updated_at=now()))
+        await db.commit()
+
+    async def reply(request):
+        calls.append(request)
+        if not while_waiting:
+            await change()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome updated to version 2."}}]})
+
+    transport = httpx.MockTransport(reply)
+    if while_waiting:
+        slots, waiting = adapters._wire_slots(), asyncio.Event()
+        background = slots.background
+
+        @asynccontextmanager
+        async def observe_wait():
+            waiting.set()
+            async with background():
+                yield
+
+        monkeypatch.setattr(slots, "background", observe_wait)
+        async with asyncio.timeout(10), asyncio.TaskGroup() as tasks, slots, slots:
+            tasks.create_task(work_one(tenant, transport=transport))
+            await waiting.wait()
+            await change()
+    else:
+        await work_one(tenant, transport=transport)
+    assert len(calls) == (0 if while_waiting else 1)
+    await db.rollback()
+    result = await db.scalar(select(Job))
+    assert (result.status, result.reason, result.summary) == ("dropped", reason, None)
+    assert await db.scalar(select(EventOutbox.id).where(EventOutbox.event_type == "device.inventory.summary")) is None
