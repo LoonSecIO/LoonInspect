@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from tests.test_device_observation_db import connection  # noqa: F401
+from tests.test_inventory_summary_db import summary_db  # noqa: F401
 from tests.test_tenant_switch_db import accounts, admin, second_tenant  # noqa: F401
 
 pytestmark = [
@@ -49,14 +50,15 @@ async def test_live_ingest_timeline_preferences_and_source_receipts(admin, db, c
     await retain_summary(db, point.source_id + 1000000, "completed", "Wrong source")
     await db.refresh(point)
     assert point.summary is None
-    await retain_summary(db, point.source_id, "completed", "A source-correlated summary.", "apple_fm")
+    await retain_summary(db, point.source_id, "completed", "A source-correlated summary.", "apple_fm", model="system")
     await db.commit()
     detail = (await admin.get(url + "/point", params={"point": key})).json()
     assert detail["summary"]["text"] == "A source-correlated summary."
+    assert (detail["summary"]["provider"], detail["summary"]["model"]) == ("apple_fm", "system")
     # Durable even when its delivery/summary queues are gone.
     await db.execute(delete(EventOutbox).where(EventOutbox.id == point.source_id))
     await db.commit()
-    assert (await admin.get(url + "/point", params={"point": key})).json()["summary"]["text"] == "A source-correlated summary."
+    assert (await admin.get(url + "/point", params={"point": key})).json()["summary"] == detail["summary"]
     try:
         saved = await admin.put(url + "/preferences", json={"point": key, "slots": ["security.firewallEnabled"]})
         assert saved.status_code == 200, saved.text
@@ -68,6 +70,46 @@ async def test_live_ingest_timeline_preferences_and_source_receipts(admin, db, c
     finally:
         await db.execute(delete(Pref))
         await db.commit()
+
+
+async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summary_db):
+    from app.api.device_history import summary_for
+    from app.models.schema import DeviceHistoryPoint, InventorySummaryJob
+
+    db, _ = summary_db
+    clock = datetime.now(UTC)
+    point = DeviceHistoryPoint(source_id=101, summary_status="pending", summary_provider="automatic")
+    job = InventorySummaryJob(
+        source_id=101,
+        expires_at=clock + timedelta(minutes=38),
+        source_at=clock,
+        provider="automatic",
+        automatic=True,
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={},
+        status="pending",
+        reason="waiting_for_service",
+    )
+    db.add(job)
+    await db.flush()
+    waiting = await summary_for(db, point)
+    assert waiting["reason"] == "waiting_for_service" and waiting["expiresAt"] == job.expires_at
+    assert waiting["model"] is None
+    other = await summary_for(db, DeviceHistoryPoint(source_id=102, summary_status="pending"))
+    assert other["expiresAt"] is None and other["reason"] is None
+    job.status, job.reason = "processing", None
+    await db.flush()
+    active = await summary_for(db, point)
+    assert active["status"] == "processing" and active["reason"] is None
+    point.summary_status, point.summary_reason = job.status, job.reason = "dropped", "expired"
+    await db.flush()
+    expired = await summary_for(db, point)
+    assert expired["reason"] == "expired" and expired["expiresAt"] == job.expires_at
+    await db.delete(job)
+    await db.flush()
+    assert (await summary_for(db, point))["reason"] == "expired"
 
 
 async def test_twenty_slots_can_be_saved_but_twenty_one_are_refused(admin, db, connection, jamf):

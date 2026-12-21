@@ -191,6 +191,11 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     summary && (summary.status === "completed" || summary.status === "cached")
       ? summary.text
       : null;
+  const summaryService = summary?.provider === "apple_fm"
+    ? "Apple FM"
+    : summary?.provider === "openai_compatible" ? t.ai.inventorySummary.compatible : null;
+  const summaryReason = summary?.reason && Object.hasOwn(copy.summaryReasons, summary.reason)
+    ? copy.summaryReasons[summary.reason] : null;
   const error = list?.error || result?.error;
   const choose = (id: string) => {
     setSelection(id);
@@ -646,17 +651,22 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                   {summaryText ? (
                     <>
                       <p className="pt-2 text-sm">{summaryText}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {copy.advisory} ·{" "}
-                        {summary?.provider === "apple_fm"
-                          ? "Apple FM"
-                          : "OpenAI-compatible"}
+                      <p className="break-words text-xs text-muted-foreground">
+                        {copy.advisory}
+                        {summary?.status === "cached" && <> · {copy.reused}</>}
+                        {summaryService && <> · {summaryService}</>}
+                        {summary?.model && <> · <bdi>{summary.model}</bdi></>}
                       </p>
                     </>
                   ) : detail.kind !== "assessment" ? (
                     <p className="text-xs text-muted-foreground">
-                      {copy.summaries[summary?.status ?? "unavailable"] ??
-                        copy.summaries.unavailable}
+                      {summary?.reason !== "expired" && (
+                        copy.summaries[summary?.status ?? "unavailable"] ?? copy.summaries.unavailable
+                      )}
+                      {summaryReason && <> {summaryReason}</>}
+                      {summary?.expiresAt && (
+                        <> {copy.deadline} · <time dateTime={summary.expiresAt}>{date(summary.expiresAt)}</time></>
+                      )}
                       {detail.recordedSections?.length ? (
                         <>
                           {" "}

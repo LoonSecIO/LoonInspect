@@ -21,6 +21,7 @@ from app.mdm.jamf.contract import has_group_id
 from app.models.schema import Device, InventorySummarySettings, ObservationEntry, ObservationSection
 from app.models.schema import DeviceHistoryPoint as Point
 from app.models.schema import DeviceHistoryPreference as Preference
+from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import ObservationSpan as Span
 from app.observations.read import aperture_sections
 from app.summaries.evidence import digest
@@ -375,6 +376,34 @@ async def context(db, device, key, principal):
     return row, span, point, docs, slot_layout(options, slots, policy)
 
 
+async def summary_for(db, recorded: Point | None):
+    """Keep finished attribution after queue pruning. A wait belongs to one source receipt."""
+    status = recorded.summary_status if recorded else "unavailable"
+    reason = recorded.summary_reason if recorded else None
+    deadline = None
+    if status in ("unavailable", "pending", "processing"):
+        settings = await db.scalar(select(InventorySummarySettings))
+        if not settings or not settings.enabled or not await ai_features_enabled(db):
+            status, reason = "disabled", None
+    if recorded and recorded.source_id is not None and (status in ("pending", "processing") or reason == "expired"):
+        # The queue can move from waiting to processing between history writes.
+        job = (
+            await db.execute(select(Job.status, Job.reason, Job.expires_at).where(Job.source_id == recorded.source_id))
+        ).one_or_none()
+        if job and job.status in ("pending", "processing"):
+            status, reason, deadline = job.status, job.reason, job.expires_at
+        elif job and reason == "expired":
+            deadline = job.expires_at
+    return {
+        "status": status,
+        "text": recorded.summary if recorded else None,
+        "provider": recorded.summary_provider if recorded else None,
+        "model": recorded.summary_model if recorded and status in ("completed", "cached") else None,
+        "reason": reason,
+        "expiresAt": deadline,
+    }
+
+
 @router.get("/{device_id}/history/point")
 async def detail(
     device_id: int,
@@ -453,12 +482,6 @@ async def detail(
         return bounded(matches), len(matches)
 
     shipped, total = await asyncio.to_thread(offered)
-    settings = await db.scalar(select(InventorySummarySettings))
-    status = recorded.summary_status if recorded else "unavailable"
-    if status in ("unavailable", "pending", "processing") and (
-        not settings or not settings.enabled or not await ai_features_enabled(db)
-    ):
-        status = "disabled"
     return {
         "id": point,
         "kind": row["kind"],
@@ -471,12 +494,7 @@ async def detail(
         "baseline": prior_key is None,
         "recordedSections": recorded_sections,
         "assessment": recorded.assessment if recorded else None,
-        "summary": {
-            "status": status,
-            "text": recorded.summary if recorded else None,
-            "provider": recorded.summary_provider if recorded else None,
-            "reason": recorded.summary_reason if recorded else None,
-        },
+        "summary": await summary_for(db, recorded),
     }
 
 
