@@ -538,20 +538,27 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 host=host,
                 key=config.api_key_encrypted,
                 transport=transport,
-                **(
-                    {"gate_at_admission": True, "report_refusal": alternative is not None and not switched, **pinned, **guard}
-                    if target
-                    else {}
-                ),
+                **({"gate_at_admission": True, "report_refusal": True, **pinned, **guard} if target else {}),
             )
-            # Model discovery sends no inventory. If this socket refused the
-            # connection, try another service before any same-socket fallback.
-            if alternative and not switched and selection.get("connection_refused"):
-                alternate = await alternative(target)
+            # Discovery sends no inventory. Don't immediately dial the same
+            # refused socket again with a fallback model.
+            if target and selection.get("connection_refused"):
+                dispatch.record_refusal(job, target, now())
+                alternate = await alternative(target) if alternative and not switched else None
                 if alternate:
                     target, config = alternate
                     switched, clock = True, now()
                     continue
+                if now() >= as_utc(job.next_attempt_at):
+                    # Another worker may have reclaimed the expired lease.
+                    return True
+                if alternative and not job.attempts:
+                    # Release only a new reservation, never a recovered lease
+                    # or a pin from an earlier inference attempt.
+                    job.correlation = {k: v for k, v in job.correlation.items() if k != "automaticRoute"}
+                    job.provider = "automatic"
+                await dispatch.defer_job(db, job, now())
+                return True
             model = selection["model"]
             if not model:
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
@@ -706,8 +713,11 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             logger.warning(
                 "inventory summary attempt failed; " + REASONS[reason], extra={"summary_id": str(job.id), "reason": reason}
             )
+            refused = target is not None and reason == "unreachable" and is_connection_refused(exc.__cause__)
+            if refused:
+                dispatch.record_refusal(job, target, now())
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
-                if alternative and reason == "unreachable" and is_connection_refused(exc.__cause__):
+                if alternative and refused:
                     job.correlation = {**job.correlation, "refusedAttempts": job.attempts}
                     if not switched:
                         try:
