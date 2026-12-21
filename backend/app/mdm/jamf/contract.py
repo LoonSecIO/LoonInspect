@@ -807,6 +807,26 @@ def hoist_extension_attributes(
     return ExtensionAttributeHoist(items=tuple(items), computer=computer, unadmitted=tuple(unadmitted))
 
 
+# The list sections read only when Jamf answers them with a list (#1265). Asked for and answered null, with no
+# key or with any other value, such a section was not read for that computer: the observation carries nothing
+# for it, as for a section outside the aperture, and the current-state view gets None. `[]` is a read, an empty
+# one, and still removes. Two list sections keep their own handling: group_memberships records whether its list
+# was complete instead (`Observation.group_memberships_complete`), and extension_attributes is gathered from six
+# arrays by the hoist.
+ANSWER_REQUIRED: frozenset[str] = frozenset(
+    name for name, spec in SECTIONS.items() if spec.is_list and name not in ("group_memberships", "extension_attributes")
+)
+
+
+def unanswered_sections(computer: Mapping, sections: Iterable[str]) -> tuple[str, ...]:
+    """The sections of `sections` Jamf's answer for `computer` left unanswered (#1265): the one test of
+    "answered" that canonicalize_computer, normalize_computer and the run log apply, so the ledger and
+    the device rows cannot disagree about the same Mac."""
+    return tuple(
+        name for name in sections if name in ANSWER_REQUIRED and not isinstance(computer.get(SECTIONS[name].response_key), list)
+    )
+
+
 def canonicalize_computer(
     raw: Mapping,
     sections: Sequence[str] = V0_SECTIONS,
@@ -817,7 +837,9 @@ def canonicalize_computer(
 
     Only `sections` are read. A detail record carries every section Jamf knows; a sweep
     page carries the ones it asked for; both must hash identically for the same device
-    state, so anything outside the requested set is ignored even when present.
+    state, so anything outside the requested set is ignored even when present. A list
+    section Jamf answered without a list (null, or no key) is left out the same way: it
+    was asked for and not read (`unanswered_sections`, #1265). `[]` is read, and empty.
 
     Quarantined extension attributes (by definition id) are dropped from the
     extension_attributes section entirely. The aperture records the quarantine list, so
@@ -835,11 +857,14 @@ def canonicalize_computer(
     requested = set(sections)
     hoist = hoist_extension_attributes(raw, sections=requested, quarantined=quarantined_extension_attributes)
     record = hoist.computer
+    unanswered = unanswered_sections(record, sections)
 
     contents: dict[str, SectionContent] = {}
     memberships_complete = None
     for name in sections:
         spec = SECTIONS[name]
+        if name in unanswered:
+            continue
         if name == "extension_attributes":
             # Items only: where each came from is not content (rule 2's spirit — the
             # admin's display choice is not a fact about the device).

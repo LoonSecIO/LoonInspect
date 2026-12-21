@@ -63,6 +63,7 @@ from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
 from app.mdm.definition_script import input_and_body, write_definition_script
 from app.mdm.factory import get_mdm_client
+from app.mdm.jamf import contract as jamf_contract
 from app.mdm.jamf.client import (
     DEFAULT_SWEEP_PAGE_SIZE,
     REACTIVE_WEBHOOK_EVENTS,
@@ -691,6 +692,34 @@ async def _log_org_units(db: AsyncSession, run: Run, org_units: dict[str, int | 
             )
 
 
+def note_unanswered(tally: dict[str, tuple[int, str]], raw: Mapping, sections: Sequence[str]) -> dict[str, tuple[int, str]]:
+    """Count this computer under each list section Jamf answered it without (#1265), keeping the first one's Jamf ID:
+    two values a section, however large the fleet. Returns `tally`."""
+    for name in jamf_contract.unanswered_sections(raw, sections):
+        count, first = tally.get(name, (0, str(raw.get("id"))))
+        tally[name] = (count + 1, first)
+    return tally
+
+
+async def log_unanswered(db: AsyncSession, run: Run, tally: Mapping[str, tuple[int, str]]) -> None:
+    """One warning per section Jamf answered without its list this run, never one per Mac (#1265): how many
+    computers, and the first one's Jamf ID to look up. What it says LoonInspect did is the contract's rule
+    (`unanswered_sections`): each keeps its earlier list, and nothing is recorded or sent as removed."""
+    for name, (count, first) in tally.items():
+        computers = f"{count} computer{'' if count == 1 else 's'}"
+        await run_log(
+            db,
+            run,
+            "warning",
+            f"Jamf answered {computers} without the {name} ({jamf_contract.SECTIONS[name].jamf_section}) section this run "
+            f"asked for; the first was Jamf ID {first}. LoonInspect kept each one's earlier list and recorded nothing as "
+            "removed. Next: open that computer's inventory in Jamf Pro and look for the section (troubleshooting.md §1 step 9).",
+            section=name,
+            computers=count,
+            jamfId=first,
+        )
+
+
 async def _refresh_org_units(
     db: AsyncSession, connection: MdmConnection, client: JamfClient, http: httpx.AsyncClient
 ) -> dict[str, int | None]:
@@ -736,6 +765,7 @@ async def _stream_jamf_fleet(
     devices_failed = 0
     group_count = 0
     observed_ids: list[str] = []
+    unanswered: dict[str, tuple[int, str]] = {}  # section -> computers answered without it, first Jamf ID (#1265)
     # The census's second key (#475): (serial, UDID) -> the id this sweep carried them under — both,
     # because a serial under a new UDID is a board swap, not a return. None rather than {} without
     # `hardware`: "a fleet with no serials" and "none were asked for" are different facts.
@@ -854,6 +884,7 @@ async def _stream_jamf_fleet(
                 observed_ids.append(str(jamf_id))
                 if serial and raw.get("udid") and observed_lineage is not None:
                     observed_lineage[(str(serial), str(raw["udid"]))] = str(jamf_id)
+            note_unanswered(unanswered, raw, sections)
             try:
                 result = await ingest_computer(
                     db,
@@ -944,6 +975,7 @@ async def _stream_jamf_fleet(
             run.coverage_scope = {**run.coverage_scope, "requests": client.request_count}
         if run is not None:
             await _log_collapsed_departures(db, run, collapsed)
+            await log_unanswered(db, run, unanswered)
             if client.adaptive.changes:
                 await run_log(db, run, "warning", "throttled: sweep width reduced", reductions=client.adaptive.changes)
             if throttle:
@@ -1212,6 +1244,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 async with asyncio.timeout(1):
                     await db.refresh(run)
                     await _log_collapsed_departures(db, run, collapsed)
+                    await log_unanswered(db, run, note_unanswered({}, raw, sections))
             except TimeoutError:
                 await db.rollback()
                 logger.warning(
@@ -1407,6 +1440,10 @@ async def process_sync(
     same rule per section: a section outside the aperture is absent from it, and only a
     read-and-empty section is `[]` — it never asserts an absence the read did not
     observe.
+
+    Asked for and not answered is not read either (#1265): when Jamf answers a read
+    that asked for applications without the list, null or no key, `device.apps` is None
+    and the observation leaves the section out, as for a section outside the aperture.
     """
     for app in device.apps or ():
         apply_hashes(app)

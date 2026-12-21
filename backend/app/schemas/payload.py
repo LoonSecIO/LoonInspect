@@ -141,15 +141,17 @@ class NormalizedDevice(BaseModel):
     department_id: str | None = None
     last_check_in: datetime | None = None
     last_inventory_at: datetime | None = None
-    # None means the applications section was not part of the read's aperture; [] means
-    # it was read and the device genuinely has no apps. The two must never collapse:
+    # None means the applications section was not part of the read's aperture, or Jamf
+    # answered it without a list (#1265); [] means it was read and the device genuinely
+    # has no apps. The two must never collapse:
     # process_sync wipes app rows on [], and a scoped webhook read must not wipe (#93).
     apps: list[NormalizedApp] | None = []
     # Same sentinel as apps: None when extension_attributes was outside the aperture,
     # [] when it was read and the device genuinely has none (#98).
     extension_attributes: list[NormalizedExtensionAttribute] | None = []
     # The read aperture this view was normalized under, as contract section names —
-    # stamped by normalize_computer from the same `sections` the ledger canonicalized.
+    # stamped by normalize_computer from the same `sections` the ledger canonicalized,
+    # less any list section Jamf did not answer (#1265).
     # None means an aperture-less constructor (tests, fixtures) and reads as everything.
     sections: frozenset[str] | None = None
 
@@ -681,7 +683,9 @@ class InventorySnapshotEvent(BaseModel):
 
     Three meanings of absence, all written into docs/runs.md §4:
 
-    * a wrapper ABSENT — the section was outside this read's aperture (the 2026-08-29
+    * a wrapper ABSENT — the section was outside this read's aperture, or the
+      read asked for it and Jamf answered that Mac without the section's list,
+      null or no key (#1265) (the 2026-08-29
       ruling, per section): never assert an absence the read did not observe. A scoped
       webhook read of `["general", "hardware", "operating_system"]` produces three
       wrappers and no `app` key. `None` here means exactly that and is dropped from the
