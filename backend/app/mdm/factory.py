@@ -6,6 +6,10 @@ from pydantic import ValidationError
 
 from app.mdm.credentials import CredentialUnusable, JamfCredentials, decoded_credentials, refusal_sentence
 from app.mdm.jamf.client import JamfClient
+
+# DETAIL_MAX_CHARS and upstream_detail are not used here: app.api.connections re-exports them (#1243).
+from app.mdm.jamf.connection import DETAIL_MAX_CHARS, TokenCheck, check_token_exchange, upstream_detail  # noqa: F401
+from app.mdm.jamf.privileges import privilege_names
 from app.mdm.jamf.sign_in import SIGN_INS, HeldSignIn
 from app.models.schema import MdmConnection
 from app.schemas.payload import MdmProvider
@@ -29,6 +33,22 @@ def keep_sign_in(connection: MdmConnection) -> None:
     cache has a token ready before its first webhook, not after it."""
     credentials = _credentials(connection)
     SIGN_INS.held_for(connection, credentials, _builder(connection, credentials))
+
+
+async def forget_sign_in(tenant_id: str, connection_id: int) -> None:
+    """Retire the connection's held sign-in now: what it signs in with changed, or the row is gone (#412)."""
+    await SIGN_INS.forget(tenant_id, connection_id)
+
+
+async def check_connection(base_url: str, client_id: str, client_secret: str, user_agent_override: str | None) -> TokenCheck:
+    """Test connection's provider half: one token exchange and the words for what came back
+    (app.mdm.jamf.connection). The route keeps the half every provider shares."""
+    return await check_token_exchange(base_url, client_id, client_secret, user_agent_override)
+
+
+def required_privileges() -> list[str]:
+    """The API role privileges a connection's client credentials need in Jamf Pro (app.mdm.jamf.privileges)."""
+    return privilege_names()
 
 
 def _credentials(connection: MdmConnection) -> JamfCredentials:
