@@ -82,7 +82,8 @@ FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
             "Let a signed-in person keep a question that Ask has just answered as a standing order, and renew "
             "one. It also needs Ask on, AI features on and the AI-inference consent. Turning this off deletes "
             "nothing: people still read and delete their own orders, and an administrator still lists and stops "
-            "them. In this build nothing asks a kept question again."
+            "them. While it is on, each kept question is asked again every 24 hours as the person who kept it, "
+            "within the organization's daily model budget for standing orders."
         ),
     },
     AI_FEATURES_FLAG: {

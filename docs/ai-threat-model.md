@@ -855,7 +855,8 @@ A question refused for its length is not repeated in the refusal, and the card's
 shown to the person who asked. A person told the agent is busy with another person's question
 is told that and nothing more: not who asked, and not which run.
 
-Nothing here runs a standing order yet. The grant its run will read under is built
-(`auth-design.md` §4.11): only a scheduled job acting for the order's organization makes one,
-from the order's own row, and its run reads no more than the order holds and its author still
-holds.
+A standing order's run is started by the standing orders' worker (`app/agent/worker.py`), every
+24 hours while the organization's switch is on, and holds the process's one place for the agent
+as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
+acting for the order's organization, from the order's own row, and its run reads no more than the
+order holds and its author still holds.

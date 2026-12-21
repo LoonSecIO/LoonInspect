@@ -1439,7 +1439,10 @@ async def test_a_kept_question_and_its_values_are_in_no_log_and_no_audit_record(
         await _switch(KEY, False)
 
     written = audit_path_for(str(HOME)).read_text().splitlines()[since:]
-    assert {json.loads(line)["action"] for line in written} >= {str(action) for action in AuditAction if "agent.order." in action}
+    # Every order record the routes write. The worker's pause is written by no route; what it holds is
+    # held to its ids and its word in tests/agent/test_agent_worker_db.py.
+    routes_write = {str(action) for action in AuditAction if "agent.order." in action} - {"agent.order.paused"}
+    assert {json.loads(line)["action"] for line in written} >= routes_write
     logged = [
         json.dumps({key: repr(held) for key, held in vars(record).items()}) + record.getMessage() for record in caplog.records
     ]

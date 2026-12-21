@@ -30,9 +30,17 @@ written under one lock for the organization, so two presses at once cannot both 
 `renew` and `discard` take the account and touch only its rows. `every` is the administrator's
 list: who kept each order, its question, its state and its last outcome word, and never an answer.
 
-Each write commits. A refusal undoes only what the call itself began, lock included, and leaves the
-caller's session as it found it. Nothing here reads a flag: whether standing orders are on in an
-organization is its caller's to ask.
+**When it runs** (`app.agent.worker`). `due` names the order that has waited longest, `claim` holds
+it for one run under the same lock as the limits, with the organization's budget read under it,
+and `release` gives it back with its next run INTERVAL after the claim. A refused grant that only
+its author can put right holds the order (`hold`) until a renewal.
+
+**How long.** An order an administrator stopped goes, with its findings, KEPT_AFTER its stop; one
+that expired goes KEPT_AFTER its expiry, unless its author renews it first (`purge`, nightly).
+
+Each write commits, but for `claim`, whose caller commits it with the run's row. A refusal undoes
+only what the call itself began, lock included, and leaves the caller's session as it found it.
+Nothing here reads a flag: whether standing orders are on in an organization is its caller's to ask.
 """
 
 from __future__ import annotations
@@ -44,8 +52,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import runs
@@ -62,6 +70,8 @@ INTERVAL = timedelta(hours=24)
 LIFE = timedelta(days=30)
 # How old the answered run an order is kept from may be, from its end.
 KEPT_WITHIN = timedelta(minutes=15)
+# How long a stopped or expired order is kept, from its stop or its expiry (ruled 2026-12-20).
+KEPT_AFTER = timedelta(days=30)
 
 # The one outcome word of a run that holds a checked answer.
 ANSWERED = "answered"
@@ -74,9 +84,32 @@ STATES = (ACTIVE, PAUSED, STOPPED)
 # sentence a page shows.
 NO_CHECKED_ANSWER = "no_checked_answer"
 BY_ADMINISTRATOR = "administrator"
+# The words a run's grant is refused with that only the author can put right, by renewing the order
+# from a sign-in that answers them (`app.core.auth.order_standing`). The order waits for that renewal.
+WAITING: dict[str, str] = {
+    "generation": "Paused: the password of the account that kept it was changed or reset, or the account disabled, "
+    "since it was kept or last renewed. Its author renews it from a new sign-in.",
+    "session_ended": "Paused: an administrator removed the second factor or the passkeys of the account that kept it, "
+    "which ended the sign-in it was kept or last renewed from. Its author renews it from a new sign-in.",
+    "second_factor_owed": "Paused: this organization requires two-step sign-in, and the sign-in it was kept or last "
+    "renewed from does not answer that. Its author sets it up on My Account, signs in with it and renews the order.",
+    "inactive": "Paused: the account that kept it is not active. Its author renews it once the account is active again.",
+    "membership": "Paused: the account that kept it no longer holds a membership in this organization. Its author "
+    "renews it once it holds one again.",
+    "no_permissions": "Paused: the account that kept it holds none of the read permissions it was kept with. Its "
+    "author renews it once their roles hold one.",
+}
 REASONS: dict[str, tuple[str, str]] = {
     NO_CHECKED_ANSWER: (PAUSED, "Paused: its last runs gave no answer that passed the check. Renew it to try again."),
     BY_ADMINISTRATOR: (STOPPED, "Stopped by an administrator"),
+    **{word: (PAUSED, sentence) for word, sentence in WAITING.items()},
+}
+# A word an order's last outcome can hold that no run wrote: the organization's budget for standing
+# orders had no room, so no run started. It is not a miss, and the order stays due.
+BUDGET = "budget"
+OUTCOMES: dict[str, str] = {
+    BUDGET: "Not run: this organization's standing orders have used their model budget for the last 24 hours. "
+    "It runs when there is room.",
 }
 
 # Why an order was not kept or renewed: the word, and the sentence for the person who pressed.
@@ -282,9 +315,131 @@ async def discard(db: AsyncSession, order_id: uuid.UUID, account_id: str) -> boo
 
 async def stop(db: AsyncSession, order_id: uuid.UUID) -> bool:
     """An administrator's stop of any order in the session's organization. The order and its
-    findings stay with their author, who can read and delete them and cannot renew it. False when
-    no order here has the id or it is stopped already."""
+    findings stay with their author, who can read and delete them and cannot renew it, until
+    KEPT_AFTER from now. The claim of a run in progress is cleared, so its release changes nothing.
+    False when no order here has the id or it is stopped already."""
     stopped = update(AgentOrder).where(AgentOrder.id == order_id, AgentOrder.state != STOPPED)
-    result = await db.execute(stopped.values(state=STOPPED, state_reason=BY_ADMINISTRATOR, claimed_until=None))
+    values = {"state": STOPPED, "state_reason": BY_ADMINISTRATOR, "claimed_until": None, "stopped_at": datetime.now(UTC)}
+    result = await db.execute(stopped.values(**values))
+    await db.commit()
+    return bool(result.rowcount)
+
+
+async def purge(db: AsyncSession) -> int:
+    """Delete the orders of the session's organization, with their findings, that were stopped or
+    expired more than KEPT_AFTER ago; the count. A renewal moves an expiry, so a renewed order
+    stays. An order stopped before its stop had a time goes by its expiry, at most LIFE later."""
+    cutoff = datetime.now(UTC) - KEPT_AFTER
+    gone = or_(and_(AgentOrder.state == STOPPED, AgentOrder.stopped_at < cutoff), AgentOrder.expires_at < cutoff)
+    # retention-clock: agent-orders — named in README.md and KNOWN_ISSUES.md §1; check-readme-claims.sh reads this token.
+    result = await db.execute(sa_delete(AgentOrder).where(gone))
+    await db.commit()
+    return result.rowcount or 0
+
+
+# --- The worker's reads and writes (app.agent.worker) ----------------------------------------------
+
+
+@dataclass(frozen=True)
+class Due:
+    """An order whose run is due, as the worker needs it before the claim."""
+
+    id: uuid.UUID
+    account_id: str
+    question: str
+
+
+def _due(now: datetime) -> tuple[Any, ...]:
+    """An order whose run may start at `now`: active, not expired, due, and held by no claim."""
+    free = or_(AgentOrder.claimed_until.is_(None), AgentOrder.claimed_until <= now)
+    return (AgentOrder.state == ACTIVE, AgentOrder.expires_at > now, AgentOrder.next_run_at <= now, free)
+
+
+async def due(db: AsyncSession, now: datetime) -> Due | None:
+    """The order of the session's organization that has waited longest for its run, or None."""
+    columns = select(AgentOrder.id, AgentOrder.account_id, AgentOrder.question).where(*_due(now))
+    found = (await db.execute(columns.order_by(AgentOrder.next_run_at, AgentOrder.id).limit(1))).first()
+    return Due(*found) if found is not None else None
+
+
+# Why `claim` did not hold an order: the budget had no room, or the order is not due now.
+TAKEN = "taken"
+
+
+@dataclass(frozen=True)
+class Claim:
+    """A claim the worker holds on an order: until when, and the order's renewal as the claim read it,
+    which is what its run's grant reads. A pause for that grant's refusal is written on that order
+    alone, never on one its author has renewed since (`hold`)."""
+
+    until: datetime
+    renewed_at: datetime | None
+
+
+async def claim(db: AsyncSession, order_id: uuid.UUID, *, now: datetime, hold_for: timedelta, spend_up_to: int) -> Claim | str:
+    """Hold an order due at `now` for one run, `hold_for` from when the organization's lock is held:
+    a wait for the lock takes nothing from what the claim holds. The Claim when it is held; it is not
+    committed, and the caller commits it with the run's row or rolls it back.
+
+    Under the lock the keeps and renewals take, the organization's standing-order runs of the last
+    INTERVAL are summed first (`runs.order_tokens`). Over `spend_up_to`, BUDGET: an active order's
+    last outcome becomes that word, written and committed only when it changes, and nothing is held.
+    Then one conditional UPDATE: TAKEN, with nothing held, when the order is no longer due or
+    another worker holds it. A second process waits on the lock until the first has committed its
+    claim and its row, so the two cannot both spend the last of the budget, or both hold the order."""
+    await _lock(db)
+    if await runs.order_tokens(db, now - INTERVAL) > spend_up_to:
+        noted = update(AgentOrder).where(
+            AgentOrder.id == order_id, AgentOrder.state == ACTIVE, AgentOrder.last_outcome.is_distinct_from(BUDGET)
+        )
+        await db.execute(noted.values(last_outcome=BUDGET))
+        await db.commit()
+        return BUDGET
+    until = datetime.now(UTC) + hold_for
+    held = update(AgentOrder).where(AgentOrder.id == order_id, *_due(now)).values(claimed_until=until)
+    read = (await db.execute(held.returning(AgentOrder.renewed_at))).first()
+    if read is None:
+        await db.rollback()
+        return TAKEN
+    return Claim(until=until, renewed_at=read.renewed_at)
+
+
+async def release(db: AsyncSession, order_id: uuid.UUID, *, claimed: datetime, until: datetime, interrupted: bool) -> bool:
+    """Give back the claim `until` that was made at `claimed`; False, with nothing written, when it
+    is no longer this one (a stop cleared it, or it ran out and another worker holds the order now).
+
+    The next run is INTERVAL after the claim. A run the process's stop interrupted is owed once
+    more: the first such leaves the order due and sets `ask_again`, and the second waits INTERVAL
+    like any other and clears it. Read and written in one statement under the row's lock."""
+    later = claimed + INTERVAL
+    if interrupted:
+        # Both read the row as it was before this statement: owed and not yet asked again, it
+        # stays due; asked again already, it waits.
+        values = {
+            "next_run_at": case((AgentOrder.ask_again, later), else_=AgentOrder.next_run_at),
+            "ask_again": ~AgentOrder.ask_again,
+        }
+    else:
+        values = {"next_run_at": later, "ask_again": False}
+    given = update(AgentOrder).where(AgentOrder.id == order_id, AgentOrder.claimed_until == until)
+    result = await db.execute(given.values(claimed_until=None, **values))
+    await db.commit()
+    return bool(result.rowcount)
+
+
+async def hold(db: AsyncSession, order_id: uuid.UUID, reason: str, claimed: Claim) -> bool:
+    """Pause an active order under a word of WAITING: its run's grant was refused for a cause only
+    its author can put right, and a renewal makes it active again. False, with nothing written,
+    when the order is not active now (the first word holds), or when it is not the order the claim
+    read: a renewal committed since the refusal has put right what the grant refused, and every
+    renewal writes `renewed_at`."""
+    if reason not in WAITING:
+        raise ValueError(f"{reason!r} is not a word an order waits under")
+    held = update(AgentOrder).where(
+        AgentOrder.id == order_id,
+        AgentOrder.state == ACTIVE,
+        AgentOrder.renewed_at.is_not_distinct_from(claimed.renewed_at),
+    )
+    result = await db.execute(held.values(state=PAUSED, state_reason=reason, claimed_until=None))
     await db.commit()
     return bool(result.rowcount)

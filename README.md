@@ -110,7 +110,8 @@ pruned on write), terminal inventory summary jobs and cached prose (8 days, incl
 while summaries are disabled), summary metric counters (25 hours), AI usage aggregates and lifecycle metadata (90 UTC days), the URL, text and
 contact written on a coverage request or match report (90 days after its case closes, as
 the service's copy), each question asked of the agent with its answer and the tool calls
-behind it (30 days, #1169), expired or revoked sessions (hourly, a day after they die), and the
+behind it (30 days, #1169), a standing order an administrator stopped or that expired, with its
+findings (30 days after the stop or the expiry, #1169), expired or revoked sessions (hourly, a day after they die), and the
 passkey challenges nobody answered (five minutes, swept as the next one is handed out). See
 [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for what that means at scale.
 

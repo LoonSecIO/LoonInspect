@@ -2656,10 +2656,17 @@ class AgentRun(Base):
     it runs. `answer` is the checked answer and `trail` the tool calls the model asked for: no tool
     result is stored and none of the model's turns. Row-level security knows the tenant and not the
     person, so `app.agent.runs.read` is the one read, and it filters on `account_id`.
+
+    A standing order's run (`app.agent.worker`) is a row of its author's, and `order_id` names the
+    order; a question a person asked has none. The organization's daily budget for standing orders
+    sums the rows that have one (`app.agent.runs.order_tokens`).
     """
 
     __tablename__ = "agent_runs"
-    __table_args__ = (Index("ix_agent_runs_tenant_account_started", "tenant_id", "account_id", "started_at"),)
+    __table_args__ = (
+        Index("ix_agent_runs_tenant_account_started", "tenant_id", "account_id", "started_at"),
+        Index("ix_agent_runs_tenant_order_started", "tenant_id", "started_at", postgresql_where=text("order_id IS NOT NULL")),
+    )
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)  # the run's one id, which the caller makes
     tenant_id: Mapped[uuid.UUID] = tenant_id_column()
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
@@ -2680,6 +2687,8 @@ class AgentRun(Base):
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
     answer_trimmed: Mapped[bool] = mapped_column(Boolean, default=False)
     calls_left_out: Mapped[int] = mapped_column(Integer, default=0)
+    # The standing order this run was started for; no foreign key, the order can go first.
+    order_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class AgentOrder(Base):
@@ -2722,6 +2731,8 @@ class AgentOrder(Base):
     permissions: Mapped[list] = mapped_column(JSONB)  # the most a run of this order may read with
     state: Mapped[str] = mapped_column(String(16), default="active")
     state_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # When an administrator stopped it: a stopped order goes 30 days after this (`app.agent.orders.purge`).
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     renewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
