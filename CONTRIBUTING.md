@@ -1,6 +1,6 @@
 # Contributing
 
-LoonInspect has shipped v1.2.0 and continues to evolve. Contributions are welcome,
+LoonInspect is released and continues to evolve. Contributions are welcome,
 with two things worth knowing up front.
 
 ## Open an issue first
@@ -68,7 +68,7 @@ Every PR must pass the same gates `main` enforces:
   checkout and use a separate environment as described in `backend/tests/conftest.py`.
   The tests run from that checkout, so they do not need to be packaged in the image.
   The job ends by running the browser smoke tests on the images it built
-  (`python3 tests/browser/run.py --ci-images`; README "Browser smoke tests"), and a failing
+  (`python3 tests/browser/run.py --ci-images`; [tests/browser/README.md](tests/browser/README.md)), and a failing
   test fails the job. `backend/tests/test_browser_smoke_pins.py` holds their two Playwright
   pins, the npm package and the runner's base image, to one release.
 
