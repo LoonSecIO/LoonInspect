@@ -931,10 +931,12 @@ def test_a_filevault_list_that_names_no_mac_is_written_with_how_many_did_not_rep
         checked = _check([off], _fact(kind, 1, "total", says=says))
         assert _texts(checked) == ["list_devices (call 1): none (total is 0; fileVaultNotReported is 4)"]
         assert checked.facts[0].coverage == {"fileVaultNotReported": 4}
-    assert _texts(_check([off], _fact("count", 1, "total", says="0"))) == ["list_devices (call 1): total 0 (fileVaultNotReported is 4)"]
+    counted = _check([off], _fact("count", 1, "total", says="0"))
+    assert _texts(counted) == ["list_devices (call 1): total 0 (fileVaultNotReported is 4)"]
     # Said when it is 0 too: every Mac reported, which is the clean bill.
     all_said = _call(1, "list_devices", _page([], total=0) | {"fileVaultNotReported": 0}, filevault="off")
-    assert _texts(_check([all_said], _fact("none", 1, "total"))) == ["list_devices (call 1): none (total is 0; fileVaultNotReported is 0)"]
+    checked = _check([all_said], _fact("none", 1, "total"))
+    assert _texts(checked) == ["list_devices (call 1): none (total is 0; fileVaultNotReported is 0)"]
 
 
 def test_how_many_did_not_report_filevault_is_a_count_an_answer_may_state() -> None:
