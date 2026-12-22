@@ -24,7 +24,7 @@ from app.core.auth import (
     revoke_all_sessions,
 )
 from app.core.bootstrap import create_account
-from app.core.context import system_actor_for
+from app.core.context import NO_CLIENT, reset_client, set_client, system_actor_for
 from app.core.database import get_db
 from app.core.permissions import Permission, Role
 from app.core.security import hash_password
@@ -260,8 +260,9 @@ async def update_account(
             events.append((AuditAction.ACCOUNT_ENABLED, {"email": account.email}))
 
     await db.commit()
-    await db.refresh(account, ["roles"])
 
+    # The records come straight after the commit, before anything that can fail: what is committed
+    # is recorded. Nothing here reads what the refresh below loads.
     if payload.display_name is not None and not events:
         events.append((AuditAction.ACCOUNT_UPDATED, {"changed": ["display_name"]}))
 
@@ -269,17 +270,25 @@ async def update_account(
         audit(action, target_type="account", target_id=account.id, **metadata)
     # One record for each order the disable ended, in the trail of the organization it lives in.
     # The disable stands whatever happens to these: `audit` logs a write it could not make
-    # ("audit write failed", with the action) and never raises.
+    # ("audit write failed", with the action) and never raises. A record in another organization's
+    # trail carries no address or browser of the administrator, who may have no place there; the
+    # request id stays, to join it to the disable.
     for organization, order_id in ended:
-        audit(
-            AuditAction.AGENT_ORDER_STOPPED,
-            target_type=ORDER_TARGET,
-            target_id=str(order_id),
-            actor=system_actor_for(organization),
-            reason=orders.ACCOUNT_DISABLED,
-            author_account_id=account.id,
-        )
+        elsewhere = set_client(NO_CLIENT) if organization != principal.tenant_id else None
+        try:
+            audit(
+                AuditAction.AGENT_ORDER_STOPPED,
+                target_type=ORDER_TARGET,
+                target_id=str(order_id),
+                actor=system_actor_for(organization),
+                reason=orders.ACCOUNT_DISABLED,
+                author_account_id=account.id,
+            )
+        finally:
+            if elsewhere is not None:
+                reset_client(elsewhere)
 
+    await db.refresh(account, ["roles"])
     return _to_out(account)
 
 

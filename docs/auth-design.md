@@ -204,6 +204,8 @@ A nullable unique `username` column now costs nothing. What actually needs decid
 
 Okta deprovision arrives as `PATCH {"active": false}` (some configs send DELETE — map both to deactivate, never hard-delete, per §3.1). The response must be synchronous and complete: set `status='disabled'`, **revoke all sessions**, and **revoke all API tokens**. A deprovisioned employee holding a valid session cookie or a personal API token is precisely the scenario SCIM was bought to prevent, and "we mark them disabled and they expire within the hour" is not an answer anyone accepts. Session revocation is a `DELETE` against §3.2's session table — trivial, but only if it's designed as part of deactivation rather than remembered later.
 
+The same holds for standing orders: today Settings › Accounts stops them in the disable's own transaction, by calling `end_for_account` (`agent/orders.py`, §4.11), so a disable from anywhere else has to call it too.
+
 **Also: SCIM-owned fields become read-only in our UI.** `external_source` already marks these accounts. Without the rule, an admin edits a display name locally, the next sync silently reverts it, and the UI looks broken rather than authoritative.
 
 **Safely additive later — don't build now:**

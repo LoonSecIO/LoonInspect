@@ -7127,7 +7127,8 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    `reason: administrator` and the author's label. A disable writes one `agent.order.stopped`
    for each order it ended, in that order's own organization, under the `system` actor, with
    `reason: account_disabled` and `author_account_id`; the account's own `account.disabled` is
-   in its home. An entry that cannot be written leaves `audit write failed`, with `audit_action`
+   in its home. A record in another organization carries the disable's `request_id`, and no
+   `ip` or `user_agent`. An entry that cannot be written leaves `audit write failed`, with `audit_action`
    `agent.order.stopped`, in the container log, and the disable and its stops stand. None holds a
    question, an answer or a value.
    A refusal writes no entry, and neither does a second stop. The worker writes
