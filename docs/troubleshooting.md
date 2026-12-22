@@ -6750,7 +6750,8 @@ file.
       it expired, or its author renewed it after a password change or reset made since this run
       began. The order's state and expiry say which. A renewal with no such change before it
       ends no run. A stopped order cannot be renewed: its author keeps the question again.
-    - `setting_off`: the organization's switch for standing orders is off. An administrator
+    - `setting_off`: the organization's switch for standing orders is off. This release does
+      not offer the switch. In one that does, an administrator
       turns **Standing orders** on under **Settings › Feature Flags** (§57 step 2), and the
       order runs at the worker's next pass.
     - `session_ended`: an administrator removed the author's second factor or passkeys on
@@ -6959,6 +6960,11 @@ running more than three minutes after its question, after a read of it. Report t
 
 ## 57. A standing order is not kept or renewed, or cannot be read or stopped
 
+**This release does not offer standing orders.** **Settings › Feature Flags** does not list
+their switch, a keep and a renewal are refused (step 2), and the worker runs none. The rest of
+this section is for a release that offers them, and for a copy that kept orders while it ran a
+development build.
+
 A standing order is a question the agent has just answered, kept by the person who asked it. Seven
 routes hold it, all under `/api/agent/orders`: keep (`POST`, with the answered run's `runId`), the
 caller's own list (`GET`), renew (`POST …/{id}/renew`), delete (`DELETE …/{id}`), an order's
@@ -6983,8 +6989,10 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
      carry the session's `X-CSRF-Token`. Reload the page and try again.
 2. **A keep or a renewal says something is off.** Each needs four things on, asked in this
    order, and the sentence names the first that is not:
-   - *Standing orders are off for this organization…* (409, `orders_off`): the **Standing
-     orders** switch on **Settings › Feature Flags** is off here, which is how it ships.
+   - *Standing orders are off. This release does not offer them.* (409, `orders_off`): nothing
+     turns them on here. In a release that offers them the sentence is *Standing orders are off
+     for this organization…*: the **Standing orders** switch on **Settings › Feature Flags** is
+     off here, which is how it ships.
      An administrator turns it on. Off, nothing is deleted: a person still lists their orders,
      reads their findings and deletes them, an administrator still lists and stops every order,
      and each order's 30 days keep counting. Turned on again, every order is as it was, and each
