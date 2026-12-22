@@ -618,6 +618,12 @@ person's own removal of a passkey holds no order.
 This ruling changes nothing for a person's own question. It does not read the switch for
 standing orders, and it is granted as before.
 
+Kyle, 2026-12-22, on what v1.8.0 ships of the agent (#1169). **Ask** ships, off for each
+organization until an administrator turns it on. Standing orders do not: their switch is not in
+the feature-flag registry, so nobody can turn them on, and the worker, a keep and a renewal take
+it for off whatever a stored row says. Where an entry above says that no agent has shipped, it
+speaks of its own day.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -855,7 +861,8 @@ A question refused for its length is not repeated in the refusal, and the card's
 shown to the person who asked. A person told the agent is busy with another person's question
 is told that and nothing more: not who asked, and not which run.
 
-A standing order's run is started by the standing orders' worker (`app/agent/worker.py`), every
+v1.8.0 does not offer standing orders, so none of what follows runs in it. A standing order's run
+is started by the standing orders' worker (`app/agent/worker.py`), every
 24 hours while the organization's switch is on, and holds the process's one place for the agent
 as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
 acting for the order's organization, from the order's own row, and its run reads no more than the

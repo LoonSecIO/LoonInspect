@@ -32,7 +32,7 @@ from app.api import agent as routes
 from app.core import outbox, run_grant
 from app.core.audit import audit_path_for
 from app.core.database import bound_tenant_id, session_for_tenant
-from app.core.feature_flags import AGENT_FLAG, AI_FEATURES_FLAG
+from app.core.feature_flags import AGENT_FLAG, AI_FEATURES_FLAG, FEATURE_FLAG_REGISTRY, WITHHELD_FLAGS
 from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.core.tenant_jobs import operational_tenant_ids
 from app.main import app
@@ -115,9 +115,11 @@ async def _clear(tenant_id: uuid.UUID = HOME) -> None:
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def worked(ready):
+async def worked(ready, monkeypatch):
     """Everything an order's run needs at home: `ready`'s switches, consent, card and connection,
-    and the orders' own switch. No order an earlier run left, and the worker starts fresh."""
+    and the orders' own switch, offered here and not in the build as it ships (`WITHHELD_FLAGS`).
+    No order an earlier run left, and the worker starts fresh."""
+    monkeypatch.setitem(FEATURE_FLAG_REGISTRY, run_grant.ORDER_SETTING, WITHHELD_FLAGS[run_grant.ORDER_SETTING])
     await _clear()
     await setting(True)
     worker.reset_for_tests()
@@ -280,8 +282,15 @@ async def _settled(task: asyncio.Task, within: float = 10.0) -> Any:
 
 # --- Off, and not due -----------------------------------------------------------------------------
 
+
+async def _withheld() -> None:
+    """The build as it ships. The organization's row still says on, as an earlier build stored it."""
+    del FEATURE_FLAG_REGISTRY[run_grant.ORDER_SETTING]  # `worked` put it there, and its end takes it for gone
+
+
 OFF = {
     "standing orders": lambda: setting(False),
+    "standing orders, withheld": _withheld,
     "Ask": lambda: _switch(AGENT_FLAG, False),
     "AI features": lambda: _switch(AI_FEATURES_FLAG, False),
     "the consent": lambda: _consent(False),
