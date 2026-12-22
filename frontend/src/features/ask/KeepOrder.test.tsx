@@ -94,6 +94,18 @@ describe.each(["en", "de"] as const)("keeping a question in %s", (locale) => {
     expect(paths(sent)).toEqual([LIST]);
   });
 
+  it("is taken back when the answer grows too old under a refusal, and the refusal's sentence stays", async () => {
+    await open({ locale, keep: () => ORDER_REFUSALS.person_limit });
+    press(words.keep);
+    await settle();
+    const said = text(screen.getByRole("alert"));
+    expect(buttons()).toEqual([words.keep]);
+    await act(() => vi.advanceTimersByTimeAsync(15 * 60_000));
+    expect(buttons()).toEqual([]);
+    expect(screen.queryByText(words.keepIntro)).toBeNull();
+    expect(text(screen.getByRole("alert"))).toBe(said);
+  });
+
   it.each(Object.keys(ORDER_REFUSALS) as (keyof typeof ORDER_REFUSALS)[])("says why it was refused: %s", async (word) => {
     const refusal = ORDER_REFUSALS[word];
     await open({ locale, keep: () => refusal });
