@@ -36,7 +36,13 @@ from app.core import run_grant
 from app.core.audit import AuditAction, audit_path_for
 from app.core.auth import MFA_ENROLMENT_REQUIRED
 from app.core.database import session_for_tenant
-from app.core.feature_flags import AGENT_FLAG, AGENT_STANDING_ORDERS_FLAG, AI_FEATURES_FLAG
+from app.core.feature_flags import (
+    AGENT_FLAG,
+    AGENT_STANDING_ORDERS_FLAG,
+    AI_FEATURES_FLAG,
+    FEATURE_FLAG_REGISTRY,
+    WITHHELD_FLAGS,
+)
 from app.core.tenancy import OPERATIONAL_TENANT_ID
 from app.main import app
 from app.models.schema import (
@@ -127,8 +133,14 @@ def _at(moment: str) -> datetime:
 # --- The organizations and the people -------------------------------------------------------------
 
 
+@pytest.fixture
+def offered(monkeypatch):
+    """The orders' switch as a registry key, which it is not in the build as it ships (`WITHHELD_FLAGS`)."""
+    monkeypatch.setitem(FEATURE_FLAG_REGISTRY, KEY, WITHHELD_FLAGS[KEY])
+
+
 @pytest_asyncio.fixture(loop_scope="session")
-async def on(people):
+async def on(people, offered):
     """The operational organization with everything a keep needs on: the orders' switch, the
     agent's, AI features and the AI-inference consent. No card: no route here calls a model. An
     order a stopped run of this file left goes first, so the limits have room."""
@@ -263,7 +275,7 @@ async def test_the_seven_requests_these_tests_send_are_the_seven_routes_the_appl
 # --- A. The whole path ---------------------------------------------------------------------------
 
 
-async def test_a_person_asks_keeps_lists_renews_reads_findings_and_deletes(ready, monkeypatch) -> None:
+async def test_a_person_asks_keeps_lists_renews_reads_findings_and_deletes(ready, offered, monkeypatch) -> None:
     """From a real question to a deleted order. The model server is the only stand-in."""
     await _switch(KEY, True)
     try:
@@ -403,15 +415,32 @@ async def test_the_switch_turned_on_through_its_own_route_is_the_one_the_grant_r
 # --- B. The switch -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("off", ["no row", "a row that says off"])
-async def test_with_standing_orders_off_keep_and_renew_answer_409_and_the_other_five_answer(on, off) -> None:
+async def test_the_build_as_it_ships_lists_no_switch_for_standing_orders_and_sets_none(on, monkeypatch) -> None:
+    await _switch(KEY, False)  # no row
+    monkeypatch.delitem(FEATURE_FLAG_REGISTRY, KEY)
+    records = _written()
+    async with signed_in(on.asker) as asker:
+        listed = {flag["key"] for flag in (await asker.get("/api/feature-flags")).json()}
+        assert AGENT_FLAG in listed and KEY not in listed
+        turned = await asker.patch(f"/api/feature-flags/{KEY}", json={"enabled": True})
+        assert _said(turned) == (404, {"detail": "Unknown feature flag"})
+    async with session_for_tenant(HOME) as db:
+        assert await db.scalar(select(FeatureFlag.key).where(FeatureFlag.key == KEY)) is None
+    assert _written() == records, "a refused switch left a record"
+
+
+@pytest.mark.parametrize("off", ["no row", "a row that says off", "a row that says on, withheld"])
+async def test_with_standing_orders_off_keep_and_renew_answer_409_and_the_other_five_answer(on, monkeypatch, off) -> None:
     async with signed_in(on.asker) as asker, signed_in(on.viewer) as viewer:
         mine = await _keep(asker, on.asker_id)
         await _differs(mine, on.asker_id)
         theirs = await _keep(viewer, on.viewer_id)
         fresh = await _run(on.asker_id)
 
-        await _switch(KEY, False)
+        if off == "a row that says on, withheld":  # the build as it ships, over a row an earlier build stored
+            monkeypatch.delitem(FEATURE_FLAG_REGISTRY, KEY)
+        else:
+            await _switch(KEY, False)
         if off == "a row that says off":
             async with session_for_tenant(HOME) as db:
                 db.add(FeatureFlag(key=KEY, enabled=False))
@@ -1391,7 +1420,7 @@ async def test_an_administrator_of_one_organization_neither_lists_nor_stops_anot
 # --- I. The text ---------------------------------------------------------------------------------
 
 
-async def test_a_kept_question_and_its_values_are_in_no_log_and_no_audit_record(ready, monkeypatch, caplog) -> None:
+async def test_a_kept_question_and_its_values_are_in_no_log_and_no_audit_record(ready, offered, monkeypatch, caplog) -> None:
     """A real question with a mark in it, answered from a record with a mark in its name. Each of
     the seven routes then runs, and neither mark is in a log line or an audit record."""
     asked, value, next_value = f"Which provider has {MARK}-ASKED?", f"{MARK}-VALUE", f"{MARK}-LATER"

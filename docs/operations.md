@@ -181,7 +181,7 @@ re-entry:
 
 ### Rotating ENCRYPTION_KEY
 
-1. Generate a new key (the one-liner in the README's Quick Start) and keep both keys where
+1. Generate a new key (the one-liner in [install.md](install.md#2-configure-environment-variables) step 2) and keep both keys where
    the first one lives.
 2. In `.env`, put the new key in `ENCRYPTION_KEY` and the old one in
    `ENCRYPTION_KEY_PREVIOUS`; `docker compose up -d`. From here every stored value opens
@@ -303,7 +303,7 @@ That checks the compression, not the SQL. The only test of a backup is a restore
 is §3 — run it once against a throwaway project (`docker compose -p looninspect-drill …`)
 and you will know, before you need to know. Start that project with `UPDATE_CHECK=false` in
 its environment: a drill is not an install. From v1.2.0 an instance whose update check is
-answered is counted as one (README, *Update notifications*), and a database restored from a
+answered is counted as one ([update-check.md](update-check.md)), and a database restored from a
 dump carries the source's update-check row with it, so the drill would ask as soon as that row
 says a check is owed.
 
@@ -709,7 +709,7 @@ Can't locate revision identified by 'aaaa0000ffff'
 ### The one-time volume-ownership fix
 
 Upgrading from a version before the container ran as uid 10001 needs a `chown` on the
-data volume; that note is in the README's "Upgrading an existing install" and still
+data volume; that note is in [install.md](install.md#upgrading-an-existing-install) and still
 applies once, to volumes created by those versions.
 
 ---
