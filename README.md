@@ -126,7 +126,7 @@ You should not have to read source code to learn this.
 | **Jamf's public patch catalog** | Requests for the list of titles and versions | On a schedule, once you connect Jamf Pro |
 | **LoonSec, update check** | [Five keys](docs/update-check.md) about this install, none about your fleet. LoonSec counts the check and gets no identifier. | Daily, on by default. `UPDATE_CHECK=false` stops it. |
 | **LoonSec, community sharing** | [Hashed app and OS keys with counts](docs/data-sharing.md), under a random ID. The counts add up to your fleet's size. No device rows, serials, hostnames or user names. | Daily, if you say yes. Setup asks with the box already ticked, so untick it to decline. |
-| **GitHub** | Requests for Fleet's public app catalog, which say nothing about you | Off by default |
+| **GitHub** | Requests for Fleet's public app catalog. They carry nothing about your fleet. | Off by default |
 | **An AI provider you choose** | What that feature needs, listed in a log you can read | Off by default |
 
 Two more requests happen only when a person asks: refreshing the macOS release feed, and **Check for Updates…** in the
@@ -139,7 +139,7 @@ Mac app.
 - **It changes nothing in Jamf Pro or on a Mac.** It will not deploy a patch for you.
 - **It is not a scanner, and it scores nothing itself.** It reports what the published data says about the build Jamf Pro
   reported. There is no EPSS.
-- **There is no SSO or SCIM yet.** People sign in with a password, plus an authenticator code or a passkey.
+- **There is no SSO or SCIM yet.** People sign in with a password, which an authenticator code can back up, or with a passkey.
 - **It sends no email.** An administrator sets each new account's first password.
 
 Some things are [ruled out for good](docs/v-never.md), with the reasons written down. The limits we have measured, such as
