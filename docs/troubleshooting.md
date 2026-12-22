@@ -124,7 +124,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **F** | §4 | Startup migration failed |
 | **G** | §4 | Something is still unreadable after the key and its key id are ruled out |
 | **H** | §5 | A corpus arrived, the tier is not `off`, and the pages do not answer from it |
-| **I** | §5 | The published corpus is refused, unreachable, or unchanging |
+| **I** | §5 | The published corpus is refused, unreachable, unchanging, or never arrives |
 | **J** | §6 | A refresh reporting no error leaves the Jamf Patch table empty |
 | **K** | §0 | Occasional `502`s from the proxy in front while the app is healthy |
 | **L** | §7 | Jamf Pro's callbacks never produce a request line |
@@ -851,8 +851,8 @@ is what a single-organization instance reads the moment sharing is turned off af
 library has arrived. The two checks are *what is this organization's tier* (step 1, a
 page) and *is a library installed* (step 2, a banner and then a log line), in that order —
 the tier is the cheaper question and the more common answer. A library that has never
-arrived at all is the ordinary reading before the production cutover rather than a fault,
-and step 2 ends with how to tell that apart from a broken exchange.
+arrived at all is the ordinary reading until this container's first exchange completes,
+and step 2 ends with what to check when exchanges complete and none arrives.
 
 1. **Grey, on every app — check the tier first.** Data sharing is what earns the library,
    in both directions: it arrives on the daily exchange, and it answers only for an
@@ -944,18 +944,17 @@ and step 2 ends with how to tell that apart from a broken exchange.
      printed beneath it (step 6) — or the exchanges are succeeding and naming no corpus
      at all, which is the paragraph below.
 
-   **Succeeding exchanges, no library, and nothing wrong.** An exchange that answers
-   without naming a corpus is silent by design, so this state is grey with no log line to
-   explain it. There is nothing to fix in the container. One state looks exactly like this
-   and is not it — an epoch this container holds and cannot read — so search the whole log
-   for `the stored vulnerability library could not be read` before you read this paragraph
-   as your answer. The published corpus reaches staging first, and **a customer's first
-   epoch arrives with the production cutover**; until then an instance pointed at
-   production reads *not assessed* for every app with the tier on, and that is the expected
-   reading rather than reportable state **H** — its exchanges read `failed` with a `403`
-   until the cutover, which is step 6's first row. Settings › Data Sharing is what
-   separates this from a broken exchange: rows reading `sent`, day after day, with no
-   library line beside them.
+   **Succeeding exchanges and no library.** The production service publishes a library
+   each day, and an instance on the default address receives it with its daily exchange, so
+   this is not the ordinary state there. No log line explains it: an exchange that answers
+   without naming a corpus is silent by design. Check two things. First, search the whole
+   log for `the stored vulnerability library could not be read`: an epoch this container
+   holds and cannot read looks exactly like this, and is reportable state **H**. Second,
+   check `SHARING_ENDPOINT`: a collector other than the default may publish no library,
+   which is a valid answer and nothing to fix in the container. If neither explains it,
+   and Settings › Data Sharing shows rows reading `sent` for more than a day with no
+   library line in the log, that is reportable state **I**. Rows reading `failed` are a
+   broken exchange instead: step 6.
 3. **A date is on the banner, and every app under it says *outside the corpus*.** Not the
    same fault as grey, and usually not a fault at all. The container stores each build's
    answer beside the build and re-judges when a new corpus arrives: the exchange that
@@ -1148,8 +1147,9 @@ not be read` lines, the tier shown on Settings › Data Sharing, the build (Sett
 Support), and `GET /api/catalog` — the response carries `corpusAsOf` beside the rows it
 describes, and a `null` there with the tier on is the defect. A `null` with the tier
 **off** is step 1, not a defect.
-**I.** The published corpus is refused, unreachable, or unchanging. Report the exact log
-line (it names the epoch and the state), the build, and roughly when it started.
+**I.** The published corpus is refused, unreachable, unchanging, or never arrives while
+exchanges read `sent`. Report the exact log line if there is one (it names the epoch and
+the state), the build, and roughly when it started.
 **M.** The exchange reads `failed` for a reason on the collector's side: a `400` or `413`,
 a `429` or `5xx` for more than a day, or a `403`/`404` from `api.next.loonsec.io`, the
 production collector. Report the reason printed under *Last exchange* (the same sentence is
@@ -6750,7 +6750,8 @@ file.
       it expired, or its author renewed it after a password change or reset made since this run
       began. The order's state and expiry say which. A renewal with no such change before it
       ends no run. A stopped order cannot be renewed: its author keeps the question again.
-    - `setting_off`: the organization's switch for standing orders is off. An administrator
+    - `setting_off`: the organization's switch for standing orders is off. This release does
+      not offer the switch. In one that does, an administrator
       turns **Standing orders** on under **Settings › Feature Flags** (§57 step 2), and the
       order runs at the worker's next pass.
     - `session_ended`: an administrator removed the author's second factor or passkeys on
@@ -6959,6 +6960,11 @@ running more than three minutes after its question, after a read of it. Report t
 
 ## 57. A standing order is not kept or renewed, or cannot be read or stopped
 
+**This release does not offer standing orders.** **Settings › Feature Flags** does not list
+their switch, a keep and a renewal are refused (step 2), and the worker runs none. The rest of
+this section is for a release that offers them, and for a copy that kept orders while it ran a
+development build.
+
 A standing order is a question the agent has just answered, kept by the person who asked it. Seven
 routes hold it, all under `/api/agent/orders`: keep (`POST`, with the answered run's `runId`), the
 caller's own list (`GET`), renew (`POST …/{id}/renew`), delete (`DELETE …/{id}`), an order's
@@ -6983,8 +6989,10 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
      carry the session's `X-CSRF-Token`. Reload the page and try again.
 2. **A keep or a renewal says something is off.** Each needs four things on, asked in this
    order, and the sentence names the first that is not:
-   - *Standing orders are off for this organization…* (409, `orders_off`): the **Standing
-     orders** switch on **Settings › Feature Flags** is off here, which is how it ships.
+   - *Standing orders are off. This release does not offer them.* (409, `orders_off`): nothing
+     turns them on here. In a release that offers them the sentence is *Standing orders are off
+     for this organization…*: the **Standing orders** switch on **Settings › Feature Flags** is
+     off here, which is how it ships.
      An administrator turns it on. Off, nothing is deleted: a person still lists their orders,
      reads their findings and deletes them, an administrator still lists and stops every order,
      and each order's 30 days keep counting. Turned on again, every order is as it was, and each
