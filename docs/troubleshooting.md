@@ -851,8 +851,8 @@ is what a single-organization instance reads the moment sharing is turned off af
 library has arrived. The two checks are *what is this organization's tier* (step 1, a
 page) and *is a library installed* (step 2, a banner and then a log line), in that order —
 the tier is the cheaper question and the more common answer. A library that has never
-arrived at all is the ordinary reading before the production cutover rather than a fault,
-and step 2 ends with how to tell that apart from a broken exchange.
+arrived at all is the ordinary reading until this container's first exchange completes,
+and step 2 ends with what to check when exchanges complete and none arrives.
 
 1. **Grey, on every app — check the tier first.** Data sharing is what earns the library,
    in both directions: it arrives on the daily exchange, and it answers only for an
@@ -944,18 +944,17 @@ and step 2 ends with how to tell that apart from a broken exchange.
      printed beneath it (step 6) — or the exchanges are succeeding and naming no corpus
      at all, which is the paragraph below.
 
-   **Succeeding exchanges, no library, and nothing wrong.** An exchange that answers
-   without naming a corpus is silent by design, so this state is grey with no log line to
-   explain it. There is nothing to fix in the container. One state looks exactly like this
-   and is not it — an epoch this container holds and cannot read — so search the whole log
-   for `the stored vulnerability library could not be read` before you read this paragraph
-   as your answer. The published corpus reaches staging first, and **a customer's first
-   epoch arrives with the production cutover**; until then an instance pointed at
-   production reads *not assessed* for every app with the tier on, and that is the expected
-   reading rather than reportable state **H** — its exchanges read `failed` with a `403`
-   until the cutover, which is step 6's first row. Settings › Data Sharing is what
-   separates this from a broken exchange: rows reading `sent`, day after day, with no
-   library line beside them.
+   **Succeeding exchanges and no library.** The production service publishes a library
+   each day, and an instance on the default address receives it with its daily exchange, so
+   this is not the ordinary state there. No log line explains it: an exchange that answers
+   without naming a corpus is silent by design. Check two things. First, search the whole
+   log for `the stored vulnerability library could not be read`: an epoch this container
+   holds and cannot read looks exactly like this, and is reportable state **H**. Second,
+   check `SHARING_ENDPOINT`: a collector other than the default may publish no library,
+   which is a valid answer and nothing to fix in the container. If neither explains it,
+   and Settings › Data Sharing shows rows reading `sent` for more than a day with no
+   library line in the log, that is reportable state **I**. Rows reading `failed` are a
+   broken exchange instead: step 6.
 3. **A date is on the banner, and every app under it says *outside the corpus*.** Not the
    same fault as grey, and usually not a fault at all. The container stores each build's
    answer beside the build and re-judges when a new corpus arrives: the exchange that
@@ -1148,8 +1147,9 @@ not be read` lines, the tier shown on Settings › Data Sharing, the build (Sett
 Support), and `GET /api/catalog` — the response carries `corpusAsOf` beside the rows it
 describes, and a `null` there with the tier on is the defect. A `null` with the tier
 **off** is step 1, not a defect.
-**I.** The published corpus is refused, unreachable, or unchanging. Report the exact log
-line (it names the epoch and the state), the build, and roughly when it started.
+**I.** The published corpus is refused, unreachable, unchanging, or never arrives while
+exchanges read `sent`. Report the exact log line if there is one (it names the epoch and
+the state), the build, and roughly when it started.
 **M.** The exchange reads `failed` for a reason on the collector's side: a `400` or `413`,
 a `429` or `5xx` for more than a day, or a `403`/`404` from `api.next.loonsec.io`, the
 production collector. Report the reason printed under *Last exchange* (the same sentence is
