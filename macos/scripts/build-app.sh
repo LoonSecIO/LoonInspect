@@ -13,8 +13,8 @@
 # app/static and build_info.json, migrations/, alembic.ini, docs/baseline-rules.yml. The backend's
 # locked runtime dependencies are exported from uv.lock by pinned native uv and installed on this
 # host, by the bundled Python, as macOS arm64 wheels checked against the lockfile's hashes.
-# Postgres goes to Contents/Resources/postgres. Needs Xcode's swift, node and npm (the image and
-# CI use node 22), uv 0.9.30, and the network for the pinned downloads (the runtimes, and the
+# Postgres goes to Contents/Resources/postgres. Needs Xcode's swift, uv 0.9.30, node and npm (the
+# image and CI use node 22) unless WEB_BUILD is set, and the network for the pinned downloads (the runtimes, and the
 # Sparkle release macos/shell/Package.resolved pins, which SwiftPM fetches and checks) and
 # the signature timestamps.
 #
@@ -22,6 +22,8 @@
 #   SIGN_IDENTITY=- macos/scripts/build-app.sh       # ad-hoc on purpose, with a Developer ID in the keychain
 #   BUILD_NUMBER=72.1 macos/scripts/build-app.sh     # the workflow's <run number>.<attempt>, for CFBundleVersion
 #                                                    # (macos/scripts/build-number.sh); unset, 0 and the UTC minute
+#   WEB_BUILD=/path/web macos/scripts/build-app.sh   # a web app web-build.sh already made from this commit, as the
+#                                                    # release workflow hands one on; unset, this makes its own
 #   SIGN_IDENTITY=- UPDATE_FEED_CONFIG=/path/walk.conf macos/scripts/build-app.sh
 #                                                    # another feed and a throwaway key, for a walk: ad-hoc only
 set -euo pipefail
@@ -63,7 +65,7 @@ thin_to_arm64() {
 }
 
 [ "$(uname -m)" = arm64 ] || die "this builds for Apple silicon only, and uname -m says $(uname -m)"
-for tool in swift swiftc node npm uv codesign lipo shasum git plutil hdiutil ditto otool vtool; do
+for tool in swift swiftc uv codesign lipo shasum git plutil hdiutil ditto otool vtool; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
 [ "$(uv --version | awk '{print $2}')" = "$UV_VERSION" ] ||
@@ -140,11 +142,17 @@ cp "$repo/docs/baseline-rules.yml" "$src/backend/docs/"
 fi
 rm -rf "$src/backend/app/static" "$src/backend/app/build_info.json"
 
-step "frontend: npm ci && npm run build, node $(node --version)"
-[ "$(node -p 'process.versions.node.split(".")[0]')" = 22 ] ||
-  echo "build-app: note: node $(node --version) here; the image and CI build the frontend with node 22" >&2
-(cd "$src/frontend" && npm ci --no-audit --no-fund --loglevel=error && npm run build >"$build/frontend-build.log" 2>&1) ||
-  die "the frontend build failed; its output is in $build/frontend-build.log"
+web=${WEB_BUILD:-}
+if [ -n "$web" ]; then
+  step "frontend: the web app already made in $web"
+else
+  web="$build/web"
+  step "frontend: npm ci && npm run build"
+  "$macos/scripts/web-build.sh" make "$src/frontend" "$web" "$commit"
+fi
+"$macos/scripts/web-build.sh" check "$web" "$commit"
+web_node=$(sed -n 's/^node //p' "$web/built.txt")
+echo "build-app: the web app was built with node $web_node"
 
 step "python: CPython $PYTHON_VERSION ($PYTHON_RELEASE), then the locked runtime dependencies"
 tar -xzf "$build/downloads/$PYTHON_ASSET" -C "$res"
@@ -166,7 +174,7 @@ thin_to_arm64 "$res/python"
 step "backend: laid out as the image's /app"
 mkdir -p "$res/backend" "$res/launcher"
 cp -R "$src/backend/app" "$src/backend/migrations" "$src/backend/alembic.ini" "$src/backend/docs" "$res/backend/"
-cp -R "$src/frontend/dist" "$res/backend/app/static"
+cp -R "$web/dist" "$res/backend/app/static"
 # Keep the backend stamp for update checks, and identify the bundle with the same values as About LoonInspect.
 "$py" -I - "$res/backend/app/build_info.json" "$(date -u +%Y.%m.%d)+${commit:0:7}" "$version" "$build_number" <<'PY'
 import json
@@ -262,7 +270,7 @@ cat >"$res/build-manifest.json" <<JSON
   "postgres": "zonky $POSTGRES_VERSION ($POSTGRES_SHA256)",
   "sparkle": "$sparkle_version ($sparkle_revision)",
   "requirements": "$(shasum -a 256 "$build/requirements.txt" | cut -d' ' -f1)",
-  "node": "$(node --version)",
+  "node": "$web_node",
   "signed_as": "$signed_as"
 }
 JSON
