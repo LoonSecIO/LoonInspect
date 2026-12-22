@@ -923,6 +923,32 @@ def test_a_zero_is_written_with_what_it_leaves_out(result, fact, text) -> None:
     assert _texts(checked) == [text] and checked.facts[0].coverage
 
 
+def test_a_filevault_list_that_names_no_mac_is_written_with_how_many_did_not_report() -> None:
+    """`list_devices` with `filevault` on or off holds how many of those Macs report neither. No Mac
+    off is no clean bill beside four that said nothing, so the check writes the two together."""
+    off = _call(1, "list_devices", _page([], total=0) | {"fileVaultNotReported": 4}, filevault="off")
+    for kind, says in (("none", None), ("none", "0")):
+        checked = _check([off], _fact(kind, 1, "total", says=says))
+        assert _texts(checked) == ["list_devices (call 1): none (total is 0; fileVaultNotReported is 4)"]
+        assert checked.facts[0].coverage == {"fileVaultNotReported": 4}
+    assert _texts(_check([off], _fact("count", 1, "total", says="0"))) == ["list_devices (call 1): total 0 (fileVaultNotReported is 4)"]
+    # Said when it is 0 too: every Mac reported, which is the clean bill.
+    all_said = _call(1, "list_devices", _page([], total=0) | {"fileVaultNotReported": 0}, filevault="off")
+    assert _texts(_check([all_said], _fact("none", 1, "total"))) == ["list_devices (call 1): none (total is 0; fileVaultNotReported is 0)"]
+
+
+def test_how_many_did_not_report_filevault_is_a_count_an_answer_may_state() -> None:
+    off = _call(1, "list_devices", _page([_mac(17)]) | {"fileVaultNotReported": 4}, filevault="off")
+    checked = _check([off], _fact("count", 1, "total", says="1"), _fact("count", 1, "fileVaultNotReported", says="4"))
+    # A total that is not zero leaves nothing unsaid: the count beside it is the model's to state.
+    assert _texts(checked) == ["list_devices (call 1): total 1", "list_devices (call 1): fileVaultNotReported 4"]
+    assert _refused(_check([off], _fact("count", 1, "fileVaultNotReported", says="0"))) == "mismatch"
+    # Any other list holds no such count, and its empty answer is written as before.
+    other = _call(1, "list_devices", _page([], total=0), site="Nowhere")
+    assert _texts(_check([other], _fact("none", 1, "total"))) == ["list_devices (call 1): none (total is 0)"]
+    assert not _check([other], _fact("count", 1, "fileVaultNotReported", says="0")).facts
+
+
 @pytest.mark.parametrize(
     "result",
     [
