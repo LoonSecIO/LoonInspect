@@ -48,7 +48,7 @@
 #           table of guards alone goes vacuously green the day someone rewrites
 #           the README, and prints a tick while checking nothing.
 #
-# SCOPE: README.md and backend/README.md. #87 found that backend/README.md carried
+# SCOPE: README.md, the three pages its detail moved to (DETAIL_PAGES), and backend/README.md. #87 found that backend/README.md carried
 # the exact same false claim class this check exists to prevent (fabricated
 # `webauthn`/`scim2-models` dependencies) while sitting entirely outside this
 # script's reach — a second storefront page, invisible to the machine. docs/
@@ -70,6 +70,13 @@ README=README.md
 BACKEND_README=backend/README.md
 [[ -f $README ]] || { echo "no $README at $(pwd)"; exit 2; }
 [[ -f $BACKEND_README ]] || { echo "no $BACKEND_README at $(pwd)"; exit 2; }
+# The README's detail, moved out of it on 2026-12-22 so the front page could be short. The claims
+# went with the words, so these are scanned as the README was; a missing one fails rather than
+# quietly scanning less.
+DETAIL_PAGES=(docs/install.md docs/network-security.md docs/update-check.md)
+for page in "${DETAIL_PAGES[@]}"; do
+  [[ -f $page ]] || { echo "no $page at $(pwd)"; exit 2; }
+done
 
 # The "What it does not do" section is where absences are named, so it is full of
 # the very words the guards look for ("No CVE or EPSS enrichment. No SCIM, no
@@ -83,7 +90,7 @@ SCANNED=$(
     skip && /^#/ { skip = 0 }
     !skip
   ' "$README"
-  cat "$BACKEND_README"
+  cat "$BACKEND_README" "${DETAIL_PAGES[@]}"
 )
 
 pass=0 armed=0 inert=0 failed=0
@@ -112,7 +119,7 @@ claim() {
 
   if [[ $claimed == no ]]; then
     if [[ $kind == anchor ]]; then
-      annotate "$id: neither README.md nor backend/README.md makes this anchor claim anymore. Anchors are what stop this check going vacuously green — restore the claim, or retire the row deliberately."
+      annotate "$id: neither README.md, its detail pages nor backend/README.md makes this anchor claim anymore. Anchors are what stop this check going vacuously green — restore the claim, or retire the row deliberately."
       ((failed++))
     else
       printf '  ----  %-13s not claimed\n' "$id"
@@ -126,7 +133,7 @@ claim() {
     printf '  ok    %-13s claimed, and backed by: %s\n' "$id" "$proof"
     ((pass++))
   else
-    annotate "$id: README.md or backend/README.md claims this and nothing in the codebase backs it. The proof that found nothing was: $proof${detail:+ — it said: $detail}"
+    annotate "$id: README.md, a detail page or backend/README.md claims this and nothing in the codebase backs it. The proof that found nothing was: $proof${detail:+ — it said: $detail}"
     ((failed++))
   fi
 }
