@@ -1071,13 +1071,29 @@ describe("text from outside, across a whole run", () => {
   });
 });
 
+describe("what the page offers under an answer", () => {
+  it("is drawn under a checked answer, and under no other ending", () => {
+    for (const [word, run] of Object.entries(ENDED_BY_WORD)) {
+      show(<RunView state={watched({ phase: "ended", run })} keep={<p>Offered</p>} />);
+      expect(screen.queryAllByText("Offered"), word).toHaveLength(word === "answered" ? 1 : 0);
+      cleanup();
+    }
+    show(<RunView state={watched({ phase: "running", run: RUNNING })} keep={<p>Offered</p>} />);
+    expect(screen.queryByText("Offered")).toBeNull();
+  });
+});
+
 describe("this folder's source", () => {
   const sources = import.meta.glob<string>("./*.{ts,tsx}", { query: "?raw", import: "default", eager: true });
-  const product = Object.entries(sources).filter(([path]) => !/\.test\.tsx?$|\/fixtures\.ts$|\/testing\.ts$/.test(path));
+  const product = Object.entries(sources).filter(([path]) => !/\.test\.tsx?$|\/(fixtures|orderFixtures|testing)\.ts$/.test(path));
 
   it("is read whole by this test", () => {
     expect(product.map(([path]) => path).sort()).toEqual(
-      ["./AskPage.tsx", "./RunView.tsx", "./Untrusted.tsx", "./api.ts", "./copy.ts", "./lastRun.ts", "./useAgentRun.ts"].sort()
+      [
+        "./AskPage.tsx", "./RunView.tsx", "./Untrusted.tsx", "./api.ts", "./copy.ts", "./lastRun.ts", "./useAgentRun.ts",
+        "./EveryOrder.tsx", "./Findings.tsx", "./KeepOrder.tsx", "./OrderParts.tsx", "./StandingOrders.tsx", "./ordersApi.ts", "./ordersCopy.ts",
+        "./useOrders.ts",
+      ].sort()
     );
   });
 
@@ -1101,6 +1117,10 @@ describe("this folder's source", () => {
       '"/settings/ai"',
       '"/settings/support"',
       "{`/devices/changes?changeId=${change}`}",
+      // The orders': a run by an id `ordersApi.ts` checked, and the page's own list.
+      "{`/ask/${runId}`}",
+      "{`/ask/${finding.runId}`}",
+      "{`/ask${YOURS}`}",
     ]);
     const found = product.flatMap(([path, source]) => [...source.matchAll(/\bto=("[^"]*"|\{[^}]*\}`?\}?)/g)].map((match) => [path, match[1]]));
     expect(found.length).toBeGreaterThan(6);
