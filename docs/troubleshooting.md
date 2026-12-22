@@ -124,7 +124,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **F** | §4 | Startup migration failed |
 | **G** | §4 | Something is still unreadable after the key and its key id are ruled out |
 | **H** | §5 | A corpus arrived, the tier is not `off`, and the pages do not answer from it |
-| **I** | §5 | The published corpus is refused, unreachable, or unchanging |
+| **I** | §5 | The published corpus is refused, unreachable, unchanging, or never arrives |
 | **J** | §6 | A refresh reporting no error leaves the Jamf Patch table empty |
 | **K** | §0 | Occasional `502`s from the proxy in front while the app is healthy |
 | **L** | §7 | Jamf Pro's callbacks never produce a request line |
