@@ -154,10 +154,8 @@ REFUSALS = {
         "Listing or stopping every standing order here needs the permission to change feature flags.",
     ),
     "no_order_here": (404, "No standing order in this organization has that id."),
-    "orders_off": (
-        409,
-        "Standing orders are off for this organization. An administrator turns them on under Settings › Feature Flags.",
-    ),
+    # While the switch is withheld (`WITHHELD_FLAGS`) nobody is sent to Settings for it.
+    "orders_off": (409, "Standing orders are off. This release does not offer them."),
     "agent_off": (409, "The agent is off for this organization. An administrator turns it on under Settings › Feature Flags."),
     "ai_off": (409, run.OUTCOMES["ai_off"][0]),
     "no_run": (404, orders.REFUSALS["no_run"]),
@@ -245,10 +243,10 @@ SAYS_IT_RUNS = "While it is on, each kept question is asked again every 24 hours
 
 
 @pytest.mark.asyncio
-async def test_the_switch_is_a_registry_key_and_the_grant_reads_the_same_text() -> None:
+async def test_this_build_withholds_the_switch_and_offered_it_is_the_row_the_grant_reads(monkeypatch) -> None:
     key = feature_flags.AGENT_STANDING_ORDERS_FLAG
     assert key == "agent_standing_orders" == run_grant.ORDER_SETTING, "the switch on the page is the row the grant reads"
-    entry = feature_flags.FEATURE_FLAG_REGISTRY[key]
+    entry = feature_flags.WITHHELD_FLAGS[key]
     assert entry["label"] == "Standing orders"
     # The worker asks a kept question again while the switch is on, and the sentence says so.
     assert SAYS_IT_RUNS in entry["description"] and "nothing asks a kept question again" not in entry["description"]
@@ -259,6 +257,11 @@ async def test_the_switch_is_a_registry_key_and_the_grant_reads_the_same_text() 
             return self.row
 
     db = Asked()
+    db.row = True  # as an earlier build may have left it
+    assert key not in feature_flags.FEATURE_FLAG_REGISTRY, "this build offers the switch"
+    assert await routes.switched_on(db) is False, "a stored row turned on what this build does not offer"
+
+    monkeypatch.setitem(feature_flags.FEATURE_FLAG_REGISTRY, key, entry)
     for row, on in ((True, True), (False, False), (None, False)):  # no row is off
         db.row = row
         assert await routes.switched_on(db) is on
@@ -844,7 +847,11 @@ def test_every_refusal_and_every_state_of_an_order_has_its_step_in_the_step_thro
 
     assert f"another {orders.LIFE.days} days" in path and f"newest {findings.KEPT} findings" in path
     assert findings.MISSES_TO_PAUSE == 3 and "three runs in a row" in path
-    switch = feature_flags.FEATURE_FLAG_REGISTRY[feature_flags.AGENT_STANDING_ORDERS_FLAG]["label"]
+    # While the switch is withheld the path says so before its first step, and no longer once it is offered.
+    key = feature_flags.AGENT_STANDING_ORDERS_FLAG
+    withheld = key in feature_flags.WITHHELD_FLAGS
+    assert ("**This release does not offer standing orders.**" in path.split(" 1. ", 1)[0]) is withheld
+    switch = (feature_flags.FEATURE_FLAG_REGISTRY | feature_flags.WITHHELD_FLAGS)[key]["label"]
     assert f"the **{switch}** switch on **Settings › Feature Flags**" in path
     # The step an order's refused run sends its reader to says where the same switch is.
     refused_run = re.sub(r"\s+", " ", runbook.split("\n## 55. ", 1)[1].split("\n## 56. ", 1)[0])
@@ -854,5 +861,6 @@ def test_every_refusal_and_every_state_of_an_order_has_its_step_in_the_step_thro
     said = design.split("*The switch.* The feature flag `agent_standing_orders`, read by its key.", 1)[1].split(
         "**Not here.**", 1
     )[0]
-    assert "The key is in the feature-flag registry and is off until an administrator turns it on" in said
+    assert ("This release does not offer it" in said) is withheld
+    assert "is off until an administrator turns it on under **Settings › Feature Flags**" in said
     assert "The routes that keep and renew an order read the same key." in said

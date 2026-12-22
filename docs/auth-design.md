@@ -835,10 +835,12 @@ row, not the account and not a session. A refused order is not marked by the gra
 and saying why is the worker's, and it pauses only the order its claim read: a renewal committed
 after the refusal stands, and the order runs at the next pass.
 
-*The switch.* The feature flag `agent_standing_orders`, read by its key. The key is in the
-feature-flag registry and is off until an administrator turns it on under **Settings › Feature
-Flags**; while it is off, every order's run is refused with `setting_off`. The routes that keep
-and renew an order read the same key. A person's own question does not read it.
+*The switch.* The feature flag `agent_standing_orders`, read by its key. This release does not
+offer it: the key is in `WITHHELD_FLAGS` and not in the feature-flag registry, so no page and no
+route turns it on, and the worker, a keep and a renewal take it for off whatever a stored row
+says. Offered, it is off until an administrator turns it on under **Settings › Feature Flags**;
+while it is off, every order's run is refused with `setting_off`. The routes that keep and renew
+an order read the same key. A person's own question does not read it.
 
 **Not here.** The page that shows a run is separate work. A grant lives in the memory of the
 process that runs its run, and the run's reads are made inside that process, so nothing here is

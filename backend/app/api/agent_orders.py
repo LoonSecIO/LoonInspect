@@ -8,11 +8,12 @@ Nothing here names either table, compares an answer or works out a permission.
 MCP connection's credential are refused, and a run's own grant reaches none of these. An
 administrator, for the list of every order and the stop, is whoever may change feature flags.
 
-**The switch.** `agent_standing_orders`, a registry key, off until an administrator turns it on.
-Off, a keep and a renewal answer 409, and so they do while the `agent` switch, AI features or the
-AI-inference consent is off. The other five routes read no switch: a person can always read and
-delete what they kept, and an administrator can always list and stop. No card is asked for, since
-none of these routes calls a model.
+**The switch.** `agent_standing_orders`. This build does not offer it (`WITHHELD_FLAGS`), so it reads
+as off. As a registry key it is off until an administrator turns it on. Off, a keep and a renewal
+answer 409, and so they do while the `agent` switch, AI features or the AI-inference consent is off.
+The other five routes read no switch: a person can always read and delete what they kept, and an
+administrator can always list and stop. No card is asked for, since none of these routes calls a
+model.
 
 **Not yours.** The database's policy knows the organization and not the person, so the modules
 take the account. Another person's order, another organization's and an id nobody holds answer
@@ -58,7 +59,7 @@ from app.core.ai import ai_features_enabled
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, lock_account_as_signed_in, require, require_session
 from app.core.database import get_db
-from app.core.feature_flags import AGENT_STANDING_ORDERS_FLAG
+from app.core.feature_flags import AGENT_STANDING_ORDERS_FLAG, FEATURE_FLAG_REGISTRY
 from app.core.permissions import Permission
 from app.core.sharing import get_or_create_settings
 from app.models.schema import FeatureFlag
@@ -81,7 +82,11 @@ SESSION_ONLY = "Only a signed-in session can keep, read or change a standing ord
 ORGANIZATION_CHANGED = "Your active organization changed. Reload the page, then try again."
 NOT_AN_ADMINISTRATOR = "Listing or stopping every standing order here needs the permission to change feature flags."
 NO_ORDER_HERE = "No standing order in this organization has that id."
-ORDERS_OFF = "Standing orders are off for this organization. An administrator turns them on under Settings › Feature Flags."
+ORDERS_OFF = (
+    "Standing orders are off for this organization. An administrator turns them on under Settings › Feature Flags."
+    if AGENT_STANDING_ORDERS_FLAG in FEATURE_FLAG_REGISTRY
+    else "Standing orders are off. This release does not offer them."
+)
 AI_OFF = OUTCOMES["ai_off"][0]
 
 # What an audit record calls an order.
@@ -204,7 +209,11 @@ def _held(principal: Principal) -> frozenset[str]:
 
 
 async def switched_on(db: AsyncSession) -> bool:
-    """The organization's `agent_standing_orders` switch. An absent row is off, as for every registry key."""
+    """The organization's `agent_standing_orders` switch, as a keep, a renewal and the worker read it. An
+    absent row is off, as for every registry key. While the key is not in the registry it is off whatever
+    a row says: nobody could turn off what an earlier build turned on."""
+    if AGENT_STANDING_ORDERS_FLAG not in FEATURE_FLAG_REGISTRY:
+        return False
     return bool(await db.scalar(select(FeatureFlag.enabled).where(FeatureFlag.key == AGENT_STANDING_ORDERS_FLAG)))
 
 

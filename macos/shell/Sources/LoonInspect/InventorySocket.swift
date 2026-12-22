@@ -66,6 +66,15 @@ enum InventorySocket {
             else { return }
             var value = read().rawValue
             _ = write(client, &value, 1)
+            // The caller asks the kernel whose socket this is, and macOS answers only while both ends are
+            // open. End the reply, then hold the connection until the caller hangs up, for a second at most.
+            shutdown(client, SHUT_WR)
+            let end = DispatchTime.now() + .seconds(1)
+            var hangup = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+            var ignored = [UInt8](repeating: 0, count: 256)
+            while DispatchTime.now() < end, poll(&hangup, 1, 100) >= 0 {
+                if hangup.revents != 0, Darwin.read(client, &ignored, ignored.count) <= 0 { break }
+            }
         }
         source.resume()
         return source

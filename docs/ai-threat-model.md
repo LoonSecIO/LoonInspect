@@ -627,6 +627,14 @@ entry in its own organization's trail, under the system actor. A password change
 removed second factor or passkeys, a lost membership and lost roles still pause an order until
 its author renews it.
 
+Kyle, 2026-12-22, on what v1.8.0 ships of the agent (#1169). **Ask** ships, off for each
+organization until an administrator turns it on. Standing orders do not: their switch is not in
+the feature-flag registry, so nobody can turn them on, and the worker, a keep and a renewal take
+it for off whatever a stored row says. Where an entry above says that no agent has shipped, it
+speaks of its own day. The daily token budget that the 2026-12-18 entry left open was set on
+2026-12-20: one organization's standing orders may use 1,000,000 input tokens in any 24 hours
+(`DAILY_TOKENS` in `backend/app/agent/worker.py`). A person's questions have no daily budget.
+
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
 This slot sends inventory labels to a local model. Its builder applies the existing model
@@ -864,7 +872,8 @@ A question refused for its length is not repeated in the refusal, and the card's
 shown to the person who asked. A person told the agent is busy with another person's question
 is told that and nothing more: not who asked, and not which run.
 
-A standing order's run is started by the standing orders' worker (`app/agent/worker.py`), every
+v1.8.0 does not offer standing orders, so none of what follows runs in it. A standing order's run
+is started by the standing orders' worker (`app/agent/worker.py`), every
 24 hours while the organization's switch is on, and holds the process's one place for the agent
 as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
 acting for the order's organization, from the order's own row, and its run reads no more than the
