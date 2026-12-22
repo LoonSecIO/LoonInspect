@@ -19,6 +19,7 @@ import pytest
 
 from app.agent import findings, orders, runs
 from app.api import agent_orders as routes
+from app.core.feature_flags import AGENT_STANDING_ORDERS_FLAG, FEATURE_FLAG_REGISTRY
 
 _ASK = Path(__file__).resolve().parents[3] / "frontend" / "src" / "features" / "ask"
 _ORDERS_COPY = (_ASK / "ordersCopy.ts").read_text()
@@ -26,8 +27,10 @@ _ASK_COPY = (_ASK / "copy.ts").read_text()
 _API = (_ASK / "ordersApi.ts").read_text()
 _PARTS = (_ASK / "OrderParts.tsx").read_text()
 _USE = (_ASK / "useOrders.ts").read_text()
+_OFFERED = (_ASK / "offered.ts").read_text()
 
 LANGUAGES = ("English", "German")
+OFFERED = AGENT_STANDING_ORDERS_FLAG in FEATURE_FLAG_REGISTRY
 
 
 def _language(copy: str, language: str) -> str:
@@ -61,6 +64,14 @@ def _listed(source: str, name: str) -> list[str]:
     """The strings of a list or a set the page keeps in code: `const NAME = [...]` or `new Set([...])`."""
     [inside] = re.findall(rf"^const {name}\b[^=]*= (?:new Set\()?\[(.*?)\]", source, re.M | re.S)
     return re.findall(r'"([^"]+)"', inside)
+
+
+# --- The build offers them, or it does not ------------------------------------------------------------
+
+
+def test_the_page_shows_standing_orders_exactly_when_the_server_lists_their_switch() -> None:
+    says = re.findall(r"^export const STANDING_ORDERS_OFFERED: boolean = (true|false);$", _OFFERED, re.M)
+    assert says == ["true" if OFFERED else "false"], "offered.ts and FEATURE_FLAG_REGISTRY disagree"
 
 
 # --- Every word has its sentence, and no sentence outlives its word ----------------------------------
@@ -98,7 +109,14 @@ def test_the_page_reads_every_kind_and_every_how_of_a_finding() -> None:
 
 
 def test_in_english_the_page_holds_only_the_two_sentences_it_shows_before_a_press_word_for_word() -> None:
-    assert _table(_ORDERS_COPY, "English", "refusals") == {word: routes.REFUSALS[word][1] for word in ("orders_off", "too_old")}
+    page = _table(_ORDERS_COPY, "English", "refusals")
+    # While the switch is withheld the server words `orders_off` for that, and the page shows no
+    # standing orders. The page keeps the sentence of a build that offers them.
+    server = {word: routes.REFUSALS[word][1] for word in ("orders_off", "too_old")}
+    if not OFFERED:
+        assert server["orders_off"] == "Standing orders are off. This release does not offer them."
+        server["orders_off"] = page["orders_off"]
+    assert page == server
     assert _table(_ORDERS_COPY, "English", "reasons") == _table(_ORDERS_COPY, "English", "outcomes") == {}
 
 

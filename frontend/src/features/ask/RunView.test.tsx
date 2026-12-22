@@ -1092,7 +1092,7 @@ describe("this folder's source", () => {
       [
         "./AskPage.tsx", "./RunView.tsx", "./Untrusted.tsx", "./api.ts", "./copy.ts", "./lastRun.ts", "./useAgentRun.ts",
         "./EveryOrder.tsx", "./Findings.tsx", "./KeepOrder.tsx", "./OrderParts.tsx", "./StandingOrders.tsx", "./ordersApi.ts", "./ordersCopy.ts",
-        "./useOrders.ts",
+        "./offered.ts", "./useOrders.ts",
       ].sort()
     );
   });

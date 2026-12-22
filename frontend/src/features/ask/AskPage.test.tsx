@@ -24,6 +24,13 @@ import { AppRoutes } from "@/routes";
 // so the only requests are the page's, and the route's own row and guards are the product's.
 vi.mock("@/features/auth/RequireAuth", async () => ({ RequireAuth: (await import("react-router")).Outlet }));
 vi.mock("@/App", async () => ({ App: (await import("react-router")).Outlet }));
+// Whether the build offers standing orders. These tests say it does, except where one says it does not.
+const build = vi.hoisted(() => ({ offered: true }));
+vi.mock("@/features/ask/offered", () => ({
+  get STANDING_ORDERS_OFFERED() {
+    return build.offered;
+  }
+}));
 
 interface Sent {
   method: string;
@@ -940,5 +947,45 @@ describe("standing orders on the page", () => {
     answer({ status: 200, body: { orders: [] } });
     await settle();
     expect(screen.queryByText(ORDERS.ANSWERED.question)).toBeNull();
+  });
+});
+
+describe("a build that does not offer standing orders", () => {
+  beforeEach(() => {
+    build.offered = false;
+    signIn(ADMINISTRATOR);
+    orders = { status: 200, body: { orders: [ORDERS.ANSWERED] } };
+  });
+  afterEach(() => {
+    build.offered = true;
+  });
+  /** No heading, button or sentence of theirs, and no request for one, whatever the server keeps. */
+  function nothingOfThem(): void {
+    for (const words of [askEnglish.orders.title, askEnglish.orders.everyTitle, askEnglish.orders.keepTitle, ORDERS.ANSWERED.question])
+      expect(screen.queryByText(words)).toBeNull();
+    expect(ofOrders).toEqual([]);
+  }
+
+  // A development build may have left the switch on, so it is tried on and off.
+  it.each([[["agent", "ai_features"]], [["agent", "ai_features", "agent_standing_orders"]]])("shows none on the empty page, with the switches %j", async (flags) => {
+    open("/ask", { flags });
+    await settle();
+    expect(box()).toBeTruthy();
+    nothingOfThem();
+  });
+
+  it("shows none while Ask is off", async () => {
+    open("/ask", { flags: ["ai_features", "agent_standing_orders"] });
+    await settle();
+    expect(screen.getByText(en.flagGate.areas.agent.offTitle)).toBeTruthy();
+    nothingOfThem();
+  });
+
+  it("offers no keep under an answer", async () => {
+    server = () => ({ status: 200, body: ANSWERED_COUNT });
+    open(`/ask/${ANSWERED_COUNT.id}`, { flags: ["agent", "ai_features", "agent_standing_orders"] });
+    await settle();
+    expect(screen.getByText(ANSWERED_COUNT.question)).toBeTruthy();
+    nothingOfThem();
   });
 });
