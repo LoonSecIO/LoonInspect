@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -8,6 +9,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import orders
+from app.api.agent_orders import TARGET as ORDER_TARGET
 from app.api.auth import _clear_second_step
 from app.core import mfa, passkeys
 from app.core.audit import AuditAction, audit
@@ -21,6 +24,7 @@ from app.core.auth import (
     revoke_all_sessions,
 )
 from app.core.bootstrap import create_account
+from app.core.context import system_actor_for
 from app.core.database import get_db
 from app.core.permissions import Permission, Role
 from app.core.security import hash_password
@@ -199,6 +203,7 @@ async def update_account(
     account = await _get_or_404(db, account_id)
     is_self = account.id == principal.account.id
     events: list[tuple[AuditAction, dict]] = []
+    ended: list[tuple[uuid.UUID, uuid.UUID]] = []
 
     if payload.display_name is not None:
         account.display_name = payload.display_name.strip()
@@ -241,6 +246,14 @@ async def update_account(
             # includes one being minted right now: it carries the generation this moves
             # past, so re-enabling the account does not bring it back either.
             await end_all_credentials(db, account.id)
+            # And every standing order the account holds ends, in every organization, in this
+            # transaction: enabled again, the account finds them stopped (docs/auth-design.md).
+            # The account row was read with no lock, and `end_all_credentials` moves it with a
+            # plain UPDATE of columns no key holds. A run that is starting holds its order's row,
+            # which the stop waits on, while its run row's reference to this account takes only
+            # FOR KEY SHARE on it, which neither of those blocks. A `lock=True` on the read above,
+            # or any FOR UPDATE of the account before this, would make those two wait on each other.
+            ended = await orders.end_for_account(db, account.id)
             events.append((AuditAction.ACCOUNT_DISABLED, {"email": account.email}))
         else:
             account.status = "active"
@@ -254,6 +267,18 @@ async def update_account(
 
     for action, metadata in events:
         audit(action, target_type="account", target_id=account.id, **metadata)
+    # One record for each order the disable ended, in the trail of the organization it lives in.
+    # The disable stands whatever happens to these: `audit` logs a write it could not make
+    # ("audit write failed", with the action) and never raises.
+    for organization, order_id in ended:
+        audit(
+            AuditAction.AGENT_ORDER_STOPPED,
+            target_type=ORDER_TARGET,
+            target_id=str(order_id),
+            actor=system_actor_for(organization),
+            reason=orders.ACCOUNT_DISABLED,
+            author_account_id=account.id,
+        )
 
     return _to_out(account)
 

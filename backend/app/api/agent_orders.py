@@ -56,7 +56,7 @@ from app.agent.run import AGENT_OFF, OUTCOMES
 from app.api.agent import switched_on as agent_switched_on
 from app.core.ai import ai_features_enabled
 from app.core.audit import AuditAction, audit
-from app.core.auth import Principal, current_principal, require, require_session
+from app.core.auth import Principal, current_principal, lock_account_as_signed_in, require, require_session
 from app.core.database import get_db
 from app.core.feature_flags import AGENT_STANDING_ORDERS_FLAG
 from app.core.permissions import Permission
@@ -324,6 +324,13 @@ async def keep_order(
 ) -> AgentOrderOut:
     """Keep an answered run of the caller's own as a standing order. The body is that run's id."""
     await _on(db)
+    # Under the author's account row, as a disable moves it: the keep comes wholly before a disable,
+    # which then stops the order it made (`orders.end_for_account`), or wholly after, and is refused.
+    # The organization's lock first. The worker holds it while its run's row is written, and that
+    # row's reference to the account waits on a FOR UPDATE of the account's row: a keep holding the
+    # row while it waited for the lock would deadlock with the worker.
+    await orders.lock(db)
+    await lock_account_as_signed_in(db, principal)
     try:
         order = await orders.keep(db, body.run_id, _author(principal))
     except orders.OrderRefused as refused:

@@ -6746,10 +6746,11 @@ file.
     the `system` actor and name the order and its author in their metadata. The standing orders'
     worker starts these runs (§57 step 7). A read refused part-way ends the run, which is not a
     miss; the order's next run is then refused before it starts (step 12).
-    - `order_ended`: its author deleted the order, an administrator stopped it, it was paused or
-      it expired, or its author renewed it after a password change or reset made since this run
-      began. The order's state and expiry say which. A renewal with no such change before it
-      ends no run. A stopped order cannot be renewed: its author keeps the question again.
+    - `order_ended`: its author deleted the order, an administrator stopped it or disabled its
+      author's account, it was paused or it expired, or its author renewed it after a password
+      change or reset made since this run began. The order's state and expiry say which. A renewal
+      with no such change before it ends no run. A stopped order cannot be renewed: its author
+      keeps the question again.
     - `setting_off`: the organization's switch for standing orders is off. An administrator
       turns **Standing orders** on under **Settings › Feature Flags** (§57 step 2), and the
       order runs at the worker's next pass.
@@ -6761,15 +6762,15 @@ file.
       each order. Setting a second factor up again does not lift the hold, and neither does
       waiting. The rest of step 2 does not apply, since an order's run has no session of its
       own: a sign-out, an organization switch and a session's lifetime stop no order.
-    - a reason of steps 3 to 6: the same fact, about the order's author. For `generation`, and
-      after a disabled account is enabled again, the order waits until its author signs in and
-      renews it. For `second_factor_owed`, the organization requires two-step sign-in and the
-      sign-in the order was kept or last renewed from does not answer that: it used no second
-      factor, or the author has since removed, on **My Account**, the passkey it used. The
-      author sets a second factor up (§20), signs in with it and renews the order. Where the
-      organization does not require two-step sign-in, the author's own removal of a passkey
-      stops no order. An administrator's removal reads `session_ended` (above) under either
-      policy; where two-step sign-in is required, a renewal from a sign-in with no second
+    - a reason of steps 3 to 6: the same fact, about the order's author. For `generation`, the
+      order waits until its author signs in and renews it. A disable on **Settings › Accounts**
+      stops the order instead (§57 step 7). For `second_factor_owed`, the organization requires
+      two-step sign-in and the sign-in the order was kept or last renewed from does not answer
+      that: it used no second factor, or the author has since removed, on **My Account**, the
+      passkey it used. The author sets a second factor up (§20), signs in with it and renews the
+      order. Where the organization does not require two-step sign-in, the author's own removal of
+      a passkey stops no order. An administrator's removal reads `session_ended` (above) under
+      either policy; where two-step sign-in is required, a renewal from a sign-in with no second
       factor then reads `second_factor_owed`.
 12. **A standing order's run did not start.** `docker compose logs app` has `standing order's run
     not started: …` with `reason`, `order_id`, `run_id` and `account_id`. The reasons are those of
@@ -7022,8 +7023,8 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    when that session was made, the account's credential generation and the read permissions its
    author holds now.
    - *No standing order of yours has that id.*: step 5.
-   - *An administrator stopped this standing order, so it cannot be renewed…* (409, `stopped`):
-     delete it, then keep the question again.
+   - *This standing order was stopped, by an administrator or when its account was disabled, so
+     it cannot be renewed…* (409, `stopped`): delete it, then keep the question again.
    - *Your roles here hold none of the read permissions…* (403, `no_read_permissions`): as in
      step 3.
    - *You have 3 standing orders here…* or *This organization has 10 standing orders…* (409): the
@@ -7083,10 +7084,9 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - *Paused: its last runs gave no answer that passed the check. Renew it to try again.*: three
      runs in a row ended without a checked answer. Its author renews it. The model server's own
      stops, the switches and a person's stop are not counted.
-   - *Paused: the password of the account that kept it was changed or reset, or the account
-     disabled, since it was kept or last renewed. Its author renews it from a new sign-in.*
-     (`generation`): the author's password was changed or reset, or the account disabled and
-     enabled again. Its author signs in and renews it.
+   - *Paused: the password of the account that kept it was changed or reset since it was kept or
+     last renewed. Its author renews it from a new sign-in.* (`generation`): the author's password
+     was changed or reset. Its author signs in and renews it.
    - *Paused: an administrator removed the second factor or the passkeys of the account that
      kept it, which ended the sign-in it was kept or last renewed from. Its author renews it
      from a new sign-in.* (`session_ended`): an administrator removed the author's second factor
@@ -7096,8 +7096,9 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
      and renews the order.* (`second_factor_owed`): two-step sign-in is required and the sign-in
      the order stands for did not use it (§55 step 11).
    - *Paused: the account that kept it is not active. Its author renews it once the account is
-     active again.* (`inactive`): an administrator disabled the account on **Settings ›
-     Accounts**. Enabled again, the author signs in and renews it.
+     active again.* (`inactive`): the account's row says it is not active, and no disable on
+     **Settings › Accounts** ended the order (a disable there stops it, below). Whoever changed the
+     row puts it back, then the author signs in and renews it.
    - *Paused: the account that kept it no longer holds a membership in this organization. Its
      author renews it once it holds one again.* (`membership`): the account lost its membership
      here. Whoever runs this deployment restores it, then the author renews it.
@@ -7106,6 +7107,12 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
      account. An administrator gives one back on **Settings › Accounts**, then the author renews
      it.
    - *Stopped by an administrator*: step 6.
+   - *Stopped: the account that kept it was disabled. Enabling the account again does not bring it
+     back; its author keeps the question again.*: an administrator disabled the author's account on
+     **Settings › Accounts**, which stops every order the account holds, in every organization, in
+     the same step. A run in progress then reads nothing more and writes nothing on the order. Once
+     the account is enabled again, its author deletes the order and keeps the question again.
+     Otherwise it is deleted, with its findings, 30 days after the disable.
    - active and not expired, and its run is refused part-way: §55 step 11.
 
    Each pause the worker writes has one `agent.order.paused` entry (step 9).
@@ -7117,7 +7124,12 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    `agent.order.created`, `agent.order.renewed`, `agent.order.deleted` and `agent.order.stopped`.
    Each has `agent_order` as its `target_type` and the order's id as its `target_id`. A keep adds
    the run's id, a keep and a renewal add the expiry and the read permissions, and a stop adds
-   `reason: administrator` and the author's label. None holds a question, an answer or a value.
+   `reason: administrator` and the author's label. A disable writes one `agent.order.stopped`
+   for each order it ended, in that order's own organization, under the `system` actor, with
+   `reason: account_disabled` and `author_account_id`; the account's own `account.disabled` is
+   in its home. An entry that cannot be written leaves `audit write failed`, with `audit_action`
+   `agent.order.stopped`, in the container log, and the disable and its stops stand. None holds a
+   question, an answer or a value.
    A refusal writes no entry, and neither does a second stop. The worker writes
    `agent.order.paused` when it pauses an order, under the `system` actor, with the same
    `target_type` and `target_id`: `reason` is `no_checked_answer` or the word its run's grant was

@@ -53,6 +53,7 @@ from app.models.schema import (
     OutboxDelivery,
     ShareLog,
 )
+from tests.agent.test_agent_orders_db import answered
 from tests.agent.test_agent_route_db import (
     ABSENT_BYTES,
     CARD,
@@ -269,6 +270,55 @@ def _one(items: list, what: str) -> Any:
     """The one item there should be: that there is exactly one is checked."""
     assert len(items) == 1, f"{len(items)} {what}, where one was due: {items}"
     return items[0]
+
+
+async def _answer(request) -> int | str:
+    """A request's status, or what it raised: an answer a check can compare, whichever it was."""
+    try:
+        return (await request).status_code
+    except Exception as fault:
+        return f"raised {type(fault).__name__}: {fault}"
+
+
+async def _blocked(task: asyncio.Task, *shapes: str) -> bool:
+    """Whether a statement matching every LIKE pattern in `shapes`, or with none an advisory lock,
+    comes to wait on a lock before `task` ends. Read from a session of its own, each time from a
+    fresh activity snapshot."""
+    if shapes:
+        matched = " AND ".join(f"query LIKE :shape{n}" for n in range(len(shapes)))
+        waiting = text(
+            "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname = current_database()"
+            f" AND wait_event_type = 'Lock' AND {matched})"
+        )
+    else:
+        waiting = text(
+            "SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+            " AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))"
+        )
+    shaped = {f"shape{n}": shape for n, shape in enumerate(shapes)}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + PATIENCE
+    async with session_for_tenant(HOME) as db:
+        while not task.done() and loop.time() < deadline:
+            await db.execute(text("SELECT pg_stat_clear_snapshot()"))
+            if await db.scalar(waiting, shaped):
+                return True
+            await asyncio.sleep(0.02)
+    return False
+
+
+def _disable(admin, account_id: str, status: str = "disabled"):
+    return admin.patch(f"/api/accounts/{account_id}", json={"status": status})
+
+
+async def _enabled(account_id: str) -> None:
+    """The account active again, on its row, whatever a test left."""
+    await change(update(Account).where(Account.id == account_id).values(status="active"))
+
+
+async def _findings_of(order_id: uuid.UUID, tenant_id: uuid.UUID = HOME) -> list[AgentFinding]:
+    async with session_for_tenant(tenant_id) as db:
+        return list((await db.scalars(select(AgentFinding).where(AgentFinding.order_id == order_id))).all())
 
 
 async def _settled(task: asyncio.Task, within: float = 10.0) -> Any:
@@ -593,6 +643,107 @@ async def test_an_administrator_s_stop_while_the_order_runs_is_kept(worked, monk
         before.ask_again,
     )
     assert await _tick() is False and len(await _runs_of(order_id)) == 1
+
+
+# --- An administrator's disable of the author, while a run starts or runs -------------------------
+
+
+async def test_a_disable_between_the_claim_and_the_grant_ends_the_order_and_its_run_records_nothing(worked, monkeypatch) -> None:
+    """The claim holds the order's row until it commits with the run's row, so the disable's stop
+    waits for it, then stops the order and clears the claim. What the run then comes to is not
+    written on the order, and the order never runs again."""
+    _stands_in(monkeypatch, answers())
+    async with signed_in(worked.asker) as browser:
+        order_id = await _order(browser)
+    before = await _row(order_id)
+    gate = Gate(monkeypatch)
+    ticking = asyncio.create_task(worker.tick(app))
+    try:
+        async with signed_in(worked.admin) as admin:
+            await asyncio.wait_for(gate.reached.wait(), PATIENCE)
+            disabling = asyncio.create_task(_answer(_disable(admin, worked.asker_id)))
+            waited = await _blocked(disabling, "UPDATE agent_orders %")
+            gate.go.set()
+            disabled = await _settled(disabling, PATIENCE)
+            await _settled(ticking, PATIENCE)
+    finally:
+        gate.go.set()
+        await _enabled(worked.asker_id)
+    assert waited, "the disable's stop did not wait for the claim on the order's row"
+    assert disabled == 200, disabled
+    after = await _row(order_id)
+    assert (after.state, after.state_reason, after.claimed_until) == (orders.STOPPED, orders.ACCOUNT_DISABLED, None)
+    assert (after.last_run_id, after.last_outcome, after.next_run_at, after.misses, after.ask_again) == (
+        before.last_run_id,
+        before.last_outcome,
+        before.next_run_at,
+        before.misses,
+        before.ask_again,
+    )
+    assert await _findings_of(order_id) == [] and _paused(order_id) == []
+    assert await _tick() is False and len(await _runs_of(order_id)) <= 1
+
+
+async def test_a_disable_while_the_order_runs_ends_it_and_the_run_records_nothing(worked, monkeypatch) -> None:
+    server = _stands_in(monkeypatch, held())
+    async with signed_in(worked.asker) as browser:
+        order_id = await _order(browser)
+    before = await _row(order_id)
+    ticking = asyncio.create_task(worker.tick(app))
+    try:
+        await asyncio.wait_for(server.reached.wait(), PATIENCE)
+        async with signed_in(worked.admin) as admin:
+            disabled = await _answer(_disable(admin, worked.asker_id))
+        server.go.set()
+        await _settled(ticking, PATIENCE)
+    finally:
+        server.go.set()
+        await _enabled(worked.asker_id)
+    assert disabled == 200, disabled
+    run = _one(await _runs_of(order_id), "runs of the order")
+    assert run.outcome is not None and run.outcome != orders.ANSWERED, "its read after the disable was refused"
+    after = await _row(order_id)
+    assert (after.state, after.state_reason, after.claimed_until) == (orders.STOPPED, orders.ACCOUNT_DISABLED, None)
+    assert (after.last_run_id, after.last_outcome, after.next_run_at, after.misses, after.ask_again) == (
+        before.last_run_id,
+        before.last_outcome,
+        before.next_run_at,
+        before.misses,
+        before.ask_again,
+    )
+    assert await _findings_of(order_id) == [] and _paused(order_id) == []
+    assert await _tick() is False and len(await _runs_of(order_id)) == 1
+
+
+async def test_a_keep_while_the_worker_starts_the_same_author_s_other_order_waits_for_it_and_both_finish(
+    worked, monkeypatch
+) -> None:
+    """The worker holds the organization's lock while its run's row is written, and that row's
+    reference to the author's account waits on any FOR UPDATE of the account's row. The keep takes
+    the lock before the row, so it waits for the worker holding nothing the worker needs."""
+    _stands_in(monkeypatch, answers())
+    async with signed_in(worked.asker) as browser:
+        due = await _order(browser)
+        async with session_for_tenant(HOME) as db:
+            run_id = await answered(db, worked.asker_id)
+        gate = Gate(monkeypatch)
+        ticking = asyncio.create_task(worker.tick(app))
+        keeping = None
+        try:
+            await asyncio.wait_for(gate.reached.wait(), PATIENCE)
+            keeping = asyncio.create_task(_answer(browser.post(ORDERS, json={"runId": str(run_id)}, headers=NAMED_HOME)))
+            waited = await _blocked(keeping)
+            gate.go.set()
+            kept = await _settled(keeping, PATIENCE)
+            ticked = await _settled(ticking, PATIENCE)
+        finally:
+            gate.go.set()
+            for task in (keeping, ticking):
+                if task is not None and not task.done():
+                    task.cancel()
+    assert waited, "the keep did not wait for the organization's lock the worker holds"
+    assert kept == 201, f"the keep did not finish: {kept}"
+    assert ticked is True and len(await _runs_of(due)) == 1, "the worker's start did not finish"
 
 
 async def test_while_a_person_s_question_holds_the_place_no_order_starts(worked, monkeypatch) -> None:
