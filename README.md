@@ -16,13 +16,6 @@ LoonInspect is built to answer those from a record instead of from memory. It re
 Jamf Pro, works out what changed since the last read, keeps the history, and sends each change to your SIEM as its own
 event. It installs nothing on the Macs it reports on, it is free, and you run it yourself.
 
-```mermaid
-flowchart LR
-  J["Jamf Pro"] -- "inventory, read-only" --> L["LoonInspect<br/>What changed?"]
-  L -- "each change, as an event" --> S["Your SIEM or webhook"]
-  L -- "every reading" --> H["A history you keep"]
-```
-
 This is one change, shortened, from a made-up Mac:
 
 ```json
