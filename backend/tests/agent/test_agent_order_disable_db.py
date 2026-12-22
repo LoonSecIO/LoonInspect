@@ -406,8 +406,11 @@ async def test_a_stop_record_that_cannot_be_written_is_logged_and_the_disable_st
     real = audit_module._audit_logger
     caplog.set_level(logging.ERROR, logger=audit_module.__name__)
     try:
-        monkeypatch.setattr(audit_module, "_audit_logger", lambda key: _Full() if key == str(elsewhere) else real(key))
-        async with signed_in(worked.admin) as admin:
+        # A client that answers an error with the 500 a browser gets, so a write that raised is told apart.
+        raw = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url=ORIGIN)
+        async with raw as admin:
+            await sign_in(admin, worked.admin)
+            monkeypatch.setattr(audit_module, "_audit_logger", lambda key: _Full() if key == str(elsewhere) else real(key))
             disabled = (await _disable(admin, worked.asker_id)).status_code
         monkeypatch.setattr(audit_module, "_audit_logger", real)
         async with session_for_tenant(HOME) as db:
