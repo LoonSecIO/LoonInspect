@@ -46,8 +46,15 @@ them, an example policy, and what has been run where.
 
 A preparation check is a snapshot. Only the installer performs the final check. The current
 candidate requires users to quit manually. The coordinated save/defer prompt, positive
-shutdown acknowledgement, interrupted-install recovery and multi-session validation remain
-in #1116.
+shutdown acknowledgement and multi-session validation remain in #1116.
+
+An installation that ends between the package's scripts leaves its reservation, and may leave the
+new files under the earlier receipt, which macOS writes last. For 30 minutes the reservation holds
+as if the installation were still running. After that the next `prepare-update`, installation or
+removal releases it once nothing of LoonInspect runs, and the app opens past it if its own signature
+is whole. Installing the same package again repairs the files and the receipt. A restart also
+releases it. This has run on fixtures only: an installation interrupted on a real Mac is still owed
+([below](#validation-still-required)).
 
 To keep updates with IT, deploy
 [LoonInspect-UpdateAuthority-MDM.mobileconfig](../profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig)
@@ -66,7 +73,7 @@ are still to be walked ([Validation still required](#validation-still-required))
 | looninspect-mgmt | Successful result |
 | --- | --- |
 | `status`, `verify` | Check receipt, app identity and build, ownership and helper signatures. Print `installed <build>`, or `absent` with exit 3 when absent. |
-| `preflight`, `prepare-update` | Print `ready` after checks. Neither command reserves, downloads or installs anything. |
+| `preflight`, `prepare-update` | Print `ready` after checks. Neither command reserves, downloads or installs anything. `prepare-update` releases a reservation left more than 30 minutes ago, and says so on standard error. |
 | `uninstall --dry-run` | List managed payload and receipt removal without making changes. |
 | `uninstall` | Remove verified managed payload and receipt. Print `removed` or `absent`. |
 

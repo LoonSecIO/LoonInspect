@@ -251,6 +251,101 @@ class FinishThatFails(unittest.TestCase):
         self.assertEqual(volume.gate.read_text(), "planted")
 
 
+class InterruptedInstallation(unittest.TestCase):
+    """#1116: an installation that ended between the package's scripts blocks neither the app nor the next one."""
+
+    OPEN = "/Applications/LoonInspect.app/Contents/MacOS/LoonInspect\n"
+    RELEASED = "looninspect-mgmt: Released the maintenance reservation of an installation that did not finish."
+
+    def left(self, volume, minutes):
+        volume.gate.mkdir(mode=0o755, exist_ok=True)
+        then = time.time() - minutes * 60
+        os.utime(volume.gate, (then, then))
+
+    def test_a_stranded_reservation_is_released_by_the_next_attempt(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        self.left(volume, 31)
+        result = volume.check("prepare-update", 0, "ready")
+        self.assertEqual(result.stdout, "ready\n")
+        self.assertTrue(result.stderr.startswith(self.RELEASED), result.stderr)
+        self.assertFalse(volume.gate.exists())
+        # The package's own check takes it over: released, then reserved again as this installation's.
+        self.left(volume, 31)
+        self.assertTrue(volume.check("begin").stderr.startswith(self.RELEASED))
+        self.assertLess(time.time() - volume.gate.stat().st_mtime, 60)
+        volume.check("finish")
+        self.left(volume, 31)
+        volume.check("uninstall", 0, "removed")
+        self.assertFalse(volume.gate.exists())
+
+    def test_a_reservation_that_may_still_be_in_use_is_kept(self):
+        volume = Volume(self)
+        volume.install(BUILD)
+        for minutes in (0, 29, -60):
+            for action, code in (("prepare-update", 75), ("begin", 75), ("uninstall", 75)):
+                with self.subTest(action=action, minutes=minutes):
+                    self.left(volume, minutes)
+                    before = volume.gate.stat().st_ino
+                    self.assertNotIn("Released", volume.check(action, code).stderr)
+                    self.assertEqual(volume.gate.stat().st_ino, before)
+        # Old, and LoonInspect is open: the app is what defers, and the reservation is left to a later attempt.
+        self.left(volume, 31)
+        (volume.root / "processes").write_text(self.OPEN)
+        for action in ("prepare-update", "begin", "uninstall"):
+            volume.check(action, 75, "LoonInspect or a bundled service is running.")
+            self.assertTrue(volume.gate.is_dir())
+        # Two that only look release nothing, and one anybody could have made is not the installer's.
+        (volume.root / "processes").write_text("/sbin/launchd\n")
+        for action in ("preflight", "uninstall --dry-run"):
+            volume.check(action, 75, "Maintenance already in progress.")
+        volume.gate.chmod(0o777)
+        volume.check("prepare-update", 75, "Maintenance already in progress.")
+        self.assertTrue(volume.gate.is_dir())
+
+    def test_the_same_package_repairs_what_it_left_before_its_receipt(self):
+        for name, receipt in (("over an earlier build", "10601.9.1"), ("on a Mac with none", None)):
+            with self.subTest(name):
+                volume = Volume(self)
+                volume.install(BUILD, receipt=False)
+                if receipt:
+                    volume.receipt.write_bytes(plistlib.dumps({"pkg-version": receipt}))
+                # Not an installation anyone may rely on, or remove by its receipt, until it is repaired.
+                volume.check("verify", 65)
+                volume.check("uninstall", 65)
+                volume.check("prepare-update", 0, "ready")
+                volume.check("begin")
+                volume.check("finish")
+                self.assertFalse(volume.gate.exists())
+
+    def test_what_is_not_wholly_this_package_is_still_refused(self):
+        volume = Volume(self)
+        volume.install(BUILD, receipt=False)
+        for name, spoil, mend in (
+            ("another build", lambda: volume.app_build("10601.11.1"), lambda: volume.app_build(BUILD)),
+            ("a signature that fails", (volume.root / "wrong-signature").touch, (volume.root / "wrong-signature").unlink),
+            ("a helper others can write to", lambda: volume.ctl.chmod(0o666), lambda: volume.ctl.chmod(0o755)),
+        ):
+            with self.subTest(name):
+                spoil()
+                volume.check("begin", 65)
+                volume.check("prepare-update", 65)
+                self.assertFalse(volume.gate.exists())
+                mend()
+        volume.check("begin")
+
+    def test_an_app_opened_while_it_was_being_replaced_fails_the_installation(self):
+        volume = Volume(self)
+        volume.check("begin")
+        volume.install(BUILD, receipt=False)
+        (volume.root / "processes").write_text(self.OPEN)
+        volume.check("finish", 75, "LoonInspect was opened while they were being replaced.")
+        self.assertFalse(volume.gate.exists())
+        (volume.root / "processes").write_text("/sbin/launchd\n")
+        volume.check("begin")
+        volume.check("finish")
+
+
 class SigningRequirement(unittest.TestCase):
     """signature() in main.swift: every payload is held to the team's Developer ID, not to its name alone."""
 

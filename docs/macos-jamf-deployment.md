@@ -417,11 +417,19 @@ Each tool prints one sentence and an exit status.
 | 77 | Not run as `root`. | step 2 |
 
 **A reservation left behind.** An installation interrupted between the package's two scripts leaves
-the reservation folder. LoonInspect then refuses to open, and `prepare-update` answers 75 at every
-run: *Maintenance already in progress. Retry after the installer finishes.* No tool clears it:
-recovery from an interrupted installation is **Not yet available**
-([#1116](https://github.com/LoonSecIO/LoonInspect/issues/1116)). §53, step 3, is to confirm that no
-installation is running, restart the Mac, then check the receipt and the app. **Not walked.**
+the reservation folder. For 30 minutes LoonInspect refuses to open and `prepare-update` answers 75:
+*Maintenance already in progress. Retry after the installer finishes.* From then on the policy's
+next run clears it by itself: `prepare-update`, or the package's own check, releases the
+reservation once LoonInspect is closed in every session, with this line in the log:
+
+`looninspect-mgmt: Released the maintenance reservation of an installation that did not finish. Check /var/log/install.log for that one.`
+
+People can open LoonInspect again after the same 30 minutes, if the interruption left the app whole.
+macOS writes the receipt last, so such a Mac can have the new app under the earlier receipt. `verify`
+then answers 65, and installing the same package again repairs it. **LoonInspect build** already
+reads the new build there, so the Mac leaves the install group unrepaired: find it by its failed
+policy run, not by the group. What the tools do: **Ran**, on fixtures. An installation interrupted
+on a real Mac: **Not walked.**
 
 ## Going back, removal and reinstalling
 
@@ -468,8 +476,8 @@ Each person's data stays in place. **Not walked.**
 - A signed package to download, and the identity it is signed with
   ([#1117](https://github.com/LoonSecIO/LoonInspect/issues/1117),
   [#1114](https://github.com/LoonSecIO/LoonInspect/issues/1114)).
-- Asking people to save and quit, the app's confirmation that it has shut down, recovery from an
-  interrupted installation, and installation with several people logged in
+- Asking people to save and quit, the app's confirmation that it has shut down, and installation
+  with several people logged in
   ([#1116](https://github.com/LoonSecIO/LoonInspect/issues/1116)).
 - An attribute, or a `looninspectctl` query, for whether a Mac's copy is managed
   ([#1168](https://github.com/LoonSecIO/LoonInspect/issues/1168)).

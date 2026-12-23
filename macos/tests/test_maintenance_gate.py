@@ -1,4 +1,5 @@
-"""The app refuses to open while the installer's maintenance gate exists (#1116).
+"""The app refuses to open while the installer's maintenance gate exists, and opens past one that an
+installation left behind (#1116).
 
 The installer reserves the gate before it checks every session, so a launch either finds the gate or is
 already visible to that check. This compiles the opening of the app's own main.swift, up to the end of
@@ -7,8 +8,11 @@ passes an argument, so the alert a plain launch shows is never opened. No servic
 """
 
 import os
+import plistlib
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -16,6 +20,8 @@ MAC = Path(__file__).resolve().parents[1]
 SOURCE = MAC / "shell/Sources/LoonInspect/main.swift"
 GATE = "/private/var/run/io.loonsec.looninspect.maintenance"
 END = "    exit(75)\n}\n"
+# Who has to own a gate before the app opens past it. The installer is root, and this test is not.
+OWNER = "gate.st_uid == 0"
 SENTENCE = (
     "LoonInspect is waiting for Mac maintenance to finish. Retry after installation or removal. "
     "If this persists, ask IT to check the installer log.\n"
@@ -50,13 +56,22 @@ class MaintenanceGate(unittest.TestCase):
         if cls.launch is None and cls.refusal is None:
             head, _ = opening()
             main = cls.root / "main.swift"
-            main.write_text(head.replace(f'"{GATE}"', f'"{cls.gate}"') + 'print("started")\n')
+            head = head.replace(f'"{GATE}"', f'"{cls.gate}"') + 'print("started")\n'
+            assert head.count(OWNER) == 1, "the app no longer asks who owns the gate the way this test replaces it"
+            main.write_text(head)
             built = cls.root / "launch"
-            compiled = subprocess.run(
-                ["swiftc", "-module-cache-path", cls.root / "cache", main, "-o", built], capture_output=True, text=True
-            )
+
+            def compile_to(output):
+                return subprocess.run(
+                    ["swiftc", "-module-cache-path", cls.root / "cache", main, "-o", output], capture_output=True, text=True
+                )
+
+            compiled = compile_to(built)
             if compiled.returncode == 0:
                 cls.launch = built
+                main.write_text(head.replace(OWNER, f"gate.st_uid == {os.geteuid()}"))
+                compiled = compile_to(cls.root / "launch-as-installer")
+                assert compiled.returncode == 0, compiled.stderr
             else:
                 cls.refusal = (
                     "The opening of the app's main.swift, up to the end of its gate check, no longer compiles alone. "
@@ -129,6 +144,66 @@ class MaintenanceGate(unittest.TestCase):
         # Only "no such file" lets a launch through. Any other answer is treated as a gate.
         self.run_folder.chmod(0o000)
         self.assert_refused()
+
+    # --- a gate an installation left behind ------------------------------------------------------
+
+    def opened_by(self, program):
+        return subprocess.run([program, "--headless"], capture_output=True, text=True, timeout=20)
+
+    def assert_answer(self, program, opens):
+        result = self.opened_by(program)
+        expected = (0, "started\n", "") if opens else (75, "", SENTENCE)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
+
+    def age(self, minutes):
+        then = time.time() - minutes * 60
+        os.utime(self.gate, (then, then))
+
+    def test_a_gate_older_than_any_installation_no_longer_holds_a_launch(self):
+        self.launcher()
+        owned = self.root / "launch-as-installer"
+        self.gate.mkdir(mode=0o755)
+        # A gate dated in the future says nothing about its age, so it holds.
+        for minutes, opens in ((0, False), (29, False), (31, True), (24 * 60, True), (-60, False)):
+            with self.subTest(minutes=minutes):
+                self.age(minutes)
+                self.assert_answer(owned, opens)
+
+    def test_only_the_installers_own_folder_is_ever_opened_past(self):
+        self.launcher()
+        owned = self.root / "launch-as-installer"
+        self.gate.mkdir(mode=0o755)
+        self.age(31)
+        if os.geteuid() != 0:
+            self.assert_answer(self.launcher(), False)  # not root's
+        self.gate.chmod(0o777)
+        self.assert_answer(owned, False)
+        self.gate.rmdir()
+        self.gate.write_text("")
+        self.age(31)
+        self.assert_answer(owned, False)
+
+    def test_an_app_that_is_not_as_it_was_signed_does_not_open_past_it(self):
+        self.launcher()
+        app = self.root / "Signed.app"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/Resources").mkdir()
+        program, resource = app / "Contents/MacOS/Signed", app / "Contents/Resources/server"
+        shutil.copy2(self.root / "launch-as-installer", program)
+        resource.write_text("as signed")
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "test.gate", "CFBundleExecutable": "Signed"}))
+        subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, capture_output=True)
+        self.gate.mkdir(mode=0o755)
+        self.age(31)
+        self.assert_answer(program, True)
+        # What an installation that stopped half way leaves: this program, and a file of another build.
+        resource.write_text("of another build")
+        self.assert_answer(program, False)
+
+    def test_the_app_and_the_management_tool_agree_on_how_old_that_is(self):
+        head, _ = opening()
+        self.assertIn("age >= 30 * 60", head)
+        self.assertIn("let strandedAfter: TimeInterval = 30 * 60\n", (MAC / "mgmt/main.swift").read_text())
 
 
 if __name__ == "__main__":
