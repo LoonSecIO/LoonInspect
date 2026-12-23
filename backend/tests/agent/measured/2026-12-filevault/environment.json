@@ -1,0 +1,46 @@
+{
+ "caps": {
+  "input_tokens": 100000,
+  "model_calls": 8,
+  "reasoning_effort": "none",
+  "reply_tokens": 1024,
+  "seconds": 120.0,
+  "temperature": 0.0,
+  "token_margin": 10000,
+  "tool_calls": 16
+ },
+ "definitions": {
+  "all": {
+   "bytes": 18737,
+   "sha256": "b1f002fce829842d6a337861b45e16106927dd7d9176517e1f09897f7d285c86",
+   "tools": 22
+  },
+  "viewer": {
+   "bytes": 13839,
+   "sha256": "2af8e1db529cb94efac5ea0032dac69b672d44bc73e46b1f11f785eb636fa737",
+   "tools": 13
+  }
+ },
+ "head": "c6249993",
+ "instructions": {
+  "bytes": 3320,
+  "sha256": "8c4fd6f5ebf92f5efe83718091a4f2b38550b3dabe2d6b5cc9fcb871b0608a66"
+ },
+ "machine": {
+  "chip": "Apple M4 Max",
+  "macos": "27.3",
+  "memory_gb": 64,
+  "model": "Mac16,6"
+ },
+ "models": {
+  "qwen3.8:27b-mlx": {
+   "bytes": 18174721847,
+   "digest": "5642e97495e1"
+  },
+  "qwen4:35b-a3b-nvfp4": {
+   "bytes": 35891786705,
+   "digest": "3586b16b4539"
+  }
+ },
+ "ollama": "0.40.25"
+}

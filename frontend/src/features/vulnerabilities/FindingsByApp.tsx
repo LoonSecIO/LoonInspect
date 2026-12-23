@@ -23,7 +23,8 @@ import { findingsCopy } from "./findingsCopy";
  * `builds` draws them, so the build list's own columns and row actions are the page's and not a
  * second copy here.
  *
- * The route orders by Macs and has no order for exposure, so that is this list's order.
+ * The list asks for the route's exposure order, which the hint spells out: on KEV first, then the
+ * most findings, then the most Macs.
  */
 
 const TOP = 10;
@@ -60,9 +61,10 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
   const [open, setOpen] = useState<Record<string, Builds>>({});
   const bands = query.severities.join(",");
   const hasKev = query.hasKev;
+  const hasFindings = query.hasFindings;
   // A moved filter starts at its first page with every row closed. Adjusted during the render that
   // moved it and not from an effect, so the last filter's rows never paint as this one's (#479).
-  const filter = JSON.stringify([bands, hasKev, search, scope ?? null]);
+  const filter = JSON.stringify([bands, hasKev, hasFindings, search, scope ?? null]);
   const [seen, setSeen] = useState(filter);
   if (seen !== filter) { setSeen(filter); setPage(1); setOpen({}); }
   const at = expanded ? page : 1;
@@ -72,12 +74,12 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
     let cancelled = false;
     const timer = setTimeout(() => {
       listApplications({ q: search.trim() || undefined, deviceScope: scope, severities: bands ? (bands.split(",") as RiskSeverity[]) : [],
-        hasKev, page: at, pageSize: expanded ? PAGE : TOP })
+        hasKev, hasFindings, order: "exposure", page: at, pageSize: expanded ? PAGE : TOP })
         .then((value) => { if (!cancelled) setRead({ key, value }); })
         .catch(() => { if (!cancelled) setRead({ key, value: "failed" }); });
     }, TYPING_MS);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [key, search, scope, bands, hasKev, at, expanded]);
+  }, [key, search, scope, bands, hasKev, hasFindings, at, expanded]);
 
   // An answer read under another filter or page is not this one's.
   const current = read !== null && read.key === key ? read.value : null;
@@ -163,9 +165,6 @@ export function AppsWithFindings({ query, search, scope, buildTotal, narrowed, h
           </tbody>
         </table>
       </div>
-
-      {/* Only the unnarrowed list can miss an app this way: a band or KEV is an exact question to the route. */}
-      {list !== null && !narrowed && <p className="text-sm text-muted-foreground">{short.appsRule}</p>}
 
       {expanded && (
         <div className="flex items-center gap-3 text-sm">

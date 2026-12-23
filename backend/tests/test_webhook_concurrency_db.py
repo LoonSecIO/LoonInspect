@@ -367,14 +367,15 @@ async def test_busy_delivery_records_no_failure_alarm(db, connection, jamf, monk
     assert "run.failed" not in await _events(db, run.id)
 
 
-async def test_deadline_during_run_started_log_closes_only_its_committed_row(db, connection, jamf, monkeypatch):
+async def test_deadline_during_run_started_log_closes_only_its_committed_row(db, connection, jamf, monkeypatch, deadlines):
     from app.core import runs
 
-    monkeypatch.setattr(settings, "webhook_timeout_seconds", 0.1)
+    monkeypatch.setattr(settings, "webhook_timeout_seconds", _PRE_COMMIT_BUDGET_SECONDS)
     original = runs.log
 
     async def stalled(session, run, level, message, **fields):
         if message == "run started":
+            await deadlines.spend(_PRE_COMMIT_BUDGET_SECONDS)
             await asyncio.Event().wait()
         await original(session, run, level, message, **fields)
 
@@ -397,7 +398,7 @@ async def test_slow_close_events_cannot_undo_the_terminal_verdict(db, connection
     assert run.status == "succeeded" and run.devices_processed == 1
 
 
-async def test_real_socket_sign_in_obeys_the_route_budget(db, connection, monkeypatch):
+async def test_real_socket_sign_in_obeys_the_route_budget(db, connection, monkeypatch, deadlines):
     from app.mdm.jamf.client import JamfClient
 
     connected, closed = asyncio.Event(), asyncio.Event()
@@ -406,6 +407,8 @@ async def test_real_socket_sign_in_obeys_the_route_budget(db, connection, monkey
         try:
             await reader.read(4096)
             connected.set()
+            # The sign-in has arrived and gets no answer: the route's budget ends here.
+            await deadlines.spend(_PRE_COMMIT_BUDGET_SECONDS)
             await reader.read()
         finally:
             writer.close()
@@ -416,9 +419,11 @@ async def test_real_socket_sign_in_obeys_the_route_budget(db, connection, monkey
     port = server.sockets[0].getsockname()[1]
     socket_client = JamfClient(f"http://127.0.0.1:{port}", "id", "secret")
     monkeypatch.setattr(service, "get_mdm_client", lambda conn: socket_client)
-    monkeypatch.setattr(settings, "webhook_timeout_seconds", 0.2)
+    monkeypatch.setattr(settings, "webhook_timeout_seconds", _PRE_COMMIT_BUDGET_SECONDS)
     try:
-        async with server, asyncio.timeout(3):
+        # No deadline of the test's own here: `spend` would move it too. `_post` gives up
+        # after its own patience, so a sign-in the budget does not end still fails the test.
+        async with server:
             response = await _post(connection.id, "1")
             assert response.status_code == 502 and connected.is_set()
             await asyncio.wait_for(closed.wait(), 1)

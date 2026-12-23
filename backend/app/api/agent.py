@@ -22,10 +22,13 @@ model call, whatever the name answers later. A call to a pinned address uses no 
 environment. Nothing here judges an address, and no sentence that names the card's address is
 stored on a run or shown to the person who asked.
 
-**One at a time.** One run on a pod and no queue: the next person is told to wait.
+**One at a time.** One run on a pod and no queue: the next person is told to wait. A standing
+order's run (`app.agent.worker`) holds the same place, and whoever asks meanwhile, its author
+included, is told the same: the agent is answering another question.
 
-**Who reads a run.** The person who asked, in the organization they asked in. Another person's
-run, another organization's and an id nobody holds answer the same 404. A stored answer is refused
+**Who reads a run.** The person who asked, in the organization they asked in. A standing order's
+run is its author's, who reads and stops it here as their own. Another person's run, another
+organization's and an id nobody holds answer the same 404. A stored answer is refused
 to its own asker once they hold fewer permissions than it was read with.
 
 **Refusals.** Each has a status, a sentence a person reads (`detail`) and a word for a page
@@ -303,6 +306,7 @@ def _record_end(grant: run_grant.RunGrant, outcome: str, counts: Counts | None =
         email=grant.email,
         model_calls=counts.model_calls if counts else 0,
         tool_calls=counts.tool_calls if counts else 0,
+        order_id=grant.order_id,
     )
 
 
