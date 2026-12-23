@@ -38,12 +38,18 @@ from tests.soft_passkey import SoftPasskey, b64, unb64
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
     pytest.mark.asyncio(loop_scope="session"),
+    # fido2 warns where app.core.passkeys calls it in a way its next major version refuses.
+    pytest.mark.filterwarnings(r"error::DeprecationWarning:app\.core\.passkeys"),
 ]
 PASSWORD = "passkey-test-password"
 ADMIN, VIEWER, OTHER = (f"passkey-{who}@example.com" for who in ("admin", "viewer", "other"))
 ORIGIN = "https://passkeys.example.com"
 HOST = "passkeys.example.com"
 OPTIONS, SIGN_IN, MINE = "/api/auth/login/passkey/options", "/api/auth/login/passkey", "/api/auth/passkeys"
+# What the client data says when the page was inside another site's, and two answers no browser signs: `topOrigin`
+# is written only beside `crossOrigin: true` (WebAuthn Level 3, §5.8.1).
+FRAMED = ({"cross_origin": True}, {"cross_origin": True, "top_origin": "https://portal.example.net"})
+TOP_ALONE = ({"top_origin": "https://portal.example.net"}, {"cross_origin": None, "top_origin": ORIGIN})
 
 
 async def _set_policy(word: str) -> None:
@@ -242,6 +248,35 @@ async def test_an_answer_for_another_origin_or_host_or_without_verification_is_r
         assert "loon_session" not in client.cookies
     reasons = [r["metadata"]["reason"] for r in audited if r["action"] == "auth.passkey.refused"]
     assert reasons[:3] == ["origin_mismatch", "not_accepted", "not_verified"]
+
+
+async def test_a_sign_in_answered_inside_another_sites_page_is_refused(people):
+    key, _ = await _enrolled(ADMIN)
+    async with _client() as client:
+        for framing in FRAMED:
+            # Before anything else the answer says is weighed: one without verification gets the same sentence.
+            for verified in (True, False):
+                refused = await _passkey_sign_in(client, key, verified=verified, **framing)
+                assert (refused.status_code, refused.json().get("detail")) == (400, passkeys.UNREADABLE), framing
+        for framing in TOP_ALONE:
+            refused = await _passkey_sign_in(client, key, **framing)
+            assert (refused.status_code, refused.json().get("detail")) == (401, passkeys.NOT_ACCEPTED), framing
+        assert "loon_session" not in client.cookies
+        # The framing alone was refused: the same key signs in from the page itself, `crossOrigin` written or not.
+        for unframed in ({"cross_origin": False}, {"cross_origin": None}):
+            assert (await _passkey_sign_in(client, key, **unframed)).status_code == 200, unframed
+
+
+async def test_a_registration_answered_inside_another_sites_page_is_refused(people):
+    async with _client() as client:
+        await _sign_in(client, ADMIN)
+        # One without verification too: it has a sentence of its own, and the framing is refused before it is reached.
+        answers = [{"verified": verified, **framing} for framing in FRAMED for verified in (True, False)]
+        for framing in (*answers, *TOP_ALONE):
+            refused = await _add(client, SoftPasskey(), **framing)
+            assert (refused.status_code, refused.json().get("detail")) == (400, passkeys.UNREADABLE), framing
+        assert (await client.get(MINE)).json() == []
+        assert (await _add(client, SoftPasskey(), cross_origin=None)).status_code == 201
 
 
 async def test_registration_refuses_another_host_no_verification_and_a_challenge_from_another_session(people):

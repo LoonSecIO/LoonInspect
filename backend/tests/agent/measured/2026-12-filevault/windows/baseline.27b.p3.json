@@ -1,0 +1,71 @@
+{
+ "alone": true,
+ "arm": "baseline",
+ "attempt": 1,
+ "began": "2026-12-22T22:30:30+00:00",
+ "database": "loon_181_measure",
+ "ended": "2026-12-22T22:35:57+00:00",
+ "fault": null,
+ "head": "c6249993",
+ "left_at": "2026-12-22T22:36:03.900635+00:00",
+ "load_seconds": 3.5,
+ "locks": [
+  "suite.lock",
+  "model.lock"
+ ],
+ "log": {
+  "model_starts": [
+   "qwen3.8:27b-mlx"
+  ],
+  "prompts": 70,
+  "requests": {
+   "/api/generate": 1,
+   "/v1/chat/completions": 70
+  }
+ },
+ "model": "qwen3.8:27b-mlx",
+ "note": null,
+ "offered": 22,
+ "order": [
+  "q21",
+  "q22",
+  "q23",
+  "q24",
+  "q25",
+  "q26",
+  "q27",
+  "q28",
+  "q29",
+  "q01",
+  "q02",
+  "q03",
+  "q04",
+  "q05",
+  "q06",
+  "q07",
+  "q08",
+  "q09",
+  "q10",
+  "q11",
+  "q12",
+  "q13",
+  "q14",
+  "q15",
+  "q16",
+  "q17",
+  "q18",
+  "q19",
+  "q20"
+ ],
+ "own_requests": {
+  "generates": 1,
+  "model_calls": 70
+ },
+ "pass": 3,
+ "problems": [],
+ "rounds": 1,
+ "runs": 29,
+ "second_client": null,
+ "unloaded_at_end": true,
+ "viewer": false
+}
