@@ -26,7 +26,12 @@ _refused_until: dict[tuple[UUID, tuple[str, int]], datetime] = {}
 
 
 def record_refusal(job, target, clock):
-    """Only a confirmed refusal starts (or renews) the timer for this socket."""
+    """Give no new job to this socket for 30 seconds.
+
+    For a confirmed connection refusal, and for an answer that says the service cannot do this
+    work at all (`cannot_answer`). Either comes back in milliseconds, so without a pause a stopped
+    or misconfigured service would take every queued job while a healthy one is busy with one.
+    """
     key = (job.tenant_id, target.address)
     _refused_until.pop(key, None)
     while _refused_until:
@@ -48,6 +53,11 @@ def _cooling(job, target, clock):
     return False
 
 
+def cannot_answer(exc):
+    """The service, not this prompt, is at fault: a wrong key, path or API, or an error of its own."""
+    return exc.kind == "malformed" or (exc.kind == "http_status" and exc.status not in (400, 413, 422, 429))
+
+
 class RouteChanged(Exception):
     """The original service can no longer receive this job."""
 
@@ -59,10 +69,20 @@ def _route(target):
     return digest([target.provider.value, str(config.service_id), str(config.updated_at), target.base, target.address])
 
 
+def _card(provider, config):
+    return digest([str(provider), str(config.service_id), str(config.updated_at)])
+
+
+def on_same_card(job, config):
+    """Whether the job is pinned to this saved card, unedited, whatever its name resolves to now."""
+    return job.correlation.get("automaticCard") == _card(config.provider, config)
+
+
 def pin_target(job, target):
     """Persist with the processing lease before any network call."""
     job.provider = target.provider.value
-    job.correlation = {**job.correlation, "automaticRoute": _route(target)}
+    card = _card(target.provider.value, target.config)
+    job.correlation = {**job.correlation, "automaticRoute": _route(target), "automaticCard": card}
     job.reason = None
 
 
@@ -72,8 +92,10 @@ def still_eligible(job, targets):
     return any(job.provider == target.provider.value and _route(target) == route for target in targets)
 
 
-async def choose_target(db, job, targets, clock, *, refused=None):
+async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
     """Return a free route or None. Only a proven pre-send refusal releases a pin.
+
+    `unsent` says that every attempt so far was such a refusal, so no service has seen this job.
 
     A transport failure puts *that service* on the job's existing retry timer.
     The second drain can take a different job to another service in parallel.
@@ -86,9 +108,14 @@ async def choose_target(db, job, targets, clock, *, refused=None):
         # socket counts as another service.
         targets = [t for t in targets if t.provider != refused.provider and t.address != refused.address]
     elif route or job.attempts or job.status == "processing":
-        targets = [target for target in targets if target.provider.value == job.provider and _route(target) == route]
-        if not targets:
+        pinned = [target for target in targets if target.provider.value == job.provider and _route(target) == route]
+        if not pinned:
             raise RouteChanged
+        # A service that has not refused this job is worth waiting for while it is busy. Trying the
+        # stopped one again would only use up the remaining attempts.
+        refused_by = job.correlation.get("refusedBy", ())
+        others = [t for t in targets if unsent and t.provider.value not in refused_by and not _cooling(job, t, clock)]
+        targets = others or pinned
     if not targets:
         return None
     busy = set(

@@ -3,6 +3,7 @@
 import asyncio
 import os
 from datetime import timedelta
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -133,8 +134,8 @@ async def test_compatible_refusal_can_move_to_apple(summary_db, monkeypatch, dis
     job = await prepare(db, monkeypatch, discovery=discovery)
     eligible = service.eligible_targets
 
-    async def compatible_first(session):
-        return tuple(reversed(await eligible(session)))
+    async def compatible_first(session, **held):
+        return tuple(reversed(await eligible(session, **held)))
 
     monkeypatch.setattr(service, "eligible_targets", compatible_first)
     calls = []
@@ -203,8 +204,8 @@ async def test_late_discovery_refusal_does_not_release_an_expired_lease(summary_
     monkeypatch.setattr(service, "now", lambda: clock)
     eligible = service.eligible_targets
 
-    async def compatible_first(session):
-        return tuple(reversed(await eligible(session)))
+    async def compatible_first(session, **held):
+        return tuple(reversed(await eligible(session, **held)))
 
     def send(request):
         nonlocal clock
@@ -223,27 +224,33 @@ async def test_late_discovery_refusal_does_not_release_an_expired_lease(summary_
     assert (job.provider, job.reason, job.attempts) == ("openai_compatible", "waiting_for_service", 0)
 
 
-async def test_busy_alternative_releases_before_second_refusal(summary_db, monkeypatch):
-    db, tenant = summary_db
-    job = await prepare(db, monkeypatch)
-    clock = service.now()
-    monkeypatch.setattr(service, "now", lambda: clock)
+async def occupy(db, provider, clock):
+    """Another worker's call in progress on `provider`, for longer than any of these tests run."""
     held = InventorySummaryJob(
-        source_id=await emit(db, snapshot(), device="2"),
+        source_id=await emit(db, snapshot(), device="held"),
         created_at=clock,
         source_at=clock,
-        expires_at=job.expires_at,
-        provider="openai_compatible",
+        expires_at=clock + timedelta(hours=1),
+        provider=provider,
         automatic=True,
         config_key="other",
         cache_key="other",
         evidence={},
         correlation={},
         status="processing",
-        next_attempt_at=clock + timedelta(minutes=2),
+        next_attempt_at=clock + timedelta(minutes=50),
     )
     db.add(held)
     await db.commit()
+    return held
+
+
+async def test_refused_job_waits_for_a_busy_service_without_spending_its_attempts(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    origin = clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    held = await occupy(db, "openai_compatible", clock)
     calls = []
 
     def send(request):
@@ -256,13 +263,159 @@ async def test_busy_alternative_releases_before_second_refusal(summary_db, monke
     assert await service.work_one(tenant, transport=transport)
     await db.refresh(job)
     assert calls == [APPLE] and job.status == "pending"
+    # The refusal proved nothing was sent, so the healthy service is worth waiting for.
+    # Trying the stopped one again at 30 and 60 seconds would use up all three attempts.
+    for seconds in range(30, 300, 5):
+        clock = origin + timedelta(seconds=seconds)
+        await service.drain(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE]
+    assert (job.status, job.reason, job.attempts) == ("pending", "waiting_for_service", 1)
     held.status = "completed"
     await db.commit()
-    clock = job.next_attempt_at
+    clock += timedelta(seconds=5)
     assert await service.work_one(tenant, transport=transport)
     await db.refresh(job)
-    assert calls == [APPLE, APPLE, PRIVATE]
-    assert (job.provider, job.attempts, job.status) == ("openai_compatible", 3, "completed")
+    assert calls == [APPLE, PRIVATE]
+    assert (job.provider, job.attempts, job.status) == ("openai_compatible", 2, "completed")
+    assert (job.requested_model, job.destination_id) == ("local", destination_id(f"https://{PRIVATE}/v1", PRIVATE))
+
+
+@pytest.mark.parametrize("fault", ["access", "missing", "server", "format", "model"])
+async def test_service_that_cannot_answer_does_not_take_the_whole_queue(summary_db, monkeypatch, fault):
+    """It fails in milliseconds while the healthy service is busy, so nothing else would slow the queue down."""
+    db, tenant = summary_db
+    await prepare(db, monkeypatch)
+    if fault == "model":
+        card = AIProviderConfig.provider == "openai_compatible"
+        await db.execute(update(AIProviderConfig).where(card).values(ollama_policy={"preferences": ["local"]}))
+        await db.commit()
+    for version in "345678":
+        await emit(db, snapshot(version=version))
+        await service.collect(db)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    held = await occupy(db, "apple_fm", clock)
+    broken, calls = True, []
+
+    def send(request):
+        assert request.url.host == PRIVATE
+        if fault == "model" and request.method == "GET":
+            models = [] if broken else [{"name": "local", "model": "local", "digest": "a", "size": 1}]
+            return httpx.Response(200, json={"models": models})
+        if request.url.path.endswith("/api/show"):
+            return httpx.Response(200, json={"capabilities": ["completion"]})
+        calls.append(request.url.host)
+        if not broken:
+            return answer()
+        return httpx.Response({"access": 401, "missing": 404, "server": 500}.get(fault, 200), json={"unexpected": True})
+
+    transport = httpx.MockTransport(send)
+    states = select(InventorySummaryJob.status).where(InventorySummaryJob.id != held.id)
+    for _ in range(3):
+        await service.drain(tenant, transport=transport)
+        assert sorted(await db.scalars(states)) == ["failed", *["pending"] * 6]
+        await db.rollback()
+        clock += timedelta(seconds=5)
+    # One new job tries it again after the pause. Once it works, the queue moves.
+    broken = False
+    clock += timedelta(seconds=20)
+    await service.drain(tenant, transport=transport)
+    assert sorted(await db.scalars(states)) == [*["completed"] * 6, "failed"]
+    # The job it failed is never handed to the other service.
+    assert len(calls) == (6 if fault == "model" else 7)
+
+
+@pytest.mark.parametrize("when", ["before-send", "after-answer", "retry"])
+async def test_a_name_that_does_not_resolve_right_now_is_not_a_changed_setting(summary_db, monkeypatch, when):
+    from app.core.egress import BlockedBaseUrl
+    from app.summaries import eligibility
+
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    await db.commit()
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    resolving, lookup, select_model = True, eligibility.pinned_address, service.select_model
+
+    async def pinned_address(url):
+        if not resolving:
+            raise BlockedBaseUrl("could not be resolved") from OSError("temporary failure in name resolution")
+        return await lookup(url)
+
+    async def selected(*args, **kwargs):
+        nonlocal resolving
+        resolving = when != "before-send"
+        return await select_model(*args, **kwargs)
+
+    monkeypatch.setattr(eligibility, "pinned_address", pinned_address)
+    monkeypatch.setattr(service, "select_model", selected)
+    calls = []
+
+    def send(request):
+        nonlocal resolving
+        calls.append(request.url.host)
+        if when == "retry" and len(calls) == 1:
+            raise httpx.ReadTimeout("late")
+        resolving = when != "after-answer"
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    if when == "retry":
+        clock, resolving = job.next_attempt_at, False
+        assert await service.work_one(tenant, transport=transport)
+        await db.refresh(job)
+        assert (job.status, job.reason, job.attempts) == ("pending", "waiting_for_service", 1)
+        clock, resolving = job.next_attempt_at, True
+        assert await service.work_one(tenant, transport=transport)
+        await db.refresh(job)
+    # The address checked when the job was reserved is the one the request is pinned to.
+    assert calls == [PRIVATE] * (2 if when == "retry" else 1)
+    assert (job.status, job.reason, job.provider) == ("completed", None, "openai_compatible")
+
+
+async def test_no_row_lock_is_held_while_a_service_answers(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+
+    async def send(request):
+        async with session_for_tenant(tenant) as other:
+            # Raises at once if the worker's own transaction still holds the row.
+            row = select(InventorySummaryJob.status).where(InventorySummaryJob.id == job.id).with_for_update(nowait=True)
+            assert await other.scalar(row) == "processing"
+        return answer()
+
+    assert await service.work_one(tenant, transport=httpx.MockTransport(send))
+    await db.refresh(job)
+    assert job.status == "completed"
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+async def test_a_rejected_reply_still_counts_toward_the_memory_check(summary_db, monkeypatch, withdrawn):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    await db.commit()
+    check = AsyncMock()
+    monkeypatch.setattr(service, "hold_memory_limit", check)
+    monkeypatch.setattr(service, "is_ollama", lambda config, base: True)
+
+    async def send(request):
+        if withdrawn:
+            async with session_for_tenant(tenant) as other:
+                await other.execute(update(DataSharingSettings).values(ai_inference=False))
+                await other.commit()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome now has 987654 findings."}}]})
+
+    assert await service.work_one(tenant, transport=httpx.MockTransport(send))
+    await db.refresh(job)
+    # An answer grew the model whether or not it was usable. Withdrawn consent still ends every call.
+    assert check.await_count == int(not withdrawn)
+    expected = ("dropped", "consent_missing") if withdrawn else ("failed", "unsupported_number")
+    assert (job.status, job.reason) == expected
 
 
 async def test_refusal_switches_immediately_with_one_receipt_and_both_attempts(summary_db, monkeypatch):
@@ -338,7 +491,7 @@ async def test_uncertain_delivery_or_ineligible_route_never_switches(summary_db,
     assert await service.work_one(tenant, transport=transport)
     await db.refresh(job)
     assert calls == [APPLE]
-    assert ((tenant, (APPLE, 1976)) in dispatch._refused_until) == (case in ("hosted", "lease"))
+    assert ((tenant, (APPLE, 1976)) in dispatch._refused_until) == (case in ("access", "hosted", "lease"))
     if case == "access":
         assert job.status == "failed"
         return

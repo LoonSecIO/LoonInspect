@@ -407,3 +407,13 @@ def test_a_reply_that_only_denies_a_change_is_refused(reply):
 )
 def test_an_ordinary_sentence_is_still_accepted(reply):
     assert checked_reply(reply, "App: Chrome; installed.") == reply
+
+
+def test_the_reason_table_names_every_reason_the_worker_records():
+    """docs/inventory-summaries.md says its reasons are listed there, and an operator searches it for the code."""
+    from pathlib import Path
+
+    from app.summaries.diagnostics import REASONS
+
+    guide = (Path(__file__).resolve().parents[2] / "docs/inventory-summaries.md").read_text(encoding="utf-8")
+    assert [reason for reason in REASONS if f"\n| `{reason}` | " not in guide] == []
