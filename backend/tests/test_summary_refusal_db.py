@@ -308,7 +308,9 @@ async def test_service_that_cannot_answer_does_not_take_the_whole_queue(summary_
         calls.append(request.url.host)
         if not broken:
             return answer()
-        return httpx.Response({"access": 401, "missing": 404, "option": 400, "server": 500}.get(fault, 200), json={"unexpected": True})
+        return httpx.Response(
+            {"access": 401, "missing": 404, "option": 400, "server": 500}.get(fault, 200), json={"unexpected": True}
+        )
 
     transport = httpx.MockTransport(send)
     states = select(InventorySummaryJob.status).where(InventorySummaryJob.id != held.id)
