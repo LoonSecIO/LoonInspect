@@ -697,7 +697,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 id="ai-endpoint" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] outline-none font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&
