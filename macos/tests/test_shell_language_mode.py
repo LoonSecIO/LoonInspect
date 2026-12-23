@@ -97,6 +97,10 @@ class ShellLanguageMode(unittest.TestCase):
         if built.returncode:
             raise RuntimeError(f"the shell did not compile in the Swift {language_mode()} language mode:\n{built.stderr}")
         cls.said = built.stderr
+        # Which SDK decides whether a method matches its protocol, so a log says which one was asked.
+        for asked in (["swiftc", "--version"], ["--show-sdk-path"]):
+            answer = subprocess.run(["xcrun", *asked], env=environment(), capture_output=True, text=True, timeout=60)
+            print("compiled with", answer.stdout.splitlines()[0], file=sys.stderr)
 
     @contextmanager
     def headless(self, *arguments):
