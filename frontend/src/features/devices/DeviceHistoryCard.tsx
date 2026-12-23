@@ -223,8 +223,8 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     ? copy.summaryReasons[summary.cause] : null;
   /** A failed summary, and one waiting out a paused service, name the service to look at. */
   const troubledService = summary?.status === "failed" || summary?.reason?.includes("paused_service") ? summaryService : null;
-  /** Where a setting decides whether a summary comes, the card links to it, for an account that can open that page (#1248).
-   *  With AI features off, that page says so and names the switch. */
+  /** A summary that is off, waiting, dropped or failed links to the summaries' settings, for an account that can open
+   *  that page (#1248). With AI features off, that page says so and names the switch. */
   const canReadSettings = useHasPermission(PERMISSIONS.SYSTEM_READ);
   const settingsHelp = canReadSettings && detail?.kind !== "assessment" &&
     ["disabled", "pending", "dropped", "failed"].includes(summary?.status ?? "");

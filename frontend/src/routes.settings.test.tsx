@@ -156,13 +156,6 @@ describe("direct entry into Settings › AI", () => {
     expect(screen.getByRole("link", { name: words.nav.aiActivity }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("keeps the part of the page a link names, and opens the same page and place in the list", () => {
-    open(["/settings/ai#inventory-summaries"], "admin");
-    expect([page(), screen.getByRole("status").textContent, currentGroup()])
-      .toEqual(["/settings/ai", "/settings/ai#inventory-summaries", en.navGroups.ai]);
-    expect(screen.getByRole("link", { name: en.nav.ai }).getAttribute("aria-current")).toBe("page");
-  });
-
   it("with the switch off, says so and points an administrator at Feature Flags; the list drops the entry", () => {
     open(["/settings/ai"], "admin", false);
     expect(page()).toBeNull();

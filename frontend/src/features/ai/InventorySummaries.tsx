@@ -142,7 +142,8 @@ export function InventorySummaryFields({
 }
 
 export function InventorySummarySettings({ onAutomatic, ...connections }: Connections & {
-  /** Told whether this card offers Automatic, so the rest of the page names that choice only where it is one (#1248). */
+  /** Told whether this card offers Automatic, so the rest of the page names that choice only where it is one (#1248).
+   *  Settings that could not be read may hold it, so that counts as offered. */
   onAutomatic?: (offered: boolean) => void;
 }) {
   const { t } = useLocale();
@@ -177,7 +178,7 @@ export function InventorySummarySettings({ onAutomatic, ...connections }: Connec
       alive = false;
     };
   }, [connections.saved, connections.appleMet]);
-  const automatic = value !== null && offersAutomatic(value, savedAutomatic, connections.saved);
+  const automatic = value === null ? status === "loadError" : offersAutomatic(value, savedAutomatic, connections.saved);
   useEffect(() => onAutomatic?.(automatic), [onAutomatic, automatic]);
   const save = () => {
     if (!value) return;
@@ -198,7 +199,7 @@ export function InventorySummarySettings({ onAutomatic, ...connections }: Connec
   };
   return (
     <section className="space-y-3 rounded-lg border bg-card p-5">
-      <h2 id="inventory-summaries" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">{copy.title}</h2>
+      <h2 id="inventory-summaries" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] text-lg font-semibold">{copy.title}</h2>
       <p className="text-sm text-muted-foreground">{copy.description}</p>
       <p className="text-sm text-muted-foreground">{copy.disclosure}</p>
       {value && (

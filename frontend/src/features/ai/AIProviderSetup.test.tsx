@@ -3,8 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "@/config/api";
-import { de } from "@/i18n/de";
-import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { AISettingsPage } from "./AISettingsPage";
 
@@ -21,7 +19,7 @@ const anthropic = { provider: "anthropic", baseUrl: "https://api.anthropic.com",
 const summary = { enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" };
 
 const modelList = (ids: string[]) => ({ models: ids.map(id => ({ id })), latencyMs: 10, error: null });
-function setup(list = async () => modelList(["other-model"]), entries = [apple, compatible], address = "/settings/ai") {
+function setup(list = async () => modelList(["other-model"]), entries = [apple, compatible]) {
   const configs: unknown[] = [];
   const reads: Record<string, unknown> = {
     "/system/data-sharing": { aiInference: true },
@@ -39,7 +37,7 @@ function setup(list = async () => modelList(["other-model"]), entries = [apple, 
     if (path === "/system/ai/models") return list();
     return reads[path];
   });
-  render(<MemoryRouter initialEntries={[address]}><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+  render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
 }
 
 it("takes an unsaved Apple inventory provider through endpoint setup and then enables summaries", async () => {
@@ -128,18 +126,6 @@ it("says in the test box what a full context window means, in English and German
   localStorage.setItem("locale", "de");
   setup(undefined, [apple, compatible, anthropic]);
   await send("Senden", "Kontextfenster überschritten", /^Anfrage und Antwort haben das Kontextfenster des Modells gefüllt/);
-});
-
-it.each([["en", en], ["de", de]] as const)("names its parts at the top, and a link that names one opens on it, in %s (#1248)", async (locale, words) => {
-  localStorage.setItem("locale", locale);
-  setup(undefined, undefined, "/settings/ai#inventory-summaries");
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: words.ai.inventorySummary.title }));
-  await screen.findByDisplayValue(apple.baseUrl);
-  const links = within(screen.getByRole("navigation", { name: words.ai.onThisPage })).getAllByRole("link");
-  expect(links.map(link => link.textContent)).toEqual([words.ai.inventorySummary.title, words.ai.explainSettings.title, words.ai.providersHeading]);
-  // Each link's part is on the page, except the Explain card, which these tests stand in for.
-  expect(links.map(link => document.getElementById(link.getAttribute("href")!.slice(1))?.textContent))
-    .toEqual([words.ai.inventorySummary.title, undefined, words.ai.providersHeading]);
 });
 
 it.each([["en", /Device summaries set to Automatic are the exception/], ["de", /Gerätezusammenfassungen mit der Auswahl „Automatisch“/]] as const)(

@@ -128,6 +128,16 @@ describe("the way from a missing summary to its settings (#1248)", () => {
     expect(link()).toBeNull();
   });
 
+  it("is not offered on an assessment, which no summary belongs to", async () => {
+    await open(FOUND, said("disabled"));
+    expect(link()).toBeTruthy();
+    cleanup();
+    api.loadHistoryPoint.mockImplementation(async (_: number, id: string) => ({ ...detail(id), kind: "assessment", summary: said("disabled") }));
+    render(<MemoryRouter><DeviceHistoryCard deviceId={7} /></MemoryRouter>);
+    await settle();
+    expect([screen.queryByText(copy.whatMoved) !== null, link()]).toEqual([true, null]);
+  });
+
   it("is not offered to an account the page would refuse", async () => {
     reader.grants = [];
     await open(FOUND, said("disabled"));

@@ -62,7 +62,7 @@ import { useLocale, type Locale } from "@/i18n/LocaleContext";
 const AI_FLAG = "ai_features";
 
 /** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
- *  margin keeps it clear of the pinned header. */
+ *  margin is the pinned header's height as measured. */
 const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
 
 /**
@@ -160,12 +160,25 @@ export function AISettingsPage() {
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
 
-  // A link from another page can name a part of this one. The browser looked for that part before the
-  // page drew it, so the page goes there itself: focus brings the heading into view and says where you are.
+  // A link can name a part of this page. The browser looked for it before the page drew it, so the page
+  // goes there itself. The cards above fill in as their reads land and push the heading down, so it is
+  // brought back each time the page changes size, until the person does anything of their own.
   const { hash } = useLocation();
+  const page = useRef<HTMLElement>(null);
   useEffect(() => {
     const part = PARTS.find(id => hash === `#${id}`);
-    if (part) document.getElementById(part)?.focus();
+    const heading = part && document.getElementById(part);
+    if (!heading || !page.current) return;
+    heading.focus({ preventScroll: true });
+    const settle = new ResizeObserver(() => heading.scrollIntoView({ block: "start" }));
+    settle.observe(page.current); // Its first call comes at once, with the size as it is.
+    const stop = () => settle.disconnect();
+    const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const move of moves) window.addEventListener(move, stop, { once: true, passive: true });
+    return () => {
+      stop();
+      for (const move of moves) window.removeEventListener(move, stop);
+    };
   }, [hash]);
 
   // The one flag state the whole session shares (#402). The route guard in front of this
@@ -601,7 +614,7 @@ export function AISettingsPage() {
   }
 
   return (
-    <section className="space-y-6">
+    <section ref={page} className="space-y-6">
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.ai.title}</h1>
@@ -679,7 +692,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 id="ai-endpoint" tabIndex={-1} className="scroll-mt-24 font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&

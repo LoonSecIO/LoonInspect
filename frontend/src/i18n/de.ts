@@ -2876,14 +2876,14 @@ export const de: Translations = {
     },
     title: "KI",
     description:
-      "Verbinden Sie einen Modelldienst und legen Sie fest, wofür LoonInspect ihn verwendet. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
+      "Verbinden Sie die Modelldienste, die LoonInspects KI-Funktionen verwenden, und richten Sie Inventar-Zusammenfassungen und „Erklären“ ein. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
     onThisPage: "Auf dieser Seite",
     parts: {
       "inventory-summaries":
         "Gerätezusammenfassungen: ein kurzer Text dazu, was sich auf einem Mac geändert hat. Er steht im Geräteverlauf und geht an Ihr SIEM. Hier schalten Sie sie ein und wählen den Dienst.",
       "explain-this": "Eine Erklärung zu einer Änderung oder einem Wert, wenn jemand danach fragt. Wählen Sie die Verbindung und die Fakten, die verwendet werden dürfen.",
       "ai-endpoint":
-        "Speichern Sie einen Modelldienst für diese Funktionen und die Prompt-Leiste unter Änderungen, oder senden Sie ihm einen Test-Prompt. Jedes Senden schreibt eine Zeile ins Freigabeprotokoll mit dem Ziel, dem angefragten Modell und dem einen Feld, das den Pod verlassen hat: dem Prompt."
+        "Speichern Sie hier einen Modelldienst, oder senden Sie ihm im Testfeld einen Prompt. Auch Funktionen ohne Einstellungen auf dieser Seite verwenden einen gespeicherten Dienst, etwa die Prompt-Leisten und „Fragen“. Jeder Test schreibt eine Zeile ins Freigabeprotokoll mit dem Ziel, dem angefragten Modell und dem einen Feld, das den Pod verlassen hat: dem Prompt."
     },
     on: "An",
     off: "Aus",

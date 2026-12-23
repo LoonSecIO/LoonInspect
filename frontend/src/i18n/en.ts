@@ -2960,14 +2960,14 @@ export const en = {
     title: "AI",
     // The page began as a test box (#319). It now also holds the settings of the features that use a saved card.
     description:
-      "Connect a model service and choose what LoonInspect uses it for. This server makes every call, never your browser. An API key is stored encrypted and never shown again.",
+      "Connect the model services that LoonInspect's AI features use, and set up inventory summaries and Explain this. This server makes every call, never your browser. An API key is stored encrypted and never shown again.",
     onThisPage: "On this page",
     parts: {
       "inventory-summaries":
         "Device summaries: a short note on what changed on a Mac, shown in its device history and sent to your SIEM. Turn them on and choose the service here.",
       "explain-this": "An explanation of one change or value, when someone asks for it. Choose the connection and which facts it may use.",
       "ai-endpoint":
-        "Save a model service for these features and the Changes Prompt bar, or send it one test prompt. Every send writes a share-log row naming the destination, the model asked for and the one field that left, the prompt."
+        "Save a model service here, or use the test box to send it one prompt. Features with no settings on this page, such as the Prompt bars and Ask, use a saved service too. Each test writes a share-log row naming the destination, the model asked for and the one field that left, the prompt."
     },
     on: "On",
     off: "Off",
