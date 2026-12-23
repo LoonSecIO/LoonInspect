@@ -494,14 +494,16 @@ for `off`, 54 for `unknown_app`, 1,067 for `covered` at the fifty-id cap.
 
 **Three meanings of absence**, and a consumer can rely on all three:
 
-- **A section wrapper absent** — the section was outside this read's aperture. The
-  2026-08-29 ruling applied per section: a webhook collection scoped to
+- **A section wrapper absent** — the section was outside this read's aperture, or the read
+  asked for it and Jamf answered that Mac without the section's list, null or no key
+  (#1265). The 2026-08-29 ruling applied per section: a webhook collection scoped to
   `["general", "hardware", "operating_system"]` produces three wrappers and no `app` key;
   the snapshot never asserts an absence the read did not observe. This is a per-event
   exception to additive-only clause 4 ("absence means the event predates the key"),
   recorded beside the clause rather than amended into it: the wrapper rule is the
-  aperture's, not the vocabulary's, and a section-less snapshot cannot exist because the
-  webhook path falls back to the whole contract.
+  aperture's, not the vocabulary's, and a snapshot is section-less only when every section
+  the read asked for was a list Jamf answered without (#1265), since the webhook path
+  falls back to the whole contract.
 - **`{}` or `[]`** — read, and genuinely empty. The real fixture's `userAndLocation` is
   `{}`; a full read of a device with no apps is `"app": []`.
 - **A key absent inside a Jamf object** — Jamf sent no value: an older server that does

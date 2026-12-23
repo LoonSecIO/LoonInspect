@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.database import bound_tenant_id, session_for_tenant
@@ -66,7 +66,11 @@ def service_identity(provider, config=None, *, base_url=None):
     provider = str(provider)
     base = base_url or getattr(config, "base_url", "") or ""
     if config is None and not base:
-        labels = {"apple_fm": "Apple Foundation Models (legacy)", "anthropic": "Anthropic (legacy)"}
+        labels = {
+            "apple_fm": "Apple Foundation Models (legacy)",
+            "anthropic": "Anthropic (legacy)",
+            "automatic": "Automatic (no service yet)",
+        }
         return {
             "service_id": "legacy-" + provider,
             "service_label": labels.get(provider, "Legacy / unknown compatible service"),
@@ -160,6 +164,12 @@ async def work_event(
         values["started_at"] = at
     statement = insert(Work).values(**values)
     changes = {k: statement.excluded[k] for k in ("outcome", "reason", "finished_at", "started_at") if k in values}
+    # A confirmed connection refusal can move Automatic work to another
+    # provider. Preserve the original snapshot on same-service retries and
+    # keep each attempt's attribution independent of the logical work.
+    if config is not None and feature == "inventory_summary" and provider != "automatic":
+        for key in ("provider", "service_id", "service_label", "service_kind"):
+            changes[key] = case((Work.provider != statement.excluded.provider, statement.excluded[key]), else_=getattr(Work, key))
     if requested:
         changes["requested"] = statement.excluded.requested
     await db.execute(statement.on_conflict_do_update(index_elements=["id"], set_=changes))

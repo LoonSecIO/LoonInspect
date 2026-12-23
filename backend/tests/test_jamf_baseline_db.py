@@ -37,6 +37,7 @@ from app.models import schema  # noqa: E402
 from tests.jamf_fake import FIXTURES, FakeJamf  # noqa: E402
 
 EXPECTED = Path(__file__).parent / "fixtures" / "jamf_baseline"
+RUNBOOK = (Path(__file__).resolve().parents[2] / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
 SECRET, CREDENTIALS = "jamf-baseline-webhook-secret", json.dumps({"clientId": "client", "clientSecret": "secret"})
 ADMIN = ("jamf-baseline-admin@build.example.com", "jamf-baseline-admin-password")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?")
@@ -280,17 +281,10 @@ async def test_partial_read(baseline) -> None:
     await baseline.record("partial_read", lambda: baseline.sweep("A"))
 
 
-OMITTED = pytest.mark.xfail(
-    strict=True,
-    reason="#1265: an omitted app section keeps earlier apps and emits no removal. Today a requested app section answered "
-    "null keeps the rows but records and sends every app as removed; with no key (read as empty), it removes them everywhere.",
-)
-
-
-@pytest.mark.parametrize("omission", ["unrequested", pytest.param("null", marks=OMITTED), pytest.param("absent", marks=OMITTED)])
+@pytest.mark.parametrize("omission", ["unrequested", "null", "absent"])
 async def test_an_omitted_app_section_keeps_apps_and_emits_no_removal(baseline, omission) -> None:
     """For each way A:1's apps can be missing from a sweep (not asked for, #93; asked for and
-    answered null or not at all), its app rows stand and nothing says an app was removed."""
+    answered null or not at all, #1265), its app rows stand and nothing says an app was removed."""
     await baseline.sweep("A")
     if omission == "unrequested":
         unrequested = update(schema.Collection).where(schema.Collection.mdm_connection_id == baseline.connections["A"].id)
@@ -307,6 +301,46 @@ async def test_an_omitted_app_section_keeps_apps_and_emits_no_removal(baseline, 
     sent = [hec["event"] for key in after["event"].keys() - before["event"].keys() for hec in after["event"][key]["hec"]]
     removed += [event for event in sent if event.get("removedApps") or event.get("change") == "removed"]
     assert (apps[1], removed) == (apps[0], [])
+
+
+async def test_after_an_unanswered_read_a_complete_one_records_only_real_changes(baseline) -> None:
+    """#1265's open question. A:1 answers two sweeps without applications: the second opens no span and records nothing,
+    and each says so once on its run log. Then A:1 answers in full without Notes: the change log and the delta event
+    carry that one removal, and nothing is re-added. Last, Update this device meets the same answer and says so too."""
+    await baseline.sweep("A")
+    del baseline.servers["A"].macs[0]["applications"]
+    await baseline.sweep("A")
+    quiet = await baseline.state()
+    await baseline.sweep("A")
+    after = await baseline.state()
+    assert [after[kind].keys() - quiet[kind].keys() for kind in ("span", "change", "history")] == [set()] * 3
+    baseline.servers["A"].macs[0]["applications"] = _mac("A", "1", 1, "Editor 1.0")["applications"]
+    await baseline.sweep("A")
+    final = await baseline.state()
+    changes = [
+        (row["subject_id"], row["change"], row["old_value"]["name"])
+        for key, row in final["change"].items()
+        if key not in after["change"]
+    ]
+    sent = [hec["event"] for key in final["event"].keys() - after["event"].keys() for hec in final["event"][key]["hec"]]
+    delta = [(event["addedApps"], [app["name"] for app in event["removedApps"]]) for event in sent if "removedApps" in event]
+    assert (changes, delta) == ([("1", "removed", "Fixture Notes.app")], [([], ["Fixture Notes.app"])])
+    log = schema.RunLogLine
+    said = select(log.run_id, log.message, log.fields).where(log.run_id.in_(list(final["run"])), log.message.startswith("Jamf "))
+    lines = (await baseline.db.execute(said.order_by(log.ts))).all()
+    unanswered = {"section": "applications", "computers": 1, "jamfId": "1"}
+    assert [(baseline.names[str(line.run_id)], line.fields) for line in lines] == [("job2", unanswered), ("job3", unanswered)]
+    assert lines[0].message == (
+        "Jamf answered 1 computer without the applications (APPLICATIONS) section this run asked for; the first was Jamf ID 1. "
+        "LoonInspect kept each one's earlier list and recorded nothing as removed. Next: open that computer's inventory in "
+        "Jamf Pro and look for the section (troubleshooting.md §1 step 9)."
+    )
+    assert "\n9. **The run log says *Jamf answered " in RUNBOOK.split("\n## 1. ")[1].split("\n## 2. ")[0]
+    del baseline.servers["A"].macs[0]["applications"]
+    assert (await baseline.refresh("A", "1"))[0]["result"][1] == 200
+    refreshed = (await baseline.state())["run"].keys() - final["run"].keys()
+    said = select(log.fields).where(log.run_id.in_(list(refreshed)), log.message.startswith("Jamf "))
+    assert (await baseline.db.execute(said)).scalars().all() == [unanswered]  # Update this device says it on its own run
 
 
 async def test_targeted_reads(baseline) -> None:

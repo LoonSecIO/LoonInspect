@@ -96,19 +96,19 @@ export function isRunId(text: unknown): text is string {
   return typeof text === "string" && RUN_ID.test(text);
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // A response is read key by key, and every key the page draws comes out present and of one type: a
 // string or null, a whole number or null, a list. The routes promise only a run's id, status,
 // question and time; the rest may be left out, and what a key holds is never taken on trust. So
 // nothing downstream meets a missing key, an object where a number belongs, or text where a count does.
-const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
+export const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const whole = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
 const amount = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
-const single = (value: unknown): FactValue | null =>
+export const single = (value: unknown): FactValue | null =>
   typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) ? value : null;
 /** A list's entries that are objects, each read by `one`. Anything else in the list is not an entry. */
-const list = <T>(value: unknown, one: (entry: Record<string, unknown>) => T): T[] => (Array.isArray(value) ? value.filter(isObject).map(one) : []);
+export const list = <T>(value: unknown, one: (entry: Record<string, unknown>) => T): T[] => (Array.isArray(value) ? value.filter(isObject).map(one) : []);
 
 function asRefusal(value: unknown): AgentRefusal | null {
   if (!isObject(value)) return null;
@@ -189,9 +189,14 @@ function asRun(body: unknown, status: number): AgentRun {
   };
 }
 
-/** `asked` is the id of the run a read or a stop is about. A reply that names another run is not an
- *  answer to it, and reads as an unreadable one. */
-async function call(path: string, organizationId: string, init: { method?: string; json?: unknown; signal?: AbortSignal }, asked?: string): Promise<Read> {
+/** One request of the agent's routes: the body as sent, and the server's own clock when it answered.
+ *  Every request of this folder goes through here, so each names the organization the page was drawn
+ *  for and none is waited for longer than REQUEST_MS. */
+export async function request(
+  path: string,
+  organizationId: string,
+  init: { method?: string; json?: unknown; signal?: AbortSignal } = {}
+): Promise<{ body: unknown; serverTime: number | null }> {
   let serverTime: number | null = null;
   // One request never waits longer than REQUEST_MS: a poll that hangs would hold every later one.
   const limit = new AbortController();
@@ -204,23 +209,30 @@ async function call(path: string, organizationId: string, init: { method?: strin
       method: init.method,
       json: init.json,
       signal: limit.signal,
-      // The organization this page was drawn for. The start refuses without it; the read and the
-      // stop refuse when it is no longer the session's.
+      // The organization this page was drawn for. The start refuses without it; every other route
+      // refuses when it is no longer the session's.
       headers: { "X-Expected-Tenant-ID": organizationId },
       onResponseHeaders: (headers) => {
         const said = Date.parse(headers.get("Date") ?? "");
         serverTime = Number.isNaN(said) ? null : said;
       },
     });
-    const run = asRun(body, 200);
-    if (asked !== undefined && run.id.toLowerCase() !== asked.toLowerCase()) {
-      throw new ApiBodyError(200, new TypeError("the reply names another run"));
-    }
-    return { run, serverTime };
+    return { body, serverTime };
   } finally {
     clearTimeout(timer);
     init.signal?.removeEventListener("abort", stop);
   }
+}
+
+/** `asked` is the id of the run a read or a stop is about. A reply that names another run is not an
+ *  answer to it, and reads as an unreadable one. */
+async function call(path: string, organizationId: string, init: { method?: string; json?: unknown; signal?: AbortSignal }, asked?: string): Promise<Read> {
+  const { body, serverTime } = await request(path, organizationId, init);
+  const run = asRun(body, 200);
+  if (asked !== undefined && run.id.toLowerCase() !== asked.toLowerCase()) {
+    throw new ApiBodyError(200, new TypeError("the reply names another run"));
+  }
+  return { run, serverTime };
 }
 
 export function startRun(question: string, organizationId: string): Promise<Read> {

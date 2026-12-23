@@ -2,11 +2,59 @@
 
 ## Contract
 
-An administrator selects the saved Apple FM or OpenAI-compatible provider under Settings → AI,
-**below** the master flag and consent controls. Both gates are required before inference. The
-500-character customer preference requests tone/emphasis; it grants no tools or action authority.
-The endpoint configuration is reused, encrypted secrets stay server-side, and no fallback provider
-is selected automatically. Settings and metrics have English and German presentation.
+Under Settings → AI → Inventory summaries, an administrator can select a saved Apple FM
+or OpenAI-compatible service. This manual choice stays fixed, including after an upgrade.
+The master switch and inference consent are both required. The 500-character preference
+sets tone and emphasis. It grants no tools or action authority. Encrypted secrets stay
+server-side. Settings and metrics are available in English and German.
+
+**Automatic** becomes available for summaries when two saved private services qualify.
+Cards with the same resolved address and port count once. If only one service still
+qualifies, Automatic stays selected and can use that service. If none qualify, jobs that
+no service has received wait until one becomes eligible or their original one-hour
+deadline passes.
+Waiting consumes no attempts. Automatic never sends work to a hosted endpoint or
+changes the service used by Ask. Changing between Automatic and a manual choice drops
+the summaries still queued under the earlier one; the recorded changes stay.
+
+If the operating system confirms a connection refusal before the summary could
+reach a service, Automatic immediately tries another eligible private service
+when one is free. Both attempts count toward the same three-attempt limit.
+The worker can switch once per pass. If the other service is only busy, the job
+waits for it and uses no further attempt. If neither service accepts the connection,
+the usual retry delay applies while attempts remain. A timeout, an HTTP response
+or an uncertain delivery keeps any retry on the original service. A refusal while
+LoonInspect asks Ollama which models are loaded sends no inventory and uses no attempt.
+
+After a confirmed refusal, Automatic skips that private IP address and port for
+30 seconds when assigning new jobs. The cooldown applies to one tenant in the
+current application process. It covers every card that resolves to that socket
+and clears on restart. Skipping a service costs no attempt and leaves the
+original deadline unchanged. Once the cooldown ends, the next eligible job can
+try the service again. Another refusal starts a fresh 30-second cooldown.
+
+A service that answers with an error gets a pause of its own: after any HTTP error
+except a rate limit, an unsupported reply format, or an Ollama card with no compatible
+model loaded. The summary that met the error has failed and does not move. New jobs
+leave that service alone for 30 seconds, then one of them tries it again. Each further
+error doubles the pause, up to five minutes. An answer ends it, and so does an edit to
+the card. The pause keeps the rest of the queue for the other service.
+
+A service can also answer quickly with text that fails validation (`unsupported_number`,
+`unsupported_no_change` or `invalid_summary`). Any model has the odd reply rejected, so a
+few change nothing. When its last ten calls all gave no usable summary, new jobs go to the
+other private service for 30 seconds, and the pause grows as above. It holds only while the
+other one qualifies, is not paused itself, and had at least half of its own last ten calls
+used. In the Mac app a local service must also be running. With one service, or two that
+both do poorly, jobs go on as before. One accepted reply ends the pause, and so does an edit
+to the card. The comparison is of usable replies, not of speed: with a queue too long to
+finish within the hour, passing over a fast service that is right now and then can leave
+fewer summaries completed.
+
+If both services refuse, most jobs wait out the cooldowns without using an attempt.
+The jobs that try a service again do use attempts, and a job refused three times has
+failed for good. That is about one summary a minute for as long as both services are
+down. The others run once a service returns, up to their own one-hour deadline.
 
 Code compares committed inventory, never calling a model from ingestion or waiting for SIEM
 source delivery. It compares app versions and available vulnerability assessments, OS version/build,
@@ -74,8 +122,8 @@ creation time and ID. Intake reads at most 500 snapshots since enablement, with 
 Malformed identity/time is counted and marked, so one bad event cannot starve the queue forever.
 
 A tenant may have 1000 pending/leased changed jobs. Capacity drops record a counter and reason,
-not another full evidence row. Completed cache entries can be used at intake even when that queue
-is full. Terminal changed jobs/cache expire after eight days; minute counters after 25 hours,
+not another full evidence row. With a manual choice, completed cache entries can be used at intake even
+when that queue is full. Terminal changed jobs/cache expire after eight days; minute counters after 25 hours,
 including while inference is disabled. At 30,000 devices, six *unchanged* sweeps a day no longer
 produce roughly 1.44 million eight-day job receipts. A fleet with genuinely changing evidence at
 that frequency can still produce many jobs; this is not a proven 30,000-device capacity claim.
@@ -96,8 +144,22 @@ the one-hour TTL: https://developers.openai.com/api/reference/resources/batches/
 TTL remains one hour from **source enqueue**, never extended by retry. `queuedAt` records actual
 job creation independently. Calls have at most 60 seconds and no more than remaining TTL. Claims
 have a two-minute recovery lease. Rate-limit/timeouts/unreachable failures retry up to three attempts.
-Cache keys include tenant isolation, selected configuration, prompt version and complete evidence.
-A process crash after inference can repeat the call; exactly-once inference is not promised.
+Within a tenant, manual cache entries match the selected configuration, prompt version
+and complete evidence. Automatic checks the rendered preference and evidence across
+devices before dispatch. Only an original Automatic completion from a still-eligible
+service with a verified model choice can supply an answer. A cache hit keeps a separate
+history for each device and cannot extend the original eight-day lifetime.
+A process crash after inference and before commit can repeat the call.
+
+**Destination and model history (#1237).** At dispatch the worker records a digest of the
+validated service address, path and address pin on the job. The digest contains no raw URL
+or key. A cache hit keeps the original provider, destination and model. Device history keeps
+the reported model, falling back to the requested model if the service gave no name.
+
+Upgrading preserves the administrator’s manual choice and existing histories. Older jobs
+have no destination evidence, and a card edit cannot supply it later. For Automatic reuse, the
+original pin must match a currently approved private destination. An unpinned manual job
+cannot satisfy that check. Downgrading the schema removes the added fields.
 
 ### Ollama memory limit
 
@@ -233,6 +295,9 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | --- | --- |
 | `expired` | The one-hour deadline elapsed. Check queue age and provider latency on Overview. |
 | `capacity` | The summary backlog is full. Check queue age, rate limits and provider capacity. |
+| `waiting_for_service` | Not a failure: under Automatic, the job waits until an eligible private service is free, up to its original one-hour deadline. If the wait is long, check queue age on Overview and the saved services in Settings > AI. |
+| `waiting_for_paused_service` | Not a failure of this summary: under Automatic, a private service answered with an error and is paused for up to five minutes at a time. The device's history names the service and the error. Test its card in Settings > AI. Saving a corrected card ends the pause. |
+| `ollama_model_unavailable` | Ollama has no compatible chat model loaded or installed for this card, or did not answer when asked which it has, for example because of a rejected key. Load a model, check the card's key and address, or choose a fallback in Settings > AI. |
 | `disabled` | Inventory summaries or the AI master flag were disabled. Check Settings > AI and Feature Flags. |
 | `configuration_changed` | Provider settings or customer instructions changed. New observations use the current settings. |
 | `consent_missing` | Inference consent was revoked. Check Settings > AI before requesting another summary. |
@@ -274,3 +339,137 @@ on that section, and a digest that widened on upgrade would open one new point p
 Settings → AI → AI usage and processing capacity shows tenant-scoped UTC daily aggregates for 90 days. The first retained measurement marks the available history. Calls cover LoonInspect features, including interactive tests and background summaries. A request records the configured feature, provider, model sent, response-reported model, outcome and elapsed milliseconds. Token totals sum the provider's reported values. Parentheses give reporting calls divided by total calls. Unknown means the endpoint omitted the measurement. Provider time, when reported, is distinct from request elapsed time. These counters store only metadata.
 
 The queue records changed observations received, first attempts, retries, cache hits, completed jobs, failures, drops and expirations on the day of each event. A cache hit completes work without an inference call. Compare received with completed and cached jobs by UTC day. The current backlog includes pending and processing jobs. Compare the age of its oldest job with the maximum age measured at attempts that day. When backlog age grows, inspect the recent attempts, provider latency, throttling and expirations before changing the provider or cadence.
+
+## Validate Automatic for 1.9.0
+
+Use this record for [#1241](https://github.com/LoonSecIO/LoonInspect/issues/1241).
+Run the database checks against a disposable PostgreSQL instance with the test
+role described in [the test setup](../backend/tests/conftest.py). Keep the
+application role subject to tenant isolation. Never point these tests at a live
+inventory or copy credentials into this record.
+
+### Reproduce the queue checks
+
+From `backend/`, with the test database URL and encryption key configured, run
+
+```sh
+uv run --frozen pytest -q tests/test_automatic_replay.py tests/test_summary_dispatch.py
+RUN_DB_TESTS=1 RUN_AUTOMATIC_500=1 uv run --frozen pytest -q \
+  tests/test_automatic_replay_db.py tests/test_summary_dispatch_db.py \
+  tests/test_summary_refusal_db.py tests/test_summary_reuse_db.py
+```
+
+The pure tests check 500 distinct prompts and a person's place in a busy queue.
+The database tests use the real collector, worker, work leases and outbox with
+two simulated model endpoints. The normal database run uses eight changes and
+restarts halfway. Set `RUN_AUTOMATIC_500=1` for the release run. Confirm that
+the database tests ran and record the build, cohort size and test output.
+
+| Exercise | Required result |
+| --- | --- |
+| One endpoint refuses a connection | In the same worker turn, the other free eligible private service answers the same summary. The source keeps its original deadline and gets one receipt. |
+| One endpoint keeps refusing connections | With a new job every five seconds, only one job in six tries the unavailable service. The other five go directly to the free service. |
+| Both endpoints refuse, then one returns | Each endpoint is tried at most once every 30 seconds. Most jobs wait without an attempt and finish once a service returns, with their original deadlines. A job refused three times fails with `unreachable`, about one a minute. |
+| One endpoint answers with an error | The job that met the error fails. New jobs leave that endpoint alone for 30 seconds, and the pause doubles after each further error, up to five minutes. The rest of the queue goes to the other endpoint. An answer or an edited card ends the pause. |
+| Only failing endpoints are left | Every summary keeps its original deadline and ends with a reason. Waiting ones use no attempt. Each worker pass looks at one waiting job and stops. |
+| One endpoint refuses while the other is busy | The refused job waits for the busy endpoint and uses no further attempt. |
+| Invalid reply | The job fails once with its reason. It is not retried or offered to the other service. |
+| Connection failure with uncertain delivery | Retries stay on the original service. The other service processes queued changes during the retry delay. |
+| Pinned retries wait for a stopped Mac listener | With one or two workers, defer each retry without another attempt. Continue the same pass and run fresh work on the free service. |
+| Restart after 250 committed answers | Reopen the tenant session, recreate the transport and resubmit all 500 observations. Intake sees no change on the first 250 Macs, so they require zero further model calls. |
+| Replay after completion | The original 500 changes have 500 distinct receipts and exactly one summary event per source in the outbox. Another pass adds no calls or summaries. |
+| Cancel after dispatch | A worker can lose an answer before committing it. A repeated call stays on the same service and yields one committed event. |
+| No eligible service | Waiting consumes no attempts. Work resumes before the original deadline or expires with a reason. No call reaches a hosted destination. |
+| Duplicate evidence | The same 500 changes on 500 other Macs require zero model calls. Within one tenant, identical changes share a computation. Each Mac keeps its own history. Another tenant cannot use that answer. |
+
+The test clock advances through retry and expiry. The Apple pacing delay is
+disabled for the stub. These checks do not measure throughput, external SIEM
+delivery, model quality or recovery from a machine power loss.
+
+### Sustained connection refusals in a container
+
+The Mac app checks a local listener before assigning a new job. In a container
+the first sign of an outage may be a refused connection. Check the saved
+endpoint under Settings → AI and confirm that the service is listening.
+In AI Activity, check each attempt and the service that completed the summary.
+One refused attempt can still result in a completed job.
+
+The full database test queues 120 distinct jobs and starts one every five
+simulated seconds. The first service returns `ECONNREFUSED` at time zero and
+every 30 seconds through 570 seconds. Those 20 jobs switch to the other private
+service in the same worker turn. The other 100 go there directly and use one
+attempt each.
+Require 120 completions, unchanged deadlines, zero hosted calls and one receipt
+per source. The shorter run uses 12 jobs and expects two refusals.
+
+A separate control simulates a connection error with no proof of refusal.
+The original service receives attempts at 0, 30 and 90 seconds. The test
+starts new work 100 ms after each terminal failure and runs two other jobs
+during the retry delays. For this schedule the expected totals are 119 failed
+attempts, 39 failed jobs, 80 completions and one job still pending at the
+end of the simulated hour. Record failed jobs separately from failed attempts.
+
+### A failing service beside a fixed choice
+
+`test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice` queues 400 summaries for
+two workers. The healthy service takes five simulated seconds each. Run it with
+`RUN_AUTOMATIC_500=1` and `-s` to print the figures.
+
+| Choice | Other service | Completed | Failed | Simulated time |
+| --- | --- | --- | --- | --- |
+| Fixed on the healthy service, one call at a time as Apple's takes them | not used | 400 | 0 | 2,000 s |
+| Automatic | refuses connections | 400 | 0 | 2,015 s |
+| Automatic | answers 404 | 391 | 9 | 1,955 s |
+| Automatic | returns text that is rejected | 382 | 18 | 1,910 s |
+
+The nine are the summaries that tried the failing service, one each time a pause ended.
+Rejected text costs ten before the first pause.
+Automatic gives each service one summary at a time. A fixed OpenAI-compatible choice can get
+two at once, so a site left with only that service can finish sooner on a fixed choice.
+
+When every service answers 401, a fixed choice fails the whole queue at once. Automatic
+fails one summary per service each time a pause ends: at most 15 an hour for one service and
+30 for two. The others use no attempt and keep their deadline. While they wait, Device history
+names the paused service and its error on each of them. With the key corrected after half an
+hour they complete. Uncorrected, they expire at one hour with
+`expired_waiting_for_paused_service` and the service's name.
+
+### Record the hardware comparison before tagging
+
+Use synthetic observations on an isolated test site. Record the commit, host
+models, service and model versions, queue depth, concurrency and pacing. Keep
+the same hardware, model settings, 500 distinct inputs and outage timing for
+each comparison. Begin from equivalent clean snapshots so one run cannot use
+the other's answers. Preserve the site's normal pacing.
+
+1. Run a fixed manual selection, then Automatic. Record each run with both
+   services healthy. Repeat with the same interruption schedule. Measure from
+   source enqueue to the last useful answer. Count unfinished and expired work.
+2. With a batch in progress, submit a human question to each service in turn.
+   Record when it was queued and when it started. It must get the next free
+   slot after the current call, ahead of waiting summaries. Keep active calls
+   on their original service.
+3. Stop one service, then both. For a confirmed refusal with a free private
+   alternative, check that the same job tries it without waiting for the retry
+   timer. Check that new jobs skip the refusing socket for 30 seconds in that
+   process and wait when both are unavailable. Expect about one `unreachable`
+   failure a minute while both are down in a container. If the other service is
+   busy when one refuses, the refused job shows a wait. Restore one service before the
+   job deadline and confirm that work resumes after its cooldown. Record the
+   visible reason and next step, the original deadline and the service and
+   model on the result. Verify manual choices did not change.
+4. In a separate trial, leave no eligible private service through expiry with
+   a hosted card configured. Check service-side request counts and AI Activity.
+   Require zero hosted calls, a visible expiry reason and access to local facts.
+
+| Run | Useful answers by 1 h | Missed deadlines | Errors | Time to finish | Human wait | Hosted calls |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fixed, healthy | | | | | | |
+| Automatic, healthy | | | | | | |
+| Fixed, outage | | | | | | |
+| Automatic, outage | | | | | | |
+
+Hold the release if Automatic misses more deadlines than the corresponding
+fixed run, a queued summary overtakes a person, or any Automatic call leaves
+the private destinations. Keep this comparison separate from the pod and Mac
+upgrade and restore records in [#1226](https://github.com/LoonSecIO/LoonInspect/issues/1226).
