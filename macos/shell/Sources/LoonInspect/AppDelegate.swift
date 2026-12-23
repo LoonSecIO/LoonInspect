@@ -889,9 +889,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // A local page's explicit confirmation (for example Discard draft) needs a native sheet.
     // This public delegate does not replace the browser's separate beforeunload behavior.
-    // The async form, because macOS's SDKs declare the other one's handler differently: the 27 SDK's belongs to the
-    // main actor and the 26 SDK's does not. In the Swift 6 language mode a method written for one is never called
-    // in an app built with the other (#1165).
+    // The async form, because Swift 6.2.4, the release's, read the other form's handler as anyone's to call where
+    // Swift 6.4 reads it as the main actor's. In the Swift 6 language mode a method written for one reading is
+    // never called in an app built with the other (#1165).
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async -> Bool {
         guard !quitting, !restarting, !serviceFailed, let port, frame.isMainFrame,

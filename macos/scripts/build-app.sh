@@ -207,13 +207,10 @@ step "shell: swift build -c release"
 # Sparkle comes at the commit macos/shell/Package.resolved pins, or the build stops: with this flag
 # SwiftPM fails on a missing or out-of-date resolved file instead of quietly resolving again.
 swift_build=(swift build -c release --package-path "$shell_source" --scratch-path "$build/swift" --only-use-versions-from-resolved-file)
-"${swift_build[@]}" 2>&1 | tee "$build/swift.log"
-# In the Swift 6 language mode this is only a warning, and WebKit or AppKit then never calls the method. The SDK
-# decides whether a method matches, so it is the build that ships that has to be asked (#1165).
-! grep "nearly matches" "$build/swift.log" >/dev/null ||
-  die "a method in macos/shell nearly matches its protocol's, so nothing would call it in this build (the warning is above). Give it the declaration this SDK has: $(xcrun --show-sdk-path)."
+"${swift_build[@]}"
 bin=$("${swift_build[@]}" --show-bin-path)
 [ -x "$bin/LoonInspect" ] || die "swift build produced no $bin/LoonInspect"
+"$macos/scripts/check-delegate-methods.sh" "$bin/LoonInspect"
 cp "$bin/LoonInspect" "$app/Contents/MacOS/LoonInspect"
 cp "$info_plist" "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"

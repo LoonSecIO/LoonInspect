@@ -398,7 +398,9 @@ in the language mode `macos/shell/Package.swift` names, Swift 6's since #1165, w
 Xcode where the Mac has it. Two things can break there with no compile error, and it holds both: a
 delegate method that only nearly matches its protocol is never called (the page's confirmation sheet
 would stop showing), and a closure taken for the main actor's ends the process when another thread
-runs it (`--headless` would die at SIGTERM with its services running).
+runs it (`--headless` would die at SIGTERM before it stopped its services). `build-app.sh` holds the
+first in the program it built: `macos/scripts/check-delegate-methods.sh` looks for each method in
+`macos/shell/delegate-methods.txt`, which changes with the shell's delegate methods.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling

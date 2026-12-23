@@ -5,7 +5,8 @@ never called, and a closure the compiler takes for the main actor's ends the pro
 This compiles the app's own main.swift, window and listener in the mode macos/shell/Package.swift names, with the
 window harness's fakes in place of the services, and asks the built program. No window opens, no service starts and
 nothing of an installed LoonInspect is read. That the confirmation sheet itself shows and answers is the window
-harness's check (macos/tests/window/run.py), which compiles in the same mode.
+harness's check (macos/tests/window/run.py), which compiles in the same mode. The app that ships is held to the same
+list of methods by its own build (macos/scripts/check-delegate-methods.sh).
 """
 
 import os
@@ -14,7 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,29 +26,10 @@ SOURCES = MACOS / "shell/Sources/LoonInspect"
 GATE = '"/private/var/run/io.loonsec.looninspect.maintenance"'
 REAL = ["InventorySocket", "AppDelegate", "WorkspacePrivacy", "InAppUpdating", "ManagedSettings", "StatusView", "MacGuideWindow",
         "ExportDestination", "PageFindController", "PageFindBridge", "WindowNavigationController"]
-# What WebKit and AppKit ask the delegate for by name, one for each optional method AppDelegate implements.
-CALLBACKS = """
-webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:
-webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:
-webView:decidePolicyForNavigationAction:decisionHandler:
-webView:decidePolicyForNavigationResponse:decisionHandler:
-webView:navigationAction:didBecomeDownload:
-webView:navigationResponse:didBecomeDownload:
-webView:didFinishNavigation:
-webView:didFailNavigation:withError:
-webView:didFailProvisionalNavigation:withError:
-webViewWebContentProcessDidTerminate:
-download:decideDestinationUsingResponse:suggestedFilename:completionHandler:
-download:didFailWithError:resumeData:
-downloadDidFinish:
-userContentController:didReceiveScriptMessage:
-applicationDidFinishLaunching:
-applicationShouldTerminate:
-applicationShouldTerminateAfterLastWindowClosed:
-applicationShouldHandleReopen:hasVisibleWindows:
-applicationSupportsSecureRestorableState:
-validateMenuItem:
-""".split()
+CHECK = MACOS / "scripts/check-delegate-methods.sh"
+# What WebKit, AppKit and Sparkle ask each class for by name: the list the app's build is held to.
+METHODS = [line.split() for line in (MACOS / "shell/delegate-methods.txt").read_text().splitlines() if line and line[0] != "#"]
+CALLBACKS = [method for owner, method in METHODS if owner == "AppDelegate"]
 STAND_INS = """
 import AppKit
 
@@ -105,10 +87,17 @@ class ShellLanguageMode(unittest.TestCase):
     @contextmanager
     def headless(self, *arguments):
         with subprocess.Popen([self.shell, "--headless", *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            # A program that never comes up is ended, so that the read below returns and says so.
+            too_long = threading.Timer(30, process.kill)
+            too_long.start()
             try:
-                self.assertIn("LoonInspect is up at", process.stdout.readline())
+                line = process.stdout.readline()
+                if "LoonInspect is up at" not in line:
+                    process.kill()
+                    self.fail(f"the shell did not come up: it said {line!r}, ended with {process.wait()} and\n{process.stderr.read()}")
                 yield process
             finally:
+                too_long.cancel()
                 process.kill()
                 # What a run that crashed leaves behind; one that quit has removed it.
                 Path(listener(process)).unlink(missing_ok=True)
@@ -117,12 +106,23 @@ class ShellLanguageMode(unittest.TestCase):
         output, errors = process.communicate(timeout=15)
         self.assertEqual((process.returncode, output), (status, "services stopped\n"), errors)
 
+    def not_answered(self, *methods):
+        asked = subprocess.run([self.shell, "answers", *methods], capture_output=True, text=True, timeout=30)
+        self.assertEqual(asked.returncode, 0, asked.stderr)
+        return asked.stdout.split()
+
     def test_webkit_and_appkit_find_every_method_they_ask_the_delegate_for(self):
-        asked = subprocess.run([self.shell, "answers", *CALLBACKS], capture_output=True, text=True, timeout=30)
-        self.assertEqual((asked.returncode, asked.stdout.split()), (0, []), "WebKit or AppKit would never call these")
+        self.assertIn("webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:", CALLBACKS)
+        self.assertEqual(self.not_answered(*CALLBACKS), [], "WebKit or AppKit would never call these")
         # The program does name a method the delegate has not got, so an empty answer above means something.
-        asked = subprocess.run([self.shell, "answers", "webView:noSuchMethod:"], capture_output=True, text=True, timeout=30)
-        self.assertEqual(asked.stdout.split(), ["webView:noSuchMethod:"])
+        self.assertEqual(self.not_answered("webView:noSuchMethod:"), ["webView:noSuchMethod:"])
+
+    def test_the_builds_own_check_reads_the_same_from_the_program(self):
+        # This program has every class but the two that need Sparkle, so the check names their methods and no other.
+        checked = subprocess.run([CHECK, self.shell], env=environment(), capture_output=True, text=True, timeout=60)
+        self.assertEqual(checked.returncode, 1, checked.stderr)
+        for owner, method in METHODS:
+            self.assertIs(f" {owner}.{method}" in checked.stderr, owner in ("SparkleUpdater", "UserDriver"), f"{owner} {method}")
 
     def test_no_method_only_nearly_matches_its_protocol(self):
         # In any of the files, and for a method not listed above: the compiler says so and builds it anyway.
