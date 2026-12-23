@@ -90,8 +90,9 @@ SESSION_ONLY = "Only a signed-in session can ask the agent."
 NO_READ_PERMISSIONS = "This account holds none of the read permissions the agent's tools need."
 
 # The organization's switch for standing orders, as its feature-flag row is keyed (ruled
-# 2026-12-20). Named here by its text: the registry gains the key with the orders' own routes, and
-# until it does no organization can turn it on, so no order's grant is made.
+# 2026-12-20). Named here by its text. The registry holds the same key
+# (`app.core.feature_flags.AGENT_STANDING_ORDERS_FLAG`), and the routes that keep and renew an
+# order read it there. It is off until an administrator turns it on, and off no order's grant is made.
 ORDER_SETTING = "agent_standing_orders"
 NOT_THE_WORKER = "A standing order's run is started only by a scheduled job acting for one organization."
 

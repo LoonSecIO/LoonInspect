@@ -127,6 +127,21 @@ evidence is its own state, never zero. `/history/previous?point=&slot=` uses rec
 assessments only, reads at most 200 earlier states, and says when none differs or the bound stopped it. A
 state recorded after the detail opened can push the target to the next page; the values still follow it.
 
+**The card keeps its place (#1196).** The timeline page, the state picked on it and the installed apps'
+*Order by Jamf's patch state* are held in the Mac's address (`historyPage`, `historyPoint`, `appsOrder`), so
+Back, Forward, **Back to results**, a reload, a bookmark and a pasted link bring the page back as it was left.
+*← Older*, *Newer →*, a previous value's action and the order box each add one history entry, so Back steps
+through them. A timeline dot replaces the entry instead: stepping through states to compare them leaves one
+way Back. *Update this device* keeps the place. Nothing is written when the page opens or when a read arrives.
+
+*← Older* and *Newer →* pick no state. A page reached that way shows its newest state as it is now, which a
+newer recorded state can change. A picked state stays selected when newer states move it off the page shown:
+its values show, no dot is pressed, a line says so, and the pager keeps it until its dot is on the page. If the
+address names a state this Mac's history no longer has, or a page past its end, the card says so and opens on
+the newest state; the next press writes a clean address. The sidebar carries only the device filter, so the
+place stays on the Mac's page. *View recorded changes for this observation →* carries that filter to Changes
+(#1163), which then lists the observation's rows only if the Mac matches the filter.
+
 ## Retention and upgrading
 
 Migration `d605a1b2c3d4` adds history points and preferences with FORCE RLS. Device event shapes are unchanged; `run.completed` adds `lockClass` to distinguish targeted refreshes.

@@ -80,7 +80,7 @@ export function SmartGroupCostPage() {
     <section className="space-y-6">
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.smartGroupCost.eyebrow}</p>
-        <h1 className="text-3xl font-bold tracking-tight">{t.smartGroupCost.title}</h1>
+        <h2 className="text-2xl font-bold tracking-tight">{t.smartGroupCost.title}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{t.smartGroupCost.description}</p>
       </div>
 

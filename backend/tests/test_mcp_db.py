@@ -463,6 +463,30 @@ async def test_successful_result_logs_fields_without_raw_inventory_or_search(mcp
         assert "mcp-serial-" not in serialized
 
 
+async def test_a_mac_never_read_is_not_reported_for_filevault_and_never_off(mcp_env):
+    """The environment's Mac has no inventory on record. Each call is one disclosure, though a list of
+    the Macs that are off is two reads."""
+    from app.core.database import session_for_tenant
+    from app.models.schema import ShareLog
+
+    token = await _mint(mcp_env["browser"])
+    client, raw, mine = mcp_env["client"], token["token"], {"q": mcp_env["prefix"]}
+    for state in ("off", "on"):
+        listed = await _call(client, raw, "list_devices", {**mine, "filevault": state})
+        assert listed.get("isError") is not True, listed
+        data = listed["structuredContent"]["data"]
+        assert (data["items"], data["total"], data["fileVaultNotReported"]) == ([], 0, 1), state
+    missing = await _call(client, raw, "list_devices", {**mine, "filevault": "not_reported"})
+    assert [row["id"] for row in missing["structuredContent"]["data"]["items"]] == [mcp_env["devices"][OPERATIONAL_TENANT_ID]]
+    refused = await _call(client, raw, "list_devices", {**mine, "filevault": "off", "include_departed": True})
+    assert refused["isError"] is True
+
+    async with session_for_tenant(OPERATIONAL_TENANT_ID) as db:
+        rows = (await db.scalars(select(ShareLog).where(ShareLog.endpoint == f"mcp-client:{token['id']}"))).all()
+    assert [row.payload["feature"] for row in rows] == ["mcp.list_devices"] * 3
+    assert all("FileVault state" in row.payload["fields"] and mcp_env["prefix"] not in json.dumps(row.payload) for row in rows)
+
+
 async def test_a_mac_is_read_by_its_name_and_a_name_two_macs_share_is_refused(mcp_env):
     from app.core.database import session_for_tenant
     from app.models.schema import Device, ShareLog
