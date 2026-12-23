@@ -301,7 +301,8 @@ sentence). That holds on the Mac that built it too: measured there on 2026-12-05
 27.3, where the same refusal met the bundled Python's extension modules and Postgres's own
 libraries, which this build signs as 1.5.1's did. Running a build takes a Developer ID identity;
 the pull request's hosted build is ad-hoc because it only has to prove the build and its
-signatures.
+signatures. A CI job signs a copy again without the hardened runtime, to open it once on macOS 26
+(`macos/tests/open-built-app.sh`).
 
 **Sparkle.** The shell's one package dependency is Sparkle 2, from
 `https://github.com/sparkle-project/Sparkle`, at the exact release `macos/shell/Package.swift`

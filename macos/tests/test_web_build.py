@@ -124,9 +124,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_the_job_that_opens_the_app_is_given_nothing_and_no_release_waits_for_it(self) -> None:
         found = jobs()
         opens = found["supported-macos"]
-        self.assertIn("    if: github.event_name == 'pull_request'\n", opens)
-        for given in ("secrets.", "environment:", "permissions:", "github.token"):
+        self.assertRegex(opens, r"(?m)^    if: github\.event_name == 'pull_request'$")
+        for given in ("secrets", "environment:", "permissions:", "github.token"):
             self.assertNotIn(given, opens)
+        self.assertIn("          persist-credentials: false\n", opens)
+        # The app is handed on by a pull request only: a release run has files of its own to keep.
+        for step in ("- name: Hand on the app just built\n", "- uses: actions/upload-artifact@"):
+            given = found["scripts"].split(step)[1].split("\n      - ")[0]
+            self.assertIn("        if: github.event_name == 'pull_request'\n", given)
         for name in ("notarize", "update-feed", "draft", "published"):
             self.assertNotIn("supported-macos", found[name])
             self.assertNotIn("built-app-for-ci", found[name])

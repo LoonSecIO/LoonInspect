@@ -252,8 +252,9 @@ selects the one signing identity for the expected team, and requires a clean che
 Developer ID build. `SIGN_KEYCHAIN` and `NOTARY_KEYCHAIN` select that keychain without changing
 the runner's default keychain. It temporarily adds it to the user keychain search list for
 code signing, restores the original list, and removes the keychain and credential files on success or
-failure. Pull requests run isolated script tests and a complete ad-hoc build without these secrets;
-that unsigned-for-distribution build is never uploaded.
+failure. Pull requests run isolated script tests and a complete ad-hoc build without these secrets.
+That build is kept for three days as the workflow artifact `built-app-for-ci`, for the job that opens
+it on macOS 26. It is not for distribution: it does not open as it is, and no release takes it.
 
 Only after both artifacts pass notarization, stapling and Gatekeeper assessment are they
 uploaded. A separate job with `contents: write` puts them on the draft release; the
