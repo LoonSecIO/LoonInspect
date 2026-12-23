@@ -360,6 +360,7 @@ the database tests ran and record the build, cohort size and test output.
 | One endpoint keeps refusing connections | With a new job every five seconds, only one job in six tries the unavailable service. The other five go directly to the free service. |
 | Both endpoints refuse, then one returns | Each endpoint is tried at most once every 30 seconds. Most jobs wait without an attempt and finish once a service returns, with their original deadlines. A job refused three times fails with `unreachable`, about one a minute. |
 | One endpoint answers with an error | The job that met the error fails. New jobs leave that endpoint alone for 30 seconds, and the pause doubles after each further error, up to five minutes. The rest of the queue goes to the other endpoint. An answer or an edited card ends the pause. |
+| Only failing endpoints are left | Every summary keeps its original deadline and ends with a reason. Waiting ones use no attempt. Each worker pass looks at one waiting job and stops. |
 | One endpoint refuses while the other is busy | The refused job waits for the busy endpoint and uses no further attempt. |
 | Invalid reply | The job fails once with its reason. It is not retried or offered to the other service. |
 | Connection failure with uncertain delivery | Retries stay on the original service. The other service processes queued changes during the retry delay. |
@@ -396,6 +397,26 @@ starts new work 100 ms after each terminal failure and runs two other jobs
 during the retry delays. For this schedule the expected totals are 119 failed
 attempts, 39 failed jobs, 80 completions and one job still pending at the
 end of the simulated hour. Record failed jobs separately from failed attempts.
+
+### A failing service beside a fixed choice
+
+`test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice` queues 400 summaries for
+two workers. The healthy service takes five simulated seconds each. Run it with
+`RUN_AUTOMATIC_500=1` and `-s` to print the figures.
+
+| Choice | Other service | Completed | Failed | Simulated time |
+| --- | --- | --- | --- | --- |
+| Fixed on the healthy service | not used | 400 | 0 | 2,000 s |
+| Automatic | refuses connections | 400 | 0 | 2,015 s |
+| Automatic | answers 404 | 391 | 9 | 1,955 s |
+
+The nine are the summaries that tried the failing service, one each time a pause ended.
+
+When every service answers 401, a fixed choice fails the whole queue at once. Automatic
+fails one summary per service each time a pause ends: at most 15 an hour for one service and
+30 for two. The others use no attempt, show `waiting_for_paused_service` and keep their
+deadline. With the key corrected after half an hour they complete. Uncorrected, they expire at
+one hour, with `expired_waiting_for_paused_service` on those a worker had reached.
 
 ### Record the hardware comparison before tagging
 

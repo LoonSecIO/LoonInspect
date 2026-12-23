@@ -8,13 +8,14 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.ai import host_detect
 from app.core.outbox import enqueue_events
 from app.core.tenant_jobs import tenant_job
 from app.models.schema import AIProviderConfig, EventOutbox, InventorySummarySettings
 from app.models.schema import InventorySummaryJob as Job
+from app.observations.history_capture import summary_history_reason
 from app.summaries import service
 from tests.test_automatic_replay import observations
 from tests.test_inventory_summary_db import summary_db as summary_db
@@ -209,6 +210,129 @@ async def test_both_services_refuse_and_one_returns_before_expiry(summary_db, mo
     assert [row.status for row in rows].count("completed") == count - len(failed)
     assert dict((await db.execute(deadlines)).all()) == original
     assert len(await deliveries(db)) == count - len(failed)
+
+
+@pytest.mark.parametrize("other", ["fixed-choice", "refuses", "answers-404"])
+async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summary_db, monkeypatch, other):
+    """One healthy service takes five seconds a summary. The other fails at once, all the way through.
+
+    Two workers, as in the app: one holds the healthy service while the other looks for more work.
+    """
+    db, tenant = summary_db
+    count = 400 if COUNT == 500 else 12
+    await prepare(db, count)
+    if other == "fixed-choice":
+        await db.execute(delete(Job))
+        await db.execute(update(InventorySummarySettings).values(automatic=False, provider="apple_fm"))
+        await db.commit()
+        await submit(db, observations(count, service.now() + timedelta(seconds=1), again=True))
+    deadlines = select(Job.source_id, Job.expires_at)
+    original = dict((await db.execute(deadlines)).all())
+    assert len(original) == count
+    origin = clock = service.now()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    monkeypatch.setattr(service, "now", lambda: clock)
+    working, finish, failing = asyncio.Event(), asyncio.Event(), []
+
+    async def send(request):
+        if request.url.host == "127.0.0.1":
+            working.set()
+            await finish.wait()
+            return answer(request)
+        assert request.url.host == "192.168.1.2"
+        failing.append((clock - origin).total_seconds())
+        if other == "refuses":
+            raise httpx.ConnectError("connect failed") from ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(send)
+    ticks = 0
+    while await db.scalar(select(Job.id).where(Job.status.in_(("pending", "processing"))).limit(1)):
+        await db.rollback()
+        assert ticks < count + 60, "the queue is not moving"
+        working.clear()
+        finish.clear()
+        async with asyncio.timeout(10), asyncio.TaskGroup() as workers:
+            busy = workers.create_task(service.work_one(tenant, transport=transport))
+            waiting = workers.create_task(working.wait())
+            await asyncio.wait({busy, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            # Everything else that can be done while the healthy service is on its five seconds. With a
+            # fixed choice that is nothing: a second worker waits for the same service.
+            if other != "fixed-choice":
+                await service.drain(tenant, transport=transport)
+            clock += timedelta(seconds=5)
+            finish.set()
+            working.set()
+        ticks += 1
+    await db.rollback()
+    rows = (await db.execute(select(Job.status, Job.reason))).all()
+    completed, failed = rows.count(("completed", None)), rows.count(("failed", "http_status"))
+    assert completed + failed == count and dict((await db.execute(deadlines)).all()) == original
+    assert len(await deliveries(db)) == completed
+    if other == "answers-404":
+        # One summary each time a pause ends: after 30 seconds, 1, 2 and 4 minutes, then every 5.
+        assert failing[:2] == [0, 30] and failed == len(failing) <= (10 if COUNT == 500 else 2)
+    else:
+        assert failed == 0
+    print(f"FIGURES {other}: {completed} completed, {failed} failed, {ticks * 5} s, {len(failing)} calls to the failing service")
+
+
+@pytest.mark.parametrize("services", [2, 1], ids=["both-fail", "one-left"])
+@pytest.mark.parametrize("repaired", [True, False], ids=["repaired", "never-repaired"])
+async def test_only_failing_services_leave_the_queue_waiting_until_its_deadline(summary_db, monkeypatch, services, repaired):
+    """Every service answers 401. A fixed choice fails the whole queue at once. Automatic loses one job a pause."""
+    db, tenant = summary_db
+    count = 40  # More than two services can fail in an hour.
+    await prepare(db, count)
+    if services == 1:
+        await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+        await db.commit()
+    deadlines = select(Job.source_id, Job.expires_at)
+    original = dict((await db.execute(deadlines)).all())
+    origin = clock = service.now()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    monkeypatch.setattr(service, "now", lambda: clock)
+    rejected, calls, picks = True, [], 0
+    work_one = service.work_one
+
+    async def counted(*args, **kwargs):
+        nonlocal picks
+        picks += 1
+        return await work_one(*args, **kwargs)
+
+    monkeypatch.setattr(service, "work_one", counted)
+
+    def send(request):
+        assert request.url.host in {"127.0.0.1", "192.168.1.2"}
+        calls.append(request.url.host)
+        return httpx.Response(401) if rejected else answer(request)
+
+    transport = httpx.MockTransport(send)
+    for seconds in range(0, 1800 if repaired else 3630, 10):
+        clock, before, spent = origin + timedelta(seconds=seconds), picks, len(calls)
+        await service.drain(tenant, transport=transport)
+        # Each pass looks at one job more than it can send. It never walks the waiting queue.
+        assert clock >= min(original.values()) or picks - before <= len(calls) - spent + 1
+    await db.rollback()
+    # After 30 seconds, 1, 2 and 4 minutes, then every 5: 9 tries in half an hour, 15 in an hour.
+    assert len(calls) <= services * (9 if repaired else 15)
+    if repaired:
+        waits = select(Job.reason, Job.attempts).where(Job.reason.like("waiting%"))
+        assert set((await db.execute(waits)).all()) == {("waiting_for_paused_service", 0)}
+        await db.rollback()
+        rejected = False
+        clock += timedelta(minutes=5)
+        await service.drain(tenant, transport=transport)
+    rows = (await db.execute(select(Job.status, Job.reason, Job.attempts))).all()
+    failed = rows.count(("failed", "http_status", 1))
+    rest = ("completed", None, 1) if repaired else ("dropped", "expired", 0)
+    assert failed + rows.count(rest) == count and dict((await db.execute(deadlines)).all()) == original
+    if not repaired:
+        dropped = await db.scalars(select(Job.correlation).where(Job.status == "dropped"))
+        reasons = {summary_history_reason("expired", correlation) for correlation in dropped}
+        # A job no worker reached before its hour ended keeps the general reason.
+        assert "expired_waiting_for_paused_service" in reasons and "expired_waiting_for_service" not in reasons
+    print(f"FIGURES 401 from {services}, repaired={repaired}: {failed} failed, {count - failed} {rest[0]}, {picks} picks")
 
 
 async def test_connection_refusal_moves_the_same_job_to_a_private_service_immediately(summary_db, monkeypatch):
