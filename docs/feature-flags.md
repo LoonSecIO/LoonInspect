@@ -10,6 +10,7 @@ The [v1.7.0 gate](#the-v170-gate) carries those 21 forward for review on 2026-12
 The two new update controls were ruled permanent on 2026-12-15 (#1166).
 The [v1.7.1 gate](#the-v171-gate) carries forward all 23 controls unchanged.
 The [v1.8.0 gate](#the-v180-gate) adds `agent`, kept off, and withholds `agent_standing_orders`.
+The [v1.9.0 gate](#the-v190-gate) carries forward all 24 controls unchanged and still withholds `agent_standing_orders`.
 Every release runs a flag
 gate: each switch below gets one of three verdicts, **promote** (the default flips on and
 the flag is scheduled for removal), **keep** (with the reason and the release it is expected
@@ -278,6 +279,21 @@ The 2026-12-22 comparison with v1.7.1 found two new registry keys. This release 
   the code that reads it takes it for off, even where a development build stored it as on. The
   gate of the release that offers it rules it.
 
+## The v1.9.0 gate
+
+The 2026-12-23 comparison with v1.8.0 found no new switch and no changed default: neither
+`backend/app/core/config.py` nor `core/feature_flags.py` has changed since that tag. The inventory
+stays at 24 controls.
+
+- For review, **keep** the 23 controls carried by [the v1.8.0 gate](#the-v180-gate) with their existing
+  defaults, reasons and retirement conditions.
+- `agent`, shown as **Ask**: for review, **keep off**. It has been in one release, and an administrator
+  still has to choose a model server and one of two models before a question can be answered.
+- `agent_standing_orders`: still **withheld**, as in v1.8.0. The gate of the release that offers it
+  rules it.
+- **Automatic** for device summaries (#1226) is a choice in **Settings › AI › Inventory summaries**, not a
+  switch: it is offered once two private services qualify, and nobody is moved to it.
+
 ## Explain (#984)
 
 Generating a model answer requires the organization's `ai_features` flag, AI-inference consent,
@@ -333,3 +349,4 @@ release flag inventory, like other stored customer controls.
 | 2026-12-21 | `agent_standing_orders` is also read by the standing orders' worker (#1169), which asks each kept question again every 24 hours while it is on, with `agent`, `ai_features` and the AI-inference consent. Off, the worker passes the organization over and its orders wait; nothing is deleted for it. No new switch, and no change to its default. The inventory stays at 25 controls. |
 | 2026-12-22 | The v1.8.0 gate: `agent` is kept off, and `agent_standing_orders` is withheld from the release and leaves the registry, as Kyle ruled. The other 23 controls are carried forward for review with no change to defaults or retirement conditions. The inventory has 24 controls. |
 | 2026-12-22 | The Ask page can show standing orders (#1169): keeping an answered question, a person's own orders with their findings, and an administrator's list with a stop. `agent_standing_orders` stays withheld, so the page shows none of it. No new switch, and no change to a default. The inventory stays at 24 controls. |
+| 2026-12-23 | The v1.9.0 gate: no switch was added or removed since v1.8.0. All 24 controls are carried forward for review with no change to defaults or retirement conditions, `agent` stays off, and `agent_standing_orders` stays withheld. |
