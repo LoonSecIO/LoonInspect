@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from tests.test_device_observation_db import connection  # noqa: F401
+from tests.test_inventory_summary_db import summary_db  # noqa: F401
 from tests.test_tenant_switch_db import accounts, admin, second_tenant  # noqa: F401
 
 pytestmark = [
@@ -49,14 +50,17 @@ async def test_live_ingest_timeline_preferences_and_source_receipts(admin, db, c
     await retain_summary(db, point.source_id + 1000000, "completed", "Wrong source")
     await db.refresh(point)
     assert point.summary is None
-    await retain_summary(db, point.source_id, "completed", "A source-correlated summary.", "apple_fm")
+    await retain_summary(db, point.source_id, "completed", "A source-correlated summary.", "apple_fm", model="system")
     await db.commit()
+    await db.refresh(point)
+    assert (point.summary_provider, point.summary_model) == ("apple_fm", "system")
     detail = (await admin.get(url + "/point", params={"point": key})).json()
     assert detail["summary"]["text"] == "A source-correlated summary."
+    assert (detail["summary"]["provider"], detail["summary"]["model"]) == ("apple_fm", "system")
     # Durable even when its delivery/summary queues are gone.
     await db.execute(delete(EventOutbox).where(EventOutbox.id == point.source_id))
     await db.commit()
-    assert (await admin.get(url + "/point", params={"point": key})).json()["summary"]["text"] == "A source-correlated summary."
+    assert (await admin.get(url + "/point", params={"point": key})).json()["summary"] == detail["summary"]
     try:
         saved = await admin.put(url + "/preferences", json={"point": key, "slots": ["security.firewallEnabled"]})
         assert saved.status_code == 200, saved.text
@@ -67,6 +71,235 @@ async def test_live_ingest_timeline_preferences_and_source_receipts(admin, db, c
         assert (await admin.put(url + "/preferences", json={"point": key, "slots": ["invented.field"]})).status_code == 422
     finally:
         await db.execute(delete(Pref))
+        await db.commit()
+
+
+async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summary_db):
+    from app.api.device_history import summary_for
+    from app.models.schema import DeviceHistoryPoint, InventorySummaryJob
+
+    db, _ = summary_db
+    clock = datetime.now(UTC)
+    point = DeviceHistoryPoint(source_id=101, summary_status="pending", summary_provider="automatic")
+    job = InventorySummaryJob(
+        source_id=101,
+        expires_at=clock + timedelta(minutes=38),
+        source_at=clock,
+        provider="automatic",
+        automatic=True,
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={},
+        status="pending",
+        reason="waiting_for_service",
+    )
+    db.add(job)
+    await db.flush()
+    waiting = await summary_for(db, point)
+    assert waiting["reason"] == "waiting_for_service" and waiting["expiresAt"] == job.expires_at
+    assert waiting["model"] is None
+    other = await summary_for(db, DeviceHistoryPoint(source_id=102, summary_status="pending"))
+    assert other["expiresAt"] is None and other["reason"] is None
+    # The worker leaves the last attempt's reason on the row while the retry runs.
+    job.status, job.reason = "processing", "timeout"
+    await db.flush()
+    active = await summary_for(db, point)
+    assert active["status"] == "processing" and active["reason"] is None
+    point.summary_status, point.summary_reason = job.status, job.reason = "dropped", "expired"
+    await db.flush()
+    expired = await summary_for(db, point)
+    assert expired["reason"] == "expired" and expired["expiresAt"] == job.expires_at
+    await db.delete(job)
+    await db.flush()
+    assert (await summary_for(db, point))["reason"] == "expired"
+
+
+async def test_every_queued_summary_names_the_paused_service_and_its_error(summary_db):
+    from app.api.device_history import summary_for
+    from app.models.schema import AIProviderConfig, DeviceHistoryPoint, InventorySummaryJob
+    from app.summaries import dispatch
+    from app.summaries.eligibility import eligible_targets
+
+    db, _ = summary_db
+    (target,) = await eligible_targets(db)
+    clock = datetime.now(UTC)
+    jobs = [
+        InventorySummaryJob(
+            source_id=source,
+            expires_at=clock + timedelta(hours=1),
+            source_at=clock,
+            provider="automatic" if automatic else "apple_fm",
+            automatic=automatic,
+            config_key="key",
+            cache_key=str(source),
+            evidence={},
+            correlation={},
+            status="pending",
+        )
+        for source, automatic in ((201, True), (202, False))
+    ]
+    db.add_all(jobs)
+    await db.flush()
+    queued, manual = (DeviceHistoryPoint(source_id=job.source_id, summary_status="pending") for job in jobs)
+    assert (await summary_for(db, queued))["reason"] is None
+    dispatch.record_fault(jobs[0], target, clock, "http_status")
+    # No worker has looked at this job yet. It waits for the same service as the head of the queue.
+    waiting = await summary_for(db, queued)
+    assert (waiting["status"], waiting["reason"]) == ("pending", "waiting_for_paused_service")
+    assert (waiting["provider"], waiting["cause"]) == ("apple_fm", "http_status")
+    assert waiting["expiresAt"] == jobs[0].expires_at
+    untouched = await summary_for(db, manual)
+    assert (untouched["reason"], untouched["cause"]) == (None, None)
+    # A retry that can only go back to another card is not waiting for this one.
+    jobs[0].correlation = {"automaticRoute": "elsewhere", "automaticCard": "another card"}
+    await db.flush()
+    assert (await summary_for(db, queued))["cause"] is None
+    jobs[0].correlation, jobs[0].reason = {}, "waiting_for_paused_service"
+    # The administrator corrects the card. It must not be blamed for the rest of the pause.
+    card = await db.scalar(select(AIProviderConfig))
+    card.updated_at = clock + timedelta(seconds=10)
+    await db.flush()
+    corrected = await summary_for(db, queued)
+    assert (corrected["reason"], corrected["cause"]) == ("waiting_for_service", None)
+    dispatch.record_answer(jobs[0], target)
+
+
+@pytest.mark.parametrize("waiting", [True, False], ids=["no-free-service", "never-picked-up"])
+async def test_expiry_preserves_the_cause_and_counts_one_drop(summary_db, monkeypatch, caplog, waiting):
+    from app.api.device_history import summary_for
+    from app.models.schema import AIUsageWork, DeviceHistoryPoint, EventOutbox, InventorySummaryJob, InventorySummaryMetric
+    from app.observations.history_capture import summary_history_reason
+    from app.summaries import service
+    from tests.test_inventory_summary import snapshot
+    from tests.test_inventory_summary_db import emit
+
+    db, tenant = summary_db
+    source_id = await emit(db, snapshot())
+    enqueued = (await db.get(EventOutbox, source_id)).created_at
+    deadline = enqueued + service.TTL
+    job = InventorySummaryJob(
+        source_id=source_id,
+        created_at=enqueued + timedelta(minutes=3),
+        source_at=enqueued - timedelta(hours=2),
+        expires_at=deadline,
+        next_attempt_at=deadline,
+        provider="automatic",
+        automatic=True,
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={"deviceMeta": {"connectionID": 1, "jamfProID": "1"}},
+        status="pending",
+        reason="waiting_for_service" if waiting else None,
+    )
+    db.add(job)
+    await db.commit()
+    clock = deadline + timedelta(seconds=5)
+    monkeypatch.setattr(service, "now", lambda: clock)
+    assert await service.work_one(tenant)
+    assert not await service.work_one(tenant)
+    await db.refresh(job)
+    assert (job.status, job.reason, job.attempts) == ("dropped", "expired", 0)
+    assert (await db.get(AIUsageWork, job.id)).outcome == "expired"
+    metric = (await db.scalars(select(InventorySummaryMetric))).one()
+    assert (metric.status, metric.reason, metric.count) == ("dropped", "expired", 1)
+    assert len([r for r in caplog.records if getattr(r, "source_event_id", None) == source_id]) == 1
+    expected = "expired_waiting_for_service" if waiting else "expired"
+    saved_reason = summary_history_reason(job.reason, job.correlation)
+    assert saved_reason == expected
+    point = DeviceHistoryPoint(source_id=source_id, collected_at=enqueued, summary_status=job.status, summary_reason=saved_reason)
+    assert (await summary_for(db, point))["expiresAt"] == deadline
+    # Normal retention removes the job, leaving no live reason or deadline.
+    clock += timedelta(days=9)
+    await service.collect(db)
+    assert await db.scalar(select(InventorySummaryJob.id)) is None
+    retained = await summary_for(db, point)
+    assert retained["reason"] == expected
+    if waiting:
+        assert retained["expiresAt"] == deadline
+    else:
+        assert retained["expiresAt"] is None
+
+
+async def test_imported_service_expiry_survives_removing_the_job(admin, db, connection, jamf):
+    from app.models.schema import DeviceHistoryPoint as Point
+    from app.models.schema import InventorySummaryJob
+    from app.observations.history_import import import_retained
+    from app.summaries.service import TTL
+
+    device = await ingest(db, connection, jamf)
+    url = f"/api/devices/{device.id}/history"
+    point = await db.scalar(select(Point).where(Point.device_id == device.id))
+    source_id, deadline = point.source_id, point.collected_at + TTL
+    job = InventorySummaryJob(
+        source_id=source_id,
+        source_at=point.observed_at,
+        expires_at=deadline,
+        provider="automatic",
+        automatic=True,
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={"expiredWaitingForPausedService": True, "pausedProvider": "openai_compatible"},
+        status="dropped",
+        reason="expired",
+    )
+    await db.delete(point)
+    db.add(job)
+    await db.commit()
+    try:
+        await import_retained(db)
+        imported = await db.scalar(select(Point).where(Point.source_id == source_id))
+        assert (imported.summary_reason, imported.summary_provider) == (
+            "expired_waiting_for_paused_service",
+            "openai_compatible",
+        )
+    finally:
+        await db.delete(job)
+        await db.commit()
+
+    # Read in a new request after cleanup, with no queue row to consult.
+    key = (await admin.get(url)).json()["items"][0]["id"]
+    response = await admin.get(url + "/point", params={"point": key})
+    assert response.status_code == 200, response.text
+    reopened = response.json()["summary"]
+    assert (reopened["status"], reopened["reason"]) == ("dropped", "expired_waiting_for_paused_service")
+    assert reopened["provider"] == "openai_compatible"
+    assert datetime.fromisoformat(reopened["expiresAt"]) == deadline
+
+
+async def test_import_keeps_the_model_that_answered(admin, db, connection, jamf):
+    from app.models.schema import DeviceHistoryPoint as Point
+    from app.models.schema import InventorySummaryJob
+    from app.observations.history_import import import_retained
+
+    device = await ingest(db, connection, jamf)
+    point = await db.scalar(select(Point).where(Point.device_id == device.id))
+    source_id = point.source_id
+    job = InventorySummaryJob(
+        source_id=source_id,
+        source_at=point.observed_at,
+        expires_at=point.collected_at + timedelta(hours=1),
+        provider="openai_compatible",
+        requested_model="asked-for",
+        reported_model="answered-with",
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={},
+        status="completed",
+        summary="Chrome updated to version 2.",
+    )
+    await db.delete(point)
+    db.add(job)
+    await db.commit()
+    try:
+        await import_retained(db)
+        imported = await db.scalar(select(Point).where(Point.source_id == source_id))
+        assert (imported.summary_provider, imported.summary_model) == ("openai_compatible", "answered-with")
+    finally:
+        await db.delete(job)
         await db.commit()
 
 

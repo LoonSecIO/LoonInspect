@@ -163,8 +163,25 @@ class AuditAction(StrEnum):
     # the run's grant is found live. A request naming a run that is not in progress has none to carry.
     AGENT_RUN_STARTED = "agent.run.started"
     # The run is over: `outcome` is its outcome word, beside the run's id and how many model and tool
-    # calls it made. Written once for every start record, by the account that asked.
+    # calls it made. Written once for every start record, by the account that asked; for a standing
+    # order's run, as its start is, by the system for the organization, naming the order and its author.
     AGENT_RUN_ENDED = "agent.run.ended"
+    # A standing order (#1169): kept from an answered run, given another 30 days by its author,
+    # stopped by an administrator, and deleted by its author. The target is the order's id. Beside it
+    # are ids and words only: the run it was kept from, when it expires and the names of its read
+    # permissions; for a stop, the reason word and the author's email as an actor's label holds one;
+    # for a delete, nothing. Never the question or a value. Written once the write has committed, and
+    # a refusal writes none.
+    AGENT_ORDER_CREATED = "agent.order.created"
+    AGENT_ORDER_RENEWED = "agent.order.renewed"
+    AGENT_ORDER_STOPPED = "agent.order.stopped"
+    AGENT_ORDER_DELETED = "agent.order.deleted"
+    # The worker paused a standing order (#1169): its third run in a row with no checked answer, or a
+    # refusal of its run's grant that only its author can put right. Written by the system for the
+    # organization, once the pause has committed, and only by the write that paused it. The target is
+    # the order's id; beside it the reason word, the author's account id and the run's id: the run
+    # that missed, or the one whose grant was refused, which never started.
+    AGENT_ORDER_PAUSED = "agent.order.paused"
 
     ACCOUNT_CREATED = "account.created"
     ACCOUNT_UPDATED = "account.updated"
