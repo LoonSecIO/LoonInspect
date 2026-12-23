@@ -38,7 +38,8 @@ def test_the_flag_is_a_registry_key_with_a_name_and_a_sentence() -> None:
 
 
 def test_one_module_reads_the_table_and_its_one_read_takes_the_account() -> None:
-    """Row-level security knows the organization and not the person, so the person is held here."""
+    """Row-level security knows the organization and not the person, so the person is held here.
+    The one other read is the budget's sum, which hands out a number over standing orders' rows."""
     names = re.compile(r"\bAgentRun\b|[\"' ]agent_runs[\"' ]")
     naming = {p.relative_to(_APP).as_posix() for p in _APP.rglob("*.py") if names.search(p.read_text())}
     assert naming == {"models/schema.py", "agent/runs.py"}, f"the run table is named outside its model and its store: {naming}"
@@ -51,5 +52,8 @@ def test_one_module_reads_the_table_and_its_one_read_takes_the_account() -> None
         for call in ast.walk(function)
         if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "where" and "select(" in ast.unparse(call)
     ]
-    assert [name for name, _ in selects] == ["read"], f"a second read of the run table: {selects}"
+    assert [name for name, _ in selects] == ["read", "order_tokens"], f"another read of the run table: {selects}"
     assert "AgentRun.account_id == account_id" in selects[0][1]
+    # The sum reads order rows only, and selects one aggregate: no column of a row leaves it.
+    summed = selects[1][1]
+    assert summed.startswith("select(func.coalesce(func.sum(") and "AgentRun.order_id.is_not(None)" in summed, summed

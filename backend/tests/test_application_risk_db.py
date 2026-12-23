@@ -196,7 +196,7 @@ async def test_exposure_order_is_kev_first_then_findings_then_devices(db, invent
     await judge(db, source, "No ID", counts(6, high=6, kev=4))  # the most KEV findings, the fewest findings
     (unmatched,) = await judge(db, source, "Unmatched", counts(20, high=20))
     db.add(on_another_mac(unmatched, second_mac))  # 40 findings over two Macs
-    (alpha_beta,) = await judge(db, source, "Alpha Beta", counts(40, low=40))  # 40 on one Mac
+    await judge(db, source, "Alpha Beta", counts(45, high=45))  # more findings than Unmatched, on fewer Macs
 
     def installed(name, bundle, verdict=None):
         row = InstalledApp(
@@ -213,14 +213,14 @@ async def test_exposure_order_is_kev_first_then_findings_then_devices(db, invent
             row.vuln_assessment, row.vuln_signature, row.vuln_counts = "covered", "risk-epoch", verdict
         return row
 
-    # Bravo ties Alpha Beta on every count, so the name decides. Its bundle is picked so that its
-    # hash sorts before Alpha Beta's: an order that lost the name would put Bravo first.
-    bundles = (f"org.example.bravo{n}" for n in range(64))
-    bravo = next(bundle for bundle in bundles if compute_app_hash("Bravo", bundle) < alpha_beta.app_hash)
+    # Tie two fixed bundles on every count. Alpha Beta's bundle varies between runs.
+    bravo = installed("Bravo", "org.example.bravo", counts(40, low=40))
+    zulu = installed("Zulu", "org.example.zulu", counts(40, low=40))
+    assert zulu.app_hash < bravo.app_hash  # Without the name tie-break, Zulu would come first.
     db.add_all(
         [
-            installed("Bravo", bravo, counts(40, low=40)),
-            installed("Zulu", "org.example.zulu", counts(45, high=45)),  # more findings than Unmatched, on fewer Macs
+            zulu,
+            bravo,
             installed("Aardvark", "org.example.aardvark"),  # no answer: first by name, and first under a bare DESC
         ]
     )
@@ -232,9 +232,9 @@ async def test_exposure_order_is_kev_first_then_findings_then_devices(db, invent
         assert response.status_code == 200, response.text
         return response.json()["total"], [row["name"] for row in response.json()["items"]]
 
-    # On KEV as a group and not by how many (No ID has the most); then findings (Zulu before the
-    # two-Mac Unmatched); then Macs (Unmatched before Alpha Beta); then the name; no answer last.
-    ranked = ["Gamma", "Alpha", "No ID", "Zulu", "Unmatched", "Alpha Beta", "Bravo", "Aardvark"]
+    # KEV first regardless of count (No ID has the most), then findings (Alpha Beta before
+    # Unmatched), Macs (Unmatched before Bravo), name (Bravo before Zulu) and unknowns last.
+    ranked = ["Gamma", "Alpha", "No ID", "Alpha Beta", "Unmatched", "Bravo", "Zulu", "Aardvark"]
     assert await names(order="exposure") == (8, ranked)
     # The list every other caller reads is unchanged: devices, then name.
     by_devices = (8, ["Alpha", "Unmatched", "Aardvark", "Alpha Beta", "Bravo", "Gamma", "No ID", "Zulu"])

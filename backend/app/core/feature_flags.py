@@ -22,6 +22,14 @@ FLEET_MAINTAINED_APPS_FLAG = "fleet_maintained_apps"
 # reads it before each model call, and ends there when it is off.
 AGENT_FLAG = "agent"
 
+# Standing orders (#1169): a person keeps a question the agent has just answered, to be asked again
+# for them every 24 hours with nobody signed in. The flag is the organization's switch for that.
+# Off, a keep and a renewal answer 409 (`app.api.agent_orders`) and no order's run is granted:
+# `app.core.run_grant` reads this same row, by the key's text (ORDER_SETTING). Off deletes nothing.
+# A person still reads and deletes what they kept, and an administrator still lists and stops.
+# This build does not offer it: WITHHELD_FLAGS, below.
+AGENT_STANDING_ORDERS_FLAG = "agent_standing_orders"
+
 FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
     "jamf_patch": {
         "label": "Jamf Patch feed",
@@ -76,6 +84,24 @@ FEATURE_FLAG_REGISTRY: dict[str, dict[str, str]] = {
             "is off. Off-pod inference additionally requires the AI-inference "
             "consent under Settings › Data Sharing, and every permitted call is "
             "written to the share log."
+        ),
+    },
+}
+
+# Switches of work that is in the code and not offered yet. A key here is not a registry key, so the
+# settings page does not list it and the route that sets a switch answers 404 for it. The function
+# that reads it takes it for off while it is here, whatever row an earlier build stored. To offer
+# one, move its entry into FEATURE_FLAG_REGISTRY.
+WITHHELD_FLAGS: dict[str, dict[str, str]] = {
+    # v1.8.0 ships without standing orders (#1169): they wait for their page and a longer trial run.
+    AGENT_STANDING_ORDERS_FLAG: {
+        "label": "Standing orders",
+        "description": (
+            "Let a signed-in person keep a question that Ask has just answered as a standing order, and renew "
+            "one. It also needs Ask on, AI features on and the AI-inference consent. Turning this off deletes "
+            "nothing: people still read and delete their own orders, and an administrator still lists and stops "
+            "them. While it is on, each kept question is asked again every 24 hours as the person who kept it, "
+            "within the organization's daily model budget for standing orders."
         ),
     },
 }

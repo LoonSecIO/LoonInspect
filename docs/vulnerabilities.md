@@ -133,10 +133,11 @@ produced its first epoch on 2026-09-11, and its Wireshark 4.2.0 row carries the 
 ids the committed fixture epoch was derived by hand to hold — which is what the fixture
 was for.
 
-What is not yet true is delivery to a customer. The published corpus is handed out on
-staging first, so **a customer's first epoch arrives with the production cutover**, and
-until then a production instance reads `assessment: off` for every app — the same block,
-byte for byte, that a container with no epoch has always emitted (§4a).
+**Delivered in production.** Each day's corpus is published to the production service, and an
+instance that shares data loads it through its daily exchange. Read on 2026-12-22: an instance
+on the default service address held the epoch of 2026-12-21, 32,326 rows across 661 titles. An
+instance with sharing off, or one whose first exchange has not run, reads `assessment: off` for
+every app, the same block, byte for byte, that a container with no epoch has always emitted (§4a).
 
 **Wireshark must be in it.** It is the standing vulnerability fixture and also a Jamf
 Patch title, which makes it the one app that exercises `patch{}` and `vuln{}` in the same
