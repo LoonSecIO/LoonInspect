@@ -151,6 +151,23 @@ answer, while the model is thinking, and on a model that does not think.
 `backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
 the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
 
+## Changed (2026-12-23, #1204): an action on Settings › AI says what it came to
+
+Pressing **Save** on the Apple card changed nothing an administrator could see but one line of
+small grey text, the same after every press, and a screen reader was told nothing. Now:
+
+- **Save, Remove and Send** each end in a line beside the control, with the
+  time to the second, so a second press can be told from the first. It is announced: a result in a
+  `role="status"` region that is on the page before there is anything to say, a failure in a
+  `role="alert"`. Beside **Send** the line names the outcome, and the reply stays in its panel below.
+  A reply goes with the card it was sent from.
+- **A saved card says when it was saved and by whom.**
+- **A pressed button keeps the keyboard's place.** While its request is out it is marked unavailable
+  and stays in the tab order, and a second press sends nothing. **Remove** hands its place to
+  **Cancel**, and to **Save** once the card is gone. A mouse press moves nothing.
+- **Reasoning effort says what Endpoint default means:** no effort setting is sent, so the model
+  works at its own default level, which differs by model.
+
 ## Changed (2026-12-23, #1204): a new Anthropic card starts on Sonnet 5.6
 
 Kyle ruled on 2026-12-23 that an Anthropic card with nothing saved starts on

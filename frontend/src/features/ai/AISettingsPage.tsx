@@ -1,10 +1,12 @@
 import { previewSelection, type Selection } from "./api";
+import { ActionResult } from "./ActionResult";
+import { BUSY, came, failed, type Result } from "./pressResult";
 import { ExplainSettingsCard } from "./ExplainSettingsCard";
 import { AIActivityEntry } from "./AIActivityEntry";
 import { InventorySummarySettings } from "@/features/ai/InventorySummaries";
 import { AppleRequirementsBlock, type AppleReading } from "@/features/ai/AppleRequirements";
 import { appleRequirementsCopy } from "@/features/ai/appleRequirementsCopy";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +58,7 @@ import { getPromptStatus } from "@/features/changes/api";
 import { failureReason, isPromptStatus } from "@/features/changes/prompt";
 import { ApiError } from "@/config/api";
 import { ExternalLink } from "@/components/ui/external-link";
+import { handFocus } from "@/lib/handFocus";
 import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
 import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
@@ -220,12 +223,14 @@ export function AISettingsPage() {
   const [prompt, setPrompt] = useState(t.ai.promptDefault);
 
   const [sending, setSending] = useState(false);
+  const sends = useRef(0);
   const [result, setResult] = useState<TestResponse | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const modelReads = useRef(0);
   const [modelError, setModelError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<ModelsResponse | null>(null);
-  const [sendError, setSendError] = useState<string | null>(null);
+  // What the last press of each control came to, shown beside that control (`ActionResult`).
+  const [sendResult, setSendResult] = useState<Result | null>(null);
   const [consentError, setConsentError] = useState<string | null>(null);
 
   const [saved, setSaved] = useState<SavedByProvider>({});
@@ -234,8 +239,26 @@ export function AISettingsPage() {
   const [statusReading, setStatusReading] = useState<StatusReading>(null);
   const [savingConfig, setSavingConfig] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [configError, setConfigError] = useState<string | null>(null);
-  const [configNotice, setConfigNotice] = useState<string | null>(null);
+  const [configResult, setConfigResult] = useState<Result | null>(null);
+  // The buttons' row stays while the buttons in it change, so it holds the keyboard's place between
+  // them: Remove gives way to its question, and the question to what is left (#1195).
+  const buttons = useRef<HTMLDivElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const besideSave = useRef<HTMLButtonElement>(null);
+  // Set only when the keyboard's place was moved to the row, and used only while it is still there. Safari puts
+  // the focus there by itself for a mouse press, and a person can have moved on before a Remove is read back:
+  // neither must end on a button, where the next Space would press it.
+  const handed = useRef<"beside" | "save" | null>(null);
+  function holdPlace(then: "beside" | "save") {
+    const before = document.activeElement;
+    handFocus(buttons.current, buttons.current);
+    if (document.activeElement !== before) handed.current = then;
+  }
+  useLayoutEffect(() => {
+    const to = handed.current;
+    handed.current = null;
+    if (to && document.activeElement === buttons.current) ((to === "beside" && besideSave.current) || saveButton.current)?.focus();
+  }, [confirmRemove]);
   // The saved pills' read reports its own failure, in its own line.
   const [configsError, setConfigsError] = useState<string | null>(null);
   // Only the newest read of each lands: a slow first read that settles after a Remove's
@@ -380,6 +403,11 @@ export function AISettingsPage() {
     setPreview(undefined);
     setApiKey("");
     setReasoningEffort(cardEffort(next, kept, entry.reasoningEffort));
+    // A reply belongs to the card it was sent from, whether it has landed or is still out.
+    sends.current++;
+    setSending(false);
+    setSendResult(null);
+    setResult(null);
     return true;
   }
 
@@ -397,10 +425,7 @@ export function AISettingsPage() {
   // Picking a card starts it clean: the last card's reply and its lines go with it.
   function selectCard(loaded: ProvidersResponse, seen: DetectionReading, next: Provider) {
     if (!fillCard(loaded, seen, next)) return;
-    setResult(null);
-    setSendError(null);
-    setConfigError(null);
-    setConfigNotice(null);
+    setConfigResult(null);
     setConfirmRemove(false);
   }
 
@@ -419,11 +444,10 @@ export function AISettingsPage() {
   }
 
   async function handleSave() {
-    if (!providers) return;
+    if (!providers || savingConfig) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     setSavingConfig(true);
-    setConfigError(null);
-    setConfigNotice(null);
+    setConfigResult(null);
     let appleSavedNow = false;
     try {
       const hostReach = endpointReach(entry, detection, saved[provider], baseUrl);
@@ -444,12 +468,12 @@ export function AISettingsPage() {
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
       setApiKey("");
-      setConfigNotice(t.ai.savedNotice);
+      setConfigResult(came(t.ai.savedNotice));
       appleSavedNow = provider === "apple_fm";
       await reloadSaved();
     } catch (error) {
       // reloadSaved() reports its own failures, so this catch is the save's.
-      setConfigError(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed);
+      setConfigResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.configSaveFailed));
     } finally {
       setSavingConfig(false);
     }
@@ -462,15 +486,16 @@ export function AISettingsPage() {
   // The transitions live in savedState.ts, where the test lane holds them to the rule:
   // the page follows the server's latest known truth.
   async function handleRemove() {
+    if (savingConfig) return;
     const target = provider;
     setSavingConfig(true);
-    setConfigError(null);
-    setConfigNotice(null);
+    setConfigResult(null);
     try {
       const answer: RemoveAnswer = await deleteConfig(target).then(
         () => REMOVED,
         (error: unknown) => removeAnswer(error, t.ai.configRemoveFailed)
       );
+      holdPlace(answer.kind === "failed" ? "beside" : "save");
       // A 204 or a 404 is the server saying the card is gone: its pill and its Remove go
       // now, and a status line naming it with them, whatever the re-reads do.
       keepSaved(savedAfterAnswer(savedLatest.current, target, answer));
@@ -485,8 +510,7 @@ export function AISettingsPage() {
       // a Remove whose answer failed but whose card the re-read no longer finds lands here.
       followOffer();
       const line = removeLine(target, answer, reread, t.ai);
-      setConfigNotice(line.notice);
-      setConfigError(line.error);
+      setConfigResult(line.error !== null ? failed(line.error) : line.notice !== null ? came(line.notice) : null);
     } finally {
       // Asked once, for this attempt: the next Remove asks again, and a Save never does.
       setConfirmRemove(false);
@@ -530,10 +554,11 @@ export function AISettingsPage() {
   }
 
   async function handleSend() {
-    if (!providers) return;
+    if (!providers || sending) return;
     const entry = providers.entries.find((e) => e.provider === provider);
+    const send = ++sends.current;
     setSending(true);
-    setSendError(null);
+    setSendResult(null);
     setResult(null);
     try {
       const response = await sendTest({
@@ -547,11 +572,13 @@ export function AISettingsPage() {
         prompt,
         reasoningEffort: effortToSend(provider, reasoningEffort)
       });
+      if (send !== sends.current) return;
       setResult(response);
+      setSendResult((response.outcome === "answered" ? came : failed)(t.ai.resultBelow(t.ai.outcome[response.outcome])));
     } catch (error) {
-      setSendError(error instanceof ApiError && error.detail ? error.detail : t.ai.sendFailed);
+      if (send === sends.current) setSendResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.sendFailed));
     } finally {
-      setSending(false);
+      if (send === sends.current) setSending(false);
     }
   }
 
@@ -581,7 +608,6 @@ export function AISettingsPage() {
     (!ollamaPolicy || (preview?.identity === previewIdentity && !!preview.result.model)) &&
     switchesOn &&
     !appleUnmet &&
-    !sending &&
     baseUrl.trim() !== "" &&
     model.trim() !== "" &&
     prompt.trim() !== "";
@@ -600,7 +626,7 @@ export function AISettingsPage() {
   const validWindow = !windowTokens || (
     /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
   );
-  const canSave = validWindow && canWrite && flagOn && !savingConfig && baseUrl.trim() !== "" && model.trim() !== "";
+  const canSave = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
   const canRemove = canWrite && !savingConfig && stored !== undefined;
   // A Save's or a Remove's line is about the card it was pressed on, and lands under
   // whichever card is showing; so the cards hold still until it has landed — the operator's
@@ -613,6 +639,11 @@ export function AISettingsPage() {
     "explain-this": t.ai.explainSettings.title,
     "ai-endpoint": t.ai.providersHeading
   };
+
+  function askRemove(asking: boolean) {
+    holdPlace("beside");
+    setConfirmRemove(asking);
+  }
 
   function openConnection(next: Provider) {
     if (providers && !cardsLocked && provider !== next) selectCard(providers, detection, next);
@@ -734,6 +765,11 @@ export function AISettingsPage() {
                 )}
               </span>
               <span className="text-xs text-muted-foreground">{candidate === "apple_fm" && detection?.runtime === "mac_app" ? t.ai.nativeAppleHelp : cardHelp(candidate)}</span>
+              {saved[candidate]?.updatedAt && (
+                <span className="text-xs text-muted-foreground">
+                  {t.ai.savedBy(new Date(saved[candidate].updatedAt).toLocaleString(locale), saved[candidate].updatedBy)}
+                </span>
+              )}
               {/* A card on screen only because this server holds settings for it says which
                   case it is in, and that Remove is here to press (#474). */}
               {candidate === "apple_fm" && appleSavedOnly && (
@@ -845,9 +881,9 @@ export function AISettingsPage() {
                           apiKey: apiKey.trim() || undefined
                         });
                         setPreview({ identity: previewIdentity, result });
-                        setSendError(null);
+                        setSendResult(null);
                       } catch (e) {
-                        setSendError(e instanceof Error ? e.message : String(e));
+                        setSendResult(failed(e instanceof Error ? e.message : String(e)));
                         setPreview(undefined);
                       }
                     }}
@@ -966,6 +1002,7 @@ export function AISettingsPage() {
                 </option>
               ))}
             </select>
+            <span className="block text-xs text-muted-foreground">{t.ai.reasoningDefaultHelp}</span>
             {provider === "anthropic" && (
               <span className="block text-xs text-muted-foreground">{t.ai.anthropicEffortHelp}</span>
             )}
@@ -980,11 +1017,11 @@ export function AISettingsPage() {
             maxLength={4000}
           />
         </label>
-        <div className="flex flex-wrap items-center gap-3 md:col-span-2">
-          <Button disabled={!canSend} onClick={() => void handleSend()}>
+        <div ref={buttons} tabIndex={-1} className="flex flex-wrap items-center gap-3 outline-none md:col-span-2">
+          <Button className={BUSY} disabled={!canSend} aria-disabled={sending || undefined} onClick={() => void handleSend()}>
             {sending ? t.ai.sending : t.ai.send}
           </Button>
-          <Button variant="outline" disabled={!canSave} onClick={() => void handleSave()}>
+          <Button ref={saveButton} variant="outline" className={BUSY} disabled={!canSave} aria-disabled={savingConfig || undefined} onClick={() => void handleSave()}>
             {savingConfig && !confirmRemove ? t.ai.saving : t.ai.save}
           </Button>
           {stored &&
@@ -993,34 +1030,36 @@ export function AISettingsPage() {
                 <span className="text-xs text-muted-foreground">
                   {t.ai.removeConfirm(t.ai.providerLabels[provider])}
                 </span>
-                <Button variant="destructive" size="sm" disabled={savingConfig} onClick={() => void handleRemove()}>
+                <Button variant="destructive" size="sm" className={BUSY} aria-disabled={savingConfig || undefined} onClick={() => void handleRemove()}>
                   {savingConfig ? t.ai.removing : t.ai.remove}
                 </Button>
-                <Button variant="outline" size="sm" disabled={savingConfig} onClick={() => setConfirmRemove(false)}>
+                <Button ref={besideSave} variant="outline" size="sm" disabled={savingConfig} onClick={() => askRemove(false)}>
                   {t.ai.cancel}
                 </Button>
               </span>
             ) : (
               <Button
+                ref={besideSave}
                 variant="outline"
                 disabled={!canRemove}
                 onClick={() => {
                   removeAsked.current = true;
-                  setConfirmRemove(true);
+                  askRemove(true);
                 }}
               >
                 {t.ai.remove}
               </Button>
             ))}
         </div>
+        <div className="-mt-2 space-y-1 md:col-span-2">
+          <ActionResult result={configResult} />
+          <ActionResult result={sendResult} />
+        </div>
         {!canSend && !sending && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.sendBlocked}</p>}
         {appleUnmet && !sending && (
           <p className="text-xs text-muted-foreground md:col-span-2">{appleRequirementsCopy(locale).sendBlocked}</p>
         )}
-        {!canSave && !savingConfig && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.saveBlocked}</p>}
-        {sendError && <p className="text-sm text-destructive md:col-span-2">{sendError}</p>}
-        {configError && <p className="text-sm text-destructive md:col-span-2">{configError}</p>}
-        {configNotice && <p className="text-sm text-muted-foreground md:col-span-2">{configNotice}</p>}
+        {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.saveBlocked}</p>}
       </div>
 
       {result && (

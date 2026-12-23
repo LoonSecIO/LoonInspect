@@ -3042,12 +3042,15 @@ export const en = {
     verifiedContextHelp: "Enter the active limit you verified for this base URL, host reach and model. The limit applies when the selected model omits its window.",
     reasoningEffort: "Reasoning effort",
     reasoningDefault: "Endpoint default",
+    reasoningDefaultHelp: "Endpoint default sends no effort setting, so the model works at its own default level. That level differs by model.",
     prompt: "Prompt",
     promptDefault: "Tell me a joke.",
     send: "Send",
     sending: "Sending…",
     sendBlocked: "Sending needs the flag on, consent granted, system:write, and every field filled.",
     sendFailed: "The request could not be sent.",
+    // Beside Send, whatever came back: the panel below holds the reply or the reason.
+    resultBelow: (outcome: string) => `${outcome}. Details are below.`,
     resultHeading: "Reply",
     outcome: {
       answered: "Answered",
@@ -3080,6 +3083,7 @@ export const en = {
     // the field says one is there instead of showing it.
     keySaved: "A key is saved — leave blank to keep it. Send and Load models use only a key typed here.",
     savedPill: "Saved",
+    savedBy: (when: string, who: string | null) => (who ? `Saved ${when} by ${who}` : `Saved ${when}`),
     save: "Save",
     saving: "Saving…",
     saveBlocked: "Saving needs the flag on, system:write, a base URL and a model.",
