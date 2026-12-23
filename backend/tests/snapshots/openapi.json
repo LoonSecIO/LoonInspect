@@ -25073,7 +25073,7 @@
     },
     "/api/shell/hold-new-runs": {
       "delete": {
-        "description": "End that hold now, because the update was put off. Schedules pick up at the next minute.",
+        "description": "End that hold now. Schedules pick up at the next minute.",
         "operationId": "release_new_runs_api_shell_hold_new_runs_delete",
         "parameters": [
           {
@@ -25120,7 +25120,7 @@
         ]
       },
       "post": {
-        "description": "Hold new collection runs, scheduled and started by hand, for the next 30 seconds, and answer\nwith the ones still in progress. For LoonInspect.app's shell while a managed update waits: it\nasks again every few seconds, and a hold it stops renewing ends by itself.\n\nThe answer also names a re-emit and one computer's update, which a quit would end as well.",
+        "description": "Hold new collection runs, scheduled and started by hand, for the next 30 seconds, and answer\nwith the ones still in progress. For LoonInspect.app's shell while a managed update waits: it\nasks again every few seconds, and a hold it stops renewing ends by itself.\n\nRead from the runs' own rows, so a run that was committed and has not begun is named. The answer\nalso names a re-emit and one computer's update, which a quit would end as well. A webhook run,\nwhich takes seconds, is not. 503 when a run is still being started: ask again.",
         "operationId": "hold_new_runs_api_shell_hold_new_runs_post",
         "parameters": [
           {

@@ -136,7 +136,7 @@ def test_a_hold_nobody_renews_ends_by_itself_and_says_so(client: TestClient, clo
     assert work_hold.held()
     clock.seconds += 1
     assert not work_hold.held() and not work_hold.held()
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if record.name == work_hold.logger.name] == [
         "new collection runs held: LoonInspect.app has a managed update waiting",
         "new collection runs start again: LoonInspect.app stopped renewing the hold",
     ]
