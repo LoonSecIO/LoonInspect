@@ -2815,43 +2815,58 @@ or open an app's row), and what that build's row says under **Oldest published**
 
 ## Inventory AI summaries
 
-**Automatic is missing under Settings → AI → Inventory summaries.** Enable AI features
-and grant inference consent. Under Endpoint, save two eligible private services and
-check the Apple requirements. Two cards that reach the same address and port count
-once. A hosted endpoint cannot qualify. Reload Settings after correcting a connection.
+**Automatic is missing under Settings → AI → Inventory summaries.** Turn on **AI features**
+under Settings → Feature Flags, then grant inference consent under Settings → AI. Under
+Endpoint, save two eligible private services and check the Apple requirements. Two cards
+that reach the same address and port count once. A hosted endpoint cannot qualify. Reload
+Settings after correcting a connection.
 
 **Automatic is selected but only one service qualifies.** Summaries can still use that
 service. Check the other saved connection or choose a provider manually. Removing a
-card does not change a saved selection. During an outage, queued work can wait until
-the original one-hour deadline. No summary under Automatic falls back to a hosted service.
+card does not change a saved selection. Queued work that no service has been asked to do
+can wait until its original one-hour deadline. No summary under Automatic falls back to a
+hosted service. Changing between Automatic and a provider drops the summaries still queued
+under the earlier choice, with the reason `configuration_changed`. The recorded changes stay.
 
 **One service refused a connection.** Check the attempts in **AI Activity**.
 When the operating system confirms that the connection was refused before the
 summary could reach the service, Automatic immediately tries another eligible
-private service if one is free. The same job can show a failed attempt on one
-service and a completed summary on the other. Check the saved address and port
+private service if one is free. AI Activity counts both attempts: one as unreachable on
+the stopped service, one as answered on the other. A service that refuses while LoonInspect
+asks Ollama which models are loaded adds no attempt there. Check the saved address and port
 under **Settings → AI** and restart the stopped service.
+
+**One service answers with an error (`http_status`, `malformed` or `ollama_model_unavailable`).**
+The summary that met the error has failed and does not move to the other service. Automatic
+then gives the failing service no new summary for 30 seconds, so expect about two such failures
+a minute while the other service takes the rest. Under **Settings → AI**, test that card's
+address, key and model. For Ollama, load a compatible model or choose a fallback.
 
 **A summary still waits or fails.** A timeout or interrupted response can mean
 the service already received the request. Any retry stays on that service.
-If no alternative is free or both connections are refused, the normal retry
+After a refused connection, a summary waits for the other service if that one is
+only busy, and uses no further attempt. If both connections are refused, the normal retry
 delay applies. The delay is 30 seconds after the first attempt and 60 seconds
 after the second. An immediate second attempt counts toward the same
-three-attempt limit and never extends the original deadline. The Mac app skips
+three-attempt limit and never extends the original deadline. After the third
+failed attempt the summary has failed for good, with the reason `unreachable`.
+While both services refuse connections, expect about one such failure a minute.
+The other summaries wait and run once a service returns. The Mac app skips
 a local listener it cannot verify before assigning new work. If the final
-policy check stops a request before sending, AI Activity shows an interrupted
-attempt with no dispatch time.
+policy check stops a request before sending, AI Activity counts the attempt
+under **Attempts** and not under **Dispatched**.
 
 **Automatic is selected but inference consent or AI features are off.** The
 worker drops queued summaries when it checks the policy. They do not wait for
-a service. Enable AI features and grant consent under Settings → AI for future
-summaries. A saved Automatic choice does not grant consent.
+a service. For future summaries, turn on **AI features** under Settings → Feature
+Flags and grant consent under Settings → AI. A saved Automatic choice does not grant consent.
 
 **Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
-to see the local evidence immediately. Check the private services under Settings → AI.
-Restore an eligible service before the displayed deadline or select a provider manually
-for future summaries. Waiting uses no attempt and never extends the original deadline.
-If the deadline passes while waiting for a private service
+to see the local evidence immediately. The services can be busy with other summaries: check
+queue age under **Overview → Inventory AI**. If it keeps growing, check the private services
+under Settings → AI. Restore an eligible service before the displayed deadline or select a
+provider manually for future summaries. Waiting uses no attempt and never extends the original
+deadline. If the deadline passes before a private service was free
 (`expired_waiting_for_service`), the evidence stays available.
 Check the saved endpoints and confirm that each service is running
 before relying on future summaries. For other expirations, check **Overview →

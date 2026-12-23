@@ -83,7 +83,9 @@ async def save(payload: Options, db: AsyncSession = Depends(get_db)):
         # Loss of a card never changes an existing choice or prevents disabling summaries.
         if not (row and row.automatic) and len(eligible) < 2:
             raise HTTPException(
-                409, "Automatic needs two eligible private services. Check saved endpoints under Settings › AI and reload."
+                409,
+                "Automatic needs two eligible private services. Under Settings › AI, check the consent, "
+                "both saved endpoints and the Apple requirements, then reload.",
             )
     elif payload.enabled and not await saved_config(db, Provider(payload.provider)):
         name = "Apple Foundation Models" if payload.provider == "apple_fm" else "OpenAI-compatible"

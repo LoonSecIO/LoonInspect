@@ -2825,7 +2825,7 @@ export const de: Translations = {
     },
     inventorySummary: {
       automatic: "Automatisch",
-      privateOnly: "Automatisch verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
+      privateOnly: "„Automatisch“ verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
       bothEligible: "Neue Zusammenfassungen können Apple Foundation Models oder den OpenAI-kompatiblen Dienst verwenden.",
       oneEligible: (name: string) => `Nur ${name} erfüllt derzeit die Voraussetzungen. „Automatisch“ bleibt ausgewählt. Prüfen Sie die andere Verbindung unter „Endpunkt“.`,
       noEligible: "Kein gespeicherter Dienst erfüllt die Voraussetzungen. Ausstehende Zusammenfassungen können bis zu einer Stunde warten. Prüfen Sie die privaten Verbindungen unter „Endpunkt“.",

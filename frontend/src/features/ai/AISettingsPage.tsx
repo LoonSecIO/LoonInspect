@@ -625,7 +625,7 @@ export function AISettingsPage() {
       </div>
 
       <AIActivityEntry />
-      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} />
+      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} appleMet={apple.met} />
       <ExplainSettingsCard saved={saved} canWrite={canWrite} openConnection={openConnection} />
 
       {detection && (

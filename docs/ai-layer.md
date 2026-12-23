@@ -17,7 +17,8 @@ From 1.8.0 the Apple card is used only where the Mac that runs `fm serve` has al
 
 They are three checks, judged apart, and each has its own reason. When one fails or cannot be
 verified, nothing is sent to the Apple card, nothing switches to another provider by itself, and
-the other cards and the rest of LoonInspect are untouched. The rule is about the Apple provider
+the other cards and the rest of LoonInspect are untouched. From 1.9.0 there is one exception:
+device summaries set to Automatic can use the other private service (#1239). The rule is about the Apple provider
 only. It lives in `backend/app/core/apple_requirements.py`.
 
 **Why each is checked the way it is.** `fm serve` reports none of the three: `/health` and

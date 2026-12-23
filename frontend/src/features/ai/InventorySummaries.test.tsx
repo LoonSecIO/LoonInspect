@@ -66,6 +66,26 @@ describe("inventory summary presentation and API", () => {
     fireEvent.change(select, { target: { value: "openai_compatible" } });
     expect(select.value).toBe("openai_compatible");
     expect(screen.queryByText(/only this machine/)).toBeNull();
+    // The saved choice stays on offer with one service left, so a look at Manual can be undone.
+    fireEvent.change(select, { target: { value: "automatic" } });
+    expect(select.value).toBe("automatic");
+  });
+  it("reads eligibility again when the Apple requirements pass, and drops a load error once a read succeeds", async () => {
+    vi.mocked(apiRequest)
+      .mockResolvedValueOnce({ ...options, eligibleServices: ["openai_compatible"] })
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValueOnce({ ...options, eligibleServices: ["apple_fm", "openai_compatible"] });
+    const saved = {};
+    const page = (appleMet: boolean) => <LocaleProvider>
+      <InventorySummarySettings saved={saved} offered={["apple_fm", "openai_compatible"]} openConnection={() => {}} appleMet={appleMet} />
+    </LocaleProvider>;
+    const { rerender } = render(page(false));
+    await screen.findByRole("combobox");
+    rerender(page(true));
+    expect(await screen.findByText(/Could not load inventory summary settings/)).toBeTruthy();
+    rerender(page(false));
+    expect(await screen.findByRole("option", { name: "Automatic" })).toBeTruthy();
+    expect(screen.queryByText(/Could not load inventory summary settings/)).toBeNull();
   });
   it("distinguishes withdrawn consent from an outage on refresh without discarding edits", async () => {
     const automatic = { ...options, automatic: true };
