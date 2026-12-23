@@ -2844,6 +2844,14 @@ about fifteen such failures in the first hour while the other service takes the 
 Under **Settings → AI**, test that card's address, key, model and options. For Ollama,
 load a compatible model or choose a fallback. Saving a corrected card ends the pause.
 
+**One service's summaries keep failing with `unsupported_number`, `unsupported_no_change` or
+`invalid_summary`.** The service works, but LoonInspect rejects what its model writes. After
+three such replies in a row, Automatic sends new summaries to the other private service for a
+while, if one can take them, and the container log says so. The failed summaries in Device
+history name the service. Under **Settings → AI**, choose another model for that card, or
+shorten the preference under **Inventory summaries**. The pause ends with the first reply
+LoonInspect accepts, or when you save the card.
+
 **A summary still waits or fails.** A timeout or interrupted response can mean the
 service already received the request. Any retry stays on that service. After a refused
 connection, a summary waits for the other service if that one is only busy, and uses no
