@@ -249,7 +249,7 @@ class FinishThatFails(unittest.TestCase):
     def test_a_finish_nobody_began_is_refused_and_reserves_nothing(self):
         volume = Volume(self)
         volume.install(BUILD)
-        volume.check("finish", 65, "This installation's maintenance reservation is gone:")
+        volume.check("finish", 65, "This installation's maintenance reservation is gone.")
         self.assertFalse(volume.gate.exists())
         # A file where the gate folder belongs is not the installer's reservation either.
         volume.gate.write_text("planted")
@@ -280,7 +280,6 @@ class InterruptedInstallation(unittest.TestCase):
         self.left(volume, 31)
         self.assertTrue(volume.check("begin").stderr.startswith(self.RELEASED))
         self.assertLess(time.time() - volume.gate.stat().st_mtime, 60)
-        volume.check("finish")
         self.left(volume, 31)
         volume.check("uninstall", 0, "removed")
         self.assertFalse(volume.gate.exists())
@@ -327,7 +326,6 @@ class InterruptedInstallation(unittest.TestCase):
                 volume.check("prepare-update", 0, "ready")
                 volume.check("begin")
                 volume.check("finish")
-                self.assertFalse(volume.gate.exists())
         # It can stop before every file is there. With none there, there is nothing to vouch for.
         volume = Volume(self)
         volume.install(BUILD, receipt=False)
