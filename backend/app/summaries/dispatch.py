@@ -23,15 +23,14 @@ _MAX_COOLDOWNS = 1024
 # Both drains share this process-local scheduling hint. Keep it independent
 # of the job's provider, which can change immediately after a refusal.
 _refused_until: dict[tuple[UUID, tuple[str, int]], datetime] = {}
+# The same kind of hint for a service that answers but cannot do the work: when it may be tried
+# again, and the pause that was. By route, so an edited card starts afresh.
+_faulty: dict[tuple[UUID, str], tuple[datetime, timedelta]] = {}
+_LONGEST_PAUSE = timedelta(minutes=5)
 
 
 def record_refusal(job, target, clock):
-    """Give no new job to this socket for 30 seconds.
-
-    For a confirmed connection refusal, and for an answer that says the service cannot do this
-    work at all (`cannot_answer`). Either comes back in milliseconds, so without a pause a stopped
-    or misconfigured service would take every queued job while a healthy one is busy with one.
-    """
+    """Only a confirmed refusal starts (or renews) the timer for this socket."""
     key = (job.tenant_id, target.address)
     _refused_until.pop(key, None)
     while _refused_until:
@@ -42,7 +41,28 @@ def record_refusal(job, target, clock):
     _refused_until[key] = clock + _REFUSAL_COOLDOWN
 
 
+def record_fault(job, target, clock):
+    """Give no new job to a service that answered that it cannot do this work (`cannot_answer`).
+
+    Such an answer comes back in milliseconds and ends its job, so without a pause a misconfigured
+    service would take every queued job while a healthy one is busy with one. Each repeat doubles
+    the pause, because each try costs a summary. An answer ends it (`record_answer`).
+    """
+    key = (job.tenant_id, _route(target))
+    _, last = _faulty.pop(key, (None, None))
+    pause = min(2 * last, _LONGEST_PAUSE) if last else _REFUSAL_COOLDOWN
+    while len(_faulty) >= _MAX_COOLDOWNS:
+        del _faulty[next(iter(_faulty))]
+    _faulty[key] = (clock + pause, pause)
+
+
+def record_answer(job, target):
+    _faulty.pop((job.tenant_id, _route(target)), None)
+
+
 def _cooling(job, target, clock):
+    if clock < _faulty.get((job.tenant_id, _route(target)), (clock,))[0]:
+        return True
     key = (job.tenant_id, target.address)
     until = _refused_until.get(key)
     if until is None:
@@ -54,8 +74,11 @@ def _cooling(job, target, clock):
 
 
 def cannot_answer(exc):
-    """The service, not this prompt, is at fault: a wrong key, path or API, or an error of its own."""
-    return exc.kind == "malformed" or (exc.kind == "http_status" and exc.status not in (400, 413, 422, 429))
+    """An error answer other than a rate limit: a wrong key, path, option or API, or a fault of its own.
+
+    A 400 can also be about one prompt. That costs a single short pause, which the next answer ends.
+    """
+    return exc.kind in ("http_status", "malformed") and exc.status != 429
 
 
 class RouteChanged(Exception):

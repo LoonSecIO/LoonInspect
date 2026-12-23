@@ -281,7 +281,7 @@ async def test_refused_job_waits_for_a_busy_service_without_spending_its_attempt
     assert (job.requested_model, job.destination_id) == ("local", destination_id(f"https://{PRIVATE}/v1", PRIVATE))
 
 
-@pytest.mark.parametrize("fault", ["access", "missing", "server", "format", "model"])
+@pytest.mark.parametrize("fault", ["access", "missing", "option", "server", "format", "model"])
 async def test_service_that_cannot_answer_does_not_take_the_whole_queue(summary_db, monkeypatch, fault):
     """It fails in milliseconds while the healthy service is busy, so nothing else would slow the queue down."""
     db, tenant = summary_db
@@ -308,22 +308,53 @@ async def test_service_that_cannot_answer_does_not_take_the_whole_queue(summary_
         calls.append(request.url.host)
         if not broken:
             return answer()
-        return httpx.Response({"access": 401, "missing": 404, "server": 500}.get(fault, 200), json={"unexpected": True})
+        return httpx.Response(
+            {"access": 401, "missing": 404, "option": 400, "server": 500}.get(fault, 200), json={"unexpected": True}
+        )
 
     transport = httpx.MockTransport(send)
     states = select(InventorySummaryJob.status).where(InventorySummaryJob.id != held.id)
-    for _ in range(3):
+    origin, failures = clock, []
+    for seconds in range(0, 215, 5):
+        clock = origin + timedelta(seconds=seconds)
         await service.drain(tenant, transport=transport)
-        assert sorted(await db.scalars(states)) == ["failed", *["pending"] * 6]
+        failures.append(list(await db.scalars(states)).count("failed"))
         await db.rollback()
-        clock += timedelta(seconds=5)
-    # One new job tries it again after the pause. Once it works, the queue moves.
+    # One job each time the pause ends, after 30 seconds, one minute, then two.
+    assert [seconds * 5 for seconds, count in enumerate(failures) if count != failures[seconds - 1]] == [0, 30, 90, 210]
     broken = False
-    clock += timedelta(seconds=20)
+    clock += timedelta(minutes=4)
     await service.drain(tenant, transport=transport)
-    assert sorted(await db.scalars(states)) == [*["completed"] * 6, "failed"]
-    # The job it failed is never handed to the other service.
-    assert len(calls) == (6 if fault == "model" else 7)
+    assert sorted(await db.scalars(states)) == [*["completed"] * 3, *["failed"] * 4]
+    # A failed job is never handed to the other service, and an answer ends the pause.
+    assert len(calls) == (3 if fault == "model" else 7) and not [key for key in dispatch._faulty if key[0] == tenant]
+
+
+async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answer(summary_db, monkeypatch):
+    db, tenant = summary_db
+    await prepare(db, monkeypatch)
+    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    await emit(db, snapshot(version="3"))
+    await service.collect(db)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    accepted = False
+
+    def send(request):
+        return answer() if accepted else httpx.Response(401)
+
+    transport = httpx.MockTransport(send)
+    states = select(InventorySummaryJob.status)
+    await service.drain(tenant, transport=transport)
+    assert sorted(await db.scalars(states)) == ["failed", "pending"]
+    # The administrator corrects the key. Nothing should make them wait to see it work.
+    accepted = True
+    card = await db.scalar(select(AIProviderConfig).where(AIProviderConfig.provider == "openai_compatible"))
+    card.updated_at = clock + timedelta(seconds=1)
+    await db.commit()
+    clock += timedelta(seconds=5)
+    await service.drain(tenant, transport=transport)
+    assert sorted(await db.scalars(states)) == ["completed", "failed"]
 
 
 @pytest.mark.parametrize("when", ["before-send", "after-answer", "retry"])
@@ -491,7 +522,7 @@ async def test_uncertain_delivery_or_ineligible_route_never_switches(summary_db,
     assert await service.work_one(tenant, transport=transport)
     await db.refresh(job)
     assert calls == [APPLE]
-    assert ((tenant, (APPLE, 1976)) in dispatch._refused_until) == (case in ("access", "hosted", "lease"))
+    assert ((tenant, (APPLE, 1976)) in dispatch._refused_until) == (case in ("hosted", "lease"))
     if case == "access":
         assert job.status == "failed"
         return

@@ -587,7 +587,7 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             model = selection["model"]
             if not model:
                 if target:
-                    dispatch.record_refusal(job, target, now())
+                    dispatch.record_fault(job, target, now())
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
                 return True
             if target:
@@ -674,6 +674,8 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 **guard,
             )
             elapsed = int((time.monotonic() - start) * 1000)
+            if target:
+                dispatch.record_answer(job, target)
             job.reported_model = result.model[:200] if result.model else None
             if target:
                 # The saved connection may have been edited while the inference was in flight.
@@ -742,8 +744,10 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 "inventory summary attempt failed; " + REASONS[reason], extra={"summary_id": str(job.id), "reason": reason}
             )
             refused = target is not None and reason == "unreachable" and is_connection_refused(exc.__cause__)
-            if refused or (target is not None and dispatch.cannot_answer(exc)):
+            if refused:
                 dispatch.record_refusal(job, target, now())
+            elif target is not None and dispatch.cannot_answer(exc):
+                dispatch.record_fault(job, target, now())
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
                 if alternative and refused:
                     refused_by = sorted({*job.correlation.get("refusedBy", ()), job.provider})
