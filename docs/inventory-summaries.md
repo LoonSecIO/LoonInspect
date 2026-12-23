@@ -406,17 +406,20 @@ two workers. The healthy service takes five simulated seconds each. Run it with
 
 | Choice | Other service | Completed | Failed | Simulated time |
 | --- | --- | --- | --- | --- |
-| Fixed on the healthy service | not used | 400 | 0 | 2,000 s |
+| Fixed on the healthy service, one call at a time as Apple's takes them | not used | 400 | 0 | 2,000 s |
 | Automatic | refuses connections | 400 | 0 | 2,015 s |
 | Automatic | answers 404 | 391 | 9 | 1,955 s |
 
 The nine are the summaries that tried the failing service, one each time a pause ended.
+Automatic gives each service one summary at a time. A fixed OpenAI-compatible choice can get
+two at once, so a site left with only that service can finish sooner on a fixed choice.
 
 When every service answers 401, a fixed choice fails the whole queue at once. Automatic
 fails one summary per service each time a pause ends: at most 15 an hour for one service and
-30 for two. The others use no attempt, show `waiting_for_paused_service` and keep their
-deadline. With the key corrected after half an hour they complete. Uncorrected, they expire at
-one hour, with `expired_waiting_for_paused_service` on those a worker had reached.
+30 for two. The others use no attempt and keep their deadline. While they wait, Device history
+names the paused service and its error on each of them. With the key corrected after half an
+hour they complete. Uncorrected, they expire at one hour with
+`expired_waiting_for_paused_service` and the service's name.
 
 ### Record the hardware comparison before tagging
 

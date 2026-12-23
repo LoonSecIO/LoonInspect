@@ -269,11 +269,13 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
     completed, failed = rows.count(("completed", None)), rows.count(("failed", "http_status"))
     assert completed + failed == count and dict((await db.execute(deadlines)).all()) == original
     assert len(await deliveries(db)) == completed
+    # The healthy service is never left idle for long: a tick for each summary, and a few to finish.
+    assert ticks <= count + 5
     if other == "answers-404":
         # One summary each time a pause ends: after 30 seconds, 1, 2 and 4 minutes, then every 5.
         assert failing[:2] == [0, 30] and failed == len(failing) <= (10 if COUNT == 500 else 2)
     else:
-        assert failed == 0
+        assert failed == 0 and len(failing) <= ticks * 5 / 30 + 2
     print(f"FIGURES {other}: {completed} completed, {failed} failed, {ticks * 5} s, {len(failing)} calls to the failing service")
 
 
@@ -328,10 +330,10 @@ async def test_only_failing_services_leave_the_queue_waiting_until_its_deadline(
     rest = ("completed", None, 1) if repaired else ("dropped", "expired", 0)
     assert failed + rows.count(rest) == count and dict((await db.execute(deadlines)).all()) == original
     if not repaired:
-        dropped = await db.scalars(select(Job.correlation).where(Job.status == "dropped"))
-        reasons = {summary_history_reason("expired", correlation) for correlation in dropped}
-        # A job no worker reached before its hour ended keeps the general reason.
-        assert "expired_waiting_for_paused_service" in reasons and "expired_waiting_for_service" not in reasons
+        # Every one of them, although a worker had looked at only the first in the queue before then.
+        dropped = (await db.scalars(select(Job.correlation).where(Job.status == "dropped"))).all()
+        assert {summary_history_reason("expired", c) for c in dropped} == {"expired_waiting_for_paused_service"}
+        assert {c["pausedProvider"] for c in dropped} <= {"apple_fm", "openai_compatible"}
     print(f"FIGURES 401 from {services}, repaired={repaired}: {failed} failed, {count - failed} {rest[0]}, {picks} picks")
 
 
