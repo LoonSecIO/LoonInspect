@@ -84,8 +84,9 @@ async def test_a_refused_question_is_not_quoted_back() -> None:
 
 
 def _routes() -> list:
-    """Each of the agent's routes as the application serves it, with the dependencies it runs."""
-    return [context for context in iter_route_contexts(main.app.routes) if context.path.startswith("/api/agent")]
+    """Each of a run's routes as the application serves it, with the dependencies it runs. The
+    standing orders' routes beside them are `tests/agent/test_agent_order_routes.py`'s."""
+    return [context for context in iter_route_contexts(main.app.routes) if context.path.startswith("/api/agent/runs")]
 
 
 def test_there_are_three_routes_and_each_signs_in_then_asks_for_a_session_then_the_switch() -> None:

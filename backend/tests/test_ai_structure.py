@@ -125,6 +125,77 @@ def test_s1_the_ai_layer_imports_neither_the_wire_nor_the_database() -> None:
     )
 
 
+# The agent asks a model as app.ai does, and it reads the database and the tools, so the line is
+# drawn for it in both directions (#1169): nothing that observes or sends the fleet imports it, and
+# it imports neither the outbox nor the exchange. What a standing order finds is a row its author
+# reads, never an event. The ORM is not barred: the agent reads and writes its own tables.
+_UNREACHABLE_FROM_AGENT = ("app.core.outbox", "app.core.sharing")
+
+
+def _importing_the_agent(paths: Iterable[Path]) -> dict[Path, list[str]]:
+    found = {path: _within(_imports(path), "app.agent") for path in paths}
+    return {path: names for path, names in found.items() if names}
+
+
+def _reaching_the_wire(paths: Iterable[Path]) -> dict[Path, list[str]]:
+    found = {path: [name for package in _UNREACHABLE_FROM_AGENT for name in _within(_imports(path), package)] for path in paths}
+    return {path: names for path, names in found.items() if names}
+
+
+def test_s1_nothing_that_observes_or_sends_the_fleet_imports_the_agent() -> None:
+    offenders = {_rel(path): names for path, names in _importing_the_agent(_python_files(*_FENCED)).items()}
+    assert offenders == {}, (
+        "S1: the observation, change, alert and wire paths must not import app.agent, or what the agent read or "
+        f"found has a route onto the wire and into the evidence (docs/ai-threat-model.md P5): {offenders}"
+    )
+
+
+def test_s1_the_agent_imports_neither_the_outbox_nor_the_exchange() -> None:
+    files = list(_python_files(_AGENT))
+    # Vacuity guard: the worker that runs standing orders is one of the files read.
+    assert _AGENT / "worker.py" in files and _AGENT / "findings.py" in files, "S1 no longer reads the agent's package"
+    offenders = {_rel(path): names for path, names in _reaching_the_wire(files).items()}
+    assert offenders == {}, (
+        f"S1: app.agent must not import {', '.join(_UNREACHABLE_FROM_AGENT)}; a run's answer or a standing order's "
+        f"finding is stored for its author and sent nowhere: {offenders}"
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from app.agent import findings\n",
+        "import app.agent.worker\n",
+        "from app import agent\n",
+        "from app.agent.orders import due\n",
+    ],
+)
+def test_s1_a_fenced_module_that_imports_the_agent_is_caught(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "deliver.py"
+    path.write_text("import json\n" + line)
+    assert _importing_the_agent([path]) == {path: _within(_imports(path), "app.agent")} != {}
+    path.write_text("import json\nfrom app.agentic import loop\n")  # a neighbour's name is not the package
+    assert _importing_the_agent([path]) == {}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from app.core.outbox import enqueue\n",
+        "import app.core.outbox\n",
+        "from app.core import sharing\n",
+        "from app.core.sharing import get_or_create_settings\n",
+        'importlib.import_module("app.core.sharing")\n',
+    ],
+)
+def test_s1_an_agent_module_that_imports_the_outbox_or_the_exchange_is_caught(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "worker.py"
+    path.write_text("import importlib\nfrom app.agent import findings\n" + line)
+    assert list(_reaching_the_wire([path])) == [path]
+    path.write_text("import importlib\nfrom app.agent import findings\nfrom app.core import audit\n")
+    assert _reaching_the_wire([path]) == {}
+
+
 # Who may touch the sensitive-text store (#976), by module: everything else is fenced, wherever its
 # author puts the file. A collector writes and never reads, since the first one lives in a file that
 # builds wire events. #987 registers the evidence reader; #977 owns the collector.

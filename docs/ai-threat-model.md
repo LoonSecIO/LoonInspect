@@ -607,15 +607,33 @@ nothing calls it yet.
 - **P7, how long.** The grant of an order's run lasts as long as a person's, by the same two
   constants.
 
-One point is built and not ruled. The second-factor policy is asked of the sign-in the order
-was kept or last renewed from, as it is asked of a session: the order's row holds how that
-session signed in. An administrator's removal of the author's second factor or passkeys ends
-the author's sessions and does not move the credential generation. So the order is refused
-where the organization's policy asks for a second factor, and it runs on where the policy does
-not ask. Whether such a removal should hold an order everywhere comes back to Kyle.
+One point was built before it was ruled, and is ruled since (2026-12-21). The second-factor
+policy is asked of the sign-in the order was kept or last renewed from, as it is asked of a
+session: the order's row holds how that session signed in. An administrator's removal of the
+author's second factor or passkeys ends the author's sessions and does not move the credential
+generation. It holds every standing order of the account, in every organization and whatever
+the policy, until the author renews it from a new sign-in (`docs/auth-design.md` §4.11). A
+person's own removal of a passkey holds no order.
 
 This ruling changes nothing for a person's own question. It does not read the switch for
 standing orders, and it is granted as before.
+
+Kyle, 2026-12-22, on what a disable does to a standing order (#1169): a disabled account's
+standing orders end. This settles P8's "A disable stops the order", which the build had paused
+instead. An administrator's disable stops every order the account holds, in every organization
+and in the disable's own transaction, under `account_disabled`. Enabling the account again brings
+none back, and a stopped order is never renewed. Each order stopped has one `agent.order.stopped`
+entry in its own organization's trail, under the system actor. A password change or reset, a
+removed second factor or passkeys, a lost membership and lost roles still pause an order until
+its author renews it.
+
+Kyle, 2026-12-22, on what v1.8.0 ships of the agent (#1169). **Ask** ships, off for each
+organization until an administrator turns it on. Standing orders do not: their switch is not in
+the feature-flag registry, so nobody can turn them on, and the worker, a keep and a renewal take
+it for off whatever a stored row says. Where an entry above says that no agent has shipped, it
+speaks of its own day. The daily token budget that the 2026-12-18 entry left open was set on
+2026-12-20: one organization's standing orders may use 1,000,000 input tokens in any 24 hours
+(`DAILY_TOKENS` in `backend/app/agent/worker.py`). A person's questions have no daily budget.
 
 ## Exclusion ranking boundary (#409, 2026-09-20)
 
@@ -854,7 +872,9 @@ A question refused for its length is not repeated in the refusal, and the card's
 shown to the person who asked. A person told the agent is busy with another person's question
 is told that and nothing more: not who asked, and not which run.
 
-Nothing here runs a standing order yet. The grant its run will read under is built
-(`auth-design.md` §4.11): only a scheduled job acting for the order's organization makes one,
-from the order's own row, and its run reads no more than the order holds and its author still
-holds.
+v1.8.0 does not offer standing orders, so none of what follows runs in it. A standing order's run
+is started by the standing orders' worker (`app/agent/worker.py`), every
+24 hours while the organization's switch is on, and holds the process's one place for the agent
+as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
+acting for the order's organization, from the order's own row, and its run reads no more than the
+order holds and its author still holds.

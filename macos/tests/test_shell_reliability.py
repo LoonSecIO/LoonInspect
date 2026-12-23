@@ -996,9 +996,9 @@ class WindowOrderTests(unittest.TestCase):
 
 FEED = "https://github.com/LoonSecIO/LoonInspect/releases/latest/download/appcast.xml"
 class SaidBeforeSentTests(unittest.TestCase):
-    def test_the_readme_and_the_help_guide_say_what_check_for_updates_sends(self):
+    def test_the_update_check_page_and_the_help_guide_say_what_check_for_updates_sends(self):
         # #819's rule: a request is described before it is sent. The frontend's UpdatesBlock test holds Settings › Support.
-        for name, text in [("README.md", (MACOS.parent / "README.md").read_text()),
+        for name, text in [("docs/update-check.md", (MACOS.parent / "docs/update-check.md").read_text()),
                            ("the Help guide", (MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift").read_text())]:
             with self.subTest(surface=name):
                 said = " ".join(text.split())
@@ -1011,7 +1011,7 @@ class SaidBeforeSentTests(unittest.TestCase):
         # The feed's first answer from github.com sets _gh_sess, and _octo and logged_in for a year, and Sparkle's
         # downloader (URLSession's default configuration) keeps them and sends them back with each later request.
         for name, path, words in [
-            ("README.md", MACOS.parent / "README.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
+            ("docs/update-check.md", MACOS.parent / "docs/update-check.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
             ("docs/macos-app.md", MACOS.parent / "docs/macos-app.md", "(`_gh_sess`, and `_octo` and `logged_in`, which last a year)"),
             ("the Help guide", MACOS / "shell/Sources/LoonInspect/MacGuideWindow.swift",
              "github.com sets cookies of its own, two of them for a year"),
