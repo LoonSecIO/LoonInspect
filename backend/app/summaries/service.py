@@ -578,7 +578,8 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
         # of a query, and on the job's session it would hold the job's row until the answer came back.
         async with session_for_tenant(job.tenant_id) as fresh:
             await _hold(fresh, job.id, lease, lock=False)
-            await _recheck(fresh, job, await fresh.scalar(select(Settings)), target)
+            if target:
+                await _recheck(fresh, job, await fresh.scalar(select(Settings)), target)
 
     switched = False
     while True:
@@ -720,7 +721,7 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                 request,
                 transport=transport,
                 timeout_seconds=min(60, (as_utc(job.expires_at) - now()).total_seconds()),
-                **guard,
+                before_send=before_send,
             )
             elapsed = int((time.monotonic() - start) * 1000)
             if target:
