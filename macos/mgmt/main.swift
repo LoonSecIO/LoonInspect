@@ -16,7 +16,7 @@ let ctl = bin + "/looninspectctl"
 let mgmt = bin + "/looninspect-mgmt"
 let gate = volume + "/private/var/run/io.loonsec.looninspect.maintenance"
 let package = "io.loonsec.looninspect.managed"
-/// How long a reservation is taken at its word, counted while the Mac is awake: an installation sleeps with it.
+/// How long a reservation is taken at its word, counted again after each sleep: an installation sleeps with the Mac.
 /// Installer needs seconds between the package's two scripts, so one this old was left by an installation that
 /// ended between them. The app holds the same number (its main.swift).
 let strandedAfter: TimeInterval = 30 * 60
@@ -301,7 +301,7 @@ func main(_ args: [String]) throws {
         do { try preflight() } catch { try end(); throw error }
     case ["finish"]:
         guard try exists(gate) else {
-            throw Failure("This installation's maintenance reservation is gone: it took so long that another attempt released it. Check the installer log for both, quit LoonInspect in every session, then install this package again.")
+            throw Failure("This installation's maintenance reservation is gone. Another installation, removal or prepare-update may have released it. Check the installer log, quit LoonInspect in every session, then install this package again.")
         }
         try protected(gate, directory: true)
         try releasingGate {

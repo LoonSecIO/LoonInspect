@@ -6620,7 +6620,8 @@ and register the key again on the upgraded instance.
 3. **Running or maintenance in progress (75).** Save work and quit in every login session.
    Closing a window leaves services running. Wait for any active installer and retry. An
    installation that stopped between its scripts leaves the maintenance reservation behind. For half
-   an hour with the Mac awake, everything treats it as an installation still under way. After that:
+   an hour, everything treats it as an installation still under way. The half hour starts again each
+   time the Mac sleeps. After it:
    - LoonInspect opens again if every file of the app is as it was signed. `shell.log` then says
      *opened past a maintenance reservation*, with its age.
    - The next `looninspect-mgmt prepare-update`, managed installation or managed removal releases
@@ -6639,9 +6640,10 @@ and register the key again on the upgraded instance.
    signature, notarization and checksum before retrying. Never force a downgrade.
    After an installation that did not finish, `verify` answers 65 because macOS writes the receipt
    last. Installing the same package again repairs it if the app there is whole. If the package
-   refuses with 65 as well, the app is damaged or another build: move it aside as an administrator,
-   then install again. *This installation's maintenance reservation is gone* means two installations
-   overlapped: check both in `/var/log/install.log` and install the package again.
+   refuses with 65 as well, something there is damaged or another build: move aside what the message
+   names, as an administrator, then install again. After *This installation's maintenance reservation
+   is gone*, look in `/var/log/install.log` for another installation or removal at the same time, and
+   install the package again.
 5. **Partial removal or I/O failure (74).** Review the named path and free space. If the
    receipt and managed tool remain, preview again and retry managed removal. If verification
    still fails, record the package build, tool output and installer error for §8. Preserve

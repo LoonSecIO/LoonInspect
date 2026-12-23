@@ -1,19 +1,20 @@
 import AppKit
 
 /// Minutes since an installation that never finished reserved maintenance, when this app may open past it (#1116):
-/// after half an hour with the Mac awake, which no installation needs, and only if every file of this app is as it
+/// after half an hour without a sleep, which no installation needs, and only if every file of this app is as it
 /// was signed. Both are the rule of macos/mgmt/main.swift. Anything that cannot be told is a reservation that holds.
 func strandedMinutes(_ gate: stat) -> Int? {
     var woke = timeval(), size = MemoryLayout<timeval>.size
     guard sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0 else { return nil }
-    let age = Date().timeIntervalSince1970 - TimeInterval(max(gate.st_mtimespec.tv_sec, woke.tv_sec))
+    let now = Date().timeIntervalSince1970, made = TimeInterval(gate.st_mtimespec.tv_sec)
+    let age = now - max(made, TimeInterval(woke.tv_sec))
     guard gate.st_uid == 0, gate.st_mode & S_IFMT == S_IFDIR, gate.st_mode & 0o022 == 0, age >= 30 * 60 else { return nil }
     var running: SecCode?, onDisk: SecStaticCode?
     guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
           SecCodeCopyStaticCode(running, [], &onDisk) == errSecSuccess, let onDisk,
           SecStaticCodeCheckValidity(onDisk, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode
               | kSecCSCheckAllArchitectures), nil) == errSecSuccess else { return nil }
-    return Int(age / 60)
+    return Int((now - made) / 60)
 }
 
 // The installer places this gate before checking every session. A new process either

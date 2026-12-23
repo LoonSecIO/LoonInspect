@@ -275,15 +275,15 @@ What the check answers: **Ran**. Through Installer: **Not walked.**
 1. The package's preinstall script reserves maintenance by making the folder
    `/private/var/run/io.loonsec.looninspect.maintenance`. If the folder is already there it exits
    75: *Cannot reserve maintenance. Check for another installer or an interrupted install before
-   retrying.* One [left behind](#when-a-step-refuses) more than 30 minutes ago is released first.
+   retrying.* One [left behind](#when-a-step-refuses) is released first.
 2. It makes the preparation check, and one more that only the package can make. It refuses to go
    over a newer build with exit 65: *The installed build is newer. Select a newer LoonInspect PKG.*
    On any refusal it releases the reservation and nothing is replaced.
 3. While the reservation stands, LoonInspect refuses to open and says *LoonInspect cannot open
-   during maintenance*. It opens past one left behind for 30 minutes.
+   during maintenance*. It opens past one [left behind](#when-a-step-refuses).
 4. The postinstall script checks ownership, permissions, code signatures, identifiers and signing
    team for the app and both tools. It compares only the app's `CFBundleVersion` with the package
-   build, then releases the reservation. If the reservation was by then 30 minutes old and LoonInspect
+   build, then releases the reservation. If the reservation counts as left behind by then and LoonInspect
    is open, it exits 75 with the files in place: *LoonInspect was opened while they were being
    replaced.* Install the same package again.
 
@@ -420,8 +420,8 @@ Each tool prints one sentence and an exit status.
 | 77 | Not run as `root`. | step 2 |
 
 **A reservation left behind.** An installation interrupted between the package's two scripts leaves
-the reservation folder. For 30 minutes, counted while the Mac is awake, LoonInspect refuses to open
-and `prepare-update` answers 75:
+the reservation folder. For 30 minutes, which start again each time the Mac sleeps, LoonInspect
+refuses to open and `prepare-update` answers 75:
 *Maintenance already in progress. Retry after the installer finishes.* From then on the policy's
 next run clears it by itself: `prepare-update`, or the package's own check, releases the
 reservation once LoonInspect is closed in every session, with this line in the log:

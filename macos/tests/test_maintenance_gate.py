@@ -58,7 +58,7 @@ class MaintenanceGate(unittest.TestCase):
         if cls.launch is None and cls.refusal is None:
             head, _ = opening()
             main = cls.root / "main.swift"
-            head = head.replace(f'"{GATE}"', f'"{cls.gate}"') + 'print("started")\n'
+            head = head.replace(f'"{GATE}"', f'"{cls.gate}"') + 'print(openedPast.map { "started past \\($0)" } ?? "started")\n'
             assert head.count(OWNER) == 1, "the app no longer asks who owns the gate the way this test replaces it"
             assert head.count(WOKE) == 1, "the app no longer asks when the Mac woke the way this test replaces it"
             head = head.replace(WOKE, "lastWake(&woke)") + (
@@ -154,10 +154,11 @@ class MaintenanceGate(unittest.TestCase):
 
     # --- a gate an installation left behind ------------------------------------------------------
 
-    def assert_answer(self, program, opens, last_wake=0):
+    def assert_answer(self, program, opens_past, last_wake=0):
+        """`opens_past`: the reservation's age in minutes that the app gives when it opens, or None when it does not."""
         env = {**os.environ, "LAST_WAKE": str(int(last_wake))}
         result = subprocess.run([program, "--headless"], env=env, capture_output=True, text=True, timeout=20)
-        expected = (0, "started\n", "") if opens else (75, "", SENTENCE)
+        expected = (75, "", SENTENCE) if opens_past is None else (0, f"started past {opens_past}\n", "")
         self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
 
     def age(self, minutes):
@@ -169,14 +170,14 @@ class MaintenanceGate(unittest.TestCase):
         owned = self.root / "launch-as-installer"
         self.gate.mkdir(mode=0o755)
         # A gate dated in the future says nothing about its age, so it holds.
-        for minutes, opens in ((0, False), (29, False), (31, True), (24 * 60, True), (-60, False)):
+        for minutes, opens in ((0, None), (29, None), (31, 31), (24 * 60, 24 * 60), (-60, None)):
             with self.subTest(minutes=minutes):
                 self.age(minutes)
                 self.assert_answer(owned, opens)
-        # The half hour is counted while the Mac is awake: an installation sleeps with it.
+        # Each sleep starts the half hour again: an installation sleeps with the Mac. The age stays the reservation's.
         self.age(24 * 60)
-        self.assert_answer(owned, False, last_wake=time.time() - 60)
-        self.assert_answer(owned, True, last_wake=time.time() - 31 * 60)
+        self.assert_answer(owned, None, last_wake=time.time() - 60)
+        self.assert_answer(owned, 24 * 60, last_wake=time.time() - 31 * 60)
 
     def test_only_the_installers_own_folder_is_ever_opened_past(self):
         self.launcher()
@@ -184,13 +185,13 @@ class MaintenanceGate(unittest.TestCase):
         self.gate.mkdir(mode=0o755)
         self.age(31)
         if os.geteuid() != 0:
-            self.assert_answer(self.launcher(), False)  # not root's
+            self.assert_answer(self.launcher(), None)  # not root's
         self.gate.chmod(0o777)
-        self.assert_answer(owned, False)
+        self.assert_answer(owned, None)
         self.gate.rmdir()
         self.gate.write_text("")
         self.age(31)
-        self.assert_answer(owned, False)
+        self.assert_answer(owned, None)
 
     def test_an_app_that_is_not_as_it_was_signed_does_not_open_past_it(self):
         self.launcher()
@@ -204,15 +205,16 @@ class MaintenanceGate(unittest.TestCase):
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, capture_output=True)
         self.gate.mkdir(mode=0o755)
         self.age(31)
-        self.assert_answer(program, True)
+        self.assert_answer(program, 31)
         # What an installation that stopped half way leaves: this program, and a file of another build.
         resource.write_text("of another build")
-        self.assert_answer(program, False)
+        self.assert_answer(program, None)
 
     def test_the_app_the_management_tool_and_the_guide_agree(self):
         head, rest = opening()
         self.assertIn("age >= 30 * 60", head)
         self.assertIn("let strandedAfter: TimeInterval = 30 * 60\n", (MAC / "mgmt/main.swift").read_text())
+        self.assertIn('sysctlbyname("kern.waketime", ', (MAC / "mgmt/Platform.swift").read_text())
         said = "opened past a maintenance reservation"
         self.assertIn(f'supervisor.log.info("{said} ', rest)
         self.assertIn(f"*{said}*", (MAC.parent / "docs/troubleshooting.md").read_text())
