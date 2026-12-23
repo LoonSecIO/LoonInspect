@@ -42,7 +42,7 @@ def record_refusal(job, target, clock):
 
 
 def record_fault(job, target, clock):
-    """Give no new job to a service that answered that it cannot do this work (`cannot_answer`).
+    """Give no new job to a service that answered that it cannot do this work (`cannot_answer`). Returns the pause.
 
     Such an answer comes back in milliseconds and ends its job, so without a pause a misconfigured
     service would take every queued job while a healthy one is busy with one. Each repeat doubles
@@ -54,6 +54,7 @@ def record_fault(job, target, clock):
     while len(_faulty) >= _MAX_COOLDOWNS:
         del _faulty[next(iter(_faulty))]
     _faulty[key] = (clock + pause, pause)
+    return pause
 
 
 def record_answer(job, target):
@@ -132,13 +133,13 @@ async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
         targets = [t for t in targets if t.provider != refused.provider and t.address != refused.address]
     elif route or job.attempts or job.status == "processing":
         pinned = [target for target in targets if target.provider.value == job.provider and _route(target) == route]
-        if not pinned:
-            raise RouteChanged
         # A service that has not refused this job is worth waiting for while it is busy. Trying the
         # stopped one again would only use up the remaining attempts.
         refused_by = job.correlation.get("refusedBy", ())
-        others = [t for t in targets if unsent and t.provider.value not in refused_by and not _cooling(job, t, clock)]
-        targets = others or pinned
+        others = [target for target in targets if unsent and target.provider.value not in refused_by]
+        if not pinned and not others:
+            raise RouteChanged
+        targets = [target for target in others if not _cooling(job, target, clock)] or pinned
     if not targets:
         return None
     busy = set(
