@@ -517,6 +517,24 @@ def test_a_read_and_empty_list_section_is_an_empty_list(raw: dict, run: RunConte
     assert set(payload) - set(SNAPSHOT_HEAD_KEYS) == set(SECTION_WRAPPERS.values())
 
 
+@pytest.mark.parametrize("answer", ["null", "absent"])
+def test_a_list_section_asked_for_and_not_answered_is_not_read(raw: dict, run: RunContext, answer: str) -> None:
+    """#1265, shown on certificates: answered null or with no key, the section was not read. Neither view carries
+    it and the snapshot has no `cert` wrapper, as for a section outside the aperture. The two lists left out of the
+    rule behave as before: group_memberships reads as empty and incomplete, and extension_attributes is still
+    gathered by the hoist from the arrays that remain (one, under general)."""
+    for key in ("certificates", "groupMemberships", "extensionAttributes"):
+        if answer == "absent":
+            del raw[key]
+        else:
+            raw[key] = None
+    observation, view, payload = canonicalize_computer(raw), normalize_computer(raw), _snapshot(raw)
+    assert "certificates" not in observation.sections and "certificates" not in (view.sections or ()) and "cert" not in payload
+    groups = observation.sections["group_memberships"]
+    assert (groups.entries, observation.group_memberships_complete, payload["group"]) == ((), False, [])
+    assert len(observation.sections["extension_attributes"].entries) == len(view.extension_attributes or ()) == 1
+
+
 def test_a_read_that_disagrees_with_itself_about_the_ea_aperture_raises(raw: dict, run: RunContext) -> None:
     """Both views of one read are built from the same `sections`, so the ledger holding the
     EA section while the normalized view says it was not read is a programming error —

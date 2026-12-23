@@ -378,6 +378,22 @@ sweeps nothing ([README §3](../README.md)).
       the stop that ended it. An out-of-memory kill or a crash does not end a run interrupted: it
       is a SIGKILL or an exit, and the run is reclaimed later (step 7). On LoonInspect.app,
       `shell.log` says when the shell stopped or restarted its backend, and why.
+9. **The run log says *Jamf answered 2 computers without the applications (APPLICATIONS)
+   section this run asked for*** (or without the configuration_profiles, local_user_accounts,
+   certificates or software_updates section). One warning per run and section, with how
+   many computers and the first one's Jamf ID. Jamf's answer for those computers carried no
+   list for a section the run asked for: `null`, or no key at all. LoonInspect reads that as
+   *not read*, not as *empty*: each Mac keeps its earlier list (a Mac read for the first time
+   has none to keep), nothing is recorded or sent as removed, and the Mac's **What the ledger
+   holds** block reads *In the sweep, not yet observed on this Mac* for that section. An
+   empty list (`[]`) is still a read, and still removes every entry.
+   1. In Jamf Pro, Computers → Search Inventory, open the computer with that Jamf ID and look
+      at the same section.
+   2. On that Mac's page in LoonInspect, **Update this device**. Its run log carries the same
+      line if Jamf answers that read without the list too. A read that gets the list records
+      only what changed since the section was last read; nothing that stayed is added again.
+   3. Jamf Pro lists entries for the computer, and every read still comes back without them →
+      report it (§8) with the run's `jobID` and the line.
 
 **A.** A device sweep failed with an error that is not 401 or 403. Report the run's
 `jobID`, its `error`, and the panel's lines.
