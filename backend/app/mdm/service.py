@@ -3,10 +3,10 @@
 Sweep, manual run and webhook all land here, and `ingest_computer` is the one door they share, so
 app.observations.ledger and the device and app tables can never disagree about what was seen. The
 Jamf half — what an Addigy sibling replaces rather than reuses — is `sweep_jamf_connection`, `run_jamf_catalog`,
-`_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: Jamf's sections, its RSQL selector and its
-webhook shapes, reached through app.mdm.jamf.client; the group and extension-attribute definitions a pass
-reads are app.mdm.jamf.census's. The half that sibling reuses as it stands is
-`process_sync`, `ingest_computer`, `apply_hashes` and `sweep_failures_allowed`, which take the
+`_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: the order of a sweep, its failure accounting and
+its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads around
+a computer, census for the group and extension-attribute definitions. The half that sibling reuses as it stands
+is `process_sync`, `ingest_computer`, `apply_hashes` and `sweep_failures_allowed`, which take the
 normalized device of app.schemas.payload and never ask who read it. The schedule is
 app.core.scheduling, the run mutex app.core.runs, and the diffing app.changes.
 """
@@ -21,7 +21,6 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-import httpx
 from sqlalchemy import func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import DBAPIError
@@ -63,7 +62,6 @@ from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _re
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import get_mdm_client
-from app.mdm.jamf import contract as jamf_contract
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
 from app.mdm.jamf.client import (
     DEFAULT_SWEEP_PAGE_SIZE,
@@ -74,14 +72,20 @@ from app.mdm.jamf.client import (
 )
 from app.mdm.jamf.contract import (
     V0_SECTIONS,
-    Aperture,
     Observation,
-    build_aperture,
     canonicalize_computer,
     with_extension_attribute_carriers,
 )
 from app.mdm.jamf.errors import fetch_error, refused_value_error
-from app.mdm.org_units import BUILDING, DEPARTMENT, record_org_units
+from app.mdm.jamf.inventory import (
+    ReturnedComputers,
+    _log_org_units,
+    _refresh_org_units,
+    capture_aperture,
+    inventory_question,
+    log_unanswered,
+    note_unanswered,
+)
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.snapshot import build_inventory_snapshot
 from app.models.schema import (
@@ -243,32 +247,6 @@ async def set_sync_status(db: AsyncSession, connection: MdmConnection, status: S
 
     state.status = status.value
     await db.commit()
-
-
-async def capture_aperture(
-    client: JamfClient,
-    http: httpx.AsyncClient,
-    *,
-    sections: Sequence[str] = V0_SECTIONS,
-    quarantined_extension_attributes: Iterable[str] = (),
-) -> Aperture:
-    """Read how Jamf is configured to inventory, and stamp it with how we asked.
-
-    Two reads per run (version, inventory-collection settings) — never per device.
-    Either may be unavailable to an API client without the privilege; the aperture
-    records the absence rather than failing the sweep. The sections and quarantine are
-    the collection's, so a narrowed collection is an explicit aperture rather than
-    every omitted section "disappearing".
-    """
-    version = await client.fetch_version(http)
-    settings = await client.fetch_inventory_collection_settings(http)
-    return build_aperture(
-        host=client.host,
-        jamf_version=version,
-        sections=sections,
-        inventory_collection=settings,
-        quarantined_extension_attributes=quarantined_extension_attributes,
-    )
 
 
 async def sweep_jamf_connection(
@@ -504,74 +482,6 @@ async def run_jamf_catalog(
     )
 
 
-async def _log_org_units(db: AsyncSession, run: Run, org_units: dict[str, int | None]) -> None:
-    """The run's own record of the two catalogs: how many names were cached, and — when the API
-    client may not read one — that its names were cleared and which privilege brings them back
-    (#450). The line an operator reads on the run, not only in the container log."""
-    await run_log(
-        db,
-        run,
-        "info",
-        "department and building names cached",
-        departments=org_units[DEPARTMENT] or 0,
-        buildings=org_units[BUILDING] or 0,
-    )
-    for kind, privilege in ((DEPARTMENT, "Read Departments"), (BUILDING, "Read Buildings")):
-        if org_units[kind] is None:
-            await run_log(
-                db,
-                run,
-                "warning",
-                f"{kind} names cleared: this Jamf API client cannot read {kind}s; grant its API role {privilege}",
-            )
-
-
-def note_unanswered(tally: dict[str, tuple[int, str]], raw: Mapping, sections: Sequence[str]) -> dict[str, tuple[int, str]]:
-    """Count this computer under each list section Jamf answered it without (#1265), keeping the first one's Jamf ID:
-    two values a section, however large the fleet. Returns `tally`."""
-    for name in jamf_contract.unanswered_sections(raw, sections):
-        count, first = tally.get(name, (0, str(raw.get("id"))))
-        tally[name] = (count + 1, first)
-    return tally
-
-
-async def log_unanswered(db: AsyncSession, run: Run, tally: Mapping[str, tuple[int, str]]) -> None:
-    """One warning per section Jamf answered without its list this run, never one per Mac (#1265): how many
-    computers, and the first one's Jamf ID to look up. What it says LoonInspect did is the contract's rule
-    (`unanswered_sections`): each keeps its earlier list, and nothing is recorded or sent as removed."""
-    for name, (count, first) in tally.items():
-        computers = f"{count} computer{'' if count == 1 else 's'}"
-        await run_log(
-            db,
-            run,
-            "warning",
-            f"Jamf answered {computers} without the {name} ({jamf_contract.SECTIONS[name].jamf_section}) section this run "
-            f"asked for; the first was Jamf ID {first}. LoonInspect kept each one's earlier list and recorded nothing as "
-            "removed. Next: open that computer's inventory in Jamf Pro and look for the section (troubleshooting.md §1 step 9).",
-            section=name,
-            computers=count,
-            jamfId=first,
-        )
-
-
-async def _refresh_org_units(
-    db: AsyncSession, connection: MdmConnection, client: JamfClient, http: httpx.AsyncClient
-) -> dict[str, int | None]:
-    """Cache Jamf's department and building names for this connection.
-
-    Two paged reads of tens of rows each — the whole cost of turning `departmentId: "7"`
-    into "Engineering" for every device in the fleet (app.mdm.org_units). Not an
-    observation and not hashed: renaming a department changes nothing about any Mac.
-    """
-    counts: dict[str, int | None] = {}
-    for kind, units in (
-        (DEPARTMENT, await client.fetch_departments(http)),
-        (BUILDING, await client.fetch_buildings(http)),
-    ):
-        counts[kind] = await record_org_units(db, connection_id=connection.id, kind=kind, units=units)
-    return counts
-
-
 async def _stream_jamf_fleet(
     db: AsyncSession,
     connection: MdmConnection,
@@ -598,26 +508,14 @@ async def _stream_jamf_fleet(
     devices_processed = 0
     devices_failed = 0
     group_count = 0
-    observed_ids: list[str] = []
-    unanswered: dict[str, tuple[int, str]] = {}  # section -> computers answered without it, first Jamf ID (#1265)
-    # The census's second key (#475): (serial, UDID) -> the id this sweep carried them under — both,
-    # because a serial under a new UDID is a board swap, not a return. None rather than {} without
-    # `hardware`: "a fleet with no serials" and "none were asked for" are different facts.
-    observed_lineage: dict[tuple[str, str], str] | None = {} if "hardware" in sections else None
+    returned = ReturnedComputers(sections)
 
     # The deletion echo's tally (#182), open across the whole pass: the per-device rows a
     # departure explains are derived six frames below this one, so the count is collected
     # in a context variable and reported as one line per object after the loop.
     async with client.http() as http, collecting_departures() as collapsed:
         aperture = await capture_aperture(client, http, sections=sections, quarantined_extension_attributes=quarantine)
-        inventory_version = 4
-        if run is not None and (run.coverage_scope or {}).get("kind") == "recent_activity":
-            from app.mdm.recent_activity import activity_selector, inventory_api_version
-
-            version = aperture.document["collector"].get("version")
-            inventory_version = inventory_api_version(version)
-            selector = activity_selector(run.coverage_scope, version)
-            run.coverage_scope = {**run.coverage_scope, "effectiveSelector": selector}
+        selector, inventory_version = inventory_question(run, aperture, selector)
         aperture_digest = await ensure_aperture(db, connection_id=connection.id, aperture=aperture)
         connection.last_successful_auth_at = datetime.now(UTC)
         await db.commit()
@@ -710,15 +608,9 @@ async def _stream_jamf_fleet(
         ):
             note_progress()
             device_count += 1
-            jamf_id = raw.get("id")
-            serial = (raw.get("hardware") or {}).get("serialNumber")
             # The census's evidence (#183), collected before ingest, not after: what the sweep
             # is asked at its close is which Macs Jamf *returned* — stored, stale or failed alike.
-            if jamf_id is not None:
-                observed_ids.append(str(jamf_id))
-                if serial and raw.get("udid") and observed_lineage is not None:
-                    observed_lineage[(str(serial), str(raw["udid"]))] = str(jamf_id)
-            note_unanswered(unanswered, raw, sections)
+            jamf_id, serial = returned.note(raw)
             try:
                 result = await ingest_computer(
                     db,
@@ -809,7 +701,7 @@ async def _stream_jamf_fleet(
             run.coverage_scope = {**run.coverage_scope, "requests": client.request_count}
         if run is not None:
             await _log_collapsed_departures(db, run, collapsed)
-            await log_unanswered(db, run, unanswered)
+            await log_unanswered(db, run, returned.unanswered)
             if client.adaptive.changes:
                 await run_log(db, run, "warning", "throttled: sweep width reduced", reductions=client.adaptive.changes)
             if throttle:
@@ -831,8 +723,8 @@ async def _stream_jamf_fleet(
             db,
             connection,
             run,
-            observed_ids=observed_ids,
-            observed_lineage=observed_lineage,
+            observed_ids=returned.ids,
+            observed_lineage=returned.lineage,
             selector=selector,
             devices_failed=devices_failed,
         )
