@@ -11,8 +11,8 @@ REASONS = {
         "and the saved services in Settings > AI. Automatic retries until the original one-hour deadline."
     ),
     "waiting_for_paused_service": (
-        "Waiting for a private service while one is paused after an error, for up to five minutes at a time. Overview lists "
-        "the error and AI Activity names the service. Test its card in Settings > AI. Saving a corrected card ends the pause."
+        "Waiting for a private service while one is paused after an error, for up to five minutes at a time. Device history "
+        "names the service and the error. Test its card in Settings > AI. Saving a corrected card ends the pause."
     ),
     "ollama_model_unavailable": "Load a compatible chat model in Ollama or choose a fallback in Settings > AI.",
     "expired": "The one-hour deadline elapsed. Check queue age and provider latency on Overview.",
