@@ -2,11 +2,59 @@
 
 ## Contract
 
-An administrator selects the saved Apple FM or OpenAI-compatible provider under Settings → AI,
-**below** the master flag and consent controls. Both gates are required before inference. The
-500-character customer preference requests tone/emphasis; it grants no tools or action authority.
-The endpoint configuration is reused, encrypted secrets stay server-side, and no fallback provider
-is selected automatically. Settings and metrics have English and German presentation.
+Under Settings → AI → Inventory summaries, an administrator can select a saved Apple FM
+or OpenAI-compatible service. This manual choice stays fixed, including after an upgrade.
+The master switch and inference consent are both required. The 500-character preference
+sets tone and emphasis. It grants no tools or action authority. Encrypted secrets stay
+server-side. Settings and metrics are available in English and German.
+
+**Automatic** becomes available for summaries when two saved private services qualify.
+Cards with the same resolved address and port count once. If only one service still
+qualifies, Automatic stays selected and can use that service. If none qualify, jobs that
+no service has received wait until one becomes eligible or their original one-hour
+deadline passes.
+Waiting consumes no attempts. Automatic never sends work to a hosted endpoint or
+changes the service used by Ask. Changing between Automatic and a manual choice drops
+the summaries still queued under the earlier one; the recorded changes stay.
+
+If the operating system confirms a connection refusal before the summary could
+reach a service, Automatic immediately tries another eligible private service
+when one is free. Both attempts count toward the same three-attempt limit.
+The worker can switch once per pass. If the other service is only busy, the job
+waits for it and uses no further attempt. If neither service accepts the connection,
+the usual retry delay applies while attempts remain. A timeout, an HTTP response
+or an uncertain delivery keeps any retry on the original service. A refusal while
+LoonInspect asks Ollama which models are loaded sends no inventory and uses no attempt.
+
+After a confirmed refusal, Automatic skips that private IP address and port for
+30 seconds when assigning new jobs. The cooldown applies to one tenant in the
+current application process. It covers every card that resolves to that socket
+and clears on restart. Skipping a service costs no attempt and leaves the
+original deadline unchanged. Once the cooldown ends, the next eligible job can
+try the service again. Another refusal starts a fresh 30-second cooldown.
+
+A service that answers with an error gets a pause of its own: after any HTTP error
+except a rate limit, an unsupported reply format, or an Ollama card with no compatible
+model loaded. The summary that met the error has failed and does not move. New jobs
+leave that service alone for 30 seconds, then one of them tries it again. Each further
+error doubles the pause, up to five minutes. An answer ends it, and so does an edit to
+the card. The pause keeps the rest of the queue for the other service.
+
+A service can also answer quickly with text that fails validation (`unsupported_number`,
+`unsupported_no_change` or `invalid_summary`). Any model has the odd reply rejected, so a
+few change nothing. When its last ten calls all gave no usable summary, new jobs go to the
+other private service for 30 seconds, and the pause grows as above. It holds only while the
+other one qualifies, is not paused itself, and had at least half of its own last ten calls
+used. In the Mac app a local service must also be running. With one service, or two that
+both do poorly, jobs go on as before. One accepted reply ends the pause, and so does an edit
+to the card. The comparison is of usable replies, not of speed: with a queue too long to
+finish within the hour, passing over a fast service that is right now and then can leave
+fewer summaries completed.
+
+If both services refuse, most jobs wait out the cooldowns without using an attempt.
+The jobs that try a service again do use attempts, and a job refused three times has
+failed for good. That is about one summary a minute for as long as both services are
+down. The others run once a service returns, up to their own one-hour deadline.
 
 Code compares committed inventory, never calling a model from ingestion or waiting for SIEM
 source delivery. It compares app versions and available vulnerability assessments, OS version/build,

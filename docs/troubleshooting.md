@@ -2815,6 +2815,94 @@ or open an app's row), and what that build's row says under **Oldest published**
 
 ## Inventory AI summaries
 
+**Automatic is missing under Settings → AI → Inventory summaries.** Turn on **AI features**
+under Settings → Feature Flags, then grant inference consent under Settings → AI. Under
+Endpoint, save two eligible private services and check the Apple requirements. Two cards
+that reach the same address and port count once. A hosted endpoint cannot qualify. Reload
+Settings after correcting a connection.
+
+**Automatic is selected but only one service qualifies.** Summaries can still use that
+service. Check the other saved connection or choose a provider manually. Removing a
+card does not change a saved selection. Queued work that no service has received
+can wait until its original one-hour deadline. No summary under Automatic falls back to a
+hosted service. Changing between Automatic and a provider drops the summaries still queued
+under the earlier choice, with the reason `configuration_changed`. The recorded changes stay.
+
+**One service refused a connection.** Check the attempts in **AI Activity**. When the
+operating system confirms that the connection was refused before the summary could reach
+the service, Automatic immediately tries another eligible private service if one is
+free. AI Activity counts both attempts: one under **Service unavailable** for the
+stopped service, one under **Useful result** for the other. A service that refuses while
+LoonInspect asks Ollama which models are loaded adds no attempt there. Check the saved
+address and port under **Settings → AI** and restart the stopped service.
+
+**One service answers with an error (`http_status`, `malformed` or
+`ollama_model_unavailable`).** The summary that met the error has failed and does not
+move to the other service. Automatic then gives the failing service no new summary for
+30 seconds, and doubles that pause after each further error, up to five minutes. Expect
+about fifteen such failures in the first hour while the other service takes the rest.
+Under **Settings → AI**, test that card's address, key, model and options. For Ollama,
+load a compatible model or choose a fallback. Saving a corrected card ends the pause.
+
+**One service's summaries keep failing with `unsupported_number`, `unsupported_no_change` or
+`invalid_summary`.** The service works, but LoonInspect rejects what its model writes. After
+ten calls in a row with no usable summary, Automatic sends new summaries to the other private
+service for a while, if that one does better, and the container log says so. Waiting summaries
+then show `waiting_for_service`, although one service is idle. The failed summaries in Device
+history name the service. Under **Settings → AI**, choose another model for that card, or
+shorten the preference under **Inventory summaries**. The pause ends with the first reply
+LoonInspect accepts, or when you save the card.
+
+**A summary still waits or fails.** A timeout or interrupted response can mean the
+service already received the request. Any retry stays on that service. After a refused
+connection, a summary waits for the other service if that one is only busy, and uses no
+further attempt. If both connections are refused, the normal retry delay applies. The
+delay is 30 seconds after the first attempt and 60 seconds after the second. An
+immediate second attempt counts toward the same three-attempt limit and never extends
+the original deadline. After the third failed attempt the summary has failed for good,
+with the reason `unreachable` or `timeout`. While both services refuse connections,
+expect about one such failure a minute. The other summaries wait and run once a service
+returns. The Mac app skips a local listener it cannot verify before assigning new work.
+If the final policy check stops a request before sending, AI Activity counts the attempt
+under **Attempts** and not under **Dispatched**.
+
+**Automatic is selected but inference consent or AI features are off.** The worker drops
+queued summaries when it checks the policy. They do not wait for a service. For future
+summaries, turn on **AI features** under Settings → Feature Flags and grant consent
+under Settings → AI. A saved Automatic choice does not grant consent.
+
+**Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
+to see the local evidence immediately. The services can be busy with other summaries, or one
+can be passed over because its replies kept being rejected (above). Check queue age and the
+listed outcomes under **Overview → Inventory AI**. If it keeps growing, check the private services
+under Settings → AI. Restore an eligible service before the displayed deadline or select a
+provider manually for future summaries. Waiting uses no attempt and never extends the original
+deadline. If the deadline passes before a private service was free
+(`expired_waiting_for_service`), the evidence stays available.
+Check the saved endpoints and confirm that each service is running
+before relying on future summaries. For other expirations, check **Overview →
+Inventory AI** for overloads and queue age before increasing the workload.
+
+**Device history shows a wait for a paused service (`waiting_for_paused_service`).** One
+private service answered with an error, and the pause described above is running. The
+waiting summary has not failed, and the wait uses no attempt.
+
+1. **On the device's history card**, read the service and the error after the wait. The
+   summaries that failed before it name the same service.
+2. **Settings → AI → Endpoint**: open that service's card and correct what the error names.
+   **Send** tests the card with only the key typed into the form, so type the key again
+   first. A blank key can be refused even when the saved one works. For Ollama, a rejected
+   key can also show as `ollama_model_unavailable`, because LoonInspect asks Ollama for its
+   models before it sends a summary.
+3. **Save the corrected card.** That ends the pause, and the queued summaries go on. Without
+   a change, one summary tries the service again each time a pause ends.
+
+To see how often it happens, open **AI Activity**, then **Filter by service, purpose, model
+or outcome**, and set **Outcome**, for example to **Authentication refused** for a rejected key. A missing Ollama model adds no
+attempt there. A summary whose hour ends during a pause shows
+`expired_waiting_for_paused_service` with the service, and the recorded changes stay
+available. The container log has a line for each pause with the service and the error.
+
 Inventory delivery does not wait for its summary. For absent or late summaries, provider
 selection, one-hour expiry, overload/capacity logs, and Splunk time correlation, follow
 [inventory summary troubleshooting](inventory-summaries.md#metrics-and-diagnostics).
