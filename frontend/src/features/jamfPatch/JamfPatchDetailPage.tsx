@@ -115,7 +115,7 @@ export function JamfPatchDetailPage() {
         <>
           <div>
             <p className="text-sm font-medium text-muted-foreground">{t.jamfPatch.eyebrow}</p>
-            <h1 className="text-3xl font-bold tracking-tight">{title.name}</h1>
+            <h2 className="text-2xl font-bold tracking-tight">{title.name}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
               {title.publisher ?? "—"} · {title.bundleId ?? "—"} · {t.jamfPatch.tableCurrentVersion}:{" "}
               {title.currentVersion}

@@ -50,11 +50,15 @@ class TestSummaryProvenance:
             for table in ("inventory_summary_settings", "inventory_summary_jobs"):
                 connection.execute(text(f"CREATE TABLE {table} (provider varchar(32))"))
                 connection.execute(text(f"INSERT INTO {table} VALUES ('openai_compatible')"))
+            connection.execute(text("CREATE TABLE schema_release (id integer, min_readable_release varchar(32))"))
+            connection.execute(text("INSERT INTO schema_release VALUES (1, 'v1.7.1')"))
             connection.execute(text("CREATE TABLE device_history_points (summary text)"))
             connection.execute(text("INSERT INTO device_history_points VALUES ('Original answer')"))
             with Operations.context(MigrationContext.configure(connection)):
                 for operation in (migration.upgrade, migration.downgrade, migration.upgrade):
                     operation()
+                    stamp = connection.execute(text("SELECT min_readable_release FROM schema_release")).scalar_one()
+                    assert stamp == ("v1.7.1" if operation is migration.downgrade else "v1.8.0")
                     if operation is migration.downgrade:
                         assert connection.execute(text("SELECT * FROM device_history_points")).one() == ("Original answer",)
                         continue

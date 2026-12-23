@@ -3,13 +3,20 @@ policy counts as answered by one. No database; the ceremonies themselves are tes
 
 from __future__ import annotations
 
+import warnings
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.requests import Request
 
 from app.core import mfa, passkeys
+from tests.soft_passkey import b64
+
+# fido2 warns where app.core.passkeys calls it in a way its next major version refuses.
+pytestmark = pytest.mark.filterwarnings(r"error::DeprecationWarning:app\.core\.passkeys")
 
 
 def _request(scheme: str, host: str | None, origin: str | None = None) -> Request:
@@ -174,6 +181,23 @@ def test_an_incomplete_credential_cannot_satisfy_policy_or_count_as_an_enrolled_
     setattr(account.identities[0], field, None)
     assert passkeys.passkeys_of(account) == []
     assert not mfa.passkey_answers(account, passkeys.METHOD)
+
+
+async def test_both_challenges_are_made_the_way_fido2_3_takes_them(monkeypatch) -> None:
+    """fido2 3.0 takes `register_begin`'s options by name alone, and refuses an answer from inside another site's page
+    unless told otherwise. 2.3 warns of a call that leans on either, so no warning is a call 3.0 takes."""
+    monkeypatch.setattr(passkeys, "_issue", AsyncMock(return_value=b"challenge" * 4))
+    address = passkeys.parse_origin("http://localhost:8001")
+    account = _account("webauthn")
+    account.id, account.email, account.display_name = "account-id", "a@example.com", "A"
+    vars(account.identities[0]).update(id="passkey-id", transports=["internal"], created_at=datetime.now(UTC))
+    with warnings.catch_warnings(record=True) as raised:
+        warnings.simplefilter("always")
+        await passkeys.begin_sign_in(None, address)
+        options = await passkeys.begin_registration(None, address, account, SimpleNamespace(id="session-id"))
+    assert [str(warning.message) for warning in raised if issubclass(warning.category, DeprecationWarning)] == []
+    # Named, the passkeys the account holds are still the ones the challenge leaves out.
+    assert options.get("excludeCredentials") == [{"type": "public-key", "id": b64(b"id"), "transports": ["internal"]}]
 
 
 def test_a_passkey_session_method_fits_the_column_that_records_it() -> None:

@@ -48,7 +48,7 @@ export function FleetCatalogHome() {
   const value = params.get("deviceScope") ?? JSON.stringify(defaultScope);
   return <section className="space-y-5">
     <header><p className="text-sm font-medium text-muted-foreground">{t.fleetCatalog.eyebrow}</p>
-      <h1 className="text-3xl font-bold tracking-tight">{t.fleetCatalog.title}</h1></header>
+      <h2 className="text-2xl font-bold tracking-tight">{t.fleetCatalog.title}</h2></header>
     <nav aria-label={t.fleetCatalog.title} className="flex w-fit gap-1 rounded-lg border bg-muted/30 p-1">
       {[false, true].map(titles => <Link key={String(titles)} to={viewHref(params, titles)} aria-current={titles === showTitles ? "page" : undefined}
         className={`rounded-md px-3 py-2 text-sm font-medium focus-visible:ring-2 ${titles === showTitles ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>

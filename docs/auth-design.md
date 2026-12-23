@@ -204,6 +204,8 @@ A nullable unique `username` column now costs nothing. What actually needs decid
 
 Okta deprovision arrives as `PATCH {"active": false}` (some configs send DELETE — map both to deactivate, never hard-delete, per §3.1). The response must be synchronous and complete: set `status='disabled'`, **revoke all sessions**, and **revoke all API tokens**. A deprovisioned employee holding a valid session cookie or a personal API token is precisely the scenario SCIM was bought to prevent, and "we mark them disabled and they expire within the hour" is not an answer anyone accepts. Session revocation is a `DELETE` against §3.2's session table — trivial, but only if it's designed as part of deactivation rather than remembered later.
 
+The same holds for standing orders: today Settings › Accounts stops them in the disable's own transaction, by calling `end_for_account` (`agent/orders.py`, §4.11), so a disable from anywhere else has to call it too.
+
 **Also: SCIM-owned fields become read-only in our UI.** `external_source` already marks these accounts. Without the rule, an admin edits a display name locally, the next sync silently reverts it, and the UI looks broken rather than authoritative.
 
 **Safely additive later — don't build now:**
@@ -564,9 +566,11 @@ the only way, and it refuses:
   those seven the person holds when the run begins, and never any other permission.
 
 It writes `agent.run.started` to the audit trail and only then registers the grant, so the record
-comes before the first read. That record is best effort, as every audit record is: a write that
-fails, on a full or read-only audit volume, is logged as `audit write failed` and the run reads
-all the same. When the block ends, the grant is removed, whatever ended it. One grant serves one
+comes before the first read. That record is best effort, as every audit record is, and the run
+reads all the same when it fails. The container log says so in one of two ways. A file that cannot
+be opened, on a read-only volume, is logged as `audit write failed`. A write that fails on a file
+already open, on a full volume, is reported by Python's logging as `--- Logging error ---` with the
+system's reason, and has no `audit write failed` line. When the block ends, the grant is removed, whatever ended it. One grant serves one
 answer.
 
 **What it holds.** The run's id; the account's id and its email as it then stood; the account's
@@ -720,9 +724,9 @@ organization's orders. The grant is made from the row: the author's account and 
 credential generation the order holds, and the order's permissions cut to the seven. The checks
 below are then asked once before anything is registered, so no grant is made that its first read
 would refuse. A refusal raises `OrderNotGranted` with the check's word, logs `standing order's
-run not started: …`, registers nothing and writes no audit record. The worker that calls this is
-separate work. Until it exists nothing in the application starts an order's run, and
-`tests/test_run_grant_order.py` fails if any other module names the entry.
+run not started: …`, registers nothing and writes no audit record. The standing orders' worker
+(`app/agent/worker.py`) is its one caller, and `tests/test_run_grant_order.py` fails if any other
+module names the entry.
 
 *What it holds.* What a person's grant holds, with the order's id where the session's id is and
 no session. Its permissions are the order's, cut to what the author holds when the run begins. A
@@ -747,16 +751,19 @@ order's organization and the account at its home, which can be another organizat
 two statements. No gap between them matters: a credential generation only rises.
 
 *What ends it.* The author's delete, an administrator's stop, a pause, the order's expiry, and
-the switch turned off. A disable. A password change by the author and an administrator's reset:
-each moves the account's credential generation past the one the order holds, so no run starts
-until the author signs in and renews the order, which writes the generation, the sign-in method,
-when that session was made and the read permissions again. A run made before that change does not
-come through the renewal:
+the switch turned off. A disable stops every order the account holds, in every organization, in
+the disable's own transaction (`end_for_account` in `agent/orders.py`, ruled 2026-12-22), under
+`account_disabled`. Enabling the account again brings none back: a stopped order is never renewed,
+and a run in flight reads nothing more. A keep in flight comes wholly before the disable, which
+then stops its order, or wholly after, and is refused: it holds the author's account row, taken
+after the organization's lock, until it commits. A password change by the author and an
+administrator's reset: each moves the account's credential generation past the one the order
+holds, so no run starts until the author signs in and renews the order, which writes the
+generation, the sign-in method, when that session was made and the read permissions again. A run
+made before that change does not come through the renewal:
 its grant holds the generation the order held when the run began, the order now holds a later
 one, and the run's next read is refused with `order_ended`. A renewal with no such change before
-it ends no run in flight, and that run keeps the read permissions it began with. A disable moves
-the generation too, so enabling the account again does not bring its orders back: they wait for
-a renewal.
+it ends no run in flight, and that run keeps the read permissions it began with.
 
 *Roles.* A role taken from the author takes its reads from a run in flight at the next call, and
 from every later run. A role gained after the order was kept adds nothing until a renewal: the
@@ -827,14 +834,17 @@ labelled with the author's email, as a person's are.
 
 *Nothing is written.* An order's run writes its start record and nothing else: not the order's
 row, not the account and not a session. A refused order is not marked by the grant. Pausing it
-and saying why is the worker's.
+and saying why is the worker's, and it pauses only the order its claim read: a renewal committed
+after the refusal stands, and the order runs at the next pass.
 
-*The switch.* The feature flag `agent_standing_orders`, read by its key. The key is not in the
-feature-flag registry until the orders' routes are, so no organization can turn it on yet and
-every order's run is refused with `setting_off`. A person's own question does not read it.
+*The switch.* The feature flag `agent_standing_orders`, read by its key. This release does not
+offer it: the key is in `WITHHELD_FLAGS` and not in the feature-flag registry, so no page and no
+route turns it on, and the worker, a keep and a renewal take it for off whatever a stored row
+says. Offered, it is off until an administrator turns it on under **Settings › Feature Flags**;
+while it is off, every order's run is refused with `setting_off`. The routes that keep and renew
+an order read the same key. A person's own question does not read it.
 
-**Not here.** The page that shows a run is separate work, and so is the worker that runs a
-standing order. A grant lives in the memory of the
+**Not here.** The page that shows a run is separate work. A grant lives in the memory of the
 process that runs its run, and the run's reads are made inside that process, so nothing here is
 shared between workers and nothing outlives a restart: a run cut off with its process reads as
 interrupted once its grant's lifetime has passed.

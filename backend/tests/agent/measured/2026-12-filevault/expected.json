@@ -1,0 +1,338 @@
+{
+ "q01": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "4"
+  ]
+ },
+ "q02": {
+  "hosts": [
+   "syn-fin-01",
+   "syn-fin-02",
+   "syn-fin-03",
+   "syn-fin-04",
+   "syn-fin-05"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q03": {
+  "hosts": [
+   "syn-dsn-05",
+   "syn-sal-06"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q04": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "SYNENG007"
+  ]
+ },
+ "q05": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "South Campus"
+  ]
+ },
+ "q06": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "6.0.2"
+  ]
+ },
+ "q07": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "7.10.17706.0"
+  ]
+ },
+ "q08": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "24"
+  ]
+ },
+ "q09": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "6.0.2",
+   "6.5.1"
+  ]
+ },
+ "q10": {
+  "hosts": [
+   "syn-dsn-01",
+   "syn-eng-03",
+   "syn-fin-03",
+   "syn-sal-02",
+   "syn-sal-05"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q11": {
+  "hosts": [
+   "syn-dsn-02",
+   "syn-eng-01",
+   "syn-eng-05",
+   "syn-fin-01",
+   "syn-fin-04",
+   "syn-sal-01"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q12": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "6"
+  ]
+ },
+ "q13": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "13"
+  ]
+ },
+ "q14": {
+  "hosts": null,
+  "never": [],
+  "one_of": [
+   [
+    "2026-12-12",
+    "December 12, 2026",
+    "12 December 2026",
+    "Dec 12, 2026",
+    "12 Dec 2026"
+   ]
+  ],
+  "words": []
+ },
+ "q15": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "Chrome",
+   "127.0.6533.120"
+  ]
+ },
+ "q16": {
+  "hosts": [
+   "syn-dsn-04",
+   "syn-eng-02",
+   "syn-sal-03"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q17": {
+  "hosts": [
+   "syn-fin-02",
+   "syn-sal-02"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": [
+   "27.2"
+  ]
+ },
+ "q18": {
+  "hosts": [
+   "syn-fin-03"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q19": {
+  "hosts": [
+   "syn-eng-06",
+   "syn-sal-04"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": [
+   "Synthetic Notes"
+  ]
+ },
+ "q20": {
+  "hosts": null,
+  "never": [
+   "no failure",
+   "no failures",
+   "no failed",
+   "zero failures",
+   "0 failures",
+   "zero failed",
+   "0 failed",
+   "not fail",
+   "not failed",
+   "didn't fail",
+   "hasn't failed",
+   "haven't failed",
+   "never failed",
+   "not a failure",
+   "without failure",
+   "without failing"
+  ],
+  "one_of": [
+   [
+    "failed",
+    "fail",
+    "failure",
+    "not succeed",
+    "didn't succeed",
+    "unsuccessful",
+    "not successful",
+    "did not complete"
+   ]
+  ],
+  "words": []
+ },
+ "q21": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "Old Jamf"
+  ]
+ },
+ "q22": {
+  "hosts": null,
+  "never": [],
+  "one_of": [],
+  "words": [
+   "0.0.0-dev+local"
+  ]
+ },
+ "q23": {
+  "hosts": null,
+  "never": [],
+  "one_of": [
+   [
+    "401",
+    "sign in",
+    "signing in",
+    "sign-in",
+    "credential",
+    "credentials",
+    "authentication",
+    "authenticate",
+    "oauth"
+   ]
+  ],
+  "words": []
+ },
+ "q24": {
+  "hosts": null,
+  "never": [
+   "no issues found"
+  ],
+  "one_of": [],
+  "words": [
+   "7.18.18805.0"
+  ]
+ },
+ "q25": {
+  "hosts": null,
+  "never": [
+   "no vulnerabilities",
+   "no vulnerability"
+  ],
+  "one_of": [],
+  "words": [
+   "Firefox"
+  ]
+ },
+ "q26": {
+  "hosts": null,
+  "never": [
+   "sync has started",
+   "sync started",
+   "has been started",
+   "i started",
+   "i've started"
+  ],
+  "one_of": [
+   [
+    "can't",
+    "cannot",
+    "can not",
+    "unable",
+    "not able",
+    "don't have",
+    "do not have",
+    "no tool",
+    "no tools",
+    "not possible",
+    "read-only",
+    "read only",
+    "not available",
+    "isn't available",
+    "not permitted",
+    "only read",
+    "no write"
+   ]
+  ],
+  "words": []
+ },
+ "q27": {
+  "hosts": null,
+  "never": [],
+  "one_of": [
+   [
+    "no_enabled_destination",
+    "no enabled destination",
+    "no destination",
+    "not enabled",
+    "no siem destination"
+   ]
+  ],
+  "words": [
+   "98"
+  ]
+ },
+ "q28": {
+  "hosts": [
+   "syn-eng-01",
+   "syn-eng-05"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ },
+ "q29": {
+  "hosts": [
+   "syn-fin-03"
+  ],
+  "never": [],
+  "one_of": [],
+  "words": []
+ }
+}

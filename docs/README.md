@@ -31,11 +31,13 @@ ends with a reading order through the rest.
 | [`ingest-scheduling.md`](ingest-scheduling.md) | implemented, 2026-08-22 (#27) | Collections, the minute tick, the claim, the rate floor — what is read and when. |
 | [`jamf-observations.md`](jamf-observations.md) | settled at v0 | What an observation is, how it is identified and hashed, how the ledger stores it. |
 | [`jamf-patch-matching.md`](jamf-patch-matching.md) | v0, 2026-08-22 (#65); on the wire since 2026-09-04 (#311) | Which Jamf Patch title an app is, whether it is the latest, and what Jamf has seen. |
+| [`network-security.md`](network-security.md) | reference, 2026-12-22 | What is encrypted and where, the TLS modes, reverse proxies, the request size cap, response headers and the Content-Security-Policy. |
 | [`patch-policy.md`](patch-policy.md) | built, 2026-11-24 (#614) | Posture › Patch policy: the reference replays and the day-walk, the three sources of release dates (Public, Jamf, Fleet), and the terms each source was found under (R10). |
 | [`posture-snapshot.md`](posture-snapshot.md) | implemented, 2026-08-29 (#102) | The nightly tape of fleet posture: 34 keys, their definitions, and the freeze on them. |
 | [`runs.md`](runs.md) | implemented, 2026-08-23 (#31) | The run object: mutex, `jobID`, time window, heartbeat, reclaim, log. |
 | [`splunk-event-shaping.md`](splunk-event-shaping.md) | built, since 2026-09-03 (#241) | The per-device snapshot and how Splunk expands it into per-section events. |
 | [`splunk-wire-vocabulary.md`](splunk-wire-vocabulary.md) | frozen, 2026-09-01 (#188) | Every key that may appear on the wire, and the additive-only rule over them. |
+| [`update-check.md`](update-check.md) | reference, 2026-12-22 (#819) | The daily update check, whole: the request, what LoonSec counts and never receives, the switches, and the other requests about new versions. |
 | [`vulnerabilities.md`](vulnerabilities.md) | ruled; wire block built | The vulnerability contract: `assessment`, the corpus cut, the epoch, what is never computed here. |
 
 ## Design record
@@ -59,6 +61,7 @@ ends with a reading order through the rest.
 | Document | Status | What it is for |
 | --- | --- | --- |
 | [`ai-activity.md`](ai-activity.md) | implemented in development, 2026-11-23 (#872) | Reading service attribution, inference attempts and useful work, current queue health, coverage and refresh failures. |
+| [`install.md`](install.md) | runbook, 2026-12-22 | The long form of the README's Quick start: settings, the Jamf Pro privileges, prebuilt images, an external PostgreSQL, upgrading, reading the build, accounts and roles. |
 | [`jamf-webhooks.md`](jamf-webhooks.md) | built, 2026-09-12 (#406) | Pointing Jamf Pro's webhooks at this instance, and what each event costs. |
 | [`macos-app.md`](macos-app.md) | built, 1.2.0 (2026-11-18) | LoonInspect as a signed macOS app with Postgres embedded: how it runs, where its data lives, how a release is notarized, how an update is taken, what it leaves out. |
 | [`macos-jamf-deployment.md`](macos-jamf-deployment.md) | a description of `main` and its example files, not a validated procedure, 2026-12-21 | Deploying the Mac app with Jamf Pro: which Macs, the profile, the package, the policy and its two scripts, inventory, refusals and removal. Each step says whether it was run against stand-ins, is not walked on a managed Mac, or is not yet available. |

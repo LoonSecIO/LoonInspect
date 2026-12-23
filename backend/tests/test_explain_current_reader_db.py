@@ -88,6 +88,8 @@ async def test_row_wait_precedes_credential_and_missing_subject(db, admin, conne
 
 @pytest.mark.parametrize("stage", ["regex", "plain", "history"])
 async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkeypatch, deadlines, stage):  # noqa: F811
+    from app.core.database import engine
+
     data = await attribute_subject(db, connection, {"id": "9", "name": "Filter"})
     db.add(DeviceExtensionAttribute(device_id=data["subject"]["deviceId"], definition_id="9", values=["x"], source="general"))
     await db.commit()
@@ -96,6 +98,31 @@ async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkey
     await explain.save(explain.ExplainOptions(), db)
     prepare = explain_attribute.prepare_scope
     budget, sleep = 80, text("SELECT pg_sleep(:seconds)")
+    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", budget)
+    in_read, at_return = [], []
+
+    # First a read that finishes: its reader commits and its connection goes back to the pool.
+    # The regex statement bound has to end with that transaction. Set for the reader's session
+    # it would stay on the connection and cut off the next borrower's statements. The timed-out
+    # reads below cannot show that, because the pool discards a connection whose statement was
+    # cancelled.
+    async def bounded_scope(reader, criteria):
+        registry = await prepare(reader, criteria)
+        in_read.append(await reader.scalar(text("SHOW statement_timeout")))
+        return registry
+
+    def returned_to_pool(pooled, record):
+        at_return.append(pooled.run_async(lambda driver: driver.fetchval("SHOW statement_timeout")))
+
+    event.listen(engine.sync_engine, "checkin", returned_to_pool)
+    try:
+        with monkeypatch.context() as finished:
+            finished.setattr(explain_attribute, "prepare_scope", bounded_scope)
+            await read(db, admin, payload)
+    finally:
+        event.remove(engine.sync_engine, "checkin", returned_to_pool)
+    assert in_read == ["0" if stage == "plain" else "5s"]
+    assert at_return and set(at_return) == {"0"}
 
     # The read's budget ends while Postgres sleeps inside the statement, as it did at 0.3 s.
     # That budget also raced the statements before the sleep, and with a starved database it
@@ -120,7 +147,6 @@ async def test_timeout_is_local_to_the_scoped_read(db, admin, connection, monkey
         monkeypatch.setattr(explain_attribute, "_last_change", slow_history)
     else:
         monkeypatch.setattr(explain_attribute, "prepare_scope", slow_scope)
-    monkeypatch.setattr(explain, "LOCAL_READ_SECONDS", budget)
     with pytest.raises(HTTPException if stage == "regex" else explain.LocalReadTimeout) as timeout:
         await read(db, admin, payload)
     if stage == "regex":
