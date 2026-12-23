@@ -149,7 +149,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AE** | §33 | A patch-policy walk refused as a defect in LoonInspect: its own totals disagree, a timeline or request it built is refused, or the page cannot read or draw it |
 | **AF** | §50 | The log says an Ollama model was unloaded, and Ollama still lists it at the size it had grown to |
 | **AG** | §52 | A passkey not offered where My Account offers to add one, or one listed at this host on an active account refused as not accepted |
-| **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145 and an organization that keeps data for 30 days |
+| **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145, with no spend limit or billing problem and an organization that keeps data for 30 days |
 | **AI** | §55 | An agent run's read is refused for a reason only LoonInspect itself can cause, or after its run's own clock should have stopped it |
 | **AJ** | §56 | An agent's run ends *Stopped: an unexpected error in LoonInspect*, or stays running past three minutes after a read of it |
 
@@ -1956,8 +1956,9 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
      `fm serve` also refuses a request that
      names another host. Keep the Apple card's Base URL on `host.docker.internal`: the app then
      presents `127.0.0.1`, which `fm serve` accepts. Any other address is presented as typed.
-     Upstream error text is withheld because it can echo the saved key or prompt. Check
-     the provider's service logs if the status and next check do not resolve it.
+     Upstream error text is withheld because it can echo the saved key or prompt. For a
+     service you run yourself, its own log has the rest.
+   - *HTTP 400, 402 or 429* → the sentence names what to check. On the Anthropic card, §54 has the steps.
    - *The Apple card uses only Apple's on-device model, system …* → the Apple card was saved
      naming another model, usually `pcc` (Private Cloud Compute, on Apple's servers), by a build
      that allowed it. Nothing was sent, and the share log has no row for the question. An admin
@@ -6807,12 +6808,17 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 
 [The AI layer](ai-layer.md#fixed-2026-12-14-1145-what-the-anthropic-wire-sends) shows the request as sent. Four things can still stop an answer. Step 1 tells you which one you have.
 
-1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, *Context window exceeded*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`. A full context window adds one too: `api.anthropic.com stopped at the model's context window (model_context_window_exceeded; input tokens: …)`.
-2. **HTTP 400 on every request.** Check two things, in this order:
-   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Opus 5.6, Sonnet 5.6 and 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
-   - **Your Anthropic organization's data retention.** Some Claude models need Anthropic's 30-day retention, and answer an organization under zero data retention with `400 invalid_request_error`. On 2026-12-23 these were the Fable 5 and Mythos 5 models and Opus 5.6; [Anthropic's list](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements) is the one to trust. Do one of two things: choose a model that is not on it, such as `claude-sonnet-5-6`, and save the card; or turn on 30-day retention for the key's workspace, under **Data retention** in the Claude Console.
+1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, *Context window exceeded*, or *Failed*, with a line in the reply that starts with the status, such as `HTTP 400`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`. A full context window adds one too: `api.anthropic.com stopped at the model's context window (model_context_window_exceeded; input tokens: …)`.
+2. **HTTP 400 or 402.** **Load models** may still work: it asks for no answer, so a loaded list rules out none of these. Anthropic's reply says which one it is, and LoonInspect does not keep that text, so check them in this order:
+   - **The request** (400), when other requests are answered. It is longer than the model allows: ask about less at once, or choose a model with a larger context window. The causes below refuse every request.
+   - **A spend limit** (400). Once usage reaches a limit set for the organization or for the key's workspace, Anthropic answers every request with 400. In the Claude Console, open **Spend limits**, and the workspace's own limits. Raise or remove the limit, or wait until it resets. Nothing in LoonInspect has to have changed for this to start.
+   - **Billing** (402). Anthropic reports a problem with billing or payment details. Correct them in the Claude Console, and check that prepaid credits have not run out.
+   - **Your Anthropic organization's data retention** (400). Some Claude models need Anthropic's 30-day retention, and answer an organization under zero data retention with `400 invalid_request_error`. On 2026-12-23 these were the Fable 5 and Mythos 5 models and Opus 5.6 (the Mythos models answer 404 instead); [Anthropic's list](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements) is the one to trust. Do one of two things: choose a model that is not on it, such as `claude-sonnet-5-6`, and save the card; or turn on 30-day retention for the key's workspace, under **Data retention** in the Claude Console.
+   - **The build** (400; Settings › Support). A model released after the build can refuse something the build sends: look for an update. A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Opus 5.6, Sonnet 5.6 and 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
 
-   If the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
+   If no spend limit is reached, billing is in order, the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
+
+   **HTTP 429 that waiting does not clear** is a different limit: the monthly spend cap of the organization's usage tier. It stays until the first of the next month, 00:00 UTC, unless Anthropic raises it. The same **Spend limits** page shows it.
 3. ***Declined by the provider*.** Anthropic declined the request: either its safety classifiers stopped it, or the model itself refused. Nothing the model wrote was kept, and the feature reports no answer.
    - The warning's category says which classifier fired. Expect `cyber`: vulnerability and patch facts are security material, and Anthropic says benign security work can set it off. `none given` can mean the model itself declined.
    - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and [it names them](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) (read 2026-12-23):
@@ -6838,7 +6844,7 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
    - On a 1,000,000-token model, report it (§8): the build, the card's model, the feature, and the warning line with its time.
    - Sending the same request to the same model again fills the window the same way.
 
-**AH.** On a build with #1145, with an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):
+**AH.** On a build with #1145, with no spend limit reached, billing in order and an organization that keeps data for 30 days, every request on every listed model gets 400 from Anthropic. Report these (§8):
 
 - the build, from Settings › Support;
 - the card's model;

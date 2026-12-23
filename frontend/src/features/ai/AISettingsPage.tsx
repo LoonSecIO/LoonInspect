@@ -32,6 +32,7 @@ import {
   type ProviderEntry,
   type SavedConfig,
   type ProvidersResponse,
+  type TestError,
   type TestResponse
 } from "@/features/ai/api";
 import { localDefaultWithheld, offeredProviders, providerDefaults, type DetectionReading } from "@/features/ai/offered";
@@ -139,6 +140,9 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   const met = reading !== null && "requirements" in reading && reading.requirements.met;
   return { reading, met, checking, check, settle };
 }
+
+/** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
+const errorLine = (error: TestError) => (error.status === null ? `${error.kind}: ${error.message}` : error.message);
 
 /** Why the Ollama preview chose the model it names, or chose none. */
 function previewReason(reason: string, de: boolean): string {
@@ -562,7 +566,7 @@ export function AISettingsPage() {
       setLoaded(result);
       setModelsResult(
         result.error
-          ? failed(`${result.error.kind}${result.error.status ? ` (${result.error.status})` : ""}: ${result.error.message}`)
+          ? failed(errorLine(result.error))
           : came(result.models.length ? t.ai.modelsLoaded(result.models.length, result.latencyMs) : t.ai.noListedModels)
       );
     } catch (error) {
@@ -1098,8 +1102,7 @@ export function AISettingsPage() {
           )}
           {result.error && (
             <p className="text-sm text-destructive">
-              {result.error.kind}
-              {result.error.status ? ` (${result.error.status})` : ""}: {result.error.message}
+              {errorLine(result.error)}
             </p>
           )}
           {result.content && <pre className="whitespace-pre-wrap font-sans text-sm">{result.content}</pre>}

@@ -332,12 +332,14 @@ async def test_unreachable_is_its_own_failure():
 @pytest.mark.parametrize(
     ("status", "hint"),
     [
-        (401, "rejected authentication"),
+        (400, "longer than the model allows"),
+        (401, "did not accept the API key"),
+        (402, "billing"),
         (403, "permissions"),
-        (404, "route or resource"),
-        (429, "rate-limiting"),
+        (404, "no such model or address"),
+        (429, "limiting requests"),
         (500, "HTTP 500"),
-        (529, "availability"),
+        (529, "status page"),
     ],
 )
 async def test_rejections_carry_the_status_and_a_hint_without_upstream_text(status, hint):
