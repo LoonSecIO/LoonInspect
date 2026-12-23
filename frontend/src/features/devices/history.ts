@@ -63,6 +63,10 @@ export interface HistoryDetail extends HistoryPoint {
     status: string;
     text: string | null;
     provider: string | null;
+    model?: string | null;
+    expiresAt?: string | null;
+    /** The error behind a wait for a paused service, a reason code of its own. */
+    cause?: string | null;
     reason: string | null;
   };
 }

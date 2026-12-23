@@ -246,7 +246,7 @@ export function JamfPatchPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-muted-foreground">{t.jamfPatch.eyebrow}</p>
-          <h1 className="text-3xl font-bold tracking-tight">{t.jamfPatch.title}</h1>
+          <h2 className="text-2xl font-bold tracking-tight">{t.jamfPatch.title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{t.jamfPatch.description}</p>
         </div>
         <Button onClick={handleSyncNow} disabled={syncing}>

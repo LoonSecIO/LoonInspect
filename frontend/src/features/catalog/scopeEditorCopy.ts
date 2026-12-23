@@ -1,0 +1,118 @@
+// The device filter editor's own sentences, in both languages (#1163). The heading, "Add condition", AND and
+// OR and every rule row are `t.scopeBar`'s, and the reasons AI is unavailable are `planCopy`'s: one wording each.
+// Text the server writes (a proposal's detail and warnings, a refusal's detail, connection and group names) is
+// shown as it arrives.
+const english = {
+  matching: (n: number) => n === 1 ? "1 current Jamf Mac matches the applied filter." : `${n.toLocaleString("en")} current Jamf Macs match the applied filter.`,
+  choose: "Choose which devices contribute installed applications and patch plans.",
+  connection: "Jamf connection", allConnections: "All connections",
+  mode: "Search mode", modes: { advanced_search: "Advanced search", smart_group: "Smart group style" },
+  modeNote: {
+    advanced_search: "Advanced search includes managed and unmanaged devices unless you add a Managed condition.",
+    smart_group: "Smart group style includes managed devices automatically. Supervised remains a separate condition. This is a local scope; no Jamf group is created.",
+  },
+  managedInSmart: "Remove Managed conditions or switch to Advanced search. Your existing rules have been kept for review.",
+  apply: "Apply device filter", clear: "Clear filter",
+  size: (conditions: number, groups: number, dirty: boolean) => `${conditions}/20 conditions · ${groups}/10 groups · ${dirty ? "draft changes" : "applied"}`,
+  incomplete: "Complete each condition and remove empty nested groups before applying. Up to four group levels are supported.",
+  json: "Save or inspect scope JSON", name: "Filter name", namePlaceholder: "Name this filter", save: "Save filter",
+  saved: "Saved filters", savedHere: "Saved filters on this browser", currentJson: "Current scope JSON", copyJson: "Copy JSON",
+  importJson: "Import scope JSON", loadJson: "Load JSON into builder",
+  brackets: "Brackets define each group. Unknown contact dates and unobserved EA or group membership do not count as a negative match.",
+  errors: {
+    read: "Device scope could not be read. Check connectivity and reload.",
+    unnamed: "Name this filter before saving it.",
+    unfinished: "Complete the conditions and remove any empty nested groups before saving.",
+    storage: "This browser could not save the filter. Copy its JSON to keep it.",
+    json: "This JSON is not a valid device filter. Check field names and values, use at most 20 conditions and four group levels, and remove empty nested groups.",
+    clipboard: "Clipboard access was refused. Select and copy the JSON text above.",
+  },
+  notices: {
+    saved: "Filter saved on this browser. Apply it when ready.",
+    json: "JSON loaded into the draft. Review the brackets and apply when ready.",
+    proposal: "AI proposal loaded as a draft. Review and apply the device filter when ready.",
+    loaded: "Saved filter loaded as a draft. Apply it when ready.",
+    copied: "Scope JSON copied.",
+  },
+  group: (id: string) => id ? `Group ${id}` : "Root group", operator: (group: string) => `${group} operator`,
+  inside: { all: "All inside this bracket", any: "Any inside this bracket" },
+  empty: {
+    advanced_search: "All current Jamf Macs in this connection. Add a condition to narrow the scope.",
+    smart_group: "All current managed Jamf Macs in this connection. Add a condition to narrow the scope.",
+    nested: "Add a condition or remove this empty group.",
+  },
+  addGroup: "Add group", removeGroup: "Remove group", removeNamed: (id: string) => `Remove group ${id}`,
+  propose: {
+    summary: "Propose a group with AI",
+    help: "Describe the Macs to include. AI drafts a local filter for review. Applying it filters LoonInspect; it does not create a Jamf group.",
+    describe: "Describe the proposed device group",
+    example: "Managed Macs that contacted us within 14 days AND (are in the pilot group OR have Update Ring set to Pilot).",
+    provider: "Group proposal AI provider", go: "Propose a group", busy: "Proposing group…",
+    sends: "Sends your request, draft conditions, and bounded connection/group/EA names and IDs to the selected service. Inventory device names, serial numbers and stored credentials are excluded.",
+    checking: "Checking AI services…", settings: "AI settings", again: "Check again", checkSettings: "Check AI settings.",
+    wait: "The proposal may take up to two minutes. Your applied filter stays active.",
+    unread: "The group proposal could not be read. Check the AI service or try a shorter request.",
+    result: "AI group proposal", json: "Proposed JSON", load: "Load proposal into builder",
+    matched: (n: number) => n === 1 ? "1 Mac matched when proposed." : `${n.toLocaleString("en")} Macs matched when proposed.`,
+    review: "review required",
+  },
+};
+
+const german: typeof english = {
+  matching: (n) => n === 1 ? "1 aktueller Jamf-Mac entspricht dem angewendeten Filter." : `${n.toLocaleString("de")} aktuelle Jamf-Macs entsprechen dem angewendeten Filter.`,
+  choose: "Wählen Sie, welche Geräte installierte Anwendungen und Patch-Pläne beisteuern.",
+  connection: "Jamf-Verbindung", allConnections: "Alle Verbindungen",
+  mode: "Suchmodus", modes: { advanced_search: "Erweiterte Suche", smart_group: "Im Stil smarter Gruppen" },
+  modeNote: {
+    advanced_search: "Die erweiterte Suche schließt verwaltete und nicht verwaltete Geräte ein, solange Sie keine Bedingung „Verwaltet“ hinzufügen.",
+    smart_group: "Der Stil smarter Gruppen schließt verwaltete Geräte automatisch ein. „Betreut“ bleibt eine eigene Bedingung. Der Filter gilt nur in LoonInspect; in Jamf wird keine Gruppe angelegt.",
+  },
+  managedInSmart: "Entfernen Sie die Bedingungen „Verwaltet“ oder wechseln Sie zur erweiterten Suche. Ihre bisherigen Bedingungen bleiben zur Prüfung erhalten.",
+  apply: "Gerätefilter anwenden", clear: "Filter löschen",
+  size: (conditions, groups, dirty) => `${conditions}/20 Bedingungen · ${groups}/10 Gruppen · ${dirty ? "Entwurf geändert" : "angewendet"}`,
+  incomplete: "Vervollständigen Sie jede Bedingung und entfernen Sie leere Untergruppen, bevor Sie den Filter anwenden. Bis zu vier Gruppenebenen sind möglich.",
+  json: "Filter speichern oder als JSON ansehen", name: "Filtername", namePlaceholder: "Filter benennen", save: "Filter speichern",
+  saved: "Gespeicherte Filter", savedHere: "In diesem Browser gespeicherte Filter", currentJson: "JSON des aktuellen Filters", copyJson: "JSON kopieren",
+  importJson: "Filter-JSON importieren", loadJson: "JSON in den Editor laden",
+  brackets: "Jede Klammer ist eine Gruppe. Ein unbekanntes Kontaktdatum, ein nicht beobachtetes Erweiterungsattribut und eine nicht beobachtete Gruppenmitgliedschaft zählen nicht als „trifft nicht zu“.",
+  errors: {
+    read: "Der Gerätefilter konnte nicht gelesen werden. Prüfen Sie die Verbindung und laden Sie die Seite neu.",
+    unnamed: "Benennen Sie den Filter, bevor Sie ihn speichern.",
+    unfinished: "Vervollständigen Sie die Bedingungen und entfernen Sie leere Untergruppen, bevor Sie speichern.",
+    storage: "Dieser Browser konnte den Filter nicht speichern. Kopieren Sie das JSON, um ihn zu behalten.",
+    json: "Dieses JSON ist kein gültiger Gerätefilter. Prüfen Sie Feldnamen und Werte, verwenden Sie höchstens 20 Bedingungen und vier Gruppenebenen und entfernen Sie leere Untergruppen.",
+    clipboard: "Der Zugriff auf die Zwischenablage wurde verweigert. Markieren und kopieren Sie den JSON-Text oben.",
+  },
+  notices: {
+    saved: "Filter in diesem Browser gespeichert. Wenden Sie ihn an, wenn Sie so weit sind.",
+    json: "JSON in den Entwurf geladen. Prüfen Sie die Klammern und wenden Sie den Filter an, wenn Sie so weit sind.",
+    proposal: "KI-Vorschlag als Entwurf geladen. Prüfen Sie den Gerätefilter und wenden Sie ihn an, wenn Sie so weit sind.",
+    loaded: "Gespeicherter Filter als Entwurf geladen. Wenden Sie ihn an, wenn Sie so weit sind.",
+    copied: "Filter-JSON kopiert.",
+  },
+  group: (id) => id ? `Gruppe ${id}` : "Hauptgruppe", operator: (group) => `${group} – Verknüpfung`,
+  inside: { all: "Alle in dieser Klammer", any: "Mindestens eine in dieser Klammer" },
+  empty: {
+    advanced_search: "Alle aktuellen Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.",
+    smart_group: "Alle aktuellen verwalteten Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.",
+    nested: "Fügen Sie eine Bedingung hinzu oder entfernen Sie diese leere Gruppe.",
+  },
+  addGroup: "Gruppe hinzufügen", removeGroup: "Gruppe entfernen", removeNamed: (id) => `Gruppe ${id} entfernen`,
+  propose: {
+    summary: "Gruppe mit KI vorschlagen",
+    help: "Beschreiben Sie die Macs, die enthalten sein sollen. Die KI entwirft einen lokalen Filter zur Prüfung. Wenn Sie ihn anwenden, filtert er LoonInspect; in Jamf wird keine Gruppe angelegt.",
+    describe: "Vorgeschlagene Gerätegruppe beschreiben",
+    example: "Verwaltete Macs mit Kontakt in den letzten 14 Tagen UND (in der Pilotgruppe ODER mit Update Ring „Pilot“).",
+    provider: "KI-Anbieter für den Gruppenvorschlag", go: "Gruppe vorschlagen", busy: "Gruppe wird vorgeschlagen…",
+    sends: "Sendet Ihre Anfrage, die Bedingungen des Entwurfs und eine begrenzte Zahl von Namen und IDs von Verbindungen, Gruppen und Erweiterungsattributen an den gewählten Dienst. Gerätenamen, Seriennummern und gespeicherte Zugangsdaten werden nicht gesendet.",
+    checking: "KI-Dienste werden geprüft…", settings: "KI-Einstellungen", again: "Erneut prüfen", checkSettings: "Prüfen Sie die KI-Einstellungen.",
+    wait: "Der Vorschlag kann bis zu zwei Minuten dauern. Ihr angewendeter Filter bleibt aktiv.",
+    unread: "Der Gruppenvorschlag konnte nicht gelesen werden. Prüfen Sie den KI-Dienst oder versuchen Sie es mit einer kürzeren Anfrage.",
+    result: "KI-Gruppenvorschlag", json: "Vorgeschlagenes JSON", load: "Vorschlag in den Editor laden",
+    matched: (n) => n === 1 ? "1 Mac entsprach dem Vorschlag, als er erstellt wurde." : `${n.toLocaleString("de")} Macs entsprachen dem Vorschlag, als er erstellt wurde.`,
+    review: "Prüfung erforderlich",
+  },
+};
+
+export const scopeEditorCopy = { en: english, de: german };
+export type ScopeEditorCopy = typeof english;

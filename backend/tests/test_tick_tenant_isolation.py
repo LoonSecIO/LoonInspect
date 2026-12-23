@@ -56,7 +56,8 @@ def two_tenants(monkeypatch: pytest.MonkeyPatch) -> None:
         yield True
 
     async def no_agent_runs(db: uuidlib.UUID) -> int:
-        # The nightly cleanup's agent run step (#1169) reads the database; here it finds nothing to end or purge.
+        # The nightly cleanup's agent run and standing order steps (#1169) read the database; here they find
+        # nothing to end or purge.
         return 0
 
     monkeypatch.setattr(main, "operational_tenant_ids", tenant_ids)
@@ -64,6 +65,7 @@ def two_tenants(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(main, "outbox_tick_lock", outbox_tick_lock)
     monkeypatch.setattr(main.agent_runs, "settle", no_agent_runs)
     monkeypatch.setattr(main.agent_runs, "purge", no_agent_runs)
+    monkeypatch.setattr(main.agent_orders, "purge", no_agent_runs)
 
 
 def _dies_for_a(seen: list[uuidlib.UUID], result: int = 0) -> Callable[..., Any]:

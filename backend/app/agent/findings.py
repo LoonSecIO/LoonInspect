@@ -37,6 +37,11 @@ two answers were read with different permissions, more or fewer, so a difference
 and not the fleet. Nothing is compared then: the finding holds no changes, and the new answer is
 the one the next is compared with.
 
+**How one change differs.** A reader is told for each change, by `told`: CHANGED, NOW_STATED,
+NO_LONGER_STATED, or AMBIGUOUS where the values differ and the place does not say which record or
+which list. It is read from the stored change and nothing is compared again. A finding is CHANGED
+exactly when one of its changes is.
+
 **A run that did not end `answered`** writes no finding and leaves the answer to compare with as
 it was. If the model was asked and no answer passed the check (COUNTED) it is a miss, and
 MISSES_TO_PAUSE misses in a row pause the order until its author renews it. A stop that is the
@@ -81,6 +86,11 @@ CHANGED = "changed"
 STATED_DIFFERENTLY = "stated_differently"
 NOT_COMPARED = "not_compared"
 KINDS = (CHANGED, STATED_DIFFERENTLY, NOT_COMPARED)
+# How one change of a finding differs (`told`). CHANGED is the kind's own word.
+NOW_STATED = "now_stated"
+NO_LONGER_STATED = "no_longer_stated"
+AMBIGUOUS = "ambiguous"
+HOWS = (CHANGED, NOW_STATED, NO_LONGER_STATED, AMBIGUOUS)
 # Why a finding is given without what it holds: its author has lost a permission it was read with.
 # The word a keep is refused with for the same reason (`orders.REFUSALS`).
 LOWERED = "permissions_lowered"
@@ -268,6 +278,24 @@ def compare(before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, An
             }
         )
     return (CHANGED if changed else STATED_DIFFERENTLY), changes
+
+
+def told(change: Mapping[str, Any]) -> str:
+    """How one stored change differs, as `compare` judged it when it wrote the change: one of HOWS.
+
+    NOW_STATED and NO_LONGER_STATED: the place was stated one of the two times. AMBIGUOUS: it was
+    stated both times with values that differ, and the place does not say which record or which
+    list, because two records share its name or its call's arguments are not whole. CHANGED: stated
+    both times with one value each at a place whose arguments are whole. Nothing is compared again:
+    how each side was read says which it was."""
+    before, after = change["before_read"], change["after_read"]
+    if before is None:
+        return NOW_STATED
+    if after is None:
+        return NO_LONGER_STATED
+    if isinstance(before, list) or isinstance(after, list) or _asked(before) is None or _asked(after) is None:
+        return AMBIGUOUS
+    return CHANGED
 
 
 class _NothingWritten(Exception):

@@ -69,6 +69,7 @@ OWNED = {
     "token_id": "ApiToken",
     "plan_id": "ApplicationPatchPlan",
     "passkey_id": "AuthIdentity",  # one of the caller's own passkeys (#955)
+    "order_id": "AgentOrder",  # a standing order the tenant's admin kept (#1169)
 }
 # A parameter naming one of those rows by another name or spelling: (its OWNED key, its value as a template
 # over the `tenants` fixture's keys).
@@ -91,7 +92,8 @@ SHARED = {
     "provider": "openai_compatible",
     # An agent's run (#1169). No tenant's row here: a run is read by the person who asked alone, and the
     # sweep's tenants have the switch off, so each route is refused before a run is read
-    # (tests/agent/test_agent_route_db.py holds who reads one, with the switch on).
+    # (tests/agent/test_agent_route_db.py holds who reads one, with the switch on). A keep of a standing order
+    # names one in its body, and is refused at the orders' switch the same way.
     "run_id": "00000000-0000-4000-8000-00000000a6e7",
     "slot": "security.firewallEnabled",  # a history value every layout can name (#617)
     "slug": "route-sweep",  # a Fleet catalog title (#838): global, like Jamf's patch titles
@@ -217,6 +219,11 @@ STOPS = {
     "the agent's switch is off: each is refused at the switch, before a run is started, read or stopped": [
         *("POST /api/agent/runs", "GET /api/agent/runs/{run_id}", "POST /api/agent/runs/{run_id}/stop"),
     ],
+    # The other five of the orders' routes read no switch: a list, a delete, an order's findings and the
+    # administrator's list and stop answer (tests/agent/test_agent_order_routes_db.py holds each with the switch on).
+    "standing orders are off: a keep, and a renewal of the caller's own order, are refused at the switch": [
+        *("POST /api/agent/orders", "POST /api/agent/orders/{order_id}/renew"),
+    ],
     # LoonInspect.app's shell asks it with a token no session holds; on a container it is not there (#1089).
     "the sweep is no Mac app's shell": ["GET /api/shell/runs-in-progress"],
 }
@@ -317,11 +324,25 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refused)
 
 
+async def _order(tenant: dict) -> uuidlib.UUID:
+    """A standing order of the tenant's admin (#1169): kept by the product's own `orders.keep` from an answered
+    run of theirs that the run's own writes made (tests/agent/test_agent_orders_db.py's `answered`)."""
+    from dataclasses import replace
+
+    from app.agent import orders
+    from app.core.database import session_for_tenant
+    from tests.agent.test_agent_orders_db import answered, author
+
+    async with session_for_tenant(tenant["tenant_id"]) as db:
+        by = replace(author(tenant["account_id"]), home_tenant_id=tenant["tenant_id"], label="route sweep")
+        return (await orders.keep(db, await answered(db, tenant["account_id"]), by)).id
+
+
 async def _seed(tenant: dict) -> dict:
     """What this module adds to a tenant while it runs: an observation of the device and a change found in
     it, the rows /history's `point` and the change feed's subjectId and spanId name; and a stored client
     secret on the connection, which is what POST /api/mdm/connections/test reads of a connection it names
-    (with no client id beside it, nothing can call out with it)."""
+    (with no client id beside it, nothing can call out with it); and a standing order its admin kept."""
     from app.core.database import session_for_tenant
     from app.core.patch_plans import build_snapshot
     from app.mdm.jamf.contract import digest
@@ -364,6 +385,7 @@ async def _seed(tenant: dict) -> dict:
             "stored": stored,
             "plan_id": plan.id,
             "passkey_id": passkey.id,
+            "order_id": await _order(tenant),
         }
 
 
@@ -392,9 +414,16 @@ async def _tidy(rows: dict[str, dict], since: datetime) -> None:
     change policy). Run before the sweep as well, so a run cut short leaves nothing the next one meets."""
     from app.core.database import session_for_tenant
     from app.models import schema as s
+    from tests.agent.test_agent_orders_db import QUESTION
 
     for tenant in rows.values():
         async with session_for_tenant(tenant["tenant_id"]) as db:
+            # Every order of the tenant's admin, and each one's run: an order the own lane deleted leaves its run
+            # behind. By account and not by `_order`'s label, so an order a failed run kept through the route goes too
+            # and the next run's keeps meet no limit.
+            await db.execute(delete(s.AgentOrder).where(s.AgentOrder.account_id == tenant["account_id"]))
+            asked = s.AgentRun.account_id == tenant["account_id"], s.AgentRun.question == QUESTION
+            await db.execute(delete(s.AgentRun).where(*asked))
             await db.execute(delete(s.ApplicationPatchPlan).where(s.ApplicationPatchPlan.title.like("route sweep%")))
             swept = s.AuthIdentity.provider == "webauthn", s.AuthIdentity.name.like("route sweep%")
             await db.execute(delete(s.AuthIdentity).where(*swept))
@@ -642,6 +671,8 @@ async def _doomed(tenant: dict, name: str) -> object:
             db.add(row)
             await db.commit()
             return row.id
+    if name == "order_id":
+        return await _order(tenant)
     if name not in made and name != "account_id":
         return tenant[name]
     async with session_for_tenant(tenant["tenant_id"]) as db:

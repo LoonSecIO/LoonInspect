@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from app.models.schema import InstalledApp
+from app.core.application_risk import BANDS
+from app.core.content_keys import app_full_key, app_title_key
+from app.core.hashing import compute_app_hash, compute_version_hash
+from app.models.schema import Device, InstalledApp
 from tests.patch_plan_fixtures import accounts, admin, flag_off, github, inventory  # noqa: F401
 from tests.test_application_patch_plans_db import pytestmark as pytestmark
 
@@ -36,6 +39,31 @@ async def seed_answers(db, app_hash):
             row.vuln_counts = counts(6, high=6, kev=1) if row.version == "1.0" else counts(2, low=2)
     await db.commit()
     return rows
+
+
+async def judge(db, source, name, verdict):
+    """Store one served answer on every build of `name` this test's Macs carry."""
+    rows = (
+        await db.scalars(
+            select(InstalledApp)
+            .join(Device, Device.id == InstalledApp.device_id)
+            .where(Device.mdm_connection_id == source, Device.platform == "macos", InstalledApp.name == name)
+        )
+    ).all()
+    for row in rows:
+        row.vuln_assessment, row.vuln_signature, row.vuln_counts = "covered", "risk-epoch", verdict
+    await db.commit()
+    return rows
+
+
+def response_items(response):
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def on_another_mac(row, device_id):
+    columns = {column.name: getattr(row, column.name) for column in InstalledApp.__table__.columns if column.name != "id"}
+    return InstalledApp(**columns | {"device_id": device_id})
 
 
 async def test_scoped_totals_deduplicate_builds_and_keep_unknown_devices_out_of_average(db, inventory, admin, corpus):  # noqa: F811
@@ -122,9 +150,100 @@ async def test_no_corpus_refuses_a_risk_filter_instead_of_claiming_empty(db, inv
         and row["vulnerabilities"]["unknownBuildCount"] > 0
         for row in response.json()["items"]
     )
-    for params in ({"hasKev": True}, {"severity": "low"}):
+    for params in ({"hasKev": True}, {"severity": "low"}, {"hasFindings": True}):
         response = await admin.get("/api/applications", params=params)
         assert response.status_code == 409 and "Drop the filter" in response.json()["detail"]
+    # An order is not a filter: with nothing to rank by it is the list's own order, not a refusal.
+    plain = response_items(await admin.get("/api/applications", params={"q": "Alpha"}))
+    ranked = response_items(await admin.get("/api/applications", params={"q": "Alpha", "order": "exposure"}))
+    assert plain and [row["appHash"] for row in ranked] == [row["appHash"] for row in plain]
+
+
+async def test_has_findings_lists_an_app_whose_findings_have_no_severity_band(db, inventory, admin, corpus):  # noqa: F811
+    source, app_hash, gamma = inventory
+    await seed_answers(db, app_hash)
+    await judge(db, source, "Gamma", counts(3))  # three findings, none of them in a band
+    await judge(db, source, "Unmatched", counts(0))  # assessed, and clean
+    scope = json.dumps({"connectionId": source})
+
+    async def listed(**params):
+        response = await admin.get("/api/applications", params={"deviceScope": scope, **params})
+        body = response.json()
+        assert response.status_code == 200, response.text
+        return body["total"], [row["appHash"] for row in body["items"]]
+
+    # The clean app and the three with no answer are left out; the default order is by devices.
+    assert await listed(hasFindings=True) == (2, [app_hash, gamma])
+    # Every band selected is the nearest question the route took before, and it misses Gamma.
+    every_band = [("deviceScope", scope), *(("severity", band) for band in BANDS)]
+    assert [row["appHash"] for row in response_items(await admin.get("/api/applications", params=every_band))] == [app_hash]
+    assert await listed(hasFindings=True, hasKev=True) == (1, [app_hash])
+    assert await listed(hasFindings=True, q="Gamma") == (1, [gamma])
+    assert await listed(hasFindings=True, pageSize=1) == (2, [app_hash])
+    assert await listed(hasFindings=True, pageSize=1, page=3) == (2, [])
+    # Inside a device filter the answer is about those Macs' builds, and Gamma is on none of them.
+    long_silent = json.dumps({"connectionId": source, "rules": [{"field": "contact", "operator": "older", "value": "14"}]})
+    silent = response_items(await admin.get("/api/applications", params={"deviceScope": long_silent, "hasFindings": True}))
+    assert [row["appHash"] for row in silent] == [app_hash]
+
+
+async def test_exposure_order_is_kev_first_then_findings_then_devices(db, inventory, admin, corpus):  # noqa: F811
+    source, app_hash, _ = inventory
+    alpha = await seed_answers(db, app_hash)  # one KEV finding, 10 findings, three Macs
+    first_mac = next(row.device_id for row in alpha if row.version == "1.0")
+    second_mac = next(row.device_id for row in alpha if row.version == "2.0" and row.device_id != first_mac)
+    await judge(db, source, "Gamma", counts(50, high=50, kev=1))  # on KEV with the most findings
+    await judge(db, source, "No ID", counts(6, high=6, kev=4))  # the most KEV findings, the fewest findings
+    (unmatched,) = await judge(db, source, "Unmatched", counts(20, high=20))
+    db.add(on_another_mac(unmatched, second_mac))  # 40 findings over two Macs
+    await judge(db, source, "Alpha Beta", counts(45, high=45))  # more findings than Unmatched, on fewer Macs
+
+    def installed(name, bundle, verdict=None):
+        row = InstalledApp(
+            device_id=first_mac,
+            name=name,
+            bundle_id=bundle,
+            version="1",
+            app_hash=compute_app_hash(name, bundle),
+            version_hash=compute_version_hash(name, bundle, "1"),
+            key_title=app_title_key(name, bundle),
+            key_full=app_full_key(name, bundle, "1", None),
+        )
+        if verdict is not None:
+            row.vuln_assessment, row.vuln_signature, row.vuln_counts = "covered", "risk-epoch", verdict
+        return row
+
+    # Tie two fixed bundles on every count. Alpha Beta's bundle varies between runs.
+    bravo = installed("Bravo", "org.example.bravo", counts(40, low=40))
+    zulu = installed("Zulu", "org.example.zulu", counts(40, low=40))
+    assert zulu.app_hash < bravo.app_hash  # Without the name tie-break, Zulu would come first.
+    db.add_all(
+        [
+            zulu,
+            bravo,
+            installed("Aardvark", "org.example.aardvark"),  # no answer: first by name, and first under a bare DESC
+        ]
+    )
+    await db.commit()
+    scope = json.dumps({"connectionId": source})
+
+    async def names(**params):
+        response = await admin.get("/api/applications", params={"deviceScope": scope, **params})
+        assert response.status_code == 200, response.text
+        return response.json()["total"], [row["name"] for row in response.json()["items"]]
+
+    # KEV first regardless of count (No ID has the most), then findings (Alpha Beta before
+    # Unmatched), Macs (Unmatched before Bravo), name (Bravo before Zulu) and unknowns last.
+    ranked = ["Gamma", "Alpha", "No ID", "Alpha Beta", "Unmatched", "Bravo", "Zulu", "Aardvark"]
+    assert await names(order="exposure") == (8, ranked)
+    # The list every other caller reads is unchanged: devices, then name.
+    by_devices = (8, ["Alpha", "Unmatched", "Aardvark", "Alpha Beta", "Bravo", "Gamma", "No ID", "Zulu"])
+    assert await names() == by_devices and await names(order="devices") == by_devices
+    # Pages walk the same order, and the filter drops the app with no answer without moving the rest.
+    assert await names(order="exposure", pageSize=3, page=2) == (8, ranked[3:6])
+    assert await names(order="exposure", hasFindings=True) == (7, ranked[:7])
+    refused = await admin.get("/api/applications", params={"deviceScope": scope, "order": "age"})
+    assert refused.status_code == 422, refused.text
 
 
 async def test_plan_holds_risk_scope_and_refuses_apps_outside_it(db, inventory, admin, corpus, flag_off, monkeypatch):  # noqa: F811

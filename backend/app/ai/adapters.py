@@ -628,16 +628,53 @@ class _Reply:
     body: bytes
 
 
+class _WireSlots(asyncio.Semaphore):
+    """Give waiting interactive calls first refusal on the next available slot."""
+
+    def __init__(self):
+        super().__init__(MAX_CONCURRENT_CALLS)
+        self.interactive_waiters = 0
+        self.quiet = asyncio.Event()
+        self.quiet.set()
+
+    async def __aenter__(self):
+        # Count only interactive callers. Both paths still use the same
+        # semaphore acquisition point, including for queued metadata reads.
+        self.interactive_waiters += 1
+        self.quiet.clear()
+        try:
+            return await super().__aenter__()
+        finally:
+            self.interactive_waiters -= 1
+            if not self.interactive_waiters:
+                self.quiet.set()
+
+    @asynccontextmanager
+    async def background(self):
+        while True:
+            await self.quiet.wait()
+            await self.acquire()
+            # An interactive caller may have queued behind us on the semaphore.
+            # Hand the slot back before starting the exchange in that case.
+            if self.quiet.is_set():
+                break
+            self.release()
+        try:
+            yield
+        finally:
+            self.release()
+
+
 # Per event loop rather than per module: a semaphore binds to the loop that first
 # waits on it, and the test lanes run more than one loop per process.
-_slots: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+_slots: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _WireSlots] = weakref.WeakKeyDictionary()
 
 
-def _wire_slots() -> asyncio.Semaphore:
+def _wire_slots() -> _WireSlots:
     loop = asyncio.get_running_loop()
     slots = _slots.get(loop)
     if slots is None:
-        slots = _slots[loop] = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
+        slots = _slots[loop] = _WireSlots()
     return slots
 
 
@@ -744,10 +781,12 @@ async def _request(
     transport: httpx.AsyncBaseTransport | None,
     timeout_seconds: float,
     background_slot_deadline: float | None = None,
+    background: bool = False,
     connect_ip: str | None = None,
     admit_metadata: Callable[[], Awaitable[None]] | None = None,
     on_dispatch: Callable[[], None] | None = None,
     prepare_body: PreparedBody | None = None,
+    before_send: Callable[[], Awaitable[None]] | None = None,
     read_timeout_seconds: float | None = None,
 ) -> _Reply:
     """One exchange with a caller-chosen server, bounded four ways (module docstring)."""
@@ -758,7 +797,9 @@ async def _request(
     waiting = background_slot_deadline is not None
     try:
         async with asyncio.timeout_at(background_slot_deadline if waiting else loop.time() + timeout_seconds) as deadline:
-            async with _account_turn(background=waiting), _wire_slots():
+            low_priority = waiting or background
+            slots = _wire_slots()
+            async with _account_turn(background=waiting), slots.background() if low_priority else slots:
                 if waiting:
                     waiting = False
                     deadline.reschedule(loop.time() + timeout_seconds)
@@ -776,6 +817,8 @@ async def _request(
                 ) as client:
                     if prepare_body is not None:
                         json_body = await prepare_body()
+                    if before_send is not None:
+                        await before_send()
                     if on_dispatch:
                         on_dispatch()
                     if admit_metadata is not None:
@@ -878,13 +921,17 @@ async def complete(
     transport=None,
     timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
     prepare_body: PreparedBody | None = None,
+    before_send: Callable[[], Awaitable[None]] | None = None,
 ) -> CompletionResult:
     """Share one Apple FM lane; the inference deadline includes local lane and wire-slot waits.
 
     The calling account's turn is taken first, before anything is metered: a ``busy`` refusal
-    waited for nothing and sent nothing, so AI Activity has no attempt for it."""
+    waited for nothing and sent nothing, so AI Activity has no attempt for it.
+    before_send can refuse after the serial and wire waits and before dispatch."""
     async with _account_turn(background=req.background):
-        return await _metered(wire, req, transport=transport, timeout_seconds=timeout_seconds, prepare_body=prepare_body)
+        return await _metered(
+            wire, req, transport=transport, timeout_seconds=timeout_seconds, prepare_body=prepare_body, before_send=before_send
+        )
 
 
 async def _metered(
@@ -894,6 +941,7 @@ async def _metered(
     transport,
     timeout_seconds: float,
     prepare_body: PreparedBody | None,
+    before_send: Callable[[], Awaitable[None]] | None = None,
     unmetered: Callable[[float, Callable[[], None] | None], Awaitable[CompletionResult]] | None = None,
 ) -> CompletionResult:
     """Meter one attempt. ``unmetered`` is the exchange to run in place of ``complete()``'s own;
@@ -917,6 +965,7 @@ async def _metered(
             timeout_seconds=timeout_seconds,
             on_dispatch=getattr(meter, "dispatch", None),
             prepare_body=prepare_body,
+            before_send=before_send,
         )
 
     try:
@@ -955,6 +1004,7 @@ async def _complete_unmetered(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     on_dispatch: Callable[[], None] | None = None,
     prepare_body: PreparedBody | None = None,
+    before_send: Callable[[], Awaitable[None]] | None = None,
 ) -> CompletionResult:
     """One prompt, one reply, one of five failures. ``transport`` exists so a test can
     stand in for the server, the way ``app.core.sharing.post_exchange`` allows."""
@@ -967,8 +1017,10 @@ async def _complete_unmetered(
         transport=transport,
         timeout_seconds=timeout_seconds,
         connect_ip=req.connect_ip,
+        background=req.background,
         on_dispatch=on_dispatch,
         prepare_body=prepare_body,
+        before_send=before_send,
     )
     if prepare_body is not None and req.request_deadline is not None:
         # Transport has finished. Status checks, parsing and Activity use the actual wire outcome.
@@ -1049,6 +1101,7 @@ async def complete_with_tools(
             transport=transport,
             timeout_seconds=bound,
             connect_ip=req.connect_ip,
+            background=req.background,
             on_dispatch=on_dispatch,
             prepare_body=prepare_body if before_send is not None else None,
             read_timeout_seconds=None if read_timeout_seconds is None else min(read_timeout_seconds, bound),
@@ -1153,7 +1206,16 @@ async def pinned_window(wire, base, model, *, key, host, transport, admit_metada
 
 
 async def discover_ollama(
-    base_url, policy, *, api_key=None, host=None, transport=None, connect_ip=None, preview=False, admit_metadata=None
+    base_url,
+    policy,
+    *,
+    api_key=None,
+    host=None,
+    transport=None,
+    connect_ip=None,
+    preview=False,
+    admit_metadata=None,
+    before_send=None,
 ):
     """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin."""
     root = base_url.rstrip("/").removesuffix("/v1")
@@ -1169,6 +1231,8 @@ async def discover_ollama(
             timeout_seconds=5,
             connect_ip=connect_ip,
             admit_metadata=admit_metadata,
+            before_send=before_send,
+            background=before_send is not None,
         )
         payload = _json_or_raise(reply)
         if not isinstance(payload, dict):
@@ -1243,7 +1307,9 @@ OLLAMA_GROWING_RUNNER = "mlx"
 _ollama_start_bytes: dict[tuple[str, str], int] = {}
 
 
-async def _ollama_api(base_url, path, body=None, *, api_key=None, host=None, transport=None, admit_metadata=None):
+async def _ollama_api(
+    base_url, path, body=None, *, api_key=None, host=None, transport=None, admit_metadata=None, connect_ip=None
+):
     reply = await _request(
         "POST" if body else "GET",
         base_url.rstrip("/").removesuffix("/v1") + path,
@@ -1252,6 +1318,8 @@ async def _ollama_api(base_url, path, body=None, *, api_key=None, host=None, tra
         transport=transport,
         timeout_seconds=5,
         admit_metadata=admit_metadata,
+        connect_ip=connect_ip,
+        background=True,
     )
     return _json_or_raise(reply)
 
