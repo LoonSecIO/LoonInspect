@@ -381,7 +381,7 @@ async def test_a_returned_fact_holds_its_calls_arguments_only_as_the_trail_keeps
 async def test_the_instructions_example_gives_no_questions_answer_away(made_up) -> None:
     # The answers are derived from the seeded fleet through the API, so they are read here and not in a file.
     wanted = json.dumps([(await question.derive(made_up.read)).as_dict() for question in QUESTIONS]).casefold()
-    assert len(QUESTIONS) == 28 and "syn-" in wanted
+    assert len(QUESTIONS) == 29 and "syn-" in wanted
     examples = (
         run.EXAMPLE_MAC,
         run.EXAMPLE_SERIAL,

@@ -260,7 +260,8 @@ _KINDS: dict[str, dict[str, Any]] = {
     "line": {"ids": ("id",), "within": "run"},
     "metric": {"keys": ("key",)},
     # Records a call reads whole: the citation leaves `record` out.
-    "list": {"call": True, "counts": ("total",)},
+    # A list of the Macs whose FileVault is on, or off, holds how many report neither; no other list does.
+    "list": {"call": True, "counts": ("total", "fileVaultNotReported"), "leaves_out": {"total": ("fileVaultNotReported",)}},
     "changes": {"call": True, "counts": ("total", "devicesTotal")},
     "vulnerability": {
         "call": True,
@@ -747,7 +748,8 @@ def _coverage(spec: dict, record: dict, path: str, value: Any) -> dict[str, str 
                     "out; without it a zero reads as a clean bill.",
                 )
             held[field] = item
-    return held
+    # Said beside a zero when the record holds it. Its absence is another list, not a gap.
+    return held | {field: record[field] for field in spec.get("leaves_out", {}).get(path, ()) if field in record}
 
 
 def _agrees(says: str, value: str | int | float | bool) -> bool:
