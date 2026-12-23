@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var quitSignal: String?
     /// How often After This Run asks again; the window harness shortens it.
     var afterThisRunPoll = InAppUpdate.waitPollSeconds
+    private var pageHadKeyboard = false
     /// How often the window reads when its session ends; the window harness shortens it.
     var sessionReread: TimeInterval {
         get { privacy.rereadEvery }
@@ -604,6 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         windowNavigation.onLocalURLChange = { [weak self] url in
             self?.lastLocalURL = url
             self?.pageFind.navigationChanged()
+            self?.privacy?.routeChanged()
         }
         window.contentMinSize = NSSize(width: min(760, visible.width - 48), height: min(560, visible.height - 72))
         let content = NSView()
@@ -634,6 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.setFrameAutosaveName("LoonInspectMain")
         privacy = WorkspacePrivacy(webView: webView, window: window)
         privacy.cover = { [weak self] in
+            if let self, let focused = self.window.firstResponder as? NSView { self.pageHadKeyboard = focused.isDescendant(of: self.webView) }
             self?.show("Workspace hidden", "Checking your session before showing this workspace.", spinner: true)
         }
         privacy.reveal = { [weak self] in self?.presentWorkspace() }
@@ -651,6 +654,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         webView.isHidden = false
         statusView.isHidden = true
         windowNavigation.setAvailable(true)
+        // A cover takes the keyboard from the page, and somebody may be in the middle of a field.
+        if pageHadKeyboard { window.makeFirstResponder(webView) }
+        pageHadKeyboard = false
     }
 
     private func buildMenu() {

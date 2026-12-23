@@ -158,8 +158,8 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try await eventually("expired session reloads without input") { !web.isHidden && !web.isLoading }
         let refreshed = try await requestMarker(web)
         try check(refreshed != beforeExpiry, "The expired document survived")
-        // A session of 4 s in the nonpersistent test store, on a reply as the server sends it, with WebKit's own report
-        // of the change switched off: the app reads its session's end on its own clock, on every macOS.
+        // A session of 3 s in the nonpersistent test store, on a reply as the server sends it, with WebKit's own report
+        // of the change switched off: the app reads its session's end by itself.
         guard let report = class_getInstanceMethod(WorkspacePrivacy.self, NSSelectorFromString("cookiesDidChangeInCookieStore:")) else {
             throw HarnessFailure.failed("WorkspacePrivacy no longer takes WebKit's report by that name")
         }
@@ -184,6 +184,28 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
             try check(took > 1.5, "session clock: a new page after \(took) s, before the session's end, by \(how)")
         }
         print("PASS: the window follows its session's end on its own clock, on coming forward and on waking, without WebKit's report")
+
+        // Signing out moves the page to /login without loading it. The session's end is read then, and not later under
+        // somebody's typing: what is in the field stays, and so does the keyboard.
+        _ = try await web.callAsyncJavaScript("await fetch('/session?seconds=60')", contentWorld: .page)
+        forward()
+        try await Task.sleep(for: .milliseconds(300))
+        web.window?.makeFirstResponder(web)
+        _ = try await web.callAsyncJavaScript("""
+            await fetch('/session?seconds=0'); history.pushState({}, '', '/login');
+            const field = document.createElement('input'); field.id = 'typed'; document.body.append(field); field.focus(); field.value = 'half';
+            """, contentWorld: .page)
+        let left = Date()
+        while !web.isHidden {
+            if Date().timeIntervalSince(left) > 3 { throw HarnessFailure.failed("session clock: signing out was not read at the change of route") }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await eventually("the page is back after signing out") { !web.isHidden }
+        let typed = try await web.evaluateJavaScript("document.activeElement.id + ' ' + document.getElementById('typed').value") as? String
+        let after = try await requestMarker(web)
+        try check(after == page && typed == "typed half", "Signing out lost what was typed: \(typed ?? "nothing")")
+        try check((web.window?.firstResponder as? NSView)?.isDescendant(of: web) == true, "Signing out took the keyboard from the page")
+        print("PASS: signing out is read at the change of route, and leaves a field that is being typed in as it was")
         print("PASS: privacy cover (not on app switch), validation, minimized race, unavailable and expired without input")
     }
 

@@ -117,14 +117,19 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
             guard let self, current == self.generation, self.reasons.isEmpty, self.covered else { return }
             self.cancelCheck()
             guard case let .success(valid as Bool) = result else { return self.failed() }
-            if valid { self.reveal() } else { self.expired() }
+            if valid { return self.reveal() }
+            self.session = nil  // its end is dealt with here, once: the page that loads next starts with none
+            self.expired()
         }
     }
 
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { readDeadline() }
 
-    /// The session's end is the app's to keep, so it does not wait to be told of a new cookie: WebKit's report is a
-    /// sooner answer when it comes. This reads the store on this Mac and asks the server nothing.
+    /// The page moved to another route without loading: signing in and out do.
+    func routeChanged() { readDeadline() }
+
+    /// The session's end is the app's to keep. WebKit's report of a changed cookie is used too, when it is sooner.
+    /// This reads the store on this Mac and asks the server nothing.
     private func rereadOnTheClock() {
         rereading?.invalidate()
         let timer = Timer(timeInterval: rereadEvery, repeats: true) { [weak self] _ in
