@@ -9,9 +9,10 @@ installer that never came back, cannot leave the schedule stopped. A restart of 
 Only `app.api.shell` sets it, for a caller with the shell's token, and so never on a container.
 `app.core.runs.acquire` refuses a new run under it, except a webhook's, which Jamf sends once and
 which takes seconds. A run let through just before is waited for (`settled`), so that the shell is
-never told that nothing runs while one is being started. The minute tick hands back what it claimed
-when the run is refused, and the standing orders' worker looks here before it claims anything, so
-what fell due under a hold is still due when it ends, or when the app opens again.
+never told that nothing runs while one is being started. The minute tick and the standing orders'
+worker look here before they claim anything, and a tick already under way hands back what it claimed
+when the run is refused, so what fell due under a hold is still due when it ends, or when the app
+opens again.
 """
 
 from __future__ import annotations

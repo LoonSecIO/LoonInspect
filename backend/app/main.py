@@ -94,6 +94,7 @@ from app.api.webhooks import router as webhooks_router
 from app.catalog.index import rebuild_index
 from app.catalog.service import refresh_tenant
 from app.changes.retention import purge_changes
+from app.core import work_hold
 from app.core.audit import configure_audit_logging
 from app.core.auth import authenticate, public_page
 from app.core.bootstrap import bootstrap_accounts, bootstrap_tenants, migrate_legacy_siem_webhook
@@ -187,6 +188,8 @@ async def collections_tick() -> None:
     delays the next tick rather than doubling up. A tick the process's stop cancels mid-sweep
     ends there; the stop closes its run as interrupted (`ends_at_stop`, #1089).
     """
+    if work_hold.held():  # a managed update of the Mac app is waiting (#1116); what is due stays due
+        return
     for tenant_id in await operational_tenant_ids():
         async with tenant_job(tenant_id) as db:
             try:

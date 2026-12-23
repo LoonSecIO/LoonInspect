@@ -142,6 +142,16 @@ def test_a_hold_nobody_renews_ends_by_itself_and_says_so(client: TestClient, clo
     ]
 
 
+def test_an_answer_that_outlasts_the_hold_is_not_given(client: TestClient, clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slowly() -> list[uuid.UUID]:
+        clock.seconds += 31
+        return []
+
+    monkeypatch.setattr(shell, "operational_tenant_ids", slowly)
+    answered = client.post(HOLD, headers=PROOF)
+    assert (answered.status_code, answered.json()) == (503, {"detail": "The hold ran out. Ask again."})
+
+
 @pytest.mark.parametrize("method", ["POST", "DELETE"])
 def test_nobody_but_the_shell_holds_or_releases(client: TestClient, clock, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
     if method == "DELETE":
@@ -173,6 +183,7 @@ async def test_a_run_let_through_just_before_is_waited_for(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_nothing_new_starts_under_a_hold(clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import main
     from app.agent import worker
 
     in_progress = {runs.LOCK_CATALOG: object()}
@@ -184,14 +195,16 @@ async def test_nothing_new_starts_under_a_hold(clock, monkeypatch: pytest.Monkey
         return 0
 
     async def insert(*args, **kwargs):
+        assert work_hold._starting == 0, "a webhook's run is not one the shell waits for"
         return "inserted"
 
     async def asked():
-        raise AssertionError("the standing orders' worker looked for work under a hold")
+        raise AssertionError("a loop looked for work under a hold")
 
     for name, stand_in in (("active_run", holder), ("_reclaim_stale", reclaim), ("_insert", insert)):
         monkeypatch.setattr(runs, name, stand_in)
     monkeypatch.setattr(worker, "operational_tenant_ids", asked)
+    monkeypatch.setattr(main, "operational_tenant_ids", asked)
     connection = SimpleNamespace(id=7)
     work_hold.hold()
     for lock_class in (runs.LOCK_DEVICE_SWEEP, runs.LOCK_RE_EMIT, runs.LOCK_DEVICE_REFRESH):
@@ -203,3 +216,4 @@ async def test_nothing_new_starts_under_a_hold(clock, monkeypatch: pytest.Monkey
     assert (joined.run, joined.started) == (in_progress[runs.LOCK_CATALOG], False)
     assert await runs.acquire(None, connection, trigger=runs.TRIGGER_WEBHOOK, lock_class=runs.LOCK_WEBHOOK) == "inserted"
     assert await worker.tick(None) is False
+    await main.collections_tick()
