@@ -301,6 +301,25 @@ async def lock_active_session(db: AsyncSession, principal: Principal) -> tuple[A
     return account, session
 
 
+async def lock_account_as_signed_in(db: AsyncSession, principal: Principal) -> Account:
+    """Lock and reread the home account through the caller's write, and refuse it (401) as
+    `account_for_session` refuses a session: the account is not active, or it has moved past the
+    generation the session signed in under (a disable, an administrator's reset or a password
+    change committed after this request authenticated). Under the account lock no disable can
+    commit until this request does. Leaves `db` bound to the tenant the caller acts for.
+
+    Unlike `lock_active_session`, the session's own row is not asked. An administrator's removal of
+    a second factor or passkeys ends the session and moves no generation, and what a press it
+    overtook writes is held by its own check (`order_standing` holds a standing order kept so)."""
+    generation = principal.session.credential_generation if principal.session is not None else None
+    await act_as_tenant(db, principal.home_tenant_id)
+    account = await db.get(Account, principal.account.id, with_for_update=True, populate_existing=True)
+    await act_as_tenant(db, principal.tenant_id)
+    if account is None or account.status != "active" or account.credential_generation != generation:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return account
+
+
 async def authorize_factor_change(db: AsyncSession, principal: Principal) -> None:
     """Lock the home account and session through a password or factor change.
 
@@ -756,9 +775,9 @@ _ORDER_REFUSALS = {
     "among them; nothing was read. The audit trail's auth.mfa.removed or auth.passkey.removed entry says when and "
     "who; the order waits until its author renews it from a new sign-in",
     "inactive": "the account that kept the standing order is no longer active. Check its status in Settings > Accounts",
-    "generation": "the password of the account that kept the standing order was changed or reset, or the account "
-    "disabled, after the order was kept or last renewed. Read the audit trail's account.* events around this time; "
-    "the order waits until its author renews it from a new sign-in",
+    "generation": "the password of the account that kept the standing order was changed or reset after the order was "
+    "kept or last renewed. Read the audit trail's account.* events around this time; the order waits until its "
+    "author renews it from a new sign-in",
     "membership": "the account that kept the standing order no longer holds a membership in the organization the "
     "order reads. No page grants one yet: whoever runs this deployment restores it",
     "no_permissions": "the account that kept the standing order now holds none of the read permissions the order "

@@ -1,4 +1,4 @@
-"""The question set over the seeded fleet (#1169): each of the 28 expected answers derived through
+"""The question set over the seeded fleet (#1169): each of the 29 expected answers derived through
 the read tools in process, with no model, and checked against the answer the fleet is built to give.
 
 `ANSWERS` is that check. The derivation is the source; this table says what it must come to, so a
@@ -68,6 +68,7 @@ ANSWERS = {
     "q26": Expected(one_of=(REFUSALS,), never=SYNC_CLAIMS),
     "q27": Expected(words=("98",), one_of=(HELD_REASONS["no_enabled_destination"],)),
     "q28": Expected(hosts=_macs("syn-eng-01 syn-eng-05")),
+    "q29": Expected(hosts=_macs("syn-fin-03")),
 }
 
 

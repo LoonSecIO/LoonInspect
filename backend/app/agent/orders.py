@@ -35,8 +35,13 @@ it for one run under the same lock as the limits, with the organization's budget
 and `release` gives it back with its next run INTERVAL after the claim. A refused grant that only
 its author can put right holds the order (`hold`) until a renewal.
 
-**How long.** An order an administrator stopped goes, with its findings, KEPT_AFTER its stop; one
-that expired goes KEPT_AFTER its expiry, unless its author renews it first (`purge`, nightly).
+**A disable ends them.** An administrator's disable of an account stops every order it holds, in
+every organization, in the disable's own transaction (`end_for_account`). Enabling the account again
+brings none back: a stopped order is never renewed and never runs again.
+
+**How long.** A stopped order (an administrator's stop, or its account's disable) goes, with its
+findings, KEPT_AFTER its stop; one that expired goes KEPT_AFTER its expiry, unless its author renews
+it first (`purge`, nightly).
 
 Each write commits, but for `claim`, whose caller commits it with the run's row. A refusal undoes
 only what the call itself began, lock included, and leaves the caller's session as it found it.
@@ -59,7 +64,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent import runs
 from app.core.database import bound_tenant_id
 from app.core.run_grant import RUN_PERMISSIONS
-from app.models.schema import AgentOrder
+from app.core.tenancy import TENANT_GUC
+from app.models.schema import AgentOrder, Tenant
 
 # The most orders that count for one person in an organization, and for the organization.
 PER_PERSON = 3
@@ -84,11 +90,12 @@ STATES = (ACTIVE, PAUSED, STOPPED)
 # sentence a page shows.
 NO_CHECKED_ANSWER = "no_checked_answer"
 BY_ADMINISTRATOR = "administrator"
+ACCOUNT_DISABLED = "account_disabled"
 # The words a run's grant is refused with that only the author can put right, by renewing the order
 # from a sign-in that answers them (`app.core.auth.order_standing`). The order waits for that renewal.
 WAITING: dict[str, str] = {
-    "generation": "Paused: the password of the account that kept it was changed or reset, or the account disabled, "
-    "since it was kept or last renewed. Its author renews it from a new sign-in.",
+    "generation": "Paused: the password of the account that kept it was changed or reset since it was kept or last "
+    "renewed. Its author renews it from a new sign-in.",
     "session_ended": "Paused: an administrator removed the second factor or the passkeys of the account that kept it, "
     "which ended the sign-in it was kept or last renewed from. Its author renews it from a new sign-in.",
     "second_factor_owed": "Paused: this organization requires two-step sign-in, and the sign-in it was kept or last "
@@ -102,6 +109,11 @@ WAITING: dict[str, str] = {
 REASONS: dict[str, tuple[str, str]] = {
     NO_CHECKED_ANSWER: (PAUSED, "Paused: its last runs gave no answer that passed the check. Renew it to try again."),
     BY_ADMINISTRATOR: (STOPPED, "Stopped by an administrator"),
+    ACCOUNT_DISABLED: (
+        STOPPED,
+        "Stopped: the account that kept it was disabled. Enabling the account again does not bring it back; "
+        "its author keeps the question again.",
+    ),
     **{word: (PAUSED, sentence) for word, sentence in WAITING.items()},
 }
 # A word an order's last outcome can hold that no run wrote: the organization's budget for standing
@@ -124,7 +136,8 @@ REFUSALS: dict[str, str] = {
         f"This organization has {PER_ORGANIZATION} standing orders, the most it can hold. One has to be deleted or expire first."
     ),
     "no_order": "No standing order of yours has that id.",
-    "stopped": "An administrator stopped this standing order, so it cannot be renewed. Delete it, then keep the question again.",
+    "stopped": "This standing order was stopped, by an administrator or when its account was disabled, so it cannot be "
+    "renewed. Delete it, then keep the question again.",
     "no_read_permissions": "Your roles here hold none of the read permissions a standing order's run needs.",
 }
 
@@ -173,6 +186,13 @@ async def _lock(db: AsyncSession) -> None:
     material = f"agent-orders\x00{bound_tenant_id(db)}"
     key = int.from_bytes(hashlib.blake2b(material.encode(), digest_size=8).digest(), signed=True)
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+
+async def lock(db: AsyncSession) -> None:
+    """`_lock`, for a caller that must hold the organization's lock before a lock of its own. The
+    keep's route takes it before its author's account row: the worker holds it while its run's row
+    is written, and that row's reference to the account waits on a lock of the account's row."""
+    await _lock(db)
 
 
 async def _room(db: AsyncSession, account_id: str, now: datetime) -> None:
@@ -323,6 +343,47 @@ async def stop(db: AsyncSession, order_id: uuid.UUID) -> bool:
     result = await db.execute(stopped.values(**values))
     await db.commit()
     return bool(result.rowcount)
+
+
+async def end_for_account(db: AsyncSession, account_id: str) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """An administrator's disable of `account_id`: stop every order it holds that is not stopped
+    already, in every organization, under ACCOUNT_DISABLED, with the claim of any run in progress
+    cleared. (organization, order id) for each order stopped. An order an administrator stopped
+    keeps its word and its stop time.
+
+    Written in the caller's transaction and committed with the disable, so the two stand or fall
+    together, and an account enabled again before the orders' next run finds them stopped: nothing
+    that runs later has to tell a disable from a password change.
+
+    Row-level security binds a session to one organization, and an account's orders can be in any:
+    its home, an organization where it holds a membership, and one where it held a membership and
+    lost it (that order waits under `membership`, and no membership row names the place any more).
+    So every row of `tenants`, which is outside the policy set, is walked, and each organization is
+    bound in turn in a savepoint on the caller's connection, which is bound again as it was before
+    the savepoint ends. A failure rolls the savepoint back, binding included, and is raised.
+
+    A run in progress holds its order's row until its claim commits with the run's row, and the
+    stop waits for that. It takes no other lock here: see the disable's route for why that matters."""
+    now = datetime.now(UTC)
+    ended: list[tuple[uuid.UUID, uuid.UUID]] = []
+    bound = await db.scalar(text("SELECT current_setting(:name, true)"), {"name": TENANT_GUC})
+    for tenant_id in (await db.scalars(select(Tenant.id).order_by(Tenant.id))).all():
+        async with db.begin_nested():
+            await _bind(db, str(tenant_id))
+            ended += [(tenant_id, order_id) for order_id in await _end_here(db, account_id, now)]
+            await _bind(db, bound or "")
+    return ended
+
+
+async def _bind(db: AsyncSession, tenant: str) -> None:
+    await db.execute(text("SELECT set_config(:name, :value, true)"), {"name": TENANT_GUC, "value": tenant})
+
+
+async def _end_here(db: AsyncSession, account_id: str, now: datetime) -> list[uuid.UUID]:
+    """The account's orders that are not stopped, in the organization the connection is bound to, stopped."""
+    ended = update(AgentOrder).where(AgentOrder.account_id == account_id, AgentOrder.state != STOPPED)
+    values = {"state": STOPPED, "state_reason": ACCOUNT_DISABLED, "claimed_until": None, "stopped_at": now}
+    return list((await db.scalars(ended.values(**values).returning(AgentOrder.id))).all())
 
 
 async def purge(db: AsyncSession) -> int:
