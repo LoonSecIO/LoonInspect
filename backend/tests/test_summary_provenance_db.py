@@ -103,6 +103,30 @@ class TestSummaryProvenance:
         assert result.destination_id == destination_id(BASE, None)
         assert result.destination_id != destination_id(edited, None)
 
+    async def test_card_edit_after_the_answer_leaves_its_attribution_alone(self, summary_db):
+        from app.models.schema import AIProviderConfig, InventorySummaryJob
+        from app.summaries.service import collect, now, work_one
+
+        db, tenant = summary_db
+        await emit(db, snapshot())
+        await collect(db)
+        await emit(db, snapshot(version="2"))
+        await collect(db)
+        reply = {"model": "system-2026", "choices": [{"message": {"content": "Chrome updated to version 2."}}]}
+        await work_one(tenant, transport=httpx.MockTransport(lambda _: httpx.Response(200, json=reply)))
+        await db.rollback()
+        config = await db.scalar(select(AIProviderConfig))
+        config.base_url, config.updated_at = "http://127.0.0.1:8090/v1", now()
+        await db.commit()
+        # Neither pass may rewrite a finished receipt from the card as it reads now.
+        await collect(db)
+        await work_one(tenant, transport=httpx.MockTransport(lambda _: pytest.fail("a finished summary was asked again")))
+        await db.rollback()
+        result = await db.scalar(select(InventorySummaryJob))
+        assert (result.status, result.summary) == ("completed", "Chrome updated to version 2.")
+        assert result.destination_id == destination_id(BASE, None)
+        assert (result.provider, result.requested_model, result.reported_model) == ("apple_fm", "system", "system-2026")
+
     @pytest.mark.parametrize("reported", ["system-2026", None])
     async def test_intake_cache_hit_preserves_provider_destination_and_history_model(self, summary_db, monkeypatch, reported):
         from app.models.schema import InventorySummaryJob
