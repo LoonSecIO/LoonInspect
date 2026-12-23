@@ -66,7 +66,11 @@ def service_identity(provider, config=None, *, base_url=None):
     provider = str(provider)
     base = base_url or getattr(config, "base_url", "") or ""
     if config is None and not base:
-        labels = {"apple_fm": "Apple Foundation Models (legacy)", "anthropic": "Anthropic (legacy)"}
+        labels = {
+            "apple_fm": "Apple Foundation Models (legacy)",
+            "anthropic": "Anthropic (legacy)",
+            "automatic": "Automatic (no service yet)",
+        }
         return {
             "service_id": "legacy-" + provider,
             "service_label": labels.get(provider, "Legacy / unknown compatible service"),
