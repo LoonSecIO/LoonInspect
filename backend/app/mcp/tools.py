@@ -934,7 +934,7 @@ _SPECS = [
         + (
             "historical account, profile, certificate and extension attribute values",
             "historical file paths",
-            "recorded inventory summary text and provider",
+            "recorded inventory summary text, provider and model",
         ),
         "/api/devices/{device_id}/history/point",
         path_keys=("device_id",),
