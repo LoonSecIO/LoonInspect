@@ -5,10 +5,10 @@ app.observations.ledger and the device and app tables can never disagree about w
 Jamf half — what an Addigy sibling replaces rather than reuses — is `sweep_jamf_connection`, `run_jamf_catalog`,
 `_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: the order of a sweep, its failure accounting and
 its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads
-around a sweep, census for the group and extension-attribute definitions, computer for one read by its ID.
-The half that sibling reuses as it stands is `process_sync`, `ingest_computer`, `apply_hashes` and
-`sweep_failures_allowed`, which take the
-normalized device of app.schemas.payload and never ask who read it. The schedule is
+around a sweep, census for the group and extension-attribute definitions, computer for one record and one read
+by its ID. The half that sibling reuses as it stands is `ingest_observation`, `process_sync`, `apply_hashes`
+and `sweep_failures_allowed`, which take the observation of app.observations.contract and the normalized
+device of app.schemas.payload and never ask who read them. The schedule is
 app.core.scheduling, the run mutex app.core.runs, and the diffing app.changes.
 """
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -65,6 +65,7 @@ from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import (
     event_to_read,
     get_mdm_client,
+    interpret_computer,
     log_unanswered_sections,
     read_computer,
     sections_to_read,
@@ -72,19 +73,15 @@ from app.mdm.factory import (
 )
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
 from app.mdm.jamf.client import (
+    COMPUTER_PLATFORM,
     DEFAULT_SWEEP_PAGE_SIZE,
     JamfClient,
-    normalize_computer,
 )
-from app.mdm.jamf.contract import (
-    V0_SECTIONS,
-    Observation,
-    canonicalize_computer,
-    with_extension_attribute_carriers,
-)
+from app.mdm.jamf.contract import V0_SECTIONS, with_extension_attribute_carriers
 from app.mdm.jamf.errors import refused_value_error
 from app.mdm.jamf.inventory import (
     ReturnedComputers,
+    _log_aperture,
     _log_org_units,
     _refresh_org_units,
     capture_aperture,
@@ -102,6 +99,7 @@ from app.models.schema import (
     MdmSyncState,
     Run,
 )
+from app.observations.contract import Observation
 from app.observations.departure import gone_for_good
 from app.observations.ledger import (
     RecordResult,
@@ -525,27 +523,7 @@ async def _stream_jamf_fleet(
         connection.last_successful_auth_at = datetime.now(UTC)
         await db.commit()
         if run is not None:
-            await run_log(
-                db,
-                run,
-                "info",
-                "aperture captured",
-                apertureDigest=aperture_digest[:12],
-                sections=list(sections),
-                selector=selector,
-            )
-            if "general" not in sections:
-                # A page carries only the sections it asked for, and Jamf keeps a Mac's report
-                # time in General — so say why this run's unchanged Macs read `repeat`
-                # (`ledger.observed_clock`).
-                await run_log(
-                    db,
-                    run,
-                    "info",
-                    "This sweep does not read the general (GENERAL) section, where Jamf keeps each Mac's last "
-                    "inventory report time. A Mac whose sections read the same counts as a repeat, and its last "
-                    "report time on record stands until a sweep that reads general.",
-                )
+            await _log_aperture(db, run, aperture_digest, sections, selector)
             # Not only between devices (#757). The reads before the first device (the org-unit
             # catalogs, a census of one read per smart group, the definition census, the first
             # inventory page) can keep a large or throttled tenant past the stale window, and the
@@ -759,11 +737,29 @@ async def ingest_computer(
     """One raw Jamf computer record, through both layers: the observation ledger and
     the current-state tables. The single function every Jamf ingest path — sweep,
     manual run, webhook — goes through, so the two layers can never disagree about
-    what was seen.
+    what was seen."""
+    observation, view = interpret_computer(raw, sections, quarantined_extension_attributes)
+    return await ingest_observation(
+        db, connection, observation, view, platform=COMPUTER_PLATFORM, aperture_digest=aperture_digest, trigger=trigger
+    )
+
+
+async def ingest_observation(
+    db: AsyncSession,
+    connection: MdmConnection,
+    observation: Observation,
+    view: Callable[[], NormalizedDevice],
+    *,
+    platform: str,
+    aperture_digest: str,
+    trigger: str,
+) -> RecordResult:
+    """One observation of a device and its current-state view, whichever MDM they came from.
 
     The ledger is consulted first because it owns the monotonic guard: if this record
     is older than what the ledger already holds for the device, neither layer is
     written. Otherwise the ledger write and process_sync's updates commit together.
+    `view` is asked for only then, so a record that is not written is not normalized.
     """
     if settings.vuln_tenant_selection:
         from app.core.vuln_selection import lock_assessment
@@ -771,11 +767,10 @@ async def ingest_computer(
         # Take the tenant lock before observation/current-state writes. Reassessment
         # takes it before updating installed apps; the reverse order can deadlock.
         await lock_assessment(db)
-    observation = canonicalize_computer(raw, sections, quarantined_extension_attributes=quarantined_extension_attributes)
     from app.core.runs import fence_write
 
     fence_write(db)
-    await lock_device(db, connection.id, "macos", observation.subject_id)
+    await lock_device(db, connection.id, platform, observation.subject_id)
     current = await current_span(
         db,
         connection_id=connection.id,
@@ -829,17 +824,9 @@ async def ingest_computer(
             collected_at=collected_at,
             aperture_digest=aperture_digest,
         )
-    # The same sections the ledger just recorded as the aperture: the current-state
-    # tables must not consume more of the record than the run declared it read (#93) —
-    # and the same quarantine, so a quarantined EA is absent from both layers (#197).
     # The observation rides along because it is what the snapshot event is built from
     # (#241): the allowlisted view of exactly the record the ledger just wrote.
-    await process_sync(
-        db,
-        normalize_computer(raw, sections, quarantined_extension_attributes=quarantined_extension_attributes),
-        connection,
-        observation=observation,
-    )
+    await process_sync(db, view(), connection, observation=observation)
     return result
 
 

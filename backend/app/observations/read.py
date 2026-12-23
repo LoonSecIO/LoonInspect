@@ -26,8 +26,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.wire_vocabulary import SECTION_WRAPPERS
-from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, V0_SECTIONS, has_group_id
+from app.mdm.jamf.contract import V0_SECTIONS, has_group_id
 from app.models.schema import Collection, Device, ObservationAperture, ObservationEntry, ObservationSection, ObservationSpan
+from app.observations.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP
 from app.observations.departure import open_departures
 from app.observations.ledger import current_span
 

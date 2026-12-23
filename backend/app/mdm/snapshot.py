@@ -52,7 +52,7 @@ from app.core.content_keys import app_full_key, app_title_key
 from app.core.vuln import VulnCorpus, vuln_block
 from app.core.wire_vocabulary import SECTION_WRAPPERS
 from app.mdm.jamf.client import COLUMN_WIDTHS
-from app.mdm.jamf.contract import SECTIONS, Entry, Observation, canonical_string, fit
+from app.mdm.jamf.contract import SECTIONS, canonical_string, fit
 
 # Two spellings from the dependency-free evaluator — not from `app.mdm.patch.matching`, which
 # this module stays clear of so it stays a pure function of plain data (see `title_names`).
@@ -67,6 +67,7 @@ from app.schemas.payload import (
 
 if TYPE_CHECKING:
     from app.models.schema import InstalledApp
+    from app.observations.contract import Entry, Observation
 
 logger = logging.getLogger(__name__)
 

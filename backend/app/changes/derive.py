@@ -64,17 +64,7 @@ from app.core.runs import event_time, get_run, pull_event_id, run_meta
 from app.core.wire import ENVELOPE, envelope, instance_label
 from app.core.wire_vocabulary import CHANGE_EVENT_TYPE
 from app.mdm.jamf.client import COMPUTER_PLATFORM
-from app.mdm.jamf.contract import (
-    DEFINITION_SCRIPT_DIGEST,
-    SECTIONS,
-    SUBJECT_COMPUTER,
-    SUBJECT_COMPUTER_GROUP,
-    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-    Observation,
-    SectionContent,
-    canonical_json,
-    has_group_id,
-)
+from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, SECTIONS, canonical_json, has_group_id
 from app.models.schema import (
     ChangePolicy,
     DeviceChange,
@@ -84,6 +74,13 @@ from app.models.schema import (
     ObservationSection,
     ObservationSpan,
     SubjectDeparture,
+)
+from app.observations.contract import (
+    SUBJECT_COMPUTER,
+    SUBJECT_COMPUTER_GROUP,
+    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+    Observation,
+    SectionContent,
 )
 from app.observations.ledger import RecordResult
 from app.schemas.payload import WIRE_SCHEMA_VERSION

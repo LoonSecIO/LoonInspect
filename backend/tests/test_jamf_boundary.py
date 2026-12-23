@@ -1,6 +1,6 @@
-"""Every name the shared ingest modules may still take from app.mdm.jamf (#1227). app.mdm.service orders a sweep, accounts
-for its failures and writes the ledger; what a read asks Jamf, and what the answer means, are app.mdm.jamf's. A later piece
-of #1227 shortens a list. A name that has to be added is Jamf's own detail coming back: move the code instead."""
+"""Every name the shared modules listed here may still take from app.mdm.jamf (#1227). app.mdm.service orders a sweep,
+accounts for its failures and writes the ledger; what a read asks Jamf, and what the answer means, are app.mdm.jamf's.
+A name that has to be added is Jamf's own detail coming back: move the code instead."""
 
 from __future__ import annotations
 
@@ -10,18 +10,34 @@ from pathlib import Path
 import pytest
 
 APP = Path(__file__).parents[1] / "app"
-SUBJECTS = "SUBJECT_COMPUTER SUBJECT_COMPUTER_GROUP SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION"
 ALLOWED = {
     "mdm/service.py": {
         "census": "_log_definition_census _observe_extension_attribute_definitions _observe_groups",
-        "client": "DEFAULT_SWEEP_PAGE_SIZE JamfClient normalize_computer",
-        "contract": "Observation V0_SECTIONS canonicalize_computer with_extension_attribute_carriers",
+        "client": "COMPUTER_PLATFORM DEFAULT_SWEEP_PAGE_SIZE JamfClient",
+        "contract": "V0_SECTIONS with_extension_attribute_carriers",
         "errors": "refused_value_error",
-        "inventory": "ReturnedComputers _log_org_units _refresh_org_units capture_aperture inventory_question log_unanswered",
+        "inventory": "ReturnedComputers _log_aperture _log_org_units _refresh_org_units capture_aperture inventory_question"
+        " log_unanswered",
     },
-    "mdm/census.py": {"contract": SUBJECTS},
     "mdm/device_refresh.py": {},  # one computer goes through app.mdm.factory (#1245), as the webhook route does
     "api/webhooks.py": {},
+    # What the ledger, the change log and the exports still ask of Jamf (#1246): its section registry and default sections,
+    # how an entry spells a group's ID, column widths and platform, and the digest recipe the stored rows were written under.
+    "mdm/census.py": {},
+    "observations/contract.py": {},
+    "observations/departure.py": {},
+    "observations/departure_events.py": {},
+    "observations/ledger.py": {"contract": "CONTRACT_VERSION compute_head_digest has_group_id"},
+    "observations/read.py": {"contract": "V0_SECTIONS has_group_id"},
+    "changes/derive.py": {
+        "client": "COMPUTER_PLATFORM",
+        "contract": "DEFINITION_SCRIPT_DIGEST SECTIONS canonical_json has_group_id",
+    },
+    "mdm/reemit.py": {"contract": "SECTIONS"},
+    "mdm/snapshot.py": {"client": "COLUMN_WIDTHS", "contract": "SECTIONS canonical_string fit"},
+    "fanout/expand.py": {"contract": "SECTIONS"},
+    "core/hec_fanout.py": {"contract": "SECTIONS"},
+    "core/wire_vocabulary.py": {"contract": "SUBJECT_COMPUTER SectionSpec sections_for"},
 }
 
 

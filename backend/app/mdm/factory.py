@@ -17,6 +17,7 @@ warrants_a_read = jamf_computer.warrants_a_read
 event_to_read = jamf_computer.event_to_read
 sections_to_read = jamf_computer.sections_to_read
 read_computer = jamf_computer.read_computer
+interpret_computer = jamf_computer.interpret_computer
 log_unanswered_sections = jamf_computer.log_unanswered_sections
 refresh_failure = jamf_computer.refresh_failure
 webhook_failure = jamf_computer.webhook_failure
