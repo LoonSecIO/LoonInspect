@@ -2875,19 +2875,23 @@ Inventory AI** for overloads and queue age before increasing the workload.
 
 **Device history shows a wait for a paused service (`waiting_for_paused_service`).** One
 private service answered with an error, and the pause described above is running. The
-summary itself has not failed and has used no attempt.
+waiting summary has not failed, and the wait uses no attempt.
 
-1. **Overview → Inventory AI**, under **Outcomes requiring attention**: the error, such as
-   `http_status` or `ollama_model_unavailable`, and what to check.
-2. **AI Activity**: the service, and for an HTTP error its kind, such as **Authentication
-   refused** for a rejected key. A missing Ollama model adds no attempt there; it can only be
-   the OpenAI-compatible card.
-3. **Settings → AI → Endpoint**: test that card and correct it. Saving the corrected card ends
-   the pause, and the queued summaries go on. Without a change, one summary tries the service
-   again each time a pause ends.
+1. **On the device's history card**, read the service and the error after the wait. The
+   summaries that failed before it name the same service.
+2. **Settings → AI → Endpoint**: open that service's card and correct what the error names.
+   **Send** tests the card with only the key typed into the form, so type the key again
+   first. A blank key can be refused even when the saved one works. For Ollama, a rejected
+   key can also show as `ollama_model_unavailable`, because LoonInspect asks Ollama for its
+   models before it sends a summary.
+3. **Save the corrected card.** That ends the pause, and the queued summaries go on. Without
+   a change, one summary tries the service again each time a pause ends.
 
-A summary whose hour ends during a pause shows `expired_waiting_for_paused_service`, and the
-recorded changes stay available. The container log has a line for each pause.
+To see how often it happens, open **AI Activity**, then **Filter by service, purpose, model
+or outcome**, and set **Outcome**, for example to **Authentication refused** for a rejected key. A missing Ollama model adds no
+attempt there. A summary whose hour ends during a pause shows
+`expired_waiting_for_paused_service` with the service, and the recorded changes stay
+available. The container log has a line for each pause with the service and the error.
 
 Inventory delivery does not wait for its summary. For absent or late summaries, provider
 selection, one-hour expiry, overload/capacity logs, and Splunk time correlation, follow
