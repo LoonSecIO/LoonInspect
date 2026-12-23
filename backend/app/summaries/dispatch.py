@@ -45,18 +45,19 @@ class Fault(NamedTuple):
 _faulty: dict[tuple[UUID, str], Fault] = {}
 
 
-class Rejections(NamedTuple):
-    """Replies in a row that LoonInspect rejected, and until when the service is passed over for them."""
+class Replies(NamedTuple):
+    """How a service has done lately, which decides whether it is worth passing over for the other one."""
 
-    count: int
-    until: datetime
-    pause: timedelta
+    recent: tuple[bool, ...] = ()  # Whether each of its last ten calls gave a summary that was used.
+    until: datetime | None = None  # Passed over until then.
+    pause: timedelta = timedelta()
 
 
-_rejected: dict[tuple[UUID, str], Rejections] = {}
-# Three in a row. Any model has the odd reply rejected, and one that has one in five rejected gets three
-# in a row once in 125. A model that cannot do this work costs three summaries before it is noticed.
-_REJECTIONS_IN_A_ROW = 3
+_replies: dict[tuple[UUID, str], Replies] = {}
+# Ten in a row before a service is passed over. Any model has the odd reply rejected, and one that has half
+# of them rejected gets ten in a row once in 1,024. A model that cannot do this work costs ten summaries
+# before it is noticed. With fewer, two middling services finished less of a long queue than they do now.
+_RECENT_CALLS = 10
 
 
 def record_refusal(job, target, clock):
@@ -92,37 +93,65 @@ def record_answer(job, target):
     _faulty.pop((job.tenant_id, _route(target)), None)
 
 
+def _remember(job, target, used, **changes):
+    key = (job.tenant_id, _route(target))
+    last = _replies.pop(key, None) or Replies()
+    while len(_replies) >= _MAX_COOLDOWNS:
+        del _replies[next(iter(_replies))]
+    _replies[key] = last._replace(recent=(*last.recent, used)[-_RECENT_CALLS:], **changes)
+
+
+def record_no_reply(job, target):
+    """A call that timed out or failed. It has its own retry rules, and it is no sign that the service does well."""
+    _remember(job, target, False)
+
+
+def record_accepted(job, target):
+    _remember(job, target, True, until=None, pause=timedelta())
+
+
 def record_rejection(job, target, clock):
     """Count a reply that failed validation. Returns the pause it starts, or None.
 
     A service that quickly returns unusable text takes the queue as surely as one that returns errors.
-    Unlike an error, a rejected reply can be about one prompt, so it takes several in a row, and the
-    pause holds only while another service can take the work (`choose_target`).
+    Unlike an error, a rejected reply can be about one prompt, so it takes ten in a row, and the pause
+    holds only while the other service does better (`choose_target`).
     """
-    key = (job.tenant_id, _route(target))
-    last = _rejected.pop(key, None)
-    count = last.count + 1 if last else 1
-    pause = timedelta()
-    if count >= _REJECTIONS_IN_A_ROW:
-        pause = min(2 * last.pause, _LONGEST_PAUSE) if last and last.pause else _REFUSAL_COOLDOWN
-    while len(_rejected) >= _MAX_COOLDOWNS:
-        del _rejected[next(iter(_rejected))]
-    _rejected[key] = Rejections(count, clock + pause, pause)
-    return pause or None
-
-
-def record_accepted(job, target):
-    _rejected.pop((job.tenant_id, _route(target)), None)
+    recent, until, pause = _replies.get((job.tenant_id, _route(target)), Replies())
+    starts = len(recent) >= _RECENT_CALLS - 1 and not any(recent[1 - _RECENT_CALLS :]) and (until is None or clock >= until)
+    if starts:
+        pause = min(2 * pause, _LONGEST_PAUSE) if pause else _REFUSAL_COOLDOWN
+        until = clock + pause
+    _remember(job, target, False, until=until, pause=pause)
+    return pause if starts else None
 
 
 def _passed_over(job, target, clock):
-    rejections = _rejected.get((job.tenant_id, _route(target)))
-    return rejections is not None and clock < rejections.until
+    until = _replies.get((job.tenant_id, _route(target)), Replies()).until
+    return until is not None and clock < until
+
+
+def _does_better(job, target):
+    """At least half of its last ten calls gave a summary that was used, or it has not finished one yet.
+
+    Two services that both return poor text get more done together than either alone, so neither is
+    passed over for the other.
+    """
+    recent = _replies.get((job.tenant_id, _route(target)), Replies()).recent
+    return 2 * sum(recent) >= len(recent)
 
 
 def paused(job, target, clock):
     fault = _faulty.get((job.tenant_id, _route(target)))
     return fault is not None and clock < fault.until
+
+
+def own_service_only(job):
+    """Whether this job can go back only to the service it was reserved for (`choose_target`)."""
+    if not job.correlation.get("automaticRoute"):
+        return False
+    unsent = job.attempts and job.correlation.get("refusedAttempts") == job.attempts
+    return not (unsent and len(job.correlation.get("refusedBy", ())) == 1)
 
 
 async def paused_service(db, job, clock):
@@ -131,8 +160,7 @@ async def paused_service(db, job, clock):
     Only a card as it is saved now counts: a corrected or removed one must not be blamed for the rest
     of its pause. A retry that can only go back to its own service waits for no other.
     """
-    unsent = job.attempts and job.correlation.get("refusedAttempts") == job.attempts
-    own = None if unsent else job.correlation.get("automaticCard")
+    own = job.correlation.get("automaticCard") if own_service_only(job) else None
     faults = [f for (tenant, _), f in reversed(_faulty.items()) if tenant == job.tenant_id and clock < f.until]
     if own:
         faults = [fault for fault in faults if fault.card == own]
@@ -245,9 +273,9 @@ async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
         )
     )
     targets = [target for target in targets if not _cooling(job, target, clock)]
-    trusted = [target for target in targets if not _passed_over(job, target, clock)]
-    if len(trusted) < len(targets) and any([await _can_be_tried(target) for target in trusted]):
-        targets = trusted  # Busy or not, a service whose replies are used is worth waiting for.
+    others = [target for target in targets if not _passed_over(job, target, clock)]
+    if len(others) < len(targets) and any([_does_better(job, t) and await _can_be_tried(t) for t in others]):
+        targets = others  # Busy or not, a service whose replies are used is worth waiting for.
     for target in targets:
         if target.provider.value not in busy and await _can_be_tried(target):
             return target
