@@ -88,7 +88,9 @@ class ShellLanguageMode(unittest.TestCase):
         # Not the app's process name, which looninspectctl and the management tool look for.
         cls.shell = root / f"TLIMode{os.getpid()}"
         built = subprocess.run(
-            ["xcrun", "swiftc", "-swift-version", language_mode(), "-target", f"{os.uname().machine}-apple-macosx26.0",
+            # For this Mac, as the other tests are: built for macOS 26, the oldest the app runs on, it would not start
+            # on the macos-15 runner.
+            ["xcrun", "swiftc", "-swift-version", language_mode(),
              "-module-cache-path", root / "cache", root / "main.swift", root / "StandIns.swift",
              MACOS / "tests/window/Fakes.swift", *[SOURCES / f"{name}.swift" for name in REAL], "-o", cls.shell],
             env=environment(), capture_output=True, text=True, timeout=300)
