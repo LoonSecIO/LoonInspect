@@ -47,7 +47,9 @@ other private service for 30 seconds, and the pause grows as above. It holds onl
 other one qualifies, is not paused itself, and had at least half of its own last ten calls
 used. In the Mac app a local service must also be running. With one service, or two that
 both do poorly, jobs go on as before. One accepted reply ends the pause, and so does an edit
-to the card.
+to the card. The comparison is of usable replies, not of speed: with a queue too long to
+finish within the hour, passing over a fast service that is right now and then can leave
+fewer summaries completed.
 
 If both services refuse, most jobs wait out the cooldowns without using an attempt.
 The jobs that try a service again do use attempts, and a job refused three times has
