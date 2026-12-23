@@ -436,7 +436,7 @@ class JamfClient:
                 if isinstance(exc, httpx.HTTPStatusError) and 400 <= exc.response.status_code < 500:
                     self._tokens.failed_until = clock() + 5.0
                     self._tokens.failure_message = message
-                raise JamfSignInError(message) from None
+                raise JamfSignInError(message, network=exc if isinstance(exc, httpx.RequestError) else None) from None
             lifetime = _token_lifetime(body)
             self._tokens.expires_at = None if lifetime is None else clock() + lifetime
             self._tokens.token = token

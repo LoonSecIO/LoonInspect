@@ -2996,12 +2996,65 @@ paste inventory bodies, credentials, or generated summaries into a public suppor
 
 “Update this device” reads the computer already stored in Jamf; it does not ask the Mac
 to collect inventory. If the inventory date stays unchanged after success, check that
-computer's record through the adjacent Jamf link. “Another device update is running”
-means a targeted read already holds this connection; retry when it finishes. A timeout,
-missing Jamf computer, or connection failure keeps the saved inventory and gives a
-visible error. Check Settings › Connections for activity and credential status, then
-retry. The run log records the failed `device_refresh` attempt. A missing button means
-the account lacks `device:sync` or the device has no supported Jamf connection.
+computer's record through the adjacent Jamf link. A missing button means the account
+lacks `device:sync` or the device has no supported Jamf connection.
+
+An update that fails keeps the saved inventory and says why on the page. Once it has
+started, the same sentence is the error of its run (`lockClass: device_refresh` in
+`GET /api/runs?connectionId=<id>&pageSize=5`), and the container log has it after *Update
+this device failed:*, with that run's ID. Where the sentence cannot hold the whole cause, that
+line's `cause` names it. Find the sentence:
+
+1. **“Jamf Pro refused to read this computer (403): the connection's API Role needs Read
+   Computers.”** Test connection still says Connected, because it only signs in. In Jamf Pro:
+   Settings → System → API roles and clients → the role your client is assigned to, add
+   `Read Computers`, save, then update again. The rest of what the role needs is §1 step 3.
+2. **“Signing in to Jamf Pro failed. Jamf Pro answered 401…”**, or **“Jamf Pro returned an invalid
+   token response”.** Nothing was read. Settings › Connections › Edit → **Test connection**. A
+   `401` is a wrong or rotated Client ID or Client Secret: re-enter it. A `429` or a 5xx is Jamf Pro
+   busy or down: step 5. An invalid response is a base URL that is not a Jamf Pro server.
+3. **“Jamf Pro refused to read this computer (401), although it accepted the sign-in.”** Something
+   in front of Jamf Pro, such as a proxy, is most likely dropping the Authorization header.
+   Otherwise the API client was disabled or changed while the read ran: check it in Jamf Pro.
+4. **“LoonInspect could not reach Jamf Pro.”** The name did not resolve, or the connection was
+   refused, dropped or failed its TLS check. **Test connection** shows which if it still fails; the
+   log line's `cause` names the kind of failure, with the network's own words when it gave any.
+   **“LoonInspect could not use the address it was given”** is a base URL or an `HTTPS_PROXY` that
+   does not parse.
+5. **“Jamf Pro took too long to answer”, “Jamf did not finish the device update within 60
+   seconds”, “Jamf Pro could not answer the read of this computer (500)”** (or another 5xx), or
+   **“Jamf Pro is limiting this connection's requests (429)”.** Jamf Pro is down, slow or busy. Open
+   it in a browser, wait a few minutes, then update again. If a device sweep of this connection is
+   running, let it finish first.
+6. **“This computer was not found in Jamf.”** Jamf has no computer with that ID. Open the adjacent
+   Jamf link: if the computer was deleted there, §16 says when it leaves LoonInspect.
+7. **“Jamf returned a different computer”, “Jamf Pro returned invalid inventory for the requested
+   computer”, “Jamf Pro returned an invalid computer inventory response”, “… has an unexpected
+   shape”**, or **“an unexpected status”.** What answered is not Jamf Pro's own reply for this
+   computer, most often a proxy or a sign-in page in front of it. Check the connection's base URL
+   and run **Test connection**.
+8. **“Another device update is running on this connection”, “Another inventory read is still being
+   saved for this Mac”**, or **“A run could not be started for connection N”.** Nothing is wrong.
+   Retry when that one finishes.
+9. **“The Jamf connection's credentials need attention in Settings › Connections.”** What is stored
+   is not a usable credential, so nothing was sent to Jamf → §12. **“Stored credentials cannot be
+   read”** is not the connection: this server has the wrong encryption key, or runs an image older
+   than its database → §4 steps 3 and 4.
+10. **“The Jamf connection is unavailable or inactive”** or **“This device has no supported Jamf
+    connection”.** Settings › Connections: turn the connection back on. A device whose connection
+    was deleted cannot be updated.
+11. **“Jamf computer ID N was not recorded: …”** One value on that computer's record cannot be
+    stored → §49 step 3.
+12. **“The selected intelligence is missing.”** → §5, *Development preview: tenant-selected
+    intelligence*.
+13. **The run says “The device update was interrupted. Retry the read.”** The request ended before the
+    read did. Update again. A run that says **interrupted:** and names LoonInspect stopping or
+    quitting → §1 step 8. On the page, either reads **“Could not confirm the device update.”**, as
+    does a lost connection between the browser and LoonInspect: reload the page to see which
+    inventory it holds.
+14. **“The database operation failed (…)”** or **“LoonInspect could not update this device (…)”.**
+    Not Jamf's answer. Check that `GET /api/health` answers, then try once more. If it repeats,
+    report it (§8) with the run's ID and the container log's lines that name it.
 
 ## Paid intelligence preview (#622)
 

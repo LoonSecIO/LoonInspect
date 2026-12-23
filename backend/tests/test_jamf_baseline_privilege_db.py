@@ -20,8 +20,11 @@ pytestmark = [
 
 from tests.test_jamf_baseline_db import baseline  # noqa: E402, F401 - the fixture: servers, connections, purge
 
-# The refused update's whole answer today, and its run's error. It names no cause: #1267. Record it again with #1267.
-REFRESH_502 = "Could not update this device from Jamf. Check the connection and try again."
+# The refused update's whole answer, and its run's error (#1267).
+REFRESH_502 = (
+    "Jamf Pro refused to read this computer (403): the connection's API Role needs Read Computers. In Jamf Pro, open Settings → "
+    "System → API roles and clients, add it to the role, then try again."
+)
 
 
 async def test_a_missing_read_computers_fails_each_read_and_moves_nothing(baseline, monkeypatch) -> None:  # noqa: F811
@@ -61,7 +64,7 @@ async def test_a_missing_read_computers_fails_each_read_and_moves_nothing(baseli
     await baseline.record("missing_privilege_sweep", lambda: baseline.sweep("A"))
     await baseline.record("missing_privilege_webhook", lambda: baseline.webhook("A", 1))
     await baseline.record("missing_privilege_refresh", refresh)
-    assert refused == [{"result": ["refresh", 502, {"detail": REFRESH_502}]}]  # today's answer, naming no cause: #1267
+    assert refused == [{"result": ["refresh", 502, {"detail": REFRESH_502}]}]
     after = await baseline.state()
     moved = {kind: [row for key, row in rows.items() if before[kind].get(key) != row] for kind, rows in after.items()}
     assert [kind for kind in ("change", "history", "span", "device") if moved[kind]] == []  # no removal, no app row lost
@@ -70,4 +73,4 @@ async def test_a_missing_read_computers_fails_each_read_and_moves_nothing(baseli
     assert runs == [("A", "manual", "failed"), ("A", "sweep", "failed"), ("A", "webhook", "failed")]  # B ran nothing
     errors = {run["trigger"]: run["error"] for run in moved["run"]}
     assert "403" in errors["sweep"] and "403" in errors["webhook"], errors  # httpx's own words, stored raw today
-    assert errors["manual"] == REFRESH_502  # #1267
+    assert errors["manual"] == REFRESH_502

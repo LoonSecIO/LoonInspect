@@ -1,13 +1,17 @@
 # ruff: noqa: F811 — imported pytest fixtures are injected by name.
 """Targeted refresh: one Jamf read, normal history writes, isolated authorization."""
 
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import httpx
 import pytest
 from sqlalchemy import delete, select
 
+from app.core.logging import JsonFormatter
+from app.mdm.concurrency import IngestBusy
 from tests.test_device_history_db import ingest
 from tests.test_device_observation_db import connection  # noqa: F401
 from tests.test_tenant_switch_db import accounts, admin, second_tenant  # noqa: F401
@@ -132,6 +136,126 @@ async def test_unusable_reply_never_updates_inventory(admin, db, connection, jam
     assert (await admin.get(f"/api/devices/{device.id}")).json() == before
     run = await db.scalar(select(Run).where(Run.mdm_connection_id == connection.id, Run.lock_class == "device_refresh"))
     assert run.status == "failed"
+
+
+@pytest.mark.parametrize(
+    ("failure", "answer", "logged_cause"),
+    [
+        (
+            ("computers-inventory-detail/", 403),
+            "Jamf Pro refused to read this computer (403): the connection's API Role needs Read Computers. In Jamf Pro, open "
+            "Settings → System → API roles and clients, add it to the role, then try again.",
+            None,
+        ),
+        (
+            ("/api/oauth/token", 401),
+            "Signing in to Jamf Pro failed. Jamf Pro answered 401 on /api/oauth/token — Check the connection's base URL and "
+            "credentials, then run Test connection.",
+            None,
+        ),
+        (
+            ("computers-inventory-detail/", 500),
+            "Jamf Pro could not answer the read of this computer (500). Check that Jamf Pro is working, then try again.",
+            None,
+        ),
+        (
+            ("/api/oauth/token", httpx.ConnectError("[Errno -2] Name or service not known")),
+            "LoonInspect could not reach Jamf Pro. Run Test connection, which shows the network's own error, and check the "
+            "connection's base URL.",
+            "ConnectError: [Errno -2] Name or service not known",
+        ),
+        (
+            ("computers-inventory-detail/", httpx.ReadTimeout("no bytes for 30 s")),
+            "Jamf Pro took too long to answer. Check that Jamf Pro is working, then try again.",
+            "ReadTimeout",
+        ),
+        (
+            ("/api/oauth/token", httpx.RemoteProtocolError('illegal chunk header: bytearray(b\'{"access_token":"hush"\')')),
+            "LoonInspect could not reach Jamf Pro. Run Test connection, which shows the network's own error, and check the "
+            "connection's base URL.",
+            "RemoteProtocolError",
+        ),
+        (
+            TimeoutError(),
+            "Jamf did not finish the device update within 60 seconds. Try again.",
+            "TimeoutError < test_device_refresh_db.py",
+        ),
+        (
+            httpx.InvalidURL("Invalid port: 'hush'"),
+            "LoonInspect could not use the address it was given for Jamf Pro. Check the connection's base URL, and the "
+            "HTTPS_PROXY setting if there is one: a special character in its password has to be percent-encoded.",
+            None,
+        ),
+        (
+            IngestBusy("Another inventory read is still being saved for this Mac. Retry shortly."),
+            "Another inventory read is still being saved for this Mac. Retry shortly.",
+            None,
+        ),
+        (
+            KeyError("a value, such as hush"),
+            "LoonInspect could not update this device (KeyError). Try again; if it repeats, the container log holds the cause "
+            "beside this run's ID, {run}.",
+            "KeyError < test_device_refresh_db.py",
+        ),
+    ],
+    ids=[
+        "no-privilege",
+        "sign-in-refused",
+        "jamf-500",
+        "sign-in-unreachable",
+        "read-timeout",
+        "garbled-token",
+        "time-limit",
+        "bad-proxy",
+        "busy",
+        "unexpected",
+    ],
+)
+async def test_a_failed_refresh_names_its_cause(admin, db, connection, jamf, monkeypatch, caplog, failure, answer, logged_cause):
+    """The answer, the run and one log line carry the same sentence (#1267). The line adds the cause where the sentence
+    cannot hold it, and none of the three carries the client secret, a token or an unknown exception's own text."""
+    from app.mdm.jamf.client import JamfClient
+    from app.models.schema import Run
+
+    device = await ingest(db, connection, jamf)
+    device_id, connection_id = device.id, connection.id
+    connection.credentials_encrypted = json.dumps({"clientId": "client-1267", "clientSecret": "hush"})
+    await db.commit()
+    before = (await admin.get(f"/api/devices/{device_id}")).json()
+    if isinstance(failure, tuple) and isinstance(failure[1], int):
+        jamf.transient.append((*failure, {}))
+    elif isinstance(failure, tuple):
+        answer_as_jamf = jamf.handler
+
+        def unreachable(request):
+            if failure[0] in str(request.url):
+                raise failure[1]
+            return answer_as_jamf(request)
+
+        monkeypatch.setattr(jamf, "handler", unreachable)
+    else:
+
+        async def fail(*args, **kwargs):
+            raise failure
+
+        monkeypatch.setattr(JamfClient, "fetch_computer_detail", fail)
+    caplog.clear()
+    response = await admin.post(f"/api/devices/{device_id}/refresh")
+    run = await db.scalar(select(Run).where(Run.mdm_connection_id == connection_id, Run.lock_class == "device_refresh"))
+    expected = answer.format(run=run.id)
+    status = 504 if isinstance(failure, TimeoutError) else 502
+    assert (response.status_code, response.json()) == (status, {"detail": expected})
+    assert (run.status, run.error, run.devices_failed) == ("failed", expected, 1)
+    [line] = [record for record in caplog.records if record.name == "app.mdm.device_refresh"]
+    assert line.getMessage() == f"Update this device failed: {expected}"
+    assert (line.connection_id, line.run_id) == (connection_id, str(run.id))
+    rendered = JsonFormatter().format(line)
+    assert line.cause == logged_cause or line.cause.startswith(f"{logged_cause}:"), line.cause
+    assert line.exc_info is None
+    assert [
+        value for value in ("hush", "client-1267", "Bearer") for text in (response.text, run.error, rendered) if value in text
+    ] == []
+    assert (await admin.get(f"/api/devices/{device_id}")).json() == before
 
 
 async def test_refresh_uses_targeted_scope_and_preserves_older_observation(admin, db, connection, jamf):
