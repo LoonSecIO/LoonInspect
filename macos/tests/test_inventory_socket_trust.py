@@ -2,7 +2,8 @@
 
 test_inventory_cli.py covers the answers. This covers the trust around them: a session whose socket the
 caller may not open reads as access denied (77) and never as idle, a socket that some other process
-serves under a session's name is not believed, and the listener is a 0600 socket that says one byte.
+serves under a session's name is not believed, and the listener is a 0600 socket that says one byte, to
+root and to its own account only (#1167).
 Every session here is a disposable stand-in with a name no other process has, so a LoonInspect that is
 open on this Mac is neither asked nor disturbed.
 """
@@ -52,6 +53,18 @@ if arguments.first == "planted" {
     }
     guard listener != nil else { exit(1) }
     print("ready")
+} else if arguments.first == "counted" {
+    // Answers as an idle session does, and says at the end how many callers it read an answer for.
+    listener = InventorySocket.serve { counting.lock(); most += 1; counting.unlock(); return .idle }
+    guard listener != nil else { exit(1) }
+    print("ready")
+} else if arguments.first == "peers" {
+    // The decision itself, for each "peer:owner" pair of accounts, with no connection and no second account.
+    print(arguments.dropFirst().map { pair in
+        let ids = pair.split(separator: ":").map { uid_t($0)! }
+        return InventorySocket.answers(ids[0], owner: ids[1]) ? "yes" : "no"
+    }.joined(separator: " "))
+    exit(0)
 } else {
     listener = InventorySocket.serve { .reply(for: arguments) }
     guard listener != nil else { exit(1) }
@@ -60,8 +73,15 @@ if arguments.first == "planted" {
 print(getpid())
 fflush(stdout)
 _ = readLine()
-if arguments.first == "slow" { print(most) }
+if ["slow", "counted"].contains(arguments.first) { print(most) }
 if arguments.first != "silent" { unlink(InventorySocket.path(getpid())) }
+"""
+
+# Declared in the program itself, these stand in front of the system's functions of the same names.
+ANOTHER_ACCOUNT = """
+import Darwin
+func getuid() -> uid_t { Darwin.getuid() + 1 }
+func geteuid() -> uid_t { Darwin.geteuid() + 1 }
 """
 
 
@@ -85,6 +105,13 @@ class InventorySocketTrust(unittest.TestCase):
         main.write_text(SESSION)
         cls.session_binary = root / NAME
         subprocess.run([*compile_swift, main, "-o", cls.session_binary], check=True)
+        # The same listener, unchanged, as another account's app would run it: every way the app has of asking
+        # which account is its own answers another one, and the peer is still the one the kernel reports.
+        elsewhere = root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "Account.swift").write_text(ANOTHER_ACCOUNT)
+        cls.other_accounts = elsewhere / NAME
+        subprocess.run([*compile_swift, elsewhere / "Account.swift", main, "-o", cls.other_accounts], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -192,6 +219,43 @@ class InventorySocketTrust(unittest.TestCase):
                     while chunk := client.recv(64):
                         reply += chunk
                     self.assertEqual(reply, b"\x03")
+
+    def test_only_root_and_the_apps_own_account_are_answered(self):
+        me, nobody = os.geteuid() or 501, 4294967294
+        for pair, answered in {
+            f"{me}:{me}": "yes",
+            f"0:{me}": "yes",
+            f"{me + 1}:{me}": "no",
+            f"{me - 1}:{me}": "no",
+            f"{nobody}:{me}": "no",
+            "0:0": "yes",
+            f"{me}:0": "no",
+        }.items():
+            with self.subTest(peer_and_owner=pair):
+                result = subprocess.run([self.session_binary, "peers", pair], capture_output=True, text=True, timeout=5)
+                self.assertEqual((result.stdout, result.returncode, result.stderr), (answered + "\n", 0, ""))
+
+    def callers_read_for(self, binary):
+        """Two callers' replies, what looninspectctl says, and how many of the three the app read an answer for."""
+        with subprocess.Popen([binary, "counted"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertEqual(process.stdout.readline().strip(), "ready")
+                pid, replies = int(process.stdout.readline()), []
+                for _ in range(2):
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                        client.settimeout(5)
+                        client.connect(path(pid))
+                        replies.append(client.recv(8))
+                asked = subprocess.run([self.cli, "busy"], capture_output=True, text=True, timeout=5)
+            finally:
+                output, _ = process.communicate("\n", timeout=5)
+        return replies, (asked.stdout, asked.returncode), int(output)
+
+    @unittest.skipIf(os.geteuid() == 0, "root is answered whoever owns the app")
+    def test_a_caller_from_another_account_gets_no_reply_and_no_reading(self):
+        # The connection is open, so the 0600 mode is not what refuses here: the filter is.
+        self.assertEqual(self.callers_read_for(self.session_binary), ([b"\x00"] * 2, ("idle\n", 0), 3))
+        self.assertEqual(self.callers_read_for(self.other_accounts), ([b""] * 2, ("unknown\n", 3), 0))
 
     def test_the_caller_can_still_ask_whose_socket_it_is_after_the_reply(self):
         # The CLI reads the peer's pid after it connects, and macOS gives it only while both ends are open.
