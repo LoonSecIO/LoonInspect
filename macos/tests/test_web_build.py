@@ -130,9 +130,28 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for name in found.keys() - {"window"}:
             self.assertNotRegex(found[name], r"(?m)^    needs:.*\bwindow\b")
 
+    def test_the_job_that_opens_the_app_is_given_nothing_and_no_release_waits_for_it(self) -> None:
+        found = jobs()
+        opens = found["supported-macos"]
+        self.assertRegex(opens, r"(?m)^    if: github\.event_name == 'pull_request'$")
+        for given in ("secrets", "environment:", "permissions:", "github.token", "github["):
+            self.assertNotIn(given, opens)
+        # What the whole workflow is given, this job has too.
+        everywhere = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
+        self.assertIn("\npermissions:\n  contents: read\n\n", everywhere)
+        self.assertNotRegex(everywhere, r"(?m)^env:")
+        self.assertIn("          persist-credentials: false\n", opens)
+        # The app is handed on by a pull request only: a release run has files of its own to keep.
+        for step in ("- name: Hand on the app just built\n", "- uses: actions/upload-artifact@"):
+            given = found["scripts"].split(step)[1].split("\n      - ")[0]
+            self.assertIn("        if: github.event_name == 'pull_request'\n", given)
+        for name in ("notarize", "update-feed", "draft", "published"):
+            self.assertNotIn("supported-macos", found[name])
+            self.assertNotIn("built-app-for-ci", found[name])
+
     def test_no_other_job_builds_it_and_each_mac_build_takes_it(self) -> None:
         found = jobs()
-        self.assertEqual(sorted(found), ["draft", "notarize", "published", "scripts", "update-feed", "web", "window"])
+        self.assertEqual(sorted(found), ["draft", "notarize", "published", "scripts", "supported-macos", "update-feed", "web", "window"])
         for name in found.keys() - {"web"}:
             for word in ("setup-node", "npm ci", "npm run", "npm install", " cache:", "web-build.sh make"):
                 self.assertNotIn(word, found[name], name)
