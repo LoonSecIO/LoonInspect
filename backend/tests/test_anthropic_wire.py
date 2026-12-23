@@ -7,7 +7,8 @@ Opus 5.6 and Sonnet 5.6 on 2026-12-23:
 
 - Fable 5, 5.1 and 5.2, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 answer any ``temperature``,
   ``top_p`` or ``top_k`` with ``400 invalid_request_error``. Opus 5.6, Sonnet 5.6 and 5.5
-  and Haiku 5.5 refuse any value but the default, 1. Haiku 4.5 still takes them.
+  and Haiku 5.5 refuse any value but the default: ``temperature`` 1, ``top_p`` 0.99, and no
+  ``top_k`` at all. Haiku 4.5 still takes them.
 - Fable 5.x, Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5, and Haiku 5.5 think when ``thinking`` is
   left out. Fable 5.x, Opus 5.6 and 5.5 and Sonnet 5.6 and 5.5 refuse ``{"type": "disabled"}`` and
   ``budget_tokens``. Thinking counts against ``max_tokens``. Its text is omitted by default,
@@ -73,6 +74,7 @@ NO_SAMPLING = {
     "claude-opus-4-7",
     "claude-sonnet-5",
 }
+DEFAULT_SAMPLING = {"temperature": 1, "top_p": 0.99}
 DEFAULT_SAMPLING_ONLY = {"claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"}
 THINKS_UNASKED = {
     "claude-fable-5-2",
@@ -140,7 +142,8 @@ def stand_in(*, thought: int = THOUGHT, decline: str | None = None, details: dic
         if request.headers.get("anthropic-version") != "2023-06-01" or request.headers.get("x-api-key") != KEY:
             return _error(401, "authentication_error", "invalid x-api-key")
         for name in ("temperature", "top_p", "top_k"):
-            if name in body and (model in NO_SAMPLING or (model in DEFAULT_SAMPLING_ONLY and body[name] != 1)):
+            moved = model in DEFAULT_SAMPLING_ONLY and body.get(name) != DEFAULT_SAMPLING.get(name)
+            if name in body and (model in NO_SAMPLING or moved):
                 return _error(400, "invalid_request_error", f"{name} is not supported on this model")
         if "reasoning_effort" in body:
             return _error(400, "invalid_request_error", "unexpected field reasoning_effort")

@@ -157,8 +157,9 @@ Kyle ruled on 2026-12-23 that an Anthropic card with nothing saved starts on
 `claude-sonnet-5-6`, with **Reasoning effort** on **Endpoint default**. It started on
 `claude-fable-5-2` before.
 
-- **Why.** Anthropic answers `400` to every Fable 5.2 request from an organization under zero
-  data retention, and does not list Sonnet 5.6 among the models with that rule. Its list price
+- **Why.** Anthropic answers `400` to Fable 5.2 requests from an organization under zero data
+  retention, unless it has authorized the organization or the workspace keeps data for 30 days.
+  It does not list Sonnet 5.6 among the models with that rule. Sonnet 5.6's list price
   is a quarter of Fable 5.2's. At its own default, Sonnet 5.6 works at `medium` effort and
   Fable 5.2 at `high`.
 - **Saved cards keep their model.** Every model listed before can still be chosen.
@@ -167,7 +168,8 @@ Kyle ruled on 2026-12-23 that an Anthropic card with nothing saved starts on
   [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide#request-requirements)
   and Opus 5.6 guides name what answers `400`: thinking turned off or budgeted, a sampling
   parameter, a forced tool choice, an edited earlier turn, and an assistant message at the end.
-  The wire sends none of them: one user message, `max_tokens`, and `system` and an effort when set.
+  (Opus 5.6 also needs the data retention above.) The wire sends none of them: one user
+  message, `max_tokens`, and `system` and an effort when set.
 - **The retention line** on the card gives examples and both ways out instead of a list of
   models, because Anthropic's list grew: Opus 5.6 is on it.
 - **Not measured.** Nobody has run Sonnet 5.6, or Opus 5.6, on LoonInspect's own question sets,
@@ -212,14 +214,14 @@ What changed, and why:
 - **No `temperature`, `top_p` or `top_k`.** Until #1145, every Anthropic request carried the
   caller's `temperature`: 0 from the nine feature calls, 0.7 from the test box. Anthropic
   documents that Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 answer any of the
-  three with `400 invalid_request_error`. Sonnet 5.5 and Haiku 5.5 do the same for any value
-  but the default, and API version `2026-10-21` refuses them on every model. The card's
+  three with `400 invalid_request_error`. Opus 5.6, Sonnet 5.6 and 5.5 and Haiku 5.5 do the same
+  for any value but the default, and API version `2026-10-21` refuses them on every model. The card's
   default model was one of these, so every AI feature on an Anthropic card failed. The
   OpenAI-compatible wire still sends the caller's `temperature`. Haiku 4.5, which still
   accepts one, now samples at its default rather than at 0.
 - **`max_tokens` is the caller's budget plus `ANTHROPIC_THINKING_TOKENS`, 12,000.** Thinking
-  counts against `max_tokens`. The Fable models, Opus 5.5 and 5, and Sonnet 5 think whether
-  or not the request asks. With only a feature's 180 to 3000 tokens, the model could spend
+  counts against `max_tokens`. The Fable models, Opus 5.6, 5.5 and 5, and Sonnet 5.6 and
+  5 think whether or not the request asks. With only a feature's 180 to 3000 tokens, the model could spend
   the whole cap thinking and stop before writing any text.
   - The caller's number still means room for its answer, but on this wire it no longer caps
     the answer. Each feature's own reply checks bound what is kept; the summary check, for
