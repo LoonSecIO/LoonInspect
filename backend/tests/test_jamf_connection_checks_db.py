@@ -5,6 +5,11 @@ for each failure, the sentence, the detail and the audit reason. The answers bel
 move, word for word. That editing a sign-in field or deleting a connection retires the held sign-in, through the
 factory now, is asserted by tests/test_jamf_sign_in_db.py (test_a_settings_change_retires_the_held_sign_in_at_once,
 test_deleting_the_connection_retires_its_sign_in), so it is not repeated here.
+
+app/mdm/factory.py imports nothing from app.mdm.credentials and calls no JamfClient constructor: validating the
+stored credential and building the client happen in app.mdm.jamf.connection. The client, the held sign-in and the
+refusal sentence themselves are asserted by tests/test_jamf_sign_in.py, tests/test_jamf_sign_in_db.py and
+tests/test_credential_refusal_db.py.
 """
 
 from __future__ import annotations
@@ -25,18 +30,30 @@ CONNECTED = "Connected — received a short-lived access token."
 TOKEN_DETAIL = '{\n  "token_type": "Bearer",\n  "expires_in": 179\n}'
 # A refusal longer than the 500 characters of it that may come back.
 REFUSAL = json.dumps({"error": "invalid_client", "error_description": "x" * 600})
+BACKEND = Path(__file__).parents[1]
 
 
-@pytest.mark.parametrize("path", ["app/api/connections.py", "app/api/routes.py"])
-def test_the_connection_routes_import_nothing_from_the_jamf_package(path: str) -> None:
-    tree = ast.parse((Path(__file__).parents[1] / path).read_text())
-    names = [
+def _imported(tree: ast.Module) -> list[str]:
+    """Every name the module imports, as a dotted path, imports inside functions included."""
+    return [
         f"{node.module}.{alias.name}" if isinstance(node, ast.ImportFrom) else alias.name
         for node in ast.walk(tree)
         if isinstance(node, ast.Import | ast.ImportFrom)
         for alias in node.names
     ]
+
+
+@pytest.mark.parametrize("path", ["app/api/connections.py", "app/api/routes.py"])
+def test_the_connection_routes_import_nothing_from_the_jamf_package(path: str) -> None:
+    names = _imported(ast.parse((BACKEND / path).read_text()))
     assert [name for name in names if f"{name}.".startswith("app.mdm.jamf.")] == []
+
+
+def test_the_factory_neither_validates_a_credential_nor_builds_a_client_itself() -> None:
+    tree = ast.parse((BACKEND / "app/mdm/factory.py").read_text())
+    assert [name for name in _imported(tree) if f"{name}.".startswith("app.mdm.credentials.")] == []
+    calls = [ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    assert [call for call in calls if call.rsplit(".", 1)[-1] == "JamfClient"] == []
 
 
 def _token(request: httpx.Request) -> httpx.Response:
