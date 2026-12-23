@@ -596,6 +596,14 @@ no caller that needs it. What each caller can learn:
 - A program of this account can read the backend's environment, and with it `ENCRYPTION_KEY` and the
   database itself; the token tells it nothing it could not read already.
 
+With the same proof the shell may also hold new collection runs
+([#1116](https://github.com/LoonSecIO/LoonInspect/issues/1116)): `POST /api/shell/hold-new-runs`
+starts nothing new for the next 30 seconds, scheduled or by hand, and answers with what still runs.
+It is for the shell to renew every few seconds while an organization's update waits for LoonInspect
+to quit; `DELETE` ends it. What falls due meanwhile stays due. A hold nobody renews ends by itself,
+so an installer that never comes back cannot stop the schedule. Without the token: 403, and nothing
+is held. No released build asks for it yet.
+
 The setup claim token's way in was not reused: the backend writes it to its log for the shell to
 read, and this secret is never logged. Its check was reused: `hmac.compare_digest`, as the claim's.
 `LOONINSPECT_INSTANCE_ID` was not reused either: `/api/health` tells it to anyone.

@@ -49,6 +49,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from app.core import work_hold
 from app.core.config import settings
 from app.core.context import get_request_id
 from app.core.outbox import enqueue_event
@@ -923,6 +924,17 @@ class AcquisitionBusy(RuntimeError):
         )
 
 
+class NewRunsHeld(AcquisitionBusy):
+    """LoonInspect.app is waiting to quit for a managed update, and starts nothing new (#1116)."""
+
+    def __init__(self, connection_id: int, lock_class: str) -> None:
+        super().__init__(connection_id, lock_class)
+        self.args = (
+            "Nothing was started: your organization has an update for LoonInspect on this Mac, and new collection runs "
+            "wait until it is installed or put off. Answer LoonInspect's update question, then try again.",
+        )
+
+
 def fence_write(db: AsyncSession) -> None:
     """Require this run to still own its observations when their transaction commits."""
     context = get_run()
@@ -1009,6 +1021,10 @@ async def acquire(
     the wire now, and a fan-out sourcetype's `eventstats max(jobID) by serialNumber`
     needs an id that sorts by creation time to mean anything.
     """
+    # Before anything is written. A webhook is let through: Jamf sends it once, and it takes seconds.
+    if lock_class != LOCK_WEBHOOK and work_hold.held():
+        raise NewRunsHeld(connection.id, lock_class)
+
     # A losing caller owns its transaction and must finish it promptly: a raced
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
     await _reclaim_stale(db)
@@ -1153,15 +1169,17 @@ async def entered(run: Run) -> AsyncIterator[RunContext]:
             reset_run(token)
 
 
-def held_collection_runs() -> dict[uuid.UUID, list[uuid.UUID]]:
+def held_collection_runs(
+    classes: tuple[str, ...] = (LOCK_DEVICE_SWEEP, LOCK_CATALOG),
+) -> dict[uuid.UUID, list[uuid.UUID]]:
     """The collection runs this process is performing, run ids by tenant (#1089): each device sweep
     and catalog refresh entered and not yet left or taken by the stop. They are what a stop ends as
     interrupted and what then runs again on its schedule, so they are what LoonInspect.app's shell
     asks about before an update is installed (`app.api.shell`). A webhook run, one computer's
-    update and a re-emit are not collection runs and are not here."""
+    update and a re-emit are not collection runs and are not here, unless `classes` names them."""
     held: dict[uuid.UUID, list[uuid.UUID]] = {}
     for run_id, run in list(_held.items()):
-        if run.lock_class in (LOCK_DEVICE_SWEEP, LOCK_CATALOG) and run.tenant_id is not None and run_id not in _ending:
+        if run.lock_class in classes and run.tenant_id is not None and run_id not in _ending:
             held.setdefault(run.tenant_id, []).append(run_id)
     return held
 

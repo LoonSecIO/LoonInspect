@@ -10,13 +10,14 @@ held run. Mounted on a bare FastAPI app, as tests/test_health.py mounts its rout
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import shell
-from app.core import runs
+from app.core import runs, work_hold
 from app.core.config import settings
 
 TOKEN = "6f0d2a4e8b1c4d3e9a7f2c5b8e1d4a60" * 2
@@ -28,7 +29,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     api.include_router(shell.router)
     monkeypatch.setattr(settings, "instance_kind", "mac-app")
     monkeypatch.setenv(shell.SHELL_TOKEN_VARIABLE, TOKEN)
-    monkeypatch.setattr(shell, "held_collection_runs", dict)  # no run held: nothing to read from a database
+    monkeypatch.setattr(shell, "held_collection_runs", lambda *classes: {})  # no run held: nothing to read from a database
     return TestClient(api)
 
 
@@ -91,3 +92,77 @@ def test_only_collection_runs_are_held_ones_to_ask_about(monkeypatch: pytest.Mon
     monkeypatch.setattr(runs, "_held", held)
     monkeypatch.setattr(runs, "_ending", {ending: held[ending]})
     assert runs.held_collection_runs() == {tenant: [sweep], other: [catalog]}
+
+
+# --- holding new runs while a managed update waits (#1116) ---------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch):
+    """The hold's clock, moved by hand. No hold is left behind for another test."""
+    now = SimpleNamespace(seconds=1000.0)
+    monkeypatch.setattr(work_hold.time, "monotonic", lambda: now.seconds)
+    monkeypatch.setattr(work_hold, "_until", 0.0)
+    return now
+
+
+HOLD = "/api/shell/hold-new-runs"
+PROOF = {shell.SHELL_TOKEN_HEADER: TOKEN}
+
+
+def test_the_shell_holds_new_runs_and_is_told_what_still_runs(client: TestClient, clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shell, "held_collection_runs", lambda classes=(): asked.append(classes) or {})
+    answered = client.post(HOLD, headers=PROOF)
+    assert (answered.status_code, answered.json()) == (200, {"runs": []})
+    assert answered.headers["cache-control"] == "no-store"
+    assert work_hold.held()
+    # A quit would end these four; a webhook run takes seconds and Jamf sends it once.
+    assert asked == [(runs.LOCK_DEVICE_SWEEP, runs.LOCK_CATALOG, runs.LOCK_RE_EMIT, runs.LOCK_DEVICE_REFRESH)]
+    released = client.delete(HOLD, headers=PROOF)
+    assert (released.status_code, released.content) == (204, b"")
+    assert not work_hold.held()
+
+
+def test_a_hold_nobody_renews_ends_by_itself(client: TestClient, clock) -> None:
+    client.post(HOLD, headers=PROOF)
+    clock.seconds += 29
+    assert work_hold.held()
+    client.post(HOLD, headers=PROOF)  # renewed: 30 seconds from here
+    clock.seconds += 29
+    assert work_hold.held()
+    clock.seconds += 1
+    assert not work_hold.held()
+
+
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
+def test_nobody_but_the_shell_holds_or_releases(client: TestClient, clock, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+    if method == "DELETE":
+        work_hold.hold()
+    before = work_hold.held()
+    signed_in = {"Cookie": "loon_session=a-session", "Authorization": "Bearer x"}
+    for headers in ({}, signed_in, {shell.SHELL_TOKEN_HEADER: TOKEN[:-1]}):
+        refused = client.request(method, HOLD, headers=headers)
+        assert (refused.status_code, refused.json()) == (403, {"detail": shell.REFUSED})
+    monkeypatch.setattr(settings, "instance_kind", "container")
+    assert client.request(method, HOLD, headers=PROOF).status_code == 404
+    assert work_hold.held() is before
+
+
+@pytest.mark.asyncio
+async def test_nothing_new_starts_under_a_hold(clock) -> None:
+    """Refused before the database is touched: there is none here."""
+    from app.agent import worker
+    from app.mdm.collections import tick_tenant
+
+    work_hold.hold()
+    connection = SimpleNamespace(id=7)
+    for lock_class in (runs.LOCK_DEVICE_SWEEP, runs.LOCK_CATALOG, runs.LOCK_RE_EMIT, runs.LOCK_DEVICE_REFRESH):
+        with pytest.raises(runs.NewRunsHeld) as refused:
+            await runs.acquire(None, connection, trigger=runs.TRIGGER_MANUAL, lock_class=lock_class)
+        assert str(refused.value).startswith("Nothing was started: your organization has an update for LoonInspect")
+    assert await tick_tenant(None) == []
+    assert await worker.tick(None) is False
+    # A webhook goes on to the database, which this test has not got.
+    with pytest.raises(AttributeError):
+        await runs.acquire(None, connection, trigger=runs.TRIGGER_WEBHOOK, lock_class=runs.LOCK_WEBHOOK)

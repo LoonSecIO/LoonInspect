@@ -6631,6 +6631,11 @@ and register the key again on the upgraded instance.
    receipt and managed tool remain, preview again and retry managed removal. If verification
    still fails, record the package build, tool output and installer error for §8. Preserve
    the user's files. The interactive clean reset permanently deletes data and cannot repair a PKG.
+6. **Sync now or Run now answers *Nothing was started: your organization has an update*.** The Mac app
+   is waiting to quit for a managed update and starts no new run meanwhile. Answer its question, or
+   wait: new runs start again within a minute once the update is put off, and after LoonInspect
+   reopens. `backend.log` has *new collection runs held* when the wait began. Scheduled runs that fell
+   due are not lost. They run then.
 
 ## 54. "AI features fail on the Anthropic card: HTTP 400, *Declined by the provider*, or *Budget exhausted while thinking*"
 

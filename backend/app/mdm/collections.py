@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import work_hold
 from app.core.config import settings
 from app.core.runs import (
     LOCK_CATALOG,
@@ -526,6 +527,8 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
     """One tenant's slice of the minute tick: claim what is due, run it in turn."""
     now = now or _utcnow()
     results: list[ConnectionSyncResult] = []
+    if work_hold.held():  # claimed by nobody, so still due when the hold ends (#1116)
+        return results
     for collection, due_at, following in await claim_due(db, now):
         # A previous collection can roll back on contention, expiring every row
         # returned by claim_due. Refresh explicitly before reading ORM attributes.

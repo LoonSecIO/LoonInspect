@@ -1,4 +1,4 @@
-"""What LoonInspect.app's shell may ask its own backend without a user session (#1089).
+"""What LoonInspect.app's shell may ask of its own backend without a user session (#1089, #1116).
 
 The shell has no session. It starts the backend, and before it installs an update it asks one
 thing: whether a collection run is in progress, and on which connection, because the confirmation
@@ -9,22 +9,37 @@ present: the secret it made for this start of the backend and handed it in the e
 constant time. Without it the answer is 403 and nothing else, not even a count. On a container,
 which has no shell, the route is not there (404). docs/macos-app.md, *What the shell may be told
 without a session*, is the decision and what each caller on the Mac can learn.
+
+Before a managed update it asks one thing more, with the same proof: that no new collection run
+starts while the person decides whether to quit (`app.core.work_hold`). That is a lease it renews,
+and the answer names what is still running, so holding and asking are one request.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import uuid
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
 from sqlalchemy import select
 
+from app.core import work_hold
 from app.core.config import settings
 from app.core.database import session_for_tenant
-from app.core.runs import STATUS_RUNNING, held_collection_runs
+from app.core.runs import (
+    LOCK_CATALOG,
+    LOCK_DEVICE_REFRESH,
+    LOCK_DEVICE_SWEEP,
+    LOCK_RE_EMIT,
+    STATUS_RUNNING,
+    held_collection_runs,
+)
 from app.core.security import tokens_equal
 from app.models.schema import MdmConnection, Run
 from app.schemas.runs import ShellRunOut, ShellRunsOut
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/shell", tags=["system"])
 
 # Set by the shell for each start of the backend (macos Supervisor.backendEnvironment), never by an operator.
@@ -33,33 +48,26 @@ SHELL_TOKEN_HEADER = "X-LoonInspect-Shell-Token"
 REFUSED = "Only LoonInspect.app's own shell asks this, with the token it gave this server when it started it."
 
 
-@router.get(
-    "/runs-in-progress",
-    response_model=ShellRunsOut,
-    responses={
-        status.HTTP_403_FORBIDDEN: {"description": REFUSED},
-        status.HTTP_404_NOT_FOUND: {"description": "Not LoonInspect.app: a container has no shell to ask."},
-    },
-)
-async def runs_in_progress(
-    response: Response, token: str | None = Header(default=None, alias=SHELL_TOKEN_HEADER)
-) -> ShellRunsOut:
-    """The collection runs this server is performing now (each device sweep and catalog refresh that
-    a stop would end as interrupted), for LoonInspect.app's shell before it installs an update.
+RESPONSES = {
+    status.HTTP_403_FORBIDDEN: {"description": REFUSED},
+    status.HTTP_404_NOT_FOUND: {"description": "Not LoonInspect.app: a container has no shell to ask."},
+}
+# What a quit would end, for a managed update: the collection runs, and the two a person starts by hand.
+WAITED_FOR = (LOCK_DEVICE_SWEEP, LOCK_CATALOG, LOCK_RE_EMIT, LOCK_DEVICE_REFRESH)
 
-    Session-less, and refused without the shell's token for this start of the server: a signed-in
-    page is refused too, since it reads runs from `/api/runs` with its own permissions. An empty
-    list is the answer for no run, never a refusal.
-    """
+
+def _only_the_shell(token: str | None) -> None:
     if settings.instance_kind != "mac-app":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
     expected = os.environ.get(SHELL_TOKEN_VARIABLE, "")
     # An empty secret proves nothing: a server started without one answers no one.
     if not expected or not token or not tokens_equal(token, expected):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REFUSED)
-    response.headers["Cache-Control"] = "no-store"
+
+
+async def _still_running(held: dict[uuid.UUID, list[uuid.UUID]]) -> ShellRunsOut:
     found: list[ShellRunOut] = []
-    for tenant_id, run_ids in held_collection_runs().items():
+    for tenant_id, run_ids in held.items():
         async with session_for_tenant(tenant_id) as db:
             rows = await db.execute(
                 select(Run.id, Run.lock_class, Run.started_at, MdmConnection.name)
@@ -72,3 +80,44 @@ async def runs_in_progress(
                 for row in rows
             ]
     return ShellRunsOut(runs=sorted(found, key=lambda run: run.started_at))
+
+
+@router.get("/runs-in-progress", response_model=ShellRunsOut, responses=RESPONSES)
+async def runs_in_progress(
+    response: Response, token: str | None = Header(default=None, alias=SHELL_TOKEN_HEADER)
+) -> ShellRunsOut:
+    """The collection runs this server is performing now (each device sweep and catalog refresh that
+    a stop would end as interrupted), for LoonInspect.app's shell before it installs an update.
+
+    Session-less, and refused without the shell's token for this start of the server: a signed-in
+    page is refused too, since it reads runs from `/api/runs` with its own permissions. An empty
+    list is the answer for no run, never a refusal.
+    """
+    _only_the_shell(token)
+    response.headers["Cache-Control"] = "no-store"
+    return await _still_running(held_collection_runs())
+
+
+@router.post("/hold-new-runs", response_model=ShellRunsOut, responses=RESPONSES)
+async def hold_new_runs(response: Response, token: str | None = Header(default=None, alias=SHELL_TOKEN_HEADER)) -> ShellRunsOut:
+    """Hold new collection runs, scheduled and started by hand, for the next 30 seconds, and answer
+    with the ones still in progress. For LoonInspect.app's shell while a managed update waits: it
+    asks again every few seconds, and a hold it stops renewing ends by itself.
+
+    The answer also names a re-emit and one computer's update, which a quit would end as well.
+    """
+    _only_the_shell(token)
+    response.headers["Cache-Control"] = "no-store"
+    if not work_hold.held():
+        logger.info("new collection runs held: LoonInspect.app has a managed update waiting")
+    work_hold.hold()
+    return await _still_running(held_collection_runs(WAITED_FOR))
+
+
+@router.delete("/hold-new-runs", status_code=status.HTTP_204_NO_CONTENT, responses=RESPONSES)
+async def release_new_runs(token: str | None = Header(default=None, alias=SHELL_TOKEN_HEADER)) -> None:
+    """End that hold now, because the update was put off. Schedules pick up at the next minute."""
+    _only_the_shell(token)
+    if work_hold.held():
+        logger.info("new collection runs start again: the managed update was put off")
+    work_hold.release()
