@@ -4,7 +4,7 @@ No product code and nothing pytest collects: `run_question` is called as it stan
 throwaway Postgres holding the question set's made-up fleet, against the Ollama on this Mac. From
 `backend/`:
 
-    uv run --frozen python -m tests.agent.measure baseline      # 28 questions, both models, three passes
+    uv run --frozen python -m tests.agent.measure baseline      # 29 questions, both models, three passes
     uv run --frozen python -m tests.agent.measure arm <name>    # one of ARMS, beside the baseline
     uv run --frozen python -m tests.agent.measure environment   # the machine, the server, the models, the caps
     uv run --frozen python -m tests.agent.measure spike         # the spike's kept replies, graded by `score`
@@ -69,7 +69,7 @@ OLLAMA = "http://127.0.0.1:11434"
 OUT = Path(__file__).parent / "measured" / "2026-12"
 LOG = Path.home() / ".ollama" / "logs" / "server.log"
 TUNED = frozenset("q01 q06 q07 q24 q25 q26".split())  # noqa: SIM905 — the six the instructions were tuned on
-FIRST = {1: "q01", 2: "q11", 3: "q21"}  # where a pass of all 28 begins: three different first runs after a load
+FIRST = {1: "q01", 2: "q11", 3: "q21"}  # where a pass of all of them begins: three different first runs after a load
 # A window's exit codes: it did not start; it ran and was not alone. Neither is a status `lockf` gives for itself
 # (75 is its lock timed out), a shell's, or Python's for a fault.
 NOT_QUIET, SHARED = 20, 21
@@ -83,7 +83,7 @@ class Arm:
     locks: tuple[str, ...] = ("model.lock",)
     models: tuple[str, ...] = run.AGENT_MODELS
     passes: int = 1
-    questions: tuple[str, ...] = ()  # all 28 when empty
+    questions: tuple[str, ...] = ()  # all of them when empty
     rounds: int = 1  # the same pass asked again with no new load
     cold: bool = False  # the model is unloaded before each run, so its load is inside the run's clock
     beside: str | None = None  # a second client of the harness's own, asking the "other" model or the "same" one
@@ -481,7 +481,7 @@ def head() -> str:
 
 
 def order(number: int, ids: Sequence[str] = ()) -> list[str]:
-    """A pass's questions in the order asked: all 28 turned to begin at `FIRST`, a shorter list by one a pass."""
+    """A pass's questions in the order asked: all of them turned to begin at `FIRST`, a shorter list by one a pass."""
     ids = list(ids) or [question.id for question in QUESTIONS]
     at = ids.index(FIRST[number]) if len(ids) == len(QUESTIONS) and number in FIRST else (number - 1) % len(ids)
     return ids[at:] + ids[:at]
