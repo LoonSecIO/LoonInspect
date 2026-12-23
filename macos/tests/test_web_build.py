@@ -138,7 +138,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn(given, opens)
         # What the whole workflow is given, this job has too.
         everywhere = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
-        self.assertIn("\npermissions:\n  contents: read\n", everywhere)
+        self.assertIn("\npermissions:\n  contents: read\n\n", everywhere)
         self.assertNotRegex(everywhere, r"(?m)^env:")
         self.assertIn("          persist-credentials: false\n", opens)
         # The app is handed on by a pull request only: a release run has files of its own to keep.
