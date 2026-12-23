@@ -618,6 +618,15 @@ person's own removal of a passkey holds no order.
 This ruling changes nothing for a person's own question. It does not read the switch for
 standing orders, and it is granted as before.
 
+Kyle, 2026-12-22, on what a disable does to a standing order (#1169): a disabled account's
+standing orders end. This settles P8's "A disable stops the order", which the build had paused
+instead. An administrator's disable stops every order the account holds, in every organization
+and in the disable's own transaction, under `account_disabled`. Enabling the account again brings
+none back, and a stopped order is never renewed. Each order stopped has one `agent.order.stopped`
+entry in its own organization's trail, under the system actor. A password change or reset, a
+removed second factor or passkeys, a lost membership and lost roles still pause an order until
+its author renews it.
+
 Kyle, 2026-12-22, on what v1.8.0 ships of the agent (#1169). **Ask** ships, off for each
 organization until an administrator turns it on. Standing orders do not: their switch is not in
 the feature-flag registry, so nobody can turn them on, and the worker, a keep and a renewal take

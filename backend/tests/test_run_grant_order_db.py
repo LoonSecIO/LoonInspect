@@ -273,7 +273,7 @@ async def test_an_orders_run_reads_the_orders_organization_and_never_another(peo
 # --- each thing that ends it --------------------------------------------------------------------
 
 ENDS = {
-    "the account is disabled": "inactive",
+    "the account is disabled": "order_ended",  # a disable stops the order itself (orders.end_for_account)
     "an administrator resets the password": "generation",
     "the author changes their password": "generation",
     "the membership is removed": "membership",
@@ -372,8 +372,10 @@ async def test_each_end_of_an_orders_grant_starts_no_next_run(people, there, rea
         assert await not_started(order_id, where) == ENDS.get(end, "order_ended")
         await undo()
         if end == "the account is disabled":
-            # Enabled again, the account is past the generation the order holds: it waits for its author.
-            assert await not_started(order_id, where) == "generation"
+            # Enabled again, the order stays stopped: the disable ended it, and no renewal brings it back.
+            assert await not_started(order_id, where) == "order_ended"
+            row = await the_order(order_id, where)
+            assert (row.state, row.state_reason) == (orders.STOPPED, orders.ACCOUNT_DISABLED)
         elif end in ("the membership is removed", "every read role is removed", "the order expires", "the order is paused"):
             # Nothing here moved the generation, so the fact put back is the whole of it: the next run starts.
             async with running(order_id, where) as grant:
@@ -1121,7 +1123,6 @@ async def test_where_the_policy_asks_a_removal_reads_session_ended_and_a_renewal
 
 async def test_the_accounts_own_standing_is_asked_before_the_hold(people, orders_on, read) -> None:
     prove, _, removal = FACTORS["an authenticator code"]
-    account = f"/api/accounts/{people.asker_id}"
     async with client() as writer, client() as admin, client() as again:
         await prove(writer, people)
         await sign_in(admin, people.admin)
@@ -1133,10 +1134,13 @@ async def test_the_accounts_own_standing_is_asked_before_the_hold(people, orders
         assert await not_started(order_id) == "session_ended"
         await change(AccountRole.__table__.insert().values(account_id=people.asker_id, role="admin"))
 
-        # A disabled account says so, held or not. Enabled again it is past the order's generation, and says that.
-        assert (await admin.patch(account, json={"status": "disabled"})).status_code == 200
+        # An account that is not active says so, held or not, and one past the order's generation says
+        # that. Written on the row: a disable through Accounts stops the order outright, before either is asked.
+        asker = Account.id == people.asker_id
+        await change(update(Account).where(asker).values(status="disabled"))
         assert await not_started(order_id) == "inactive"
-        assert (await admin.patch(account, json={"status": "active"})).status_code == 200
+        moved = Account.credential_generation + 1
+        await change(update(Account).where(asker).values(status="active", credential_generation=moved))
         assert await not_started(order_id) == "generation"
         # One renewal from a new sign-in answers both: it writes the generation and the session's time again.
         await sign_in(again, people.asker)
