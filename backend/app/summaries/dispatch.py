@@ -1,0 +1,78 @@
+"""Select a private route for one Automatic job while holding the tenant's settings lock.
+
+Eligibility belongs to the caller. This module sees only pre-approved destinations.
+An expired worker lease is not evidence that the earlier call never left the process.
+"""
+
+from datetime import timedelta
+
+from sqlalchemy import or_, select
+
+from app.core.ai_usage import queue_event
+from app.core.auth import as_utc
+from app.models.schema import InventorySummaryJob as Job
+from app.summaries.evidence import digest
+
+WAITING = "waiting_for_service"
+_TRANSIENT = ("overload", "timeout", "unreachable")
+
+
+class RouteChanged(Exception):
+    """The original service can no longer receive this job."""
+
+
+def _route(target):
+    # Keep a retry on the exact card revision and socket without writing either
+    # the endpoint or a credential into correlation or the event envelope.
+    config = target.config
+    return digest([target.provider.value, str(config.service_id), str(config.updated_at), target.base, target.address])
+
+
+def pin_target(job, target):
+    """Persist with the processing lease before any network call."""
+    job.provider = target.provider.value
+    job.correlation = {**job.correlation, "automaticRoute": _route(target)}
+    job.reason = None
+
+
+def still_eligible(job, targets):
+    """Recheck after waiting for a wire slot and again before publication."""
+    route = job.correlation.get("automaticRoute")
+    return any(job.provider == target.provider.value and _route(target) == route for target in targets)
+
+
+async def choose_target(db, job, targets, clock):
+    """Return a free route or None. Never move a retry or a recovered lease.
+
+    A transport failure puts *that service* on the job's existing retry timer.
+    The second drain can take a different job to another service in parallel.
+    The caller checks expiry and policy before selection and commits the lease
+    before releasing the lock, so another worker sees this reservation.
+    """
+    route = job.correlation.get("automaticRoute")
+    if route or job.attempts or job.status == "processing":
+        targets = [target for target in targets if target.provider.value == job.provider and _route(target) == route]
+        if not targets:
+            raise RouteChanged
+    if not targets:
+        return None
+    busy = set(
+        await db.scalars(
+            select(Job.provider).where(
+                Job.id != job.id,
+                Job.next_attempt_at > clock,
+                or_(Job.status == "processing", (Job.status == "pending") & Job.reason.in_(_TRANSIENT)),
+            )
+        )
+    )
+    return next((target for target in targets if target.provider.value not in busy), None)
+
+
+async def defer_job(db, job, clock):
+    """Leave attempts and source deadline intact. Count one wait per transition."""
+    job.status = "pending"
+    job.next_attempt_at = min(as_utc(job.expires_at), clock + timedelta(seconds=5))
+    if job.reason != WAITING:
+        job.reason = WAITING
+        await queue_event(db, job.provider, "waiting", clock, work_id=job.id, reason=WAITING, deadline_at=job.expires_at)
+    await db.commit()
