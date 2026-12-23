@@ -138,7 +138,7 @@ async def retain_summary(db, source_id, status, summary=None, provider=None, rea
         return  # A reassessment has no inventory source or corresponding AI summary.
     reason = summary_history_reason(reason, correlation)
     if reason == EXPIRED_PAUSED:
-        provider = correlation.get("pausedProvider") or provider  # No service took this job. Name the one it waited out.
+        provider = correlation["pausedProvider"]  # No service took this job. Name the one it waited out.
     # Exact source receipt, never nearest timestamp: sweep time and inventory time differ.
     await db.execute(
         update(DeviceHistoryPoint)

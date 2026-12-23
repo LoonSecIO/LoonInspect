@@ -20,6 +20,7 @@ from app.models.schema import (
     InventorySummaryJob,
     InventorySummarySettings,
 )
+from app.observations.history_capture import summary_history_reason
 from app.summaries import dispatch, service
 from app.summaries.provenance import destination_id
 from tests.test_inventory_summary import snapshot
@@ -385,12 +386,24 @@ async def test_a_retry_waiting_for_its_own_service_does_not_blame_the_paused_one
     await service.collect(db)
     clock += timedelta(seconds=20)
     await service.drain(tenant, transport=transport)
-    assert dispatch.paused_service(tenant, clock).provider == "openai_compatible"
-    await occupy(db, "apple_fm", clock)
+    assert [fault.provider for (owner, _), fault in dispatch._faulty.items() if owner == tenant] == ["openai_compatible"]
+    held = await occupy(db, "apple_fm", clock)
+    held.next_attempt_at = held.expires_at = clock + timedelta(hours=3)
+    await db.commit()
     clock = job.next_attempt_at
     await service.drain(tenant, transport=transport)
     await db.refresh(job)
     assert (job.status, job.provider, job.reason) == ("pending", "apple_fm", "waiting_for_service")
+    # Nor when its hour ends, with the other service paused once more.
+    clock = job.expires_at - timedelta(seconds=10)
+    await emit(db, snapshot(version="4"), age=(service.now() - clock).total_seconds())
+    await service.collect(db)
+    await service.drain(tenant, transport=transport)
+    clock = job.expires_at
+    await service.drain(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.status, job.reason, job.provider) == ("dropped", "expired", "apple_fm")
+    assert summary_history_reason(job.reason, job.correlation) == "expired_waiting_for_service"
 
 
 async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answer(summary_db, monkeypatch):

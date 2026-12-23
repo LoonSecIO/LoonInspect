@@ -394,7 +394,7 @@ async def summary_for(db, recorded: Point | None):
         # The queue can move from waiting to processing between history writes.
         job = (
             await db.execute(
-                select(Job.tenant_id, Job.status, Job.reason, Job.expires_at, Job.automatic).where(
+                select(Job.tenant_id, Job.status, Job.reason, Job.expires_at, Job.automatic, Job.attempts, Job.correlation).where(
                     Job.source_id == recorded.source_id
                 )
             )
@@ -412,9 +412,11 @@ async def summary_for(db, recorded: Point | None):
             # what is happening now, so only a waiting job says why it waits.
             status, reason, deadline = job.status, job.reason if job.status == "pending" else None, job.expires_at
             # Only the head of the queue has its wait recorded. Everything behind it waits for the same service.
-            queued = job.automatic and job.status == "pending" and reason in (None, dispatch.PAUSED)
-            if queued and (fault := dispatch.paused_service(job.tenant_id, datetime.now(UTC))):
-                reason, provider, cause = dispatch.PAUSED, fault.provider, fault.reason
+            if job.automatic and job.status == "pending" and reason in (None, dispatch.PAUSED):
+                if fault := await dispatch.paused_service(db, job, datetime.now(UTC)):
+                    reason, provider, cause = dispatch.PAUSED, fault.provider, fault.reason
+                elif reason:
+                    reason = dispatch.WAITING  # That pause is over, or its card has been corrected.
     return {
         "status": status,
         "text": recorded.summary if recorded else None,
