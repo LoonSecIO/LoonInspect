@@ -113,7 +113,9 @@ compared when both values were observed. Other logged changes remain accessible 
 A first state is a baseline, never “No updates”; an unchanged selected subset makes no claim that
 the whole inventory was unchanged. AI summaries are copied only for the exact source outbox ID
 and displayed as advisory. Reads never invoke inference. AI disabled, pending, incomplete, failed,
-dropped and unavailable outcomes have separate wording. Repeated quiet observations do not
+dropped and unavailable outcomes have separate wording. A summary names the service and model that
+answered, and says when it reused an earlier answer; a point recorded before these were kept shows
+neither. A summary still waiting shows why and its one-hour deadline. Repeated quiet observations do not
 replace an earlier point's summary with a later observation's “No updates.” “No updates” names
 what the AI compares — apps and their findings, OS version and build, FileVault, SIP, Gatekeeper,
 the firewall, and the extension attributes the Change Log records — and the card adds the ledger

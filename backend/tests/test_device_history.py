@@ -187,3 +187,16 @@ def test_search_reads_the_label_identity_and_value_customize_shows():
     assert all(found(sampled, needle) for needle in ("browser.app · version", "org.browser", "/applications/", "12.4"))
     missing = {**version, "sample": value_for(version, docs, [], None, 1)}
     assert missing["sample"]["state"] == "not_observed" and not found(missing, "null") and not found(missing, "12.4")
+
+
+def test_every_reason_the_summary_worker_records_has_words_on_the_history_card():
+    """The card shows nothing for a code it does not know, so a new reason needs its words (#1240)."""
+    from pathlib import Path
+
+    from app.observations.history_capture import EXPIRED_WAITING
+    from app.summaries.diagnostics import REASONS
+
+    source = Path(__file__).resolve().parents[2] / "frontend/src/features/devices/historyCopy.ts"
+    words = source.read_text(encoding="utf-8").split("summaryReasons: {")[1].split("} as Record")[0]
+    missing = [reason for reason in (*REASONS, EXPIRED_WAITING) if f"\n    {reason}: " not in words]
+    assert not missing

@@ -92,7 +92,7 @@ async def finish(db, job, status, summary=None, reason=None):
     if state and state.source_id == job.source_id:
         state.summary_status, state.short_summary = status, summary
     model = (job.reported_model or job.requested_model) if status in ("completed", "cached") else None
-    await retain_summary(db, job.source_id, status, summary, job.provider, reason, model=model)
+    await retain_summary(db, job.source_id, status, summary, job.provider, reason, model=model, correlation=job.correlation)
     await queue_event(
         db,
         job.provider,
@@ -362,6 +362,10 @@ async def _work_one(tenant_id, answered, transport):
         # otherwise it disappears from history and can keep this retry looking queued.
         await interrupt_attempts(db, [job.id], clock)
         if as_utc(job.expires_at) <= clock:
+            # Preserve the last wait for history and later imports before
+            # finish records the common expiry outcome in the queue and metrics.
+            if job.automatic and job.reason == "waiting_for_service":
+                job.correlation = {**job.correlation, "expiredWaitingForService": True}
             await finish(db, job, "dropped", reason="expired")
             return True
         if not settings.enabled or not await ai_features_enabled(db):
