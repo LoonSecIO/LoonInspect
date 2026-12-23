@@ -379,23 +379,29 @@ async def _only_its_name_was_down(db, job):
     return False
 
 
-async def _lost_lease(db, job, lease):
-    """Whether another worker has taken this job over, asked under the row's lock before writing an outcome.
+class _LeaseLost(Exception):
+    """Another worker has this job now, so nothing more may be sent or written for it here."""
+
+
+async def _hold(db, job_id, lease, *, lock=True):
+    """Raise unless this worker still has the job. The lock keeps it so until the outcome is committed.
 
     A Mac that sleeps through a call can wake after its two-minute lease. By then the other worker may
     have finished the job, and writing over it would send a second event for one change.
     """
+    held = select(Job.status, Job.next_attempt_at).where(Job.id == job_id)
     with db.no_autoflush:
-        held = select(Job.status, Job.next_attempt_at).where(Job.id == job.id).with_for_update()
-        row = (await db.execute(held)).one_or_none()
-    return row is None or row.status != "processing" or as_utc(row.next_attempt_at) != lease
+        row = (await db.execute(held.with_for_update() if lock else held)).one_or_none()
+    if row is None or row.status != "processing" or as_utc(row.next_attempt_at) != lease:
+        raise _LeaseLost
 
 
 def _pause(job, target):
     seconds = int(dispatch.record_fault(job, target, now()).total_seconds())
     logger.warning(
-        "Automatic leaves an AI service alone for a while because it answered with an error. Queued summaries go to the "
-        "other private service or wait. Test its card in Settings > AI; saving a corrected card ends the pause.",
+        "Automatic leaves an AI service alone for a while: it answered with an error, or Ollama has no usable model. "
+        "Queued summaries go to the other private service or wait. Test its card in Settings > AI. "
+        "Saving a corrected card ends the pause.",
         extra={"provider": target.provider.value, "pause_seconds": seconds},
     )
 
@@ -547,12 +553,31 @@ async def _work_one(tenant_id, answered, transport):
 
 
 async def _deliver(db, job, settings, target, config, clock, alternative, answered, transport):
-    """At most one immediate change of service per worker turn, on the same job."""
+    """The leased job's call and its outcome, unless another worker has taken the job over meanwhile."""
+    job_id = job.id
+    try:
+        return await _exchange(db, job, settings, target, config, clock, alternative, answered, transport)
+    except _LeaseLost:
+        await db.rollback()
+        logger.warning(
+            "inventory summary call outlasted its two-minute lease and another worker took the job over; this result was "
+            "discarded. Expected after this computer slept. Otherwise check the service's response times in AI Activity.",
+            extra={"summary_id": str(job_id)},
+        )
+        return True
+
+
+async def _exchange(db, job, settings, target, config, clock, alternative, answered, transport):
+    """At most one immediate change of service per worker turn, on the same job.
+
+    Each handler that writes an outcome holds the lease first (`_hold`).
+    """
 
     async def before_send():
         # A session of its own. This runs inside the call's deadline, which may cancel it in the middle
         # of a query, and on the job's session it would hold the job's row until the answer came back.
         async with session_for_tenant(job.tenant_id) as fresh:
+            await _hold(fresh, job.id, lease, lock=False)
             await _recheck(fresh, job, await fresh.scalar(select(Settings)), target)
 
     switched = False
@@ -588,6 +613,7 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 transport=transport,
                 **({"gate_at_admission": True, "report_refusal": True, **pinned, **guard} if target else {}),
             )
+            await _hold(db, job_id, lease)
             # Discovery sends no inventory. Don't immediately dial the same
             # refused socket again with a fallback model.
             if target and selection.get("connection_refused"):
@@ -699,10 +725,11 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             elapsed = int((time.monotonic() - start) * 1000)
             if target:
                 dispatch.record_answer(job, target)
-            if await _lost_lease(db, job, lease):
-                await db.rollback()
+            try:
+                await _hold(db, job_id, lease)
+            except _LeaseLost:
                 await accepted(result, "skipped")
-                return True
+                raise
             job.reported_model = result.model[:200] if result.model else None
             if target:
                 # The saved connection may have been edited while the inference was in flight.
@@ -741,7 +768,10 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 await accepted(result)
             if job.status != "completed":
                 await accepted(result, "expired" if job.reason == "expired" else "skipped")
+        except _LeaseLost:
+            raise
         except _NoLongerEligible as exc:
+            await _hold(db, job_id, lease)
             await finish(db, job, "dropped", reason=str(exc))
         except InvalidSummary as exc:
             await accepted(result, "unusable")
@@ -759,14 +789,14 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 "inventory summary endpoint refused; " + REASONS[reason],
                 extra={"summary_id": str(job_id), "http_status": exc.status_code, "reason": reason},
             )
+            await _hold(db, job_id, lease)
             await finish(db, job, "failed", reason=reason)
         except AIRefused as exc:
+            await _hold(db, job_id, lease)
             await finish(db, job, "dropped", reason="disabled" if isinstance(exc, AIFeaturesDisabled) else "consent_missing")
         except AdapterError as exc:
             reason = "overload" if exc.status == 429 else exc.kind
-            if await _lost_lease(db, job, lease):
-                await db.rollback()
-                return True
+            await _hold(db, job_id, lease)
             job.reason = reason
             job.overloads += int(reason == "overload")
             job.latency_ms = int((time.monotonic() - start) * 1000)
@@ -804,6 +834,7 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 "inventory summary failed; " + REASONS["internal_error"], extra={"summary_id": str(job_id), **safe_exception(exc)}
             )
             await db.rollback()
+            await _hold(db, job_id, lease)
             job = await db.get(Job, job_id)
             if job:
                 await finish(db, job, "failed", reason="internal_error")

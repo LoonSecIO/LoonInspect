@@ -454,56 +454,103 @@ async def test_refused_job_is_not_tied_to_the_card_that_refused_it(summary_db, m
     assert calls == [APPLE, PRIVATE] and (job.status, job.provider) == ("completed", "openai_compatible")
 
 
-async def test_a_job_another_worker_has_taken_over_is_not_published_twice(summary_db, monkeypatch):
-    """A Mac that sleeps through a call wakes after the two-minute lease, with the other worker on the same job."""
+@pytest.mark.parametrize("automatic", [True, False], ids=["automatic", "manual"])
+@pytest.mark.parametrize("ends", ["answer", "timeout", "crash", "invalid", "no-model", "before-send"])
+async def test_a_worker_that_wakes_after_its_lease_leaves_the_other_workers_answer_alone(
+    summary_db, monkeypatch, ends, automatic
+):
+    """A Mac that sleeps through a call can wake after the two-minute lease, with the job already done by the other worker."""
+    if ends == "before-send" and not automatic:
+        pytest.skip("only Automatic checks again before sending")
     db, tenant = summary_db
-    job = await prepare(db, monkeypatch)
-    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    job = await prepare(db, monkeypatch, automatic=automatic)
+    policy = {"preferences": ["local"]} if ends == "no-model" else None
+    card = AIProviderConfig.provider == "openai_compatible"
+    await db.execute(update(AIProviderConfig).where(card).values(ollama_policy=policy))
+    await db.execute(update(AIProviderConfig).where(~card).values(model="pcc"))
+    if not automatic:
+        await db.execute(update(InventorySummarySettings).values(provider="openai_compatible"))
+        # The queued job was made for the Apple card. Make one for this card.
+        await db.execute(delete(InventorySummaryJob))
+        await db.commit()
+        await emit(db, snapshot(version="3"))
+        await service.collect(db)
+        job = (await db.scalars(select(InventorySummaryJob))).one()
     await db.commit()
     clock = service.now()
     monkeypatch.setattr(service, "now", lambda: clock)
-    calls = []
+    slept, prompts, require = False, [], service.require_ai
+
+    async def sleep_through_the_lease():
+        """The other worker takes the job and finishes it."""
+        nonlocal clock, slept
+        if slept:
+            return False
+        slept = True
+        clock += timedelta(minutes=10)
+        assert await service.work_one(tenant, transport=transport)
+        return True
+
+    async def admitted(*args, **kwargs):
+        admission = await require(*args, **kwargs)
+        if ends == "before-send":
+            await sleep_through_the_lease()
+        return admission
 
     async def send(request):
-        nonlocal clock
-        calls.append(request.url.host)
-        if len(calls) == 1:
-            clock += timedelta(minutes=10)
-            assert await service.work_one(tenant, transport=transport)
+        if request.url.path.endswith("/api/show"):
+            return httpx.Response(200, json={"capabilities": ["completion"]})
+        if request.method == "GET":
+            late = await sleep_through_the_lease()
+            return httpx.Response(200, json={"models": [] if late else [{"name": "local", "model": "local", "digest": "a"}]})
+        prompts.append(request.url.host)
+        if await sleep_through_the_lease():
+            if ends == "timeout":
+                raise httpx.ReadTimeout("late")
+            if ends == "crash":
+                raise RuntimeError("unexpected")
+            if ends == "invalid":
+                return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome now has 987654 findings."}}]})
         return answer()
 
+    monkeypatch.setattr(service, "require_ai", admitted)
     transport = httpx.MockTransport(send)
     assert await service.work_one(tenant, transport=transport)
-    await db.refresh(job)
-    assert len(calls) == 2 and (job.status, job.attempts) == ("completed", 2)
-    events = (await db.scalars(select(EventOutbox).where(EventOutbox.event_type == service.EVENT))).all()
-    assert len(events) == 1
-
-
-async def test_a_failure_after_another_worker_took_over_leaves_its_answer_alone(summary_db, monkeypatch):
-    db, tenant = summary_db
-    job = await prepare(db, monkeypatch)
-    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
-    await db.commit()
-    clock = service.now()
-    monkeypatch.setattr(service, "now", lambda: clock)
-    calls = []
-
-    async def send(request):
-        nonlocal clock
-        calls.append(request.url.host)
-        if len(calls) == 1:
-            clock += timedelta(minutes=10)
-            assert await service.work_one(tenant, transport=transport)
-            raise httpx.ReadTimeout("late")
-        return answer()
-
-    transport = httpx.MockTransport(send)
-    assert await service.work_one(tenant, transport=transport)
-    clock += timedelta(minutes=2)
+    clock += timedelta(minutes=5)
     assert not await service.work_one(tenant, transport=transport)
     await db.refresh(job)
-    assert len(calls) == 2 and (job.status, job.reason) == ("completed", None)
+    assert (job.status, job.reason, job.summary) == ("completed", None, "Chrome changed version.")
+    events = (await db.scalars(select(EventOutbox).where(EventOutbox.event_type == service.EVENT))).all()
+    assert len(events) == 1
+    assert (await db.get(AIUsageWork, job.id)).outcome == "completed"
+    # A worker that no longer has the job sends nothing more for it.
+    assert len(prompts) == (1 if ends in ("no-model", "before-send") else 2)
+
+
+async def test_job_both_services_refused_uses_whichever_one_qualifies_next(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    down, calls = True, []
+
+    def send(request):
+        calls.append(request.url.host)
+        if down:
+            refuse()
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE, PRIVATE] and job.provider == "openai_compatible"
+    # The administrator removes the card that refused last. No service ever received this job.
+    await db.execute(delete(AIProviderConfig).where(AIProviderConfig.provider == "openai_compatible"))
+    await db.commit()
+    clock, down = job.next_attempt_at, False
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE, PRIVATE, APPLE] and (job.status, job.provider) == ("completed", "apple_fm")
 
 
 async def test_no_row_lock_is_held_while_a_service_answers(summary_db, monkeypatch):
