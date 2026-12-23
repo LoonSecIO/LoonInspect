@@ -460,8 +460,6 @@ async def test_a_worker_that_wakes_after_its_lease_leaves_the_other_workers_answ
     summary_db, monkeypatch, ends, automatic
 ):
     """A Mac that sleeps through a call can wake after the two-minute lease, with the job already done by the other worker."""
-    if ends == "before-send" and not automatic:
-        pytest.skip("only Automatic checks again before sending")
     db, tenant = summary_db
     job = await prepare(db, monkeypatch, automatic=automatic)
     policy = {"preferences": ["local"]} if ends == "no-model" else None
