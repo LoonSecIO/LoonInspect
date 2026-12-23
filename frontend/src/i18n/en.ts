@@ -583,6 +583,14 @@ export const en = {
     changeTracking: "Change tracking",
     support: "Support"
   },
+  // #1247. Headings over the Settings entries. Text only: they are not links or pages.
+  navGroups: {
+    data: "Fleet data",
+    ai: "AI",
+    sharing: "Sharing",
+    access: "Access",
+    system: "System"
+  },
   destinations: {
     title: "Destinations",
     description:
