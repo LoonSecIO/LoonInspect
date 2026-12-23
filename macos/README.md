@@ -208,6 +208,14 @@ same commit and hands on as the workflow artifact `web-app`. It is run by hand, 
 gh workflow run "macOS release" --ref main -f tag=v1.2.0
 ```
 
+A pull request that touches the Mac app runs the same workflow with no release credentials. One job
+builds the app on `macos-15`, as a release is built, and hands it to another on `macos-26`, since
+the app opens on no older macOS. That job runs the shell checks with the release's Xcode, then
+opens the app just built, twice and without a window, and stops it
+(`macos/tests/open-built-app.sh`, which refuses to run on a Mac that is not a hosted runner). The
+window checks have a job of their own there ([below](#native-regression-checks)). No release waits
+for either.
+
 The repository admin reads the draft and publishes it. Publishing creates the tag at that
 commit and starts [Release](../.github/workflows/release.yml), which tags and copies the
 container images. The order is the point: this repository's releases are immutable, so a
@@ -247,8 +255,9 @@ selects the one signing identity for the expected team, and requires a clean che
 Developer ID build. `SIGN_KEYCHAIN` and `NOTARY_KEYCHAIN` select that keychain without changing
 the runner's default keychain. It temporarily adds it to the user keychain search list for
 code signing, restores the original list, and removes the keychain and credential files on success or
-failure. Pull requests run isolated script tests and a complete ad-hoc build without these secrets;
-that unsigned-for-distribution build is never uploaded.
+failure. Pull requests run isolated script tests and a complete ad-hoc build without these secrets.
+That build is kept for three days as the workflow artifact `built-app-for-ci`, for the job that opens
+it on macOS 26. It is not for distribution: it does not open as it is, and no release takes it.
 
 Only after both artifacts pass notarization, stapling and Gatekeeper assessment are they
 uploaded. A separate job with `contents: write` puts them on the draft release; the

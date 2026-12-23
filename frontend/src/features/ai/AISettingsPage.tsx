@@ -5,7 +5,7 @@ import { InventorySummarySettings } from "@/features/ai/InventorySummaries";
 import { AppleRequirementsBlock, type AppleReading } from "@/features/ai/AppleRequirements";
 import { appleRequirementsCopy } from "@/features/ai/appleRequirementsCopy";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PERMISSIONS } from "@/features/auth/types";
@@ -60,6 +60,12 @@ import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
 import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
+
+/** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
+ *  margin is the pinned header's height as measured. */
+const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
+/** How long a link's part is held in place while the page fills in. */
+const SETTLE_MS = 5000;
 
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
@@ -156,6 +162,30 @@ export function AISettingsPage() {
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
 
+  // A link can name a part of this page. The browser looked for it before the page drew it, so the page
+  // goes there itself. The cards above fill in as their reads land, and a notice can join the pinned header,
+  // so the heading is brought back each time the window's content changes size. That ends when the person does
+  // anything of their own, and after SETTLE_MS for one who moves without a key, a wheel or a pointer, as a
+  // screen reader can.
+  const { hash } = useLocation();
+  useEffect(() => {
+    const part = PARTS.find(id => hash === `#${id}`);
+    const heading = part && document.getElementById(part);
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    const settle = new ResizeObserver(() => heading.scrollIntoView({ block: "start" }));
+    settle.observe(document.body); // Its first call comes at once, with the size as it is.
+    const stop = () => settle.disconnect();
+    const timer = window.setTimeout(stop, SETTLE_MS);
+    const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const move of moves) window.addEventListener(move, stop, { once: true, passive: true });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      for (const move of moves) window.removeEventListener(move, stop);
+    };
+  }, [hash]);
+
   // The one flag state the whole session shares (#402). The route guard in front of this
   // page reads the same value, so a page that renders at all has the flag on.
   const flagOn = useFeatureFlagStore((state) => state.enabled.has(AI_FLAG));
@@ -227,6 +257,7 @@ export function AISettingsPage() {
     appleSaved ? [appleSaved.baseUrl, appleSaved.model, appleSaved.hostReach, appleSaved.updatedAt].join(" ") : "",
     locale
   );
+  const [automaticOffered, setAutomaticOffered] = useState(false);
   const providerLatest = useRef<Provider>("apple_fm");
   const detectionLatest = useRef<DetectionReading>(null);
   // Remove is the one control that works before the page's reads settle (it needs only the
@@ -577,6 +608,11 @@ export function AISettingsPage() {
   // (`followOffer`), because there is nowhere on the row left to stand.
   const cardsLocked = !providers || savingConfig;
   const promptBarLine = statusLine(statusReading, t.ai);
+  const partTitles = {
+    "inventory-summaries": t.ai.inventorySummary.title,
+    "explain-this": t.ai.explainSettings.title,
+    "ai-endpoint": t.ai.providersHeading
+  };
 
   function openConnection(next: Provider) {
     if (providers && !cardsLocked && provider !== next) selectCard(providers, detection, next);
@@ -588,6 +624,16 @@ export function AISettingsPage() {
         <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.ai.title}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t.ai.description}</p>
+        <nav aria-label={t.ai.onThisPage} className="mt-3 max-w-3xl">
+          <ul className="space-y-2 text-sm">
+            {PARTS.map(id => (
+              <li key={id}>
+                <a className="font-medium underline underline-offset-4" href={`#${id}`}>{partTitles[id]}</a>
+                <span className="block text-muted-foreground">{t.ai.parts[id]}</span>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
 
       {loadError && <p className="text-sm text-destructive">{loadError}</p>}
@@ -625,7 +671,7 @@ export function AISettingsPage() {
       </div>
 
       <AIActivityEntry />
-      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} appleMet={apple.met} />
+      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} appleMet={apple.met} onAutomatic={setAutomaticOffered} />
       <ExplainSettingsCard saved={saved} canWrite={canWrite} openConnection={openConnection} />
 
       {detection && (
@@ -651,7 +697,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 id="ai-endpoint" className="font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] outline-none font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&
@@ -720,6 +766,7 @@ export function AISettingsPage() {
           canCheck={switchesOn && !cardsLocked}
           onCheck={() => void apple.check()}
           locale={locale}
+          automatic={automaticOffered}
         />
       )}
 

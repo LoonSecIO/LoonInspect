@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -69,6 +69,37 @@ describe("inventory summary presentation and API", () => {
     // The saved choice stays on offer with one service left, so a look at Manual can be undone.
     fireEvent.change(select, { target: { value: "automatic" } });
     expect(select.value).toBe("automatic");
+  });
+  it.each([["en", en], ["de", de]] as const)("with one eligible service, or none, the card says nothing of Automatic and adds nothing in its place, in %s (#1248)", async (locale, words) => {
+    const copy = words.ai.inventorySummary;
+    localStorage.setItem("locale", locale);
+    for (const eligibleServices of [[], ["apple_fm"], ["openai_compatible"]]) {
+      vi.mocked(apiRequest).mockResolvedValueOnce({ ...options, preprompt: "", automatic: false, eligibleServices, automaticBlockedBy: null });
+      const saved = { apple_fm: { provider: "apple_fm" as const, hostReach: null, baseUrl: "http://a", model: "system", reasoningEffort: null, hasKey: false, updatedAt: null, updatedBy: null } };
+      const { container } = render(<LocaleProvider>
+        <InventorySummarySettings saved={saved} offered={["apple_fm", "openai_compatible"]} openConnection={() => {}} />
+      </LocaleProvider>);
+      await screen.findByRole("combobox");
+      // The parts of 1.8's card, in its order.
+      expect(container.textContent).toBe([
+        copy.title, copy.description, copy.disclosure, copy.enable, copy.provider, "Apple Foundation Models", copy.compatible,
+        copy.preference, "0", copy.preferenceHelp, copy.pause, copy.save,
+      ].join(""));
+      cleanup();
+    }
+  });
+  it("tells the page that Automatic is offered, not offered, or could not be read and so may be saved (#1248)", async () => {
+    const told = async (answer: Promise<unknown>) => {
+      const onAutomatic = vi.fn();
+      vi.mocked(apiRequest).mockReturnValueOnce(answer);
+      render(<LocaleProvider><InventorySummarySettings saved={{}} offered={["apple_fm"]} openConnection={() => {}} onAutomatic={onAutomatic} /></LocaleProvider>);
+      await act(async () => {});
+      cleanup();
+      return onAutomatic.mock.lastCall;
+    };
+    expect(await told(Promise.resolve({ ...options, eligibleServices: ["apple_fm"] }))).toEqual([false]);
+    expect(await told(Promise.resolve({ ...options, eligibleServices: ["apple_fm", "openai_compatible"] }))).toEqual([true]);
+    expect(await told(Promise.reject(new Error("down")))).toEqual([true]);
   });
   it("reads eligibility again when the Apple requirements pass, and drops a load error once a read succeeds", async () => {
     vi.mocked(apiRequest)
