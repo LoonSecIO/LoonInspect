@@ -967,7 +967,7 @@ async def test_an_endpoint_failure_is_an_outcome_not_an_error(client, db, clean,
     assert body["error"]["kind"] == "http_status"
     assert body["error"]["status"] == 500
     assert "HTTP 500" in body["error"]["message"]
-    assert "Check its availability and service logs" in body["error"]["message"]
+    assert "check the service's own log or status page" in body["error"]["message"]
     assert "Response body withheld" in body["error"]["message"]
     assert body["filters"] is None and body["summary"] is None
     # The attempt is on record: the row went in before the byte left.

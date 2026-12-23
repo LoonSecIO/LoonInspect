@@ -20,7 +20,7 @@ const ollama = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434
 const kept = { hostReach: "custom", hasKey: false, reasoningEffort: null, updatedAt: SAVED_AT, updatedBy: "sam@example.com" };
 const met = { saved: true, native: true, met: true, measurementError: null,
   checks: ["macos", "chip", "window"].map(name => ({ name, state: "pass", code: `${name}_ok`, value: null, source: "this_mac", measuredAt: SAVED_AT })) };
-const refusal = { kind: "http_status", status: 500, message: "HTTP 500." };
+const refusal = { kind: "http_status", status: 500, message: "HTTP 500: The service could not complete the request." };
 type Answer = (opts?: { method?: string }) => unknown;
 
 /** The page with the cards in `saved` already saved. `answers` replaces what one path answers. */
@@ -101,7 +101,7 @@ describe("each other action says what it came to", () => {
     cleanup();
     await open([ollama], { "/system/ai/models": () => ({ models: [], latencyMs: 7, error: refusal }) });
     fireEvent.click(button(en.ai.loadModels));
-    await announced("alert", "http_status (500)");
+    expect((await announced("alert", refusal.message)).textContent?.match(/500/g)).toHaveLength(1);
     expect(screen.queryByText(en.ai.modelsListNote)).toBeNull();
   });
 
@@ -114,6 +114,8 @@ describe("each other action says what it came to", () => {
     await open([ollama], { "/system/ai/test": () => ({ ...reply, outcome: "error", content: "", error: refusal }) });
     fireEvent.click(button(en.ai.send));
     await announced("alert", en.ai.resultBelow(en.ai.outcome.error));
+    // The reply panel says it once too: no kind and no second status before the service's sentence.
+    expect(screen.getByText(refusal.message).textContent).toBe(refusal.message);
     cleanup();
     await open([ollama], { "/system/ai/test": throws("Not sent.") });
     fireEvent.click(button(en.ai.send));

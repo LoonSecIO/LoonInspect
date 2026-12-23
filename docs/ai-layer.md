@@ -151,6 +151,32 @@ answer, while the model is thinking, and on a model that does not think.
 `backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
 the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
 
+## Changed (2026-12-23, #1204): an AI service's refusal is worded for AI
+
+A refused AI call used the sentences written for event forwarding: "Check its expected format,
+resource settings and service logs". An administrator of a hosted service can check none of those.
+The AI wires now have their own, in `backend/app/ai/status_words.py`. Each says what failed, why and
+what to check. A viewer meets these beside a Prompt bar and can open neither Settings nor the
+service's console, so each says what is an administrator's to check. Event forwarding keeps its words.
+
+- **On Anthropic's wire, 400 names its causes:** a request longer than the model allows, a spend limit
+  the customer set, a model that needs 30-day data retention, and a model newer than the build. 402
+  names credits and payment, and 429 the monthly spend cap that waiting does not clear. 400 and 402
+  point at
+  [troubleshooting §54](troubleshooting.md#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking).
+- **One status, several causes.** The reply's body is withheld, because it can repeat the key or the
+  prompt. Anthropic's error type would not tell them apart: it gives `invalid_request_error` to a
+  spend limit, the retention rule and a malformed request alike.
+- **A refused model listing** has its own sentence, because it says nothing about a request.
+- **The status is shown once.** The page put `http_status (400)` before a sentence that starts
+  `HTTP 400`.
+
+The causes are from Anthropic's [error reference](https://platform.claude.com/docs/en/api/errors),
+[rate limits](https://platform.claude.com/docs/en/api/rate-limits) and
+[data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) pages,
+read on 2026-12-23. None was seen in a live reply. The sentences are in English, as the server's
+other errors are, on a German page too.
+
 ## Changed (2026-12-23, #1204): an action on Settings › AI says what it came to
 
 Pressing **Save** on the Apple card changed nothing an administrator could see but one line of

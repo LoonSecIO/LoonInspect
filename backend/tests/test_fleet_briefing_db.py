@@ -131,7 +131,7 @@ async def test_a_provider_failure_falls_back_with_the_adapters_sentence(db, inve
     assert (body["outcome"], body["reason"], len(body["highlights"]), error["kind"], error["status"]) == (
         "fallback", "error", 3, "http_status", 401,
     )  # fmt: skip
-    assert "HTTP 401: The endpoint rejected authentication" in error["message"] and "upstream" not in response.text
+    assert "HTTP 401: The service did not accept the API key" in error["message"] and "upstream" not in response.text
 
 
 async def test_a_reply_that_is_not_an_answer_closes_unusable(db, inventory, admin, flag_on, endpoint, audit_records) -> None:  # noqa: F811

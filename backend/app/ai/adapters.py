@@ -78,9 +78,10 @@ import httpx
 
 from app.ai import host_detect
 from app.ai.providers import Wire
+from app.ai.status_words import ai_listing_message, ai_status_message
 from app.core.ai_model_names import MAX_MODEL_ID_CHARS, valid_ollama_name
 from app.core.context import get_actor
-from app.core.outbound_errors import http_failure, transport_failure
+from app.core.outbound_errors import transport_failure
 
 logger = logging.getLogger(__name__)
 
@@ -851,14 +852,10 @@ async def _request(
         raise AdapterError("unreachable", transport_failure(exc)) from exc
 
 
-def _status_message(reply: _Reply) -> str:
-    """A viewer may read this error, but may not read the administrator's saved key."""
-    return http_failure(reply.status)
-
-
-def _json_or_raise(reply: _Reply) -> Any:
+def _json_or_raise(reply: _Reply, wire: Wire = Wire.openai_chat, words: Callable[[Wire, int], str] = ai_status_message) -> Any:
     if reply.status < 200 or reply.status >= 300:
-        raise AdapterError("http_status", _status_message(reply), status=reply.status)
+        # A viewer may read this error, but may not read the administrator's saved key.
+        raise AdapterError("http_status", words(wire, reply.status), status=reply.status)
     try:
         return json.loads(reply.body)
     except (ValueError, RecursionError) as exc:
@@ -1028,7 +1025,7 @@ async def _complete_unmetered(
         # Transport has finished. Status checks, parsing and Activity use the actual wire outcome.
         req.request_deadline.reschedule(None)
     logger.info("ai wire: %s POST %s -> %s", wire.value, httpx.URL(url).host, reply.status)
-    result = parse_response(wire, _json_or_raise(reply))
+    result = parse_response(wire, _json_or_raise(reply, wire))
     if result.outcome == OUTCOME_REFUSED:
         # A 200 that answers nothing, so the line names the next check. The category is a
         # bare token; nothing the model wrote reaches the log.
@@ -1144,7 +1141,7 @@ async def list_models(
     url, headers = build_models_request(wire, base_url, api_key, host_header)
     reply = await _request("GET", url, headers=headers, transport=transport, timeout_seconds=timeout_seconds)
     logger.info("ai wire: %s GET %s -> %s", wire.value, httpx.URL(url).host, reply.status)
-    return parse_models_response(wire, _json_or_raise(reply))
+    return parse_models_response(wire, _json_or_raise(reply, wire, ai_listing_message))
 
 
 def positive_window(value):

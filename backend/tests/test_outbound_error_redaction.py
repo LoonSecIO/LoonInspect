@@ -37,7 +37,7 @@ TYPES = [
 
 def assert_private(error: str) -> None:
     assert SECRET not in error and FLEET not in error
-    assert "Check" in error
+    assert "check" in error.lower()
 
 
 @pytest.mark.parametrize(("kind", "auth"), TYPES)

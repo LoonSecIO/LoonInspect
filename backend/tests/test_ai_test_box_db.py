@@ -348,7 +348,7 @@ async def test_an_upstream_failure_is_reported_in_the_reply_and_the_attempt_is_o
     assert body["error"]["kind"] == "http_status"
     assert body["error"]["status"] == 500
     assert "HTTP 500" in body["error"]["message"]
-    assert "Check its availability and service logs" in body["error"]["message"]
+    assert "check the service's own log or status page" in body["error"]["message"]
     assert "Response body withheld" in body["error"]["message"]
     rows = await _ai_rows(db)
     assert len(rows) == len(endpoint.requests) == 1
@@ -472,8 +472,8 @@ async def test_a_listing_failure_is_reported_not_raised(client, db, clean, endpo
     assert body["error"]["kind"] == "http_status"
     assert body["error"]["status"] == 401
     assert "HTTP 401" in body["error"]["message"]
-    assert "rejected authentication" in body["error"]["message"]
-    assert "Check the saved key and its expiry" in body["error"]["message"]
+    assert "did not accept the API key" in body["error"]["message"]
+    assert "expired or been revoked" in body["error"]["message"]
     assert "Response body withheld" in body["error"]["message"]
     assert str(endpoint.requests[0].url) == "https://api.anthropic.com/v1/models?limit=500"
     assert endpoint.requests[0].headers["x-api-key"] == KEY
