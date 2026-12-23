@@ -6948,7 +6948,8 @@ beside each status here.
    cut off, within three minutes of the question (step 4). The page keeps one run for this
    browser, the last one asked from it, and lists no others
    ([KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §12). While the switch is off the address says
-   *Ask is off* and asks LoonInspect nothing.
+   *Ask is off* and asks LoonInspect nothing about a run. In a release that offers standing orders
+   it still shows a person the ones they keep (§57 step 10).
 
 **AJ.** An agent's run ended *Stopped: an unexpected error in LoonInspect*; or a run reads as
 running more than three minutes after its question, after a read of it. Report these (§8):
@@ -6972,7 +6973,8 @@ caller's own list (`GET`), renew (`POST …/{id}/renew`), delete (`DELETE …/{i
 findings (`GET …/{id}/findings`), and for an administrator the list of every order (`GET …/all`)
 and the stop (`POST …/{id}/stop`). A refusal carries one sentence in `detail` and that sentence's
 word in `reason`, as §56's do. The sentences below are the product's own, and the status and the
-word are beside each. No page of this build uses these routes. While **Standing orders** is on,
+word are beside each. The Ask page uses all seven in a release that offers standing orders (step 10),
+and none in this one. While **Standing orders** is on,
 the standing orders' worker asks each active order's question again every 24 hours as the person
 who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
 
@@ -7136,12 +7138,34 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    for each order it ended, in that order's own organization, under the `system` actor, with
    `reason: account_disabled` and `author_account_id`; the account's own `account.disabled` is
    in its home. A record in another organization carries the disable's `request_id`, and no
-   `ip` or `user_agent`. An entry that cannot be written leaves `audit write failed`, with `audit_action`
-   `agent.order.stopped`, in the container log, and the disable and its stops stand. None holds a
-   question, an answer or a value.
+   `ip` or `user_agent`. When an entry cannot be written the disable and its stops stand. The container
+   log has `audit write failed`, with `audit_action` `agent.order.stopped`, when the file could not
+   be opened, and `--- Logging error ---` with the system's reason when the volume is full. No entry
+   holds a question, an answer or a value.
    A refusal writes no entry, and neither does a second stop. The worker writes
    `agent.order.paused` when it pauses an order, under the `system` actor, with the same
    `target_type` and `target_id`: `reason` is `no_checked_answer` or the word its run's grant was
    refused with, beside `author_account_id` and the `run_id` of the run that missed or was not
    started. An order's runs have their own `agent.run.started` and `agent.run.ended` entries,
    under the `system` actor, naming the order (§55 step 11).
+10. **On the Ask page.** A release that offers standing orders shows them at **Ask** (`/ask`). This
+    one shows nothing of them there. The page shows LoonInspect's sentences above as they are sent,
+    and in German its own translation.
+    - **Keep** is under a checked answer, as *Ask this every day*, while that answer is less than 15
+      minutes old and the **Standing orders** switch is on. It is not under a run that ended another
+      way. An answer that an order was kept from, or that an order's last run gave, says *This
+      question is one of your standing orders.* instead.
+    - *Your standing orders* is under the question box, with each order's state, its findings,
+      **Renew for 30 days** and **Delete**. **Renew** is missing from a stopped order, and from every
+      order while one of step 2's switches is off. The orders can still be read and deleted then.
+      With **Ask** off the menu has no Ask entry: open `/ask` by its address.
+    - *Every standing order in this organization* is below that, folded, for whoever may change
+      feature flags. It is read when it is opened. **Stop** is there and nowhere else.
+    - *Due since … and not asked yet. This organization's standing orders may have used their model
+      budget…*: an order more than an hour past its time that LoonInspect gave no reason for. The
+      consent and the AI card leave no reason on the order: read the log line of step 7.
+    - *LoonInspect did not answer, so this page does not know whether that was done…*: a press got no
+      reply. Read the list again before pressing once more. A second keep of the same answer is
+      refused (`already_kept`), so it cannot make two orders.
+    - The lists are read when the page opens and after a press, and never on a clock. Reload the page
+      to see a run that ended since.

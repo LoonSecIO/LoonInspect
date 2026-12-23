@@ -8,14 +8,21 @@
 // - It never stops a run by leaving, and never asks a question again on its own.
 // - The only thing it takes from a response and sends back is a run's id, checked to be a UUID.
 // - Everything is keyed by the account and the organization. A change of either starts it empty.
+// - The page asks the agent's switch itself. Off, Ask is closed and says so, and what a person keeps
+//   (`StandingOrders.tsx`) is still theirs to read and delete under it, as the server allows.
+// - A build that does not offer standing orders (`offered.ts`) shows nothing of them anywhere here.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { isRunId, QUESTION_MAX, RUN_SECONDS, type AgentRun, type Read, type Refused } from "@/features/ask/api";
 import { ownWord } from "@/features/ask/copy";
+import { KeepOrder } from "@/features/ask/KeepOrder";
+import { STANDING_ORDERS_OFFERED } from "@/features/ask/offered";
 import { Refusal, RunView } from "@/features/ask/RunView";
+import { StandingOrders } from "@/features/ask/StandingOrders";
 import { Untrusted } from "@/features/ask/Untrusted";
 import { useAgentRun, useRememberedRun, useStartRun, type AgentRunState } from "@/features/ask/useAgentRun";
+import { RequireFlag } from "@/features/auth/RequireFlag";
 import { useAuthStore } from "@/features/auth/store";
 import { useFlagGate } from "@/features/settings/flagStore";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -161,7 +168,7 @@ function Watching({ runId, accountId, organizationId, seed, focusFrom, onEnded }
   useEffect(() => {
     if (ended) onEnded(ended);
   }, [ended, onEnded]);
-  return <RunView state={state} focusFrom={focusFrom} />;
+  return <RunView state={state} focusFrom={focusFrom} keep={STANDING_ORDERS_OFFERED && ended && <KeepOrder run={ended} organizationId={organizationId} skew={state.skew} />} />;
 }
 
 // --- The page -----------------------------------------------------------------------------------------
@@ -221,7 +228,10 @@ function Ask({ accountId, organizationId, runId }: Who & { runId: string | undef
         {said && runId !== undefined && said.runId.toLowerCase() === runId.toLowerCase() && <Untrusted text={said.words} />}
       </p>
       {runId === undefined ? (
-        <Empty accountId={accountId} organizationId={organizationId} form={form} onStarted={onStarted} onStillRunning={onStillRunning} />
+        <>
+          <Empty accountId={accountId} organizationId={organizationId} form={form} onStarted={onStarted} onStillRunning={onStillRunning} />
+          {STANDING_ORDERS_OFFERED && <StandingOrders organizationId={organizationId} />}
+        </>
       ) : isRunId(runId) ? (
         <Watching
           key={runId}
@@ -243,6 +253,7 @@ export function AskPage() {
   const { runId } = useParams();
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
+  const gate = useFlagGate("agent");
   const who = user?.tenant ? `${user.id}:${user.tenant.id}` : null;
   // A run's address belongs to the account and organization it was opened as. When either changes
   // under an open page, the page starts again empty: the run is not asked for as someone else.
@@ -254,5 +265,13 @@ export function AskPage() {
   }, [moved, runId, navigate]);
 
   if (!user?.tenant) return null;
+  if (gate !== "on") {
+    return (
+      <div className="space-y-6">
+        <RequireFlag flag="agent" />
+        {STANDING_ORDERS_OFFERED && gate !== "loading" && <StandingOrders key={who} organizationId={user.tenant.id} />}
+      </div>
+    );
+  }
   return <Ask key={who} accountId={user.id} organizationId={user.tenant.id} runId={moved ? undefined : runId} />;
 }

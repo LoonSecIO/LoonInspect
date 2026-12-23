@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** The Ask page through the product's own route table: the guards in front of it, the empty page, a
- *  start and each way it is refused, the way back to a run, and a change of organization.
+ *  start and each way it is refused, the way back to a run, a change of organization, and where a
+ *  person's standing orders sit on it.
  *
  *  Nothing of the page is stubbed. Requests are answered by a stand-in for `fetch`, so each test
  *  says what the page sent. Each response is from fixtures.ts, which says where each came from. */
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRun } from "@/features/ask/api";
 import { askEnglish, askGerman } from "@/features/ask/copy";
 import { AGENT_OFF_PART_WAY, ANSWERED_COUNT, ENDED_BY_WORD, OWN_RUN_GOING, REFUSALS, RUNNING, SECOND_FACTOR_OWED_AT_SIGN_IN } from "@/features/ask/fixtures";
+import { NOW, ORDERS } from "@/features/ask/orderFixtures";
 import { ACCOUNT, ADMINISTRATOR, ORGANIZATION, OTHER_ORGANIZATION, READER, signIn } from "@/features/ask/testing";
 import { useAuthStore } from "@/features/auth/store";
 import { useFeatureFlagStore } from "@/features/settings/flagStore";
@@ -22,6 +24,13 @@ import { AppRoutes } from "@/routes";
 // so the only requests are the page's, and the route's own row and guards are the product's.
 vi.mock("@/features/auth/RequireAuth", async () => ({ RequireAuth: (await import("react-router")).Outlet }));
 vi.mock("@/App", async () => ({ App: (await import("react-router")).Outlet }));
+// Whether the build offers standing orders. These tests say it does, except where one says it does not.
+const build = vi.hoisted(() => ({ offered: true }));
+vi.mock("@/features/ask/offered", () => ({
+  get STANDING_ORDERS_OFFERED() {
+    return build.offered;
+  }
+}));
 
 interface Sent {
   method: string;
@@ -34,6 +43,10 @@ interface Reply {
   body: unknown;
 }
 const sent: Sent[] = [];
+/** What the page asked of the standing orders' routes. Apart from `sent`, which is everything else. */
+const ofOrders: Sent[] = [];
+/** The person's own orders, and what a keep is answered with. None is kept unless a test says so. */
+let orders: Reply | Promise<Reply>;
 let server: (request: Sent) => Reply | Promise<Reply>;
 const toAgent = () => sent.filter((request) => request.path.startsWith("/api/agent")).map((request) => `${request.method} ${request.path}`);
 const noReply = (): Promise<Reply> => Promise.reject(new TypeError("Failed to fetch"));
@@ -85,6 +98,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(Date.parse(RUNNING.askedAt) + 1000);
   sent.length = 0;
+  ofOrders.length = 0;
+  orders = { status: 200, body: { orders: [] } };
   server = () => ({ status: 500, body: { detail: "The test answered nothing here." } });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const request: Sent = {
@@ -93,8 +108,9 @@ beforeEach(() => {
       headers: { ...(init.headers as Record<string, string>) },
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     };
-    sent.push(request);
-    const { status, body } = await server(request);
+    const aboutOrders = request.path.startsWith("/api/agent/orders");
+    (aboutOrders ? ofOrders : sent).push(request);
+    const { status, body } = await (!aboutOrders ? server(request) : request.path.endsWith("/findings") ? { status: 200, body: { findings: [] } } : orders);
     return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   });
   document.cookie = "loon_csrf=token-1";
@@ -117,11 +133,28 @@ describe("where the page sits", () => {
     expect(box()).toBeTruthy();
   });
 
-  it.each(["/ask", `/ask/${RUNNING.id}`])("flag off at %s: says Ask is off, with the ruled sentence, and asks the server nothing", async (path) => {
+  it.each(["/ask", `/ask/${RUNNING.id}`])("flag off at %s: says Ask is off, with the ruled sentence, and asks the server nothing of a run", async (path) => {
     open(path, { flags: ["ai_features"] });
     await settle();
     expect(screen.getByRole("heading", { level: 1, name: "Ask is off" })).toBeTruthy();
     expect(screen.getByText(REFUSALS.agent_off.body.detail)).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(sent).toEqual([]);
+    // A person's own orders are asked for, and with none kept nothing is said of them.
+    expect(ofOrders.map(({ method, path: asked }) => `${method} ${asked}`)).toEqual(["GET /api/agent/orders"]);
+    expect(screen.queryByText(askEnglish.orders.title)).toBeNull();
+  });
+
+  it.each(["/ask", `/ask/${RUNNING.id}`])("flag off at %s: what a person keeps is under it, to read and to delete", async (path) => {
+    orders = { status: 200, body: { orders: [ORDERS.ANSWERED] } };
+    open(path, { flags: ["ai_features", "agent_standing_orders"] });
+    await settle();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((one) => one.textContent)).toEqual(["Ask is off"]);
+    expect(screen.getByRole("heading", { level: 2, name: askEnglish.orders.title })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: ORDERS.ANSWERED.question })).toBeTruthy();
+    expect(screen.getByText(askEnglish.orders.untilOn)).toBeTruthy();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Leave", askEnglish.orders.delete].sort((one) => (one === "Leave" ? 1 : -1)));
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
     expect(sent).toEqual([]);
@@ -135,21 +168,27 @@ describe("where the page sits", () => {
     open("/ask", { flags: [], locale: "de" });
     expect(screen.getByRole("heading", { level: 1, name: "Fragen ist aus" })).toBeTruthy();
     expect(screen.getByText(askGerman.refusals.agent_off)).toBeTruthy();
+    // Whoever may change flags can still see and stop every order.
+    expect(screen.getByText(askGerman.orders.everyTitle)).toBeTruthy();
     await settle();
     expect(sent).toEqual([]);
   });
 
-  it("flags that could not be read are not reported as off, and nothing is asked", async () => {
+  it("flags that could not be read are not reported as off, and nothing is asked of a run", async () => {
+    orders = { status: 200, body: { orders: [ORDERS.ANSWERED] } };
     open("/ask", { flags: "failed" });
     await settle();
     expect(screen.getByRole("heading", { level: 1, name: en.flagGate.unreadableTitle })).toBeTruthy();
     expect(screen.queryByText("Ask is off")).toBeNull();
+    expect(screen.getByRole("heading", { level: 3, name: ORDERS.ANSWERED.question })).toBeTruthy();
+    expect(screen.queryByText(askEnglish.orders.untilOn)).toBeNull();
     expect(sent).toEqual([]);
     cleanup();
+    ofOrders.length = 0;
     open(`/ask/${RUNNING.id}`, { flags: "loading" });
     await settle();
     expect(screen.getByRole("status").textContent).toBe(en.flagGate.checking);
-    expect(sent).toEqual([]);
+    expect([...sent, ...ofOrders]).toEqual([]);
   });
 
   it("an account without device:read is told it has no access, flag or no flag, and nothing is asked", async () => {
@@ -161,7 +200,7 @@ describe("where the page sits", () => {
       expect(screen.queryByRole("textbox")).toBeNull();
       cleanup();
     }
-    expect(sent).toEqual([]);
+    expect([...sent, ...ofOrders]).toEqual([]);
   });
 });
 
@@ -842,5 +881,111 @@ describe("German, across the page's states", () => {
     expect(en.nav.ask).toBe("Ask");
     expect(de.flagGate.areas.agent).toEqual({ offTitle: "Fragen ist aus", offDescription: askGerman.refusals.agent_off });
     expect(en.flagGate.areas.agent).toEqual({ offTitle: "Ask is off", offDescription: REFUSALS.agent_off.body.detail });
+  });
+});
+
+describe("standing orders on the page", () => {
+  const ON = ["agent", "ai_features", "agent_standing_orders"];
+  const asked = () => ofOrders.map(({ method, path }) => `${method} ${path}`);
+
+  it("sit under the question box on the empty page, and the administrator's list under them", async () => {
+    signIn(ADMINISTRATOR);
+    orders = { status: 200, body: { orders: [ORDERS.ANSWERED] } };
+    open("/ask", { flags: ON });
+    await settle();
+    const yours = screen.getByRole("heading", { level: 2, name: askEnglish.orders.title });
+    expect(box().compareDocumentPosition(yours) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(yours.compareDocumentPosition(screen.getByText(askEnglish.orders.everyTitle)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The administrator's list is folded, so it was not asked for.
+    expect(asked()).toEqual(["GET /api/agent/orders", `GET /api/agent/orders/${ORDERS.ANSWERED.id}/findings`]);
+  });
+
+  it("offer to keep a question under its answer and nowhere before it, for the organization shown, and lead back to the list", async () => {
+    vi.setSystemTime(Date.parse(NOW));
+    const run: AgentRun = { ...ANSWERED_COUNT, id: RUNNING.id, askedAt: "2026-12-22T11:58:00Z", endedAt: "2026-12-22T11:59:00Z" };
+    let ended = false;
+    server = () => ({ status: 200, body: ended ? run : { ...RUNNING, askedAt: run.askedAt } });
+    open(`/ask/${RUNNING.id}`, { flags: ON });
+    await settle();
+    expect(screen.queryByText(askEnglish.orders.keepTitle)).toBeNull();
+    expect(ofOrders).toEqual([]);
+    ended = true;
+    await pass(2000);
+    const offer = screen.getByRole("heading", { name: askEnglish.orders.keepTitle });
+    // After the facts, before how it was answered.
+    expect(screen.getByRole("heading", { name: askEnglish.facts }).compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(offer.compareDocumentPosition(document.querySelector("summary") as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    orders = { status: 201, body: { ...ORDERS.FRESH, fromRunId: run.id, question: run.question } };
+    fireEvent.click(screen.getByRole("button", { name: askEnglish.orders.keep }));
+    await settle();
+    expect(ofOrders.at(-1)).toMatchObject({ method: "POST", body: { runId: run.id } });
+    expect(ofOrders.at(-1)?.headers["X-Expected-Tenant-ID"]).toBe(ORGANIZATION);
+    orders = { status: 200, body: { orders: [ORDERS.FRESH] } };
+    fireEvent.click(screen.getByRole("link", { name: askEnglish.orders.seeYours }));
+    await settle();
+    expect(address()).toBe("/ask");
+    expect(document.activeElement?.textContent).toBe(askEnglish.orders.title);
+    expect(screen.getByRole("heading", { level: 3, name: ORDERS.FRESH.question })).toBeTruthy();
+  });
+
+  it.each([ON, []])("start again empty when the account or the organization changes, with the switches %j", async (...flags) => {
+    orders = { status: 200, body: { orders: [ORDERS.ANSWERED] } };
+    open("/ask", { flags });
+    await settle();
+    expect(screen.getByText(ORDERS.ANSWERED.question)).toBeTruthy();
+    let answer: (reply: Reply) => void = () => {};
+    orders = new Promise<Reply>((resolve) => (answer = resolve));
+    act(() => void signIn(READER, OTHER_ORGANIZATION));
+    await settle();
+    expect(screen.queryByText(ORDERS.ANSWERED.question)).toBeNull();
+    expect(ofOrders.at(-1)).toMatchObject({ method: "GET", path: "/api/agent/orders" });
+    expect(ofOrders.at(-1)?.headers["X-Expected-Tenant-ID"]).toBe(OTHER_ORGANIZATION);
+    const before = ofOrders.length;
+    act(() => void signIn(READER, OTHER_ORGANIZATION, "account-2"));
+    await settle();
+    expect(ofOrders).toHaveLength(before + 1);
+    answer({ status: 200, body: { orders: [] } });
+    await settle();
+    expect(screen.queryByText(ORDERS.ANSWERED.question)).toBeNull();
+  });
+});
+
+describe("a build that does not offer standing orders", () => {
+  beforeEach(() => {
+    build.offered = false;
+    signIn(ADMINISTRATOR);
+    orders = { status: 200, body: { orders: [ORDERS.ANSWERED] } };
+  });
+  afterEach(() => {
+    build.offered = true;
+  });
+  /** No heading, button or sentence of theirs, and no request for one, whatever the server keeps. */
+  function nothingOfThem(): void {
+    for (const words of [askEnglish.orders.title, askEnglish.orders.everyTitle, askEnglish.orders.keepTitle, ORDERS.ANSWERED.question])
+      expect(screen.queryByText(words)).toBeNull();
+    expect(ofOrders).toEqual([]);
+  }
+
+  // A development build may have left the switch on, so it is tried on and off.
+  it.each([[["agent", "ai_features"]], [["agent", "ai_features", "agent_standing_orders"]]])("shows none on the empty page, with the switches %j", async (flags) => {
+    open("/ask", { flags });
+    await settle();
+    expect(box()).toBeTruthy();
+    nothingOfThem();
+  });
+
+  it("shows none while Ask is off", async () => {
+    open("/ask", { flags: ["ai_features", "agent_standing_orders"] });
+    await settle();
+    expect(screen.getByText(en.flagGate.areas.agent.offTitle)).toBeTruthy();
+    nothingOfThem();
+  });
+
+  it("offers no keep under an answer", async () => {
+    server = () => ({ status: 200, body: ANSWERED_COUNT });
+    open(`/ask/${ANSWERED_COUNT.id}`, { flags: ["agent", "ai_features", "agent_standing_orders"] });
+    await settle();
+    expect(screen.getByText(ANSWERED_COUNT.question)).toBeTruthy();
+    nothingOfThem();
   });
 });

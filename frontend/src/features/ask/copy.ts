@@ -9,6 +9,8 @@
 // server sends beside it, so the English can never differ from the backend's. German has no such
 // label, so it keeps one for each word; a word it does not know falls back to the server's.
 
+import { ordersEnglish, ordersGerman } from "@/features/ask/ordersCopy";
+
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** A word from a response, looked up in one of the page's tables by the table's own keys only. A word
@@ -127,6 +129,9 @@ export const askEnglish = {
   },
 
   outcomeWords: {} as Record<string, string>,
+
+  // Standing orders, in a file of their own.
+  orders: ordersEnglish,
 };
 
 export type AskCopy = typeof askEnglish;
@@ -268,4 +273,6 @@ export const askGerman: AskCopy = {
     stopped: "Von der fragenden Person gestoppt",
     interrupted: "Unterbrochen: LoonInspect wurde beendet, bevor der Lauf endete",
   },
+
+  orders: ordersGerman,
 };

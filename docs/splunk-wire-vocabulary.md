@@ -654,7 +654,8 @@ that a person keeps. Four are written by a person's request, and the fifth by th
 the question again. Each is written once, after its write has committed: `agent.order.created`
 when a person keeps an answered run as an order, `agent.order.renewed` when its author gives it
 another 30 days, `agent.order.stopped` when an administrator stops it, and `agent.order.deleted`
-when its author deletes it and its findings with it. The actor is the account that pressed.
+when its author deletes it and its findings with it. The actor is the account that pressed, except
+in the second form of `agent.order.stopped`, below.
 `target_type` is `agent_order` and `target_id` is the order's UUID.
 
 `agent.order.created` carries `run_id` (the UUID of the run the order was kept from), `expires_at`
@@ -663,6 +664,13 @@ when its author deletes it and its findings with it. The actor is the account th
 `agent.order.stopped` carries `reason`, which is `administrator`, and `author`, the email of the
 account that kept the order as it stood at the keep or the last renewal. `agent.order.deleted`
 carries nothing beside its target.
+
+`agent.order.stopped` has a second form, written when an administrator disables the account that
+kept the order: one entry for each order that ends, in the trail of the order's own organization.
+Its actor is the `system` actor of that organization, so `actor_id` is null. `reason` is
+`account_disabled`, and `author_account_id` takes the place of `author`. In an organization other
+than the one the administrator acted in it carries no `ip` and no `user_agent`. Its `request_id`
+is the one on the `account.disabled` entry.
 
 `agent.order.paused` (ruled 2026-12-20) is written by the standing orders' worker when it pauses
 an order, once, after the pause has committed. Its actor is the `system` actor of the order's
