@@ -64,6 +64,8 @@ const AI_FLAG = "ai_features";
 /** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
  *  margin is the pinned header's height as measured. */
 const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
+/** How long a link's part is held in place while the page fills in. */
+const SETTLE_MS = 5000;
 
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
@@ -161,22 +163,25 @@ export function AISettingsPage() {
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
 
   // A link can name a part of this page. The browser looked for it before the page drew it, so the page
-  // goes there itself. The cards above fill in as their reads land and push the heading down, so it is
-  // brought back each time the page changes size, until the person does anything of their own.
+  // goes there itself. The cards above fill in as their reads land, and a notice can join the pinned header,
+  // so the heading is brought back each time the window's content changes size. That ends when the person does
+  // anything of their own, and after SETTLE_MS for one who moves without a key, a wheel or a pointer, as a
+  // screen reader can.
   const { hash } = useLocation();
-  const page = useRef<HTMLElement>(null);
   useEffect(() => {
     const part = PARTS.find(id => hash === `#${id}`);
     const heading = part && document.getElementById(part);
-    if (!heading || !page.current) return;
+    if (!heading) return;
     heading.focus({ preventScroll: true });
     const settle = new ResizeObserver(() => heading.scrollIntoView({ block: "start" }));
-    settle.observe(page.current); // Its first call comes at once, with the size as it is.
+    settle.observe(document.body); // Its first call comes at once, with the size as it is.
     const stop = () => settle.disconnect();
+    const timer = window.setTimeout(stop, SETTLE_MS);
     const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const move of moves) window.addEventListener(move, stop, { once: true, passive: true });
     return () => {
       stop();
+      window.clearTimeout(timer);
       for (const move of moves) window.removeEventListener(move, stop);
     };
   }, [hash]);
@@ -614,7 +619,7 @@ export function AISettingsPage() {
   }
 
   return (
-    <section ref={page} className="space-y-6">
+    <section className="space-y-6">
       <div>
         <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.ai.title}</h1>

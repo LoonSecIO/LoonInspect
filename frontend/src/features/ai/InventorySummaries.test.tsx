@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -87,6 +87,19 @@ describe("inventory summary presentation and API", () => {
       ].join(""));
       cleanup();
     }
+  });
+  it("tells the page that Automatic is offered, not offered, or could not be read and so may be saved (#1248)", async () => {
+    const told = async (answer: Promise<unknown>) => {
+      const onAutomatic = vi.fn();
+      vi.mocked(apiRequest).mockReturnValueOnce(answer);
+      render(<LocaleProvider><InventorySummarySettings saved={{}} offered={["apple_fm"]} openConnection={() => {}} onAutomatic={onAutomatic} /></LocaleProvider>);
+      await act(async () => {});
+      cleanup();
+      return onAutomatic.mock.lastCall;
+    };
+    expect(await told(Promise.resolve({ ...options, eligibleServices: ["apple_fm"] }))).toEqual([false]);
+    expect(await told(Promise.resolve({ ...options, eligibleServices: ["apple_fm", "openai_compatible"] }))).toEqual([true]);
+    expect(await told(Promise.reject(new Error("down")))).toEqual([true]);
   });
   it("reads eligibility again when the Apple requirements pass, and drops a load error once a read succeeds", async () => {
     vi.mocked(apiRequest)

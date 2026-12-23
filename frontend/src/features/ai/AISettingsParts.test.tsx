@@ -52,14 +52,28 @@ it.each([["en", en], ["de", de]] as const)("lists its three parts at the top, ea
   expect([brought, document.activeElement]).toEqual([[], document.body]); // An address that names no part moves nothing.
 });
 
-it.each(PARTS)("opens on %s, and brings it back when the cards above it fill in, until the person moves", async (id) => {
+it.each([
+  ["inventory-summaries", () => fireEvent.keyDown(document.activeElement!, { key: "Tab" })],
+  ["explain-this", () => fireEvent.wheel(document.body)],
+  ["ai-endpoint", () => fireEvent.pointerDown(document.body)]
+] as const)("opens on %s, and brings it back when the cards above it fill in, until the person moves", async (id, move) => {
   await open(`/settings/ai#${id}`);
   expect(document.activeElement).toBe(document.getElementById(id));
   expect(brought).toEqual([top(id)]);
   watching.forEach(call => call());
   expect(brought).toEqual([top(id), top(id)]);
-  fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+  move();
   expect(watching).toHaveLength(0);
+});
+
+it("lets go by itself, for a person whose screen reader moves without a key or a pointer", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await open("/settings/ai#ai-endpoint");
+  act(() => { vi.advanceTimersByTime(4999); });
+  expect(watching).toHaveLength(1);
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(watching).toHaveLength(0);
+  vi.useRealTimers();
 });
 
 it("follows a link to another part, and lets go of the first", async () => {

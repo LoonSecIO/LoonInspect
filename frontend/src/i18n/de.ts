@@ -2876,7 +2876,7 @@ export const de: Translations = {
     },
     title: "KI",
     description:
-      "Verbinden Sie die Modelldienste, die LoonInspects KI-Funktionen verwenden, und richten Sie Inventar-Zusammenfassungen und „Erklären“ ein. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
+      "Verbinden Sie die Modelldienste, auf die LoonInspects KI-Funktionen zugreifen, und richten Sie Inventar-Zusammenfassungen und „Erklären“ ein. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
     onThisPage: "Auf dieser Seite",
     parts: {
       "inventory-summaries":
