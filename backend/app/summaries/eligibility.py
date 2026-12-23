@@ -47,7 +47,20 @@ class Target:
         return str(ip), url.port or (443 if url.scheme == "https" else 80)
 
 
-async def _target(config: SavedConfig) -> Target | None:
+def _unresolved(exc: ValueError) -> bool:
+    """The name does not resolve right now. That is an outage, where a public address is a refusal."""
+    return isinstance(exc.__cause__, OSError)
+
+
+async def name_is_down(url: str) -> bool:
+    try:
+        await pinned_address(url)
+    except ValueError as exc:
+        return _unresolved(exc)
+    return False
+
+
+async def _target(config: SavedConfig, held: Target | None = None) -> Target | None:
     if config.provider not in (Provider.apple_fm, Provider.openai_compatible):
         return None
     provider = Provider(config.provider)
@@ -60,7 +73,15 @@ async def _target(config: SavedConfig) -> Target | None:
         # every DNS result to be private, and pins the chosen address for the call.
         if urlsplit(base).port == 0:
             return None
-        connect_ip = await pinned_address(base)
+        try:
+            connect_ip = await pinned_address(base)
+        except ValueError as exc:
+            # A failed lookup names no other address. A call in progress stays pinned to the
+            # private one checked when it was reserved, as long as its card is unedited.
+            card = (config.service_id, config.updated_at, base)
+            if not (_unresolved(exc) and held and card == (held.config.service_id, held.config.updated_at, held.base)):
+                raise
+            connect_ip = held.connect_ip
     except (HTTPException, ValueError, OSError):
         # Unknown legacy reach, invalid URL, unresolvable or non-private address.
         # One refused card must not suppress another valid service.
@@ -72,8 +93,10 @@ async def _target(config: SavedConfig) -> Target | None:
     return Target(provider, config, wire, base, destination, host, connect_ip)
 
 
-async def eligible_targets(db: AsyncSession) -> tuple[Target, ...]:
+async def eligible_targets(db: AsyncSession, *, held: Target | None = None) -> tuple[Target, ...]:
     """Return one eligible card per address, in the existing saved-card order.
+
+    `held` is the target of a call in progress, for the checks made during that call.
 
     Never cache this decision across save, dispatch or publication. Scalar column
     reads also see consent withdrawal and card edits outside this session.
@@ -82,7 +105,7 @@ async def eligible_targets(db: AsyncSession) -> tuple[Target, ...]:
         return ()
     distinct: dict[tuple[str, int], Target] = {}
     for config in await list_configs(db):
-        target = await _target(config)
+        target = await _target(config, held)
         if target is not None:
             distinct.setdefault(target.address, target)
     return tuple(distinct.values())

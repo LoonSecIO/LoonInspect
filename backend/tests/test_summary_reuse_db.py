@@ -121,6 +121,41 @@ async def test_mac_queues_unstarted_work_until_a_local_listener_is_available(sum
     assert [tuple(row) for row in results] == [("completed", "openai_compatible", 1)] * 2
 
 
+async def test_a_stored_answer_does_not_wait_behind_jobs_no_service_can_take(summary_db, monkeypatch):
+    db, tenant = summary_db
+    await db.execute(update(Settings).values(automatic=True, interval_seconds=0))
+    await db.commit()
+    available = True
+
+    async def listening(address, port):
+        return available
+
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+    monkeypatch.setattr(host_detect, "listening_in_this_account", listening)
+
+    def reply(request):
+        assert available, "nothing is listening"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome changed version."}}]})
+
+    transport = httpx.MockTransport(reply)
+    for device in ("1", "2"):
+        await emit(db, snapshot(), device=device)
+    await collect(db)
+    await emit(db, snapshot(version="2"))
+    await collect(db)
+    assert await work_one(tenant, transport=transport)
+    available = False
+    for version in ("3", "4"):
+        await emit(db, snapshot(version=version))
+        await collect(db)
+    same = await emit(db, snapshot(version="2"), device="2")
+    await collect(db)
+    await asyncio.gather(service.drain(tenant, transport=transport), service.drain(tenant, transport=transport))
+    rows = (await db.execute(select(Job.source_id, Job.status, Job.attempts).order_by(Job.created_at, Job.id))).all()
+    assert [status for _, status, _ in rows] == ["completed", "pending", "pending", "cached"]
+    assert (rows[-1].source_id, rows[-1].attempts) == (same, 0)
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 async def test_pinned_retries_do_not_end_the_pass_while_another_service_is_free(summary_db, monkeypatch, workers):
     db, tenant = summary_db

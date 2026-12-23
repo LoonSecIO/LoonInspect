@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import and_, delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -18,9 +18,10 @@ from app.api.ai import judged_endpoint
 from app.changes.derive import load_policy
 from app.core import apple_requirements
 from app.core.ai import AIFeaturesDisabled, AIRefused, ai_features_enabled, require_ai
-from app.core.ai_configs import get_config, saved_config
+from app.core.ai_configs import get_config, list_configs, saved_config
 from app.core.ai_usage import accepted, interrupt_attempts, prune, queue_event, recorder
 from app.core.auth import as_utc
+from app.core.database import session_for_tenant
 from app.core.ollama import hold_memory_limit, is_ollama, select_model, sibling_key, unload_finished
 from app.core.outbound_errors import is_connection_refused
 from app.core.outbox import enqueue_event
@@ -36,7 +37,7 @@ from app.models.schema import InventorySummaryState as State
 from app.observations.history_capture import retain_summary
 from app.summaries import dispatch
 from app.summaries.diagnostics import REASONS, safe_exception
-from app.summaries.eligibility import eligible_targets
+from app.summaries.eligibility import eligible_targets, name_is_down
 from app.summaries.evidence import (
     EXTENSION_ATTRIBUTES,
     PROMPT_VERSION,
@@ -350,7 +351,7 @@ class _NoLongerEligible(Exception):
     """The job changed while waiting for a model slot or an answer."""
 
 
-async def _checked_targets(db, job, settings, *, reserve=False):
+async def _checked_targets(db, job, settings, *, reserve=False, held=None):
     await db.refresh(settings, with_for_update=reserve)
     if not settings.enabled or not await ai_features_enabled(db):
         raise _NoLongerEligible("disabled")
@@ -358,15 +359,24 @@ async def _checked_targets(db, job, settings, *, reserve=False):
         raise _NoLongerEligible("consent_missing")
     if not settings.automatic or automatic_key(settings) != job.config_key:
         raise _NoLongerEligible("configuration_changed")
-    targets = await eligible_targets(db)
+    targets = await eligible_targets(db, held=held)
     if now() >= as_utc(job.expires_at):
         raise _NoLongerEligible("expired")
     return targets
 
 
-async def _recheck(db, job, settings):
-    if not dispatch.still_eligible(job, await _checked_targets(db, job, settings)):
+async def _recheck(db, job, settings, held):
+    if not dispatch.still_eligible(job, await _checked_targets(db, job, settings, held=held)):
         raise _NoLongerEligible("configuration_changed")
+
+
+async def _only_its_name_is_down(db, job):
+    """A pinned retry whose card is unedited but does not resolve right now. That is an outage to wait
+    out: calling it a changed setting would send the administrator to look for an edit nobody made."""
+    for config in await list_configs(db):
+        if dispatch.on_same_card(job, config):
+            return await name_is_down(config.base_url)
+    return False
 
 
 async def _work_one(tenant_id, answered, transport):
@@ -382,10 +392,19 @@ async def _work_one(tenant_id, answered, transport):
                 twin.id != Job.id, twin.cache_key == Job.cache_key, twin.status == "processing", twin.next_attempt_at > clock
             )
         )
+        original = aliased(Job)
+        stored = and_(
+            Job.automatic,
+            Job.attempts == 0,
+            exists(
+                select(original.id).where(original.cache_key == Job.cache_key, original.status == "completed", original.automatic)
+            ),
+        )
         job = await db.scalar(
             select(Job)
             .where(Job.status.in_(("pending", "processing")), Job.next_attempt_at <= clock, ~competing)
-            .order_by(Job.created_at)
+            # An answer already stored needs no service, so it does not wait behind jobs that do.
+            .order_by(stored.desc(), Job.created_at)
             .with_for_update(skip_locked=True)
             .limit(1)
         )
@@ -413,6 +432,8 @@ async def _work_one(tenant_id, answered, transport):
                 raise _NoLongerEligible("configuration_changed")
             if now() >= as_utc(job.expires_at):
                 raise _NoLongerEligible("expired")
+            if job.provider != candidate.provider.value:
+                job.requested_model = job.reported_model = job.destination_id = None
             dispatch.pin_target(job, candidate)
             return card
 
@@ -426,9 +447,7 @@ async def _work_one(tenant_id, answered, transport):
             candidate = await dispatch.choose_target(db, job, targets, at, refused=refused)
             if candidate is None:
                 return None
-            card = await reserve(candidate)
-            job.requested_model = job.reported_model = job.destination_id = None
-            return candidate, card
+            return candidate, await reserve(candidate)
 
         target = None
         # An ambiguous failure, a prior build's retry or a recovered lease
@@ -462,8 +481,11 @@ async def _work_one(tenant_id, answered, transport):
                     await use_cache(db, job, cached, config=original.config)
                 return True
             try:
-                target = await dispatch.choose_target(db, job, targets, clock)
+                target = await dispatch.choose_target(db, job, targets, clock, unsent=can_move and job.attempts > 0)
             except dispatch.RouteChanged:
+                if await _only_its_name_is_down(db, job):
+                    await dispatch.defer_job(db, job, clock)
+                    return True
                 await finish(db, job, "dropped", reason="configuration_changed")
                 return True
             if target is None:
@@ -505,7 +527,10 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
     """At most one immediate change of service per worker turn, on the same job."""
 
     async def before_send():
-        await _recheck(db, job, settings)
+        # A session of its own. This runs inside the call's deadline, which may cancel it in the middle
+        # of a query, and on the job's session it would hold the job's row until the answer came back.
+        async with session_for_tenant(job.tenant_id) as fresh:
+            await _recheck(fresh, job, await fresh.scalar(select(Settings)), target)
 
     switched = False
     while True:
@@ -561,6 +586,8 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 return True
             model = selection["model"]
             if not model:
+                if target:
+                    dispatch.record_refusal(job, target, now())
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
                 return True
             if target:
@@ -646,19 +673,20 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 timeout_seconds=min(60, (as_utc(job.expires_at) - now()).total_seconds()),
                 **guard,
             )
-            if not target:
-                answered.update(ollama)
+            elapsed = int((time.monotonic() - start) * 1000)
             job.reported_model = result.model[:200] if result.model else None
-            answer = checked_reply(result.content, job.evidence["facts"])
-            job.latency_ms = int((time.monotonic() - start) * 1000)
             if target:
                 # The saved connection may have been edited while the inference was in flight.
                 try:
-                    await _recheck(db, job, settings)
+                    await _recheck(db, job, settings, target)
                 except _NoLongerEligible as exc:
                     await accepted(result, "expired" if str(exc) == "expired" else "skipped")
                     raise
-                answered.update(ollama)
+            # The model grew by this answer whether or not the reply below is usable.
+            answered.update(ollama)
+            answer = checked_reply(result.content, job.evidence["facts"])
+            job.latency_ms = elapsed
+            if target:
                 await finish(db, job, "completed", answer)
                 await accepted(result)
                 return True
@@ -714,11 +742,12 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
                 "inventory summary attempt failed; " + REASONS[reason], extra={"summary_id": str(job.id), "reason": reason}
             )
             refused = target is not None and reason == "unreachable" and is_connection_refused(exc.__cause__)
-            if refused:
+            if refused or (target is not None and dispatch.cannot_answer(exc)):
                 dispatch.record_refusal(job, target, now())
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
                 if alternative and refused:
-                    job.correlation = {**job.correlation, "refusedAttempts": job.attempts}
+                    refused_by = sorted({*job.correlation.get("refusedBy", ()), job.provider})
+                    job.correlation = {**job.correlation, "refusedAttempts": job.attempts, "refusedBy": refused_by}
                     if not switched:
                         try:
                             alternate = await alternative(target)
