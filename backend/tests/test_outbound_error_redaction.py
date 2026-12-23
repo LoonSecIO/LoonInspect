@@ -15,7 +15,13 @@ import pytest
 from app.ai.adapters import AdapterError, CompletionRequest, complete
 from app.ai.providers import Wire
 from app.core import sharing, submissions
-from app.core.outbound_errors import CONNECTION_REFUSED, NAME_NOT_RESOLVED, TLS_NOT_VERIFIED, transport_failure
+from app.core.outbound_errors import (
+    CONNECTION_REFUSED,
+    NAME_NOT_RESOLVED,
+    TLS_NOT_VERIFIED,
+    is_connection_refused,
+    transport_failure,
+)
 from app.core.outbox import _attempt_delivery, _elastic_bulk_error
 from app.models.schema import Destination, EventOutbox, SubmissionCase
 
@@ -88,6 +94,33 @@ def _raised(exc: Exception, cause: BaseException) -> Exception:
         raise exc from cause
     except Exception as caught:
         return caught
+
+
+async def test_closed_loopback_port_proves_a_refusal_through_httpx():
+    async with httpx.AsyncClient(trust_env=False) as client:
+        with pytest.raises(httpx.ConnectError) as caught:
+            await client.get(f"http://127.0.0.1:{_closed_port()}/")
+    assert is_connection_refused(caught.value)
+
+
+def test_routing_requires_every_connection_to_be_refused():
+    refused = ConnectionRefusedError()
+    assert is_connection_refused(_raised(httpx.ConnectError(SECRET), refused))
+    all_refused = ExceptionGroup("addresses", [refused, ConnectionRefusedError()])
+    assert is_connection_refused(_raised(httpx.ConnectError(SECRET), _raised(OSError(FLEET), all_refused)))
+    for other in (TimeoutError(), socket.gaierror(), ssl.SSLError(), ConnectionResetError(), OSError()):
+        mixed = ExceptionGroup("addresses", [refused, other])
+        assert not is_connection_refused(_raised(httpx.ConnectError(SECRET), _raised(OSError(FLEET), mixed)))
+        assert not is_connection_refused(_raised(httpx.ConnectError("Connection refused"), other))
+
+
+def test_refusal_words_or_unrelated_errors_cannot_change_service():
+    assert not is_connection_refused(None)
+    assert not is_connection_refused(httpx.ConnectError("Connection refused"))
+    assert not is_connection_refused(_raised(httpx.ReadError(SECRET), ConnectionRefusedError()))
+    next_error = httpx.ConnectError("second service")
+    next_error.__context__ = ConnectionRefusedError()
+    assert not is_connection_refused(next_error)
 
 
 @pytest.mark.parametrize(

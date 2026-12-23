@@ -3,6 +3,7 @@
 import socket
 import ssl
 
+import httpcore
 import httpx
 
 CONNECTION_REFUSED = "Connection refused. Check that the endpoint is running and its port is reachable."
@@ -59,6 +60,26 @@ def _behind(exc: BaseException) -> list[BaseException]:
             pending.extend(current.exceptions)
         pending.extend((current.__cause__, current.__context__))
     return found
+
+
+def is_connection_refused(exc: BaseException | None) -> bool:
+    """Only a confirmed TCP refusal on every dial permits a change of service.
+
+    Diagnostic text and implicit exception context can describe a previous attempt.
+    """
+    if not isinstance(exc, httpx.ConnectError):
+        return False
+    cause = exc.__cause__
+    if isinstance(cause, httpcore.ConnectError):
+        # The pool re-raises from None, but the original socket exception
+        # remains the sole argument to httpcore's ConnectError.
+        cause = cause.__cause__ or (cause.args[0] if len(cause.args) == 1 else None)
+    if type(cause) is OSError:
+        # AnyIO wraps a single OS error or groups the failures by address.
+        cause = cause.__cause__
+    if isinstance(cause, BaseExceptionGroup):
+        return cause.split(ConnectionRefusedError)[1] is None
+    return isinstance(cause, ConnectionRefusedError)
 
 
 def transport_failure(exc: httpx.HTTPError) -> str:
