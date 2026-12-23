@@ -115,6 +115,45 @@ async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summar
     assert (await summary_for(db, point))["reason"] == "expired"
 
 
+async def test_every_queued_summary_names_the_paused_service_and_its_error(summary_db):
+    from app.api.device_history import summary_for
+    from app.models.schema import DeviceHistoryPoint, InventorySummaryJob
+    from app.summaries import dispatch
+    from tests.test_summary_dispatch import target
+
+    db, _ = summary_db
+    clock = datetime.now(UTC)
+    jobs = [
+        InventorySummaryJob(
+            source_id=source,
+            expires_at=clock + timedelta(hours=1),
+            source_at=clock,
+            provider="automatic" if automatic else "apple_fm",
+            automatic=automatic,
+            config_key="key",
+            cache_key=str(source),
+            evidence={},
+            correlation={},
+            status="pending",
+        )
+        for source, automatic in ((201, True), (202, False))
+    ]
+    db.add_all(jobs)
+    await db.flush()
+    queued, manual = (DeviceHistoryPoint(source_id=job.source_id, summary_status="pending") for job in jobs)
+    assert (await summary_for(db, queued))["reason"] is None
+    dispatch.record_fault(jobs[0], target(), clock, "http_status")
+    # No worker has looked at this job yet. It waits for the same service as the head of the queue.
+    waiting = await summary_for(db, queued)
+    assert (waiting["status"], waiting["reason"]) == ("pending", "waiting_for_paused_service")
+    assert (waiting["provider"], waiting["cause"]) == ("openai_compatible", "http_status")
+    assert waiting["expiresAt"] == jobs[0].expires_at
+    untouched = await summary_for(db, manual)
+    assert (untouched["reason"], untouched["cause"]) == (None, None)
+    dispatch.record_answer(jobs[0], target())
+    assert (await summary_for(db, queued))["reason"] is None
+
+
 @pytest.mark.parametrize("waiting", [True, False], ids=["no-free-service", "never-picked-up"])
 async def test_expiry_preserves_the_cause_and_counts_one_drop(summary_db, monkeypatch, caplog, waiting):
     from app.api.device_history import summary_for
@@ -191,7 +230,7 @@ async def test_imported_service_expiry_survives_removing_the_job(admin, db, conn
         config_key="key",
         cache_key="key",
         evidence={},
-        correlation={"expiredWaitingForService": True},
+        correlation={"expiredWaitingForPausedService": True, "pausedProvider": "openai_compatible"},
         status="dropped",
         reason="expired",
     )
@@ -201,7 +240,10 @@ async def test_imported_service_expiry_survives_removing_the_job(admin, db, conn
     try:
         await import_retained(db)
         imported = await db.scalar(select(Point).where(Point.source_id == source_id))
-        assert imported.summary_reason == "expired_waiting_for_service"
+        assert (imported.summary_reason, imported.summary_provider) == (
+            "expired_waiting_for_paused_service",
+            "openai_compatible",
+        )
     finally:
         await db.delete(job)
         await db.commit()
@@ -211,7 +253,8 @@ async def test_imported_service_expiry_survives_removing_the_job(admin, db, conn
     response = await admin.get(url + "/point", params={"point": key})
     assert response.status_code == 200, response.text
     reopened = response.json()["summary"]
-    assert (reopened["status"], reopened["reason"]) == ("dropped", "expired_waiting_for_service")
+    assert (reopened["status"], reopened["reason"]) == ("dropped", "expired_waiting_for_paused_service")
+    assert reopened["provider"] == "openai_compatible"
     assert datetime.fromisoformat(reopened["expiresAt"]) == deadline
 
 

@@ -57,6 +57,15 @@ describe("device summary attribution and queue state (#1240)", () => {
     expect(Object.keys(historyGerman.summaryReasons).sort()).toEqual(Object.keys(copy.summaryReasons).sort());
   });
 
+  it.each(["en", "de"] as const)("names the paused service and its error on a waiting summary (%s)", async (locale) => {
+    language.locale = locale;
+    const words = locale === "de" ? historyGerman : copy;
+    await open(FOUND, { status: "pending", provider: "openai_compatible", text: null, reason: "waiting_for_paused_service", cause: "http_status" });
+    const line = screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(words.summaryReasons.waiting_for_paused_service));
+    expect(line.textContent).toMatch(/· OpenAI-(compatible|kompatibel): /);
+    expect(line.textContent).toContain(words.summaryReasons.http_status);
+  });
+
   it("names the service that failed, and none for work no service took", async () => {
     await open(FOUND, { status: "failed", provider: "openai_compatible", text: null, reason: "http_status" });
     const refused = (_: string, el: Element | null) => el?.tagName === "P" && !!el.textContent?.includes(copy.summaryReasons.http_status);

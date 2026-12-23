@@ -6,6 +6,7 @@ An expired worker lease is not evidence that the earlier call never left the pro
 
 from datetime import datetime, timedelta
 from ipaddress import ip_address
+from typing import NamedTuple
 from uuid import UUID
 
 from sqlalchemy import or_, select
@@ -25,10 +26,21 @@ _MAX_COOLDOWNS = 1024
 # Both drains share this process-local scheduling hint. Keep it independent
 # of the job's provider, which can change immediately after a refusal.
 _refused_until: dict[tuple[UUID, tuple[str, int]], datetime] = {}
-# The same kind of hint for a service that answers but cannot do the work: when it may be tried
-# again, and the pause that was. By route, so an edited card starts afresh.
-_faulty: dict[tuple[UUID, str], tuple[datetime, timedelta]] = {}
 _LONGEST_PAUSE = timedelta(minutes=5)
+
+
+class Fault(NamedTuple):
+    """A service that answers but cannot do the work: until when it is left alone, and what it answered."""
+
+    until: datetime
+    pause: timedelta
+    provider: str
+    reason: str
+
+
+# The same kind of hint. By route, so an edited card starts afresh. Device history reads it too, in this
+# same process, so that a queued summary can name the service and the error (`paused_service`).
+_faulty: dict[tuple[UUID, str], Fault] = {}
 
 
 def record_refusal(job, target, clock):
@@ -43,7 +55,7 @@ def record_refusal(job, target, clock):
     _refused_until[key] = clock + _REFUSAL_COOLDOWN
 
 
-def record_fault(job, target, clock):
+def record_fault(job, target, clock, reason):
     """Give no new job to a service that answered that it cannot do this work (`cannot_answer`). Returns the pause.
 
     Such an answer comes back in milliseconds and ends its job, so without a pause a misconfigured
@@ -51,11 +63,11 @@ def record_fault(job, target, clock):
     the pause, because each try costs a summary. An answer ends it (`record_answer`).
     """
     key = (job.tenant_id, _route(target))
-    _, last = _faulty.pop(key, (None, None))
-    pause = min(2 * last, _LONGEST_PAUSE) if last else _REFUSAL_COOLDOWN
+    last = _faulty.pop(key, None)
+    pause = min(2 * last.pause, _LONGEST_PAUSE) if last else _REFUSAL_COOLDOWN
     while len(_faulty) >= _MAX_COOLDOWNS:
         del _faulty[next(iter(_faulty))]
-    _faulty[key] = (clock + pause, pause)
+    _faulty[key] = Fault(clock + pause, pause, target.provider.value, reason)
     return pause
 
 
@@ -64,7 +76,13 @@ def record_answer(job, target):
 
 
 def paused(job, target, clock):
-    return clock < _faulty.get((job.tenant_id, _route(target)), (clock,))[0]
+    fault = _faulty.get((job.tenant_id, _route(target)))
+    return fault is not None and clock < fault.until
+
+
+def paused_service(tenant_id, clock):
+    """The service this tenant's queue is waiting out, the latest to fail if there are two, or None."""
+    return next((f for (tenant, _), f in reversed(_faulty.items()) if tenant == tenant_id and clock < f.until), None)
 
 
 def _cooling(job, target, clock):
