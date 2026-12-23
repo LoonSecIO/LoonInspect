@@ -57,6 +57,24 @@ describe("device summary attribution and queue state (#1240)", () => {
     expect(Object.keys(historyGerman.summaryReasons).sort()).toEqual(Object.keys(copy.summaryReasons).sort());
   });
 
+  it.each(["en", "de"] as const)("names the paused service and its error on a waiting summary (%s)", async (locale) => {
+    language.locale = locale;
+    const words = locale === "de" ? historyGerman : copy;
+    await open(FOUND, { status: "pending", provider: "openai_compatible", text: null, reason: "waiting_for_paused_service", cause: "http_status" });
+    const line = screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(words.summaryReasons.waiting_for_paused_service));
+    expect(line.textContent).toMatch(/· OpenAI-(compatible|kompatibel): /);
+    expect(line.textContent).toContain(words.summaryReasons.http_status);
+  });
+
+  it("names the service that failed, and none for work no service took", async () => {
+    await open(FOUND, { status: "failed", provider: "openai_compatible", text: null, reason: "http_status" });
+    const refused = (_: string, el: Element | null) => el?.tagName === "P" && !!el.textContent?.includes(copy.summaryReasons.http_status);
+    expect(screen.getByText(refused).textContent).toContain("· OpenAI-compatible");
+    cleanup();
+    await open(FOUND, { status: "failed", provider: "automatic", text: null, reason: "http_status" });
+    expect(screen.getByText(refused).textContent).not.toContain("·");
+  });
+
   it("does not guess a missing service or model on a legacy answer", async () => {
     await open(FOUND, { status: "completed", provider: null, text: "A change.", reason: null });
     expect(screen.getByText(copy.advisory).textContent).toBe(copy.advisory);
@@ -69,6 +87,10 @@ describe("device summary attribution and queue state (#1240)", () => {
     ["de", "dropped", "expired"],
     ["en", "dropped", "expired_waiting_for_service"],
     ["de", "dropped", "expired_waiting_for_service"],
+    ["en", "pending", "waiting_for_paused_service"],
+    ["de", "pending", "waiting_for_paused_service"],
+    ["en", "dropped", "expired_waiting_for_paused_service"],
+    ["de", "dropped", "expired_waiting_for_paused_service"],
     ["en", "dropped", "capacity"],
   ] as const)("explains %s %s %s with a link to evidence", async (locale, status, reason) => {
     language.locale = locale;
@@ -77,7 +99,7 @@ describe("device summary attribution and queue state (#1240)", () => {
     await open(FOUND, { status, reason, expiresAt, text: null, provider: "automatic", model: "unconfirmed" });
     const line = screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(words.summaryReasons[reason]));
     expect(line.querySelector("time")?.dateTime ?? null).toBe(expiresAt);
-    if (reason === "expired_waiting_for_service") {
+    if (reason.startsWith("expired_waiting_for")) {
       expect(line.textContent).not.toContain(words.summaryReasons.expired);
       expect(line.textContent).not.toContain(words.summaryReasons.waiting_for_service);
       expect(line.textContent).not.toContain(words.summaries.dropped);

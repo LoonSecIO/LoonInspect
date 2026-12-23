@@ -193,10 +193,10 @@ def test_every_reason_the_summary_worker_records_has_words_on_the_history_card()
     """The card shows nothing for a code it does not know, so a new reason needs its words (#1240)."""
     from pathlib import Path
 
-    from app.observations.history_capture import EXPIRED_WAITING
+    from app.observations.history_capture import EXPIRED_PAUSED, EXPIRED_WAITING
     from app.summaries.diagnostics import REASONS
 
     source = Path(__file__).resolve().parents[2] / "frontend/src/features/devices/historyCopy.ts"
     words = source.read_text(encoding="utf-8").split("summaryReasons: {")[1].split("} as Record")[0]
-    missing = [reason for reason in (*REASONS, EXPIRED_WAITING) if f"\n    {reason}: " not in words]
+    missing = [reason for reason in (*REASONS, EXPIRED_WAITING, EXPIRED_PAUSED) if f"\n    {reason}: " not in words]
     assert not missing
