@@ -2863,8 +2863,7 @@ summaries, turn on **AI features** under Settings → Feature Flags and grant co
 under Settings → AI. A saved Automatic choice does not grant consent.
 
 **Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
-to see the local evidence immediately. The services can be busy with other summaries, or
-one can be paused after an error (above; the container log says when a pause starts). Check
+to see the local evidence immediately. The services can be busy with other summaries: check
 queue age under **Overview → Inventory AI**. If it keeps growing, check the private services
 under Settings → AI. Restore an eligible service before the displayed deadline or select a
 provider manually for future summaries. Waiting uses no attempt and never extends the original
@@ -2873,6 +2872,22 @@ deadline. If the deadline passes before a private service was free
 Check the saved endpoints and confirm that each service is running
 before relying on future summaries. For other expirations, check **Overview →
 Inventory AI** for overloads and queue age before increasing the workload.
+
+**Device history shows a wait for a paused service (`waiting_for_paused_service`).** One
+private service answered with an error, and the pause described above is running. The
+summary itself has not failed and has used no attempt.
+
+1. **Overview → Inventory AI**, under **Outcomes requiring attention**: the error, such as
+   `http_status` or `ollama_model_unavailable`, and what to check.
+2. **AI Activity**: the service, and for an HTTP error its kind, such as **Authentication
+   refused** for a rejected key. A missing Ollama model adds no attempt there; it can only be
+   the OpenAI-compatible card.
+3. **Settings → AI → Endpoint**: test that card and correct it. Saving the corrected card ends
+   the pause, and the queued summaries go on. Without a change, one summary tries the service
+   again each time a pause ends.
+
+A summary whose hour ends during a pause shows `expired_waiting_for_paused_service`, and the
+recorded changes stay available. The container log has a line for each pause.
 
 Inventory delivery does not wait for its summary. For absent or late summaries, provider
 selection, one-hour expiry, overload/capacity logs, and Splunk time correlation, follow
