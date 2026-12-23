@@ -41,11 +41,13 @@ error doubles the pause, up to five minutes. An answer ends it, and so does an e
 the card. The pause keeps the rest of the queue for the other service.
 
 A service can also answer quickly with text that fails validation (`unsupported_number`,
-`unsupported_no_change` or `invalid_summary`). Any model has the odd reply rejected, so one
-changes nothing. After three in a row from one service, new jobs go to the other private
-service for 30 seconds, and the pause grows as above. It holds only while another service
-qualifies, is running and is not paused itself. With one service, or two that both return
-such text, jobs go on as before. One accepted reply ends it.
+`unsupported_no_change` or `invalid_summary`). Any model has the odd reply rejected, so a
+few change nothing. When its last ten calls all gave no usable summary, new jobs go to the
+other private service for 30 seconds, and the pause grows as above. It holds only while the
+other one qualifies, is not paused itself, and had at least half of its own last ten calls
+used. In the Mac app a local service must also be running. With one service, or two that
+both do poorly, jobs go on as before. One accepted reply ends the pause, and so does an edit
+to the card.
 
 If both services refuse, most jobs wait out the cooldowns without using an attempt.
 The jobs that try a service again do use attempts, and a job refused three times has
