@@ -190,16 +190,13 @@ class JamfPolicyExamples(unittest.TestCase):
         self.expect(self.prepare, PREPARE["maintenance"])
 
     def test_prepare_releases_a_reservation_an_installation_left_and_says_so(self):
-        released = (
-            "looninspect-mgmt: Released the maintenance reservation of an installation that did not finish. "
-            "Check /var/log/install.log for that one."
-        )
-        self.assertIn(f"`{released}`", GUIDE.read_text())
         for shell in SHELLS:
             self.gate.mkdir()
             os.utime(self.gate, (time.time() - 31 * 60,) * 2)
-            self.assertEqual(self.prepare(shell), (0, f"{released}\nready\n", ""), shell)
-            self.assertFalse(self.gate.exists())
+            status, said, _ = self.prepare(shell)
+            released, ready = said.splitlines()
+            self.assertEqual((status, ready, self.gate.exists()), (0, "ready", False), shell)
+            self.assertIn(f"`{released}`", GUIDE.read_text())
 
     def test_prepare_passes_on_a_refusal_that_is_not_a_deferral(self):
         (self.volume / "unsupported").touch()

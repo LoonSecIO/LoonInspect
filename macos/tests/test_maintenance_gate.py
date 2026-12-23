@@ -154,11 +154,9 @@ class MaintenanceGate(unittest.TestCase):
 
     # --- a gate an installation left behind ------------------------------------------------------
 
-    def opened_by(self, program):
-        return subprocess.run([program, "--headless"], capture_output=True, text=True, timeout=20)
-
-    def assert_answer(self, program, opens):
-        result = self.opened_by(program)
+    def assert_answer(self, program, opens, last_wake=0):
+        env = {**os.environ, "LAST_WAKE": str(int(last_wake))}
+        result = subprocess.run([program, "--headless"], env=env, capture_output=True, text=True, timeout=20)
         expected = (0, "started\n", "") if opens else (75, "", SENTENCE)
         self.assertEqual((result.returncode, result.stdout, result.stderr), expected)
 
@@ -175,21 +173,10 @@ class MaintenanceGate(unittest.TestCase):
             with self.subTest(minutes=minutes):
                 self.age(minutes)
                 self.assert_answer(owned, opens)
-
-    def test_the_half_hour_is_counted_while_the_mac_is_awake(self):
-        self.launcher()
-        self.gate.mkdir(mode=0o755)
-        self.age(10 * 60)
-        for minutes, code in ((1, 75), (31, 0)):
-            env = {**os.environ, "LAST_WAKE": str(int(time.time()) - minutes * 60)}
-            result = subprocess.run([self.root / "launch-as-installer", "--headless"], env=env, capture_output=True, timeout=20)
-            self.assertEqual(result.returncode, code, f"awake for {minutes} minutes")
-
-    def test_shell_log_says_so_in_the_words_the_guide_quotes(self):
-        _, rest = opening()
-        said = "opened past a maintenance reservation"
-        self.assertIn(f'supervisor.log.info("{said} ', rest)
-        self.assertIn(f"*{said}*", (MAC.parent / "docs/troubleshooting.md").read_text())
+        # The half hour is counted while the Mac is awake: an installation sleeps with it.
+        self.age(24 * 60)
+        self.assert_answer(owned, False, last_wake=time.time() - 60)
+        self.assert_answer(owned, True, last_wake=time.time() - 31 * 60)
 
     def test_only_the_installers_own_folder_is_ever_opened_past(self):
         self.launcher()
@@ -222,10 +209,13 @@ class MaintenanceGate(unittest.TestCase):
         resource.write_text("of another build")
         self.assert_answer(program, False)
 
-    def test_the_app_and_the_management_tool_agree_on_how_old_that_is(self):
-        head, _ = opening()
+    def test_the_app_the_management_tool_and_the_guide_agree(self):
+        head, rest = opening()
         self.assertIn("age >= 30 * 60", head)
         self.assertIn("let strandedAfter: TimeInterval = 30 * 60\n", (MAC / "mgmt/main.swift").read_text())
+        said = "opened past a maintenance reservation"
+        self.assertIn(f'supervisor.log.info("{said} ', rest)
+        self.assertIn(f"*{said}*", (MAC.parent / "docs/troubleshooting.md").read_text())
 
 
 if __name__ == "__main__":

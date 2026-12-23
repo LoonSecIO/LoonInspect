@@ -54,8 +54,7 @@ new files under the earlier receipt, which macOS writes last. For 30 minutes wit
 reservation holds as if the installation were still running. After that the next `prepare-update`, installation or
 removal releases it once nothing of LoonInspect runs, and the app opens past it if its own signature
 is whole. Installing the same package again repairs the receipt, if the app is whole. A restart also
-releases the reservation. This has run on fixtures only: an installation interrupted on a real Mac is still owed
-([below](#validation-still-required)).
+releases the reservation. This has run on fixtures only ([below](#validation-still-required)).
 
 To keep updates with IT, deploy
 [LoonInspect-UpdateAuthority-MDM.mobileconfig](../profiles/LoonInspect-UpdateAuthority-MDM.mobileconfig)

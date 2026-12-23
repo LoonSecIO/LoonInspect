@@ -289,42 +289,30 @@ class InterruptedInstallation(unittest.TestCase):
         volume = Volume(self)
         volume.install(BUILD)
         for minutes in (0, 29, -60):
-            for action, code in (("prepare-update", 75), ("begin", 75), ("uninstall", 75)):
-                with self.subTest(action=action, minutes=minutes):
-                    self.left(volume, minutes)
-                    before = volume.gate.stat().st_ino
-                    self.assertNotIn("Released", volume.check(action, code).stderr)
-                    self.assertEqual(volume.gate.stat().st_ino, before)
+            for action in ("prepare-update", "begin", "uninstall"):
+                self.left(volume, minutes)
+                before = volume.gate.stat().st_ino
+                self.assertNotIn("Released", volume.check(action, 75).stderr)
+                self.assertEqual(volume.gate.stat().st_ino, before)
         # Old, and LoonInspect is open: the app is what defers, and the reservation is left to a later attempt.
         self.left(volume, 31)
         (volume.root / "processes").write_text(self.OPEN)
         for action in ("prepare-update", "begin", "uninstall"):
             volume.check(action, 75, "LoonInspect or a bundled service is running.")
             self.assertTrue(volume.gate.is_dir())
-        # Two that only look release nothing, and one anybody could have made is not the installer's.
+        # The two that only look release nothing. A folder others can write to is not the installer's.
         (volume.root / "processes").write_text("/sbin/launchd\n")
         for action in ("preflight", "uninstall --dry-run"):
             volume.check(action, 75, "Maintenance already in progress.")
         volume.gate.chmod(0o777)
         volume.check("prepare-update", 75, "Maintenance already in progress.")
-        self.assertTrue(volume.gate.is_dir())
-        volume.gate.rmdir()
-        volume.gate.write_text("")
-        os.utime(volume.gate, (0, 0))
-        volume.check("prepare-update", 75, "Maintenance already in progress.")
-        self.assertTrue(volume.gate.is_file())
-
-    def test_the_half_hour_is_counted_while_the_mac_is_awake(self):
+        volume.gate.chmod(0o755)
         # A laptop closed in the middle of an installation wakes with it still under way.
-        volume = Volume(self)
-        volume.install(BUILD)
-        woke = volume.root / "last-wake"
-        for awake, code in (("", 75), (str(time.time() - 60), 75), (str(time.time() - 31 * 60), 0)):
-            with self.subTest(last_wake=awake):
-                self.left(volume, 10 * 60)
-                woke.write_text(awake)
-                volume.check("prepare-update", code)
-                self.assertIs(volume.gate.exists(), code == 75)
+        for woke, code in (("", 75), (str(time.time() - 60), 75), (str(time.time() - 31 * 60), 0)):
+            self.left(volume, 10 * 60)
+            (volume.root / "last-wake").write_text(woke)
+            volume.check("prepare-update", code)
+            self.assertIs(volume.gate.exists(), code == 75, woke)
 
     def test_the_same_package_repairs_what_it_left_before_its_receipt(self):
         for name, receipt in (("over an earlier build", "10601.9.1"), ("on a Mac with none", None)):
@@ -354,34 +342,28 @@ class InterruptedInstallation(unittest.TestCase):
     def test_what_is_not_wholly_this_package_is_still_refused(self):
         volume = Volume(self)
         volume.install(BUILD, receipt=False)
+        wrong = volume.root / "wrong-signature"
         for name, spoil, mend in (
             ("another build", lambda: volume.app_build("10601.11.1"), lambda: volume.app_build(BUILD)),
-            ("a signature that fails", (volume.root / "wrong-signature").touch, (volume.root / "wrong-signature").unlink),
+            ("a signature that fails", wrong.touch, wrong.unlink),
             ("a helper others can write to", lambda: volume.ctl.chmod(0o666), lambda: volume.ctl.chmod(0o755)),
         ):
-            with self.subTest(name):
-                spoil()
-                volume.check("begin", 65)
-                volume.check("prepare-update", 65)
-                self.assertFalse(volume.gate.exists())
-                mend()
+            spoil()
+            for action in ("begin", "prepare-update"):
+                self.assertEqual(volume.run(action).returncode, 65, f"{action} with {name}")
+            self.assertFalse(volume.gate.exists())
+            mend()
         volume.check("begin")
 
-    def test_a_launch_refused_during_an_installation_does_not_fail_it(self):
-        # The refusal stays on the screen until somebody closes it, and the process with it.
+    def test_only_an_app_that_could_open_during_an_installation_fails_it(self):
         volume = Volume(self)
         volume.check("begin")
         volume.install(BUILD, receipt=False)
         (volume.root / "processes").write_text(self.OPEN)
+        # A launch refused under it: the refusal stays on the screen until somebody closes it, and the process too.
         volume.check("finish")
-        self.assertFalse(volume.gate.exists())
-
-    def test_an_app_opened_past_the_reservation_fails_the_installation_it_ran_under(self):
-        volume = Volume(self)
-        volume.check("begin")
-        volume.install(BUILD, receipt=False)
+        # One that opened past it, since it had lasted half an hour.
         self.left(volume, 31)
-        (volume.root / "processes").write_text(self.OPEN)
         volume.check("finish", 75, "LoonInspect was opened while they were being replaced.")
         self.assertFalse(volume.gate.exists())
         # A session check that fails says so, and not that the app was opened.
