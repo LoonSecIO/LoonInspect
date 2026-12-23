@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from shell_build import environment, language_mode
+
 MACOS = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     "loon_backend", MACOS / "launcher/loon_backend.py"
@@ -271,7 +273,10 @@ class ShellReliabilityTests(unittest.TestCase):
         sources = MACOS / "shell/Sources/LoonInspect"
         result = subprocess.run(
             [
+                "xcrun",
                 "swiftc",
+                "-swift-version",
+                language_mode(),
                 "-module-cache-path",
                 str(cls.root / "module-cache"),
                 str(sources / "Tools.swift"),
@@ -283,6 +288,7 @@ class ShellReliabilityTests(unittest.TestCase):
                 "-o",
                 str(cls.executable),
             ],
+            env=environment(),
             check=False,
             capture_output=True,
             text=True,

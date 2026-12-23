@@ -17,6 +17,9 @@ python3 "$macos/tests/test_mgmt_pkg_build.py"
 # The two Jamf policy examples in macos/mgmt, run in sh and in dash against the same disposable fixtures, and
 # the lines and exit statuses docs/macos-jamf-deployment.md shows for them (#1118, #1129).
 python3 "$macos/tests/test_jamf_policy_examples.py"
+# The app's own main.swift, window and listener in the language mode it is built in: every delegate method is
+# one WebKit and AppKit find, and --headless stops its services (#1165). It opens no window.
+python3 "$macos/tests/test_shell_language_mode.py"
 # The order of the app's build number, which Sparkle orders releases by (#1074).
 python3 "$macos/tests/test_build_number.py"
 # The web app the Mac app carries, and the one job of the release workflow that makes it.
