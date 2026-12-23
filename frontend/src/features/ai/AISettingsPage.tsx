@@ -140,6 +140,20 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   return { reading, met, checking, check, settle };
 }
 
+/** Why the Ollama preview chose the model it names, or chose none. */
+function previewReason(reason: string, de: boolean): string {
+  const reasons: Record<string, string> = {
+    loaded: de ? "Kompatibles geladenes Modell" : "Compatible model in memory",
+    fallback: de ? "Ausgewähltes Ersatzmodell" : "Selected fallback",
+    discovery_failed_fallback: de ? "Abfrage fehlgeschlagen, Ersatzmodell gewählt" : "Discovery failed, using selected fallback",
+    discovery_failed: de
+      ? "Abfrage fehlgeschlagen, kein Ersatzmodell. Prüfen Sie, ob Ollama unter der Basis-URL läuft"
+      : "Discovery failed, no fallback selected. Check that Ollama is running at the base URL",
+    no_compatible_loaded: de ? "Kein kompatibles geladenes Modell" : "No compatible loaded model"
+  };
+  return reasons[reason] ?? reason;
+}
+
 function endpointReach(entry: ProviderEntry | undefined, seen: DetectionReading, saved: SavedConfig | undefined, base: string) {
   if (seen?.runtime === "mac_app" && saved?.baseUrl === base) {
     return saved.hostReach ?? (saved.provider === "anthropic" ? "custom" : "docker_desktop");
@@ -206,7 +220,11 @@ export function AISettingsPage() {
   const [preferLoaded, setPreferLoaded] = useState(false);
   const [preferences, setPreferences] = useState("");
   const [fallback, setFallback] = useState("");
-  const [preview, setPreview] = useState<{ identity: string; result: Selection }>();
+  const [preview, setPreview] = useState<{ identity: string; result?: Selection; line: Result }>();
+  // The settings a preview is out for. An edit makes the button ready again, and the late answer is dropped.
+  const [previewing, setPreviewing] = useState<string | null>(null);
+  const previewAsked = useRef<string | null>(null);
+  const [keyEdits, setKeyEdits] = useState(0);
   const ollamaPolicy =
     provider === "openai_compatible" && preferLoaded
       ? {
@@ -217,7 +235,9 @@ export function AISettingsPage() {
           fallback: fallback.trim() || null
         }
       : null;
-  const previewIdentity = JSON.stringify([provider, baseUrl, model, ollamaPolicy]);
+  const previewIdentity = JSON.stringify([provider, baseUrl, model, ollamaPolicy, keyEdits]);
+  const previewed = preview?.identity === previewIdentity ? preview : undefined;
+  const previewBusy = previewing === previewIdentity;
   const [apiKey, setApiKey] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState<string>("");
   const [prompt, setPrompt] = useState(t.ai.promptDefault);
@@ -227,11 +247,12 @@ export function AISettingsPage() {
   const [result, setResult] = useState<TestResponse | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const modelReads = useRef(0);
-  const [modelError, setModelError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<ModelsResponse | null>(null);
   // What the last press of each control came to, shown beside that control (`ActionResult`).
+  const [modelsResult, setModelsResult] = useState<Result | null>(null);
   const [sendResult, setSendResult] = useState<Result | null>(null);
-  const [consentError, setConsentError] = useState<string | null>(null);
+  const [consentResult, setConsentResult] = useState<Result | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
 
   const [saved, setSaved] = useState<SavedByProvider>({});
   // The status, or the sentence for why it could not be read — one value, so a line that
@@ -287,11 +308,17 @@ export function AISettingsPage() {
   // saved cards); once pressed, the opening selection leaves the card and its lines alone.
   const removeAsked = useRef(false);
 
+  /** A preview counts for the key it was asked with, so emptying the field is an edit like typing in it. */
+  function changeKey(next: string) {
+    if (next !== apiKey) setKeyEdits((edits) => edits + 1);
+    setApiKey(next);
+  }
+
   function clearModelListing() {
     modelReads.current++;
     setLoaded(null);
     setLoadingModels(false);
-    setModelError(null);
+    setModelsResult(null);
   }
 
   function keepSaved(next: SavedByProvider) {
@@ -401,7 +428,7 @@ export function AISettingsPage() {
     setPreferences((kept?.ollamaPolicy?.preferences??[]).join(", "));
     setFallback(kept?.ollamaPolicy?.fallback??"");
     setPreview(undefined);
-    setApiKey("");
+    changeKey("");
     setReasoningEffort(cardEffort(next, kept, entry.reasoningEffort));
     // A reply belongs to the card it was sent from, whether it has landed or is still out.
     sends.current++;
@@ -467,7 +494,7 @@ export function AISettingsPage() {
       keepSaved({ ...savedLatest.current, [provider]: config });
       // The key lives on the server now, encrypted; the page stops holding it.
       if (apiKey) clearModelListing();
-      setApiKey("");
+      changeKey("");
       setConfigResult(came(t.ai.savedNotice));
       appleSavedNow = provider === "apple_fm";
       await reloadSaved();
@@ -519,7 +546,7 @@ export function AISettingsPage() {
   }
 
   async function handleLoadModels() {
-    if (!providers) return;
+    if (!providers || loadingModels) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     clearModelListing();
     const read = modelReads.current;
@@ -531,26 +558,56 @@ export function AISettingsPage() {
         baseUrl,
         apiKey: apiKey.trim() || undefined
       });
-      if (read === modelReads.current) setLoaded(result);
+      if (read !== modelReads.current) return;
+      setLoaded(result);
+      setModelsResult(
+        result.error
+          ? failed(`${result.error.kind}${result.error.status ? ` (${result.error.status})` : ""}: ${result.error.message}`)
+          : came(result.models.length ? t.ai.modelsLoaded(result.models.length, result.latencyMs) : t.ai.noListedModels)
+      );
     } catch (error) {
-      if (read === modelReads.current) setModelError(error instanceof ApiError && error.detail ? error.detail : t.ai.modelsLoadFailed);
+      if (read === modelReads.current) setModelsResult(failed(error instanceof ApiError && error.detail ? error.detail : t.ai.modelsLoadFailed));
     } finally {
       if (read === modelReads.current) setLoadingModels(false);
     }
   }
 
   async function toggleConsent() {
-    if (consent === null) return;
-    setConsentError(null);
+    if (consent === null || consentBusy) return;
+    setConsentBusy(true);
+    setConsentResult(null);
     try {
       const updated = await updateDataSharing({ aiInference: !consent });
       setConsent(updated.aiInference);
+      setConsentResult(came(updated.aiInference ? t.ai.consentGrantedNotice : t.ai.consentWithdrawnNotice));
     } catch {
-      setConsentError(t.ai.saveFailed);
+      setConsentResult(failed(t.ai.saveFailed));
       return;
+    } finally {
+      setConsentBusy(false);
     }
     // The consent is one of the three things the Prompt bar waits on.
     await reloadSaved();
+  }
+
+  async function handlePreview() {
+    if (!ollamaPolicy || previewBusy) return;
+    const identity = previewIdentity;
+    const land = (answer: { result?: Selection; line: Result }) => {
+      if (previewAsked.current === identity) setPreview({ identity, ...answer });
+    };
+    previewAsked.current = identity;
+    setPreviewing(identity);
+    setPreview(undefined);
+    try {
+      const found = await previewSelection({ provider, baseUrl, model, ollamaPolicy, apiKey: apiKey.trim() || undefined });
+      const text = `${found.model ? `${found.model} · ` : ""}${previewReason(found.reason, de)}.`;
+      land({ result: found, line: (found.reason === "discovery_failed" ? failed : came)(text) });
+    } catch (e) {
+      land({ line: failed(e instanceof Error ? e.message : String(e)) });
+    } finally {
+      setPreviewing((out) => (out === identity ? null : out));
+    }
   }
 
   async function handleSend() {
@@ -562,7 +619,7 @@ export function AISettingsPage() {
     setResult(null);
     try {
       const response = await sendTest({
-        expectedModel: ollamaPolicy ? preview?.result.model ?? undefined : undefined,
+        expectedModel: ollamaPolicy ? previewed?.result?.model ?? undefined : undefined,
         ollamaPolicy,
         provider,
         hostReach: endpointReach(entry, detection, saved[provider], baseUrl),
@@ -605,13 +662,13 @@ export function AISettingsPage() {
   const switchesOn = canWrite && flagOn && consent === true;
   const appleUnmet = provider === "apple_fm" && !apple.met;
   const canSend =
-    (!ollamaPolicy || (preview?.identity === previewIdentity && !!preview.result.model)) &&
+    (!ollamaPolicy || !!previewed?.result?.model) &&
     switchesOn &&
     !appleUnmet &&
     baseUrl.trim() !== "" &&
     model.trim() !== "" &&
     prompt.trim() !== "";
-  const canLoadModels = switchesOn && !loadingModels && baseUrl.trim() !== "";
+  const canLoadModels = switchesOn && baseUrl.trim() !== "";
   // What the endpoint said it serves, once asked; the card's own suggestions until then.
   const suggestions = loaded && !loaded.error ? loaded.models.map((m) => m.id) : (entry?.models ?? []);
   // On the Apple card a model it does not list is refused, not maybe accepted, and says so (#738).
@@ -690,10 +747,10 @@ export function AISettingsPage() {
                 {consent === null ? "…" : consent ? t.ai.consentOn : t.ai.consentOff}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">{t.ai.consentHelp}</p>
-              {consentError && <p className="mt-1 text-xs text-destructive">{consentError}</p>}
+              <ActionResult result={consentResult} />
             </div>
             {canWrite && consent !== null && (
-              <Button variant={consent ? "outline" : "default"} size="sm" onClick={() => void toggleConsent()}>
+              <Button variant={consent ? "outline" : "default"} size="sm" className={BUSY} aria-disabled={consentBusy || undefined} onClick={() => void toggleConsent()}>
                 {consent ? t.ai.consentToggleOff : t.ai.consentToggleOn}
               </Button>
             )}
@@ -838,7 +895,9 @@ export function AISettingsPage() {
               type="button"
               variant="outline"
               size="sm"
+              className={BUSY}
               disabled={!canLoadModels}
+              aria-disabled={loadingModels || undefined}
               onClick={() => void handleLoadModels()}
             >
               {loadingModels ? t.ai.loadingModels : t.ai.loadModels}
@@ -868,55 +927,18 @@ export function AISettingsPage() {
                     {de ? "Ersatzmodell (optional)" : "Fallback model (optional)"}{" "}
                     <Input value={fallback} onChange={(e) => setFallback(e.target.value)} />
                   </label>
-                  <Button
-                    type="button"
-                    disabled={!switchesOn || !model || !baseUrl}
-                    onClick={async () => {
-                      try {
-                        const result = await previewSelection({
-                          provider,
-                          baseUrl,
-                          model,
-                          ollamaPolicy,
-                          apiKey: apiKey.trim() || undefined
-                        });
-                        setPreview({ identity: previewIdentity, result });
-                        setSendResult(null);
-                      } catch (e) {
-                        setSendResult(failed(e instanceof Error ? e.message : String(e)));
-                        setPreview(undefined);
-                      }
-                    }}
-                  >
-                    {de ? "Auswahl prüfen" : "Preview model selection"}
+                  <Button type="button" className={BUSY} disabled={!switchesOn || !model || !baseUrl} aria-disabled={previewBusy || undefined}
+                    onClick={() => void handlePreview()}>
+                    {previewBusy ? t.ai.loadingModels : de ? "Auswahl prüfen" : "Preview model selection"}
                   </Button>
-                  {preview?.identity === previewIdentity && (
-                    <div role="status">
+                  <ActionResult result={previewed?.line ?? null} />
+                  {previewed?.result && (
+                    <div>
                       <p>
-                        {de ? "Geladen" : "Loaded"} · {preview.result.loaded.join(", ") || "—"}
+                        {de ? "Geladen" : "Loaded"} · {previewed.result.loaded.join(", ") || "—"}
                       </p>
                       <p>
-                        {de ? "Installiert" : "Installed"} · {preview.result.installed.join(", ") || "—"}
-                      </p>
-                      <p>
-                        {preview.result.model || "—"} ·{" "}
-                        {
-                          (
-                            {
-                              loaded: de ? "Kompatibles geladenes Modell" : "Compatible model in memory",
-                              fallback: de ? "Ausgewähltes Ersatzmodell" : "Selected fallback",
-                              discovery_failed_fallback: de
-                                ? "Abfrage fehlgeschlagen, Ersatzmodell gewählt"
-                                : "Discovery failed, using selected fallback",
-                              discovery_failed: de
-                                ? "Abfrage fehlgeschlagen, kein Ersatzmodell"
-                                : "Discovery failed, no fallback selected",
-                              no_compatible_loaded: de
-                                ? "Kein kompatibles geladenes Modell"
-                                : "No compatible loaded model"
-                            } as Record<string, string>
-                          )[preview.result.reason]
-                        }
+                        {de ? "Installiert" : "Installed"} · {previewed.result.installed.join(", ") || "—"}
                       </p>
                     </div>
                   )}
@@ -946,16 +968,8 @@ export function AISettingsPage() {
               </select>
             </label>
           )}
-          {modelError && <p role="alert" className="text-xs text-destructive">{modelError}</p>}
-          {loaded && loaded.error && (
-            <p className="text-xs text-destructive">
-              {loaded.error.kind}
-              {loaded.error.status ? ` (${loaded.error.status})` : ""}: {loaded.error.message}
-            </p>
-          )}
-          {loaded && !loaded.error && (
-            <p className="text-xs text-muted-foreground">{loaded.models.length ? t.ai.modelsLoaded(loaded.models.length, loaded.latencyMs) : t.ai.noListedModels}</p>
-          )}
+          <ActionResult result={modelsResult} />
+          {loaded && !loaded.error && loaded.models.length > 0 && <p className="text-xs text-muted-foreground">{t.ai.modelsListNote}</p>}
           {appleModelLine && <p className="text-xs text-destructive">{t.ai.appleModelOnly}</p>}
           {modelNotListed && <p className="text-xs text-muted-foreground">{t.ai.modelNotListed}</p>}
         </div>
@@ -977,8 +991,7 @@ export function AISettingsPage() {
               value={apiKey}
               onChange={(e) => {
                 clearModelListing();
-                setApiKey(e.target.value);
-                setPreview(undefined);
+                changeKey(e.target.value);
               }}
               autoComplete="off"
             />

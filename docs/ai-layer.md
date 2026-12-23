@@ -161,6 +161,11 @@ small grey text, the same after every press, and a screen reader was told nothin
   `role="status"` region that is on the page before there is anything to say, a failure in a
   `role="alert"`. Beside **Send** the line names the outcome, and the reply stays in its panel below.
   A reply goes with the card it was sent from.
+- **The consent switch, Load models, the Ollama preview, and the Inventory summaries and Explain
+  cards** do the same. A preview that fails says so beside its own button, where it used to say so
+  beside **Send**, and an answer for settings edited meanwhile, the key included, is dropped.
+- **A loaded model list says what it does not show.** Listing models needs less than answering a
+  request does, so the list can load while every request is refused.
 - **A saved card says when it was saved and by whom.**
 - **A pressed button keeps the keyboard's place.** While its request is out it is marked unavailable
   and stays in the tab order, and a second press sends nothing. **Remove** hands its place to

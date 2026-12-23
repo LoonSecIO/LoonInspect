@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/config/api";
 import { useLocale } from "@/i18n/LocaleContext";
+import { ActionResult } from "./ActionResult";
+import { BUSY, came, failed, type Result } from "./pressResult";
 import type { Provider } from "./api";
 import { PROVIDER_ORDER, type SavedByProvider } from "./savedState";
 
@@ -39,7 +41,8 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
   const { t } = useLocale();
   const copy = t.ai.explainSettings;
   const [value, setValue] = useState<Settings | null>(null);
-  const [notice, setNotice] = useState<"saved" | "loadError" | "saveError" | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -48,33 +51,33 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
       (settings) => {
         if (controller.signal.aborted) return;
         if (isSettings(settings)) setValue(settings);
-        else setNotice("loadError");
+        else setUnread(true);
       },
-      () => { if (!controller.signal.aborted) setNotice("loadError"); }
+      () => { if (!controller.signal.aborted) setUnread(true); }
     );
     return () => controller.abort();
   }, []);
 
   function edit(next: Settings) {
     setValue(next);
-    setNotice(null);
+    setResult(null);
   }
 
   async function save() {
-    if (!value) return;
+    if (!value || saving) return;
     const { enabled, provider, sources } = value;
     setSaving(true);
-    setNotice(null);
+    setResult(null);
     try {
       const options = await apiRequest<unknown>(path, { method: "PUT", json: { enabled, provider, sources } });
       if (!isOptions(options)) {
-        setNotice("saveError");
+        setResult(failed(copy.saveError));
         return;
       }
       setValue({ ...value, ...options });
-      setNotice("saved");
+      setResult(came(copy.saved));
     } catch {
-      setNotice("saveError");
+      setResult(failed(copy.saveError));
     } finally {
       setSaving(false);
     }
@@ -85,7 +88,7 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
   return (
     <section className="space-y-3 rounded-lg border bg-card p-5">
       <h2 id="explain-this" tabIndex={-1} className="scroll-mt-[calc(var(--app-chrome-h,4.25rem)+1.5rem)] outline-none text-lg font-semibold">{copy.title}</h2>
-      {value && (
+      {value && (<>
         <fieldset disabled={!canWrite || saving} className="space-y-3">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={value.enabled} onChange={(e) => edit({ ...value, enabled: e.target.checked })} />
@@ -124,10 +127,12 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
               <ul className="mt-1 list-inside list-disc">{fields.map((field) => <li key={field}><code>{field}</code></li>)}</ul>
             </details> : <p>{copy.empty}</p>}
           </div>
-          <Button type="button" disabled={(value.enabled || !!value.provider) && !connection} onClick={() => void save()}>{copy.save}</Button>
         </fieldset>
-      )}
-      {notice && <p role="status" className="text-sm">{copy[notice]}</p>}
+        <Button type="button" className={BUSY} aria-disabled={saving || undefined}
+          disabled={!canWrite || ((value.enabled || !!value.provider) && !connection)} onClick={() => void save()}>{saving ? t.ai.saving : copy.save}</Button>
+        <ActionResult result={result} />
+      </>)}
+      {unread && <p role="alert" className="text-sm">{copy.loadError}</p>}
     </section>
   );
 }

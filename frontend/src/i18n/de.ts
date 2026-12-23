@@ -2894,6 +2894,8 @@ export const de: Translations = {
     consentOff: "Nicht erteilt",
     consentToggleOn: "Einwilligung erteilen",
     consentToggleOff: "Einwilligung widerrufen",
+    consentGrantedNotice: "Einwilligung erteilt.",
+    consentWithdrawnNotice: "Einwilligung widerrufen.",
     consentHelp: "Ob überhaupt ein Byte diesen Pod zur Inferenz verlassen darf. Dieselbe Einwilligungsschiene wie die Community-Datenfreigabe.",
     detectionHeading: "Wo LoonInspect läuft",
     nativeMac: "LoonInspect läuft direkt auf diesem Mac mit Apple-Chip.",
@@ -2940,6 +2942,7 @@ export const de: Translations = {
     loadModels: "Modelle laden",
     loadingModels: "Frage an…",
     modelsLoaded: (n: number, ms: number) => `${n} Modell${n === 1 ? "" : "e"} vom Endpunkt gelistet, in ${ms} ms.`,
+    modelsListNote: "Eine Modellliste zeigt nicht, dass eine Anfrage beantwortet wird. Senden Sie zur Prüfung einen Test-Prompt.",
     modelNotListed: "Der Endpunkt hat dieses Modell nicht gelistet. Er akzeptiert es möglicherweise trotzdem.",
     appleModelOnly:
       "Die Apple-Karte nutzt nur Apples On-Device-Modell, system: „Senden“ und „Speichern“ lehnen jedes andere ab. pcc ist Private Cloud Compute und läuft auf Apples Servern, nicht auf diesem Mac. Eine Administratorin oder ein Administrator speichert die Karte erneut mit dem Modell system.",

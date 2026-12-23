@@ -2978,6 +2978,8 @@ export const en = {
     consentOff: "Not granted",
     consentToggleOn: "Grant consent",
     consentToggleOff: "Withdraw consent",
+    consentGrantedNotice: "Consent granted.",
+    consentWithdrawnNotice: "Consent withdrawn.",
     consentHelp: "Whether any byte may leave this pod for inference. The same consent lane as community data sharing.",
     detectionHeading: "Where LoonInspect runs",
     nativeMac: "LoonInspect is running directly on this Apple silicon Mac.",
@@ -3033,6 +3035,7 @@ export const en = {
     loadModels: "Load models",
     loadingModels: "Asking…",
     modelsLoaded: (n: number, ms: number) => `${n} model${n === 1 ? "" : "s"} listed by the endpoint in ${ms} ms.`,
+    modelsListNote: "A list does not show that a request will be answered. Send a test prompt to check that.",
     modelNotListed: "The endpoint did not list this model. It may still accept it.",
     // #738: the server refuses any other model on the Apple card — on Send, on Save, and
     // wherever a card saved by an older build is dialled.
