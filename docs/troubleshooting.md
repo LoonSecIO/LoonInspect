@@ -2863,7 +2863,8 @@ summaries, turn on **AI features** under Settings → Feature Flags and grant co
 under Settings → AI. A saved Automatic choice does not grant consent.
 
 **Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
-to see the local evidence immediately. The services can be busy with other summaries: check
+to see the local evidence immediately. The services can be busy with other summaries, or
+one can be paused after an error (above; the container log says when a pause starts). Check
 queue age under **Overview → Inventory AI**. If it keeps growing, check the private services
 under Settings → AI. Restore an eligible service before the displayed deadline or select a
 provider manually for future summaries. Waiting uses no attempt and never extends the original
