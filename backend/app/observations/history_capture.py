@@ -1,6 +1,6 @@
 """Retain assessment totals at ingest and summary outcomes at completion, without AI calls (#605)."""
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 
 from app.core.config import settings
 from app.models.schema import DeviceHistoryPoint, ObservationSpan
@@ -72,6 +72,7 @@ async def capture(db, *, device, event):
 
 
 async def capture_at(db, *, device, event, span, observed_at, last_check_in=None, evidence=None):
+    """Return the new history ID, or None for a repeated receipt or quiet sweep."""
     if await db.scalar(select(DeviceHistoryPoint.id).where(DeviceHistoryPoint.source_id == event.id)):
         return None
     assessment = assessment_totals(event.payload)
@@ -81,12 +82,17 @@ async def capture_at(db, *, device, event, span, observed_at, last_check_in=None
     assessment["evidenceDigest"] = digest(compact(event.payload, extension_attributes=False))
     if evidence is not None:
         assessment["vulnerabilityEvidence"] = evidence
-    prior = await db.scalar(
-        select(DeviceHistoryPoint)
-        .where(DeviceHistoryPoint.device_id == device.id, DeviceHistoryPoint.collected_at <= event.created_at)
-        .order_by(DeviceHistoryPoint.collected_at.desc(), DeviceHistoryPoint.id.desc())
-        .limit(1)
-    )
+    # Ingestion also runs on the historical schemas used to verify upgrades.
+    # Summary attribution belongs to completion, so neither compare nor write
+    # those columns when recording the inventory observation.
+    prior = (
+        await db.execute(
+            select(DeviceHistoryPoint.span_id, DeviceHistoryPoint.assessment)
+            .where(DeviceHistoryPoint.device_id == device.id, DeviceHistoryPoint.collected_at <= event.created_at)
+            .order_by(DeviceHistoryPoint.collected_at.desc(), DeviceHistoryPoint.id.desc())
+            .limit(1)
+        )
+    ).one_or_none()
     from app.observations.assessment_evidence import comparable
 
     prior_evidence = comparable(prior.assessment) if prior else None
@@ -99,25 +105,26 @@ async def capture_at(db, *, device, event, span, observed_at, last_check_in=None
         return  # Quiet sweeps do not create another historical receipt.
     if last_check_in:
         assessment["lastCheckIn"] = last_check_in.isoformat()
-    point = DeviceHistoryPoint(
-        device_id=device.id,
-        span_id=span.id,
-        source_id=event.id,
-        observed_at=observed_at,
-        collected_at=event.created_at,
-        assessment=assessment,
+    return await db.scalar(
+        insert(DeviceHistoryPoint)
+        .values(
+            device_id=device.id,
+            span_id=span.id,
+            source_id=event.id,
+            observed_at=observed_at,
+            collected_at=event.created_at,
+            assessment=assessment,
+        )
+        .returning(DeviceHistoryPoint.id)
     )
-    db.add(point)
-    await db.flush()
-    return point
 
 
-async def retain_summary(db, source_id, status, summary=None, provider=None, reason=None):
+async def retain_summary(db, source_id, status, summary=None, provider=None, reason=None, *, model=None):
     if source_id is None:
         return  # A reassessment has no inventory source or corresponding AI summary.
     # Exact source receipt, never nearest timestamp: sweep time and inventory time differ.
     await db.execute(
         update(DeviceHistoryPoint)
         .where(DeviceHistoryPoint.source_id == source_id)
-        .values(summary_status=status, summary=summary, summary_provider=provider, summary_reason=reason)
+        .values(summary_status=status, summary=summary, summary_provider=provider, summary_reason=reason, summary_model=model)
     )
