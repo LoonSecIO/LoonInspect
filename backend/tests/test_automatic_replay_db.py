@@ -280,7 +280,7 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
         assert failing[:2] == [0, 30] and failed == len(failing) <= (10 if COUNT == 500 else 3)
     elif other == "rejected-text":
         # Ten in a row before the first pause, then the same schedule.
-        assert failing[:10] == [0] * 10 and failing[10:11] in ([30], []) and failed == len(failing) <= 19
+        assert failing[:10] == [0] * 10 and failing[10:11] == [30] and failed == len(failing) <= 19
     else:
         assert failed == 0 and len(failing) <= ticks * 5 / 30 + 2
     print(f"FIGURES {other}: {completed} completed, {failed} failed, {ticks * 5} s, {len(failing)} calls to the failing service")
