@@ -3090,6 +3090,8 @@ export const en = {
     save: "Save",
     saving: "Saving…",
     saveBlocked: "Saving needs the flag on, system:write, a base URL and a model.",
+    saveBlockedUnread:
+      "Save is unavailable: the saved cards could not be read, and saving could replace one of them with the values shown here. Reload this page. If it says this again, follow troubleshooting.md §13, step 7.",
     savedNotice: "Saved on this server.",
     configSaveFailed: "The settings could not be saved.",
     remove: "Remove",
