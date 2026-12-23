@@ -1,6 +1,7 @@
 """Only a proven pre-send refusal can move Automatic work to a different service."""
 
 import asyncio
+import itertools
 import os
 from datetime import timedelta
 from unittest.mock import AsyncMock
@@ -431,6 +432,73 @@ async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answ
     clock += timedelta(seconds=5)
     await service.drain(tenant, transport=transport)
     assert sorted(await db.scalars(states)) == ["completed", "failed"]
+
+
+REJECTED = "Chrome now has 987654 findings."
+
+
+async def replies(db, tenant, monkeypatch, texts, *, apple):
+    """Ten queued changes, and what became of them after one pass at a frozen clock. `apple` is "busy", "bad" or "off"."""
+    await prepare(db, monkeypatch)
+    for version in range(3, 12):
+        await emit(db, snapshot(version=str(version)))
+        await service.collect(db)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    held = await occupy(db, "apple_fm", clock) if apple == "busy" else None
+    if apple == "off":
+        await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+        await db.commit()
+    calls = []
+
+    def send(request):
+        calls.append(request.url.host)
+        text = next(texts) if request.url.host == PRIVATE else REJECTED
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    await service.drain(tenant, transport=httpx.MockTransport(send))
+    rows = select(InventorySummaryJob.status, InventorySummaryJob.attempts)
+    found = sorted((await db.execute(rows.where(InventorySummaryJob.id != held.id) if held else rows)).all())
+    await db.rollback()
+    return found, calls
+
+
+async def test_three_rejected_replies_in_a_row_leave_the_queue_to_the_other_service(summary_db, monkeypatch):
+    db, tenant = summary_db
+    found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple="busy")
+    # The rest wait for the busy service, whose replies are used, without an attempt.
+    assert found == [("failed", 1)] * 3 + [("pending", 0)] * 7 and calls == [PRIVATE] * 3
+
+
+async def test_an_accepted_reply_starts_the_count_again(summary_db, monkeypatch):
+    db, tenant = summary_db
+    texts = itertools.cycle([REJECTED, REJECTED, "Chrome changed version."])
+    found, calls = await replies(db, tenant, monkeypatch, texts, apple="busy")
+    assert found == [("completed", 1)] * 3 + [("failed", 1)] * 7 and calls == [PRIVATE] * 10
+
+
+@pytest.mark.parametrize("apple", ["off", "bad"], ids=["one-service", "both-rejected"])
+async def test_rejected_replies_never_hold_up_a_queue_with_nowhere_better_to_go(summary_db, monkeypatch, apple):
+    db, tenant = summary_db
+    found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple=apple)
+    assert found == [("failed", 1)] * 10 and len(calls) == 10
+
+
+async def test_a_stopped_mac_listener_is_nowhere_better_to_go(summary_db, monkeypatch):
+    db, tenant = summary_db
+
+    async def listening(address, port):
+        return False
+
+    async def only_the_other(*args, **kwargs):
+        monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
+        monkeypatch.setattr(host_detect, "listening_in_this_account", listening)
+        return await drain(*args, **kwargs)
+
+    drain = service.drain
+    monkeypatch.setattr(service, "drain", only_the_other)
+    found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple="stopped")
+    assert found == [("failed", 1)] * 10 and calls == [PRIVATE] * 10
 
 
 @pytest.mark.parametrize("when", ["before-send", "after-answer", "retry", "one-lookup"])

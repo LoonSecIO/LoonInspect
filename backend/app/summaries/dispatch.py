@@ -45,6 +45,20 @@ class Fault(NamedTuple):
 _faulty: dict[tuple[UUID, str], Fault] = {}
 
 
+class Rejections(NamedTuple):
+    """Replies in a row that LoonInspect rejected, and until when the service is passed over for them."""
+
+    count: int
+    until: datetime
+    pause: timedelta
+
+
+_rejected: dict[tuple[UUID, str], Rejections] = {}
+# Three in a row. Any model has the odd reply rejected, and one that has one in five rejected gets three
+# in a row once in 125. A model that cannot do this work costs three summaries before it is noticed.
+_REJECTIONS_IN_A_ROW = 3
+
+
 def record_refusal(job, target, clock):
     """Only a confirmed refusal starts (or renews) the timer for this socket."""
     key = (job.tenant_id, target.address)
@@ -76,6 +90,34 @@ def record_fault(job, target, clock, reason):
 
 def record_answer(job, target):
     _faulty.pop((job.tenant_id, _route(target)), None)
+
+
+def record_rejection(job, target, clock):
+    """Count a reply that failed validation. Returns the pause it starts, or None.
+
+    A service that quickly returns unusable text takes the queue as surely as one that returns errors.
+    Unlike an error, a rejected reply can be about one prompt, so it takes several in a row, and the
+    pause holds only while another service can take the work (`choose_target`).
+    """
+    key = (job.tenant_id, _route(target))
+    last = _rejected.pop(key, None)
+    count = last.count + 1 if last else 1
+    pause = timedelta()
+    if count >= _REJECTIONS_IN_A_ROW:
+        pause = min(2 * last.pause, _LONGEST_PAUSE) if last and last.pause else _REFUSAL_COOLDOWN
+    while len(_rejected) >= _MAX_COOLDOWNS:
+        del _rejected[next(iter(_rejected))]
+    _rejected[key] = Rejections(count, clock + pause, pause)
+    return pause or None
+
+
+def record_accepted(job, target):
+    _rejected.pop((job.tenant_id, _route(target)), None)
+
+
+def _passed_over(job, target, clock):
+    rejections = _rejected.get((job.tenant_id, _route(target)))
+    return rejections is not None and clock < rejections.until
 
 
 def paused(job, target, clock):
@@ -155,6 +197,14 @@ def still_eligible(job, targets):
     return any(job.provider == target.provider.value and _route(target) == route for target in targets)
 
 
+async def _can_be_tried(target):
+    # A stopped loopback server on the Mac fails account proof before connecting, so it never enters
+    # the transport retry cooldown. The adapter still checks again at the wire.
+    address, port = target.address
+    local = host_detect.is_native_mac_app() and ip_address(address).is_loopback
+    return not local or await host_detect.listening_in_this_account(address, port)
+
+
 async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
     """Return a free route or None. Only a proven pre-send refusal releases a pin.
 
@@ -194,17 +244,13 @@ async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
             )
         )
     )
+    targets = [target for target in targets if not _cooling(job, target, clock)]
+    trusted = [target for target in targets if not _passed_over(job, target, clock)]
+    if len(trusted) < len(targets) and any([await _can_be_tried(target) for target in trusted]):
+        targets = trusted  # Busy or not, a service whose replies are used is worth waiting for.
     for target in targets:
-        if target.provider.value in busy or _cooling(job, target, clock):
-            continue
-        # A stopped loopback server on the Mac fails account proof before
-        # connecting, so it never enters the transport retry cooldown. Skip it
-        # before pinning new work. The adapter still checks again at the wire.
-        address, port = target.address
-        local = host_detect.is_native_mac_app() and ip_address(address).is_loopback
-        if local and not await host_detect.listening_in_this_account(address, port):
-            continue
-        return target
+        if target.provider.value not in busy and await _can_be_tried(target):
+            return target
     return None
 
 

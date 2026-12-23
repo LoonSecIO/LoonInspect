@@ -40,6 +40,13 @@ leave that service alone for 30 seconds, then one of them tries it again. Each f
 error doubles the pause, up to five minutes. An answer ends it, and so does an edit to
 the card. The pause keeps the rest of the queue for the other service.
 
+A service can also answer quickly with text that fails validation (`unsupported_number`,
+`unsupported_no_change` or `invalid_summary`). Any model has the odd reply rejected, so one
+changes nothing. After three in a row from one service, new jobs go to the other private
+service for 30 seconds, and the pause grows as above. It holds only while another service
+qualifies, is running and is not paused itself. With one service, or two that both return
+such text, jobs go on as before. One accepted reply ends it.
+
 If both services refuse, most jobs wait out the cooldowns without using an attempt.
 The jobs that try a service again do use attempts, and a job refused three times has
 failed for good. That is about one summary a minute for as long as both services are
