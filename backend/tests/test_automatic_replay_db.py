@@ -36,11 +36,28 @@ async def submit(db, payloads):
     return {event.id for event in events}
 
 
+def reverse_order(monkeypatch, when=lambda: True):
+    """Offer the services in the opposite order while `when()` holds.
+
+    A job that had lost its pin would go to whichever free service comes first. With the original
+    service first anyway, a test could not tell the two apart.
+    """
+    eligible = service.eligible_targets
+
+    async def targets(session, **held):
+        found = await eligible(session, **held)
+        return tuple(reversed(found)) if when() else found
+
+    monkeypatch.setattr(service, "eligible_targets", targets)
+
+
 async def prepare(db, count):
     setting = await db.scalar(select(InventorySummarySettings))
     setting.automatic = True
     setting.interval_seconds = 0  # No real model to pace in this test.
     db.add(AIProviderConfig(provider="openai_compatible", base_url=PRIVATE, host_reach="custom", model="local"))
+    # A hosted card is saved throughout. No request below may name it.
+    db.add(AIProviderConfig(provider="anthropic", base_url="https://api.anthropic.com", model="hosted"))
     await db.commit()
     await submit(db, observations(count, service.now(), baseline=True))
     batch = observations(count, service.now())
@@ -70,10 +87,10 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
     def send(request):
         host = request.url.host
         assert host in {"127.0.0.1", "192.168.1.2"}
-        if not failed:
-            failed.append(host)
-            raise httpx.ConnectError("simulated outage")
         facts = json.loads(request.content)["messages"][-1]["content"]
+        if not failed:
+            failed.extend((host, facts))
+            raise httpx.ConnectError("simulated outage")
         assert facts not in completed, "a committed result was requested again"
         completed[facts] = host
         return answer(request)
@@ -97,9 +114,11 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
         await submit(fresh, batch)
         assert set(await deliveries(fresh)) == committed
     restarted = httpx.MockTransport(send)
+    reverse_order(monkeypatch)
     for _ in range(COUNT // 2):
         assert await service.work_one(tenant, transport=restarted)
-    assert len(completed) == COUNT and failed[0] in completed.values()
+    original, facts = failed
+    assert len(completed) == COUNT and completed[facts] == original
     async with tenant_job(tenant) as fresh:
         await submit(fresh, batch)
         delivered = await deliveries(fresh)
@@ -108,6 +127,88 @@ async def test_restart_halfway_through_distinct_changes_then_replay_all(summary_
         assert len(delivered) == len({receipt for _, receipt in delivered}) == COUNT
         assert list(await fresh.scalars(select(Job.status))) == ["completed"] * COUNT
     assert not await service.work_one(tenant, transport=restarted)
+
+
+async def test_same_changes_on_other_macs_use_the_stored_answers(summary_db):
+    """The replay above stops at intake, which sees no change. Here every change is new to its Mac."""
+    db, tenant = summary_db
+    _, sources = await prepare(db, COUNT)
+    calls = []
+
+    def send(request):
+        calls.append(request.url.host)
+        return answer(request)
+
+    transport = httpx.MockTransport(send)
+    while await service.work_one(tenant, transport=transport):
+        pass
+    assert len(calls) == COUNT
+    await submit(db, observations(COUNT, service.now(), baseline=True, macs="twin"))
+    twins = await submit(db, observations(COUNT, service.now(), macs="twin"))
+    while await service.work_one(tenant, transport=transport):
+        pass
+    assert len(calls) == COUNT, "a stored answer was requested again"
+    await db.rollback()
+    rows = (await db.execute(select(Job.source_id, Job.status, Job.attempts))).all()
+    assert {row.source_id for row in rows if row.status == "completed"} == sources
+    assert {(row.source_id, row.attempts) for row in rows if row.status == "cached"} == {(source, 0) for source in twins}
+    delivered = await deliveries(db)
+    assert {source for source, _ in delivered} == sources | twins
+    assert len(delivered) == len({receipt for _, receipt in delivered}) == 2 * COUNT
+
+
+async def test_invalid_reply_fails_once_and_is_never_offered_to_the_other_service(summary_db):
+    db, tenant = summary_db
+    await prepare(db, 1)
+    calls = []
+
+    def send(request):
+        calls.append(request.url.host)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Chrome now has 987654 findings."}}]})
+
+    await service.drain(tenant, transport=httpx.MockTransport(send))
+    assert (await db.execute(select(Job.status, Job.reason, Job.attempts))).one() == ("failed", "unsupported_number", 1)
+    assert len(calls) == 1 and not await deliveries(db)
+
+
+async def test_both_services_refuse_and_one_returns_before_expiry(summary_db, monkeypatch):
+    """Most jobs wait out the outage. The few that try a service again can use up their three attempts."""
+    db, tenant = summary_db
+    minutes, count = (10, 40) if COUNT == 500 else (2, 8)
+    await prepare(db, count)
+    deadlines = select(Job.source_id, Job.expires_at)
+    original = dict((await db.execute(deadlines)).all())
+    origin = clock = service.now()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    monkeypatch.setattr(service, "now", lambda: clock)
+    down, calls = {"127.0.0.1", "192.168.1.2"}, []
+
+    def send(request):
+        assert request.url.host in {"127.0.0.1", "192.168.1.2"}
+        calls.append(request.url.host)
+        if request.url.host in down:
+            raise httpx.ConnectError("connect failed") from ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+        return answer(request)
+
+    transport = httpx.MockTransport(send)
+    for tick in range(minutes * 12):
+        clock = origin + timedelta(seconds=5 * tick)
+        await service.drain(tenant, transport=transport)
+    await db.rollback()
+    assert not await deliveries(db)
+    # Each service is tried once every 30 seconds, however long the queue is.
+    assert len(calls) <= 2 * (2 * minutes + 1)
+    down.remove("192.168.1.2")
+    clock += timedelta(seconds=65)
+    await service.drain(tenant, transport=transport)
+    await db.rollback()
+    rows = (await db.execute(select(Job.status, Job.attempts, Job.reason))).all()
+    failed = [row for row in rows if row.status == "failed"]
+    assert set(failed) == {("failed", 3, "unreachable")}
+    assert len(failed) <= minutes, "about one job a minute is lost, and no more"
+    assert [row.status for row in rows].count("completed") == count - len(failed)
+    assert dict((await db.execute(deadlines)).all()) == original
+    assert len(await deliveries(db)) == count - len(failed)
 
 
 async def test_connection_refusal_moves_the_same_job_to_a_private_service_immediately(summary_db, monkeypatch):
@@ -164,6 +265,8 @@ async def test_ambiguous_connection_errors_stay_pinned_while_other_work_continue
     origin = service.now()
     monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
     monkeypatch.setattr(service, "now", lambda: origin + timedelta(milliseconds=ms))
+    # On a retry the other service is free and offered first, so only the pin keeps the job here.
+    reverse_order(monkeypatch, when=lambda: ms % 90_100 in (30_000, 90_000))
     failures, healthy = [], []
 
     def send(request):
@@ -251,6 +354,7 @@ async def test_worker_interrupted_after_dispatch_can_repeat_only_on_its_original
     clock = (await db.scalar(select(Job.next_attempt_at))) + timedelta(seconds=1)
     await db.rollback()
     monkeypatch.setattr(service, "now", lambda: clock)
+    reverse_order(monkeypatch)
 
     def retry(request):
         calls.append(request.url.host)

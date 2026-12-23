@@ -13,13 +13,14 @@ from app.summaries.evidence import compact, compare, digest, prompt
 from tests.test_inventory_summary import snapshot
 
 
-def observations(count, at, *, baseline=False):
+def observations(count, at, *, baseline=False, macs="mac"):
+    """One change on each of `count` Macs. The same `count` on differently named `macs` is the same evidence."""
     return [
         {
             **snapshot(version="1" if baseline else f"2.{index}"),
             "event": "device.inventory",
             "occurredAt": at.isoformat(),
-            "deviceMeta": {"connectionID": 1, "jamfProID": str(index), "eventID": f"sample-{index}-{baseline}"},
+            "deviceMeta": {"connectionID": 1, "jamfProID": f"{macs}-{index}", "eventID": f"{macs}-{index}-{baseline}"},
         }
         for index in range(1, count + 1)
     ]

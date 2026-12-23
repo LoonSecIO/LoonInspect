@@ -13,22 +13,34 @@ Cards with the same resolved address and port count once. If only one service st
 qualifies, Automatic stays selected and can use that service. If none qualify, unsent
 jobs wait until a service becomes eligible or their original one-hour deadline passes.
 Waiting consumes no attempts. Automatic never sends work to a hosted endpoint or
-changes the service used by Ask.
+changes the service used by Ask. Changing between Automatic and a manual choice drops
+the summaries still queued under the earlier one; the recorded changes stay.
 
 If the operating system confirms a connection refusal before the summary could
 reach a service, Automatic immediately tries another eligible private service
 when one is free. Both attempts count toward the same three-attempt limit.
-The worker can switch once per pass. If neither service accepts the connection,
+The worker can switch once per pass. If the other service is only busy, the job
+waits for it and uses no further attempt. If neither service accepts the connection,
 the usual retry delay applies while attempts remain. A timeout, an HTTP response
-or an uncertain delivery keeps any retry on the original service.
+or an uncertain delivery keeps any retry on the original service. A refusal while
+LoonInspect asks Ollama which models are loaded sends no inventory and uses no attempt.
 
 After a confirmed refusal, Automatic skips that private IP address and port for
 30 seconds when assigning new jobs. The cooldown applies to one tenant in the
 current application process. It covers every card that resolves to that socket
 and clears on restart. Skipping a service costs no attempt and leaves the
-original deadline unchanged. If both services are unavailable, new jobs wait.
-Once the cooldown ends, the next eligible job can try the service again.
-Another refusal starts a fresh 30-second cooldown.
+original deadline unchanged. Once the cooldown ends, the next eligible job can
+try the service again. Another refusal starts a fresh 30-second cooldown.
+
+The same cooldown follows an answer that says the service cannot do the work at
+all: a rejected key or path, a server error, an unsupported reply format, or an
+Ollama card with no compatible model loaded. The summary that met it has failed
+and does not move. The pause keeps the rest of the queue for the other service.
+
+If both services refuse, most jobs wait out the cooldowns without using an attempt.
+The jobs that try a service again do use attempts, and a job refused three times has
+failed for good. That is about one summary a minute for as long as both services are
+down. The others run once a service returns, up to their own one-hour deadline.
 
 Code compares committed inventory, never calling a model from ingestion or waiting for SIEM
 source delivery. It compares app versions and available vulnerability assessments, OS version/build,
@@ -326,9 +338,10 @@ inventory or copy credentials into this record.
 From `backend/`, with the test database URL and encryption key configured, run
 
 ```sh
-uv run --frozen pytest -q tests/test_automatic_replay.py
+uv run --frozen pytest -q tests/test_automatic_replay.py tests/test_summary_dispatch.py
 RUN_DB_TESTS=1 RUN_AUTOMATIC_500=1 uv run --frozen pytest -q \
-  tests/test_automatic_replay_db.py tests/test_summary_dispatch_db.py tests/test_summary_reuse_db.py
+  tests/test_automatic_replay_db.py tests/test_summary_dispatch_db.py \
+  tests/test_summary_refusal_db.py tests/test_summary_reuse_db.py
 ```
 
 The pure tests check 500 distinct prompts and a person's place in a busy queue.
@@ -341,13 +354,16 @@ the database tests ran and record the build, cohort size and test output.
 | --- | --- |
 | One endpoint refuses a connection | In the same worker turn, the other free eligible private service answers the same summary. The source keeps its original deadline and gets one receipt. |
 | One endpoint keeps refusing connections | With a new job every five seconds, only one job in six tries the unavailable service. The other five go directly to the free service. |
+| Both endpoints refuse, then one returns | Each endpoint is tried once every 30 seconds. Most jobs wait without an attempt and finish once a service returns, with their original deadlines. A job refused three times fails with `unreachable`, about one a minute. |
+| One endpoint answers with an error | One job fails. New jobs leave that endpoint alone for 30 seconds, so the queue goes to the other one. |
+| Invalid reply | The job fails once with its reason. It is not retried or offered to the other service. |
 | Connection failure with uncertain delivery | Retries stay on the original service. The other service processes queued changes during the retry delay. |
 | Pinned retries wait for a stopped Mac listener | With one or two workers, defer each retry without another attempt. Continue the same pass and run fresh work on the free service. |
-| Restart after 250 committed answers | Reopen the tenant session, recreate the transport and resubmit all 500 observations. The first 250 answers require zero further model calls. |
+| Restart after 250 committed answers | Reopen the tenant session, recreate the transport and resubmit all 500 observations. Intake sees no change on the first 250 Macs, so they require zero further model calls. |
 | Replay after completion | The original 500 changes have 500 distinct receipts and exactly one summary event per source in the outbox. Another pass adds no calls or summaries. |
 | Cancel after dispatch | A worker can lose an answer before committing it. A repeated call stays on the same service and yields one committed event. |
 | No eligible service | Waiting consumes no attempts. Work resumes before the original deadline or expires with a reason. No call reaches a hosted destination. |
-| Duplicate evidence | Within one tenant, identical changes can share a computation. Each Mac keeps its own history. Another tenant cannot use that answer. |
+| Duplicate evidence | The same 500 changes on 500 other Macs require zero model calls. Within one tenant, identical changes share a computation. Each Mac keeps its own history. Another tenant cannot use that answer. |
 
 The test clock advances through retry and expiry. The Apple pacing delay is
 disabled for the stub. These checks do not measure throughput, external SIEM
@@ -394,7 +410,8 @@ the other's answers. Preserve the site's normal pacing.
 3. Stop one service, then both. For a confirmed refusal with a free private
    alternative, check that the same job tries it without waiting for the retry
    timer. Check that new jobs skip the refusing socket for 30 seconds in that
-   process and wait when both are unavailable. Restore one service before the
+   process and wait when both are unavailable. Expect about one `unreachable`
+   failure a minute while both are down in a container. Restore one service before the
    job deadline and confirm that work resumes after its cooldown. Record the
    visible reason and next step, the original deadline and the service and
    model on the result. Verify manual choices did not change.

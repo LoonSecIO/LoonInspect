@@ -2824,6 +2824,13 @@ export const de: Translations = {
       saveError: "Speichern fehlgeschlagen. Prüfen Sie, ob die ausgewählte Verbindung noch gespeichert ist, und versuchen Sie es erneut."
     },
     inventorySummary: {
+      automatic: "Automatisch",
+      privateOnly: "„Automatisch“ verwendet nur diesen Rechner oder Ihr privates Netzwerk.",
+      bothEligible: "Neue Zusammenfassungen können Apple Foundation Models oder den OpenAI-kompatiblen Dienst verwenden.",
+      oneEligible: (name: string) => `Nur ${name} erfüllt derzeit die Voraussetzungen. „Automatisch“ bleibt ausgewählt. Prüfen Sie die andere Verbindung unter „Endpunkt“.`,
+      noEligible: "Kein gespeicherter Dienst erfüllt die Voraussetzungen. Ausstehende Zusammenfassungen können bis zu einer Stunde warten. Prüfen Sie die privaten Verbindungen unter „Endpunkt“.",
+      consentMissing: "Die Einwilligung zur Inferenz fehlt. Ausstehende Zusammenfassungen werden verworfen. Erteilen Sie oben die Einwilligung für künftige Zusammenfassungen.",
+      aiDisabled: "Die KI-Funktionen sind deaktiviert. Ausstehende Zusammenfassungen werden verworfen. Aktivieren Sie die KI-Funktionen für künftige Zusammenfassungen.",
       configureEndpoint: "Diesen Anbieter unter Endpunkt konfigurieren",
       saveEndpointFirst: "Speichern Sie die Verbindung des Anbieters, bevor Sie Zusammenfassungen aktivieren.",
       providerNotOffered: "Dieser Anbieter ist hier nicht verfügbar. Wählen Sie einen anderen Anbieter für Inventar-Zusammenfassungen.",
