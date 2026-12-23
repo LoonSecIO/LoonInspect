@@ -68,8 +68,10 @@ export const historyEnglish = {
   deadline: "Original deadline",
   summaryReasons: {
     waiting_for_service: "Waiting until an eligible private service is free. If the wait is long, check queue age on Overview and the saved connections under Settings → AI, or choose a provider there for future summaries.",
+    waiting_for_paused_service: "Waiting for a private service. One of them answered with an error, so LoonInspect pauses it for up to five minutes at a time. Overview shows the error under Inventory AI, and AI Activity names the service. Test its card under Settings → AI. Saving a corrected card ends the pause.",
     expired: "The AI summary expired after one hour. View the recorded changes and check queue age on Overview.",
     expired_waiting_for_service: "The AI summary expired before an eligible private service was free. Check queue age on Overview. Under Settings → AI, check the saved connections and confirm the services are running.",
+    expired_waiting_for_paused_service: "The AI summary expired while a private service was paused after an error. Overview shows the error under Inventory AI, and AI Activity names the service. Correct its card under Settings → AI before relying on future summaries.",
     capacity: "The summary queue was full. Check provider capacity on Overview.",
     configuration_changed: "The settings changed. Check the current choice under Settings → AI.",
     consent_missing: "Inference consent was withdrawn. Check consent under Settings → AI.",
@@ -208,8 +210,10 @@ export const historyGerman: typeof historyEnglish = {
   deadline: "Ursprüngliche Frist",
   summaryReasons: {
     waiting_for_service: "Wartet, bis ein geeigneter privater Dienst frei ist. Dauert das lange, prüfen Sie die Wartezeit in der Übersicht und die gespeicherten Verbindungen unter Einstellungen → KI, oder wählen Sie dort einen Anbieter für künftige Zusammenfassungen.",
+    waiting_for_paused_service: "Wartet auf einen privaten Dienst. Einer hat mit einem Fehler geantwortet, daher setzt LoonInspect ihn jeweils bis zu fünf Minuten aus. Die Übersicht zeigt den Fehler unter Inventar-KI, und die KI-Aktivität nennt den Dienst. Testen Sie seine Karte unter Einstellungen → KI. Das Speichern einer korrigierten Karte beendet die Pause.",
     expired: "Die Frist für die KI-Zusammenfassung ist nach einer Stunde abgelaufen. Prüfen Sie die erfassten Änderungen und die Wartezeit in der Übersicht.",
     expired_waiting_for_service: "Die Frist für die KI-Zusammenfassung ist abgelaufen, bevor ein geeigneter privater Dienst frei war. Prüfen Sie die Wartezeit in der Übersicht. Prüfen Sie unter Einstellungen → KI die gespeicherten Verbindungen und ob die Dienste laufen.",
+    expired_waiting_for_paused_service: "Die Frist für die KI-Zusammenfassung ist abgelaufen, während ein privater Dienst nach einem Fehler ausgesetzt war. Die Übersicht zeigt den Fehler unter Inventar-KI, und die KI-Aktivität nennt den Dienst. Korrigieren Sie seine Karte unter Einstellungen → KI, bevor Sie sich auf künftige Zusammenfassungen verlassen.",
     capacity: "Die Warteschlange war voll. Prüfen Sie die Kapazität des Anbieters in der Übersicht.",
     configuration_changed: "Die Einstellungen haben sich geändert. Prüfen Sie die Auswahl unter Einstellungen → KI.",
     consent_missing: "Die Einwilligung zur Inferenz wurde widerrufen. Prüfen Sie die Einwilligung unter Einstellungen → KI.",

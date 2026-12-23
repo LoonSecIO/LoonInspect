@@ -690,10 +690,11 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                     </>
                   ) : detail.kind !== "assessment" ? (
                     <p className="text-xs text-muted-foreground">
-                      {summary?.reason !== "expired" && summary?.reason !== "expired_waiting_for_service" && (
+                      {!summary?.reason?.startsWith("expired") && (
                         copy.summaries[summary?.status ?? "unavailable"] ?? copy.summaries.unavailable
                       )}
                       {summaryReason && <> {summaryReason}</>}
+                      {summary?.status === "failed" && summaryService && <> · {summaryService}</>}
                       {summary?.expiresAt && (
                         <> {copy.deadline} · <time dateTime={summary.expiresAt}>{date(summary.expiresAt)}</time></>
                       )}

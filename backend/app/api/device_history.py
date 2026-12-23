@@ -24,7 +24,7 @@ from app.models.schema import DeviceHistoryPoint as Point
 from app.models.schema import DeviceHistoryPreference as Preference
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import ObservationSpan as Span
-from app.observations.history_capture import EXPIRED_WAITING
+from app.observations.history_capture import EXPIRED_PAUSED, EXPIRED_WAITING
 from app.observations.read import aperture_sections
 from app.summaries.evidence import digest
 
@@ -387,7 +387,7 @@ async def summary_for(db, recorded: Point | None):
         settings = await db.scalar(select(InventorySummarySettings))
         if not settings or not settings.enabled or not await ai_features_enabled(db):
             status, reason = "disabled", None
-    expired = reason in ("expired", EXPIRED_WAITING)
+    expired = reason in ("expired", EXPIRED_WAITING, EXPIRED_PAUSED)
     if recorded and recorded.source_id is not None and (status in ("pending", "processing") or expired):
         # The queue can move from waiting to processing between history writes.
         job = (
@@ -396,7 +396,7 @@ async def summary_for(db, recorded: Point | None):
         if expired:
             if job:
                 deadline = job.expires_at
-            elif reason == EXPIRED_WAITING and recorded.collected_at is not None:
+            elif reason in (EXPIRED_WAITING, EXPIRED_PAUSED) and recorded.collected_at is not None:
                 # Both live capture and import preserve event.created_at here.
                 # This reason identifies the one-hour source deadline, even
                 # after queue pruning. Older generic expiries stay unknown.

@@ -444,8 +444,9 @@ async def _work_one(tenant_id, answered, transport):
         if as_utc(job.expires_at) <= clock:
             # Preserve the last wait for history and later imports before
             # finish records the common expiry outcome in the queue and metrics.
-            if job.automatic and job.reason == "waiting_for_service":
-                job.correlation = {**job.correlation, "expiredWaitingForService": True}
+            if job.automatic and job.reason in (dispatch.WAITING, dispatch.PAUSED):
+                waited = "expiredWaitingForService" if job.reason == dispatch.WAITING else "expiredWaitingForPausedService"
+                job.correlation = {**job.correlation, waited: True}
             await finish(db, job, "dropped", reason="expired")
             return True
         if not settings.enabled or not await ai_features_enabled(db):
@@ -526,7 +527,7 @@ async def _work_one(tenant_id, answered, transport):
                 # draining so fresh work can use the other one. A fresh job
                 # already tried every route, so stop until the next tick.
                 pinned_retry = bool(job.correlation.get("automaticRoute"))
-                await dispatch.defer_job(db, job, clock)
+                await dispatch.defer_job(db, job, clock, targets)
                 return pinned_retry
             try:
                 config = await reserve(target)
