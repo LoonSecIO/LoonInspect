@@ -357,8 +357,9 @@ the database tests ran and record the build, cohort size and test output.
 | --- | --- |
 | One endpoint refuses a connection | In the same worker turn, the other free eligible private service answers the same summary. The source keeps its original deadline and gets one receipt. |
 | One endpoint keeps refusing connections | With a new job every five seconds, only one job in six tries the unavailable service. The other five go directly to the free service. |
-| Both endpoints refuse, then one returns | Each endpoint is tried once every 30 seconds. Most jobs wait without an attempt and finish once a service returns, with their original deadlines. A job refused three times fails with `unreachable`, about one a minute. |
-| One endpoint answers with an error | One job fails. New jobs leave that endpoint alone for 30 seconds, so the queue goes to the other one. |
+| Both endpoints refuse, then one returns | Each endpoint is tried at most once every 30 seconds. Most jobs wait without an attempt and finish once a service returns, with their original deadlines. A job refused three times fails with `unreachable`, about one a minute. |
+| One endpoint answers with an error | The job that met the error fails. New jobs leave that endpoint alone for 30 seconds, and the pause doubles after each further error, up to five minutes. The rest of the queue goes to the other endpoint. An answer or an edited card ends the pause. |
+| One endpoint refuses while the other is busy | The refused job waits for the busy endpoint and uses no further attempt. |
 | Invalid reply | The job fails once with its reason. It is not retried or offered to the other service. |
 | Connection failure with uncertain delivery | Retries stay on the original service. The other service processes queued changes during the retry delay. |
 | Pinned retries wait for a stopped Mac listener | With one or two workers, defer each retry without another attempt. Continue the same pass and run fresh work on the free service. |
@@ -414,7 +415,8 @@ the other's answers. Preserve the site's normal pacing.
    alternative, check that the same job tries it without waiting for the retry
    timer. Check that new jobs skip the refusing socket for 30 seconds in that
    process and wait when both are unavailable. Expect about one `unreachable`
-   failure a minute while both are down in a container. Restore one service before the
+   failure a minute while both are down in a container. If the other service is
+   busy when one refuses, the refused job shows a wait. Restore one service before the
    job deadline and confirm that work resumes after its cooldown. Record the
    visible reason and next step, the original deadline and the service and
    model on the result. Verify manual choices did not change.
