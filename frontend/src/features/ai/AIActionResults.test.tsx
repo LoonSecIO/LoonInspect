@@ -76,7 +76,35 @@ it.each([["en", en], ["de", de]] as const)("a saved card says when it was saved 
   expect(screen.getAllByText(/sam@example\.com/)).toHaveLength(1);
 });
 
-describe("the other actions say what they came to", () => {
+describe("each other action says what it came to", () => {
+  it("the consent switch, both ways and when it fails", async () => {
+    let granted = true;
+    await open([apple], { "/system/data-sharing": opts => ({ aiInference: opts?.method ? (granted = !granted) : granted }) });
+    fireEvent.click(button(en.ai.consentToggleOff));
+    await announced("status", en.ai.consentWithdrawnNotice);
+    fireEvent.click(button(en.ai.consentToggleOn));
+    await announced("status", en.ai.consentGrantedNotice);
+    expect(regions("status", en.ai.consentWithdrawnNotice)).toHaveLength(0);
+    cleanup();
+    await open([apple], { "/system/data-sharing": opts => { if (opts?.method) throw new Error("down"); return { aiInference: true }; } });
+    fireEvent.click(button(en.ai.consentToggleOff));
+    await announced("alert", en.ai.saveFailed);
+  });
+
+  it("Load models: the count, that a list is not an answer, and a refusal", async () => {
+    await open([ollama], { "/system/ai/models": () => ({ models: [{ id: "first" }], latencyMs: 7, error: null }) });
+    fireEvent.click(button(en.ai.loadModels));
+    fireEvent.click(button(en.ai.loadingModels)); // A second press sends nothing.
+    await announced("status", en.ai.modelsLoaded(1, 7));
+    expect(vi.mocked(apiRequest).mock.calls.filter(([path]) => path === "/system/ai/models")).toHaveLength(1);
+    expect(screen.getByText(en.ai.modelsListNote)).toBeTruthy();
+    cleanup();
+    await open([ollama], { "/system/ai/models": () => ({ models: [], latencyMs: 7, error: refusal }) });
+    fireEvent.click(button(en.ai.loadModels));
+    await announced("alert", "http_status (500)");
+    expect(screen.queryByText(en.ai.modelsListNote)).toBeNull();
+  });
+
   it("Send: an answer, a failed reply and a request that never left", async () => {
     const reply = { wire: "openai_chat", destination: "d", model: "m", content: "Hi", reasoning: null, finishReason: "stop", completionTokens: 1, latencyMs: 5, error: null };
     await open([ollama], { "/system/ai/test": () => ({ ...reply, outcome: "answered" }) });
@@ -90,6 +118,76 @@ describe("the other actions say what they came to", () => {
     await open([ollama], { "/system/ai/test": throws("Not sent.") });
     fireEvent.click(button(en.ai.send));
     await announced("alert", "Not sent.");
+  });
+
+  it("the Ollama preview: the model it chose, and its own failure beside it, not beside Send", async () => {
+    const choice = { model: "first", reason: "loaded", loaded: ["first"], installed: ["first"] };
+    const answers: Record<string, Answer> = { "/system/ai/ollama/preview": () => choice };
+    await open([ollama], answers);
+    const ask = () => { fireEvent.click(button("Preview model selection")); };
+    fireEvent.change(screen.getByDisplayValue("Pinned model"), { target: { value: "loaded" } });
+    ask();
+    await announced("status", "first · Compatible model in memory.");
+    expect(button(en.ai.send).disabled).toBe(false);
+    answers["/system/ai/ollama/preview"] = () => ({ ...choice, model: null, reason: "no_compatible_loaded", loaded: [] });
+    ask();
+    await announced("status", "No compatible loaded model.");
+    answers["/system/ai/ollama/preview"] = () => ({ ...choice, model: null, reason: "discovery_failed", loaded: [], installed: [] });
+    ask();
+    await announced("alert", "Discovery failed, no fallback selected. Check that Ollama is running at the base URL.");
+    answers["/system/ai/ollama/preview"] = throws("Ollama did not answer.");
+    ask();
+    const alert = await announced("alert", "Ollama did not answer.");
+    expect(button("Preview model selection").compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(alert.compareDocumentPosition(screen.getByLabelText(en.ai.model, { exact: true })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button(en.ai.send).disabled).toBe(true);
+  });
+
+  it("the Ollama preview: an answer for settings that were edited meanwhile, the key included, is dropped and the button is ready again", async () => {
+    const land: (() => void)[] = [];
+    const out = () => vi.mocked(apiRequest).mock.calls.filter(([path]) => path === "/system/ai/ollama/preview").length;
+    await open([ollama], { "/system/ai/configs/openai_compatible": () => ({ ...ollama, ...kept }), "/system/ai/ollama/preview": () => new Promise(done => { land.push(() => done({ model: "first", reason: "loaded", loaded: ["first"], installed: [] })); }) });
+    fireEvent.change(screen.getByDisplayValue("Pinned model"), { target: { value: "loaded" } });
+    fireEvent.click(button("Preview model selection"));
+    fireEvent.click(button(en.ai.loadingModels)); // A second press sends nothing.
+    expect(out()).toBe(1);
+    fireEvent.change(screen.getByLabelText(/^API key/), { target: { value: "another" } });
+    expect(button("Preview model selection").getAttribute("aria-disabled")).toBeNull();
+    await act(async () => land[0]());
+    expect([regions("status", "first").length, button(en.ai.send).disabled]).toEqual([0, true]);
+    fireEvent.click(button("Preview model selection"));
+    fireEvent.change(screen.getByLabelText(/^Preference order/), { target: { value: "first" } });
+    fireEvent.click(button("Preview model selection"));
+    await act(async () => land[2]());
+    await act(async () => land[1]()); // The older answer, last. It does not take the newer one away.
+    await announced("status", "first · Compatible model in memory.");
+    expect(button(en.ai.send).disabled).toBe(false);
+    // Save empties the key's field, so the next Send would go without the key the preview was asked with.
+    fireEvent.click(button(en.ai.save));
+    await announced("status", en.ai.savedNotice);
+    expect(button(en.ai.send).disabled).toBe(true);
+  });
+
+  it("the inventory summaries and Explain cards", async () => {
+    const put = (value: unknown): Answer => opts => { if (opts?.method) throw new Error("Refused."); return value; };
+    await open([apple]);
+    for (const [name, busy] of [[en.ai.explainSettings.save, en.ai.saving], [en.ai.inventorySummary.save, en.ai.inventorySummary.saving]]) {
+      fireEvent.click(button(name));
+      fireEvent.click(button(busy)); // A second press sends nothing.
+      await waitFor(() => expect(button(name)).toBeTruthy());
+    }
+    await announced("status", en.ai.inventorySummary.saved);
+    await announced("status", en.ai.explainSettings.saved);
+    expect(vi.mocked(apiRequest).mock.calls.filter(([, opts]) => opts?.method === "PUT")).toHaveLength(2);
+    cleanup();
+    await open([apple], {
+      "/inventory-summaries/settings": put({ enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" }),
+      "/explain/settings": put({ enabled: false, provider: null, sources: [], disclosure: { inventory: [], change_log: [], definitions: [] } })
+    });
+    fireEvent.click(button(en.ai.explainSettings.save));
+    await announced("alert", en.ai.explainSettings.saveError);
+    fireEvent.click(button(en.ai.inventorySummary.save));
+    await announced("alert", `${en.ai.inventorySummary.saveError} Refused.`);
   });
 });
 
@@ -126,6 +224,16 @@ it("a Send's result goes with the card it was sent from, landed or still out", a
   expect([regions("alert", "Late.").length, button(en.ai.sending).getAttribute("aria-disabled")]).toEqual([0, "true"]);
   await act(async () => fail[1]());
   await announced("alert", "Late.");
+});
+
+it("a second press on the consent switch sends nothing while the first is out", async () => {
+  let land!: () => void;
+  await open([apple], { "/system/data-sharing": opts => opts?.method ? new Promise(done => { land = () => done({ aiInference: false }); }) : { aiInference: true } });
+  fireEvent.click(button(en.ai.consentToggleOff));
+  fireEvent.click(button(en.ai.consentToggleOff));
+  await act(async () => land());
+  await announced("status", en.ai.consentWithdrawnNotice);
+  expect(vi.mocked(apiRequest).mock.calls.filter(([path, opts]) => path === "/system/data-sharing" && opts?.method)).toHaveLength(1);
 });
 
 it.each([["en", en], ["de", de]] as const)("Reasoning effort says what the endpoint's default means, in %s", async (locale, words) => {

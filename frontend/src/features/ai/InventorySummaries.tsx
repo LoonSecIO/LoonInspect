@@ -9,6 +9,8 @@ import {
   saveSummarySettings,
   loadSummaryMetrics,
 } from "./inventorySummaryApi";
+import { ActionResult } from "./ActionResult";
+import { BUSY, came, failed as failure, type Result } from "./pressResult";
 import type { Provider } from "./api";
 import type { SavedByProvider } from "./savedState";
 import type { SummaryProvider, SummaryOptions, SummaryMetrics } from "./inventorySummaryApi";
@@ -52,7 +54,7 @@ export function InventorySummaryFields({
   const offerAutomatic = offersAutomatic(value, savedAutomatic, saved);
   const available = value.automatic || Boolean(saved?.[value.provider]);
   const canConfigure = offered.includes(value.provider);
-  return (
+  return (<>
     <fieldset disabled={!canWrite || busy} className="space-y-3">
       <label className="flex items-center gap-2">
         <input
@@ -129,16 +131,18 @@ export function InventorySummaryFields({
           }
         />
       </label>
-      <button
-        type="button"
-        className="rounded bg-primary px-4 py-2 text-primary-foreground"
-        disabled={value.enabled && !available}
-        onClick={save}
-      >
-        {busy ? copy.saving : copy.save}
-      </button>
     </fieldset>
-  );
+    {/* Outside the fields, which hold still while the save is out: the pressed button keeps the keyboard's place. */}
+    <button
+      type="button"
+      className={`rounded bg-primary px-4 py-2 text-primary-foreground ${BUSY}`}
+      disabled={!canWrite || (value.enabled && !available)}
+      aria-disabled={busy || undefined}
+      onClick={() => { if (!busy) save(); }}
+    >
+      {busy ? copy.saving : copy.save}
+    </button>
+  </>);
 }
 
 export function InventorySummarySettings({ onAutomatic, ...connections }: Connections & {
@@ -151,10 +155,8 @@ export function InventorySummarySettings({ onAutomatic, ...connections }: Connec
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
   const [value, setValue] = useState<SummaryOptions | null>(null);
   const [savedAutomatic, setSavedAutomatic] = useState(false);
-  const [status, setStatus] = useState<
-    "" | "loadError" | "saveError" | "saved"
-  >("");
-  const [detail, setDetail] = useState("");
+  const [unread, setUnread] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -166,34 +168,32 @@ export function InventorySummarySettings({ onAutomatic, ...connections }: Connec
           ...current, eligibleServices: v.eligibleServices, automaticBlockedBy: v.automaticBlockedBy,
         } : v);
         setSavedAutomatic(Boolean(v.automatic));
-        setStatus(current => current === "loadError" ? "" : current);
+        setUnread(false);
       })
       .catch(() => {
         if (alive) {
           setValue(current => current && { ...current, eligibleServices: undefined, automaticBlockedBy: undefined });
-          setStatus("loadError");
+          setUnread(true);
         }
       });
     return () => {
       alive = false;
     };
   }, [connections.saved, connections.appleMet]);
-  const automatic = value === null ? status === "loadError" : offersAutomatic(value, savedAutomatic, connections.saved);
+  const automatic = value === null ? unread : offersAutomatic(value, savedAutomatic, connections.saved);
   useEffect(() => onAutomatic?.(automatic), [onAutomatic, automatic]);
   const save = () => {
     if (!value) return;
     setBusy(true);
-    setStatus("");
-    setDetail("");
+    setResult(null);
     saveSummarySettings(value)
       .then((v) => {
         setValue(v);
         setSavedAutomatic(Boolean(v.automatic));
-        setStatus("saved");
+        setResult(came(copy.saved));
       })
       .catch((e: unknown) => {
-        setStatus("saveError");
-        if (e instanceof Error) setDetail(e.message);
+        setResult(failure(e instanceof Error ? `${copy.saveError} ${e.message}` : copy.saveError));
       })
       .finally(() => setBusy(false));
   };
@@ -205,7 +205,7 @@ export function InventorySummarySettings({ onAutomatic, ...connections }: Connec
       {value && (
         <InventorySummaryFields
           value={value}
-          setValue={v => { setValue(v); setStatus(""); setDetail(""); }}
+          setValue={v => { setValue(v); setResult(null); }}
           {...connections}
           savedAutomatic={savedAutomatic}
           canWrite={canWrite}
@@ -214,11 +214,8 @@ export function InventorySummarySettings({ onAutomatic, ...connections }: Connec
           copy={copy}
         />
       )}
-      {status && (
-        <p role="status" className="text-sm">
-          {copy[status]} {detail}
-        </p>
-      )}
+      <ActionResult result={result} />
+      {unread && <p role="alert" className="text-sm">{copy.loadError}</p>}
     </section>
   );
 }

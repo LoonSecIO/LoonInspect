@@ -39,7 +39,7 @@ it("opens off, discloses fields and destination as selections change, and saves 
   fireEvent.click(screen.getByLabelText("Change log"));
   expect(screen.getByText("changed_field")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Save Explain settings" }));
-  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Explain settings saved."));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Explain settings saved\. \d+:\d\d:\d\d/));
   expect(apiRequest).toHaveBeenLastCalledWith("/explain/settings", {
     method: "PUT", json: { enabled: true, provider: "anthropic", sources: ["change_log"] }
   });
@@ -52,7 +52,8 @@ it("keeps disclosure visible to read-only administrators", async () => {
   expect(field.closest("details")?.open).toBe(false);
   fireEvent.click(screen.getByText("Fields eligible to be sent (1)"));
   expect(field.closest("details")?.open).toBe(true);
-  expect(screen.getByRole("button").closest("fieldset")?.disabled).toBe(true);
+  expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Inventory") as HTMLInputElement).closest("fieldset")?.parentElement?.closest("fieldset")?.disabled).toBe(true);
 });
 
 it("shows the saved Ollama selection policy instead of presenting a pinned model as the destination", async () => {
@@ -73,6 +74,6 @@ it.each([
 ])("keeps the editor closed when the server cannot supply a complete disclosure", async (response) => {
   vi.mocked(apiRequest).mockResolvedValue(response);
   render(<LocaleProvider><ExplainSettingsCard saved={{}} canWrite openConnection={vi.fn()} /></LocaleProvider>);
-  expect((await screen.findByRole("status")).textContent).toBe("Could not load Explain settings. Reload this page to retry.");
+  expect((await screen.findByRole("alert")).textContent).toBe("Could not load Explain settings. Reload this page to retry.");
   expect(screen.queryByRole("button")).toBeNull();
 });
