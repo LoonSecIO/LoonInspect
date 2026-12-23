@@ -208,8 +208,8 @@ gh workflow run "macOS release" --ref main -f tag=v1.2.0
 
 A pull request that touches the Mac app runs the same workflow with no release credentials. One job
 builds the app on `macos-15`, as a release is built, and hands it to another on `macos-26`, since
-the app opens on no older macOS. That job runs the shell and window checks with the release's Xcode,
-then opens the app just built, twice and without a window, and stops it
+the app opens on no older macOS. That job runs the shell checks with the release's Xcode, then
+opens the app just built, twice and without a window, and stops it
 (`macos/tests/open-built-app.sh`, which refuses to run on a Mac that is not a hosted runner). No
 release waits for it.
 
