@@ -541,8 +541,8 @@ it, and where the two part ways.
   again 2026-11-18 for v1.2.0, 2026-11-23 for v1.3.0, 2026-11-27 for v1.4.0 and
   2026-11-30 for v1.5.0. Re-read for v1.5.1 on 2026-12-01 UTC and for v1.5.2 on 2026-12-05.
   v1.6.0 carried that reading forward, as did v1.6.1 by ruling of 2026-12-12.
-  We rechecked the requirement on 2026-12-16 for v1.7.0, 2026-12-17 for v1.7.1 and
-  2026-12-22 for v1.8.0. Each reading confirmed the same deadline in
+  We rechecked the requirement on 2026-12-16 for v1.7.0, 2026-12-17 for v1.7.1,
+  2026-12-22 for v1.8.0 and 2026-12-23 for v1.9.0. Each reading confirmed the same deadline in
   [control 3, pages 17–18](https://www.ncsc.gov.uk/sites/default/files/2026-11/Cyber-Essentials-Requirements-for-IT-Infrastructure-v3-3.pdf#page=18).
   Updates are due within 14 days of release if the vendor rates the issue critical or high
   risk, the CVSS v3 base score is at least 7 or the vendor gives no severity. The preset
