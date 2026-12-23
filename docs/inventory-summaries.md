@@ -285,6 +285,7 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | `expired` | The one-hour deadline elapsed. Check queue age and provider latency on Overview. |
 | `capacity` | The summary backlog is full. Check queue age, rate limits and provider capacity. |
 | `waiting_for_service` | Not a failure: under Automatic, the job waits until an eligible private service is free, up to its original one-hour deadline. If the wait is long, check queue age on Overview and the saved services in Settings > AI. |
+| `waiting_for_paused_service` | Not a failure of this summary: under Automatic, a private service answered with an error and is paused for up to five minutes at a time. The failed summaries before it carry the error: see Inventory AI on Overview. AI Activity names the service. Test its card in Settings > AI. Saving a corrected card ends the pause. |
 | `ollama_model_unavailable` | Ollama has no compatible chat model loaded or installed for this card. Load one, or choose a fallback in Settings > AI. |
 | `disabled` | Inventory summaries or the AI master flag were disabled. Check Settings > AI and Feature Flags. |
 | `configuration_changed` | Provider settings or customer instructions changed. New observations use the current settings. |

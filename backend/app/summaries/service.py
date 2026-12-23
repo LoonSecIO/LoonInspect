@@ -97,7 +97,7 @@ async def finish(db, job, status, summary=None, reason=None, *, config=None):
     if state and state.source_id == job.source_id:
         state.summary_status, state.short_summary = status, summary
     model = (job.reported_model or job.requested_model) if status in ("completed", "cached") else None
-    await retain_summary(db, job.source_id, status, summary, job.provider, reason, model=model)
+    await retain_summary(db, job.source_id, status, summary, job.provider, reason, model=model, correlation=job.correlation)
     await queue_event(
         db,
         job.provider,
@@ -442,6 +442,11 @@ async def _work_one(tenant_id, answered, transport):
         # otherwise it disappears from history and can keep this retry looking queued.
         await interrupt_attempts(db, [job.id], clock)
         if as_utc(job.expires_at) <= clock:
+            # Preserve the last wait for history and later imports before
+            # finish records the common expiry outcome in the queue and metrics.
+            if job.automatic and job.reason in (dispatch.WAITING, dispatch.PAUSED):
+                waited = "expiredWaitingForService" if job.reason == dispatch.WAITING else "expiredWaitingForPausedService"
+                job.correlation = {**job.correlation, waited: True}
             await finish(db, job, "dropped", reason="expired")
             return True
         if not settings.enabled or not await ai_features_enabled(db):
@@ -522,7 +527,7 @@ async def _work_one(tenant_id, answered, transport):
                 # draining so fresh work can use the other one. A fresh job
                 # already tried every route, so stop until the next tick.
                 pinned_retry = bool(job.correlation.get("automaticRoute"))
-                await dispatch.defer_job(db, job, clock)
+                await dispatch.defer_job(db, job, clock, targets)
                 return pinned_retry
             try:
                 config = await reserve(target)

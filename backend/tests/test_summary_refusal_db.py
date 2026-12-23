@@ -320,6 +320,9 @@ async def test_service_that_cannot_answer_does_not_take_the_whole_queue(summary_
         await service.drain(tenant, transport=transport)
         failures.append(list(await db.scalars(states)).count("failed"))
         await db.rollback()
+    # The wait says that a service is paused after an error, not only that none is free.
+    waits = select(InventorySummaryJob.reason, InventorySummaryJob.attempts).where(InventorySummaryJob.reason.like("waiting%"))
+    assert set((await db.execute(waits)).all()) == {("waiting_for_paused_service", 0)}
     # One job each time the pause ends, after 30 seconds, one minute, then two.
     assert [seconds * 5 for seconds, count in enumerate(failures) if count != failures[seconds - 1]] == [0, 30, 90, 210]
     broken = False
@@ -328,6 +331,38 @@ async def test_service_that_cannot_answer_does_not_take_the_whole_queue(summary_
     assert sorted(await db.scalars(states)) == [*["completed"] * 3, *["failed"] * 4]
     # A failed job is never handed to the other service, and an answer ends the pause.
     assert len(calls) == (3 if fault == "model" else 7) and not [key for key in dispatch._faulty if key[0] == tenant]
+
+
+async def test_a_rate_limit_keeps_its_own_timer_and_never_adds_to_the_pause(summary_db, monkeypatch):
+    db, tenant = summary_db
+    await prepare(db, monkeypatch)
+    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    await db.commit()
+    for version in "345":
+        await emit(db, snapshot(version=version))
+        await service.collect(db)
+    origin = clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    statuses, calls = [401, 429, 429, 200, 200, 200], []
+
+    def send(request):
+        calls.append((clock - origin).total_seconds())
+        status = statuses[len(calls) - 1]
+        return answer() if status == 200 else httpx.Response(status)
+
+    transport = httpx.MockTransport(send)
+    for seconds in range(0, 125, 5):
+        clock = origin + timedelta(seconds=seconds)
+        await service.drain(tenant, transport=transport)
+        if calls[-1] == 30:
+            # The rate limit left the pause the error started as it was: over, and not longer.
+            assert [pause for key, pause in dispatch._faulty.items() if key[0] == tenant] == [
+                (origin + timedelta(seconds=30), timedelta(seconds=30))
+            ]
+    # The error pauses the service for 30 seconds. The limited job retries after its usual 30 and 60.
+    assert calls[:4] == [0, 30, 60, 120]
+    rows = (await db.execute(select(InventorySummaryJob.status, InventorySummaryJob.attempts))).all()
+    assert sorted(rows) == [("completed", 1), ("completed", 1), ("completed", 3), ("failed", 1)]
 
 
 async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answer(summary_db, monkeypatch):
