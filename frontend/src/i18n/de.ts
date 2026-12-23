@@ -700,6 +700,13 @@ export const de: Translations = {
     changeTracking: "Änderungsverfolgung",
     support: "Support"
   },
+  navGroups: {
+    data: "Flottendaten",
+    ai: "KI",
+    sharing: "Freigabe",
+    access: "Zugriff",
+    system: "System"
+  },
   destinations: {
     title: "Ziele",
     description:
