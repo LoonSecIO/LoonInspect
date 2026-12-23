@@ -41,22 +41,20 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.mdm.jamf.contract import (
-    CONTRACT_VERSION,
-    SUBJECT_COMPUTER,
-    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-    Aperture,
-    Observation,
-    SectionContent,
-    compute_head_digest,
-    has_group_id,
-)
+from app.mdm.jamf.contract import CONTRACT_VERSION, compute_head_digest, has_group_id
 from app.models.schema import (
     DeviceGroupMembership,
     ObservationAperture,
     ObservationEntry,
     ObservationSection,
     ObservationSpan,
+)
+from app.observations.contract import (
+    SUBJECT_COMPUTER,
+    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+    Aperture,
+    Observation,
+    SectionContent,
 )
 
 logger = logging.getLogger(__name__)

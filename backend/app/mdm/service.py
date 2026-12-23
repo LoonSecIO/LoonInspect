@@ -3,10 +3,12 @@
 Sweep, manual run and webhook all land here, and `ingest_computer` is the one door they share, so
 app.observations.ledger and the device and app tables can never disagree about what was seen. The
 Jamf half — what an Addigy sibling replaces rather than reuses — is `sweep_jamf_connection`, `run_jamf_catalog`,
-`_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: Jamf's sections, its RSQL selector and its
-webhook shapes, reached through app.mdm.jamf.client. The half that sibling reuses as it stands is
-`process_sync`, `ingest_computer`, `apply_hashes` and `sweep_failures_allowed`, which take the
-normalized device of app.schemas.payload and never ask who read it. The schedule is
+`_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: the order of a sweep, its failure accounting and
+its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads
+around a sweep, census for the group and extension-attribute definitions, computer for one record and one read
+by its ID. The half that sibling reuses as it stands is `ingest_observation`, `process_sync`, `apply_hashes`
+and `sweep_failures_allowed`, which take the observation of app.observations.contract and the normalized
+device of app.schemas.payload and never ask who read them. The schedule is
 app.core.scheduling, the run mutex app.core.runs, and the diffing app.changes.
 """
 
@@ -15,12 +17,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-import httpx
 from sqlalchemy import func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import DBAPIError
@@ -61,32 +62,32 @@ from app.core.wire import ENVELOPE, envelope, instance_label
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.definition_script import input_and_body, write_definition_script
-from app.mdm.factory import get_mdm_client
+from app.mdm.factory import (
+    event_to_read,
+    get_mdm_client,
+    interpret_computer,
+    log_unanswered_sections,
+    read_computer,
+    sections_to_read,
+    webhook_failure,
+)
+from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
 from app.mdm.jamf.client import (
+    COMPUTER_PLATFORM,
     DEFAULT_SWEEP_PAGE_SIZE,
-    REACTIVE_WEBHOOK_EVENTS,
     JamfClient,
-    normalize_computer,
-    parse_webhook_event,
 )
-from app.mdm.jamf.contract import (
-    DEFINITION_SCRIPT_DIGEST,
-    DEFINITION_SECTION,
-    SUBJECT_COMPUTER_GROUP,
-    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-    V0_SECTIONS,
-    Aperture,
-    Observation,
-    build_aperture,
-    canonicalize_computer,
-    canonicalize_extension_attribute_definition,
-    canonicalize_smart_group,
-    canonicalize_static_group,
-    with_extension_attribute_carriers,
+from app.mdm.jamf.contract import V0_SECTIONS, with_extension_attribute_carriers
+from app.mdm.jamf.errors import refused_value_error
+from app.mdm.jamf.inventory import (
+    ReturnedComputers,
+    _log_aperture,
+    _log_org_units,
+    _refresh_org_units,
+    capture_aperture,
+    inventory_question,
+    log_unanswered,
 )
-from app.mdm.jamf.errors import fetch_error, refused_value_error
-from app.mdm.org_units import BUILDING, DEPARTMENT, record_org_units
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.snapshot import build_inventory_snapshot
 from app.models.schema import (
@@ -96,15 +97,13 @@ from app.models.schema import (
     InstalledApp,
     MdmConnection,
     MdmSyncState,
-    ObservationSection,
-    ObservationSpan,
     Run,
 )
+from app.observations.contract import Observation
 from app.observations.departure import gone_for_good
 from app.observations.ledger import (
     RecordResult,
     current_span,
-    current_spans,
     ensure_aperture,
     is_stale,
     record_observation,
@@ -251,32 +250,6 @@ async def set_sync_status(db: AsyncSession, connection: MdmConnection, status: S
 
     state.status = status.value
     await db.commit()
-
-
-async def capture_aperture(
-    client: JamfClient,
-    http: httpx.AsyncClient,
-    *,
-    sections: Sequence[str] = V0_SECTIONS,
-    quarantined_extension_attributes: Iterable[str] = (),
-) -> Aperture:
-    """Read how Jamf is configured to inventory, and stamp it with how we asked.
-
-    Two reads per run (version, inventory-collection settings) — never per device.
-    Either may be unavailable to an API client without the privilege; the aperture
-    records the absence rather than failing the sweep. The sections and quarantine are
-    the collection's, so a narrowed collection is an explicit aperture rather than
-    every omitted section "disappearing".
-    """
-    version = await client.fetch_version(http)
-    settings = await client.fetch_inventory_collection_settings(http)
-    return build_aperture(
-        host=client.host,
-        jamf_version=version,
-        sections=sections,
-        inventory_collection=settings,
-        quarantined_extension_attributes=quarantined_extension_attributes,
-    )
 
 
 async def sweep_jamf_connection(
@@ -512,203 +485,6 @@ async def run_jamf_catalog(
     )
 
 
-async def _observe_groups(
-    db: AsyncSession,
-    connection: MdmConnection,
-    client: JamfClient,
-    http: httpx.AsyncClient,
-    aperture_digest: str,
-    trigger: str,
-    outcomes: Counter[str],
-    run: Run | None = None,
-) -> tuple[list[str] | None, int]:
-    """Observe readable definitions; reconcile departures only from a complete group census."""
-    observed: list[str] = []
-    heartbeat = None if run is None else lambda: beat(db, run)
-    smart = await client.fetch_smart_groups(http, between_waves=heartbeat)
-    static = await client.fetch_static_groups(http, between_waves=heartbeat)
-    if smart and static and {row["id"] for row in smart}.intersection(row["id"] for row in static):
-        connection.group_catalog_status = {"smart": "ambiguous", "static": "ambiguous"}
-        if run is not None:
-            await run_log(db, run, "warning", "Group ID appears in both Jamf lists; check group types and rerun the catalog.")
-        return None, 0
-    status = dict(connection.group_catalog_status or {})
-    # A new pair of catalog reads has to pass departure reconciliation before it can establish current names.
-    status.pop("census", None)
-    for kind, records in (("smart", smart), ("static", static)):
-        if records is not None:
-            status[kind] = "observed" if records else "empty"
-        elif kind in client.denied_group_reads or status.get(kind) == "denied":
-            status[kind] = "denied"
-        else:
-            status[kind] = "unreadable"
-    connection.group_catalog_status = status
-    if run is not None:
-        for kind, records in (("Smart", smart), ("Static", static)):
-            if records is None:
-                await run_log(
-                    db,
-                    run,
-                    "warning",
-                    f"{kind} group definitions unreadable; group departures skipped. "
-                    f"Check Read {kind} Computer Groups on the Jamf API role and verify the v3 group pages are complete.",
-                )
-    # One select for the whole census, not one per group (#569): at 300 groups and the
-    # default 25 passes a day, asking per object was 7,500 selects a day for objects that
-    # rarely move. `ingest_computer` already hands `record_observation` the span it loaded;
-    # a census can load them all at once because it names every subject of the kind.
-    spans = await current_spans(db, connection_id=connection.id, subject_kind=SUBJECT_COMPUTER_GROUP)
-    observations = [canonicalize_smart_group(group) for group in smart or []]
-    observations.extend(canonicalize_static_group(group) for group in static or [])
-    for observation in observations:
-        current, current_loaded = spans.take(observation.subject_id)
-        result = await record_observation(
-            db,
-            connection_id=connection.id,
-            observation=observation,
-            aperture_digest=aperture_digest,
-            trigger=trigger,
-            current=current,
-            current_loaded=current_loaded,
-        )
-        if result.outcome == "changed":
-            await derive_and_record(db, connection=connection, observation=observation, result=result, trigger=trigger)
-        outcomes[f"group_{result.outcome}"] += 1
-        observed.append(observation.subject_id)
-    return (observed if smart is not None and static is not None else None), len(observed)
-
-
-async def _observe_extension_attribute_definitions(
-    db: AsyncSession,
-    connection: MdmConnection,
-    client: JamfClient,
-    http: httpx.AsyncClient,
-    aperture_digest: str,
-    trigger: str,
-    outcomes: Counter[str],
-    *,
-    collect_scripts: bool = False,
-    quarantine: Iterable[str] = (),
-) -> list[str] | None:
-    """The extension-attribute census (#178), the mirror of `_observe_groups`: every
-    definition Jamf holds, recorded as its own subject in the ledger, so a definition's
-    departure has something to be absent from (#181). Recorded in the catalog pass for
-    the reason group definitions are — definitions are then never older than the values
-    that reference them.
-
-    Only a script edit derives a field change here.
-
-    None when the definitions could not be read at all — a missing privilege, an older
-    Jamf Pro — which the caller logs as a skipped census. It is deliberately not zero.
-    """
-    # Serialize catalog and device sweeps from the read through departure reconciliation.
-    await db.execute(select(MdmConnection.id).where(MdmConnection.id == connection.id).with_for_update(key_share=True))
-    census = await client.fetch_computer_extension_attributes(http)
-    if census is None:
-        return None
-    definitions, complete = census
-    # The same one-select-per-census seam as `_observe_groups` (#569), for the same reason.
-    spans = await current_spans(db, connection_id=connection.id, subject_kind=SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION)
-    span = ObservationSpan
-    tracked_scripts = (
-        select(span.subject_id)
-        .join(ObservationSection, ObservationSection.digest == span.section_digests[DEFINITION_SECTION].astext)
-        .where(
-            span.mdm_connection_id == connection.id,
-            span.subject_kind == SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
-            span.is_current,
-            ObservationSection.body.has_key(DEFINITION_SCRIPT_DIGEST),
-        )
-    )
-    tracked_subjects = set(await db.scalars(tracked_scripts))
-    blocked = set(quarantine)
-    for ids in await db.scalars(
-        select(Collection.quarantined_extension_attributes).where(Collection.mdm_connection_id == connection.id)
-    ):
-        blocked.update(ids or ())
-    observed: list[str] = []
-    for raw_definition in definitions:
-        subject = str(raw_definition["id"])
-        observed.append(subject)  # Present even when its contents could not be observed.
-        tracked = subject in tracked_subjects
-        if subject in blocked or (not collect_scripts and tracked):
-            continue
-        script, body = input_and_body(raw_definition)
-        if (script and body is None) or (script is None and tracked):
-            continue
-        observation = canonicalize_extension_attribute_definition(raw_definition, script_body=body if collect_scripts else None)
-        current, current_loaded = spans.take(observation.subject_id)
-        result = await record_observation(
-            db,
-            connection_id=connection.id,
-            observation=observation,
-            aperture_digest=aperture_digest,
-            trigger=trigger,
-            current=current,
-            current_loaded=current_loaded,
-        )
-        outcomes[f"ea_definition_{result.outcome}"] += 1
-        if collect_scripts and result.outcome != "stale" and (script or tracked):
-            await write_definition_script(db, connection.id, subject, body)
-            if result.outcome == "changed":
-                await derive_and_record(
-                    db,
-                    connection=connection,
-                    observation=observation,
-                    result=result,
-                    trigger=trigger,
-                    definition_script_only=True,
-                )
-    return observed if complete else None
-
-
-async def _log_definition_census(db: AsyncSession, run: Run, observed: list[str] | None) -> None:
-    if observed is None:
-        await run_log(db, run, "warning", "extension attribute definitions not readable; census skipped")
-    else:
-        await run_log(db, run, "info", "extension attribute definitions observed", definitionCount=len(observed))
-
-
-async def _log_org_units(db: AsyncSession, run: Run, org_units: dict[str, int | None]) -> None:
-    """The run's own record of the two catalogs: how many names were cached, and — when the API
-    client may not read one — that its names were cleared and which privilege brings them back
-    (#450). The line an operator reads on the run, not only in the container log."""
-    await run_log(
-        db,
-        run,
-        "info",
-        "department and building names cached",
-        departments=org_units[DEPARTMENT] or 0,
-        buildings=org_units[BUILDING] or 0,
-    )
-    for kind, privilege in ((DEPARTMENT, "Read Departments"), (BUILDING, "Read Buildings")):
-        if org_units[kind] is None:
-            await run_log(
-                db,
-                run,
-                "warning",
-                f"{kind} names cleared: this Jamf API client cannot read {kind}s; grant its API role {privilege}",
-            )
-
-
-async def _refresh_org_units(
-    db: AsyncSession, connection: MdmConnection, client: JamfClient, http: httpx.AsyncClient
-) -> dict[str, int | None]:
-    """Cache Jamf's department and building names for this connection.
-
-    Two paged reads of tens of rows each — the whole cost of turning `departmentId: "7"`
-    into "Engineering" for every device in the fleet (app.mdm.org_units). Not an
-    observation and not hashed: renaming a department changes nothing about any Mac.
-    """
-    counts: dict[str, int | None] = {}
-    for kind, units in (
-        (DEPARTMENT, await client.fetch_departments(http)),
-        (BUILDING, await client.fetch_buildings(http)),
-    ):
-        counts[kind] = await record_org_units(db, connection_id=connection.id, kind=kind, units=units)
-    return counts
-
-
 async def _stream_jamf_fleet(
     db: AsyncSession,
     connection: MdmConnection,
@@ -735,50 +511,19 @@ async def _stream_jamf_fleet(
     devices_processed = 0
     devices_failed = 0
     group_count = 0
-    observed_ids: list[str] = []
-    # The census's second key (#475): (serial, UDID) -> the id this sweep carried them under — both,
-    # because a serial under a new UDID is a board swap, not a return. None rather than {} without
-    # `hardware`: "a fleet with no serials" and "none were asked for" are different facts.
-    observed_lineage: dict[tuple[str, str], str] | None = {} if "hardware" in sections else None
+    returned = ReturnedComputers(sections)
 
     # The deletion echo's tally (#182), open across the whole pass: the per-device rows a
     # departure explains are derived six frames below this one, so the count is collected
     # in a context variable and reported as one line per object after the loop.
     async with client.http() as http, collecting_departures() as collapsed:
         aperture = await capture_aperture(client, http, sections=sections, quarantined_extension_attributes=quarantine)
-        inventory_version = 4
-        if run is not None and (run.coverage_scope or {}).get("kind") == "recent_activity":
-            from app.mdm.recent_activity import activity_selector, inventory_api_version
-
-            version = aperture.document["collector"].get("version")
-            inventory_version = inventory_api_version(version)
-            selector = activity_selector(run.coverage_scope, version)
-            run.coverage_scope = {**run.coverage_scope, "effectiveSelector": selector}
+        selector, inventory_version = inventory_question(run, aperture, selector)
         aperture_digest = await ensure_aperture(db, connection_id=connection.id, aperture=aperture)
         connection.last_successful_auth_at = datetime.now(UTC)
         await db.commit()
         if run is not None:
-            await run_log(
-                db,
-                run,
-                "info",
-                "aperture captured",
-                apertureDigest=aperture_digest[:12],
-                sections=list(sections),
-                selector=selector,
-            )
-            if "general" not in sections:
-                # A page carries only the sections it asked for, and Jamf keeps a Mac's report
-                # time in General — so say why this run's unchanged Macs read `repeat`
-                # (`ledger.observed_clock`).
-                await run_log(
-                    db,
-                    run,
-                    "info",
-                    "This sweep does not read the general (GENERAL) section, where Jamf keeps each Mac's last "
-                    "inventory report time. A Mac whose sections read the same counts as a repeat, and its last "
-                    "report time on record stands until a sweep that reads general.",
-                )
+            await _log_aperture(db, run, aperture_digest, sections, selector)
             # Not only between devices (#757). The reads before the first device (the org-unit
             # catalogs, a census of one read per smart group, the definition census, the first
             # inventory page) can keep a large or throttled tenant past the stale window, and the
@@ -846,14 +591,9 @@ async def _stream_jamf_fleet(
         ):
             note_progress()
             device_count += 1
-            jamf_id = raw.get("id")
-            serial = (raw.get("hardware") or {}).get("serialNumber")
             # The census's evidence (#183), collected before ingest, not after: what the sweep
             # is asked at its close is which Macs Jamf *returned* — stored, stale or failed alike.
-            if jamf_id is not None:
-                observed_ids.append(str(jamf_id))
-                if serial and raw.get("udid") and observed_lineage is not None:
-                    observed_lineage[(str(serial), str(raw["udid"]))] = str(jamf_id)
+            jamf_id, serial = returned.note(raw)
             try:
                 result = await ingest_computer(
                     db,
@@ -944,6 +684,7 @@ async def _stream_jamf_fleet(
             run.coverage_scope = {**run.coverage_scope, "requests": client.request_count}
         if run is not None:
             await _log_collapsed_departures(db, run, collapsed)
+            await log_unanswered(db, run, returned.unanswered)
             if client.adaptive.changes:
                 await run_log(db, run, "warning", "throttled: sweep width reduced", reductions=client.adaptive.changes)
             if throttle:
@@ -965,8 +706,8 @@ async def _stream_jamf_fleet(
             db,
             connection,
             run,
-            observed_ids=observed_ids,
-            observed_lineage=observed_lineage,
+            observed_ids=returned.ids,
+            observed_lineage=returned.lineage,
             selector=selector,
             devices_failed=devices_failed,
         )
@@ -996,11 +737,29 @@ async def ingest_computer(
     """One raw Jamf computer record, through both layers: the observation ledger and
     the current-state tables. The single function every Jamf ingest path — sweep,
     manual run, webhook — goes through, so the two layers can never disagree about
-    what was seen.
+    what was seen."""
+    observation, view = interpret_computer(raw, sections, quarantined_extension_attributes)
+    return await ingest_observation(
+        db, connection, observation, view, platform=COMPUTER_PLATFORM, aperture_digest=aperture_digest, trigger=trigger
+    )
+
+
+async def ingest_observation(
+    db: AsyncSession,
+    connection: MdmConnection,
+    observation: Observation,
+    view: Callable[[], NormalizedDevice],
+    *,
+    platform: str,
+    aperture_digest: str,
+    trigger: str,
+) -> RecordResult:
+    """One observation of a device and its current-state view, whichever MDM they came from.
 
     The ledger is consulted first because it owns the monotonic guard: if this record
     is older than what the ledger already holds for the device, neither layer is
     written. Otherwise the ledger write and process_sync's updates commit together.
+    `view` is asked for only then, so a record that is not written is not normalized.
     """
     if settings.vuln_tenant_selection:
         from app.core.vuln_selection import lock_assessment
@@ -1008,11 +767,10 @@ async def ingest_computer(
         # Take the tenant lock before observation/current-state writes. Reassessment
         # takes it before updating installed apps; the reverse order can deadlock.
         await lock_assessment(db)
-    observation = canonicalize_computer(raw, sections, quarantined_extension_attributes=quarantined_extension_attributes)
     from app.core.runs import fence_write
 
     fence_write(db)
-    await lock_device(db, connection.id, "macos", observation.subject_id)
+    await lock_device(db, connection.id, platform, observation.subject_id)
     current = await current_span(
         db,
         connection_id=connection.id,
@@ -1066,17 +824,9 @@ async def ingest_computer(
             collected_at=collected_at,
             aperture_digest=aperture_digest,
         )
-    # The same sections the ledger just recorded as the aperture: the current-state
-    # tables must not consume more of the record than the run declared it read (#93) —
-    # and the same quarantine, so a quarantined EA is absent from both layers (#197).
     # The observation rides along because it is what the snapshot event is built from
     # (#241): the allowlisted view of exactly the record the ledger just wrote.
-    await process_sync(
-        db,
-        normalize_computer(raw, sections, quarantined_extension_attributes=quarantined_extension_attributes),
-        connection,
-        observation=observation,
-    )
+    await process_sync(db, view(), connection, observation=observation)
     return result
 
 
@@ -1094,31 +844,8 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
     # rollback expires every ORM attribute, and reading an expired one under asyncio
     # raises MissingGreenlet rather than refreshing (#125).
     connection_id = connection.id
-    event = parse_webhook_event(payload)
-    if event.event_name not in REACTIVE_WEBHOOK_EVENTS:
-        # Dropped by name, not by accident: a ComputerCheckIn is a heartbeat times
-        # the whole fleet, and reacting would mint a run and burn three API reads
-        # per heartbeat (#76). Nothing has been fetched, no client has been built and no
-        # run row exists yet — so this drop is free even on a connection whose stored
-        # credential is unusable (#477).
-        logger.info(
-            "jamf webhook event does not warrant a fetch; dropped by design",
-            extra={"connection_id": connection.id, "event": event.event_name, "jamf_id": event.jamf_id},
-        )
-        return None
-    if event.jamf_id is None:
-        logger.info(
-            "jamf webhook carried a rejected computer id; check the sender's id format"
-            if event.id_present
-            else "jamf webhook carried no computer id; nothing to ingest",
-            extra={
-                "connection_id": connection.id,
-                "event": event.event_name,
-                "id_present": event.id_present,
-                "id_type": event.id_type,
-                "id_length": event.id_length,
-            },
-        )
+    event = event_to_read(payload, connection_id=connection_id)
+    if event is None:
         return None
 
     run_id = None
@@ -1181,10 +908,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 client = get_mdm_client(connection)
                 client.deadline = budget.when() or asyncio.get_running_loop().time() + 4.0
                 async with client.http() as http:
-                    aperture = await capture_aperture(
-                        client, http, sections=sections, quarantined_extension_attributes=quarantine
-                    )
-                    raw = await client.fetch_computer_detail(http, event.jamf_id)
+                    aperture, raw = await read_computer(client, http, event.jamf_id, sections=sections, quarantine=quarantine)
                 aperture_digest = await ensure_aperture(db, connection_id=connection_id, aperture=aperture)
                 await db.commit()
                 try:
@@ -1212,6 +936,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 async with asyncio.timeout(1):
                     await db.refresh(run)
                     await _log_collapsed_departures(db, run, collapsed)
+                    await log_unanswered_sections(db, run, raw, sections)
             except TimeoutError:
                 await db.rollback()
                 logger.warning(
@@ -1237,11 +962,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
             # lock/constraint failure. Keep that instruction without rendering its
             # private database cause; generic failures still use safe diagnostics.
             error = (
-                None
-                if committed
-                else str(exc)
-                if isinstance(exc, IngestBusy)
-                else refused_value_error(exc, jamf_id=event.jamf_id) or fetch_error(exc)
+                None if committed else str(exc) if isinstance(exc, IngestBusy) else webhook_failure(exc, jamf_id=event.jamf_id)
             )
             await close(ok=committed, error=error, alarm=not isinstance(exc, IngestBusy))
             if committed:
@@ -1262,12 +983,8 @@ async def webhook_scope(db: AsyncSession, connection: MdmConnection) -> tuple[tu
     )
     collection = result.scalars().first()
     if collection is None or not collection.sections:
-        return tuple(V0_SECTIONS), ()
-    # Closed for the same reason sweep_jamf_connection closes the sweep's (#197).
-    return (
-        with_extension_attribute_carriers(collection.sections),
-        tuple(collection.quarantined_extension_attributes or ()),
-    )
+        return sections_to_read(None), ()
+    return sections_to_read(collection.sections), tuple(collection.quarantined_extension_attributes or ())
 
 
 async def _stamp_presence(db: AsyncSession, connection: MdmConnection, external_id: str) -> None:
@@ -1407,6 +1124,10 @@ async def process_sync(
     same rule per section: a section outside the aperture is absent from it, and only a
     read-and-empty section is `[]` — it never asserts an absence the read did not
     observe.
+
+    Asked for and not answered is not read either (#1265): when Jamf answers a read
+    that asked for applications without the list, null or no key, `device.apps` is None
+    and the observation leaves the section out, as for a section outside the aperture.
     """
     for app in device.apps or ():
         apply_hashes(app)

@@ -13,7 +13,7 @@ from app.core.auth import require
 from app.core.database import get_db, ping
 from app.core.permissions import Permission
 from app.mdm.credentials import CREDENTIAL_SCHEMAS, field_specs
-from app.mdm.jamf.privileges import privilege_names
+from app.mdm.factory import required_privileges
 from app.models.schema import MdmSyncState
 from app.schemas.connections import ProviderCredentialField, ProviderInfo
 from app.schemas.payload import MdmProvider, MdmSyncStatusOut
@@ -97,7 +97,7 @@ async def list_providers() -> list[ProviderInfo]:
         ProviderInfo(
             provider=provider,
             credential_fields=[ProviderCredentialField(**spec) for spec in field_specs(schema)],
-            required_privileges=privilege_names() if provider is MdmProvider.jamf else [],
+            required_privileges=required_privileges() if provider is MdmProvider.jamf else [],
         )
         for provider, schema in CREDENTIAL_SCHEMAS.items()
     ]

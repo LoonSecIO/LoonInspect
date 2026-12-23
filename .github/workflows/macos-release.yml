@@ -131,7 +131,7 @@ jobs:
           LOONINSPECT_REQUIRE_SPARKLE: '1'
           LOONINSPECT_BUILT_APP: macos/build/LoonInspect.app
         run: python3 macos/tests/test_in_app_update_sparkle.py
-      # For the job below, which opens it on a macOS the app supports. Ad-hoc signed: it is not for anyone to install.
+      # For the supported-macos job, which opens it on macOS 26. Ad-hoc signed: it is not for anyone to install.
       - name: Hand on the app just built
         if: github.event_name == 'pull_request'
         run: ditto -c -k --keepParent macos/build/LoonInspect.app "$RUNNER_TEMP/built-app.zip"
@@ -143,10 +143,28 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  window:
+    # Pull requests only, with no secret and no environment, and no release waits for it. The window checks need a Mac
+    # with a window session and a macOS the app opens on, and macOS 26 is the oldest: the jobs above run on macos-15.
+    name: The Mac app's window on macOS 26
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the release's Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          sw_vers
+          swift --version
+      - run: python3 macos/tests/window/run.py --source-dir .
+
   supported-macos:
-    # Pull requests only, with no secret and no environment, and no release waits for it (#1165). The job above runs
-    # on macos-15, where a release is built and where the app does not open: it needs macOS 26. This one is a macOS
-    # the app supports, with the release's Xcode. The window checks (macos/tests/window/run.py) are not in it yet.
+    # Pull requests only, with no secret and no environment, and no release waits for it (#1165). The scripts job runs on
+    # macos-15, where a release is built and where the app does not open: it needs macOS 26. This job opens the app
+    # that build made on a macOS the app supports, and runs the shell checks there with the release's Xcode.
     name: The Mac app on macOS 26
     needs: scripts
     if: github.event_name == 'pull_request'

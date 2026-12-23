@@ -45,9 +45,19 @@ import json
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from app.observations.contract import (
+    SUBJECT_COMPUTER,
+    SUBJECT_COMPUTER_GROUP,
+    SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
+    Aperture,
+    Entry,
+    Observation,
+    SectionContent,
+)
 
 CONTRACT_VERSION = "v0"
 
@@ -546,17 +556,6 @@ EXTENSION_ATTRIBUTE_CARRIERS: tuple[str, ...] = (
     "purchasing",
 )
 
-# Jamf's group membership scope is computers; definitions come from a different endpoint
-# and are observed as their own subject kind.
-SUBJECT_COMPUTER = "computer"
-SUBJECT_COMPUTER_GROUP = "computer_group"
-# The extension-attribute *definition* (#178): the object an admin creates once, as
-# opposed to the value a device reports for it (the `extension_attributes` section). Its
-# own subject for the same reason a group's definition is — it is deleted on the same
-# cadence and for the same reasons, and a departure needs a census to be absent from.
-# Adding a subject kind moves no existing digest (the kind is hashed into the recipe, so
-# a new kind is only ever new digests), which is why it is not a contract-version event.
-SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION = "extension_attribute_definition"
 GROUP_DEFINITION_SECTION = "definition"
 # One `definition` section per definition subject, group or extension attribute.
 DEFINITION_SECTION = GROUP_DEFINITION_SECTION
@@ -619,53 +618,6 @@ def with_extension_attribute_carriers(sections: Iterable[str]) -> tuple[str, ...
     if "extension_attributes" in present:
         present.extend(name for name in EXTENSION_ATTRIBUTE_CARRIERS if name not in present)
     return tuple(present)
-
-
-# --- results ------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Entry:
-    kind: str
-    digest: str
-    body: dict
-    label: str | None = None
-
-
-@dataclass(frozen=True)
-class SectionContent:
-    name: str
-    digest: str
-    body: dict | None = None  # scalar sections
-    entries: tuple[Entry, ...] = ()  # list sections, sorted by digest, unique
-
-    @property
-    def is_list(self) -> bool:
-        return self.body is None
-
-    @property
-    def entry_digests(self) -> list[str]:
-        return [entry.digest for entry in self.entries]
-
-
-@dataclass(frozen=True)
-class Observation:
-    subject_kind: str
-    subject_id: str
-    sections: dict[str, SectionContent]
-    observed_at: datetime | None = None  # device time where the source has one
-    udid: str | None = None
-    serial_number: str | None = None
-    management_id: str | None = None
-    label: str | None = None  # a display name for the subject, never hashed
-    warnings: tuple[str, ...] = field(default=())
-    description: str | None = None  # EA display metadata, outside the hashed section
-    flat_definition_input: bool = False  # collection provenance, outside the hashed section
-    group_memberships_complete: bool | None = None  # response provenance, outside the v0 content digest
-
-    @property
-    def section_digests(self) -> dict[str, str]:
-        return {name: content.digest for name, content in sorted(self.sections.items())}
 
 
 # --- computers ----------------------------------------------------------------------
@@ -807,6 +759,26 @@ def hoist_extension_attributes(
     return ExtensionAttributeHoist(items=tuple(items), computer=computer, unadmitted=tuple(unadmitted))
 
 
+# The list sections read only when Jamf answers them with a list (#1265). Asked for and answered null, with no
+# key or with any other value, such a section was not read for that computer: the observation carries nothing
+# for it, as for a section outside the aperture, and the current-state view gets None. `[]` is a read, an empty
+# one, and still removes. Two list sections keep their own handling: group_memberships records whether its list
+# was complete instead (`Observation.group_memberships_complete`), and extension_attributes is gathered from six
+# arrays by the hoist.
+ANSWER_REQUIRED: frozenset[str] = frozenset(
+    name for name, spec in SECTIONS.items() if spec.is_list and name not in ("group_memberships", "extension_attributes")
+)
+
+
+def unanswered_sections(computer: Mapping, sections: Iterable[str]) -> tuple[str, ...]:
+    """The sections of `sections` Jamf's answer for `computer` left unanswered (#1265): the one test of
+    "answered" that canonicalize_computer, normalize_computer and the run log apply, so the ledger and
+    the device rows cannot disagree about the same Mac."""
+    return tuple(
+        name for name in sections if name in ANSWER_REQUIRED and not isinstance(computer.get(SECTIONS[name].response_key), list)
+    )
+
+
 def canonicalize_computer(
     raw: Mapping,
     sections: Sequence[str] = V0_SECTIONS,
@@ -817,7 +789,9 @@ def canonicalize_computer(
 
     Only `sections` are read. A detail record carries every section Jamf knows; a sweep
     page carries the ones it asked for; both must hash identically for the same device
-    state, so anything outside the requested set is ignored even when present.
+    state, so anything outside the requested set is ignored even when present. A list
+    section Jamf answered without a list (null, or no key) is left out the same way: it
+    was asked for and not read (`unanswered_sections`, #1265). `[]` is read, and empty.
 
     Quarantined extension attributes (by definition id) are dropped from the
     extension_attributes section entirely. The aperture records the quarantine list, so
@@ -835,11 +809,14 @@ def canonicalize_computer(
     requested = set(sections)
     hoist = hoist_extension_attributes(raw, sections=requested, quarantined=quarantined_extension_attributes)
     record = hoist.computer
+    unanswered = unanswered_sections(record, sections)
 
     contents: dict[str, SectionContent] = {}
     memberships_complete = None
     for name in sections:
         spec = SECTIONS[name]
+        if name in unanswered:
+            continue
         if name == "extension_attributes":
             # Items only: where each came from is not content (rule 2's spirit — the
             # admin's display choice is not a fact about the device).
@@ -1059,12 +1036,6 @@ def _paths(value: Any) -> list[str]:
             if path:
                 paths.append(path)
     return sorted(paths)
-
-
-@dataclass(frozen=True)
-class Aperture:
-    document: dict
-    digest: str
 
 
 def build_aperture(

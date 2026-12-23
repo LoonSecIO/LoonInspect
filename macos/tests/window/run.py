@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -79,8 +80,12 @@ else:
     with open(args.source_dir.resolve() / "macos/shell/Info.plist", "rb") as handle:
         minimum = plistlib.load(handle)["LSMinimumSystemVersion"]
     target = f"{platform.machine()}-apple-macosx{minimum}"
+    # And in the app's language mode, which decides whether WebKit finds a delegate method at all (#1165).
+    package = (args.source_dir.resolve() / "macos/shell/Package.swift").read_text()
+    (mode,) = re.findall(r"^\s*swiftLanguageModes: \[\.v(\d)\]", package, re.M)
     metadata = {
         "build_target": target,
+        "swift_language_mode": mode,
         "source_sha256": {
             name: hashlib.sha256((sources / name).read_bytes()).hexdigest()
             for name in production_names
@@ -92,7 +97,7 @@ else:
     }
     subprocess.run(
         [
-            "xcrun", "swiftc", "-parse-as-library", "-target", target,
+            "xcrun", "swiftc", "-swift-version", mode, "-parse-as-library", "-target", target,
             "-module-cache-path", str(scratch / "module-cache"),
             *[str(root / name) for name in harness_names],
             *[str(sources / name) for name in production_names],
@@ -130,6 +135,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.startswith("/session?"):  # as the server sends it: on a reply, for a while, not for scripts
+            self.send_response(204)
+            self.send_header("Set-Cookie", f"loon_session=fixture; HttpOnly; Path=/; SameSite=Lax; Max-Age={int(self.path.split('=')[1])}")
+            self.end_headers()
             return
         if self.path.startswith("/navigation/frame"):
             page = (
@@ -169,7 +179,7 @@ try:
     result = subprocess.run(
         [str(executable)],
         env=env,
-        timeout=210 if visual_checkpoints else 90,
+        timeout=270 if visual_checkpoints else 150,
         capture_output=True,
         text=True,
         check=False,

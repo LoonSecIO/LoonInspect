@@ -83,7 +83,9 @@ Closing or minimizing the workspace, sleep, display sleep and user switching cov
 workspace. Switching to another app does not: the window stays visible beside it. On return
 the app checks the WebKit session with the local service. A live
 session keeps its page. If sign-in is required, the app replaces the old page under cover.
-The window also follows the sliding session cookie deadline while open. This is a presentation
+The window also follows the sliding session cookie deadline while open: it reads the deadline every
+ten seconds, on waking, when the window comes forward and when the page changes route, as it does
+on signing in and out. This is a presentation
 guard. The server still controls access and session lifetime. The native cover applies only
 to the Mac workspace window. A separate browser and its tabs have their own lifecycle.
 
@@ -210,8 +212,9 @@ A pull request that touches the Mac app runs the same workflow with no release c
 builds the app on `macos-15`, as a release is built, and hands it to another on `macos-26`, since
 the app opens on no older macOS. That job runs the shell checks with the release's Xcode, then
 opens the app just built, twice and without a window, and stops it
-(`macos/tests/open-built-app.sh`, which refuses to run on a Mac that is not a hosted runner). No
-release waits for it.
+(`macos/tests/open-built-app.sh`, which refuses to run on a Mac that is not a hosted runner). The
+window checks have a job of their own there ([below](#native-regression-checks)). No release waits
+for either.
 
 The repository admin reads the draft and publishes it. Publishing creates the tag at that
 commit and starts [Release](../.github/workflows/release.yml), which tags and copies the
@@ -401,6 +404,14 @@ under the maintenance gate), `macos/tests/test_inventory_socket_trust.py` (whom 
 believes), `macos/tests/test_mgmt_guards.py` (the management tool's guards) and
 `macos/tests/test_mgmt_pkg_build.py` (what `build-mgmt-pkg.sh` builds and refuses), on disposable
 fixtures; nothing is installed.
+`macos/tests/test_shell_language_mode.py` compiles the app's own `main.swift`, window and listener
+in the language mode `macos/shell/Package.swift` names, Swift 6's since #1165, with the release's
+Xcode where the Mac has it. Two things can break there with no compile error, and it holds both: a
+delegate method that only nearly matches its protocol is never called (the page's confirmation sheet
+would stop showing), and a closure taken for the main actor's ends the process when another thread
+runs it (`--headless` would die at SIGTERM before it stopped its services). `build-app.sh` holds the
+first in the program it built: `macos/scripts/check-delegate-methods.sh` looks for each method in
+`macos/shell/delegate-methods.txt`, which changes with the shell's delegate methods.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling
@@ -424,7 +435,9 @@ next/previous/wrap, case matching, Unicode and inline text, hidden/password excl
 matches, rapid edits, selection and focus, explicit page/AI handoffs without submission, changing
 content and routes, and minimum-window layout. The actual frontend tests also hold AI target
 availability to the existing flag, consent, and provider gates. This GUI harness is separate from
-the headless checks; running it briefly creates test windows.
+the headless checks; running it briefly creates test windows. A pull request that touches the Mac app
+also runs it on a hosted macOS 26 Mac, with the release's Xcode. On your own Mac the screen has to be
+unlocked, because some checks need the keyboard.
 
 Navigation checks exercise real WebKit same-document history, toolbar buttons, menu keyboard
 shortcuts, query/hash restoration, replacement entries, preserved unsaved input, route-only

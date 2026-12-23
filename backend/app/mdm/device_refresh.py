@@ -1,22 +1,25 @@
 """A bounded, manual Jamf read for one device, through the normal ingestion pipeline."""
 
 import asyncio
+import logging
 from urllib.parse import quote
 
-import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.derive import collecting_departures
+from app.core.diagnostics import cause_without_text, database_error_message
 from app.core.runs import LOCK_DEVICE_REFRESH, TRIGGER_MANUAL, acquire, beat, entered, finish
 from app.core.vuln_library import read_tenant_tier
 from app.core.vuln_selection import CorpusSelectionRefused
 from app.mdm.census import _log_collapsed_departures
+from app.mdm.concurrency import IngestBusy
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.factory import get_mdm_client
-from app.mdm.jamf.errors import refused_value_error
-from app.mdm.service import capture_aperture, ingest_computer, webhook_scope
+from app.mdm.factory import get_mdm_client, log_unanswered_sections, network_cause, read_computer, refresh_failure
+from app.mdm.service import ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
 from app.observations.ledger import ensure_aperture
+
+logger = logging.getLogger(__name__)
 
 
 class DeviceRefreshError(Exception):
@@ -32,6 +35,7 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
     last-sweep stamp. One refresh per connection is allowed at a time; a competing
     request is refused rather than claiming another device's refresh as its own.
     """
+    connection_id = connection.id  # read now: the handler's rollback expires the row (#125)
     acquisition = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_REFRESH, actor_label=actor_label)
     if not acquisition.started:
         raise DeviceRefreshError(409, "Another device update is running on this connection. Try again when it finishes.")
@@ -45,10 +49,9 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 client = get_mdm_client(connection)
                 await db.commit()
                 async with client.http() as http:
-                    aperture = await capture_aperture(
-                        client, http, sections=sections, quarantined_extension_attributes=quarantine
+                    aperture, raw = await read_computer(
+                        client, http, quote(external_id, safe=""), sections=sections, quarantine=quarantine
                     )
-                    raw = await client.fetch_computer_detail(http, quote(external_id, safe=""))
                 if str(raw.get("id", "")) != external_id:
                     raise DeviceRefreshError(502, "Jamf returned a different computer. No inventory was updated.")
                 await beat(db, run)
@@ -63,6 +66,7 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                     quarantined_extension_attributes=quarantine,
                 )
                 await _log_collapsed_departures(db, run, collapsed)
+                await log_unanswered_sections(db, run, raw, sections)
         except asyncio.CancelledError:
             await db.rollback()
             reloaded = await db.get(Run, job_id)
@@ -77,6 +81,7 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 )
             raise
         except Exception as exc:
+            cause = cause_without_text(exc) if isinstance(exc, TimeoutError) else network_cause(exc)
             if isinstance(exc, DeviceRefreshError):
                 error = exc
             elif isinstance(exc, TimeoutError):
@@ -87,14 +92,27 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 # Not Jamf's: the selected intelligence this read binds first (#932). Its own
                 # sentence and status, as every other route answers it.
                 error = DeviceRefreshError(503, str(exc))
-            elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
-                error = DeviceRefreshError(502, "This computer was not found in Jamf. The saved inventory has been kept.")
-            elif refused := refused_value_error(exc, jamf_id=external_id):
-                # A value of this Mac's the database would not store: the connection is fine, and a
-                # retry reads the same value. Say which value and where in Jamf Pro it is.
-                error = DeviceRefreshError(502, refused)
+            elif said := refresh_failure(exc, jamf_id=external_id):
+                error = DeviceRefreshError(502, said)
+            elif isinstance(exc, IngestBusy):
+                error = DeviceRefreshError(502, str(exc))
+            elif said := database_error_message(exc):
+                error = DeviceRefreshError(502, said)
             else:
-                error = DeviceRefreshError(502, "Could not update this device from Jamf. Check the connection and try again.")
+                cause = cause_without_text(exc)
+                error = DeviceRefreshError(
+                    502,
+                    f"LoonInspect could not update this device ({type(exc).__name__}). Try again; if it repeats, the container "
+                    f"log holds the cause beside this run's ID, {job_id}.",
+                )
+            # The answer and the run carry the sentence. The log repeats it and adds the cause where the sentence cannot
+            # hold it: a network failure, what the time limit cut short, or a failure nobody named (#1267). Never a
+            # traceback, whose last line is the exception's own text (`cause_without_text`).
+            logger.warning(
+                "Update this device failed: %s",
+                error,
+                extra={"connection_id": connection_id, "run_id": str(job_id), "jamf_id": external_id, "cause": cause},
+            )
             await db.rollback()
             reloaded = await db.get(Run, job_id)
             if reloaded is not None:

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 /// A failure the shell can only report: its description is the sentence the window and the
@@ -66,12 +67,21 @@ func runTool(_ path: String, _ arguments: [String], stdin: String? = nil, enviro
     process.standardError = errors
     process.standardInput = stdin == nil ? FileHandle.nullDevice : input
     try start(process)
-    var out = Data(), err = Data()
+    // Each is written by the thread that reads its pipe, and read here once both have finished.
+    let out = OSAllocatedUnfairLock(initialState: Data()), err = OSAllocatedUnfairLock(initialState: Data())
     let group = DispatchGroup()
     group.enter()
-    DispatchQueue.global().async { out = output.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+    DispatchQueue.global().async {
+        let read = output.fileHandleForReading.readDataToEndOfFile()
+        out.withLock { $0 = read }
+        group.leave()
+    }
     group.enter()
-    DispatchQueue.global().async { err = errors.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+    DispatchQueue.global().async {
+        let read = errors.fileHandleForReading.readDataToEndOfFile()
+        err.withLock { $0 = read }
+        group.leave()
+    }
     var inputFailed = false
     if let stdin {
         do { try input.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)) }
@@ -88,8 +98,8 @@ func runTool(_ path: String, _ arguments: [String], stdin: String? = nil, enviro
             + "Check the local service logs, then quit and reopen LoonInspect.")
     }
     return ToolResult(status: process.terminationStatus,
-                      stdout: String(decoding: out, as: UTF8.self),
-                      stderr: String(decoding: err, as: UTF8.self))
+                      stdout: String(decoding: out.withLock { $0 }, as: UTF8.self),
+                      stderr: String(decoding: err.withLock { $0 }, as: UTF8.self))
 }
 
 /// Random bytes from the system's CSPRNG.

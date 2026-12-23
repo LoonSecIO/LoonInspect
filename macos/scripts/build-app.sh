@@ -210,6 +210,7 @@ swift_build=(swift build -c release --package-path "$shell_source" --scratch-pat
 "${swift_build[@]}"
 bin=$("${swift_build[@]}" --show-bin-path)
 [ -x "$bin/LoonInspect" ] || die "swift build produced no $bin/LoonInspect"
+"$macos/scripts/check-delegate-methods.sh" "$bin/LoonInspect"
 cp "$bin/LoonInspect" "$app/Contents/MacOS/LoonInspect"
 cp "$info_plist" "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"

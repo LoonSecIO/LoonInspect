@@ -1,14 +1,27 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
-from pydantic import ValidationError
-
-from app.mdm.credentials import CredentialUnusable, JamfCredentials, decoded_credentials, refusal_sentence
+from app.mdm.jamf import computer as jamf_computer
+from app.mdm.jamf import connection as jamf_connection
+from app.mdm.jamf import errors as jamf_errors
 from app.mdm.jamf.client import JamfClient
-from app.mdm.jamf.sign_in import SIGN_INS, HeldSignIn
+from app.mdm.jamf.privileges import privilege_names
+from app.mdm.jamf.sign_in import SIGN_INS
 from app.models.schema import MdmConnection
-from app.schemas.payload import MdmProvider
+
+# Not used here: app.api.connections imports both from this module and keeps its old names for them (#1243).
+DETAIL_MAX_CHARS = jamf_connection.DETAIL_MAX_CHARS
+upstream_detail = jamf_connection.upstream_detail
+
+# One computer, for a webhook or Update this device (#1245): each is app.mdm.jamf.computer's own, under its own name.
+warrants_a_read = jamf_computer.warrants_a_read
+event_to_read = jamf_computer.event_to_read
+sections_to_read = jamf_computer.sections_to_read
+read_computer = jamf_computer.read_computer
+interpret_computer = jamf_computer.interpret_computer
+log_unanswered_sections = jamf_computer.log_unanswered_sections
+refresh_failure = jamf_computer.refresh_failure
+webhook_failure = jamf_computer.webhook_failure
+network_cause = jamf_errors.network_cause
 
 
 def get_mdm_client(connection: MdmConnection) -> JamfClient:
@@ -18,51 +31,29 @@ def get_mdm_client(connection: MdmConnection) -> JamfClient:
 
     Always a fresh client — its throttle counters are the run's own — borrowing the
     connection's held sign-in under a cache mode (#412, app.mdm.jamf.sign_in)."""
-    credentials = _credentials(connection)
-    build = _builder(connection, credentials)
-    return build(SIGN_INS.held_for(connection, credentials, build))
+    return jamf_connection.client_for_run(connection)
 
 
 def keep_sign_in(connection: MdmConnection) -> None:
     """Hold the connection's sign-in without a run to serve — and under Perpetual cache,
     start renewing it. The sign-in tick's half of #412: a connection switched to Perpetual
     cache has a token ready before its first webhook, not after it."""
-    credentials = _credentials(connection)
-    SIGN_INS.held_for(connection, credentials, _builder(connection, credentials))
+    jamf_connection.hold_sign_in(connection)
 
 
-def _credentials(connection: MdmConnection) -> JamfCredentials:
-    """The connection's credential, or a refusal in words.
-
-    This is the construction site #393 was filed against: a connection whose stored
-    credentials decrypt to `{}` reached `model_validate` and the sweep recorded pydantic's
-    two-paragraph report — a diagnostic that needs source code to read — into `runs.error`,
-    on every tick, for as long as the connection stayed active. The validation still
-    happens here, at the top of every sweep before a single request leaves; what changed is
-    what comes out of it.
-    """
-    try:
-        return JamfCredentials.model_validate(decoded_credentials(connection.credentials_encrypted))
-    except ValidationError as exc:
-        raise CredentialUnusable(refusal_sentence(MdmProvider(connection.provider), connection.name, exc)) from exc
+async def forget_sign_in(tenant_id: str, connection_id: int) -> None:
+    """Retire the connection's held sign-in now: what it signs in with changed, or the row is gone (#412)."""
+    await SIGN_INS.forget(tenant_id, connection_id)
 
 
-def _builder(connection: MdmConnection, credentials: JamfCredentials) -> Callable[[HeldSignIn | None], JamfClient]:
-    """A client factory over plain values. A held sign-in outlives the database session
-    that loaded the row, and its renewal builds clients long after — an ORM attribute read
-    then would be a detached-instance error, so nothing here reads the row lazily."""
-    base_url = connection.base_url
-    user_agent_override = connection.user_agent_override
-    client_id = credentials.client_id
-    client_secret = credentials.client_secret
+async def check_connection(
+    base_url: str, client_id: str, client_secret: str, user_agent_override: str | None
+) -> jamf_connection.TokenCheck:
+    """Test connection's provider half: one token exchange and the words for what came back
+    (app.mdm.jamf.connection). The route keeps the half every provider shares."""
+    return await jamf_connection.check_token_exchange(base_url, client_id, client_secret, user_agent_override)
 
-    def build(held: HeldSignIn | None = None) -> JamfClient:
-        return JamfClient(
-            base_url=base_url,
-            client_id=client_id,
-            client_secret=client_secret,
-            user_agent_override=user_agent_override,
-            held=held,
-        )
 
-    return build
+def required_privileges() -> list[str]:
+    """The API role privileges a connection's client credentials need in Jamf Pro (app.mdm.jamf.privileges)."""
+    return privilege_names()

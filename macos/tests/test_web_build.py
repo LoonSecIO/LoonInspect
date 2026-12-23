@@ -121,6 +121,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn(given, web)
         self.assertIn("persist-credentials: false", web)
 
+    def test_the_window_checks_are_given_nothing_and_no_release_waits_for_them(self) -> None:
+        found = jobs()
+        self.assertRegex(found["window"], r"(?m)^    if: github\.event_name == 'pull_request'$")
+        self.assertIn("          persist-credentials: false\n", found["window"])
+        for given in ("secrets", "environment:", "permissions:", "github.token"):
+            self.assertNotIn(given, found["window"])
+        for name in found.keys() - {"window"}:
+            self.assertNotRegex(found[name], r"(?m)^    needs:.*\bwindow\b")
+
     def test_the_job_that_opens_the_app_is_given_nothing_and_no_release_waits_for_it(self) -> None:
         found = jobs()
         opens = found["supported-macos"]
@@ -138,7 +147,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_no_other_job_builds_it_and_each_mac_build_takes_it(self) -> None:
         found = jobs()
-        self.assertEqual(sorted(found), ["draft", "notarize", "published", "scripts", "supported-macos", "update-feed", "web"])
+        self.assertEqual(sorted(found), ["draft", "notarize", "published", "scripts", "supported-macos", "update-feed", "web", "window"])
         for name in found.keys() - {"web"}:
             for word in ("setup-node", "npm ci", "npm run", "npm install", " cache:", "web-build.sh make"):
                 self.assertNotIn(word, found[name], name)

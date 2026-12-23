@@ -48,6 +48,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var quitSignal: String?
     /// How often After This Run asks again; the window harness shortens it.
     var afterThisRunPoll = InAppUpdate.waitPollSeconds
+    private var pageHadKeyboard = false
+    /// How often the window reads when its session ends; the window harness shortens it.
+    var sessionReread: TimeInterval {
+        get { privacy.rereadEvery }
+        set { privacy.rereadEvery = newValue }
+    }
     /// After This Run's asks in a row that got no answer.
     private var unanswered = 0
     /// A configuration profile manages updates (#1115), or only an administrator can replace this copy, as last read: at
@@ -599,6 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         windowNavigation.onLocalURLChange = { [weak self] url in
             self?.lastLocalURL = url
             self?.pageFind.navigationChanged()
+            self?.privacy?.routeChanged()
         }
         window.contentMinSize = NSSize(width: min(760, visible.width - 48), height: min(560, visible.height - 72))
         let content = NSView()
@@ -629,6 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.setFrameAutosaveName("LoonInspectMain")
         privacy = WorkspacePrivacy(webView: webView, window: window)
         privacy.cover = { [weak self] in
+            if let self, let focused = self.window.firstResponder as? NSView { self.pageHadKeyboard = focused.isDescendant(of: self.webView) }
             self?.show("Workspace hidden", "Checking your session before showing this workspace.", spinner: true)
         }
         privacy.reveal = { [weak self] in self?.presentWorkspace() }
@@ -646,6 +654,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         webView.isHidden = false
         statusView.isHidden = true
         windowNavigation.setAvailable(true)
+        // A cover takes the keyboard from the page, and somebody may be in the middle of a field.
+        if pageHadKeyboard { window.makeFirstResponder(webView) }
+        pageHadKeyboard = false
     }
 
     private func buildMenu() {
@@ -889,13 +900,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // A local page's explicit confirmation (for example Discard draft) needs a native sheet.
     // This public delegate does not replace the browser's separate beforeunload behavior.
+    // The async form, because Swift 6.2.4, the release's, read the other form's handler in the app's build as
+    // anyone's to call where Swift 6.4 reads it as the main actor's. In the Swift 6 language mode a method written for one reading is
+    // never called in an app built with the other (#1165).
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+                 initiatedByFrame frame: WKFrameInfo) async -> Bool {
         guard !quitting, !restarting, !serviceFailed, let port, frame.isMainFrame,
               frame.securityOrigin.protocol == "http", frame.securityOrigin.host == "127.0.0.1",
-              frame.securityOrigin.port == port, window.attachedSheet == nil else {
-            completionHandler(false); return
-        }
+              frame.securityOrigin.port == port, window.attachedSheet == nil else { return false }
         let alert = NSAlert()
         alert.messageText = "Confirm action in LoonInspect"
         alert.informativeText = message
@@ -906,10 +918,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         proceed.keyEquivalent = ""
         alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
         let keyboard = ConfirmationEscapeHandler(sheet: alert.window, cancel: cancel)
-        alert.beginSheetModal(for: window) { response in
-            keyboard.stop()
-            completionHandler(response == .alertSecondButtonReturn)
-        }
+        let response = await alert.beginSheetModal(for: window)
+        keyboard.stop()
+        return response == .alertSecondButtonReturn
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

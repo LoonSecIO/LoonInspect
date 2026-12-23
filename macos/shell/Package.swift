@@ -11,8 +11,9 @@
 //
 // The platform is the oldest macOS the app runs on, macOS 26 (#1113: 26 and 27 are supported). It is
 // the LSMinimumSystemVersion in Info.plist, and build-app.sh refuses a shell built for any other.
-// `.v26` needs tools version 6.2, which would also make Swift 6 the language mode; the shell is
-// written and tested in Swift 5's, and `swiftLanguageModes` keeps it there.
+// `.v26` needs tools version 6.2. The language mode is Swift 6's (#1165), said here because the window
+// harness and macos/tests/shell_build.py read it to compile the shell as the app is: in this mode a
+// delegate method that only nearly matches its protocol builds with a warning and is never called.
 import PackageDescription
 
 let package = Package(
@@ -32,5 +33,5 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         )
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

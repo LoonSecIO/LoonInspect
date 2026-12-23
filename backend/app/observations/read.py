@@ -5,10 +5,11 @@ A section is one of four things, and the four must never look alike: **present**
 current span digests it and it holds something), **empty** (the current span digests it
 and the Mac reported nothing — read-and-empty still digests, #93), **not observed** (the
 connection's device sweep reads the section now, but this Mac's current observation does
-not carry it: no span yet, or a span taken under an older aperture), and **outside the
-aperture** (the sweep never reads it — no digest, and the endpoint says why rather than
-returning null). The same refusal `vuln.assessment` makes (docs/vulnerabilities.md §4a):
-an absent section must never read as an empty one.
+not carry it: no span yet, a span taken under an older aperture, or a read Jamf answered
+without the section's list, #1265), and **outside the aperture** (the sweep never reads
+it — no digest, and the endpoint says why rather than returning null). The same refusal
+`vuln.assessment` makes (docs/vulnerabilities.md §4a): an absent section must never read
+as an empty one.
 
 The two-hop read — `observation_spans` to `observation_sections` to `observation_entries`
 — is the one `app.api.smart_groups` already proves and RLS-tests; no tenant predicate is
@@ -25,8 +26,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.wire_vocabulary import SECTION_WRAPPERS
-from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, V0_SECTIONS, has_group_id
+from app.mdm.jamf.contract import V0_SECTIONS, has_group_id
 from app.models.schema import Collection, Device, ObservationAperture, ObservationEntry, ObservationSection, ObservationSpan
+from app.observations.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP
 from app.observations.departure import open_departures
 from app.observations.ledger import current_span
 

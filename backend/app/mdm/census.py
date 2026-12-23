@@ -10,9 +10,8 @@ Neighbours. `app.observations.departure` derives the fact — the census, its ci
 the seven-day tail — and `app.observations.departure_events` puts it on the wire; this module
 is what a sweep calls to run both inside one transaction and then say on the run what
 happened. Every sentence it writes goes through `app.core.runs.log`, so it is a run-panel
-line an operator reads, never a container log. The subject-kind constants still come from
-`app.mdm.jamf.contract`, which is where the ledger's vocabulary lives rather than Jamf's
-API; moving them is a separate job.
+line an operator reads, never a container log. The subject kinds are
+app.observations.contract's.
 """
 
 from __future__ import annotations
@@ -28,8 +27,8 @@ from app.core.findings import close_departed_device_findings
 from app.core.runs import fence_write
 from app.core.runs import log as run_log
 from app.mdm.definition_script import write_definition_script
-from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import MdmConnection, Run
+from app.observations.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.observations.departure import DEPARTURE_TAIL_DAYS, SKIP_COLLAPSED, reconcile_census, tail_counts
 from app.observations.departure_events import emit_census_events, emit_mac_notices, emit_mac_removals
 

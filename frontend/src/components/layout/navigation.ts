@@ -39,6 +39,7 @@ import type { Translations } from "@/i18n/en";
  */
 
 export type NavKey = keyof Translations["nav"];
+export type NavGroupKey = keyof Translations["navGroups"];
 
 const EMPTY: ReadonlySet<string> = new Set();
 
@@ -59,7 +60,16 @@ export interface NavItem {
    *  never a section's: a section follows its children, and Compliance below — #536's evidence
    *  report, read from this tenant's own ledger — is not governed by the corpus. */
   requires?: "corpus" | "intelligenceAccess";
+  /** The heading this entry is listed under (#1247). Entries that share a group are declared
+   *  next to each other. A group changes no address, permission, flag or page. */
+  group?: NavGroupKey;
   children?: NavItem[];
+}
+
+/** A section's children as a surface draws them: one run per heading, or one run with none. */
+export interface NavRun {
+  group?: NavGroupKey;
+  items: NavItem[];
 }
 
 const vulnerabilities: NavItem = {
@@ -117,48 +127,71 @@ export const navigationItems: NavItem[] = [
     icon: Settings,
     to: "/settings/connections",
     end: false,
+    // Grouped (#1247) so thirteen entries read as five short lists. Connections stays first:
+    // it is the section's own target. My Account stays ahead of Support, so an account that
+    // sees only those two still lands on My Account.
     children: [
       {
         labelKey: "connections",
         icon: Plug,
         to: "/settings/connections",
         end: false,
-        permission: PERMISSIONS.CONNECTION_READ
+        permission: PERMISSIONS.CONNECTION_READ,
+        group: "data"
       },
       {
         labelKey: "changeTracking",
         icon: ListChecks,
         to: "/settings/change-tracking",
         end: false,
-        permission: PERMISSIONS.CONNECTION_READ
+        permission: PERMISSIONS.CONNECTION_READ,
+        group: "data"
       },
       {
-        labelKey: "featureFlags",
-        icon: Flag,
-        to: "/settings/feature-flags",
+        labelKey: "destinations",
+        icon: Send,
+        to: "/settings/destinations",
         end: false,
-        permission: PERMISSIONS.FEATURE_FLAG_WRITE
+        permission: PERMISSIONS.DESTINATION_READ,
+        group: "data"
       },
+      // Flag-gated as well as permission-gated: no top-level /ai exists, and this entry
+      // appears only once the `ai_features` switch is on (#319). It is judged against the
+      // shared set the toggle writes into (#402), so the flag adds or removes it at once,
+      // and a read that failed leaves it hidden, as it always has.
       {
-        labelKey: "apiTokens",
-        icon: KeyRound,
-        to: "/settings/api-tokens",
+        labelKey: "ai",
+        icon: FlaskConical,
+        to: "/settings/ai",
+        end: true,
+        permission: PERMISSIONS.SYSTEM_READ,
+        flag: "ai_features",
+        group: "ai"
+      },
+      // Operational history stays visible with inference disabled.
+      {
+        labelKey: "aiActivity",
+        icon: Activity,
+        to: "/settings/ai/activity",
         end: false,
-        permission: PERMISSIONS.TOKEN_CREATE
+        permission: PERMISSIONS.SYSTEM_READ,
+        group: "ai"
       },
       {
         labelKey: "aiConnections",
         icon: Plug,
         to: "/settings/ai-connections",
         end: false,
-        permission: PERMISSIONS.TOKEN_CREATE
+        permission: PERMISSIONS.TOKEN_CREATE,
+        group: "ai"
       },
       {
         labelKey: "dataSharing",
         icon: Share2,
         to: "/settings/data-sharing",
         end: false,
-        permission: PERMISSIONS.SYSTEM_READ
+        permission: PERMISSIONS.SYSTEM_READ,
+        group: "sharing"
       },
       // Listed while the page has something for this reader (#622, #706): the paid preview
       // or contribution receipts, whose switches are deployment configuration and never a
@@ -170,38 +203,35 @@ export const navigationItems: NavItem[] = [
         to: "/settings/intelligence-access",
         end: false,
         permission: PERMISSIONS.SYSTEM_READ,
-        requires: "intelligenceAccess"
-      },
-      // Flag-gated as well as permission-gated: no top-level /ai exists, and this entry
-      // appears only once the `ai_features` switch is on (#319). It is judged against the
-      // shared set the toggle writes into (#402), so the flag adds or removes it at once,
-      // and a read that failed leaves it hidden, as it always has.
-      // Operational history stays visible with inference disabled.
-      { labelKey: "aiActivity", icon: Activity, to: "/settings/ai/activity", end: false, permission: PERMISSIONS.SYSTEM_READ },
-      {
-        labelKey: "ai",
-        icon: FlaskConical,
-        to: "/settings/ai",
-        end: true,
-        permission: PERMISSIONS.SYSTEM_READ,
-        flag: "ai_features"
-      },
-      {
-        labelKey: "destinations",
-        icon: Send,
-        to: "/settings/destinations",
-        end: false,
-        permission: PERMISSIONS.DESTINATION_READ
+        requires: "intelligenceAccess",
+        group: "sharing"
       },
       {
         labelKey: "accounts",
         icon: UserCog,
         to: "/settings/accounts",
         end: false,
-        permission: PERMISSIONS.ACCOUNT_READ
+        permission: PERMISSIONS.ACCOUNT_READ,
+        group: "access"
+      },
+      {
+        labelKey: "apiTokens",
+        icon: KeyRound,
+        to: "/settings/api-tokens",
+        end: false,
+        permission: PERMISSIONS.TOKEN_CREATE,
+        group: "access"
       },
       // Ungated: everyone has a profile and a password to change.
-      { labelKey: "myAccount", icon: UserCircle, to: "/settings/my-account", end: false },
+      { labelKey: "myAccount", icon: UserCircle, to: "/settings/my-account", end: false, group: "access" },
+      {
+        labelKey: "featureFlags",
+        icon: Flag,
+        to: "/settings/feature-flags",
+        end: false,
+        permission: PERMISSIONS.FEATURE_FLAG_WRITE,
+        group: "system"
+      },
       // Last, so it is where a person scans when nothing else worked. The permission
       // matches the route's own gate in routes.tsx — DEVICE_READ, the floor every
       // role holds — so this entry cannot become a nav item pointing at a page the
@@ -211,7 +241,8 @@ export const navigationItems: NavItem[] = [
         icon: LifeBuoy,
         to: "/settings/support",
         end: false,
-        permission: PERMISSIONS.DEVICE_READ
+        permission: PERMISSIONS.DEVICE_READ,
+        group: "system"
       }
     ]
   }
@@ -268,4 +299,23 @@ export function visibleNavigation(
     if (children.length === 0) return [];
     return [{ ...item, children, to: ownTargetHidden ? children[0].to : item.to }];
   });
+}
+
+/**
+ * A section's children as the runs a surface draws (#1247): neighbours that share a group
+ * form one run under that group's heading.
+ *
+ * Headings appear only when some group holds two or more of the entries this account can
+ * see. A viewer's two Settings entries fall in two groups, and two headings over two links
+ * organise nothing, so that list stays flat, as it was before grouping. A section that
+ * declares no groups is always one flat run.
+ */
+export function navRuns(children: NavItem[]): NavRun[] {
+  const runs: NavRun[] = [];
+  for (const child of children) {
+    const last = runs[runs.length - 1];
+    if (last && last.group === child.group) last.items.push(child);
+    else runs.push({ group: child.group, items: [child] });
+  }
+  return runs.some((run) => run.group && run.items.length > 1) ? runs : [{ items: children }];
 }
