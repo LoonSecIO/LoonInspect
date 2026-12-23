@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.ai import host_detect
 from app.core.database import session_for_tenant
@@ -357,7 +357,7 @@ async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answ
     assert sorted(await db.scalars(states)) == ["completed", "failed"]
 
 
-@pytest.mark.parametrize("when", ["before-send", "after-answer", "retry"])
+@pytest.mark.parametrize("when", ["before-send", "after-answer", "retry", "one-lookup"])
 async def test_a_name_that_does_not_resolve_right_now_is_not_a_changed_setting(summary_db, monkeypatch, when):
     from app.core.egress import BlockedBaseUrl
     from app.summaries import eligibility
@@ -369,9 +369,12 @@ async def test_a_name_that_does_not_resolve_right_now_is_not_a_changed_setting(s
     clock = service.now()
     monkeypatch.setattr(service, "now", lambda: clock)
     resolving, lookup, select_model = True, eligibility.pinned_address, service.select_model
+    retried = when in ("retry", "one-lookup")
 
     async def pinned_address(url):
+        nonlocal resolving
         if not resolving:
+            resolving = when == "one-lookup"  # It resolves again before anything can ask twice.
             raise BlockedBaseUrl("could not be resolved") from OSError("temporary failure in name resolution")
         return await lookup(url)
 
@@ -387,7 +390,7 @@ async def test_a_name_that_does_not_resolve_right_now_is_not_a_changed_setting(s
     def send(request):
         nonlocal resolving
         calls.append(request.url.host)
-        if when == "retry" and len(calls) == 1:
+        if retried and len(calls) == 1:
             raise httpx.ReadTimeout("late")
         resolving = when != "after-answer"
         return answer()
@@ -395,7 +398,7 @@ async def test_a_name_that_does_not_resolve_right_now_is_not_a_changed_setting(s
     transport = httpx.MockTransport(send)
     assert await service.work_one(tenant, transport=transport)
     await db.refresh(job)
-    if when == "retry":
+    if retried:
         clock, resolving = job.next_attempt_at, False
         assert await service.work_one(tenant, transport=transport)
         await db.refresh(job)
@@ -404,8 +407,103 @@ async def test_a_name_that_does_not_resolve_right_now_is_not_a_changed_setting(s
         assert await service.work_one(tenant, transport=transport)
         await db.refresh(job)
     # The address checked when the job was reserved is the one the request is pinned to.
-    assert calls == [PRIVATE] * (2 if when == "retry" else 1)
+    assert calls == [PRIVATE] * (2 if retried else 1)
     assert (job.status, job.reason, job.provider) == ("completed", None, "openai_compatible")
+
+
+@pytest.mark.parametrize("card", ["removed", "unresolvable"])
+async def test_refused_job_is_not_tied_to_the_card_that_refused_it(summary_db, monkeypatch, card):
+    from app.core.egress import BlockedBaseUrl
+    from app.summaries import eligibility
+
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    origin = clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    held = await occupy(db, "openai_compatible", clock)
+    calls = []
+
+    def send(request):
+        calls.append(request.url.host)
+        if request.url.host == APPLE:
+            refuse()
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    if card == "removed":
+        await db.execute(delete(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm"))
+    lookup = eligibility.pinned_address
+
+    async def pinned_address(url):
+        if card == "unresolvable" and APPLE in url:
+            raise BlockedBaseUrl("could not be resolved") from OSError("temporary failure in name resolution")
+        return await lookup(url)
+
+    monkeypatch.setattr(eligibility, "pinned_address", pinned_address)
+    await db.commit()
+    clock = origin + timedelta(seconds=30)
+    await service.drain(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.status, job.reason, job.attempts) == ("pending", "waiting_for_service", 1)
+    held.status = "completed"
+    await db.commit()
+    clock += timedelta(seconds=5)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert calls == [APPLE, PRIVATE] and (job.status, job.provider) == ("completed", "openai_compatible")
+
+
+async def test_a_job_another_worker_has_taken_over_is_not_published_twice(summary_db, monkeypatch):
+    """A Mac that sleeps through a call wakes after the two-minute lease, with the other worker on the same job."""
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    await db.commit()
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+
+    async def send(request):
+        nonlocal clock
+        calls.append(request.url.host)
+        if len(calls) == 1:
+            clock += timedelta(minutes=10)
+            assert await service.work_one(tenant, transport=transport)
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert len(calls) == 2 and (job.status, job.attempts) == ("completed", 2)
+    events = (await db.scalars(select(EventOutbox).where(EventOutbox.event_type == service.EVENT))).all()
+    assert len(events) == 1
+
+
+async def test_a_failure_after_another_worker_took_over_leaves_its_answer_alone(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
+    await db.commit()
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    calls = []
+
+    async def send(request):
+        nonlocal clock
+        calls.append(request.url.host)
+        if len(calls) == 1:
+            clock += timedelta(minutes=10)
+            assert await service.work_one(tenant, transport=transport)
+            raise httpx.ReadTimeout("late")
+        return answer()
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    clock += timedelta(minutes=2)
+    assert not await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert len(calls) == 2 and (job.status, job.reason) == ("completed", None)
 
 
 async def test_no_row_lock_is_held_while_a_service_answers(summary_db, monkeypatch):
