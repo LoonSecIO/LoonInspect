@@ -418,10 +418,10 @@ two workers. The healthy service takes five simulated seconds each. Run it with
 | Fixed on the healthy service, one call at a time as Apple's takes them | not used | 400 | 0 | 2,000 s |
 | Automatic | refuses connections | 400 | 0 | 2,015 s |
 | Automatic | answers 404 | 391 | 9 | 1,955 s |
-| Automatic | returns text that is rejected | 389 | 11 | 1,945 s |
+| Automatic | returns text that is rejected | 382 | 18 | 1,910 s |
 
 The nine are the summaries that tried the failing service, one each time a pause ended.
-Rejected text costs three before the first pause.
+Rejected text costs ten before the first pause.
 Automatic gives each service one summary at a time. A fixed OpenAI-compatible choice can get
 two at once, so a site left with only that service can finish sooner on a fixed choice.
 

@@ -219,7 +219,7 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
     Two workers, as in the app: one holds the healthy service while the other looks for more work.
     """
     db, tenant = summary_db
-    count = 400 if COUNT == 500 else 12
+    count = 400 if COUNT == 500 else 24
     await prepare(db, count)
     if other == "fixed-choice":
         await db.execute(delete(Job))
@@ -277,10 +277,10 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
     assert ticks <= count + 5
     if other == "answers-404":
         # One summary each time a pause ends: after 30 seconds, 1, 2 and 4 minutes, then every 5.
-        assert failing[:2] == [0, 30] and failed == len(failing) <= (10 if COUNT == 500 else 2)
+        assert failing[:2] == [0, 30] and failed == len(failing) <= (10 if COUNT == 500 else 3)
     elif other == "rejected-text":
-        # Three in a row before the first pause, then the same schedule.
-        assert failing[:4] == [0, 0, 0, 30] and failed == len(failing) <= (12 if COUNT == 500 else 4)
+        # Ten in a row before the first pause, then the same schedule.
+        assert failing[:10] == [0] * 10 and failing[10:11] in ([30], []) and failed == len(failing) <= 19
     else:
         assert failed == 0 and len(failing) <= ticks * 5 / 30 + 2
     print(f"FIGURES {other}: {completed} completed, {failed} failed, {ticks * 5} s, {len(failing)} calls to the failing service")
