@@ -2929,7 +2929,7 @@ export const de: Translations = {
     openaiHelpNoLocalDefault:
       "OpenAI selbst, ein Gateway, LM Studio, vLLM oder ein Ollama, das dieser Container erreicht. Eigene URL und eigener Schlüssel.",
     anthropicCardRetention:
-      "Claude Fable 5.1 und 5.2 setzen die 30-tägige Datenaufbewahrung von Anthropic voraus. Gilt für Ihre Organisation Zero Data Retention, wählen Sie ein anderes Modell.",
+      "Einige Claude-Modelle, etwa Fable 5.2 und Opus 5.6, setzen die 30-tägige Datenaufbewahrung von Anthropic voraus. Gilt für Ihre Organisation Zero Data Retention, wählen Sie ein Modell ohne diese Vorgabe oder schalten Sie in der Claude Console die 30-tägige Aufbewahrung für den Workspace ein.",
     appleGuide: "So richten Sie Apples On-Device-Modell mit Docker Desktop ein",
     otherRuntimes: "OrbStack, Colima oder Podman im Einsatz? Noch nicht unterstützt. Geben Sie stattdessen die URL ein.",
     baseUrl: "Basis-URL",

@@ -151,23 +151,47 @@ answer, while the model is thinking, and on a model that does not think.
 `backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
 the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
 
+## Changed (2026-12-23, #1204): a new Anthropic card starts on Sonnet 5.6
+
+Kyle ruled on 2026-12-23 that an Anthropic card with nothing saved starts on
+`claude-sonnet-5-6`, with **Reasoning effort** on **Endpoint default**. It started on
+`claude-fable-5-2` before.
+
+- **Why.** Anthropic answers `400` to Fable 5.2 requests from an organization under zero data
+  retention, unless it has authorized the organization or the workspace keeps data for 30 days.
+  It does not list Sonnet 5.6 among the models with that rule. Sonnet 5.6's list price
+  is a quarter of Fable 5.2's. At its own default, Sonnet 5.6 works at `medium` effort and
+  Fable 5.2 at `high`.
+- **Saved cards keep their model.** Every model listed before can still be chosen.
+  `claude-opus-5-6` and `claude-sonnet-5-6` join the list, and both take an effort setting.
+- **The request needs no change.** Anthropic's
+  [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide#request-requirements)
+  and Opus 5.6 guides name what answers `400`: thinking turned off or budgeted, a sampling
+  parameter, a forced tool choice, an edited earlier turn, and an assistant message at the end.
+  (Opus 5.6 also needs the data retention above.) The wire sends none of them: one user
+  message, `max_tokens`, and `system` and an effort when set.
+- **The retention line** on the card gives examples and both ways out instead of a list of
+  models, because Anthropic's list grew: Opus 5.6 is on it.
+- **Not measured.** Nobody has run Sonnet 5.6, or Opus 5.6, on LoonInspect's own question sets,
+  or sent either a request from LoonInspect.
+
 ## Changed (2026-12-15): the models the Anthropic card lists, and its retention line
 
 Kyle answered two of the questions in #1145's pull request on 2026-12-15:
 
 - **The card lists the current generation as well.** `ANTHROPIC_MODELS` in
-  `backend/app/ai/providers.py` reads, each family newest first: `claude-fable-5-2` (the
-  default), `claude-fable-5-1`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`,
+  `backend/app/ai/providers.py` read that day, each family newest first: `claude-fable-5-2` (the
+  default until 2026-12-23), `claude-fable-5-1`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`,
   `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5`. Every earlier entry stays.
   - The three new models think when `thinking` is left out, so the 12,000 tokens of room
     below apply to them. Sonnet 5.5 and Haiku 5.5 refuse any sampling value but the default,
     and the wire sends none.
   - Haiku 4.5 is listed by its alias, `claude-haiku-4-5`, instead of
     `claude-haiku-4-5-20251001`. A card saved with the dated id keeps it.
-- **The Anthropic card has a second line:** "Claude Fable 5.1 and 5.2 need Anthropic's 30-day
+- **The Anthropic card has a second line** (reworded 2026-12-23, above): "Claude Fable 5.1 and 5.2 need Anthropic's 30-day
   data retention. If your organization is under zero data retention, choose another model."
   It is in English and German. Of the listed models, Anthropic documents the 30-day
-  requirement for those two only. An organization under zero data retention gets
+  requirement for those two only, as of that day. An organization under zero data retention gets
   `400 invalid_request_error` from them on every request
   ([troubleshooting §54](troubleshooting.md#54-ai-features-fail-on-the-anthropic-card-http-400-declined-by-the-provider-or-budget-exhausted-while-thinking)).
 
@@ -190,14 +214,14 @@ What changed, and why:
 - **No `temperature`, `top_p` or `top_k`.** Until #1145, every Anthropic request carried the
   caller's `temperature`: 0 from the nine feature calls, 0.7 from the test box. Anthropic
   documents that Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 answer any of the
-  three with `400 invalid_request_error`. Sonnet 5.5 and Haiku 5.5 do the same for any value
-  but the default, and API version `2026-10-21` refuses them on every model. The card's
+  three with `400 invalid_request_error`. Opus 5.6, Sonnet 5.6 and 5.5 and Haiku 5.5 do the same
+  for any value but the default, and API version `2026-10-21` refuses them on every model. The card's
   default model was one of these, so every AI feature on an Anthropic card failed. The
   OpenAI-compatible wire still sends the caller's `temperature`. Haiku 4.5, which still
   accepts one, now samples at its default rather than at 0.
 - **`max_tokens` is the caller's budget plus `ANTHROPIC_THINKING_TOKENS`, 12,000.** Thinking
-  counts against `max_tokens`. The Fable models, Opus 5.5 and 5, and Sonnet 5 think whether
-  or not the request asks. With only a feature's 180 to 3000 tokens, the model could spend
+  counts against `max_tokens`. The Fable models, Opus 5.6, 5.5 and 5, and Sonnet 5.6 and
+  5 think whether or not the request asks. With only a feature's 180 to 3000 tokens, the model could spend
   the whole cap thinking and stop before writing any text.
   - The caller's number still means room for its answer, but on this wire it no longer caps
     the answer. Each feature's own reply checks bound what is kept; the summary check, for
@@ -213,7 +237,7 @@ What changed, and why:
   | Model on the card | Endpoint default | `none` | `minimal` | `low` | `medium` | `high` |
   | --- | --- | --- | --- | --- | --- | --- |
   | Fable 5.2 and 5.1, Opus 5, Sonnet 5.5 and 5 | omit | low | low | low | medium | high |
-  | Opus 5.5 and Haiku 5.5 | omit | low | low | low | medium | high |
+  | Opus 5.6 and 5.5, Sonnet 5.6 and Haiku 5.5 | omit | low | low | low | medium | high |
   | Haiku 4.5, including `claude-haiku-4-5-20251001` | omit | omit | omit | omit | omit | omit |
 
   Omit means the request carries no `output_config`. The first row defaults to `high`
@@ -221,7 +245,7 @@ What changed, and why:
   Opus 4.8 through 4.5 (including `claude-opus-4-5-20251101`) and Sonnet 4.6 use
   the first row. Unrecognized IDs keep the endpoint default for every setting.
   This follows [Anthropic’s effort table](https://platform.claude.com/docs/en/build-with-claude/effort#availability)
-  as checked on December 16, 2026. Tests exercise an offline stand-in.
+  as checked on December 16, 2026, and on December 23 for the 5.6 models. Tests exercise an offline stand-in.
 - **A reply cut off while thinking reads `budget_exhausted_thinking`.** Current models omit
   thinking text by default: the block comes back with an empty string and a signature. The
   outcome now depends on the block being present, not on its text, so this case is no longer
@@ -241,7 +265,8 @@ What changed, and why:
   patches are security material, so expect the `cyber` category. Anthropic's guidance is to
   send a declined request to another model, not to the same one again. The adapter does not
   do that itself (a question in #1145's pull request), so §54 names the model to choose.
-- **The default model is `claude-fable-5-2`** (Kyle, 2026-12-14). It is added at the top of
+- **The default model became `claude-fable-5-2`** (Kyle, 2026-12-14; `claude-sonnet-5-6` since
+  2026-12-23, above). It is added at the top of
   the card's list, and the rest of the list is unchanged. Saved cards keep the model they
   were saved with.
 
@@ -785,7 +810,7 @@ card comes back as saved, never as defaults, and the panel keeps the unsaved cas
   | --- | --- | --- | --- | --- | --- |
   | `apple_fm` | `openai_chat` via the shim | the Mac host | `http://{host}:11535/v1` | `apple-foundation-model` | none |
   | `openai_compatible` | `openai_chat` | the Mac host by default (Ollama); or anywhere: OpenAI itself, a gateway, LM Studio, vLLM | `http://{host}:11434/v1` (Ollama); `https://api.openai.com/v1` for OpenAI | `qwen3.5:2b-mlx` (2.9 GiB pull, chosen 2026-09-05 so repeated test sends stop loading the 17.7 GiB `qwen3.8:27b-mlx`; always the `-mlx` tag on Apple Silicon) | optional, bearer |
-  | `anthropic` | `anthropic_messages` | Anthropic | `https://api.anthropic.com` | `claude-fable-5-2` since 2026-12-14, #1145 (also, since 2026-12-15, `claude-fable-5-1`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5`) | required, `x-api-key` |
+  | `anthropic` | `anthropic_messages` | Anthropic | `https://api.anthropic.com` | `claude-sonnet-5-6` since 2026-12-23, #1204 (also `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5-6`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `claude-haiku-4-5`) | required, `x-api-key` |
 
   "Any others" is the `openai_compatible` entry. A new entry is added only for a different
   wire, as Anthropic has; a different default URL is not a new entry.

@@ -70,3 +70,27 @@ it("explains the lowest Claude effort and offers a usable next step after a thin
     method: "POST", json: expect.objectContaining({ provider: "anthropic", reasoningEffort: "minimal" })
   });
 });
+
+it.each([[[], "claude-sonnet-5-6"], [["claude-fable-5-2"], "claude-fable-5-2"]])(
+  "opens the Anthropic card on the default model only while nothing is saved (saved: %s), and can save Fable 5.2 (#1204)", async (saved, opensOn) => {
+    const card = { provider: "anthropic", baseUrl: "https://api.anthropic.com", hostReach: "custom", hasKey: true, reasoningEffort: null };
+    const entry = { ...card, model: "claude-sonnet-5-6", wire: "anthropic_messages", models: ["claude-fable-5-2", "claude-sonnet-5-6"], key: "required", usesHostReach: false };
+    const reads: Record<string, unknown> = {
+      "/system/data-sharing": { aiInference: true }, "/system/ai/host": { evidence: {} },
+      "/system/ai/providers": { entries: [entry], reaches: [], reasoningEfforts: ["low"] },
+      "/system/ai/configs": { configs: saved.map(model => ({ ...card, model })) }
+    };
+    vi.mocked(apiRequest).mockImplementation(async (path) => reads[path]);
+    render(<MemoryRouter><LocaleProvider><AISettingsPage /></LocaleProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("radio", { name: /^Anthropic/ }));
+    await screen.findByDisplayValue(card.baseUrl);
+    const model = screen.getByLabelText("Model", { exact: true }) as HTMLInputElement;
+    expect(model.value).toBe(opensOn);
+    // "Endpoint default": no effort is named, so the model works at its own.
+    expect((screen.getByLabelText(/^Reasoning effort/) as HTMLSelectElement).value).toBe("");
+    fireEvent.change(model, { target: { value: "claude-fable-5-2" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/anthropic", {
+      method: "PUT", json: expect.objectContaining({ model: "claude-fable-5-2", reasoningEffort: null })
+    }));
+  });

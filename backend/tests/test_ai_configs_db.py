@@ -202,6 +202,18 @@ async def test_the_listing_never_returns_the_key(client, db, clean):
     assert all("apiKey" not in c for c in configs.values())
 
 
+async def test_a_card_saved_before_the_default_moved_keeps_its_model(client, db, clean):
+    """A new Anthropic card starts on Sonnet 5.6 (#1204). That fills in an unsaved card only."""
+    await _flag_on(db)
+    saved = {**ANTHROPIC, "model": "claude-fable-5-2"}
+    assert (await client.put("/api/system/ai/configs/anthropic", json={**saved, "apiKey": KEY})).status_code == 200
+    entries = {e["provider"]: e for e in (await client.get("/api/system/ai/providers")).json()["entries"]}
+    assert entries["anthropic"]["model"] == "claude-sonnet-5-6" and entries["anthropic"]["reasoningEffort"] is None
+    assert "claude-fable-5-2" in entries["anthropic"]["models"]
+    configs = (await client.get("/api/system/ai/configs")).json()["configs"]
+    assert [(c["provider"], c["model"]) for c in configs] == [("anthropic", "claude-fable-5-2")]
+
+
 async def test_the_configs_come_back_in_the_cards_order(client, db, clean):
     await _flag_on(db)
     for provider, body in (("anthropic", {**ANTHROPIC, "apiKey": KEY}), ("openai_compatible", OLLAMA), ("apple_fm", APPLE_FM)):

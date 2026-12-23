@@ -6809,14 +6809,24 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
 
 1. **Find which one it is.** In Settings › AI, send a test from the Anthropic card. The reply names the outcome: *Declined by the provider*, *Budget exhausted while thinking*, *Context window exceeded*, or *Failed* with `http_status (400)`. For the features' own calls, AI Activity's outcome filter offers the same words once one is recorded. The app log has one line per call: `ai wire: anthropic_messages POST api.anthropic.com -> <status>`. A refusal adds a warning: `api.anthropic.com declined the request (refusal, category: …)`. A full context window adds one too: `api.anthropic.com stopped at the model's context window (model_context_window_exceeded; input tokens: …)`.
 2. **HTTP 400 on every request.** Check two things, in this order:
-   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Sonnet 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
-   - **Your Anthropic organization's data retention.** Claude Fable 5.1 and 5.2 need Anthropic's 30-day retention, so an organization under zero data retention gets `400 invalid_request_error` from them on every request. Choose a model on the card that is not a Fable model, such as `claude-opus-5`, and save.
+   - **The build** (Settings › Support). A build without #1145 sends `temperature`. Claude Fable 5.x, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 refuse every such request with 400, and Opus 5.6, Sonnet 5.6 and 5.5 and Haiku 5.5 refuse the values it sends (0, and 0.7 from the test box). Update the build.
+   - **Your Anthropic organization's data retention.** Some Claude models need Anthropic's 30-day retention, and answer an organization under zero data retention with `400 invalid_request_error`. On 2026-12-23 these were the Fable 5 and Mythos 5 models and Opus 5.6; [Anthropic's list](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements) is the one to trust. Do one of two things: choose a model that is not on it, such as `claude-sonnet-5-6`, and save the card; or turn on 30-day retention for the key's workspace, under **Data retention** in the Claude Console.
 
    If the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
 3. ***Declined by the provider*.** Anthropic declined the request: either its safety classifiers stopped it, or the model itself refused. Nothing the model wrote was kept, and the feature reports no answer.
    - The warning's category says which classifier fired. Expect `cyber`: vulnerability and patch facts are security material, and Anthropic says benign security work can set it off. `none given` can mean the model itself declined.
-   - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and it names `claude-opus-5` and `claude-opus-4-8` as the targets.
-   - Choose `claude-opus-5` on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
+   - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and [it names them](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) (read 2026-12-23):
+
+     | The card's model | Try |
+     | --- | --- |
+     | `claude-sonnet-5-6` | `claude-sonnet-5` for `cyber`; otherwise `claude-sonnet-5-5` |
+     | `claude-sonnet-5-5` | `claude-sonnet-5` |
+     | `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5-5` | `claude-opus-5` |
+     | `claude-opus-5-6` | `claude-opus-5-5` |
+     | `claude-opus-5` | `claude-opus-4-8`, typed as the model |
+     | `claude-haiku-5-5` | Anthropic names none |
+
+   - Choose that model on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
 4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
    - Ask a narrower question. On a supported Claude model, set **Reasoning effort** to `low` and try **Send** again. Save the card to apply the choice to features that use it.
    - `none` and `minimal` also request `low`. Claude may still think. Haiku 4.5 does not take an effort setting. Choose **Endpoint default** to leave the choice to the model.

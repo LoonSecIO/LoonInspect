@@ -127,7 +127,7 @@ DEFAULTS: dict[Provider, ProviderDefaults] = {
         provider=Provider.anthropic,
         wire=Wire.anthropic_messages,
         base_url="https://api.anthropic.com",
-        model="claude-fable-5-2",
+        model="claude-sonnet-5-6",
         key="required",
         reasoning_effort=None,
         uses_host_reach=False,
@@ -139,14 +139,17 @@ DEFAULTS: dict[Provider, ProviderDefaults] = {
 # servers under the same origin, so the share log would name the Mac for it.
 APPLE_FM_MODELS: tuple[str, ...] = ("system",)
 
-# Alternatives the model field's help text may list; the default above is the one
-# the environment names as current and most capable. Each family is newest first. Haiku 4.5
+# The models the Anthropic card suggests, each family newest first. An unsaved card starts on the
+# default above, `claude-sonnet-5-6` (Kyle, 2026-12-23, #1204): Anthropic does not list it among the
+# models that need 30-day data retention, and lists Fable 5.x and Opus 5.6 there. Haiku 4.5
 # is listed by its alias (Kyle, 2026-12-15); a card saved with the dated id keeps that id.
 ANTHROPIC_MODELS: tuple[str, ...] = (
     "claude-fable-5-2",
     "claude-fable-5-1",
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-sonnet-5",
     "claude-haiku-5-5",
