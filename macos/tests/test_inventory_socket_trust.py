@@ -8,6 +8,7 @@ Every session here is a disposable stand-in with a name no other process has, so
 open on this Mac is neither asked nor disturbed.
 """
 
+import glob
 import json
 import os
 import socket
@@ -37,8 +38,9 @@ var listener: DispatchSourceRead?
 let counting = NSLock()
 var reading = 0, most = 0
 if arguments.first == "planted" {
-    // Something is already at this session's socket path when the listener starts.
-    FileManager.default.createFile(atPath: InventorySocket.path(getpid()), contents: Data("planted".utf8))
+    // Something is already at this session's socket path when the listener starts: a file, or a link.
+    if arguments.count > 1 { symlink(arguments[1], InventorySocket.path(getpid())) }
+    else { FileManager.default.createFile(atPath: InventorySocket.path(getpid()), contents: Data("planted".utf8)) }
     listener = InventorySocket.serve { .idle }
     print(listener == nil ? "refused" : "served")
 } else if arguments.first == "silent" {
@@ -310,6 +312,16 @@ class InventorySocketTrust(unittest.TestCase):
             self.assertTrue(stat.S_ISREG(os.lstat(path(pid)).st_mode))
             # With no listener of its own the session is unknown, not idle.
             self.ask("busy", "unknown", 3)
+
+    def test_a_listener_leaves_no_more_than_its_socket(self):
+        with self.session() as pid:
+            self.assertEqual(glob.glob(path(pid) + ".*"), [])
+        # One whose path is taken does not start, and leaves nothing behind.
+        with tempfile.TemporaryDirectory() as folder:
+            with self.session("planted", folder + "/elsewhere", expect="refused") as pid:
+                self.assertTrue(os.path.islink(path(pid)))
+                self.assertEqual((glob.glob(path(pid) + ".*"), os.listdir(folder)), ([], []))
+                self.ask("busy", "unknown", 3)
 
 
 if __name__ == "__main__":
