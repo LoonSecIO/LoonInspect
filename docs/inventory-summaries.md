@@ -74,8 +74,8 @@ creation time and ID. Intake reads at most 500 snapshots since enablement, with 
 Malformed identity/time is counted and marked, so one bad event cannot starve the queue forever.
 
 A tenant may have 1000 pending/leased changed jobs. Capacity drops record a counter and reason,
-not another full evidence row. Completed cache entries can be used at intake even when that queue
-is full. Terminal changed jobs/cache expire after eight days; minute counters after 25 hours,
+not another full evidence row. With a manual choice, completed cache entries can be used at intake even
+when that queue is full. Terminal changed jobs/cache expire after eight days; minute counters after 25 hours,
 including while inference is disabled. At 30,000 devices, six *unchanged* sweeps a day no longer
 produce roughly 1.44 million eight-day job receipts. A fleet with genuinely changing evidence at
 that frequency can still produce many jobs; this is not a proven 30,000-device capacity claim.
@@ -243,6 +243,8 @@ queued time and reason. Original inventory still delivers if a summary fails. Re
 | --- | --- |
 | `expired` | The one-hour deadline elapsed. Check queue age and provider latency on Overview. |
 | `capacity` | The summary backlog is full. Check queue age, rate limits and provider capacity. |
+| `waiting_for_service` | Not a failure: under Automatic, the job waits until an eligible private service is free, up to its original one-hour deadline. If the wait is long, check queue age on Overview and the saved services in Settings > AI. |
+| `ollama_model_unavailable` | Ollama has no compatible chat model loaded or installed for this card. Load one, or choose a fallback in Settings > AI. |
 | `disabled` | Inventory summaries or the AI master flag were disabled. Check Settings > AI and Feature Flags. |
 | `configuration_changed` | Provider settings or customer instructions changed. New observations use the current settings. |
 | `consent_missing` | Inference consent was revoked. Check Settings > AI before requesting another summary. |

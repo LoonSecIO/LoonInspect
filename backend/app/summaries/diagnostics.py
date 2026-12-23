@@ -7,8 +7,8 @@ from app.api.ai import APPLE_FM_SYSTEM_ONLY
 
 REASONS = {
     "waiting_for_service": (
-        "Waiting for an eligible private service. Check saved services in Settings > AI. "
-        "Automatic retries until the original one-hour deadline."
+        "Waiting until an eligible private service is free. If the wait is long, check queue age on Overview "
+        "and the saved services in Settings > AI. Automatic retries until the original one-hour deadline."
     ),
     "ollama_model_unavailable": "Load a compatible chat model in Ollama or choose a fallback in Settings > AI.",
     "expired": "The one-hour deadline elapsed. Check queue age and provider latency on Overview.",
