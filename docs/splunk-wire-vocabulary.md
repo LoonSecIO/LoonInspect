@@ -615,7 +615,7 @@ answer and no session identifier.
 A standing order's run (ruled 2026-12-20) writes the same action with nobody signed in. Its actor
 is then the `system` actor of the order's organization and not an account, so `actor_id` is null.
 Its metadata adds `order_id` (the order's UUID), `author_account_id` and `author` (the id and the
-email of the account that kept the order). Nothing starts such a run in this build.
+email of the account that kept the order). The standing orders' worker starts these runs.
 
 It adds `agent.run.ended` (ruled 2026-12-20), written once when that run is over, however it ended.
 Its actor is the account that asked, as on the start record, and never the run's own actor.
@@ -633,6 +633,12 @@ cleanup, from three minutes after the question. That record's `actor_id` and `ac
 both the account's id, and both its counts are 0. It carries no question, no answer and no
 session identifier.
 
+A standing order's run (2026-12-21) writes its end record as it writes its start: under the
+`system` actor of the order's organization, with `order_id`, `author_account_id` and `author`
+beside the two counts. `author` is the account's email, or its id when the row was marked
+`interrupted` by a process that never knew the email. `stopped` then means the order's author
+stopped it. Before this, an end record had only ever been an account's.
+
 It also adds one `actor_type`, `agent_run`, for the reads a run makes: `actor_id` is the run's UUID
 and `actor_label` is `<email> via agent run <run UUID>`. Today that actor appears on
 `authz.denied`, which a run's refused read writes as any caller's does; a read refused because its
@@ -640,3 +646,43 @@ route is not one a run may use has `metadata.reason` set to `agent_run_route`. A
 groups by `actor_type` sees a new value beside `account`, `api_token`, `system` and `anonymous`.
 Audit events ride no destination yet, so no sourcetype changes. Existing event families, envelopes
 and posture keys keep their meanings.
+
+### Standing order audit actions (#1169)
+
+The audit vocabulary adds five actions for a standing order, a question the agent has answered
+that a person keeps. Four are written by a person's request, and the fifth by the worker that asks
+the question again. Each is written once, after its write has committed: `agent.order.created`
+when a person keeps an answered run as an order, `agent.order.renewed` when its author gives it
+another 30 days, `agent.order.stopped` when an administrator stops it, and `agent.order.deleted`
+when its author deletes it and its findings with it. The actor is the account that pressed, except
+in the second form of `agent.order.stopped`, below.
+`target_type` is `agent_order` and `target_id` is the order's UUID.
+
+`agent.order.created` carries `run_id` (the UUID of the run the order was kept from), `expires_at`
+(an ISO 8601 UTC string) and `permissions` (the sorted read permissions the order holds).
+`agent.order.renewed` carries `expires_at` and `permissions` as they stand after the renewal.
+`agent.order.stopped` carries `reason`, which is `administrator`, and `author`, the email of the
+account that kept the order as it stood at the keep or the last renewal. `agent.order.deleted`
+carries nothing beside its target.
+
+`agent.order.stopped` has a second form, written when an administrator disables the account that
+kept the order: one entry for each order that ends, in the trail of the order's own organization.
+Its actor is the `system` actor of that organization, so `actor_id` is null. `reason` is
+`account_disabled`, and `author_account_id` takes the place of `author`. In an organization other
+than the one the administrator acted in it carries no `ip` and no `user_agent`. Its `request_id`
+is the one on the `account.disabled` entry.
+
+`agent.order.paused` (ruled 2026-12-20) is written by the standing orders' worker when it pauses
+an order, once, after the pause has committed. Its actor is the `system` actor of the order's
+organization, so `actor_id` is null. `target_type` is `agent_order` and `target_id` is the order's
+UUID. It carries `reason`, `author_account_id` and `run_id`. `reason` is `no_checked_answer` when
+the order's third run in a row ended without a checked answer, and `run_id` is that run's UUID.
+Otherwise `reason` is the word the order's run was refused with before it started (`generation`,
+`session_ended`, `second_factor_owed`, `inactive`, `membership` or `no_permissions`), and `run_id`
+is the UUID that run would have had: it never started, and the container log's `standing order's
+run not started` line names the same one. `author_account_id` is the id of the account that kept
+the order. An order that is paused already writes none.
+
+None of them carries the question, an answer or a value. A keep, a renewal, a stop or a delete
+that is refused writes none, and a stop of an order that is stopped already writes none. Audit events ride
+no destination yet, so no sourcetype changes.

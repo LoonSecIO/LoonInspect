@@ -25,7 +25,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 CLIENT = _ROOT / "backend" / "app" / "mdm" / "jamf" / "client.py"
 DESIGN_RECORD = _ROOT / "docs" / "jamf-observations.md"
-README = _ROOT / "README.md"
+INSTALL = _ROOT / "docs" / "install.md"
 REAL_RECORD = Path(__file__).resolve().parent / "fixtures" / "jamf" / "computer_inventory_detail_real.json"
 
 # Every Jamf path the client's source contains, cut at the first interpolation:
@@ -35,33 +35,33 @@ REAL_RECORD = Path(__file__).resolve().parent / "fixtures" / "jamf" / "computer_
 # and so do not start at a quote.
 _PATH_IN_SOURCE = re.compile(r"/api/[A-Za-z0-9._/-]*")
 
-# A row of the README's privilege table: the first cell, backticked.
-_README_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|")
+# A row of the install guide's privilege table: the first cell, backticked.
+_TABLE_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|")
 
 
 def _paths_the_client_calls() -> set[str]:
     return set(_PATH_IN_SOURCE.findall(CLIENT.read_text()))
 
 
-def _readme_privilege_table() -> list[str]:
-    """First-cell names from the README table headed "Jamf Pro privilege".
+def _install_privilege_table() -> list[str]:
+    """First-cell names from the docs/install.md table headed "Jamf Pro privilege".
 
     Located by its header cell rather than by the section heading above it: a heading is
     prose someone may reword, while renaming the column is an edit to the table itself,
     and this test failing is the right answer to that.
     """
-    lines = README.read_text().splitlines()
+    lines = INSTALL.read_text().splitlines()
     for index, line in enumerate(lines):
         if line.startswith("|") and "Jamf Pro privilege" in line:
             names = []
             for row in lines[index + 2 :]:  # +2 skips the |---|---| separator
                 if not row.startswith("|"):
                     return names
-                match = _README_ROW.match(row)
+                match = _TABLE_ROW.match(row)
                 if match:
                     names.append(match.group(1))
             return names
-    raise AssertionError("README.md no longer carries a privilege table headed 'Jamf Pro privilege'")
+    raise AssertionError("docs/install.md no longer carries a privilege table headed 'Jamf Pro privilege'")
 
 
 def test_every_jamf_call_has_a_privilege_written_down() -> None:
@@ -75,7 +75,7 @@ def test_every_jamf_call_has_a_privilege_written_down() -> None:
 
     assert called - declared == set(), (
         "app/mdm/jamf/client.py calls a Jamf endpoint no privilege in "
-        "app.mdm.jamf.privileges accounts for; the README's setup table and the "
+        "app.mdm.jamf.privileges accounts for; docs/install.md's setup table and the "
         "connection form are now both wrong about what an API Role needs"
     )
     assert declared - called == set(), (
@@ -109,11 +109,11 @@ def test_registry_names_and_paths_are_unique() -> None:
     )
 
 
-def test_readme_table_and_registry_tell_the_same_story() -> None:
+def test_install_table_and_registry_tell_the_same_story() -> None:
     from app.mdm.jamf.privileges import privilege_names
 
-    assert _readme_privilege_table() == privilege_names(), (
-        "README.md's privilege table must list exactly app.mdm.jamf.privileges' names, "
+    assert _install_privilege_table() == privilege_names(), (
+        "docs/install.md's privilege table must list exactly app.mdm.jamf.privileges' names, "
         "in order — an operator types these into Jamf's API Role editor verbatim"
     )
 
@@ -141,7 +141,7 @@ def test_the_version_the_readme_quotes_is_the_one_we_actually_read() -> None:
     binary_version = record["general"]["jamfBinaryVersion"]
 
     assert binary_version.split("-")[0] == VERIFIED_AGAINST_JAMF_PRO
-    assert f"Jamf Pro {VERIFIED_AGAINST_JAMF_PRO}" in README.read_text()
+    assert f"Jamf Pro {VERIFIED_AGAINST_JAMF_PRO}" in INSTALL.read_text()
 
 
 async def test_the_providers_endpoint_serves_the_privileges_to_the_form() -> None:

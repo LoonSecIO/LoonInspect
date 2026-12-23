@@ -841,6 +841,6 @@ def test_a_kept_recording_is_of_todays_instructions_and_tool_definitions(folder:
         "instructions": kept["instructions"]["sha256"],
         "definitions": kept["definitions"]["all"]["sha256"],
     }
-    assert len(runs) + len(header["left_out"]) == 2 * 28
+    assert len(runs) + len(header["left_out"]) == 2 * len(QUESTIONS)
     monkeypatch.setattr(run, "SYSTEM", run.SYSTEM + " One more rule.")
     assert replay.prompt() != header["prompt"], "a changed prompt would still pass for the recorded one"

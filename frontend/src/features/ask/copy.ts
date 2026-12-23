@@ -9,6 +9,8 @@
 // server sends beside it, so the English can never differ from the backend's. German has no such
 // label, so it keeps one for each word; a word it does not know falls back to the server's.
 
+import { ordersEnglish, ordersGerman } from "@/features/ask/ordersCopy";
+
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** A word from a response, looked up in one of the page's tables by the table's own keys only. A word
@@ -24,7 +26,7 @@ export const askEnglish = {
     "Ask one question about this organization's Macs. A model on this machine or your private network reads the inventory through read-only tools, as you, and LoonInspect writes each fact of the answer from the record it came from. It cannot change anything.",
   kept: "Your question and its answer are kept for 30 days. Only you can read them.",
   questionLabel: "Your question",
-  placeholder: "For example: which Macs have FileVault turned off?",
+  placeholder: "For example: how many Macs are not managed?",
   characters: (used: number, most: number) => `${used} of ${most} characters`,
   ask: "Ask",
   askAnother: "Ask another question",
@@ -127,6 +129,9 @@ export const askEnglish = {
   },
 
   outcomeWords: {} as Record<string, string>,
+
+  // Standing orders, in a file of their own.
+  orders: ordersEnglish,
 };
 
 export type AskCopy = typeof askEnglish;
@@ -137,7 +142,7 @@ export const askGerman: AskCopy = {
     "Stellen Sie eine Frage zu den Macs dieser Organisation. Ein Modell auf diesem Rechner oder in Ihrem privaten Netz liest das Inventar über Nur-Lese-Werkzeuge, mit Ihren Berechtigungen, und LoonInspect schreibt jeden Fakt der Antwort aus dem Datensatz, aus dem er stammt. Ändern kann es nichts.",
   kept: "Ihre Frage und die Antwort werden 30 Tage aufbewahrt. Nur Sie können sie lesen.",
   questionLabel: "Ihre Frage",
-  placeholder: "Zum Beispiel: Auf welchen Macs ist FileVault ausgeschaltet?",
+  placeholder: "Zum Beispiel: Wie viele Macs werden nicht verwaltet?",
   characters: (used, most) => `${used} von ${most} Zeichen`,
   ask: "Fragen",
   askAnother: "Weitere Frage stellen",
@@ -268,4 +273,6 @@ export const askGerman: AskCopy = {
     stopped: "Von der fragenden Person gestoppt",
     interrupted: "Unterbrochen: LoonInspect wurde beendet, bevor der Lauf endete",
   },
+
+  orders: ordersGerman,
 };

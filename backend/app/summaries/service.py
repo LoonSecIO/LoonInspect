@@ -45,6 +45,7 @@ from app.summaries.evidence import (
     digest,
     prompt,
 )
+from app.summaries.provenance import destination_id
 
 logger = logging.getLogger(__name__)
 EVENT = INVENTORY_SUMMARY_EVENT_TYPE
@@ -90,7 +91,8 @@ async def finish(db, job, status, summary=None, reason=None):
     state = await db.get(State, (job.tenant_id, digest([meta["connectionID"], meta["jamfProID"]])))
     if state and state.source_id == job.source_id:
         state.summary_status, state.short_summary = status, summary
-    await retain_summary(db, job.source_id, status, summary, job.provider, reason)
+    model = (job.reported_model or job.requested_model) if status in ("completed", "cached") else None
+    await retain_summary(db, job.source_id, status, summary, job.provider, reason, model=model)
     await queue_event(
         db,
         job.provider,
@@ -154,6 +156,8 @@ async def cached_job(db, key):
 
 
 async def use_cache(db, job, cached):
+    job.provider = cached.provider
+    job.destination_id = cached.destination_id
     job.requested_model = cached.requested_model
     job.reported_model = cached.reported_model
     await finish(db, job, "cached", cached.summary)
@@ -301,7 +305,8 @@ async def collect(db):
                         if cached:
                             await db.flush()
                             await use_cache(db, job, cached)
-        if state and state.source_id == event.id:
+        # An intake cache hit already wrote the original provider and model in finish().
+        if state and state.source_id == event.id and state.summary_status != "cached":
             await retain_summary(db, event.id, state.summary_status, state.short_summary, settings.provider)
         await db.commit()
         await db.refresh(settings, with_for_update=True)
@@ -477,6 +482,8 @@ async def _work_one(tenant_id, answered, transport):
                 if is_ollama(config, base)
                 else {}
             )
+            # Capture the actual request before an in-flight edit can change the card.
+            job.destination_id = destination_id(request.base_url, request.connect_ip)
             result = await complete(
                 wire, request, transport=transport, timeout_seconds=min(60, (as_utc(job.expires_at) - now()).total_seconds())
             )

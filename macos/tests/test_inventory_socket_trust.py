@@ -24,6 +24,8 @@ SOCKET = MAC / "shell/Sources/LoonInspect/InventorySocket.swift"
 CLI = MAC / "shell/cli/main.swift"
 # The process name the CLI looks for, at most 15 bytes, and not test_inventory_cli.py's.
 NAME = f"TLITrust{os.getpid()}"
+# <sys/un.h>, which Python's socket module does not name.
+SOL_LOCAL, LOCAL_PEERPID = 0, 2
 
 # A stand-in session: the product's own listener, or none, under the name the CLI looks for.
 SESSION = """
@@ -190,6 +192,24 @@ class InventorySocketTrust(unittest.TestCase):
                     while chunk := client.recv(64):
                         reply += chunk
                     self.assertEqual(reply, b"\x03")
+
+    def test_the_caller_can_still_ask_whose_socket_it_is_after_the_reply(self):
+        # The CLI reads the peer's pid after it connects, and macOS gives it only while both ends are open.
+        # A listener that hung up with its reply made an idle session read as unknown.
+        with self.session() as pid, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(path(pid))
+            self.assertEqual(client.recv(8), b"\x00")
+            self.assertEqual(client.recv(8), b"", "the reply ends without waiting for the caller")
+            self.assertEqual(client.getsockopt(SOL_LOCAL, LOCAL_PEERPID), pid)
+
+    def test_a_caller_that_never_hangs_up_does_not_hold_the_listener(self):
+        with self.session() as pid, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(5)
+            client.connect(path(pid))
+            self.assertEqual(client.recv(8), b"\x00")
+            # Still connected. The next caller has its answer inside the CLI's two seconds.
+            self.ask("busy", "idle")
 
     def test_the_listener_reads_for_one_caller_at_a_time(self):
         # Three callers at once, and a read that takes a fifth of a second: a slow backend is asked by one
