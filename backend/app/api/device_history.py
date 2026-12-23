@@ -402,7 +402,9 @@ async def summary_for(db, recorded: Point | None):
                 # after queue pruning. Older generic expiries stay unknown.
                 deadline = recorded.collected_at + timedelta(hours=1)
         elif job and job.status in ("pending", "processing"):
-            status, reason, deadline = job.status, job.reason, job.expires_at
+            # A retry keeps the last attempt's reason on its row while it runs. That is not
+            # what is happening now, so only a waiting job says why it waits.
+            status, reason, deadline = job.status, job.reason if job.status == "pending" else None, job.expires_at
     return {
         "status": status,
         "text": recorded.summary if recorded else None,

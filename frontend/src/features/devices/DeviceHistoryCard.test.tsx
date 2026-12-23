@@ -53,6 +53,10 @@ describe("device summary attribution and queue state (#1240)", () => {
     expect(screen.getByText("system").parentElement?.textContent).toContain("Reused summary · Apple FM · system");
   });
 
+  it("has German words for every reason it explains in English", () => {
+    expect(Object.keys(historyGerman.summaryReasons).sort()).toEqual(Object.keys(copy.summaryReasons).sort());
+  });
+
   it("does not guess a missing service or model on a legacy answer", async () => {
     await open(FOUND, { status: "completed", provider: null, text: "A change.", reason: null });
     expect(screen.getByText(copy.advisory).textContent).toBe(copy.advisory);

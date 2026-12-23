@@ -101,7 +101,8 @@ async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summar
     assert waiting["model"] is None
     other = await summary_for(db, DeviceHistoryPoint(source_id=102, summary_status="pending"))
     assert other["expiresAt"] is None and other["reason"] is None
-    job.status, job.reason = "processing", None
+    # The worker leaves the last attempt's reason on the row while the retry runs.
+    job.status, job.reason = "processing", "timeout"
     await db.flush()
     active = await summary_for(db, point)
     assert active["status"] == "processing" and active["reason"] is None
@@ -114,7 +115,7 @@ async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summar
     assert (await summary_for(db, point))["reason"] == "expired"
 
 
-@pytest.mark.parametrize("waiting", [True, False], ids=["service-wait", "busy-queue"])
+@pytest.mark.parametrize("waiting", [True, False], ids=["no-free-service", "never-picked-up"])
 async def test_expiry_preserves_the_cause_and_counts_one_drop(summary_db, monkeypatch, caplog, waiting):
     from app.api.device_history import summary_for
     from app.models.schema import AIUsageWork, DeviceHistoryPoint, EventOutbox, InventorySummaryJob, InventorySummaryMetric
@@ -212,6 +213,40 @@ async def test_imported_service_expiry_survives_removing_the_job(admin, db, conn
     reopened = response.json()["summary"]
     assert (reopened["status"], reopened["reason"]) == ("dropped", "expired_waiting_for_service")
     assert datetime.fromisoformat(reopened["expiresAt"]) == deadline
+
+
+async def test_import_keeps_the_model_that_answered(admin, db, connection, jamf):
+    from app.models.schema import DeviceHistoryPoint as Point
+    from app.models.schema import InventorySummaryJob
+    from app.observations.history_import import import_retained
+
+    device = await ingest(db, connection, jamf)
+    point = await db.scalar(select(Point).where(Point.device_id == device.id))
+    source_id = point.source_id
+    job = InventorySummaryJob(
+        source_id=source_id,
+        source_at=point.observed_at,
+        expires_at=point.collected_at + timedelta(hours=1),
+        provider="openai_compatible",
+        requested_model="asked-for",
+        reported_model="answered-with",
+        config_key="key",
+        cache_key="key",
+        evidence={},
+        correlation={},
+        status="completed",
+        summary="Chrome updated to version 2.",
+    )
+    await db.delete(point)
+    db.add(job)
+    await db.commit()
+    try:
+        await import_retained(db)
+        imported = await db.scalar(select(Point).where(Point.source_id == source_id))
+        assert (imported.summary_provider, imported.summary_model) == ("openai_compatible", "answered-with")
+    finally:
+        await db.delete(job)
+        await db.commit()
 
 
 async def test_twenty_slots_can_be_saved_but_twenty_one_are_refused(admin, db, connection, jamf):
