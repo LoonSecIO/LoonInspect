@@ -49,8 +49,10 @@ async def test_live_ingest_timeline_preferences_and_source_receipts(admin, db, c
     await retain_summary(db, point.source_id + 1000000, "completed", "Wrong source")
     await db.refresh(point)
     assert point.summary is None
-    await retain_summary(db, point.source_id, "completed", "A source-correlated summary.", "apple_fm")
+    await retain_summary(db, point.source_id, "completed", "A source-correlated summary.", "apple_fm", model="system")
     await db.commit()
+    await db.refresh(point)
+    assert (point.summary_provider, point.summary_model) == ("apple_fm", "system")
     detail = (await admin.get(url + "/point", params={"point": key})).json()
     assert detail["summary"]["text"] == "A source-correlated summary."
     # Durable even when its delivery/summary queues are gone.

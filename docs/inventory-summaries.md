@@ -105,7 +105,7 @@ or key. A cache hit keeps the original provider, destination and model. Device h
 the reported model, falling back to the requested model if the service gave no name.
 
 Upgrading preserves the administrator’s manual choice and existing histories. Older jobs
-have no destination evidence. A card edit cannot supply it later. For Automatic reuse, the
+have no destination evidence, and a card edit cannot supply it later. For Automatic reuse, the
 original pin must match a currently approved private destination. An unpinned manual job
 cannot satisfy that check. Downgrading the schema removes the added fields.
 
