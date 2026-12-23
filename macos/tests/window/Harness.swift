@@ -160,11 +160,21 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try check(refreshed != beforeExpiry, "The expired document survived")
         // Use a disposable cookie in the nonpersistent test store to exercise the visible-window timer.
         _ = try await web.evaluateJavaScript("document.cookie='loon_session=fixture; Max-Age=2; path=/'")
-        try await Task.sleep(for: .seconds(3))
-        try await eventually("visible expiry settles") { !web.isHidden && !web.isLoading }
-        let afterTimer = try await requestMarker(web)
-        try check(afterTimer != refreshed, "An idle visible window retained expired content")
-        print("PASS: privacy cover (not on app switch), validation, minimized race, unavailable and expired without input")
+        let set = Date()
+        var afterTimer = refreshed
+        while afterTimer == refreshed, Date().timeIntervalSince(set) < 15 {
+            try await Task.sleep(for: .milliseconds(100))
+            if !web.isHidden && !web.isLoading { afterTimer = try await requestMarker(web) }
+        }
+        let took = String(format: "%.1f", Date().timeIntervalSince(set))
+        if afterTimer == refreshed {
+            let seen = await web.configuration.websiteDataStore.httpCookieStore.allCookies().filter { $0.name == "loon_session" }
+                .map { "expires \($0.expiresDate.map { String(format: "%.1f s after it was set", $0.timeIntervalSince(set)) } ?? "never")" }
+            throw HarnessFailure.failed("An idle visible window retained expired content for \(took) s after its session's cookie "
+                + "was set to last 2 s; WebKit's cookie store has \(seen.isEmpty ? "no such cookie" : seen.joined(separator: ", "))")
+        }
+        print("PASS: privacy cover (not on app switch), validation, minimized race, unavailable and expired without input "
+            + "(a session of 2 s was replaced \(took) s after it began)")
     }
 
     private func exerciseWindowRecovery() async throws {
