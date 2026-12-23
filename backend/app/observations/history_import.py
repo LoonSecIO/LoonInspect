@@ -61,7 +61,10 @@ async def import_retained(db):
             imported += 1
             job = await db.scalar(select(InventorySummaryJob).where(InventorySummaryJob.source_id == event.id))
             if job:
-                await retain_summary(db, event.id, job.status, job.summary, job.provider, job.reason)
+                model = (job.reported_model or job.requested_model) if job.status in ("completed", "cached") else None
+                await retain_summary(
+                    db, event.id, job.status, job.summary, job.provider, job.reason, model=model, correlation=job.correlation
+                )
             else:
                 state = await db.get(InventorySummaryState, (device.tenant_id, digest([meta["connectionID"], meta["jamfProID"]])))
                 if state and state.source_id == event.id:

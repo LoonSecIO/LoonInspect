@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -79,8 +80,12 @@ else:
     with open(args.source_dir.resolve() / "macos/shell/Info.plist", "rb") as handle:
         minimum = plistlib.load(handle)["LSMinimumSystemVersion"]
     target = f"{platform.machine()}-apple-macosx{minimum}"
+    # And in the app's language mode, which decides whether WebKit finds a delegate method at all (#1165).
+    package = (args.source_dir.resolve() / "macos/shell/Package.swift").read_text()
+    (mode,) = re.findall(r"^\s*swiftLanguageModes: \[\.v(\d)\]", package, re.M)
     metadata = {
         "build_target": target,
+        "swift_language_mode": mode,
         "source_sha256": {
             name: hashlib.sha256((sources / name).read_bytes()).hexdigest()
             for name in production_names
@@ -92,7 +97,7 @@ else:
     }
     subprocess.run(
         [
-            "xcrun", "swiftc", "-parse-as-library", "-target", target,
+            "xcrun", "swiftc", "-swift-version", mode, "-parse-as-library", "-target", target,
             "-module-cache-path", str(scratch / "module-cache"),
             *[str(root / name) for name in harness_names],
             *[str(sources / name) for name in production_names],

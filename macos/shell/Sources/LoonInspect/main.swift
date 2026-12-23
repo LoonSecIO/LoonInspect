@@ -34,7 +34,8 @@ let inventoryListener = InventorySocket.serve {
 if inventoryListener == nil {
     supervisor.log.error("Collection status is unavailable to looninspectctl. Quit and reopen the app to retry.")
 } else {
-    atexit { unlink(InventorySocket.path(getpid())) }
+    // @Sendable: --headless quits from another thread than the main one, and so runs this there.
+    atexit { @Sendable in unlink(InventorySocket.path(getpid())) }
 }
 
 if CommandLine.arguments.contains("--headless") {
@@ -42,7 +43,9 @@ if CommandLine.arguments.contains("--headless") {
     for sig in [SIGTERM, SIGINT, SIGHUP] {
         signal(sig, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
-        source.setEventHandler {
+        // @Sendable: this runs off the main thread. Without it the Swift 6 language mode takes a closure made here
+        // for the main actor's, and ends the process at the signal with the services still running (#1165).
+        source.setEventHandler { @Sendable in
             supervisor.log.info("signal \(sig): stopping")
             supervisor.stop()
             exit(0)

@@ -6,6 +6,8 @@ moves, a sync already running (app.core.runs). The work itself is elsewhere: the
 app.mdm.service, what to collect and when is app.api.collections over app.mdm.collections, and the
 request and response shapes are app.schemas.connections. The provider enum holds one value today
 (#79); a second MDM adds its credential schema and its test call behind this seam, not another router.
+This module imports nothing from app.mdm.jamf: Test connection's Jamf half and the held sign-in go through
+app.mdm.factory (#1243). A sync still reaches Jamf through app.mdm.collections and app.mdm.service.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import ValidationError
 from pydantic.alias_generators import to_camel
@@ -51,8 +52,7 @@ from app.mdm.credentials import (
     fingerprint_field,
     secret_fields,
 )
-from app.mdm.jamf.client import JamfClient
-from app.mdm.jamf.sign_in import SIGN_INS
+from app.mdm.factory import DETAIL_MAX_CHARS, check_connection, forget_sign_in, upstream_detail
 from app.mdm.reemit import re_emit_connection
 from app.mdm.service import set_sync_status, sync_result_kwargs
 from app.models.schema import (
@@ -113,40 +113,10 @@ def _same_base_url(supplied: str, stored: str) -> bool:
     return supplied.strip().rstrip("/") == stored.strip().rstrip("/")
 
 
-# How much of an upstream answer may come back to the caller. Small on purpose: 500
-# characters is more than every Jamf OAuth error body ("invalid_client" and friends are
-# under 100) and far less than a page worth harvesting.
-_DETAIL_MAX_CHARS = 500
-
-
-def _upstream_detail(response: httpx.Response) -> str:
-    """What of a rejection may be shown to whoever asked for it.
-
-    Diagnosability is the point of this endpoint — the difference between "401" and
-    "401, invalid_client" is the difference between a fixable credential and a ticket —
-    but base_url is caller-supplied, so whatever this returns is a read of a server the
-    caller chose. app.core.egress decides *where* the request may go; this bounds how
-    much of the answer comes back: a JSON body truncated to _DETAIL_MAX_CHARS, and for
-    anything else the status, the content type and the size only.
-
-    Rejected: echoing nothing but the status line. It is the airtight answer and it
-    makes the one endpoint whose job is diagnosis useless at it. Rejected too: echoing
-    any content type up to the cap — an HTML error page from something that is not Jamf
-    is exactly the read this must not hand over, and its first 500 characters are the
-    part with the server banner in them.
-    """
-    content_type = response.headers.get("content-type", "")
-    status_line = f"HTTP {response.status_code}"
-    if "json" not in content_type.split(";")[0].lower():
-        return (
-            f"{status_line}\nThe response was {content_type or 'of no declared type'}, "
-            f"{len(response.content)} bytes. Jamf answers this endpoint with JSON, so the "
-            "body is not shown — whatever is at this URL, it is not a Jamf Pro API."
-        )
-    body = response.text
-    if len(body) > _DETAIL_MAX_CHARS:
-        body = f"{body[:_DETAIL_MAX_CHARS]}\n[truncated at {_DETAIL_MAX_CHARS} characters]"
-    return f"{status_line}\n{body}"
+# What Test connection may echo of Jamf's answer is decided in app.mdm.jamf.connection now (#1243).
+# Both names stay importable from here for test_base_url_egress and test_connection_egress_db.
+_DETAIL_MAX_CHARS = DETAIL_MAX_CHARS
+_upstream_detail = upstream_detail
 
 
 def _validate_credentials(provider: MdmProvider, credentials: dict[str, str]) -> dict[str, str]:
@@ -381,47 +351,18 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         return MdmConnectionTestResult(success=False, message="Enter a client secret to test.")
 
     user_agent_override = payload.user_agent_override or (existing.user_agent_override if existing else None)
-    jamf_client = JamfClient(
-        base_url=base_url,
-        client_id=payload.client_id,
-        client_secret=client_secret,
-        user_agent_override=user_agent_override,
-    )
-
-    try:
-        token_info = await jamf_client.test_connection()
-    except httpx.HTTPStatusError as exc:
-        _audit_test("failure", reason="rejected", status_code=exc.response.status_code)
-        return MdmConnectionTestResult(
-            success=False,
-            message=f"Jamf rejected the request ({exc.response.status_code}).",
-            detail=_upstream_detail(exc.response),
-        )
-    except httpx.RequestError as exc:
-        _audit_test("failure", reason="unreachable")
-        return MdmConnectionTestResult(success=False, message=f"Could not reach {base_url}.", detail=str(exc)[:_DETAIL_MAX_CHARS])
-    except ValueError:
-        # A 200 whose body is not a JSON object — i.e. something that is not Jamf's
-        # token endpoint. Before this it left the route as an unhandled JSONDecodeError
-        # (or an AttributeError on a JSON array), which is a 500 the operator cannot
-        # act on. Nothing of the body is echoed: on the success path there is no error
-        # to diagnose, only a URL that is not what the admin thinks it is.
-        _audit_test("failure", reason="not_a_token_response")
-        return MdmConnectionTestResult(
-            success=False,
-            message=f"{base_url} answered, but not with a Jamf token response.",
-        )
+    # The sentence, the detail and the audit reason for each failure are Jamf's (app.mdm.jamf.connection).
+    check = await check_connection(base_url, payload.client_id, client_secret, user_agent_override)
+    if not check.success:
+        _audit_test("failure", **check.audit_fields)
+        return MdmConnectionTestResult(success=False, message=check.message, detail=check.detail)
 
     if existing is not None:
         existing.last_successful_auth_at = _utcnow()
         await db.commit()
 
     _audit_test("success")
-    return MdmConnectionTestResult(
-        success=True,
-        message="Connected — received a short-lived access token.",
-        detail=json.dumps(token_info, indent=2),
-    )
+    return MdmConnectionTestResult(success=True, message=check.message, detail=check.detail)
 
 
 @router.get(
@@ -655,7 +596,7 @@ async def update_connection(
         # otherwise keep signing in with the credentials, address or mode this edit just
         # replaced until something used the connection again (#412). The next run builds
         # a new held sign-in from the row as it stands.
-        await SIGN_INS.forget(str(connection.tenant_id), connection.id)
+        await forget_sign_in(str(connection.tenant_id), connection.id)
 
     return _to_out(connection)
 
@@ -893,7 +834,7 @@ async def delete_connection(connection_id: int, db: AsyncSession = Depends(get_d
     await db.delete(connection)
     await db.commit()
     # Its held sign-in goes with it — a Perpetual cache renewal must not outlive the row (#412).
-    await SIGN_INS.forget(tenant_id, connection_id)
+    await forget_sign_in(tenant_id, connection_id)
 
     audit(
         AuditAction.CONNECTION_DELETED,

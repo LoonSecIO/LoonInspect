@@ -351,7 +351,7 @@ def test_parse_webhook_event_unwraps_the_checkin_nesting() -> None:
 
 
 def test_host_keeps_a_non_default_port_the_aperture_must_not_drop() -> None:
-    """`.host` feeds the read aperture's collector identity (app.mdm.service.
+    """`.host` feeds the read aperture's collector identity (app.mdm.jamf.inventory.
     capture_aperture -> build_aperture). It must agree with instance_label, the value
     HEC ships as `source`, or two Jamf Pro instances behind one hostname on different
     ports are two `source` values in Splunk but merge into one collector identity here

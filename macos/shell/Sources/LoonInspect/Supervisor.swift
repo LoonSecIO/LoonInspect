@@ -1,5 +1,6 @@
 import CoreServices
 import Foundation
+import os
 
 /// Starts and stops what LoonInspect.app runs: the embedded Postgres, then the backend.
 ///
@@ -574,26 +575,28 @@ final class Supervisor: @unchecked Sendable {
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue(token, forHTTPHeaderField: InAppUpdate.shellTokenHeader)
         let done = DispatchSemaphore(value: 0)
-        var answer = InAppUpdate.RunsAnswer.noAnswer("the local server did not answer")
+        let answer = OSAllocatedUnfairLock(initialState: InAppUpdate.RunsAnswer.noAnswer("the local server did not answer"))
         Self.probe.dataTask(with: request) { data, response, error in
-            answer = InAppUpdate.runsAnswer(status: (response as? HTTPURLResponse)?.statusCode, body: data,
-                                            failure: error?.localizedDescription)
+            let read = InAppUpdate.runsAnswer(status: (response as? HTTPURLResponse)?.statusCode, body: data,
+                                              failure: error?.localizedDescription)
+            answer.withLock { $0 = read }
             done.signal()
         }.resume()
         done.wait()
-        return answer
+        return answer.withLock { $0 }
     }
 
     private static func fetchHealth(_ url: URL) -> (status: Int?, body: Data?) {
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
         let done = DispatchSemaphore(value: 0)
-        var answer: (status: Int?, body: Data?) = (nil, nil)
+        let answer = OSAllocatedUnfairLock<(status: Int?, body: Data?)>(initialState: (nil, nil))
         probe.dataTask(with: request) { data, response, _ in
-            answer = ((response as? HTTPURLResponse)?.statusCode, data)
+            let status = (response as? HTTPURLResponse)?.statusCode
+            answer.withLock { $0 = (status, data) }
             done.signal()
         }.resume()
         done.wait()
-        return answer
+        return answer.withLock { $0 }
     }
 
     private func launch(_ process: Process, name: String, store: (Supervisor, Process) -> Void) throws {

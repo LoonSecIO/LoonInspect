@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from traceback import format_exception_only
+from pathlib import PurePath
+from traceback import extract_tb, format_exception_only
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -65,6 +66,16 @@ def database_error_message(exc: BaseException) -> str | None:
                 "completed. If it repeats, report the run or request ID and the error type/code."
             )
     return None
+
+
+def cause_without_text(exc: BaseException) -> str:
+    """A failure's class and the last three places in LoonInspect it passed through, for a log line that must hold no
+    value. An exception's own text can quote a reply's body or an address, and so a token or a proxy's password (#1267)."""
+    origin = exc.__cause__ or exc  # a time limit's own frame says nothing; the wait it cut short does
+    frames = extract_tb(origin.__traceback__)
+    ours = [frame for frame in frames if "site-packages" not in frame.filename and "/lib/python" not in frame.filename]
+    places = [f"{PurePath(frame.filename).name}:{frame.lineno} in {frame.name}" for frame in (ours or frames)[-3:]]
+    return " < ".join([type(exc).__name__, *reversed(places)])
 
 
 def error_text(exc: BaseException) -> str:

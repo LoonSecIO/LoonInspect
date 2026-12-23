@@ -337,10 +337,12 @@ def build_inventory_snapshot(
     """The snapshot for one pull.
 
     A section rides iff it is in `observation.sections`, which is built from the read's
-    `sections` and nothing else — so the aperture carve-out (Kyle, 2026-08-29: `None` is
-    outside the read, `[]` is read-empty) is free and applies per section. A scoped read
-    produces a snapshot with only the wrappers it read; a section-less snapshot cannot
-    exist, because `webhook_scope` falls back to the whole contract.
+    `sections`, less a list section Jamf answered without its list (#1265), and nothing
+    else — so the aperture carve-out (Kyle, 2026-08-29: `None` is outside the read, `[]`
+    is read-empty) is free and applies per section. A scoped read produces a snapshot
+    with only the wrappers it read. The aperture is never empty, because `webhook_scope`
+    falls back to the whole contract, so a section-less snapshot takes a read of list
+    sections only, every one of them answered without its list; it fans out to nothing.
 
     `extension_attributes` is the normalized view's list — `None` outside the aperture,
     which must agree with the observation because both are built from the same
