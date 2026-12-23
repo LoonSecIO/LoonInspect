@@ -19,6 +19,11 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
     private var generation = 0
     private var cookieGeneration = 0
     private var deadline: Timer?
+    /// The reading that set `deadline`, which stands until another reading replaces it.
+    private var deadlineReading = 0
+    private var rereading: Timer?
+    /// How often the session's end is read again from WebKit's own cookie store; the window harness shortens it.
+    var rereadEvery: TimeInterval = 10 { didSet { if rereading != nil { rereadOnTheClock() } } }
     private var session: SHA256.Digest?
     private var checking: DispatchWorkItem?
 
@@ -30,6 +35,8 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
                      NSWindow.willCloseNotification, NSWindow.didBecomeKeyNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(workspaceChanged), name: name, object: window)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(workspaceChanged), name: NSApplication.didBecomeActiveNotification,
+                                               object: nil)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
@@ -44,8 +51,11 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
         case NSWindow.didDeminiaturizeNotification: resume(.minimized)
         case NSWindow.willCloseNotification: hide(.closed)
         case NSWindow.didBecomeKeyNotification: resume(.closed)
+            readDeadline()
+        case NSApplication.didBecomeActiveNotification: readDeadline()
         case NSWorkspace.willSleepNotification: hide(.sleeping)
         case NSWorkspace.didWakeNotification: resume(.sleeping)
+            readDeadline()
         case NSWorkspace.sessionDidResignActiveNotification: hide(.switched)
         case NSWorkspace.sessionDidBecomeActiveNotification: resume(.switched)
         case NSWorkspace.screensDidSleepNotification: hide(.display)
@@ -65,6 +75,7 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
     func pageLoaded() {
         cancelCheck()
         readDeadline()
+        rereadOnTheClock()
         if reasons.isEmpty { reveal() } else { shield() }
     }
 
@@ -106,11 +117,28 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
             guard let self, current == self.generation, self.reasons.isEmpty, self.covered else { return }
             self.cancelCheck()
             guard case let .success(valid as Bool) = result else { return self.failed() }
-            if valid { self.reveal() } else { self.expired() }
+            if valid { return self.reveal() }
+            self.session = nil  // its end is dealt with here, once: the page that loads next starts with none
+            self.expired()
         }
     }
 
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { readDeadline() }
+
+    /// The page moved to another route without loading: signing in and out do.
+    func routeChanged() { readDeadline() }
+
+    /// The session's end is the app's to keep. WebKit's report of a changed cookie is used too, when it is sooner.
+    /// This reads the store on this Mac and asks the server nothing.
+    private func rereadOnTheClock() {
+        rereading?.invalidate()
+        let timer = Timer(timeInterval: rereadEvery, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.readDeadline() }
+        }
+        timer.tolerance = rereadEvery / 5
+        rereading = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
 
     // The sliding session cookie is reissued by real requests. Never poll /me to measure idleness.
     private func readDeadline() {
@@ -128,7 +156,7 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
             if let expires = cookie?.expiresDate {
                 let timer = Timer(fire: expires, interval: 0, repeats: false) { [weak self] _ in
                     Task { @MainActor in
-                        guard let self, current == self.cookieGeneration else { return }
+                        guard let self, current == self.deadlineReading else { return }
                         if self.webView?.isHidden == false {
                             self.shield()
                             self.validate()
@@ -136,6 +164,7 @@ final class WorkspacePrivacy: NSObject, WKHTTPCookieStoreObserver {
                     }
                 }
                 self.deadline = timer
+                self.deadlineReading = current
                 RunLoop.main.add(timer, forMode: .common)
             }
             // Never reveal one session's buffered workspace under another session.

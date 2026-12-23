@@ -83,7 +83,9 @@ Closing or minimizing the workspace, sleep, display sleep and user switching cov
 workspace. Switching to another app does not: the window stays visible beside it. On return
 the app checks the WebKit session with the local service. A live
 session keeps its page. If sign-in is required, the app replaces the old page under cover.
-The window also follows the sliding session cookie deadline while open. This is a presentation
+The window also follows the sliding session cookie deadline while open: it reads the deadline every
+ten seconds, on waking, when the window comes forward and when the page changes route, as it does
+on signing in and out. This is a presentation
 guard. The server still controls access and session lifetime. The native cover applies only
 to the Mac workspace window. A separate browser and its tabs have their own lifecycle.
 
@@ -424,7 +426,9 @@ next/previous/wrap, case matching, Unicode and inline text, hidden/password excl
 matches, rapid edits, selection and focus, explicit page/AI handoffs without submission, changing
 content and routes, and minimum-window layout. The actual frontend tests also hold AI target
 availability to the existing flag, consent, and provider gates. This GUI harness is separate from
-the headless checks; running it briefly creates test windows.
+the headless checks; running it briefly creates test windows. A pull request that touches the Mac app
+also runs it on a hosted macOS 26 Mac, with the release's Xcode. On your own Mac the screen has to be
+unlocked, because some checks need the keyboard.
 
 Navigation checks exercise real WebKit same-document history, toolbar buttons, menu keyboard
 shortcuts, query/hash restoration, replacement entries, preserved unsaved input, route-only
