@@ -212,7 +212,7 @@ async def test_both_services_refuse_and_one_returns_before_expiry(summary_db, mo
     assert len(await deliveries(db)) == count - len(failed)
 
 
-@pytest.mark.parametrize("other", ["fixed-choice", "refuses", "answers-404"])
+@pytest.mark.parametrize("other", ["fixed-choice", "refuses", "answers-404", "rejected-text"])
 async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summary_db, monkeypatch, other):
     """One healthy service takes five seconds a summary. The other fails at once, all the way through.
 
@@ -243,6 +243,9 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
         failing.append((clock - origin).total_seconds())
         if other == "refuses":
             raise httpx.ConnectError("connect failed") from ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+        if other == "rejected-text":
+            text = {"message": {"content": "Chrome now has 987654 findings."}}
+            return httpx.Response(200, json={"choices": [text]})
         return httpx.Response(404)
 
     transport = httpx.MockTransport(send)
@@ -266,7 +269,8 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
         ticks += 1
     await db.rollback()
     rows = (await db.execute(select(Job.status, Job.reason))).all()
-    completed, failed = rows.count(("completed", None)), rows.count(("failed", "http_status"))
+    completed = rows.count(("completed", None))
+    failed = rows.count(("failed", "unsupported_number" if other == "rejected-text" else "http_status"))
     assert completed + failed == count and dict((await db.execute(deadlines)).all()) == original
     assert len(await deliveries(db)) == completed
     # The healthy service is never left idle for long: a tick for each summary, and a few to finish.
@@ -274,6 +278,9 @@ async def test_a_service_that_fails_fast_costs_little_beside_a_fixed_choice(summ
     if other == "answers-404":
         # One summary each time a pause ends: after 30 seconds, 1, 2 and 4 minutes, then every 5.
         assert failing[:2] == [0, 30] and failed == len(failing) <= (10 if COUNT == 500 else 2)
+    elif other == "rejected-text":
+        # Three in a row before the first pause, then the same schedule.
+        assert failing[:4] == [0, 0, 0, 30] and failed == len(failing) <= (12 if COUNT == 500 else 4)
     else:
         assert failed == 0 and len(failing) <= ticks * 5 / 30 + 2
     print(f"FIGURES {other}: {completed} completed, {failed} failed, {ticks * 5} s, {len(failing)} calls to the failing service")
