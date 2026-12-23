@@ -4,9 +4,10 @@ Sweep, manual run and webhook all land here, and `ingest_computer` is the one do
 app.observations.ledger and the device and app tables can never disagree about what was seen. The
 Jamf half — what an Addigy sibling replaces rather than reuses — is `sweep_jamf_connection`, `run_jamf_catalog`,
 `_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: the order of a sweep, its failure accounting and
-its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads around
-a computer, census for the group and extension-attribute definitions. The half that sibling reuses as it stands
-is `process_sync`, `ingest_computer`, `apply_hashes` and `sweep_failures_allowed`, which take the
+its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads
+around a sweep, census for the group and extension-attribute definitions, computer for one read by its ID.
+The half that sibling reuses as it stands is `process_sync`, `ingest_computer`, `apply_hashes` and
+`sweep_failures_allowed`, which take the
 normalized device of app.schemas.payload and never ask who read it. The schedule is
 app.core.scheduling, the run mutex app.core.runs, and the diffing app.changes.
 """
@@ -61,14 +62,19 @@ from app.core.wire import ENVELOPE, envelope, instance_label
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.factory import get_mdm_client
+from app.mdm.factory import (
+    event_to_read,
+    get_mdm_client,
+    log_unanswered_sections,
+    read_computer,
+    sections_to_read,
+    webhook_failure,
+)
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
 from app.mdm.jamf.client import (
     DEFAULT_SWEEP_PAGE_SIZE,
-    REACTIVE_WEBHOOK_EVENTS,
     JamfClient,
     normalize_computer,
-    parse_webhook_event,
 )
 from app.mdm.jamf.contract import (
     V0_SECTIONS,
@@ -76,7 +82,7 @@ from app.mdm.jamf.contract import (
     canonicalize_computer,
     with_extension_attribute_carriers,
 )
-from app.mdm.jamf.errors import fetch_error, refused_value_error
+from app.mdm.jamf.errors import refused_value_error
 from app.mdm.jamf.inventory import (
     ReturnedComputers,
     _log_org_units,
@@ -84,7 +90,6 @@ from app.mdm.jamf.inventory import (
     capture_aperture,
     inventory_question,
     log_unanswered,
-    note_unanswered,
 )
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.snapshot import build_inventory_snapshot
@@ -852,31 +857,8 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
     # rollback expires every ORM attribute, and reading an expired one under asyncio
     # raises MissingGreenlet rather than refreshing (#125).
     connection_id = connection.id
-    event = parse_webhook_event(payload)
-    if event.event_name not in REACTIVE_WEBHOOK_EVENTS:
-        # Dropped by name, not by accident: a ComputerCheckIn is a heartbeat times
-        # the whole fleet, and reacting would mint a run and burn three API reads
-        # per heartbeat (#76). Nothing has been fetched, no client has been built and no
-        # run row exists yet — so this drop is free even on a connection whose stored
-        # credential is unusable (#477).
-        logger.info(
-            "jamf webhook event does not warrant a fetch; dropped by design",
-            extra={"connection_id": connection.id, "event": event.event_name, "jamf_id": event.jamf_id},
-        )
-        return None
-    if event.jamf_id is None:
-        logger.info(
-            "jamf webhook carried a rejected computer id; check the sender's id format"
-            if event.id_present
-            else "jamf webhook carried no computer id; nothing to ingest",
-            extra={
-                "connection_id": connection.id,
-                "event": event.event_name,
-                "id_present": event.id_present,
-                "id_type": event.id_type,
-                "id_length": event.id_length,
-            },
-        )
+    event = event_to_read(payload, connection_id=connection_id)
+    if event is None:
         return None
 
     run_id = None
@@ -939,10 +921,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 client = get_mdm_client(connection)
                 client.deadline = budget.when() or asyncio.get_running_loop().time() + 4.0
                 async with client.http() as http:
-                    aperture = await capture_aperture(
-                        client, http, sections=sections, quarantined_extension_attributes=quarantine
-                    )
-                    raw = await client.fetch_computer_detail(http, event.jamf_id)
+                    aperture, raw = await read_computer(client, http, event.jamf_id, sections=sections, quarantine=quarantine)
                 aperture_digest = await ensure_aperture(db, connection_id=connection_id, aperture=aperture)
                 await db.commit()
                 try:
@@ -970,7 +949,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 async with asyncio.timeout(1):
                     await db.refresh(run)
                     await _log_collapsed_departures(db, run, collapsed)
-                    await log_unanswered(db, run, note_unanswered({}, raw, sections))
+                    await log_unanswered_sections(db, run, raw, sections)
             except TimeoutError:
                 await db.rollback()
                 logger.warning(
@@ -996,11 +975,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
             # lock/constraint failure. Keep that instruction without rendering its
             # private database cause; generic failures still use safe diagnostics.
             error = (
-                None
-                if committed
-                else str(exc)
-                if isinstance(exc, IngestBusy)
-                else refused_value_error(exc, jamf_id=event.jamf_id) or fetch_error(exc)
+                None if committed else str(exc) if isinstance(exc, IngestBusy) else webhook_failure(exc, jamf_id=event.jamf_id)
             )
             await close(ok=committed, error=error, alarm=not isinstance(exc, IngestBusy))
             if committed:
@@ -1021,12 +996,8 @@ async def webhook_scope(db: AsyncSession, connection: MdmConnection) -> tuple[tu
     )
     collection = result.scalars().first()
     if collection is None or not collection.sections:
-        return tuple(V0_SECTIONS), ()
-    # Closed for the same reason sweep_jamf_connection closes the sweep's (#197).
-    return (
-        with_extension_attribute_carriers(collection.sections),
-        tuple(collection.quarantined_extension_attributes or ()),
-    )
+        return sections_to_read(None), ()
+    return sections_to_read(collection.sections), tuple(collection.quarantined_extension_attributes or ())
 
 
 async def _stamp_presence(db: AsyncSession, connection: MdmConnection, external_id: str) -> None:
