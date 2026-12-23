@@ -10,8 +10,9 @@ server-side. Settings and metrics are available in English and German.
 
 **Automatic** becomes available for summaries when two saved private services qualify.
 Cards with the same resolved address and port count once. If only one service still
-qualifies, Automatic stays selected and can use that service. If none qualify, unsent
-jobs wait until a service becomes eligible or their original one-hour deadline passes.
+qualifies, Automatic stays selected and can use that service. If none qualify, jobs that
+no service has been asked to do wait until one becomes eligible or their original
+one-hour deadline passes.
 Waiting consumes no attempts. Automatic never sends work to a hosted endpoint or
 changes the service used by Ask. Changing between Automatic and a manual choice drops
 the summaries still queued under the earlier one; the recorded changes stay.
@@ -32,10 +33,12 @@ and clears on restart. Skipping a service costs no attempt and leaves the
 original deadline unchanged. Once the cooldown ends, the next eligible job can
 try the service again. Another refusal starts a fresh 30-second cooldown.
 
-The same cooldown follows an answer that says the service cannot do the work at
-all: a rejected key or path, a server error, an unsupported reply format, or an
-Ollama card with no compatible model loaded. The summary that met it has failed
-and does not move. The pause keeps the rest of the queue for the other service.
+A service that answers with an error gets a pause of its own: after any HTTP error
+except a rate limit, an unsupported reply format, or an Ollama card with no compatible
+model loaded. The summary that met the error has failed and does not move. New jobs
+leave that service alone for 30 seconds, then one of them tries it again. Each further
+error doubles the pause, up to five minutes. An answer ends it, and so does an edit to
+the card. The pause keeps the rest of the queue for the other service.
 
 If both services refuse, most jobs wait out the cooldowns without using an attempt.
 The jobs that try a service again do use attempts, and a job refused three times has
