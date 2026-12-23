@@ -356,13 +356,41 @@ async def test_a_rate_limit_keeps_its_own_timer_and_never_adds_to_the_pause(summ
         await service.drain(tenant, transport=transport)
         if calls[-1] == 30:
             # The rate limit left the pause the error started as it was: over, and not longer.
-            assert [pause for key, pause in dispatch._faulty.items() if key[0] == tenant] == [
+            assert [(fault.until, fault.pause) for key, fault in dispatch._faulty.items() if key[0] == tenant] == [
                 (origin + timedelta(seconds=30), timedelta(seconds=30))
             ]
     # The error pauses the service for 30 seconds. The limited job retries after its usual 30 and 60.
     assert calls[:4] == [0, 30, 60, 120]
     rows = (await db.execute(select(InventorySummaryJob.status, InventorySummaryJob.attempts))).all()
     assert sorted(rows) == [("completed", 1), ("completed", 1), ("completed", 3), ("failed", 1)]
+
+
+async def test_a_retry_waiting_for_its_own_service_does_not_blame_the_paused_one(summary_db, monkeypatch):
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+
+    def send(request):
+        if request.url.host == APPLE:
+            raise httpx.ReadTimeout("late")
+        return httpx.Response(401)
+
+    transport = httpx.MockTransport(send)
+    assert await service.work_one(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.provider, job.reason) == ("apple_fm", "timeout")
+    # The other service now answers 401 and is paused. Correcting it would do nothing for this job.
+    await emit(db, snapshot(version="3"))
+    await service.collect(db)
+    clock += timedelta(seconds=20)
+    await service.drain(tenant, transport=transport)
+    assert dispatch.paused_service(tenant, clock).provider == "openai_compatible"
+    await occupy(db, "apple_fm", clock)
+    clock = job.next_attempt_at
+    await service.drain(tenant, transport=transport)
+    await db.refresh(job)
+    assert (job.status, job.provider, job.reason) == ("pending", "apple_fm", "waiting_for_service")
 
 
 async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answer(summary_db, monkeypatch):

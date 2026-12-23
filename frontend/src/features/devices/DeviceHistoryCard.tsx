@@ -218,6 +218,10 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     : summary?.provider === "openai_compatible" ? t.ai.inventorySummary.compatible : null;
   const summaryReason = summary?.reason && Object.hasOwn(copy.summaryReasons, summary.reason)
     ? copy.summaryReasons[summary.reason] : null;
+  const summaryCause = summary?.cause && Object.hasOwn(copy.summaryReasons, summary.cause)
+    ? copy.summaryReasons[summary.cause] : null;
+  /** A failed summary, and one waiting out a paused service, name the service to look at. */
+  const troubledService = summary?.status === "failed" || summary?.reason?.includes("paused_service") ? summaryService : null;
   const error = list?.error || result?.error;
   /** The page and the observation in one write, so one press is one entry (#1196). Always in this order,
    *  after the page's other parameters, so one place has one address. */
@@ -694,7 +698,8 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                         copy.summaries[summary?.status ?? "unavailable"] ?? copy.summaries.unavailable
                       )}
                       {summaryReason && <> {summaryReason}</>}
-                      {summary?.status === "failed" && summaryService && <> · {summaryService}</>}
+                      {troubledService && <> · {troubledService}</>}
+                      {summaryCause && <>: {summaryCause}</>}
                       {summary?.expiresAt && (
                         <> {copy.deadline} · <time dateTime={summary.expiresAt}>{date(summary.expiresAt)}</time></>
                       )}

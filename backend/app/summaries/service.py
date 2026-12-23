@@ -396,13 +396,13 @@ async def _hold(db, job_id, lease, *, lock=True):
         raise _LeaseLost
 
 
-def _pause(job, target):
-    seconds = int(dispatch.record_fault(job, target, now()).total_seconds())
+def _pause(job, target, reason):
+    seconds = int(dispatch.record_fault(job, target, now(), reason).total_seconds())
     logger.warning(
         "Automatic leaves an AI service alone for a while: it answered with an error, or Ollama has no usable model. "
         "Queued summaries go to the other private service or wait. Test its card in Settings > AI. "
         "Saving a corrected card ends the pause.",
-        extra={"provider": target.provider.value, "pause_seconds": seconds},
+        extra={"provider": target.provider.value, "reason": reason, "pause_seconds": seconds},
     )
 
 
@@ -444,9 +444,15 @@ async def _work_one(tenant_id, answered, transport):
         if as_utc(job.expires_at) <= clock:
             # Preserve the last wait for history and later imports before
             # finish records the common expiry outcome in the queue and metrics.
-            if job.automatic and job.reason in (dispatch.WAITING, dispatch.PAUSED):
-                waited = "expiredWaitingForService" if job.reason == dispatch.WAITING else "expiredWaitingForPausedService"
-                job.correlation = {**job.correlation, waited: True}
+            if job.automatic and job.reason in (None, dispatch.WAITING, dispatch.PAUSED):
+                # Most of a long queue ends without a worker ever reaching it. A paused service
+                # explains those as much as the few at its head.
+                fault = dispatch.paused_service(job.tenant_id, clock)
+                if fault or job.reason == dispatch.PAUSED:
+                    waited = {"expiredWaitingForPausedService": True, "pausedProvider": fault.provider if fault else None}
+                else:
+                    waited = {"expiredWaitingForService": True} if job.reason else {}
+                job.correlation = {**job.correlation, **waited}
             await finish(db, job, "dropped", reason="expired")
             return True
         if not settings.enabled or not await ai_features_enabled(db):
@@ -527,7 +533,8 @@ async def _work_one(tenant_id, answered, transport):
                 # draining so fresh work can use the other one. A fresh job
                 # already tried every route, so stop until the next tick.
                 pinned_retry = bool(job.correlation.get("automaticRoute"))
-                await dispatch.defer_job(db, job, clock, targets)
+                usable = targets if can_move else [t for t in targets if dispatch.still_eligible(job, (t,))]
+                await dispatch.defer_job(db, job, clock, usable)
                 return pinned_retry
             try:
                 config = await reserve(target)
@@ -642,7 +649,7 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
             model = selection["model"]
             if not model:
                 if target:
-                    _pause(job, target)
+                    _pause(job, target, "ollama_model_unavailable")
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
                 return True
             if target:
@@ -813,7 +820,7 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
             if refused:
                 dispatch.record_refusal(job, target, now())
             elif target is not None and dispatch.cannot_answer(exc):
-                _pause(job, target)
+                _pause(job, target, reason)
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
                 if alternative and refused:
                     refused_by = sorted({*job.correlation.get("refusedBy", ()), job.provider})
