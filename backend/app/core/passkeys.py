@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 
 from fido2 import cbor
 from fido2.cose import ES256, RS256, CoseKey, EdDSA
-from fido2.server import Fido2Server
+from fido2.server import Fido2Server, reject_cross_origin
 from fido2.utils import websafe_decode, websafe_encode
 from fido2.webauthn import (
     Aaguid,
@@ -355,6 +355,9 @@ def _server(rp_id: str, origin: str) -> Fido2Server:
         # Exact, where fido2's default accepts any HTTPS origin under the relying-party id: the page's origin was
         # compared before this, with its sentence, and this holds the library to the same line.
         verify_origin=lambda signed: _matches_origin(signed, origin),
+        # No answer from a page inside another site's. `crossOrigin: true` is refused before this, in both `finish_*`;
+        # a `topOrigin` without it, which no browser signs (WebAuthn Level 3, §5.8.1), is refused here.
+        verify_top_origin=reject_cross_origin,
     )
     server.timeout = CHALLENGE_TTL_SECONDS * 1000
     server.allowed_algorithms = [
@@ -553,7 +556,7 @@ async def begin_registration(db: AsyncSession, address: Address, account: Accoun
     options, _ = _server(address.host, address.origin).register_begin(
         # The account id as the user handle: opaque, stable, and what a sign-in's answer is checked against.
         PublicKeyCredentialUserEntity(id=account.id.encode(), name=account.email, display_name=account.display_name),
-        held,
+        credentials=held,
         resident_key_requirement=ResidentKeyRequirement.REQUIRED,
         user_verification=UserVerificationRequirement.REQUIRED,
         challenge=challenge,

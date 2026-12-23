@@ -45,10 +45,12 @@ const build = { id: 1, name: "Editor.app", bundleId: "com.example.editor", appHa
 const alpha = { mdmConnectionId: 7, id: "41", name: "Alpha", smartGroup: true, siteId: null, members: 2, notMembers: 1, unknown: 0,
   criteriaCount: 1, lastDefinitionChange: null, costRank: null, departedAt: null };
 
-function serve(answers: Record<string, () => Promise<unknown>> = {}) {
+// A page's own answers, by path; each is handed the request's query, for the ones that page.
+type Answers = Record<string, (query: URLSearchParams) => Promise<unknown>>;
+function serve(answers: Answers = {}) {
   vi.mocked(apiRequest).mockImplementation(async (path: string) => {
-    const [pathname] = path.split("?");
-    if (Object.hasOwn(answers, pathname)) return answers[pathname]();
+    const [pathname, query] = path.split("?");
+    if (Object.hasOwn(answers, pathname)) return answers[pathname](new URLSearchParams(query));
     if (pathname === "/devices") return { items: [mac], total: 120, corpusAsOf: null };
     if (pathname === "/devices/1") return { ...mac, corpusAsOf: null, apps: [editor], extensionAttributes: [assetTag] };
     if (pathname === "/devices/1/observation") return { observed: false, observedAt: null, groups: [], sections: [] };
@@ -88,7 +90,7 @@ function BrowserBack() {
   const navigate = useNavigate();
   return <button type="button" onClick={() => navigate(-1)}>Browser Back</button>;
 }
-function open(pathname: string, search: string, state: unknown, routes: ReactNode, answers: Record<string, () => Promise<unknown>> = {}) {
+function open(pathname: string, search: string, state: unknown, routes: ReactNode, answers: Answers = {}) {
   serve(answers);
   return render(<LocaleProvider><MemoryRouter initialEntries={[{ pathname, search, state }]}>
     <Routes>{routes}</Routes><Where /><BrowserBack />
@@ -120,6 +122,35 @@ const recorded = {
   "/devices/1/history/point": async () => ({ ...observed, spanId: "span-1", values: [], choices: [], baseline: false, assessment: null,
     summary: { status: "unavailable", text: null, provider: null, reason: null } })
 };
+// A Mac with fourteen recorded states, newest first: two timeline pages, answered by the page asked for (#1196).
+// Its one value changes at the newest state, so the value before it is the state before it, on the same page.
+const state = (n: number) => ({ id: `p${n}`, kind: "inventory", observedAt: `2026-11-${n + 10}T12:00:00Z`, collectedAt: `2026-11-${n + 10}T18:00:00Z` });
+const states = Array.from({ length: 14 }, (_, i) => state(14 - i));
+const vault = { key: "disk_encryption.fileVault2Enabled", label: "FileVault enabled", section: "disk_encryption", field: "fileVault2Enabled", enabled: true, before: null };
+const paged: Answers = {
+  "/devices/1/history": async (query) => {
+    const page = Number(query.get("page"));
+    return { items: states.slice((page - 1) * 12, page * 12), hasMore: states.length > page * 12, page };
+  },
+  "/devices/1/history/point": async (query) => ({ ...states.find((s) => s.id === query.get("point")), spanId: `span-${query.get("point")}`,
+    values: [{ ...vault, state: "present", value: query.get("point") === "p14" }], choices: [], baseline: false, assessment: null,
+    summary: { status: "unavailable", text: null, provider: null, reason: null } }),
+  "/devices/1/history/previous": async () => ({ previous: { ...state(13), state: "present", value: false, page: 1 }, searched: 1, complete: true })
+};
+/** A state's dot on the timeline, by the time the Mac reported it. */
+function dot(n: number) {
+  const label = `${en.deviceHistory.observed}: ${new Date(state(n).observedAt).toLocaleString("en")} ·`;
+  const found = screen.getAllByRole("button").find((button) => button.getAttribute("aria-label")?.startsWith(label));
+  if (!found) throw new Error(`state ${n} has no dot on this page of the timeline`);
+  return found;
+}
+const pressedDots = () => screen.getAllByRole("button", { pressed: true }).map((d) => d.getAttribute("aria-label"));
+const evidence = () => screen.findByRole("link", { name: en.deviceHistory.evidence });
+/** The card on its second page with the older of that page's two states picked, as the operator left it. */
+async function onTheOlderState() {
+  expect([pressedDots(), screen.getByText(en.deviceHistory.historical).tagName]).toEqual([[dot(1).getAttribute("aria-label")], "SPAN"]);
+  expect([dot(2).getAttribute("aria-pressed"), screen.getByRole("button", { name: en.deviceHistory.older }).getAttribute("aria-disabled")]).toEqual(["false", "true"]);
+}
 const day = "2026-12-10";
 const recordedDay = (key: string, value: string) => ({ [`/attributes/${encodeURIComponent(key)}/history`]: async () =>
   ({ since: "2026-12-01T00:00:00Z", reason: null, values: [value], days: [{ day, counts: [1], total: 1, other: 0, noValue: 0, notReported: 0 }] }) });
@@ -157,27 +188,39 @@ it.each([
     to: "/devices/groups/7/41" + scoped({ membership: "in" }) },
   { name: "a group's criterion", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/attributes/:key",
     link: () => screen.findByRole("link", { name: assetTag.name }), to: "/devices/attributes/ea%3A7%3A5" + scoped() },
-  // Of the evidence link's address, only the observation it names is pinned.
+  // The evidence link's whole address: the observation, under the device filter the Mac's page was opened with (#1163).
   { name: "a Mac's recorded observation", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/changes",
-    link: () => screen.findByRole("link", { name: en.deviceHistory.evidence }), to: null, spanId: "span-1", answers: recorded },
+    link: evidence, to: "/devices/changes?" + new URLSearchParams({ deviceScope: scope, spanId: "span-1" }), answers: recorded },
+  // The operator pages back in Device history and picks an older state first: the link remembers that place, and
+  // Back brings the card to it, not to the first page and the newest state (#1196).
+  { name: "a Mac's older observation, picked on its second page", path: "/devices/1", search: scoped(), page: routes.mac, lands: "/devices/changes",
+    link: evidence, to: "/devices/changes?" + new URLSearchParams({ deviceScope: scope, spanId: "span-p1" }), answers: paged,
+    prepare: async () => {
+      fireEvent.click(await screen.findByRole("button", { name: en.deviceHistory.older }));
+      await waitFor(() => dot(2));
+      fireEvent.click(dot(1));
+      await waitFor(onTheOlderState);
+    }, left: scoped({ historyPage: "2", historyPoint: "p1" }), restored: onTheOlderState },
   { name: "a day in an attribute's history", path: "/devices/attributes/ea%3A7%3A5", search: scoped(), page: routes.attribute, lands: "/devices/changes",
     link: () => screen.findByRole("link", { name: en.attributeHistory.changes(day) }), to: dayChanges("ea:7:5"), answers: recordedDay("ea:7:5", "A1") },
   // The same day as a row of the counts table, here on a group.
   { name: "a day in a group's history table", path: "/devices/groups/7/41", search: scoped(), page: routes.group, lands: "/devices/changes",
     link: () => screen.findByRole("link", { name: day }), to: dayChanges("group:7:41"), answers: recordedDay("group:7:41", "in") }
-])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to, spanId, answers }) => {
+])("$name remembers the page it left, with that page's own way back", async ({ path, search, page, lands, link, to, answers, prepare, left = search, restored }) => {
   signIn();
   open(path, search, earlier, <>{page}<Route path={lands} element={<p>landed</p>} /></>, answers);
+  if (prepare) await prepare();
+  expect(where().search).toBe(left);
   fireEvent.click(await link());
   await screen.findByText("landed");
   const landed = where();
   if (to) expect(landed.pathname + landed.search).toBe(to);
-  if (spanId) expect(new URLSearchParams(landed.search).get("spanId")).toBe(spanId);
-  expect(landed.state).toEqual({ inventoryResults: { pathname: path, search, state: earlier } });
+  expect(landed.state).toEqual({ inventoryResults: { pathname: path, search: left, state: earlier } });
   // The link added an entry and did not replace the page: the browser's Back returns to it as it was.
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
-  await waitFor(() => expect(where().pathname + where().search).toBe(path + search));
+  await waitFor(() => expect(where().pathname + where().search).toBe(path + left));
   expect(where().state).toEqual(earlier);
+  if (restored) await waitFor(restored);
 });
 
 const period = () => screen.getByRole("combobox", { name: new RegExp("^" + en.attributeHistory.period) });
@@ -198,20 +241,40 @@ it.each([
   // Opened from the census, a group's way back is its list tab, to the census as it was left.
   { name: "a census group's history period", path: "/devices/groups/7/41", search: scoped(), page: routes.group,
     press: period, choose: "90", wrote: ninetyDays, from: { inventoryResults: { pathname: "/devices/groups", search: scoped({ q: "Alp" }), state: earlier } },
-    back: [en.groupList.list, "/devices/groups" + scoped({ q: "Alp" })] }
+    back: [en.groupList.list, "/devices/groups" + scoped({ q: "Alp" })] },
+  // A Mac's page keeps the operator's place in its own address (#1196, #1163). Its name is the heading there, not a
+  // link, so each row waits for what it presses. Older, a previous value's jump and the apps' order are entries of
+  // their own; a timeline dot replaces the entry, so stepping through states leaves one way Back.
+  { name: "a Mac's Device history: ← Older", path: "/devices/1", search: scoped(), page: routes.mac, answers: paged, ready: evidence, pushes: true,
+    press: () => screen.getByRole("button", { name: en.deviceHistory.older }),
+    wrote: (query: URLSearchParams) => query.get("historyPage") === "2" && !query.has("historyPoint") },
+  { name: "a Mac's Device history: a timeline dot", path: "/devices/1", search: scoped(), page: routes.mac, answers: paged, ready: evidence,
+    press: () => dot(5), wrote: (query: URLSearchParams) => query.get("historyPoint") === "p5" && !query.has("historyPage") },
+  { name: "a Mac's Device history: Select this observation", path: "/devices/1", search: scoped(), page: routes.mac, answers: paged, pushes: true,
+    ready: async () => {
+      fireEvent.pointerEnter(await screen.findByRole("button", { name: /^FileVault: / }), { pointerType: "mouse" });
+      return screen.findByRole("button", { name: en.deviceHistory.previous.select });
+    },
+    press: () => screen.getByRole("button", { name: en.deviceHistory.previous.select }),
+    wrote: (query: URLSearchParams) => query.get("historyPoint") === "p13" && !query.has("historyPage") },
+  { name: "a Mac's installed apps: Order by Jamf's patch state", path: "/devices/1", search: scoped(), page: routes.mac, pushes: true,
+    ready: () => screen.findByRole("heading", { name: mac.hostname }),
+    press: () => screen.getByRole("checkbox", { name: en.devices.detail.apps.orderByPatch }),
+    wrote: (query: URLSearchParams) => query.get("appsOrder") === "patch" }
 ])("$name rewrites the address and keeps the way back", async ({ path, search, page, press, choose, wrote, from = fromChanges,
-  back: [label, href] = [c.results, "/devices/changes?subjectId=23"] }) => {
+  back: [label, href] = [c.results, "/devices/changes?subjectId=23"], answers, pushes,
+  ready = () => screen.findByRole("link", { name: mac.hostname }) }) => {
   signIn();
-  open(path, search, from, page);
+  open(path, search, from, page, answers);
   // The page's rows are in, so the pager takes the press.
-  await screen.findByRole("link", { name: mac.hostname });
+  await ready();
   expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(href);
   if (choose) fireEvent.change(press(), { target: { value: choose } }); else fireEvent.click(press());
   await waitFor(() => expect(wrote(new URLSearchParams(where().search))).toBe(true));
   expect(where().state).toEqual(from);
   expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(href);
   // A period chosen is an entry of its own: the browser's Back returns to the page as it was before the choice.
-  if (!choose) return;
+  if (!choose && !pushes) return;
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
   await waitFor(() => expect(where().pathname + where().search).toBe(path + search));
   expect(where().state).toEqual(from);
@@ -256,6 +319,20 @@ it("says Back to results only when there are results, and otherwise names the pa
   await screen.findByRole("heading", { name: mac.hostname });
   expect(where().state).toEqual(earlier);
   expect(screen.getByRole("link", { name: c.results }).getAttribute("href")).toBe("/devices?q=Earlier&page=3");
+});
+
+it("comes back to a Mac's page on the Device history place and the apps' order it was left with (#1196)", async () => {
+  signIn();
+  const left = scoped({ appsOrder: "patch", historyPage: "2", historyPoint: "p1" });
+  open("/devices/changes", scoped({ spanId: "span-p1" }), { inventoryResults: { pathname: "/devices/1", search: left, state: earlier } }, <>
+    {routes.changes}{routes.mac}
+  </>, paged);
+  fireEvent.click(await screen.findByRole("link", { name: c.results }));
+  await screen.findByRole("heading", { name: mac.hostname });
+  expect([where().pathname + where().search, where().state]).toEqual(["/devices/1" + left, earlier]);
+  await evidence();
+  await onTheOlderState();
+  expect((screen.getByRole("checkbox", { name: en.devices.detail.apps.orderByPatch }) as HTMLInputElement).checked).toBe(true);
 });
 
 it.each([

@@ -20,7 +20,7 @@ dependencies = [
     "pyotp>=2.9",
     # Passkeys (#955): the WebAuthn checks on a registration and a sign-in. Yubico's; its one
     # dependency is cryptography, already above (docs/auth-design.md §9).
-    "fido2>=2.2.1",
+    "fido2>=2.3.0",
     "reportlab>=4.4",
     "mcp==2.3.0",
     "markdown-it-py>=4",

@@ -63,13 +63,13 @@ class UpdateStatusOut(BaseModel):
     )
     next_body: dict | None = Field(
         description="The body the next check would carry, built now: this instance's `stage`, and as `last` the `day` the "
-        "last answered check was given, absent before the first. Null when `reason` is `disabled` or `dev_build`, and on "
-        "the `github` shape."
+        "last answered check was given, absent before the first. Null when `reason` is `disabled`, `managed` or "
+        "`dev_build`, and on the `github` shape."
     )
     next_check_at: datetime | None = Field(
         description="When the next check is owed. One in the past is owed now and is asked at the scheduler's next look, "
         "within a minute; one that stays in the past means no process runs the scheduler (`SCHEDULER_ENABLED`). Null "
-        "when `reason` is `disabled` or `dev_build`, which ask nothing, or before the scheduler has made its row."
+        "when `reason` is `disabled`, `managed` or `dev_build`, which ask nothing, or before the scheduler has made its row."
     )
     notice_pending: bool = Field(
         description="An administrator is still to be told, once, that the check now asks LoonSec and is counted: true on "
