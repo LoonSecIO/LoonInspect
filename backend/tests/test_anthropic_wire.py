@@ -2,13 +2,14 @@
 
 No key and no network. The stand-in is an ``httpx.MockTransport``. It refuses and answers
 the way Anthropic documents for the models the Anthropic card offers. Nothing here was
-sent to the live API. These are the rules as the documentation stood on 2026-11-03:
+sent to the live API. These are the rules as the documentation stood on 2026-11-03, and for
+Opus 5.6 and Sonnet 5.6 on 2026-12-23:
 
 - Fable 5, 5.1 and 5.2, Opus 5.5, 5, 4.8 and 4.7, and Sonnet 5 answer any ``temperature``,
-  ``top_p`` or ``top_k`` with ``400 invalid_request_error``. Sonnet 5.5 and Haiku 5.5
-  refuse any value but the default, 1. Haiku 4.5 still takes them.
-- Fable 5.x, Opus 5.5 and 5, Sonnet 5 and 5.5, and Haiku 5.5 think when ``thinking`` is
-  left out. Fable 5.x, Opus 5.5 and Sonnet 5.5 refuse ``{"type": "disabled"}`` and
+  ``top_p`` or ``top_k`` with ``400 invalid_request_error``. Opus 5.6, Sonnet 5.6 and 5.5
+  and Haiku 5.5 refuse any value but the default, 1. Haiku 4.5 still takes them.
+- Fable 5.x, Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5, and Haiku 5.5 think when ``thinking`` is
+  left out. Fable 5.x, Opus 5.6 and 5.5 and Sonnet 5.6 and 5.5 refuse ``{"type": "disabled"}`` and
   ``budget_tokens``. Thinking counts against ``max_tokens``. Its text is omitted by default,
   so the block arrives with an empty string and a signature.
 - Effort (#1159, checked 2026-12-16) belongs in output_config. The stand-in checks
@@ -72,18 +73,28 @@ NO_SAMPLING = {
     "claude-opus-4-7",
     "claude-sonnet-5",
 }
-DEFAULT_SAMPLING_ONLY = {"claude-sonnet-5-5", "claude-haiku-5-5"}
+DEFAULT_SAMPLING_ONLY = {"claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"}
 THINKS_UNASKED = {
     "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-fable-5",
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
 }
-ALWAYS_THINKS = {"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-5", "claude-sonnet-5-5"}
+ALWAYS_THINKS = {
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5-6",
+    "claude-opus-5-5",
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-5",
+}
 
 # What the card offers, and what it no longer lists. Haiku 4.5's dated id was listed until the
 # list moved to its alias (2026-12-15). A card saved with it keeps it, so it must work too.
@@ -242,18 +253,39 @@ def test_the_openai_wire_still_sends_the_callers_temperature():
     assert body["max_tokens"] == 200
 
 
-def test_the_default_is_fable_5_2_and_the_list_adds_the_5_5_models_and_haikus_alias():
-    assert DEFAULTS[Provider.anthropic].model == "claude-fable-5-2"
+def test_a_new_card_starts_on_sonnet_5_6_and_the_list_still_offers_every_other_model():
+    assert DEFAULTS[Provider.anthropic].model == "claude-sonnet-5-6"
+    # "Endpoint default": the card names no effort, so the model runs at its own.
+    assert DEFAULTS[Provider.anthropic].reasoning_effort is None
     assert ANTHROPIC_MODELS == (
         "claude-fable-5-2",
         "claude-fable-5-1",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-haiku-5-5",
         "claude-haiku-4-5",
     )
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-6", "claude-opus-5-6"])
+@pytest.mark.parametrize("effort", [None, "none", "high"])
+@pytest.mark.parametrize("system", [None, "Answer briefly."])
+def test_the_5_6_models_are_sent_nothing_their_request_requirements_refuse(model, effort, system):
+    """Anthropic's migration guides list what answers 400: thinking turned off or budgeted, a
+    sampling parameter, a forced tool choice, and an assistant message at the end (read
+    2026-12-23). The whole body is compared, so a field added later has to be judged here."""
+    _, _, body = build_request(Wire.anthropic_messages, replace(_request(model), reasoning_effort=effort, system=system))
+    assert body == {
+        "model": model,
+        "max_tokens": 200 + ANTHROPIC_THINKING_TOKENS,
+        "messages": [{"role": "user", "content": QUESTION}],
+        **({"output_config": {"effort": {"none": "low", "high": "high"}[effort]}} if effort else {}),
+        **({"system": system} if system else {}),
+    }
 
 
 def test_the_stand_in_has_rules_for_every_model_it_is_asked_about():

@@ -6815,8 +6815,8 @@ Since #1145 (2026-12-14), a request from the Anthropic card works like this:
    If the build has #1145, the organization keeps data for 30 days, and every listed model still answers 400, that is state **AH**.
 3. ***Declined by the provider*.** Anthropic declined the request: either its safety classifiers stopped it, or the model itself refused. Nothing the model wrote was kept, and the feature reports no answer.
    - The warning's category says which classifier fired. Expect `cyber`: vulnerability and patch facts are security material, and Anthropic says benign security work can set it off. `none given` can mean the model itself declined.
-   - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model, and it names `claude-opus-5` and `claude-opus-4-8` as the targets.
-   - Choose `claude-opus-5` on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
+   - Do not send the same request to the same model again; that is not the fix. Anthropic's guidance is to send a declined request to another model. For `claude-sonnet-5-6`, where a new card starts, it names `claude-sonnet-5` when the category is `cyber`. For the Fable models it names `claude-opus-5` and `claude-opus-4-8`.
+   - Choose that model on the card for the work that is declined, and save. Nothing in LoonInspect switches models for you yet.
 4. ***Budget exhausted while thinking*.** The model spent the feature's whole budget, plus the 12,000 tokens of room, on thinking, and wrote no answer.
    - Ask a narrower question. On a supported Claude model, set **Reasoning effort** to `low` and try **Send** again. Save the card to apply the choice to features that use it.
    - `none` and `minimal` also request `low`. Claude may still think. Haiku 4.5 does not take an effort setting. Choose **Endpoint default** to leave the choice to the model.

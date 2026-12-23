@@ -31,7 +31,7 @@ or named in the attack-surface review (``docs/ai-threat-model.md``) rather than 
   (``think: false`` was ignored), so the request carries that field when asked.
 - **Anthropic's wire sends no sampling parameters, and gives thinking room of its own.**
   Claude Fable 5.x, Opus 5.5 to 4.7 and Sonnet 5 refuse ``temperature``, ``top_p`` and
-  ``top_k`` with a 400, and Sonnet 5.5 and Haiku 5.5 refuse any value but the default,
+  ``top_k`` with a 400, and Opus 5.6, Sonnet 5.6 and 5.5 and Haiku 5.5 refuse any value but the default,
   so ``req.temperature`` reaches ``openai_chat`` only. Most of them (not Opus 4.8 or 4.7)
   think unasked, and thinking counts against ``max_tokens``, so the request adds
   ``ANTHROPIC_THINKING_TOKENS`` to the caller's answer budget. A ``refusal`` stop is its own outcome, ``refused``, and
@@ -158,8 +158,8 @@ TOOLS_NEED_OPENAI_CHAT = (
 # request (the test box's 4096) comes to 16,096: Anthropic's guidance is to stream above
 # about 16,000 output tokens, and this module does not stream.
 ANTHROPIC_THINKING_TOKENS = 12_000
-# Anthropic's effort availability table (2026-12-16, #1159). A card can also hold
-# a typed model ID. Do not infer support from the family or send new fields to
+# Anthropic's effort availability table (2026-12-16, #1159; the 5.6 models 2026-12-23, #1204).
+# A card can also hold a typed model ID. Do not infer support from the family or send new fields to
 # unknown endpoints. In particular Haiku 4.5 rejects effort under both of its IDs.
 _ANTHROPIC_EFFORT_MODELS = frozenset(
     {
@@ -170,6 +170,7 @@ _ANTHROPIC_EFFORT_MODELS = frozenset(
         "claude-mythos-5-1",
         "claude-mythos-5",
         "claude-mythos-preview",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
         "claude-opus-4-8",
@@ -177,6 +178,7 @@ _ANTHROPIC_EFFORT_MODELS = frozenset(
         "claude-opus-4-6",
         "claude-opus-4-5",
         "claude-opus-4-5-20251101",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-sonnet-4-6",

@@ -15,7 +15,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.removeItem("locale
 
 const apple = { provider: "apple_fm", baseUrl: "http://127.0.0.1:1976/v1", model: "system", key: "none" };
 const compatible = { provider: "openai_compatible", baseUrl: "http://127.0.0.1:11434/v1", model: "initial", key: "optional" };
-const anthropic = { provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-fable-5-2", key: "required" };
+const anthropic = { provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-sonnet-5-6", key: "required" };
 const summary = { enabled: false, provider: "apple_fm", intervalSeconds: 2, preprompt: "" };
 
 const modelList = (ids: string[]) => ({ models: ids.map(id => ({ id })), latencyMs: 10, error: null });
@@ -86,7 +86,7 @@ it("keeps an empty listing editable and discards a late reply from the previous 
   expect(screen.getByDisplayValue("manual-id")).toBeTruthy();
 });
 
-it("says on the Anthropic card, and on no other, that Fable 5.1 and 5.2 need 30-day retention", async () => {
+it("says on the Anthropic card, and on no other, that some models need 30-day retention, and both ways out", async () => {
   const card = (name: RegExp) => screen.getByRole("radio", { name }).closest("label") as HTMLElement;
   const readCards = async (note: RegExp) => {
     await screen.findByDisplayValue(apple.baseUrl);
@@ -95,11 +95,11 @@ it("says on the Anthropic card, and on no other, that Fable 5.1 and 5.2 need 30-
     expect(within(card(/^Apple Foundation Models/)).queryByText(note)).toBeNull();
   };
   setup(undefined, [apple, compatible, anthropic]);
-  await readCards(/^Claude Fable 5\.1 and 5\.2 need Anthropic's 30-day data retention\./);
+  await readCards(/^Some Claude models, .* need Anthropic's 30-day data retention\. .* choose a model without that rule, or turn on 30-day retention for the workspace in the Claude Console\.$/);
   cleanup();
   localStorage.setItem("locale", "de");
   setup(undefined, [apple, compatible, anthropic]);
-  await readCards(/^Claude Fable 5\.1 und 5\.2 setzen die 30-tägige Datenaufbewahrung von Anthropic voraus\./);
+  await readCards(/^Einige Claude-Modelle, .* setzen die 30-tägige Datenaufbewahrung von Anthropic voraus\. .* Modell ohne diese Vorgabe oder schalten Sie in der Claude Console .* ein\.$/);
 });
 
 it("says in the test box what a full context window means, in English and German", async () => {
