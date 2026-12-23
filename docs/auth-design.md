@@ -566,9 +566,11 @@ the only way, and it refuses:
   those seven the person holds when the run begins, and never any other permission.
 
 It writes `agent.run.started` to the audit trail and only then registers the grant, so the record
-comes before the first read. That record is best effort, as every audit record is: a write that
-fails, on a full or read-only audit volume, is logged as `audit write failed` and the run reads
-all the same. When the block ends, the grant is removed, whatever ended it. One grant serves one
+comes before the first read. That record is best effort, as every audit record is, and the run
+reads all the same when it fails. The container log says so in one of two ways. A file that cannot
+be opened, on a read-only volume, is logged as `audit write failed`. A write that fails on a file
+already open, on a full volume, is reported by Python's logging as `--- Logging error ---` with the
+system's reason, and has no `audit write failed` line. When the block ends, the grant is removed, whatever ended it. One grant serves one
 answer.
 
 **What it holds.** The run's id; the account's id and its email as it then stood; the account's
