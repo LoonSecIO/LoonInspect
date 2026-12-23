@@ -148,7 +148,7 @@ jobs:
     # on macos-15, where a release is built and where the app does not open: it needs macOS 26. This one is a macOS
     # the app supports, with the release's Xcode. The window checks (macos/tests/window/run.py) are not in it yet.
     name: The Mac app on macOS 26
-    needs: scripts
+    needs: web
     if: github.event_name == 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
@@ -161,6 +161,7 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           sw_vers
           swift --version
+      - run: python3 macos/tests/webkit-probe.py macos/tests/webkit-probe.swift --persistent
       - run: bash macos/tests/run-shell-tests.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
