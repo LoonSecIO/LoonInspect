@@ -28,7 +28,8 @@ const short = findingsCopy.en;
 const copy = en.vulnerabilities;
 const shared = inventoryCopy.en;
 const PAGE = "/posture/vulnerabilities/findings";
-const ALL = ["critical", "high", "medium", "low"];
+/** What *With findings* asks: any finding, in exposure order. */
+const ANY = { severities: [], hasKev: false, hasFindings: true, order: "exposure" };
 const SAFARI = "5afa".repeat(8);
 const CHROME = "c40e".repeat(8);
 
@@ -81,8 +82,8 @@ it("opens grouped by app: one row per app, with its builds, Macs, findings and a
   open();
   const safari = await screen.findByRole("link", { name: "Safari" });
   expect(safari.getAttribute("href")).toBe(`/devices/applications/${SAFARI}`);
-  // Every band stands for *with findings*: the route has no filter for any finding.
-  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: ALL, hasKev: false, page: 1, pageSize: 10 }]);
+  // *With findings* is one exact question to the route, and every by-app read asks for its exposure order.
+  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, ...ANY, page: 1, pageSize: 10 }]);
   const row = safari.closest("tr")!;
   expect(row.textContent).toContain("com.apple.Safari");
   expect(row.textContent).toContain(short.builds(3));
@@ -97,7 +98,6 @@ it("opens grouped by app: one row per app, with its builds, Macs, findings and a
 
   expect(screen.getByRole("heading", { name: copy.mostExposed })).toBeTruthy();
   expect(screen.getByText(short.appsHint)).toBeTruthy();
-  expect(screen.getByText(short.appsRule)).toBeTruthy();
   // The build list's own hint and its seventh column belong to By build.
   expect(screen.queryByText(copy.mostExposedHint)).toBeNull();
   expect(screen.getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(expect.arrayContaining([short.colApp, short.colBuilds, shared.findings, shared.average]));
@@ -161,8 +161,7 @@ it("switches to By build in the address, keeps the grouping through a filter chi
   expect(address().get("band")).toBe("critical");
   await screen.findByRole("link", { name: "Safari" });
   // One band is an exact question, so the list under it carries no caveat.
-  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: ["critical"], hasKev: false, page: 1, pageSize: 10 }]);
-  expect(screen.queryByText(short.appsRule)).toBeNull();
+  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: ["critical"], hasKev: false, hasFindings: false, order: "exposure", page: 1, pageSize: 10 }]);
 });
 
 it("opens each grouping on its own first ten", async () => {
@@ -188,8 +187,7 @@ it("opens a link that asks for By build on the build list, and reads no apps for
 it("asks for KEV alone under On CISA KEV", async () => {
   open([], `${PAGE}?vuln=kev`);
   await screen.findByRole("link", { name: "Safari" });
-  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: [], hasKev: true, page: 1, pageSize: 10 }]);
-  expect(screen.queryByText(short.appsRule)).toBeNull();
+  expect(asked()).toEqual([{ q: undefined, deviceScope: undefined, severities: [], hasKev: true, hasFindings: false, order: "exposure", page: 1, pageSize: 10 }]);
 });
 
 it.each([["vuln=clean", short.clean], ["vuln=unknown_app", copy.numAppsUnknown], ["vuln=patchable&order=payoff", copy.easilyPatchable],
@@ -218,7 +216,7 @@ it("leaves Longest exposed a list of builds when its See all is pressed from By 
 it("reads the apps, the Macs behind one and its builds inside the device filter", async () => {
   open(["device:read"], `${PAGE}?deviceScope=${encodeURIComponent(SCOPE)}`);
   await screen.findByRole("link", { name: "Safari" });
-  expect(asked()).toEqual([{ q: undefined, deviceScope: SCOPE, severities: ALL, hasKev: false, page: 1, pageSize: 10 }]);
+  expect(asked()).toEqual([{ q: undefined, deviceScope: SCOPE, ...ANY, page: 1, pageSize: 10 }]);
   const macs = new URL(screen.getByRole("link", { name: "40" }).getAttribute("href")!, "http://pod.test");
   expect(macs.pathname).toBe("/devices");
   expect(Object.fromEntries(macs.searchParams)).toEqual({ appHash: SAFARI, deviceScope: SCOPE });
@@ -243,7 +241,7 @@ it("searches the apps with the box's text, and an empty answer speaks for the se
   vi.mocked(listApplications).mockImplementation(async () => apps([]));
   fireEvent.change(screen.getByRole("textbox", { name: copy.searchPlaceholder }), { target: { value: "zoom" } });
   expect(await screen.findByText(short.appsNoMatch)).toBeTruthy();
-  expect(asked().at(-1)).toEqual({ q: "zoom", deviceScope: undefined, severities: ALL, hasKev: false, page: 1, pageSize: 10 });
+  expect(asked().at(-1)).toEqual({ q: "zoom", deviceScope: undefined, ...ANY, page: 1, pageSize: 10 });
   // A version matches builds and no app, so the sentence sends the reader to the list that has them.
   vi.mocked(listCatalog).mockImplementation(async (query = {}) => lists(2)(query) as never);
   fireEvent.change(screen.getByRole("textbox", { name: copy.searchPlaceholder }), { target: { value: "17.6" } });
@@ -306,7 +304,6 @@ it("says so in German", async () => {
   expect(screen.getByRole("button", { name: german.groupApp, pressed: true })).toBeTruthy();
   expect(screen.getByRole("button", { name: german.groupBuild, pressed: false })).toBeTruthy();
   expect(screen.getByText(german.appsHint)).toBeTruthy();
-  expect(screen.getByText(german.appsRule)).toBeTruthy();
   expect(screen.getByRole("button", { name: `${german.builds(3)} Safari` })).toBeTruthy();
   expect(screen.getByRole("columnheader", { name: german.colBuilds })).toBeTruthy();
 });

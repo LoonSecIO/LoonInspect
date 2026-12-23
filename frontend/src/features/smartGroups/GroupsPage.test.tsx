@@ -70,6 +70,27 @@ it("keeps unknown membership distinct from empty and updates controls in browser
   expect(within(row).getAllByRole("cell")[2].textContent).toBe("1");
 });
 
+it("replaces the filter bar when the filter is cleared", async () => {
+  open(new URLSearchParams({ deviceScope: scope }).toString());
+  await screen.findByText("Alpha");
+  expect(screen.getAllByRole("region", { name: en.scopeBar.title })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: en.scopeBar.clear }));
+  await screen.findByText("Alpha");
+  // The bar that showed the old filter goes with its button; it used to stay above the new one (#1163).
+  expect(screen.getAllByRole("region", { name: en.scopeBar.title })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: en.scopeBar.clear })).toBeNull();
+});
+
+it.each([["no filter", ""], ["a filter", new URLSearchParams({ deviceScope: scope }).toString()]])(
+  "gives the bar and the census a key each, with %s", async (_name, query) => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    open(query);
+    await screen.findByText("Alpha");
+    const said = errors.mock.calls.map(([message]) => String(message));
+    errors.mockRestore();
+    expect(said.filter(message => message.includes("same key"))).toEqual([]);
+  });
+
 it("withholds the list for an invalid bookmarked scope", () => {
   const fetch = open("deviceScope=invalid");
   expect(screen.getByRole("alert").textContent).toBe(en.scopeBar.invalid);

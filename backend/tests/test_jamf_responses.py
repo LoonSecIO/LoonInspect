@@ -5,8 +5,9 @@ import asyncio
 import httpx
 import pytest
 
+from app.core.diagnostics import cause_without_text
 from app.mdm.jamf.client import JamfClient
-from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, fetch_error
+from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, computer_read_error, fetch_error
 from app.mdm.jamf.sign_in import TokenState
 
 
@@ -213,3 +214,48 @@ async def test_group_paging_stops_at_total_and_discards_incomplete_census(kind, 
         assert rows == ([{**g, "criteria": []} for g in groups] if kind == "smart" else groups)
     else:
         assert rows is None
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (302, "with an unexpected status (302). Check the connection's base URL"),
+        (400, "with an unexpected status (400). Check the connection's base URL"),
+        (401, "(401), although it accepted the sign-in. Check that no proxy in front of Jamf Pro drops the Authorization header"),
+        (403, "(403): the connection's API Role needs Read Computers"),
+        (404, "This computer was not found in Jamf. The saved inventory has been kept."),
+        (429, "is limiting this connection's requests (429). Wait a few minutes"),
+        (500, "could not answer the read of this computer (500). Check that Jamf Pro is working"),
+        (503, "could not answer the read of this computer (503). Check that Jamf Pro is working"),
+    ],
+)
+def test_a_refused_read_of_one_computer_names_its_status_and_next_check(status, said):
+    """And never httpx's text, the address or the body (#1267)."""
+    request = httpx.Request(
+        "GET", "https://jamf.test/api/v4/computers-inventory-detail/1", headers={"Authorization": "Bearer tok"}
+    )
+    with pytest.raises(httpx.HTTPStatusError) as refused:
+        httpx.Response(status, request=request, text="a body").raise_for_status()
+    sentence = computer_read_error(refused.value)
+    assert said in sentence
+    assert not [word for word in ("https://", "tok", "a body") if word in sentence]
+
+
+def test_a_failure_that_is_not_jamfs_is_not_given_jamfs_words():
+    assert "took too long" in computer_read_error(httpx.ReadTimeout("private"))
+    assert "could not reach Jamf Pro" in computer_read_error(httpx.ConnectError("private"))
+    assert "could not reach Jamf Pro" in computer_read_error(JamfSignInError("words", network=httpx.ConnectError("private")))
+    assert computer_read_error(JamfSignInError("fixed words")) == "fixed words"
+    assert computer_read_error(JamfResponseError("fixed words")) == "fixed words"
+    assert computer_read_error(ValueError("private")) is None
+
+
+async def test_a_time_limit_names_the_wait_it_cut_short():
+    async def stuck_read():
+        await asyncio.sleep(10)
+
+    with pytest.raises(TimeoutError) as cut:
+        async with asyncio.timeout(0.01):
+            await stuck_read()
+    innermost, *_ = cause_without_text(cut.value).removeprefix("TimeoutError < ").split(" < ")
+    assert innermost.startswith("test_jamf_responses.py:") and innermost.endswith(" in stuck_read")

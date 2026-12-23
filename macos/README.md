@@ -10,6 +10,7 @@ it will not open or start, [docs/troubleshooting.md](../docs/troubleshooting.md)
 | `scripts/fetch-runtime.sh` | Downloads CPython 3.12 (python-build-standalone) and PostgreSQL 17 (zonky, Maven Central), pinned by version and sha256, into `build/downloads`. |
 | `scripts/build-app.sh` | Builds `build/LoonInspect.app` from this checkout and signs every Mach-O file in it with the hardened runtime: frontend, backend, locked wheels, Postgres, the icon, the shell, and Sparkle 2 in `Contents/Frameworks`. Then `package-dmg.sh`. |
 | `scripts/build-number.sh` | Forms the build number, `CFBundleVersion`, from the app's version and the workflow's run: `10600.72.1`. It increases with every published build, which is what Sparkle orders releases by. |
+| `scripts/web-build.sh` | Builds the web app the bundle carries, and checks one before `build-app.sh` takes it: made from the same commit, whole, and web files only. `build-app.sh` runs it; the release workflow runs it once, in its first job. |
 | `scripts/package-dmg.sh` | Puts the app on `build/LoonInspect-<version>-arm64.dmg` with an Applications link, and signs the image. |
 | `scripts/notarize.sh` | Has Apple notarize the app and the image, staples both, and proves them with `spctl`. The release step. |
 | `scripts/release-assets.sh` | Puts the files on a draft release and, after publication, checks the release carries them. Once an update key is committed, the signed update feed is one of them. |
@@ -88,7 +89,8 @@ to the Mac workspace window. A separate browser and its tabs have their own life
 
 ## Build and run
 
-Apple silicon; needs Xcode's `swift`, Node 22 (`node`/`npm`), native **uv 0.9.30**, and the
+Apple silicon; needs Xcode's `swift`, Node 22 (`node`/`npm`, unless `WEB_BUILD` names a web app
+`scripts/web-build.sh` already made from this commit), native **uv 0.9.30**, and the
 network for pinned downloads and signature timestamps. The pinned downloads are the two runtimes
 and Sparkle's release zip, which SwiftPM fetches from the Sparkle project's GitHub release and
 checks against the checksum in the pinned tag's own manifest. Install the exact uv version with
@@ -188,7 +190,8 @@ release's notes can still be edited, so fill them in and re-run the check (troub
 ## GitHub Actions
 
 [macOS release](../.github/workflows/macos-release.yml) builds on an Apple-silicon `macos-15`
-runner with Xcode 26.3, Node 22 and uv 0.9.30. It is run by hand, from **main**:
+runner with Xcode 26.3 and uv 0.9.30, around a web app its first job builds with Node 22 from the
+same commit and hands on as the workflow artifact `web-app`. It is run by hand, from **main**:
 
 - **Without a tag** it builds, signs and notarizes main's head and keeps the DMG, ZIP and
   `SHA256SUMS` as downloadable workflow artifacts. No release is touched.

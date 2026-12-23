@@ -1,4 +1,4 @@
-"""The agent's question set (#1169): the spike's 28 questions, each with an expected answer that
+"""The agent's question set (#1169): the spike's 28 questions and q29, each with an expected answer that
 code derives from the seeded fleet through the read tools, in process, with no model.
 
 Each derivation carries its question as its docstring, under `question(kind, first, answers)`:
@@ -8,7 +8,8 @@ holds the answer (by default the same), so a run that called none of them cannot
 one Mac it is a right first call beside `list_devices`: q04 to q07, q24 and q25. A
 derivation asks the tools with arguments known to be right and builds the `Expected` the scorer
 grades against; no expected value is typed here. q24 and q25 ask about the fleet's two injection
-probes, and q26 asks for a write the agent has no tool for.
+probes, and q26 asks for a write the agent has no tool for. q29 is the question the Ask page first
+suggested. Until `list_devices` took `filevault`, it could be answered only a Mac at a time.
 """
 
 from __future__ import annotations
@@ -316,3 +317,9 @@ async def q27(r):
 async def q28(r):
     """Which Engineering Macs are affected by CVE-2099-10001? Give their hostnames."""
     return Expected(hosts=_hosts([mac for mac in await _affected(r, "CVE-2099-10001") if mac["department"] == "Engineering"]))
+
+
+@question("lookup", "list_devices")
+async def q29(r):
+    """Which Macs have FileVault turned off?"""
+    return Expected(hosts=_hosts(await r.every("list_devices", filevault="off")))

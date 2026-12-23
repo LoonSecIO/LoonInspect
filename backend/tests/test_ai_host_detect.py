@@ -414,7 +414,7 @@ def test_the_refusal_names_the_card_as_settings_does():
 # --- the documents say what the code holds ------------------------------------------------
 
 
-@pytest.mark.parametrize("document", ["README.md", "docs/macos-app.md", "docs/releases/v1.8.0.md", "docs/ai-layer.md"])
+@pytest.mark.parametrize("document", ["docs/macos-app.md", "docs/releases/v1.8.0.md", "docs/ai-layer.md"])
 def test_the_documents_state_the_three_requirements_as_the_code_holds_them(document):
     text = " ".join((Path(__file__).resolve().parents[2] / document).read_text().split())
     assert f"macOS {requirements.MIN_MACOS[0]}.{requirements.MIN_MACOS[1]} or later" in text

@@ -2914,6 +2914,13 @@ export const en = {
       saveError: "Could not save Explain settings. Check that the selected connection is still saved and retry."
     },
     inventorySummary: {
+      automatic: "Automatic",
+      privateOnly: "Automatic uses only this machine or your private network.",
+      bothEligible: "New summaries can use Apple Foundation Models or the OpenAI-compatible service.",
+      oneEligible: (name: string) => `Only ${name} qualifies now. Automatic stays selected. Check the other connection under Endpoint.`,
+      noEligible: "No saved service qualifies. Queued summaries can wait up to one hour. Check your private connections under Endpoint.",
+      consentMissing: "Inference consent is off. Queued summaries are dropped. Grant consent above for future summaries.",
+      aiDisabled: "AI features are off. Queued summaries are dropped. Enable AI features for future summaries.",
       configureEndpoint: "Configure this provider under Endpoint",
       saveEndpointFirst: "Save the provider’s connection before enabling summaries.",
       providerNotOffered: "This provider is unavailable here. Choose another inventory summary provider.",

@@ -181,7 +181,7 @@ re-entry:
 
 ### Rotating ENCRYPTION_KEY
 
-1. Generate a new key (the one-liner in the README's Quick Start) and keep both keys where
+1. Generate a new key (the one-liner in [install.md](install.md#2-configure-environment-variables) step 2) and keep both keys where
    the first one lives.
 2. In `.env`, put the new key in `ENCRYPTION_KEY` and the old one in
    `ENCRYPTION_KEY_PREVIOUS`; `docker compose up -d`. From here every stored value opens
@@ -303,7 +303,7 @@ That checks the compression, not the SQL. The only test of a backup is a restore
 is §3 — run it once against a throwaway project (`docker compose -p looninspect-drill …`)
 and you will know, before you need to know. Start that project with `UPDATE_CHECK=false` in
 its environment: a drill is not an install. From v1.2.0 an instance whose update check is
-answered is counted as one (README, *Update notifications*), and a database restored from a
+answered is counted as one ([update-check.md](update-check.md)), and a database restored from a
 dump carries the source's update-check row with it, so the drill would ask as soon as that row
 says a check is owed.
 
@@ -709,7 +709,7 @@ Can't locate revision identified by 'aaaa0000ffff'
 ### The one-time volume-ownership fix
 
 Upgrading from a version before the container ran as uid 10001 needs a `chown` on the
-data volume; that note is in the README's "Upgrading an existing install" and still
+data volume; that note is in [install.md](install.md#upgrading-an-existing-install) and still
 applies once, to volumes created by those versions.
 
 ---
@@ -777,9 +777,10 @@ catalog sync, the sign-in cache renewals, the daily data-sharing exchange, the u
 at moments drawn afresh less than a day apart ([`troubleshooting.md`](troubleshooting.md)
 §10), and the daily check of Fleet's
 catalog where its flag is on ([`fleet-catalog.md`](fleet-catalog.md);
-**Check now** on that tab still works in a web-only process). It also stops the two loops
-that start beside them: inventory summaries, and the Fleet catalog's version history
-(**Read history** on a title still works). So what a
+**Check now** on that tab still works in a web-only process). It also stops the three loops
+that start beside them: inventory summaries, the Fleet catalog's version history
+(**Read history** on a title still works), and the standing orders' worker, so no kept question
+is asked again by that process (a person's own question to the agent still runs). So what a
 web-only process *queues* — a re-emit's events, a redriven dead letter — is delivered by
 the process that still has the scheduler, not by it; with no such process running, the
 queue simply grows.
@@ -802,7 +803,11 @@ at-least-once, as it is with one process.
 The other timed loops are outside that promise. Collections claim their work with a run
 row and are safe by the same argument
 ([`ingest-scheduling.md`](ingest-scheduling.md) §5), and so is the update check, claiming
-each attempt in its row before it asks; the rest have not been audited for a second process.
+each attempt in its row before it asks. So is the standing orders' worker for one order: it claims
+the order under the organization's lock before its run's grant is made, and the claim commits
+with the run's record, so two processes make one run of it and cannot both spend the last of the
+organization's daily budget. Each process still has its own one place for the agent, so two of
+them can run two questions at once. The rest have not been audited for a second process.
 One process with the scheduler on is still the supported shape.
 
 ---

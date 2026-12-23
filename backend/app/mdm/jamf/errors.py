@@ -11,7 +11,12 @@ class JamfResponseError(httpx.HTTPError):
 
 
 class JamfSignInError(httpx.HTTPError):
-    """Sign-in failed; optional resource reads must not swallow this failure."""
+    """Sign-in failed; optional resource reads must not swallow this failure. `network` is the failure underneath
+    when Jamf never answered, which the message leaves out."""
+
+    def __init__(self, message: str, *, network: httpx.RequestError | None = None) -> None:
+        super().__init__(message)
+        self.network = network
 
 
 def json_object(response: httpx.Response, operation: str) -> dict:
@@ -37,6 +42,74 @@ def fetch_error(exc: BaseException) -> str:
     if isinstance(exc, httpx.HTTPError):
         return "Reading computer inventory from Jamf Pro failed. Check the connection's base URL and network access."
     return f"Computer inventory could not be recorded ({type(exc).__name__}). Check this run's container log."
+
+
+def computer_read_error(exc: BaseException) -> str | None:
+    """Why Jamf's answer to a read of one computer was no use, for **Update this device** (#1267); None when the
+    failure was not Jamf's.
+
+    What failed, why, and what to check, in the operator's words. The status is Jamf's own; httpx's text, an
+    address or a body never reaches the sentence, so neither does a credential. The aperture's reads swallow
+    their own refusals, so a status here answered the computer itself, and a refused sign-in is `JamfSignInError`.
+    A network failure reads the same whether it met the sign-in or the read after it.
+    """
+    exc = network_failure(exc) or exc
+    if isinstance(exc, JamfSignInError | JamfResponseError):
+        return str(exc)  # written here and in client.py: fixed words, and a status
+    if isinstance(exc, httpx.InvalidURL):
+        return (
+            "LoonInspect could not use the address it was given for Jamf Pro. Check the connection's base URL, and the "
+            "HTTPS_PROXY setting if there is one: a special character in its password has to be percent-encoded."
+        )
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status == 401:
+            return (
+                "Jamf Pro refused to read this computer (401), although it accepted the sign-in. Check that no proxy in front "
+                "of Jamf Pro drops the Authorization header, and that the connection's API client is still enabled."
+            )
+        if status == 403:
+            return (
+                "Jamf Pro refused to read this computer (403): the connection's API Role needs Read Computers. In Jamf Pro, "
+                "open Settings → System → API roles and clients, add it to the role, then try again."
+            )
+        if status == 404:
+            return "This computer was not found in Jamf. The saved inventory has been kept."
+        if status == 429:
+            return "Jamf Pro is limiting this connection's requests (429). Wait a few minutes, then try again."
+        if status >= 500:
+            return (
+                f"Jamf Pro could not answer the read of this computer ({status}). Check that Jamf Pro is working, then try again."
+            )
+        return (
+            f"Jamf Pro answered the read of this computer with an unexpected status ({status}). Check the connection's base URL "
+            "and run Test connection."
+        )
+    if isinstance(exc, httpx.TimeoutException):
+        return "Jamf Pro took too long to answer. Check that Jamf Pro is working, then try again."
+    if isinstance(exc, httpx.HTTPError):
+        return (
+            "LoonInspect could not reach Jamf Pro. Run Test connection, which shows the network's own error, and check the "
+            "connection's base URL."
+        )
+    return None
+
+
+def network_failure(exc: BaseException) -> httpx.RequestError | None:
+    """The failure to reach Jamf, on the sign-in or on a read, or None."""
+    if isinstance(exc, JamfSignInError):
+        return exc.network
+    return exc if isinstance(exc, httpx.RequestError) else None
+
+
+def network_cause(exc: BaseException) -> str | None:
+    """What the container log says of a failure to reach Jamf: its class, and the network's own words only when no
+    connection was made. Once Jamf or a proxy has answered, the text can quote the answer, a token included."""
+    failure = network_failure(exc)
+    if failure is None:
+        return None
+    name = type(failure).__name__
+    return f"{name}: {failure}" if isinstance(failure, httpx.ConnectError | httpx.ConnectTimeout) else name
 
 
 # What each column a Jamf computer record is written to holds, in the words of that computer's
