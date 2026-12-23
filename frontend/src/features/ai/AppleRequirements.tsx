@@ -25,13 +25,16 @@ export function AppleRequirementsBlock({
   checking,
   canCheck,
   onCheck,
-  locale
+  locale,
+  automatic = false
 }: {
   reading: AppleReading;
   checking: boolean;
   canCheck: boolean;
   onCheck: () => void;
   locale: Locale;
+  /** Whether device summaries offer Automatic, which can use another service while this card is unmet. */
+  automatic?: boolean;
 }) {
   const copy = appleRequirementsCopy(locale);
   const requirements = reading && "requirements" in reading ? reading.requirements : null;
@@ -42,7 +45,7 @@ export function AppleRequirementsBlock({
   return (
     <div className="space-y-3 rounded-lg border bg-card p-4">
       <h2 className="font-semibold">{copy.heading}</h2>
-      <p className="max-w-3xl text-sm text-muted-foreground">{copy.intro}</p>
+      <p className="max-w-3xl text-sm text-muted-foreground">{copy.intro(automatic)}</p>
       {requirements && (
         <ul className="space-y-2">
           {requirements.checks.map((check) => (

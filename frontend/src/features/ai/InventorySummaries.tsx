@@ -23,6 +23,10 @@ interface Connections {
   appleMet?: boolean;
 }
 
+/** Automatic is on offer once two services qualify, and stays on offer while it is the saved or the picked choice. */
+const offersAutomatic = (value: SummaryOptions, savedAutomatic: boolean, saved: SavedByProvider | null) =>
+  value.automatic || savedAutomatic || (saved !== null && (value.eligibleServices ?? []).length >= 2);
+
 export function InventorySummaryFields({
   value,
   setValue,
@@ -45,7 +49,7 @@ export function InventorySummaryFields({
   savedAutomatic?: boolean;
 }) {
   const eligible = value.eligibleServices ?? [];
-  const offerAutomatic = value.automatic || savedAutomatic || (saved !== null && eligible.length >= 2);
+  const offerAutomatic = offersAutomatic(value, savedAutomatic, saved);
   const available = value.automatic || Boolean(saved?.[value.provider]);
   const canConfigure = offered.includes(value.provider);
   return (
@@ -137,7 +141,10 @@ export function InventorySummaryFields({
   );
 }
 
-export function InventorySummarySettings(connections: Connections) {
+export function InventorySummarySettings({ onAutomatic, ...connections }: Connections & {
+  /** Told whether this card offers Automatic, so the rest of the page names that choice only where it is one (#1248). */
+  onAutomatic?: (offered: boolean) => void;
+}) {
   const { t } = useLocale();
   const copy = t.ai.inventorySummary;
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
@@ -170,6 +177,8 @@ export function InventorySummarySettings(connections: Connections) {
       alive = false;
     };
   }, [connections.saved, connections.appleMet]);
+  const automatic = value !== null && offersAutomatic(value, savedAutomatic, connections.saved);
+  useEffect(() => onAutomatic?.(automatic), [onAutomatic, automatic]);
   const save = () => {
     if (!value) return;
     setBusy(true);
@@ -189,7 +198,7 @@ export function InventorySummarySettings(connections: Connections) {
   };
   return (
     <section className="space-y-3 rounded-lg border bg-card p-5">
-      <h2 id="inventory-summaries" tabIndex={-1} className="text-lg font-semibold">{copy.title}</h2>
+      <h2 id="inventory-summaries" tabIndex={-1} className="scroll-mt-24 text-lg font-semibold">{copy.title}</h2>
       <p className="text-sm text-muted-foreground">{copy.description}</p>
       <p className="text-sm text-muted-foreground">{copy.disclosure}</p>
       {value && (

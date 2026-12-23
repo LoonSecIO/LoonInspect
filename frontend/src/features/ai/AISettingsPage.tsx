@@ -61,7 +61,8 @@ import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
 
-/** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading. */
+/** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading, whose scroll
+ *  margin keeps it clear of the pinned header. */
 const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
 
 /**
@@ -238,6 +239,7 @@ export function AISettingsPage() {
     appleSaved ? [appleSaved.baseUrl, appleSaved.model, appleSaved.hostReach, appleSaved.updatedAt].join(" ") : "",
     locale
   );
+  const [automaticOffered, setAutomaticOffered] = useState(false);
   const providerLatest = useRef<Provider>("apple_fm");
   const detectionLatest = useRef<DetectionReading>(null);
   // Remove is the one control that works before the page's reads settle (it needs only the
@@ -651,7 +653,7 @@ export function AISettingsPage() {
       </div>
 
       <AIActivityEntry />
-      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} appleMet={apple.met} />
+      <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} appleMet={apple.met} onAutomatic={setAutomaticOffered} />
       <ExplainSettingsCard saved={saved} canWrite={canWrite} openConnection={openConnection} />
 
       {detection && (
@@ -677,7 +679,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 id="ai-endpoint" tabIndex={-1} className="font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" tabIndex={-1} className="scroll-mt-24 font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&
@@ -746,6 +748,7 @@ export function AISettingsPage() {
           canCheck={switchesOn && !cardsLocked}
           onCheck={() => void apple.check()}
           locale={locale}
+          automatic={automaticOffered}
         />
       )}
 
