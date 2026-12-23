@@ -46,6 +46,21 @@ def test_every_word_a_row_can_hold_fits_its_column_and_has_a_sentence() -> None:
     assert columns.auth_method.default is None and columns.auth_method.server_default is None
 
 
+def test_a_disable_ends_an_order_under_a_word_of_its_own_and_no_pause_names_a_disable() -> None:
+    """Ruled 2026-12-22: a disabled account's orders end. The word stops the order and says why; a
+    password change still pauses one, and neither sentence about the generation names a disable."""
+    from app.core.auth import _ORDER_REFUSALS
+
+    state, sentence = orders.REASONS[orders.ACCOUNT_DISABLED]
+    assert (orders.ACCOUNT_DISABLED, state) == ("account_disabled", orders.STOPPED)
+    assert "disabled" in sentence and "does not bring it back" in sentence
+    assert orders.ACCOUNT_DISABLED not in orders.WAITING
+    for said in (orders.WAITING["generation"], _ORDER_REFUSALS["generation"]):
+        assert "password" in said and "disable" not in said, said
+    # The refusal of a renewal names both ways an order is stopped.
+    assert "administrator" in orders.REFUSALS["stopped"] and "disabled" in orders.REFUSALS["stopped"]
+
+
 def test_a_refusal_holds_its_word_and_its_sentence() -> None:
     assert all(sentence.strip().endswith(".") for sentence in orders.REFUSALS.values())
     refused = orders.OrderRefused("person_limit")

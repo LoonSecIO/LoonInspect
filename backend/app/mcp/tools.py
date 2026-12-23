@@ -94,7 +94,7 @@ class Search(Paged):
     q: ShortText | None = None
 
 
-class Devices(Search):
+class DeviceFilters(Search):
     connection_id: PositiveID | None = None
     os_version: ShortText | None = None
     os_version_operator: Literal["eq", "lt", "lte", "gt", "gte"] = "eq"
@@ -110,7 +110,19 @@ class Devices(Search):
     include_departed: StrictBool = False
 
 
-class VulnerableDevices(Devices):
+class Devices(DeviceFilters):
+    filevault: Literal["on", "off", "not_reported"] | None = None
+
+    @model_validator(mode="after")
+    def current_macs(self) -> Devices:
+        # The state is read through the API's device scope, which lists current Macs whatever
+        # `include_departed` says. Refused, so that no Mac is left out without a word.
+        if self.filevault is not None and self.include_departed:
+            raise ValueError("filevault finds current Macs only. Leave include_departed out.")
+        return self
+
+
+class VulnerableDevices(DeviceFilters):
     findings: Literal["findings", "kev"] = "findings"
 
 
@@ -595,6 +607,39 @@ def _route(
     return ToolSpec(name, description, input_model, permissions, method == "GET", disclosure, execute)
 
 
+# The one inventory field `filevault` reads: Jamf's "FileVault enabled", which a Mac's history shows as
+# FileVault. True is on and false is off. A Mac whose current inventory holds neither has not reported
+# it, and is in neither list.
+_FILEVAULT_KEY = "field:disk_encryption.fileVault2Enabled"
+_FILEVAULT_RULES = {
+    "on": {"operator": "is", "value": "true"},
+    "off": {"operator": "is", "value": "false"},
+    "not_reported": {"operator": "unknown"},
+}
+
+
+async def _list_devices(arguments: dict[str, Any], request: ApiRequest) -> dict:
+    """The device list. A FileVault state is asked for as a device scope, so the attribute registry's
+    own comparison answers it, under the list's other filters and the same permission. A list of the
+    Macs that are on, or off, leaves out those that report neither, so it is returned with their count
+    under the same other filters: a second read, of the count alone."""
+    args = Devices.model_validate(arguments).model_dump(mode="json", exclude_none=True)
+    state = args.pop("filevault", None)
+    params = {_DEVICE_QUERY.get(key, key): value for key, value in args.items()}
+    if state is None:
+        return await request("GET", "/api/devices", params=params)
+
+    async def in_state(name: str, **page: int) -> dict:
+        rule = {"field": "attribute", "key": _FILEVAULT_KEY, **_FILEVAULT_RULES[name]}
+        scope = json.dumps({"rules": [rule]}, separators=(",", ":"))
+        return await request("GET", "/api/devices", params={**params, "deviceScope": scope, **page})
+
+    data = await in_state(state)
+    if state == "not_reported":
+        return data
+    return {**data, "fileVaultNotReported": (await in_state("not_reported", page=1, pageSize=1))["total"]}
+
+
 # `get_device` by name reads the device list's search, which finds a name anywhere in a hostname
 # or serial number, and keeps the Macs whose hostname or serial number is the name, whole. It
 # reads at most this many of the list's largest pages before it calls the name too common.
@@ -835,14 +880,16 @@ _SPECS = [
         local_keys=("page", "page_size"),
         transform=_connections,
     ),
-    _route(
+    ToolSpec(
         "list_devices",
-        "Search current fleet devices with bounded pages. Dates require an ISO 8601 timezone. Departed Macs are opt-in.",
+        "Search current fleet devices with bounded pages. Dates require an ISO 8601 timezone. Departed Macs are opt-in. "
+        "filevault lists the Macs reporting FileVault on or off. Macs reporting neither are not_reported, never off, and "
+        "fileVaultNotReported counts them.",
         Devices,
         (Permission.DEVICE_READ,),
-        (*_INVENTORY, "vulnerable application counts"),
-        "/api/devices",
-        query_names=_DEVICE_QUERY,
+        True,
+        (*_INVENTORY, "vulnerable application counts", "FileVault state"),
+        _list_devices,
     ),
     _route(
         "list_vulnerable_devices",
