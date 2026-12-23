@@ -39,7 +39,8 @@ enum InventorySocket {
     static func answers(_ peer: uid_t, owner: uid_t) -> Bool { peer == 0 || peer == owner }
 
     /// Bind without following or overwriting an existing path. Only this user and root may read.
-    static func serve(_ read: @escaping () -> CollectionState) -> DispatchSourceRead? {
+    /// `read` runs on the listener's own queue, never the main thread, which @Sendable tells the compiler.
+    static func serve(_ read: @escaping @Sendable () -> CollectionState) -> DispatchSourceRead? {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return nil }
         let name = path(getpid())

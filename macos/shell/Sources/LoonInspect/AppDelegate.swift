@@ -889,13 +889,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // A local page's explicit confirmation (for example Discard draft) needs a native sheet.
     // This public delegate does not replace the browser's separate beforeunload behavior.
+    // The async form, because Swift 6.2.4, the release's, read the other form's handler in the app's build as
+    // anyone's to call where Swift 6.4 reads it as the main actor's. In the Swift 6 language mode a method written for one reading is
+    // never called in an app built with the other (#1165).
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+                 initiatedByFrame frame: WKFrameInfo) async -> Bool {
         guard !quitting, !restarting, !serviceFailed, let port, frame.isMainFrame,
               frame.securityOrigin.protocol == "http", frame.securityOrigin.host == "127.0.0.1",
-              frame.securityOrigin.port == port, window.attachedSheet == nil else {
-            completionHandler(false); return
-        }
+              frame.securityOrigin.port == port, window.attachedSheet == nil else { return false }
         let alert = NSAlert()
         alert.messageText = "Confirm action in LoonInspect"
         alert.informativeText = message
@@ -906,10 +907,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         proceed.keyEquivalent = ""
         alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
         let keyboard = ConfirmationEscapeHandler(sheet: alert.window, cancel: cancel)
-        alert.beginSheetModal(for: window) { response in
-            keyboard.stop()
-            completionHandler(response == .alertSecondButtonReturn)
-        }
+        let response = await alert.beginSheetModal(for: window)
+        keyboard.stop()
+        return response == .alertSecondButtonReturn
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
