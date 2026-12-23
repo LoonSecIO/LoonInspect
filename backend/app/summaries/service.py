@@ -370,13 +370,34 @@ async def _recheck(db, job, settings, held):
         raise _NoLongerEligible("configuration_changed")
 
 
-async def _only_its_name_is_down(db, job):
-    """A pinned retry whose card is unedited but does not resolve right now. That is an outage to wait
-    out: calling it a changed setting would send the administrator to look for an edit nobody made."""
+async def _only_its_name_was_down(db, job):
+    """A pinned retry whose card is unedited, but whose name did not resolve a moment ago. That is an outage to
+    wait out: calling it a changed setting would send the administrator to look for an edit nobody made."""
     for config in await list_configs(db):
         if dispatch.on_same_card(job, config):
-            return await name_is_down(config.base_url)
+            return await name_is_down(config.base_url) or dispatch.still_eligible(job, await eligible_targets(db))
     return False
+
+
+async def _lost_lease(db, job, lease):
+    """Whether another worker has taken this job over, asked under the row's lock before writing an outcome.
+
+    A Mac that sleeps through a call can wake after its two-minute lease. By then the other worker may
+    have finished the job, and writing over it would send a second event for one change.
+    """
+    with db.no_autoflush:
+        held = select(Job.status, Job.next_attempt_at).where(Job.id == job.id).with_for_update()
+        row = (await db.execute(held)).one_or_none()
+    return row is None or row.status != "processing" or as_utc(row.next_attempt_at) != lease
+
+
+def _pause(job, target):
+    seconds = int(dispatch.record_fault(job, target, now()).total_seconds())
+    logger.warning(
+        "Automatic leaves an AI service alone for a while because it answered with an error. Queued summaries go to the "
+        "other private service or wait. Test its card in Settings > AI; saving a corrected card ends the pause.",
+        extra={"provider": target.provider.value, "pause_seconds": seconds},
+    )
 
 
 async def _work_one(tenant_id, answered, transport):
@@ -472,7 +493,9 @@ async def _work_one(tenant_id, answered, transport):
             if cached is not None:
                 # An earlier completion is evidence of a prior decision, never permission
                 # to publish it again. Recheck the origin after reading the candidate.
-                original = next((t for t in await eligible_targets(db) if dispatch.still_eligible(cached, (t,))), None)
+                origin = next(t for t in targets if dispatch.still_eligible(cached, (t,)))
+                latest = await eligible_targets(db, held=origin)
+                original = next((t for t in latest if dispatch.still_eligible(cached, (t,))), None)
                 if now() >= as_utc(job.expires_at):
                     await finish(db, job, "dropped", reason="expired")
                 elif original is None:
@@ -483,7 +506,7 @@ async def _work_one(tenant_id, answered, transport):
             try:
                 target = await dispatch.choose_target(db, job, targets, clock, unsent=can_move and job.attempts > 0)
             except dispatch.RouteChanged:
-                if await _only_its_name_is_down(db, job):
+                if await _only_its_name_was_down(db, job):
                     await dispatch.defer_job(db, job, clock)
                     return True
                 await finish(db, job, "dropped", reason="configuration_changed")
@@ -535,7 +558,7 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
     switched = False
     while True:
         job.status = "processing"
-        job.next_attempt_at = clock + timedelta(minutes=2)
+        job.next_attempt_at = lease = clock + timedelta(minutes=2)
         await db.commit()
         job_id = job.id
         start = time.monotonic()
@@ -587,7 +610,7 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             model = selection["model"]
             if not model:
                 if target:
-                    dispatch.record_fault(job, target, now())
+                    _pause(job, target)
                 await finish(db, job, "failed", reason="ollama_model_unavailable")
                 return True
             if target:
@@ -676,6 +699,10 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             elapsed = int((time.monotonic() - start) * 1000)
             if target:
                 dispatch.record_answer(job, target)
+            if await _lost_lease(db, job, lease):
+                await db.rollback()
+                await accepted(result, "skipped")
+                return True
             job.reported_model = result.model[:200] if result.model else None
             if target:
                 # The saved connection may have been edited while the inference was in flight.
@@ -737,6 +764,9 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             await finish(db, job, "dropped", reason="disabled" if isinstance(exc, AIFeaturesDisabled) else "consent_missing")
         except AdapterError as exc:
             reason = "overload" if exc.status == 429 else exc.kind
+            if await _lost_lease(db, job, lease):
+                await db.rollback()
+                return True
             job.reason = reason
             job.overloads += int(reason == "overload")
             job.latency_ms = int((time.monotonic() - start) * 1000)
@@ -747,7 +777,7 @@ async def _deliver(db, job, settings, target, config, clock, alternative, answer
             if refused:
                 dispatch.record_refusal(job, target, now())
             elif target is not None and dispatch.cannot_answer(exc):
-                dispatch.record_fault(job, target, now())
+                _pause(job, target)
             if job.attempts < 3 and (exc.status == 429 or exc.kind in ("timeout", "unreachable")):
                 if alternative and refused:
                     refused_by = sorted({*job.correlation.get("refusedBy", ()), job.provider})

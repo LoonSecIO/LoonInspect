@@ -156,6 +156,38 @@ async def test_a_stored_answer_does_not_wait_behind_jobs_no_service_can_take(sum
     assert (rows[-1].source_id, rows[-1].attempts) == (same, 0)
 
 
+async def test_one_failed_lookup_does_not_throw_a_stored_answer_away(summary_db, monkeypatch):
+    from app.core.egress import BlockedBaseUrl
+    from app.summaries import eligibility
+
+    db, tenant = summary_db
+    await db.execute(update(Settings).values(automatic=True, interval_seconds=0))
+    await db.commit()
+    monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: False)
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"choices": [{"message": {"content": "Chrome changed version."}}]})
+    )
+    for device in ("1", "2"):
+        await emit(db, snapshot(), device=device)
+    await collect(db)
+    await emit(db, snapshot(version="2"))
+    await collect(db)
+    assert await work_one(tenant, transport=transport)
+    await emit(db, snapshot(version="2"), device="2")
+    await collect(db)
+    lookup, looked = eligibility.pinned_address, []
+
+    async def pinned_address(url):
+        looked.append(url)
+        if len(looked) == 2:  # The check made again after the stored answer was found.
+            raise BlockedBaseUrl("could not be resolved") from OSError("temporary failure in name resolution")
+        return await lookup(url)
+
+    monkeypatch.setattr(eligibility, "pinned_address", pinned_address)
+    assert await work_one(tenant, transport=transport)
+    assert sorted(await db.scalars(select(Job.status))) == ["cached", "completed"]
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 async def test_pinned_retries_do_not_end_the_pass_while_another_service_is_free(summary_db, monkeypatch, workers):
     db, tenant = summary_db
