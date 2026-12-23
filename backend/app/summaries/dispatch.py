@@ -133,13 +133,17 @@ async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
         targets = [t for t in targets if t.provider != refused.provider and t.address != refused.address]
     elif route or job.attempts or job.status == "processing":
         pinned = [target for target in targets if target.provider.value == job.provider and _route(target) == route]
-        # A service that has not refused this job is worth waiting for while it is busy. Trying the
-        # stopped one again would only use up the remaining attempts.
-        refused_by = job.correlation.get("refusedBy", ())
-        others = [target for target in targets if unsent and target.provider.value not in refused_by]
-        if not pinned and not others:
+        if unsent:
+            # A service that has not refused this job is worth waiting for while it is busy. Trying the
+            # stopped one again would only use up the remaining attempts. With its own card gone, any
+            # service that qualifies may still take it.
+            refused_by = job.correlation.get("refusedBy", ())
+            untried = [target for target in targets if target.provider.value not in refused_by]
+            targets = [target for target in untried if not _cooling(job, target, clock)] or pinned or targets
+        elif pinned:
+            targets = pinned
+        else:
             raise RouteChanged
-        targets = [target for target in others if not _cooling(job, target, clock)] or pinned
     if not targets:
         return None
     busy = set(
