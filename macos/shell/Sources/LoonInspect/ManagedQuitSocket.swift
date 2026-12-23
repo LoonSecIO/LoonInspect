@@ -4,7 +4,8 @@ import Foundation
 /// How the management tool, as root, asks a running LoonInspect to finish and quit for a managed update (#1116),
 /// and what the app answers: one byte at a time, over one connection that stays open for as long as the request
 /// stands. Closing it is how either side ends it, so a tool that dies takes its request with it. No text crosses:
-/// what a person reads is the app's own, and the tool's log has the tool's own words for each answer.
+/// what a person reads is the app's own, and the tool's log has the tool's own words for each answer. The tool reads
+/// whose process answers as soon as it has connected: the kernel no longer says once either end has hung up.
 /// Another protocol gets another socket name. A build without this one cannot be asked, and is left running.
 enum ManagedQuitSocket {
     enum Order: UInt8 {
@@ -52,29 +53,39 @@ enum ManagedQuitSocket {
 }
 
 /// The app's end. One request at a time: a second caller, and any caller but the installer's account, is hung up on.
-/// `ordered` and `ended` run on the main queue, in the order things arrived; `ended` once for each request.
+/// `ordered` and `ended` run on the main queue, in the order things arrived; `ended` once for each request. Each
+/// request has a number, and an answer names the one it is for: the app hears that a request is over a moment after
+/// it is, and by then another may stand.
 final class ManagedQuitListener: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.loonsec.looninspect.managed-quit")
-    private let ordered: @MainActor @Sendable (ManagedQuitSocket.Order) -> Void
-    private let ended: @MainActor @Sendable () -> Void
+    private let ordered: @MainActor @Sendable (ManagedQuitSocket.Order, _ request: Int) -> Void
+    private let ended: @MainActor @Sendable (_ request: Int) -> Void
     private var listening: DispatchSourceRead?
-    private var client: (descriptor: Int32, source: DispatchSourceRead)?  // on `queue` only
+    // On `queue` only.
+    private var client: (descriptor: Int32, source: DispatchSourceRead)?
+    private var request = 0
 
-    /// Nil when the socket cannot be made. It never follows or takes over what is already at its path.
-    init?(ordered: @escaping @MainActor @Sendable (ManagedQuitSocket.Order) -> Void,
-          ended: @escaping @MainActor @Sendable () -> Void) {
+    /// Nil when the socket cannot be made, or what is then at its path is not a socket of this account's.
+    init?(ordered: @escaping @MainActor @Sendable (ManagedQuitSocket.Order, _ request: Int) -> Void,
+          ended: @escaping @MainActor @Sendable (_ request: Int) -> Void) {
         self.ordered = ordered
         self.ended = ended
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return nil }
         let name = ManagedQuitSocket.path(getpid())
         guard ManagedQuitSocket.address(getpid(), { bind(descriptor, $0, $1) }) == 0 else { close(descriptor); return nil }
-        guard chmod(name, 0o600) == 0, fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0,
+        var made = stat()
+        guard lstat(name, &made) == 0, made.st_mode & S_IFMT == S_IFSOCK, made.st_uid == geteuid() else {
+            close(descriptor)
+            return nil
+        }
+        guard fchmodat(AT_FDCWD, name, 0o600, AT_SYMLINK_NOFOLLOW) == 0, fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0,
               fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0, listen(descriptor, 4) == 0 else {
             close(descriptor)
             unlink(name)
             return nil
         }
+        atexit { @Sendable in unlink(ManagedQuitSocket.path(getpid())) }  // the process ends before a cancel handler runs
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         source.setCancelHandler { @Sendable in close(descriptor); unlink(name) }
         source.setEventHandler { @Sendable [weak self] in self?.accept(on: descriptor) }
@@ -96,6 +107,7 @@ final class ManagedQuitListener: @unchecked Sendable {
         source.setCancelHandler { @Sendable in close(caller) }
         source.setEventHandler { @Sendable [weak self] in self?.read(from: caller) }
         client = (caller, source)
+        request += 1
         source.resume()
     }
 
@@ -105,20 +117,20 @@ final class ManagedQuitListener: @unchecked Sendable {
         if count < 0, errno == EAGAIN || errno == EINTR { return }
         // Hung up, or not a word of this protocol: either way the request is over.
         guard count == 1, let order = ManagedQuitSocket.Order(rawValue: byte) else { return hangUp() }
-        DispatchQueue.main.async { [ordered] in ordered(order) }
+        DispatchQueue.main.async { [ordered, request] in ordered(order, request) }
     }
 
     private func hangUp() {
         guard let (_, source) = client else { return }
         client = nil
         source.cancel()
-        DispatchQueue.main.async { [ended] in ended() }
+        DispatchQueue.main.async { [ended, request] in ended(request) }
     }
 
-    /// Tells the tool. The last answer of a request also ends it.
-    func answer(_ answer: ManagedQuitSocket.Answer, last: Bool = false) {
+    /// Tells the tool that made `asked`, if that request still stands. The last answer of a request also ends it.
+    func answer(_ answer: ManagedQuitSocket.Answer, to asked: Int, last: Bool = false) {
         queue.async { [self] in
-            guard let (descriptor, _) = client else { return }
+            guard let (descriptor, _) = client, asked == request else { return }
             var byte = answer.rawValue
             if write(descriptor, &byte, 1) != 1 || last { hangUp() }
         }

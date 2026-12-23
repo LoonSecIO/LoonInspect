@@ -22,14 +22,20 @@ HARNESS = """
 import Foundation
 MainActor.assumeIsolated {
     func said(_ line: String) { print(line); fflush(stdout) }
-    if CommandLine.arguments.count > 1 {  // something is already at this app's path
-        FileManager.default.createFile(atPath: ManagedQuitSocket.path(getpid()), contents: Data("planted".utf8))
+    // Something is already at this app's path: a file, or a link to where nothing is.
+    switch CommandLine.arguments.dropFirst().first {
+    case "file": FileManager.default.createFile(atPath: ManagedQuitSocket.path(getpid()), contents: Data("planted".utf8))
+    case "link": symlink(CommandLine.arguments[2], ManagedQuitSocket.path(getpid()))
+    default: break
     }
+    let late = CommandLine.arguments.contains("late")
     var listener: ManagedQuitListener?
-    listener = ManagedQuitListener(ordered: { order in
+    listener = ManagedQuitListener(ordered: { order, request in
         said(order == .prepare ? "prepare" : "quit")
-        listener?.answer(order == .prepare ? .asking : .stopped, last: order == .quit)
-    }, ended: { said("ended") })
+        // The app is slow, and has not heard yet that this request is over when it answers.
+        if late && request == 1 { usleep(500_000); listener?.answer(.agreed, to: request); return }
+        listener?.answer(order == .prepare ? .asking : .stopped, to: request, last: order == .quit)
+    }, ended: { _ in said("ended") })
     said(listener == nil ? "no" : "ready")
     withExtendedLifetime(listener) { RunLoop.main.run() }
 }
@@ -118,6 +124,17 @@ class ManagedQuitSocketTrust(unittest.TestCase):
             self.assertEqual(tool.recv(8), b"d")
             self.assertEqual(did(), ["prepare", "quit", "ended"])
 
+    def test_an_answer_never_reaches_another_request(self):
+        with self.app("this-account", "late") as (path, did):
+            with self.connect(path) as gone:
+                gone.sendall(b"P")
+                time.sleep(0.1)
+            with self.connect(path) as tool:  # the first is over, and the app is still busy with it
+                time.sleep(0.6)
+                tool.sendall(b"P")
+                self.assertEqual(tool.recv(8), b"a", "the answer to the request before it")
+            self.assertEqual(did(), ["prepare", "ended", "prepare", "ended"])
+
     def test_what_is_not_an_order_ends_the_request(self):
         with self.app() as (path, did):
             with self.connect(path) as tool:
@@ -129,8 +146,10 @@ class ManagedQuitSocketTrust(unittest.TestCase):
             info = path.lstat()
             self.assertTrue(stat.S_ISSOCK(info.st_mode))
             self.assertEqual((stat.S_IMODE(info.st_mode), info.st_uid), (0o600, os.geteuid()))
-        with self.app("this-account", "planted", expect="no") as (path, _):
+        with self.app("this-account", "file", expect="no") as (path, _):
             self.assertEqual(path.read_text(), "planted")
+        with tempfile.TemporaryDirectory() as elsewhere, self.app("this-account", "link", f"{elsewhere}/s", expect="no") as (path, _):
+            self.assertTrue(path.is_symlink())
 
 
 if __name__ == "__main__":
