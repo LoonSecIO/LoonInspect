@@ -11,8 +11,8 @@ server-side. Settings and metrics are available in English and German.
 **Automatic** becomes available for summaries when two saved private services qualify.
 Cards with the same resolved address and port count once. If only one service still
 qualifies, Automatic stays selected and can use that service. If none qualify, jobs that
-no service has been asked to do wait until one becomes eligible or their original
-one-hour deadline passes.
+no service has received wait until one becomes eligible or their original one-hour
+deadline passes.
 Waiting consumes no attempts. Automatic never sends work to a hosted endpoint or
 changes the service used by Ask. Changing between Automatic and a manual choice drops
 the summaries still queued under the earlier one; the recorded changes stay.

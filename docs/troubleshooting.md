@@ -2823,7 +2823,7 @@ Settings after correcting a connection.
 
 **Automatic is selected but only one service qualifies.** Summaries can still use that
 service. Check the other saved connection or choose a provider manually. Removing a
-card does not change a saved selection. Queued work that no service has been asked to do
+card does not change a saved selection. Queued work that no service has received
 can wait until its original one-hour deadline. No summary under Automatic falls back to a
 hosted service. Changing between Automatic and a provider drops the summaries still queued
 under the earlier choice, with the reason `configuration_changed`. The recorded changes stay.
