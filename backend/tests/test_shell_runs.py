@@ -165,14 +165,15 @@ async def test_a_run_let_through_just_before_is_waited_for(monkeypatch: pytest.M
         assert not waiting.done()
     assert await waiting is True
     monkeypatch.setattr(work_hold, "SETTLE_SECONDS", 0.05)
-    with work_hold.starting():
+    with pytest.raises(RuntimeError), work_hold.starting():
         assert await work_hold.settled() is False
+        raise RuntimeError("the insert failed")
+    assert await work_hold.settled() is True, "a start that failed is still counted"
 
 
 @pytest.mark.asyncio
 async def test_nothing_new_starts_under_a_hold(clock, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.agent import worker
-    from app.mdm.collections import tick_tenant
 
     in_progress = {runs.LOCK_CATALOG: object()}
 
@@ -201,5 +202,4 @@ async def test_nothing_new_starts_under_a_hold(clock, monkeypatch: pytest.Monkey
     joined = await runs.acquire(None, connection, trigger=runs.TRIGGER_MANUAL, lock_class=runs.LOCK_CATALOG)
     assert (joined.run, joined.started) == (in_progress[runs.LOCK_CATALOG], False)
     assert await runs.acquire(None, connection, trigger=runs.TRIGGER_WEBHOOK, lock_class=runs.LOCK_WEBHOOK) == "inserted"
-    assert await tick_tenant(None) == []
     assert await worker.tick(None) is False

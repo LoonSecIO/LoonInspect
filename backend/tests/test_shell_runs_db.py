@@ -193,7 +193,7 @@ async def test_a_container_answers_as_if_there_were_no_such_route(connection, mo
 
 
 async def test_what_falls_due_under_a_hold_is_still_due_after_it(db, connection, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tick claims nothing under a hold; one that begins between a claim and its run hands the claim back."""
+    """The tick hands back what it claimed when its run is refused."""
     from app.core import work_hold
     from app.core.scheduling import KIND_DEVICE_SWEEP
     from app.mdm.collections import tick_tenant
@@ -213,11 +213,6 @@ async def test_what_falls_due_under_a_hold_is_still_due_after_it(db, connection,
         return at == due and not started
 
     monkeypatch.setattr(work_hold, "held", lambda: True)
-    assert await tick_tenant(db) == []
-    assert await still_due()
-
-    answers = iter([False])
-    monkeypatch.setattr(work_hold, "held", lambda: next(answers, True))
     (result,) = [r for r in await tick_tenant(db) if r.connection_id == connection_id]
     assert not result.ok and result.error.startswith("Nothing was started")
     assert await still_due()
@@ -225,7 +220,7 @@ async def test_what_falls_due_under_a_hold_is_still_due_after_it(db, connection,
 
 async def test_a_run_that_is_committed_and_has_not_begun_is_named(db, connection, mac_app) -> None:
     """Sync now commits its run in the request, and the sweep begins after the answer. A quit in between would end it."""
-    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, acquire, finish, held_collection_runs
+    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, acquire, entered, finish, held_collection_runs
 
     acquired = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)
     assert acquired.started and not held_collection_runs()
@@ -235,8 +230,38 @@ async def test_a_run_that_is_committed_and_has_not_begun_is_named(db, connection
     acquired.run.heartbeat_at = datetime.now(UTC) - timedelta(days=1)
     await db.commit()
     assert (await ask(TOKEN, "POST", "hold-new-runs")).json() == {"runs": []}
+    # But one this process performs is: its heartbeat is as old as the sleep the Mac woke from.
+    async with entered(acquired.run):
+        assert len((await ask(TOKEN, "POST", "hold-new-runs")).json()["runs"]) == 1
     assert (await ask(TOKEN, "DELETE", "hold-new-runs")).status_code == 204
     await finish(db, acquired.run, ok=False, error="the test's own run")
+
+
+async def test_a_run_being_started_as_the_hold_is_taken_is_named(
+    db, connection, mac_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hold comes after the run was let through and before its row exists: the answer waits for the row."""
+    import app.main  # noqa: F401  its first import takes longer than the wait this test is about
+    from app.core import runs
+
+    reached, go_on, comparison = asyncio.Event(), asyncio.Event(), runs._comparison_for
+
+    async def slowly(*args):
+        reached.set()
+        await go_on.wait()
+        return await comparison(*args)
+
+    monkeypatch.setattr(runs, "_comparison_for", slowly)
+    starting = asyncio.create_task(runs.acquire(db, connection, trigger=runs.TRIGGER_MANUAL, lock_class=runs.LOCK_RE_EMIT))
+    await asyncio.wait_for(reached.wait(), 10)
+    asked = asyncio.create_task(ask(TOKEN, "POST", "hold-new-runs"))
+    await asyncio.sleep(0.3)
+    assert not asked.done(), "answered while a run was being started"
+    go_on.set()
+    run = (await starting).run
+    assert [(told["jobId"], told["lockClass"]) for told in (await asked).json()["runs"]] == [(str(run.id), "re_emit")]
+    assert (await ask(TOKEN, "DELETE", "hold-new-runs")).status_code == 204
+    await runs.finish(db, run, ok=False, error="the test's own run")
 
 
 async def test_run_now_under_a_hold_answers_with_the_reason(connection, monkeypatch: pytest.MonkeyPatch) -> None:

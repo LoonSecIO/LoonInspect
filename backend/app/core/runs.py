@@ -1025,14 +1025,15 @@ async def acquire(
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
     await _reclaim_stale(db)
 
-    # A webhook is let through a hold: Jamf sends it once, and it takes seconds.
-    if lock_class != LOCK_WEBHOOK and work_hold.held():
+    # A webhook is let through a hold, and waited for by none: Jamf sends it once, and it takes seconds.
+    webhook = lock_class == LOCK_WEBHOOK
+    if not webhook and work_hold.held():
         # Joining the run in progress starts nothing new, and is what Run now promises.
         if (holder := await active_run(db, connection.id, lock_class)) is not None:
             return Acquisition(run=holder, started=False)
         raise NewRunsHeld(connection.id, lock_class)
     # Nothing is awaited between that look and this: a hold taken from here on waits for this run's row.
-    with work_hold.starting():
+    with contextlib.nullcontext() if webhook else work_hold.starting():
         return await _insert(
             db,
             connection,
@@ -1208,6 +1209,11 @@ def held_collection_runs() -> dict[uuid.UUID, list[uuid.UUID]]:
         if run.lock_class in (LOCK_DEVICE_SWEEP, LOCK_CATALOG) and run.tenant_id is not None and run_id not in _ending:
             held.setdefault(run.tenant_id, []).append(run_id)
     return held
+
+
+def performed_runs() -> list[uuid.UUID]:
+    """Every run this process is performing, of any kind (#1116)."""
+    return list(_held)
 
 
 def interrupted_error(lock_class: str) -> str:

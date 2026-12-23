@@ -22,7 +22,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, or_, select
 
 from app.core import work_hold
 from app.core.config import settings
@@ -34,6 +34,7 @@ from app.core.runs import (
     LOCK_RE_EMIT,
     STATUS_RUNNING,
     held_collection_runs,
+    performed_runs,
 )
 from app.core.security import tokens_equal
 from app.core.tenant_jobs import operational_tenant_ids
@@ -110,18 +111,22 @@ async def hold_new_runs(response: Response, token: str | None = Header(default=N
 
     Read from the runs' own rows, so a run that was committed and has not begun is named. The answer
     also names a re-emit and one computer's update, which a quit would end as well. A webhook run,
-    which takes seconds, is not. 503 when a run is still being started: ask again.
+    which takes seconds, is not. 503 when a run is still being started, or the hold ran out: ask again.
     """
     _only_the_shell(token)
     response.headers["Cache-Control"] = "no-store"
     work_hold.hold()
     if not await work_hold.settled():
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="A run is still being started. Ask again.")
-    # A run whose process stopped reporting is not in progress: the next acquisition reclaims it.
-    alive = Run.heartbeat_at >= datetime.now(UTC) - timedelta(seconds=settings.run_stale_after_seconds)
+    # A run whose process stopped reporting is not in progress: the next acquisition reclaims it. One this
+    # process performs is, whatever its heartbeat says: after the Mac sleeps, that is as old as the sleep.
+    recent = Run.heartbeat_at >= datetime.now(UTC) - timedelta(seconds=settings.run_stale_after_seconds)
+    alive = or_(recent, Run.id.in_(performed_runs()))
     found: list[ShellRunOut] = []
     for tenant_id in await operational_tenant_ids():
         found += await _running(tenant_id, Run.lock_class.in_(WAITED_FOR), alive)
+    if not work_hold.held():  # the reading outlasted the lease, so something may have started meanwhile
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="The hold ran out. Ask again.")
     return _oldest_first(found)
 
 
