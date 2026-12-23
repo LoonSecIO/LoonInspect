@@ -46,8 +46,8 @@ _SWEEP = timedelta(minutes=40)
 # Rival acquisitions per sweep, evenly spaced: another process's run-now, tick or webhook, each of
 # which runs the tenant-wide reclaim before it asks for a lock.
 _RIVALS = 40
-# Every run-log line that is not a progress line is a milestone (started, aperture, catalogs,
-# census, finished, posture), and how many there are does not depend on the fleet.
+# Every run-log line that is neither a progress line nor an unanswered-section line (#1265) is a milestone
+# (started, aperture, catalogs, census, finished, posture), and how many there are does not depend on the fleet.
 _MILESTONES_AT_MOST = 15
 
 
@@ -124,6 +124,7 @@ def harness(monkeypatch, jamf, connection):
     from app.core.database import engine, session_for_tenant
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.mdm import service
+    from app.mdm.jamf import census as jamf_census
     from app.mdm.jamf.client import JamfClient
     from app.models.schema import MdmConnection
 
@@ -181,6 +182,7 @@ def harness(monkeypatch, jamf, connection):
     monkeypatch.setattr(JamfClient, "_get", get)
     monkeypatch.setattr(service, "ingest_computer", ingest)
     monkeypatch.setattr(service, "beat", beat)
+    monkeypatch.setattr(jamf_census, "beat", beat)  # the group census beats between its waves (#757)
     event.listen(engine.sync_engine, "before_cursor_execute", count_statement)
     event.listen(engine.sync_engine, "commit", count_commit)
     try:
@@ -205,6 +207,7 @@ async def test_a_forty_minute_sweep_beats_on_cadence_and_is_never_reclaimed(db, 
     `_PROGRESS_EVERY` devices on top of a fixed handful of milestones."""
     from app.core.runs import _HEARTBEAT_INTERVAL_SECONDS, TRIGGER_SWEEP
     from app.mdm.collections import run_one_collection
+    from app.mdm.jamf.contract import ANSWER_REQUIRED
     from app.mdm.service import _PROGRESS_EVERY
     from app.models.schema import Run, RunLogLine
 
@@ -248,11 +251,16 @@ async def test_a_forty_minute_sweep_beats_on_cadence_and_is_never_reclaimed(db, 
     assert {(beat.statements, beat.commits) for beat in writes} == {(2, 1)}
     assert {(beat.statements, beat.commits) for beat in skips} == {(0, 0)}
 
-    # Progress lines at exactly the multiples, and nothing else in the log that grows with the fleet.
+    # Progress lines at exactly the multiples, and nothing else in the log that grows with the fleet. The stub's bare
+    # records answer none of the list sections the sweep asked for: one line for each, never one a Mac (#1265).
     lines = (await db.execute(select(RunLogLine).where(RunLogLine.run_id == run.id))).scalars().all()
     progress = sorted(line.fields["deviceCount"] for line in lines if line.message == "devices processed")
     assert progress == list(range(_PROGRESS_EVERY, _FLEET + 1, _PROGRESS_EVERY))
-    assert len(lines) - len(progress) <= _MILESTONES_AT_MOST, sorted(line.message for line in lines)
+    said = [line for line in lines if line.message.startswith("Jamf answered ")]
+    assert sorted((line.fields["section"], line.fields["computers"]) for line in said) == [
+        (name, _FLEET) for name in sorted(ANSWER_REQUIRED)
+    ]
+    assert len(lines) - len(progress) - len(said) <= _MILESTONES_AT_MOST, sorted(line.message for line in lines)
 
     print(
         f"\n[heartbeat] devices={_FLEET} simulated={harness.now - run.started_at} wall={wall:.1f}s "

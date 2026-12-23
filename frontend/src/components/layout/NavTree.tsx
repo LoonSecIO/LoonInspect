@@ -1,6 +1,7 @@
+import { useEffect, useId, useRef } from "react";
 import { inventoryHref } from "@/features/devices/inventoryNavigation";
-import { NavLink, useLocation } from "react-router";
-import type { NavItem } from "@/components/layout/navigation";
+import { matchPath, NavLink, useLocation } from "react-router";
+import { navRuns, type NavItem } from "@/components/layout/navigation";
 import { useAttentionStore } from "@/features/overview/attentionStore";
 import { useLocale } from "@/i18n/LocaleContext";
 import { cn } from "@/lib/utils";
@@ -22,6 +23,30 @@ interface NavTreeProps {
 export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) {
   const location = useLocation();
   const { t } = useLocale();
+  // The sidebar and the drawer can both be in the document, so a heading's id is per tree.
+  const treeId = useId();
+  // The list is longer than a phone's drawer and than a short window's sidebar, so the
+  // page a person is on can sit below the fold of the list that names it (#1248). Bring
+  // it into view when the tree is drawn and when the page changes. `nearest` moves
+  // nothing when the link is already visible, and the links scroll, never the page.
+  const tree = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const reveal = () => {
+      const current = tree.current?.querySelectorAll<HTMLElement>('[aria-current="page"]');
+      current?.[current.length - 1]?.scrollIntoView?.({ block: "nearest" });
+    };
+    reveal();
+    // Both the list and the box it scrolls in change after the tree is drawn: an entry
+    // behind a switch arrives with the switches, and the build line under the box arrives
+    // late and takes its height from the bottom, where Settings is. A person scrolling the
+    // list changes neither, so the list stays where they put it.
+    const list = tree.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(reveal);
+    watch.observe(list);
+    if (list.parentElement) watch.observe(list.parentElement);
+    return () => watch.disconnect();
+  }, [location.pathname, collapsed]);
   // The Needs Attention count (#106), read from the store the panel on "/" fills rather
   // than counted here. That is the ruling: the composition has exactly one
   // implementation and this badge is its only off-page rendering — a nav that ran
@@ -37,7 +62,7 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
   const attentionCount = useAttentionStore((state) => state.total);
 
   return (
-    <nav className="space-y-1">
+    <nav ref={tree} className="space-y-1">
       {items.map((item) => {
         const Icon = item.icon;
         const badge = item.labelKey === "overview" && attentionCount > 0 ? attentionCount : null;
@@ -75,20 +100,42 @@ export function NavTree({ items, collapsed = false, onNavigate }: NavTreeProps) 
             </NavLink>
             {!collapsed && item.children && (
               <div className="app-nav-children space-y-1">
-                {item.children.map((child) => {
-                  const ChildIcon = child.icon;
+                {navRuns(item.children).map((run) => {
+                  const links = run.items.map((child) => {
+                    const ChildIcon = child.icon;
 
+                    return (
+                      <NavLink
+                        key={child.labelKey}
+                        to={inventoryHref(child.to, location)}
+                        end={child.end}
+                        onClick={onNavigate}
+                        className={linkClasses}
+                      >
+                        <ChildIcon className="h-4 w-4 shrink-0" />
+                        {t.nav[child.labelKey]}
+                      </NavLink>
+                    );
+                  });
+                  if (!run.group) return links;
+
+                  // A heading is text, not a control: the links keep their order and the
+                  // keyboard meets nothing new. The group a person is in reads at full
+                  // strength, so the place is apparent before the eye finds the link.
+                  const headingId = `${treeId}-${run.group}`;
+                  const current = run.items.some((child) =>
+                    matchPath({ path: child.to, end: child.end }, location.pathname));
                   return (
-                    <NavLink
-                      key={child.labelKey}
-                      to={inventoryHref(child.to, location)}
-                      end={child.end}
-                      onClick={onNavigate}
-                      className={linkClasses}
-                    >
-                      <ChildIcon className="h-4 w-4 shrink-0" />
-                      {t.nav[child.labelKey]}
-                    </NavLink>
+                    <div key={run.group} role="group" aria-labelledby={headingId} className="space-y-1 pt-2 first:pt-0">
+                      <p
+                        id={headingId}
+                        data-current={current}
+                        className={cn("px-3 text-[11px] font-semibold", !current && "opacity-70")}
+                      >
+                        {t.navGroups[run.group]}
+                      </p>
+                      {links}
+                    </div>
                   );
                 })}
               </div>

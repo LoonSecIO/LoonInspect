@@ -38,6 +38,7 @@ from app.mdm.jamf.contract import (
     jamf_section_param,
     parse_jamf_datetime,
     storable,
+    unanswered_sections,
 )
 from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, json_object
 from app.mdm.jamf.sign_in import HeldSignIn, TokenState, clock
@@ -435,7 +436,7 @@ class JamfClient:
                 if isinstance(exc, httpx.HTTPStatusError) and 400 <= exc.response.status_code < 500:
                     self._tokens.failed_until = clock() + 5.0
                     self._tokens.failure_message = message
-                raise JamfSignInError(message) from None
+                raise JamfSignInError(message, network=exc if isinstance(exc, httpx.RequestError) else None) from None
             lifetime = _token_lifetime(body)
             self._tokens.expires_at = None if lifetime is None else clock() + lifetime
             self._tokens.token = token
@@ -1046,9 +1047,14 @@ def normalize_computer(
     scoped read can't be mistaken for a device with no apps (#93); extension
     attributes get the same sentinel, and a section outside the aperture is not
     consumed at all, so its scalars normalize to their defaults and the returned
-    `sections` tells process_sync not to write them (#98). Keyed off the request, not
-    the response: Jamf omitting a key we asked for *is* an empty read, and a detail
-    fetch carrying sections we did not ask for is still not an observation of them.
+    `sections` tells process_sync not to write them (#98). Keyed off the request first:
+    a detail fetch carrying sections we did not ask for is still not an observation of
+    them. Then off the answer (#1265): a list section we asked for that Jamf answered
+    without a list (null, or no key) was not read either, by the observation contract's
+    own test (`unanswered_sections`), so applications come back None and `sections`
+    leaves it out, as the ledger does. This used to say that Jamf omitting a key we
+    asked for *is* an empty read (#93, #98), which removed every app on record; `[]`
+    is still that read.
 
     Extension attributes come through `hoist_extension_attributes`, the one merge the
     observation contract also uses (#197). Jamf spreads them over six arrays — the
@@ -1070,11 +1076,12 @@ def normalize_computer(
     # Every section read below comes from the copy the hoist stripped, so no section
     # object still carries an `extensionAttributes` array beside the real list.
     computer = hoist.computer
+    read = requested.difference(unanswered_sections(computer, requested))
     general = computer.get("general", computer) if "general" in requested else {}
     hardware = computer.get("hardware", {}) if "hardware" in requested else {}
     operating_system = computer.get("operatingSystem", {}) if "operating_system" in requested else {}
     user_and_location = computer.get("userAndLocation", {}) if "user_and_location" in requested else {}
-    applications = computer.get("applications", []) if "applications" in requested else None
+    applications = computer["applications"] if "applications" in read else None
     extension_attributes = (
         [_extension_attribute(hoisted) for hoisted in hoist.items if _definition_id(hoisted.item) is not None]
         if "extension_attributes" in requested
@@ -1141,7 +1148,7 @@ def normalize_computer(
             for app in applications
         ],
         extension_attributes=extension_attributes,
-        sections=frozenset(requested),
+        sections=frozenset(read),
     )
 
 

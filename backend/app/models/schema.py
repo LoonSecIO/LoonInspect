@@ -229,9 +229,13 @@ class Device(Base):
     findings_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     connection: Mapped[MdmConnection | None] = relationship(back_populates="devices")
-    apps: Mapped[list[InstalledApp]] = relationship(back_populates="device", cascade="all, delete-orphan")
+    # Both in the order they were first reported. Postgres gives no order unless asked, and what it gives
+    # moves with an update or with fresh table statistics, so one Mac could read differently twice in a row.
+    apps: Mapped[list[InstalledApp]] = relationship(
+        back_populates="device", cascade="all, delete-orphan", order_by="InstalledApp.id"
+    )
     extension_attributes: Mapped[list[DeviceExtensionAttribute]] = relationship(
-        back_populates="device", cascade="all, delete-orphan"
+        back_populates="device", cascade="all, delete-orphan", order_by="DeviceExtensionAttribute.id"
     )
 
 
@@ -2445,6 +2449,7 @@ class InventorySummarySettings(Base):
     tenant_id: Mapped[uuid.UUID] = tenant_id_column(primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     provider: Mapped[str] = mapped_column(String(32), default="apple_fm")
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     preprompt: Mapped[str] = mapped_column(String(500), default="")
     enabled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     interval_seconds: Mapped[int] = mapped_column(Integer, default=2)
@@ -2590,6 +2595,8 @@ class InventorySummaryJob(Base):
     requested_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     reported_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     provider: Mapped[str] = mapped_column(String(32))
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    destination_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     config_key: Mapped[str] = mapped_column(String(64))
     cache_key: Mapped[str] = mapped_column(String(64))
     evidence: Mapped[dict] = mapped_column(JSONB)
@@ -2621,6 +2628,7 @@ class DeviceHistoryPoint(Base):
     summary_status: Mapped[str] = mapped_column(String(24), default="unavailable")
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    summary_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     summary_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 

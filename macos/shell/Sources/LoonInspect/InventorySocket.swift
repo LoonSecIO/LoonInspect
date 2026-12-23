@@ -34,6 +34,10 @@ enum InventorySocket {
         }
     }
 
+    /// Whose connection gets a reply: root's, and that of the account this app runs as. The socket's 0600 mode
+    /// already keeps every other account out, and this holds if that mode is ever changed.
+    static func answers(_ peer: uid_t, owner: uid_t) -> Bool { peer == 0 || peer == owner }
+
     /// Bind without following or overwriting an existing path. Only this user and root may read.
     /// `read` runs on the listener's own queue, never the main thread, which @Sendable tells the compiler.
     static func serve(_ read: @escaping @Sendable () -> CollectionState) -> DispatchSourceRead? {
@@ -62,7 +66,7 @@ enum InventorySocket {
             var gid: gid_t = 0
             var yes: Int32 = 1
             guard fcntl(client, F_SETFD, FD_CLOEXEC) == 0,
-                  getpeereid(client, &uid, &gid) == 0, uid == 0 || uid == geteuid(),
+                  getpeereid(client, &uid, &gid) == 0, answers(uid, owner: geteuid()),
                   setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout.size(ofValue: yes))) == 0
             else { return }
             var value = read().rawValue

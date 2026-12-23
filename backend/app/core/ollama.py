@@ -13,6 +13,7 @@ from app.ai.providers import HostReach, Provider, hostname_for
 from app.core.ai import AIRefused, metadata_admission, require_ai
 from app.core.ai_model_names import valid_ollama_name
 from app.core.config import settings as deployment
+from app.core.outbound_errors import is_connection_refused
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,8 @@ async def select_model(
     connect_ip=None,
     preview=False,
     gate_at_admission=False,
+    before_send=None,
+    report_refusal=False,
 ):
     if not policy:
         return {"model": pinned, "reason": "pinned", "installed": [], "loaded": [], "digest": None}
@@ -87,6 +90,7 @@ async def select_model(
             connect_ip=connect_ip,
             preview=preview,
             admit_metadata=admit,
+            before_send=before_send,
         )
     except AIRefused as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -105,6 +109,7 @@ async def select_model(
         return {
             "model": fallback,
             "reason": "discovery_failed_fallback" if fallback else "discovery_failed",
+            **({"connection_refused": True} if report_refusal and is_connection_refused(exc.__cause__) else {}),
             "loaded": [],
             "installed": [],
             "digest": None,
@@ -164,7 +169,7 @@ def _say_once(base, state, message, *args) -> None:
         logger.warning(message, *args)
 
 
-async def hold_memory_limit(db, *, base, destination, host, model, api_key=None, transport=None) -> None:
+async def hold_memory_limit(db, *, base, destination, host, model, api_key=None, transport=None, connect_ip=None) -> None:
     """After a background call an Ollama card answered: every few calls, unload the model if
     it has outgrown ``OLLAMA_MEMORY_GROWTH_LIMIT_GIB``. Never raises for the endpoint's sake;
     a limit that could not be held is said once in the container log and the work goes on."""
@@ -184,6 +189,8 @@ async def hold_memory_limit(db, *, base, destination, host, model, api_key=None,
         "transport": transport,
         "admit_metadata": metadata_admission(db, MEMORY_LIMIT_FEATURE, destination),
     }
+    if connect_ip is not None:
+        wire["connect_ip"] = connect_ip
     try:
         growth = await ollama_growth(base, model, answered=True, **wire)
         if not growth or growth[1] <= limit:
