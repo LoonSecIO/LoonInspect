@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.security import generate_token, tokens_equal
 from app.mdm.concurrency import IngestBusy
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.jamf.client import REACTIVE_WEBHOOK_EVENTS, parse_webhook_event
+from app.mdm.factory import warrants_a_read
 from app.mdm.service import ingest_webhook
 from app.models.schema import MdmConnection
 
@@ -271,8 +271,7 @@ async def jamf_webhook(
     # webhooks carry no application list, so normalizing the payload directly would
     # diff an empty inventory against the stored one and report everything removed.
     try:
-        event = parse_webhook_event(payload)
-        if event.event_name not in REACTIVE_WEBHOOK_EVENTS or event.jamf_id is None:
+        if not warrants_a_read(payload):
             result = await ingest_webhook(db, connection, payload)
         else:
             async with webhook_capacity():

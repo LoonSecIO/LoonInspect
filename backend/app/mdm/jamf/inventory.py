@@ -1,6 +1,6 @@
 """What a read of Jamf computers asks, and what each answer says beside the inventory itself (#1244).
 
-app.mdm.service's device sweep, catalog refresh and webhook, and app.mdm.device_refresh, call these. They hold what
+app.mdm.service's device sweep and catalog refresh call these, and app.mdm.jamf.computer for one computer. They hold what
 only Jamf Pro has: the collection settings an aperture records, the filter and API version of a recent-activity read,
 which Macs a page returned and under which ids, a list section Jamf answered without, and the two catalogs behind a
 record's department and building ids. The run, its failure accounting and the ledger stay with the callers.

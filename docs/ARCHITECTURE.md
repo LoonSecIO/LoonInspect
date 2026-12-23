@@ -198,7 +198,8 @@ default `DEFAULT_SWEEP_PAGE_SIZE` = 400) is the admin's knob; the width is the m
 
 - `app/mdm/jamf/*` — the HTTP client and its paging, throttle and retry; the section
   contract; sign-in and the token cache; the privilege check; the smart-group cost read;
-  the group and extension-attribute census; what a sweep asks and which Macs came back.
+  the group and extension-attribute census; what a sweep asks and which Macs came back;
+  the webhook that names a computer, and the read of one computer.
 - `app/mdm/patch/*` — Jamf's patch-title catalog (`jamf_catalog.py`), pulled hourly and
   held global, outside tenancy, and the matcher that answers per title.
 - `app/api/webhooks.py` — the inbound route and its `X-API-Key` scheme. The payload itself
@@ -216,7 +217,7 @@ destination types (`app/core/outbox.py`, `app/fanout/*`), the posture tape
 **Addigy, once selected (#165).** What a sibling vertical adds is the left edge of Figure 1
 and nothing to the right of `ingest_computer`: a client with its own auth, paging and
 section contract, a canonicalizer into the same observation shape, its own webhook parse,
-one credential entry, and one dispatch in `app.mdm.factory.get_mdm_client` — which is
+one credential entry, and one dispatch in `app.mdm.factory` — which is
 deliberately Jamf-only today rather than a registry pretending to dispatch, because that
 pretence hid how Jamf-shaped every caller was. What it reuses is everything else: an
 Addigy Mac becomes an observation span, a change row, a catalog answer and the same
