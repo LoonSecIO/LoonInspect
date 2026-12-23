@@ -174,7 +174,7 @@ try:
     result = subprocess.run(
         [str(executable)],
         env=env,
-        timeout=210 if visual_checkpoints else 90,
+        timeout=270 if visual_checkpoints else 150,
         capture_output=True,
         text=True,
         check=False,

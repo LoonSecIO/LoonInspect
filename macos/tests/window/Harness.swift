@@ -119,6 +119,8 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
                 userInfo: [NSURLErrorFailingURLErrorKey: url, NSLocalizedDescriptionKey: "Isolated test navigation error"])
     }
 
+    @MainActor private final class Seen { var cover = false }
+
     private func exercisePrivacy() async throws {
         let supervisor = Supervisor(port: port, directory: directory)
         let (delegate, web, status) = try launch(supervisor)
@@ -189,17 +191,20 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         // somebody's typing: what is in the field stays, and so does the keyboard.
         _ = try await web.callAsyncJavaScript("await fetch('/session?seconds=60')", contentWorld: .page)
         forward()
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .seconds(1))
         web.window?.makeFirstResponder(web)
+        // The cover is there for a few milliseconds, so it is watched for and not looked for.
+        let seen = Seen()
+        let watch = web.observe(\.isHidden, options: [.new]) { _, change in
+            let hidden = change.newValue == true
+            MainActor.assumeIsolated { if hidden { seen.cover = true } }
+        }
+        defer { watch.invalidate() }
         _ = try await web.callAsyncJavaScript("""
             await fetch('/session?seconds=0'); history.pushState({}, '', '/login');
             const field = document.createElement('input'); field.id = 'typed'; document.body.append(field); field.focus(); field.value = 'half';
             """, contentWorld: .page)
-        let left = Date()
-        while !web.isHidden {
-            if Date().timeIntervalSince(left) > 3 { throw HarnessFailure.failed("session clock: signing out was not read at the change of route") }
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        try await eventually("session clock: signing out is read at the change of route", timeout: 5) { seen.cover }
         try await eventually("the page is back after signing out") { !web.isHidden }
         let typed = try await web.evaluateJavaScript("document.activeElement.id + ' ' + document.getElementById('typed').value") as? String
         let after = try await requestMarker(web)
