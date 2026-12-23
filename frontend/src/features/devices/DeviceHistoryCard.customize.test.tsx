@@ -13,7 +13,7 @@ vi.mock("@/i18n/LocaleContext", async () => {
   const { en: t } = await import("@/i18n/en");
   return { useLocale: () => ({ t, locale: "en" }) };
 });
-vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }) }));
+vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }), useHasPermission: () => false }));
 const api = vi.hoisted(() => ({ loadHistory: vi.fn(), loadHistoryPoint: vi.fn(), searchHistoryChoices: vi.fn(), saveHistorySlots: vi.fn() }));
 vi.mock("@/features/devices/history", async (original) => ({ ...(await original<typeof import("@/features/devices/history")>()), ...api }));
 

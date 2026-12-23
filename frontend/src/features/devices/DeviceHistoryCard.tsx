@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { ApiError } from "@/config/api";
-import { useAuthStore } from "@/features/auth/store";
+import { useAuthStore, useHasPermission } from "@/features/auth/store";
+import { PERMISSIONS } from "@/features/auth/types";
 import { useLocale } from "@/i18n/LocaleContext";
 import {
   changedValue,
@@ -222,6 +223,11 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
     ? copy.summaryReasons[summary.cause] : null;
   /** A failed summary, and one waiting out a paused service, name the service to look at. */
   const troubledService = summary?.status === "failed" || summary?.reason?.includes("paused_service") ? summaryService : null;
+  /** Where a setting decides whether a summary comes, the card links to it, for an account that can open that page (#1248).
+   *  With AI features off, that page says so and names the switch. */
+  const canReadSettings = useHasPermission(PERMISSIONS.SYSTEM_READ);
+  const settingsHelp = canReadSettings && detail?.kind !== "assessment" &&
+    ["disabled", "pending", "dropped", "failed"].includes(summary?.status ?? "");
   const error = list?.error || result?.error;
   /** The page and the observation in one write, so one press is one entry (#1196). Always in this order,
    *  after the page's other parameters, so one place has one address. */
@@ -716,6 +722,11 @@ function HistoryCard({ deviceId }: { deviceId: number }) {
                       ) : null}
                     </p>
                   ) : null}
+                  {settingsHelp && (
+                    <p className="text-xs">
+                      <Link className="underline underline-offset-4" to="/settings/ai#inventory-summaries">{copy.summarySettings}</Link>
+                    </p>
+                  )}
                   <Link
                     className="inline-block text-xs underline underline-offset-4"
                     to={`/devices/changes?${new URLSearchParams({ ...(deviceScope !== null ? { deviceScope } : {}), spanId: detail.spanId })}`}

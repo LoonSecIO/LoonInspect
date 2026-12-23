@@ -70,6 +70,24 @@ describe("inventory summary presentation and API", () => {
     fireEvent.change(select, { target: { value: "automatic" } });
     expect(select.value).toBe("automatic");
   });
+  it.each([["en", en], ["de", de]] as const)("with one eligible service, or none, the card is the 1.8 card, in %s (#1248)", async (locale, words) => {
+    const copy = words.ai.inventorySummary;
+    localStorage.setItem("locale", locale);
+    for (const eligibleServices of [[], ["apple_fm"], ["openai_compatible"]]) {
+      vi.mocked(apiRequest).mockResolvedValueOnce({ ...options, preprompt: "", automatic: false, eligibleServices, automaticBlockedBy: null });
+      const saved = { apple_fm: { provider: "apple_fm" as const, hostReach: null, baseUrl: "http://a", model: "system", reasoningEffort: null, hasKey: false, updatedAt: null, updatedBy: null } };
+      const { container } = render(<LocaleProvider>
+        <InventorySummarySettings saved={saved} offered={["apple_fm", "openai_compatible"]} openConnection={() => {}} />
+      </LocaleProvider>);
+      await screen.findByRole("combobox");
+      // 1.8.0's card, in its order: nothing added, nothing dropped, and no word about Automatic.
+      expect(container.textContent).toBe([
+        copy.title, copy.description, copy.disclosure, copy.enable, copy.provider, "Apple Foundation Models", copy.compatible,
+        copy.preference, "0", copy.preferenceHelp, copy.pause, copy.save,
+      ].join(""));
+      cleanup();
+    }
+  });
   it("reads eligibility again when the Apple requirements pass, and drops a load error once a read succeeds", async () => {
     vi.mocked(apiRequest)
       .mockResolvedValueOnce({ ...options, eligibleServices: ["openai_compatible"] })

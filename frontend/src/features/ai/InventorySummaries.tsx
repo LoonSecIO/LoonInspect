@@ -189,7 +189,7 @@ export function InventorySummarySettings(connections: Connections) {
   };
   return (
     <section className="space-y-3 rounded-lg border bg-card p-5">
-      <h2 className="text-lg font-semibold">{copy.title}</h2>
+      <h2 id="inventory-summaries" tabIndex={-1} className="text-lg font-semibold">{copy.title}</h2>
       <p className="text-sm text-muted-foreground">{copy.description}</p>
       <p className="text-sm text-muted-foreground">{copy.disclosure}</p>
       {value && (

@@ -84,7 +84,7 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
   const fields = value ? [...new Set(value.sources.flatMap((source) => value.disclosure[source]))].sort() : [];
   return (
     <section className="space-y-3 rounded-lg border bg-card p-5">
-      <h2 className="text-lg font-semibold">{copy.title}</h2>
+      <h2 id="explain-this" tabIndex={-1} className="text-lg font-semibold">{copy.title}</h2>
       {value && (
         <fieldset disabled={!canWrite || saving} className="space-y-3">
           <label className="flex items-center gap-2">

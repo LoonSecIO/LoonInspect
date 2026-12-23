@@ -2958,10 +2958,17 @@ export const en = {
       "diagnostics": "Outcomes requiring attention"
     },
     title: "AI",
-    // "Nothing is stored." stopped being true when Save arrived: a saved card lives on
-    // this server for the Changes Prompt bar, its key encrypted like a Jamf credential.
+    // The page began as a test box (#319). It now also holds the settings of the features that use a saved card.
     description:
-      "A test box: one prompt to a model endpoint you name, behind the AI flag and the AI-inference consent. Save keeps a card's settings on this server for the Changes Prompt bar; an API key is stored encrypted and never shown again. Every send writes a share-log row naming the destination, the model asked for and the one field that left, the prompt. The call is made by this server, never by your browser.",
+      "Connect a model service and choose what LoonInspect uses it for. This server makes every call, never your browser. An API key is stored encrypted and never shown again.",
+    onThisPage: "On this page",
+    parts: {
+      "inventory-summaries":
+        "Device summaries: a short note on what changed on a Mac, shown in its device history and sent to your SIEM. Turn them on and choose the service here.",
+      "explain-this": "An explanation of one change or value, when someone asks for it. Choose the connection and which facts it may use.",
+      "ai-endpoint":
+        "Save a model service for these features and the Changes Prompt bar, or send it one test prompt. Every send writes a share-log row naming the destination, the model asked for and the one field that left, the prompt."
+    },
     on: "On",
     off: "Off",
     flagLabel: "AI features flag",

@@ -2876,7 +2876,15 @@ export const de: Translations = {
     },
     title: "KI",
     description:
-      "Ein Testfeld: ein Prompt an einen Modell-Endpunkt Ihrer Wahl, hinter dem KI-Flag und der Einwilligung zur KI-Inferenz. Speichern legt die Einstellungen einer Karte auf diesem Server ab, für die Prompt-Leiste unter Änderungen; ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt. Jedes Senden schreibt eine Zeile ins Freigabeprotokoll mit dem Ziel, dem angefragten Modell und dem einen Feld, das den Pod verlassen hat: dem Prompt. Der Aufruf geht von diesem Server aus, nie von Ihrem Browser.",
+      "Verbinden Sie einen Modelldienst und legen Sie fest, wofür LoonInspect ihn verwendet. Jeder Aufruf geht von diesem Server aus, nie von Ihrem Browser. Ein API-Schlüssel wird verschlüsselt gespeichert und nie wieder angezeigt.",
+    onThisPage: "Auf dieser Seite",
+    parts: {
+      "inventory-summaries":
+        "Gerätezusammenfassungen: ein kurzer Text dazu, was sich auf einem Mac geändert hat. Er steht im Geräteverlauf und geht an Ihr SIEM. Hier schalten Sie sie ein und wählen den Dienst.",
+      "explain-this": "Eine Erklärung zu einer Änderung oder einem Wert, wenn jemand danach fragt. Wählen Sie die Verbindung und die Fakten, die verwendet werden dürfen.",
+      "ai-endpoint":
+        "Speichern Sie einen Modelldienst für diese Funktionen und die Prompt-Leiste unter Änderungen, oder senden Sie ihm einen Test-Prompt. Jedes Senden schreibt eine Zeile ins Freigabeprotokoll mit dem Ziel, dem angefragten Modell und dem einen Feld, das den Pod verlassen hat: dem Prompt."
+    },
     on: "An",
     off: "Aus",
     flagLabel: "KI-Funktionen-Flag",

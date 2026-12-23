@@ -18,7 +18,7 @@ vi.mock("@/i18n/LocaleContext", async () => {
   const [{ en }, { de }] = await Promise.all([import("@/i18n/en"), import("@/i18n/de")]);
   return { useLocale: () => ({ t: language.locale === "de" ? de : en, locale: language.locale }) };
 });
-vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }) }));
+vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }), useHasPermission: () => false }));
 vi.mock("@/config/api", async (load) => ({ ...(await load<typeof import("@/config/api")>()), apiRequest: vi.fn() }));
 
 const SIZE = 12;

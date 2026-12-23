@@ -5,7 +5,7 @@ import { InventorySummarySettings } from "@/features/ai/InventorySummaries";
 import { AppleRequirementsBlock, type AppleReading } from "@/features/ai/AppleRequirements";
 import { appleRequirementsCopy } from "@/features/ai/appleRequirementsCopy";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PERMISSIONS } from "@/features/auth/types";
@@ -60,6 +60,9 @@ import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
 import { useLocale, type Locale } from "@/i18n/LocaleContext";
 
 const AI_FLAG = "ai_features";
+
+/** The page's three parts a link can open on (#1248), in page order. Each id is on that part's heading. */
+const PARTS = ["inventory-summaries", "explain-this", "ai-endpoint"] as const;
 
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
@@ -155,6 +158,14 @@ export function AISettingsPage() {
   const { t, locale } = useLocale();
   const de = locale === "de";
   const canWrite = useHasPermission(PERMISSIONS.SYSTEM_WRITE);
+
+  // A link from another page can name a part of this one. The browser looked for that part before the
+  // page drew it, so the page goes there itself: focus brings the heading into view and says where you are.
+  const { hash } = useLocation();
+  useEffect(() => {
+    const part = PARTS.find(id => hash === `#${id}`);
+    if (part) document.getElementById(part)?.focus();
+  }, [hash]);
 
   // The one flag state the whole session shares (#402). The route guard in front of this
   // page reads the same value, so a page that renders at all has the flag on.
@@ -577,6 +588,11 @@ export function AISettingsPage() {
   // (`followOffer`), because there is nowhere on the row left to stand.
   const cardsLocked = !providers || savingConfig;
   const promptBarLine = statusLine(statusReading, t.ai);
+  const partTitles = {
+    "inventory-summaries": t.ai.inventorySummary.title,
+    "explain-this": t.ai.explainSettings.title,
+    "ai-endpoint": t.ai.providersHeading
+  };
 
   function openConnection(next: Provider) {
     if (providers && !cardsLocked && provider !== next) selectCard(providers, detection, next);
@@ -588,6 +604,16 @@ export function AISettingsPage() {
         <p className="text-sm font-medium text-muted-foreground">{t.settings.eyebrow}</p>
         <h1 className="text-3xl font-bold tracking-tight">{t.ai.title}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t.ai.description}</p>
+        <nav aria-label={t.ai.onThisPage} className="mt-3 max-w-3xl">
+          <ul className="space-y-2 text-sm">
+            {PARTS.map(id => (
+              <li key={id}>
+                <a className="font-medium underline underline-offset-4" href={`#${id}`}>{partTitles[id]}</a>
+                <span className="block text-muted-foreground">{t.ai.parts[id]}</span>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
 
       {loadError && <p className="text-sm text-destructive">{loadError}</p>}
@@ -651,7 +677,7 @@ export function AISettingsPage() {
       )}
 
       <div className="space-y-3">
-        <h2 id="ai-endpoint" className="font-semibold">{t.ai.providersHeading}</h2>
+        <h2 id="ai-endpoint" tabIndex={-1} className="font-semibold">{t.ai.providersHeading}</h2>
         {/* Whether the Changes Prompt bar shows, and if not, which of the three it waits
             on — the page that can fix it is the page that says so. */}
         {promptBarLine &&
