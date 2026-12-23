@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { SupportPage } from "@/features/support/SupportPage";
+import { APPLE_FM_GUIDE_URL } from "@/features/support/links";
+import { en } from "@/i18n/en";
 
 vi.mock("@/i18n/LocaleContext", async () => {
   const { en } = await import("@/i18n/en");
@@ -31,4 +33,12 @@ it("explains where to find an older package's missing identity", async () => {
   await act(async () => { render(<MemoryRouter><SupportPage /></MemoryRouter>); });
   expect(screen.getAllByText("Not recorded")).toHaveLength(2);
   expect(screen.getByText(/This package did not record its full app identity/)).toBeTruthy();
+});
+
+it("opens the live website and Field Notes, not the staging site", async () => {
+  api.getVersion.mockResolvedValue({ version: "2026.11.21+1234567", kind: "mac-app" });
+  await act(async () => { render(<MemoryRouter><SupportPage /></MemoryRouter>); });
+  expect(screen.getByRole("link", { name: /Open loonsec\.io/ }).getAttribute("href")).toBe("https://loonsec.io");
+  expect(screen.getByRole("link", { name: new RegExp(en.support.docsOpen) }).getAttribute("href")).toBe("https://loonsec.io/notes/");
+  expect(APPLE_FM_GUIDE_URL).toBe("https://loonsec.io/notes/apple-foundation-models-with-docker-desktop/");
 });

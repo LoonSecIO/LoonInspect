@@ -133,7 +133,7 @@ def test_the_rendering_is_pinned_line_by_line() -> None:
         assert _compact(entry) == line, f"{name} is not rendered as its pinned line; the agent's caps were measured on that line"
         assert list(entry) == ["type", "function"] and list(entry["function"]) == ["name", "description", "parameters"]
     sent = _compact(list(rendered)).encode()
-    assert (len(sent), sent.count(b'"title"'), sent.count(b'"maximum":50'), sent.count(b'"maximum":200')) == (18_463, 128, 16, 0)
+    assert (len(sent), sent.count(b'"title"'), sent.count(b'"maximum":50'), sent.count(b'"maximum":200')) == (18_737, 129, 16, 0)
 
 
 def test_each_pinned_line_is_whole_in_the_bytes_the_door_sends() -> None:

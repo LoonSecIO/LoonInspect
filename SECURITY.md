@@ -49,7 +49,8 @@ they are the ones that matter:
 2. **Assume the adversary has the source and can fingerprint the build.** This repository
    is public. Anyone can read the code, diff two commits, and match a deployment against
    them. Where hiding is genuinely defeatable we say so rather than implying otherwise —
-   the README's "Which build am I running?" section admits that static-asset
+   the install guide's
+   ["Which build am I running?"](docs/install.md#which-build-am-i-running) admits that static-asset
    `Last-Modified` headers still disclose the build date and that the shipped SPA bundle
    is its own fingerprint.
 3. **We would rather write down an accepted exposure than quietly rely on it.** #130
@@ -67,15 +68,16 @@ want, and X being easy to discover does not weaken it.
 
 Pre-1.0, the supported version is the tip of `main`, and the image you run is the one you
 built from it. From v1.1.0 a release is also published as images at `ghcr.io/loonsecio`,
-under its tag only. The images are private, though this repository is public (the README's
-step 4).
+under its tag only. The images are private, though this repository is public
+([docs/install.md](docs/install.md#4-build-and-run) step 4).
 Fixes are not backported.
 
 ## Deployment notes worth reading first
 
-Some findings are configuration, not vulnerability. Before reporting, see the README's
-sections on TLS modes (`TLS_MODE` defaults to `off` for reverse-proxy deployments —
-terminate TLS in front of it or turn it on), secure cookies, and the non-superuser
+Some findings are configuration, not vulnerability. Before reporting, see
+[docs/network-security.md](docs/network-security.md) on TLS modes (`TLS_MODE` defaults to `off` for reverse-proxy deployments —
+terminate TLS in front of it or turn it on) and secure cookies, and
+[docs/install.md](docs/install.md#2-configure-environment-variables) on the non-superuser
 database role that row-level security depends on.
 
 Two things in the Content-Security-Policy are decisions, not oversights. `style-src`
