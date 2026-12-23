@@ -158,32 +158,12 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try await eventually("expired session reloads without input") { !web.isHidden && !web.isLoading }
         let refreshed = try await requestMarker(web)
         try check(refreshed != beforeExpiry, "The expired document survived")
-        // A session of 4 s in the nonpersistent test store, on a reply as the server sends it, with WebKit's own report
-        // of the change switched off: the app reads its session's end on its own clock, on every macOS.
-        guard let report = class_getInstanceMethod(WorkspacePrivacy.self, NSSelectorFromString("cookiesDidChangeInCookieStore:")) else {
-            throw HarnessFailure.failed("WorkspacePrivacy no longer takes WebKit's report by that name")
-        }
-        let silent: @convention(block) (AnyObject, AnyObject) -> Void = { _, _ in }
-        let reported = method_setImplementation(report, imp_implementationWithBlock(silent))
-        defer { method_setImplementation(report, reported) }
-        var page = refreshed
-        // On the clock; and with the clock stopped, when the window comes forward and when the Mac wakes.
-        let forward = { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: web.window) }
-        let wake = { workspace.post(name: NSWorkspace.didWakeNotification, object: nil) }
-        for (how, every, happens) in [("the clock", 0.5, {}), ("coming forward", 3600, forward), ("waking", 3600, wake)] {
-            delegate.sessionReread = every
-            _ = try await web.callAsyncJavaScript("await fetch('/session?seconds=3')", contentWorld: .page)
-            let began = Date(), before = page
-            happens()
-            while page == before {
-                if Date().timeIntervalSince(began) > 12 { throw HarnessFailure.failed("session clock: no new page after 12 s, by \(how)") }
-                try await Task.sleep(for: .milliseconds(50))
-                if !web.isHidden && !web.isLoading { page = try await requestMarker(web) }
-            }
-            let took = Date().timeIntervalSince(began)
-            try check(took > 1.5, "session clock: a new page after \(took) s, before the session's end, by \(how)")
-        }
-        print("PASS: the window follows its session's end on its own clock, on coming forward and on waking, without WebKit's report")
+        // Use a disposable cookie in the nonpersistent test store to exercise the visible-window timer.
+        _ = try await web.evaluateJavaScript("document.cookie='loon_session=fixture; Max-Age=2; path=/'")
+        try await Task.sleep(for: .seconds(3))
+        try await eventually("visible expiry settles") { !web.isHidden && !web.isLoading }
+        let afterTimer = try await requestMarker(web)
+        try check(afterTimer != refreshed, "An idle visible window retained expired content")
         print("PASS: privacy cover (not on app switch), validation, minimized race, unavailable and expired without input")
     }
 

@@ -48,11 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var quitSignal: String?
     /// How often After This Run asks again; the window harness shortens it.
     var afterThisRunPoll = InAppUpdate.waitPollSeconds
-    /// How often the window reads when its session ends; the window harness shortens it.
-    var sessionReread: TimeInterval {
-        get { privacy.rereadEvery }
-        set { privacy.rereadEvery = newValue }
-    }
     /// After This Run's asks in a row that got no answer.
     private var unanswered = 0
     /// A configuration profile manages updates (#1115), or only an administrator can replace this copy, as last read: at
