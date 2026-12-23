@@ -34,9 +34,8 @@ export const SLACK_CHANNEL = "#loonsecio";
  *  the policy does not already carry. */
 export const SECURITY_EMAIL = "security@loonsec.io";
 
-/** The product site and its docs. Staging until launch day (Kyle, 2026-09-05:
- *  "currently held at staging"); the move to https://loonsec.io is this one line. */
-export const WEBSITE_URL = "https://staging.loonsec.io";
+/** The product site and its docs. NOTES_URL and APPLE_FM_GUIDE_URL are built on it. */
+export const WEBSITE_URL = "https://loonsec.io";
 /** Field Notes: where the how-to pages live (Kyle, 2026-09-05: "this is where I wanted it"). */
 export const NOTES_URL = `${WEBSITE_URL}/notes/`;
 /** The note for Apple's on-device model under Docker Desktop. */

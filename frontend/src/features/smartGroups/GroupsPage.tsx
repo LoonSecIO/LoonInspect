@@ -45,9 +45,10 @@ export function GroupList() {
   const filter = useDeviceScopeBar();
   const [params] = useSearchParams();
   const scope = params.get("deviceScope");
+  // Two keys, not one: siblings that share a key leave the old bar on the page when the filter changes.
   return <>
-    <ScopeBar key={scope} filter={filter} total={null} />
-    {filter.scope !== null && <Census key={scope} scope={scope} />}
+    <ScopeBar key={`bar:${scope}`} filter={filter} total={null} />
+    {filter.scope !== null && <Census key={`census:${scope}`} scope={scope} />}
   </>;
 }
 

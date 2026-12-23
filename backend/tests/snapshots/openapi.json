@@ -1002,6 +1002,252 @@
         "title": "AgentFactOut",
         "type": "object"
       },
+      "AgentFindingChangeOut": {
+        "description": "One place where the two answers differ, and `how`. `before` and `after` each hold an entry\nfor every value stated at the place that time: none when it was not stated, and more than one\nwhen two records share the place's name.",
+        "properties": {
+          "after": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFindingSideOut"
+            },
+            "title": "After",
+            "type": "array"
+          },
+          "before": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFindingSideOut"
+            },
+            "title": "Before",
+            "type": "array"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "how": {
+            "enum": [
+              "changed",
+              "now_stated",
+              "no_longer_stated",
+              "ambiguous"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "record": {
+            "title": "Record",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "after",
+          "before",
+          "field",
+          "how",
+          "record",
+          "tool"
+        ],
+        "title": "AgentFindingChangeOut",
+        "type": "object"
+      },
+      "AgentFindingOut": {
+        "description": "A finding as its author reads it. With `withheld`, the finding was read with a permission\nits author no longer holds: `id` and `created_at` are given and every other key is null.",
+        "properties": {
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AgentFindingChangeOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changes"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "changed",
+                  "stated_differently",
+                  "not_compared"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runid"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "const": "permissions_lowered",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld"
+          }
+        },
+        "required": [
+          "changes",
+          "createdAt",
+          "id",
+          "kind",
+          "model",
+          "provider",
+          "runId",
+          "tools",
+          "withheld"
+        ],
+        "title": "AgentFindingOut",
+        "type": "object"
+      },
+      "AgentFindingSideOut": {
+        "description": "A value stated at a place in one of a finding's two answers. `ran` is what its call ran with\nas the run's trail holds it: text, shown as a trail is, and never read into an object.",
+        "properties": {
+          "coverage": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Coverage",
+            "type": "object"
+          },
+          "ran": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ran"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "coverage",
+          "ran",
+          "value"
+        ],
+        "title": "AgentFindingSideOut",
+        "type": "object"
+      },
+      "AgentFindingsOut": {
+        "description": "An order's findings for its author, the newest first.",
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AgentFindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "findings"
+        ],
+        "title": "AgentFindingsOut",
+        "type": "object"
+      },
       "AgentLikelyCauseOut": {
         "properties": {
           "by": {
@@ -1020,6 +1266,371 @@
           "text"
         ],
         "title": "AgentLikelyCauseOut",
+        "type": "object"
+      },
+      "AgentOrderKeep": {
+        "additionalProperties": false,
+        "description": "What a keep sends: the id of an answered run of the caller's own, and no other key. A\nquestion is never typed here: an order takes its question from that run.",
+        "properties": {
+          "runId": {
+            "format": "uuid",
+            "title": "Runid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "title": "AgentOrderKeep",
+        "type": "object"
+      },
+      "AgentOrderListedOut": {
+        "description": "One order as an administrator reads it: who kept it, its question, its state and its last\noutcome word. It has no key for a finding, a fact, a value, a run, a permission or an account's id.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lastOutcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastoutcome"
+          },
+          "lastOutcomeLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastoutcomelabel"
+          },
+          "lastRunAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastrunat"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "paused",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stateLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statelabel"
+          },
+          "stateReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statereason"
+          }
+        },
+        "required": [
+          "author",
+          "createdAt",
+          "expired",
+          "expiresAt",
+          "id",
+          "lastOutcome",
+          "lastOutcomeLabel",
+          "lastRunAt",
+          "question",
+          "state",
+          "stateLabel",
+          "stateReason"
+        ],
+        "title": "AgentOrderListedOut",
+        "type": "object"
+      },
+      "AgentOrderOut": {
+        "description": "An order as its author reads it. It has no key for an answer, a fact, a permission, the\ncredential generation or how its author signed in: the last answer is read through the run's\nown route by `last_run_id`, which keeps its own rule for permissions since lost.",
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "fromRunId": {
+            "format": "uuid",
+            "title": "Fromrunid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lastAnsweredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastansweredat"
+          },
+          "lastOutcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastoutcome"
+          },
+          "lastOutcomeLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastoutcomelabel"
+          },
+          "lastRunAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastrunat"
+          },
+          "lastRunId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastrunid"
+          },
+          "misses": {
+            "title": "Misses",
+            "type": "integer"
+          },
+          "nextRunAt": {
+            "format": "date-time",
+            "title": "Nextrunat",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "renewedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renewedat"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "paused",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stateLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statelabel"
+          },
+          "stateReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statereason"
+          }
+        },
+        "required": [
+          "createdAt",
+          "expired",
+          "expiresAt",
+          "fromRunId",
+          "id",
+          "lastAnsweredAt",
+          "lastOutcome",
+          "lastOutcomeLabel",
+          "lastRunAt",
+          "lastRunId",
+          "misses",
+          "nextRunAt",
+          "question",
+          "renewedAt",
+          "state",
+          "stateLabel",
+          "stateReason"
+        ],
+        "title": "AgentOrderOut",
+        "type": "object"
+      },
+      "AgentOrderRefusedOut": {
+        "description": "A keep, a read or a change of a standing order that is refused. `detail` is the sentence a\nperson reads and `reason` its word, so a page tells its state without comparing sentences.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "not_a_session",
+              "organization_changed",
+              "not_an_administrator",
+              "no_order_here",
+              "orders_off",
+              "agent_off",
+              "ai_off",
+              "no_run",
+              "permissions_lowered",
+              "not_answered",
+              "too_old",
+              "already_kept",
+              "person_limit",
+              "organization_limit",
+              "no_order",
+              "stopped",
+              "no_read_permissions"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "reason"
+        ],
+        "title": "AgentOrderRefusedOut",
+        "type": "object"
+      },
+      "AgentOrdersListedOut": {
+        "description": "Every order of the organization, the newest first.",
+        "properties": {
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/AgentOrderListedOut"
+            },
+            "title": "Orders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "orders"
+        ],
+        "title": "AgentOrdersListedOut",
+        "type": "object"
+      },
+      "AgentOrdersOut": {
+        "description": "A person's own orders in the organization they act in, the newest first.",
+        "properties": {
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/AgentOrderOut"
+            },
+            "title": "Orders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "orders"
+        ],
+        "title": "AgentOrdersOut",
         "type": "object"
       },
       "AgentQuestion": {
@@ -15068,7 +15679,7 @@
                 "type": "null"
               }
             ],
-            "description": "The body the next check would carry, built now: this instance's `stage`, and as `last` the `day` the last answered check was given, absent before the first. Null when `reason` is `disabled` or `dev_build`, and on the `github` shape.",
+            "description": "The body the next check would carry, built now: this instance's `stage`, and as `last` the `day` the last answered check was given, absent before the first. Null when `reason` is `disabled`, `managed` or `dev_build`, and on the `github` shape.",
             "title": "Nextbody"
           },
           "nextCheckAt": {
@@ -15081,7 +15692,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the next check is owed. One in the past is owed now and is asked at the scheduler's next look, within a minute; one that stays in the past means no process runs the scheduler (`SCHEDULER_ENABLED`). Null when `reason` is `disabled` or `dev_build`, which ask nothing, or before the scheduler has made its row.",
+            "description": "When the next check is owed. One in the past is owed now and is asked at the scheduler's next look, within a minute; one that stays in the past means no process runs the scheduler (`SCHEDULER_ENABLED`). Null when `reason` is `disabled`, `managed` or `dev_build`, which ask nothing, or before the scheduler has made its row.",
             "title": "Nextcheckat"
           },
           "noticePending": {
@@ -16106,7 +16717,7 @@
     },
     "/api/accounts/{account_id}/mfa": {
       "delete": {
-        "description": "The lost-phone path (#653). The account's sessions are revoked, and let go of the factor\n(`sessions.identity_id` references it), before its row goes; the next sign-in is the password.",
+        "description": "The lost-phone path (#653). The account's sessions are revoked, and let go of the factor\n(`sessions.identity_id` references it), before its row goes; the next sign-in is the password.\nThe removal also holds the account's standing orders, in every organization, until their author\nrenews each from a new sign-in.",
         "operationId": "remove_second_factor_api_accounts__account_id__mfa_delete",
         "parameters": [
           {
@@ -16142,7 +16753,7 @@
     },
     "/api/accounts/{account_id}/passkeys": {
       "delete": {
-        "description": "A lost or stolen device's path (#955), the way the second factor goes: every passkey on the account, and every\nsession it has, end together; the next sign-in is the password. Never one's own here: My Account removes those,\none at a time.",
+        "description": "A lost or stolen device's path (#955), the way the second factor goes: every passkey on the account, and every\nsession it has, end together; the next sign-in is the password. Never one's own here: My Account removes those,\none at a time. The removal also holds the account's standing orders, in every organization, until their author\nrenews each from a new sign-in.",
         "operationId": "remove_passkeys_api_accounts__account_id__passkeys_delete",
         "parameters": [
           {
@@ -16219,6 +16830,594 @@
         "summary": "Reset Password",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/api/agent/orders": {
+      "get": {
+        "description": "The caller's own orders in the organization they act in, the newest first.",
+        "operationId": "my_orders_api_agent_orders_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrdersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Orders",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "description": "Keep an answered run of the caller's own as a standing order. The body is that run's id.",
+        "operationId": "keep_order_api_agent_orders_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentOrderKeep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep Order",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/orders/all": {
+      "get": {
+        "description": "Every order of the organization, for an administrator: who kept each, its question, its\nstate and its last outcome word.",
+        "operationId": "every_order_api_agent_orders_all_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrdersListedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every Order",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/orders/{order_id}": {
+      "delete": {
+        "description": "Delete the caller's own order, and with it its findings.",
+        "operationId": "delete_order_api_agent_orders__order_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Order",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/orders/{order_id}/findings": {
+      "get": {
+        "description": "The findings of the caller's own order, the newest first. One read with a permission the\ncaller no longer holds is given as its id, its time and the word.",
+        "operationId": "order_findings_api_agent_orders__order_id__findings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentFindingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Order Findings",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/orders/{order_id}/renew": {
+      "post": {
+        "description": "Give the caller's own order another 30 days, as their session stands now.",
+        "operationId": "renew_order_api_agent_orders__order_id__renew_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Order",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/orders/{order_id}/stop": {
+      "post": {
+        "description": "An administrator's stop of any order of the organization. The order and its findings stay\nwith their author, who can read and delete them and cannot renew it. An order that is stopped\nalready is answered as it is, and nothing is written.",
+        "operationId": "stop_order_api_agent_orders__order_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Expected-Tenant-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Expected-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderListedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentOrderRefusedOut"
+                }
+              }
+            },
+            "description": "Refused: `detail` is the sentence, `reason` its word."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Order",
+        "tags": [
+          "agent"
         ]
       }
     },

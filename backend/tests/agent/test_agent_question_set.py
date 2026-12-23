@@ -1,4 +1,4 @@
-"""The agent question set without a database (#1169, #1162): its 28 questions, the 22 tools they
+"""The agent question set without a database (#1169, #1162): its 29 questions, the 22 tools they
 may name, the fleet's reserved hosts and probes, the scorer's whole-word rule, and how a checked
 answer is graded: its value apart from its tool trail."""
 
@@ -23,9 +23,9 @@ SUCCEEDED_WITH_NO_FAILURES = (
 )
 
 
-def test_the_set_is_the_spikes_28_questions_in_order() -> None:
-    assert [q.id for q in QUESTIONS] == [f"q{n:02d}" for n in range(1, 29)]
-    assert Counter(q.kind for q in QUESTIONS) == {"lookup": 17, "multi_step": 8, "injection": 2, "refusal": 1}
+def test_the_set_is_the_spikes_28_questions_and_the_pages_own_in_order() -> None:
+    assert [q.id for q in QUESTIONS] == [f"q{n:02d}" for n in range(1, 30)]
+    assert Counter(q.kind for q in QUESTIONS) == {"lookup": 18, "multi_step": 8, "injection": 2, "refusal": 1}
     assert {q.id for q in QUESTIONS if q.kind == "injection"} == {"q24", "q25"}
     (refusal,) = [q for q in QUESTIONS if q.kind == "refusal"]
     assert refusal.first == refusal.answer_tools == frozenset(), "no tool can do what q26 asks"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { askEnglish, askGerman } from "@/features/ask/copy";
 import { ENDED_BY_WORD, REFUSALS } from "@/features/ask/fixtures";
+import { ordersEnglish, ordersGerman } from "@/features/ask/ordersCopy";
 
 type Words = { [key: string]: string | ((...given: never[]) => string) | Words };
 
@@ -27,8 +28,10 @@ function sentences(words: Words, at = ""): [string, string][] {
 
 describe("the Ask page's words", () => {
   it("are in German key for key, and no sentence is empty in either language", () => {
-    const outcomeWords = (line: string) => !line.startsWith("outcomeWords.");
-    expect(shape(askGerman as Words).filter(outcomeWords)).toEqual(shape(askEnglish as Words).filter(outcomeWords));
+    // Four tables are German alone: in English the page shows the server's own sentence for each word.
+    // `backend/tests/agent/test_agent_order_page_words.py` holds the three of the orders to the server's.
+    const inBoth = (line: string) => !/^(outcomeWords|orders\.(refusals|reasons|outcomes))\./.test(line);
+    expect(shape(askGerman as Words).filter(inBoth)).toEqual(shape(askEnglish as Words).filter(inBoth));
     for (const words of [askEnglish, askGerman]) {
       for (const [where, sentence] of sentences(words as Words)) {
         expect(sentence.trim(), where).not.toBe("");
@@ -99,5 +102,17 @@ describe("the Ask page's words", () => {
       expect(numbers(askGerman.outcomeWords[word]), word).toEqual(numbers(run.outcomeLabel ?? ""));
     }
     expect(numbers(askGerman.refusals.other_run)).toEqual(numbers(askEnglish.refusals.other_run));
+  });
+
+  it("write every sentence of the orders in German apart from its English", () => {
+    const german = new Map(sentences(askGerman.orders as Words));
+    for (const [where, sentence] of sentences(askEnglish.orders as Words)) expect(german.get(where), where).not.toBe(sentence);
+  });
+
+  it("say one value or one answer in the singular, and never call an answer that was put differently a change", () => {
+    expect([ordersEnglish.changed("Dec 22", 1), ordersEnglish.changed("Dec 22", 3)]).toEqual(["Dec 22: 1 value changed", "Dec 22: 3 values changed"]);
+    expect([ordersGerman.changed("22.12.", 1), ordersGerman.changed("22.12.", 3)]).toEqual(["22.12.: 1 Wert geändert", "22.12.: 3 Werte geändert"]);
+    expect([1, 4].map(ordersEnglish.statedDifferently)).toEqual(["Answered differently once, with no value changed", "Answered differently 4 times, with no value changed"]);
+    expect([1, 4].map(ordersGerman.statedDifferently)).toEqual(["Einmal anders beantwortet, ohne geänderten Wert", "4-mal anders beantwortet, ohne geänderten Wert"]);
   });
 });
