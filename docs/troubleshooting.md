@@ -3646,6 +3646,14 @@ three executables did not take this build's signature. The line names the file, 
 that line names changed after it was signed or was never signed by this build; when it names
 `Sparkle.framework`, something wrote into the framework after the three signatures.
 
+- *check-delegate-methods: nothing would call these in this build*: the app compiled, and WebKit,
+  AppKit or Sparkle would never call the methods it names, so for example a page's confirmation would
+  not show. The compiler said so once, as a warning: *nearly matches*, with the type it wanted in its
+  notes. A build with nothing left to compile does not repeat it, so remove `macos/build/swift` and
+  build again to read it. Give the method that type. If it has it already, two Swift releases read
+  the declaration differently: use the method's `async` form, as the confirmation does. If every
+  method is named, `xcrun dyld_info -objc` no longer prints what the script reads: check
+  `xcode-select -p` first.
 - *swift build left no Sparkle.framework* or *the Sparkle.framework this build found is …, and
   macos/shell/Package.resolved pins …* → SwiftPM's scratch directory is missing Sparkle or holds
   another build's. Remove `macos/build/swift` and build again; the first sentence also asks
