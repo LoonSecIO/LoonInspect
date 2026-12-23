@@ -36,7 +36,8 @@ function isSettings(value: unknown): value is Settings {
 }
 
 export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
-  saved: SavedByProvider; canWrite: boolean; openConnection: (provider: Provider) => void;
+  /** Null until the saved cards have been read: a connection cannot be called missing before that. */
+  saved: SavedByProvider | null; canWrite: boolean; openConnection: (provider: Provider) => void;
 }) {
   const { t } = useLocale();
   const copy = t.ai.explainSettings;
@@ -83,7 +84,7 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
     }
   }
 
-  const connection = value?.provider ? saved[value.provider] : undefined;
+  const connection = value?.provider ? saved?.[value.provider] : undefined;
   const fields = value ? [...new Set(value.sources.flatMap((source) => value.disclosure[source]))].sort() : [];
   return (
     <section className="space-y-3 rounded-lg border bg-card p-5">
@@ -98,12 +99,13 @@ export function ExplainSettingsCard({ saved, canWrite, openConnection }: {
             <select className="ml-3 rounded border bg-background p-2" value={value.provider ?? ""}
               onChange={(e) => edit({ ...value, provider: (e.target.value || null) as Provider | null })}>
               <option value="">{copy.choose}</option>
-              {value.provider && !connection && <option value={value.provider} disabled>{copy.missing}</option>}
-              {Object.values(saved).map((config) => <option key={config.provider} value={config.provider}>
+              {value.provider && !connection && <option value={value.provider} disabled>{saved ? copy.missing : t.ai.providerLabels[value.provider]}</option>}
+              {Object.values(saved ?? {}).map((config) => <option key={config.provider} value={config.provider}>
                 {config.serviceLabel || t.ai.providerLabels[config.provider]} · {config.ollamaPolicy ? copy.loaded : config.model}
               </option>)}
             </select>
           </label>
+          {!saved && <p className="text-sm text-muted-foreground">{t.ai.inventorySummary.checkingConnections}</p>}
           {connection && <div className="space-y-1 text-sm">
             <p className="break-all">{copy.destination}: {connection.baseUrl}</p>
             <p>{connection.ollamaPolicy ? copy.loaded : `${copy.pinned}: ${connection.model}`}</p>

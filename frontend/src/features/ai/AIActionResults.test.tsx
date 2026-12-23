@@ -243,6 +243,46 @@ it.each([["en", en], ["de", de]] as const)("Reasoning effort says what the endpo
   expect(screen.getByLabelText(new RegExp(`^${words.ai.reasoningEffort}`)).closest("label")?.textContent).toContain(words.ai.reasoningDefaultHelp);
 });
 
+describe("while the saved cards could not be read", () => {
+  it("a card that could not be saved anyway keeps its own reason", async () => {
+    await open([], { "/system/ai/configs": throws("The database did not answer.") });
+    fireEvent.change(screen.getByLabelText(en.ai.model, { exact: true }), { target: { value: "" } });
+    expect([screen.queryByText(en.ai.saveBlocked) !== null, screen.queryByText(en.ai.saveBlockedUnread)]).toEqual([true, null]);
+  });
+
+  it.each([["en", en], ["de", de]] as const)("a press on Save sends nothing, and the page says why, in %s", async (locale, words) => {
+    // The server holds this card with another model. The page cannot read it and shows the default.
+    for (const [failure, provider] of [[throws("The database did not answer."), null], [() => null, "openai_compatible"]] as [Answer, string | null][]) {
+      const explain = { enabled: false, provider, sources: [], disclosure: { inventory: [], change_log: [], definitions: [] } };
+      await open([], { "/system/ai/configs": failure, "/explain/settings": () => explain }, locale);
+      fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${words.ai.providerLabels.openai_compatible}`) }));
+      await screen.findByDisplayValue(ollama.model);
+      expect(button(words.ai.save).disabled).toBe(true);
+      fireEvent.click(button(words.ai.save));
+      expect(button(words.ai.explainSettings.save).disabled).toBe(provider !== null); // It can still be turned off.
+      expect(vi.mocked(apiRequest).mock.calls.filter(([, opts]) => opts?.method === "PUT")).toEqual([]);
+      expect(screen.getByText(words.ai.saveBlockedUnread)).toBeTruthy();
+      expect([screen.queryByText(words.ai.saveBlocked), screen.queryByText(words.ai.explainSettings.missing), screen.queryByRole("button", { name: words.ai.remove })]).toEqual([null, null, null]);
+      cleanup();
+    }
+  });
+
+  it("a later read brings in what is saved, and Save then writes that and not the defaults", async () => {
+    const answers: Record<string, Answer> = { "/system/ai/configs": throws("The database did not answer."), "/system/ai/configs/openai_compatible": () => ({ ...ollama, ...kept, model: "saved-model" }) };
+    await open([], answers);
+    fireEvent.click(screen.getByRole("radio", { name: /^OpenAI-compatible/ }));
+    await screen.findByDisplayValue(ollama.model);
+    answers["/system/ai/configs"] = () => ({ configs: [{ ...ollama, ...kept, model: "saved-model" }] });
+    answers["/changes/prompt"] = () => new Promise(() => {}); // The read beside it never lands: Save is ready with the saved values, or not at all.
+    fireEvent.click(button(en.ai.consentToggleOff)); // Any change that reads the cards again.
+    await screen.findByDisplayValue("saved-model");
+    expect(screen.queryByText(en.ai.saveBlockedUnread)).toBeNull();
+    fireEvent.click(button(en.ai.save));
+    await announced("status", en.ai.savedNotice);
+    expect(apiRequest).toHaveBeenCalledWith("/system/ai/configs/openai_compatible", { method: "PUT", json: expect.objectContaining({ model: "saved-model" }) });
+  });
+});
+
 describe("the keyboard keeps its place", () => {
   // jsdom's :focus-visible is its :focus, so every focus here is ringed, as a keyboard's is.
   const press = (name: string) => { act(() => button(name).focus()); fireEvent.click(button(name)); };

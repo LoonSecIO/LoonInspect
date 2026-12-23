@@ -286,6 +286,10 @@ export function AISettingsPage() {
   }, [confirmRemove]);
   // The saved pills' read reports its own failure, in its own line.
   const [configsError, setConfigsError] = useState<string | null>(null);
+  // Whether the saved cards have been read at least once. Until then each card shows its defaults, and a Save
+  // would write them over a card this page has not seen. The ref is for code that runs after an await.
+  const [cardsRead, setCardsRead] = useState(false);
+  const cardsReadLatest = useRef(false);
   // Only the newest read of each lands: a slow first read that settles after a Remove's
   // re-read would otherwise put back what the server held before the Remove.
   const savedReads = useRef(0);
@@ -342,7 +346,15 @@ export function AISettingsPage() {
         const configs = savedConfigsOf(body);
         const savedNow = configs ? byProvider(configs) : null;
         if (read === savedReads.current) {
-          if (savedNow) keepSaved(savedNow);
+          if (savedNow) {
+            keepSaved(savedNow);
+            // The first read to land after the opening one failed: the card on screen holds defaults. What is saved
+            // for it comes in with the read itself, so Save is never ready before the saved values are.
+            const current = providerLatest.current;
+            if (!cardsReadLatest.current && providers && savedNow[current]) fillCard(providers, detectionLatest.current, current);
+            cardsReadLatest.current = true;
+            setCardsRead(true);
+          }
           setConfigsError(savedNow ? null : t.ai.configsLoadFailed(failureReason(null, t.changes.prompt)));
         }
         return savedNow;
@@ -475,7 +487,7 @@ export function AISettingsPage() {
   }
 
   async function handleSave() {
-    if (!providers || savingConfig) return;
+    if (!providers || !cardsRead || savingConfig) return;
     const entry = providers.entries.find((e) => e.provider === provider);
     setSavingConfig(true);
     setConfigResult(null);
@@ -687,7 +699,8 @@ export function AISettingsPage() {
   const validWindow = !windowTokens || (
     /^[0-9]+$/.test(windowTokens) && Number(windowTokens) > 0 && Number(windowTokens) <= 2147483647
   );
-  const canSave = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
+  const cardComplete = validWindow && canWrite && flagOn && baseUrl.trim() !== "" && model.trim() !== "";
+  const canSave = cardsRead && cardComplete;
   const canRemove = canWrite && !savingConfig && stored !== undefined;
   // A Save's or a Remove's line is about the card it was pressed on, and lands under
   // whichever card is showing; so the cards hold still until it has landed — the operator's
@@ -764,7 +777,7 @@ export function AISettingsPage() {
 
       <AIActivityEntry />
       <InventorySummarySettings saved={providers && !configsError ? saved : null} offered={offered} openConnection={openConnection} appleMet={apple.met} onAutomatic={setAutomaticOffered} />
-      <ExplainSettingsCard saved={saved} canWrite={canWrite} openConnection={openConnection} />
+      <ExplainSettingsCard saved={cardsRead ? saved : null} canWrite={canWrite} openConnection={openConnection} />
 
       {detection && (
         <div className="rounded-lg border bg-card p-4">
@@ -1076,7 +1089,7 @@ export function AISettingsPage() {
         {appleUnmet && !sending && (
           <p className="text-xs text-muted-foreground md:col-span-2">{appleRequirementsCopy(locale).sendBlocked}</p>
         )}
-        {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{t.ai.saveBlocked}</p>}
+        {!canSave && <p className="text-xs text-muted-foreground md:col-span-2">{cardComplete ? t.ai.saveBlockedUnread : t.ai.saveBlocked}</p>}
       </div>
 
       {result && (

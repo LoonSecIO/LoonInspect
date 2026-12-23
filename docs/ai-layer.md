@@ -151,6 +151,18 @@ answer, while the model is thinking, and on a model that does not think.
 `backend/tests/test_ai_activity_stops_db.py` records a real run through Explain and through
 the test box for each stop, against a stand-in endpoint, and reads AI Activity back.
 
+## Fixed (2026-12-23, #1204): Save waits until the saved cards have been read
+
+When Settings › AI could not read the saved cards, it said so and filled each card from its
+defaults, and **Save** stayed available. A press wrote the defaults over the saved card and kept its
+key. With the new default model, that changed the model too. Now Save is unavailable until the cards
+have been read once, and the page says why and what to do
+([troubleshooting §13](troubleshooting.md#13-settings--ai-is-missing-or-says-ai-features-are-off),
+step 7). When a later read succeeds, the card on screen takes the saved values with it. The Explain card
+no longer calls its connection unavailable when the cards were not read. No other control on the page
+writes a card's settings: Remove is not there without a card that was read, and the Explain and
+Inventory summaries cards write only their own.
+
 ## Changed (2026-12-23, #1204): an AI service's refusal is worded for AI
 
 A refused AI call used the sentences written for event forwarding: "Check its expected format,

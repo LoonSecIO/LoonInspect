@@ -2991,6 +2991,8 @@ export const de: Translations = {
     save: "Speichern",
     saving: "Wird gespeichert…",
     saveBlocked: "Speichern setzt das Flag, system:write, eine Basis-URL und ein Modell voraus.",
+    saveBlockedUnread:
+      "„Speichern“ ist nicht verfügbar: Die gespeicherten Karten konnten nicht gelesen werden, und beim Speichern könnte eine davon durch die hier gezeigten Werte ersetzt werden. Laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §13, Schritt 7.",
     savedNotice: "Auf diesem Server gespeichert.",
     configSaveFailed: "Die Einstellungen konnten nicht gespeichert werden.",
     remove: "Entfernen",

@@ -2353,6 +2353,13 @@ When FM omits its window, 26.x gives 4,096 tokens and 27.3.x gives 8,192. Check 
    For `change_log_disabled`, check the change-log source in Explain settings.
    For `change_unavailable`, check that the row still exists in this tenant and that
    the definitions source is enabled for a definition change.
+7. **It says *Could not read the saved providers*, and Save is unavailable.** This instance did not
+   answer `GET /api/system/ai/configs` with its saved cards, so the page shows each card's defaults.
+   The page has changed nothing. Save waits, because it would write the defaults over a card the page
+   has not seen.
+   Reload. If the page says it again, read `docker compose logs app --since 15m` for that request
+   (in LoonInspect.app: **Show Logs in Finder**). If other pages fail too, follow § 4 above. If the log
+   shows the request answered with 200, report it (§ 8) with the build and the time.
 
 **Q.** **AI features** reads **On** on Settings › Feature Flags and Settings › AI still refuses
 after a reload, or the entry is listed and the page refuses. Report what the Feature Flags row
