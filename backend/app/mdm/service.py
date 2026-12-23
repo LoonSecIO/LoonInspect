@@ -4,10 +4,11 @@ Sweep, manual run and webhook all land here, and `ingest_computer` is the one do
 app.observations.ledger and the device and app tables can never disagree about what was seen. The
 Jamf half — what an Addigy sibling replaces rather than reuses — is `sweep_jamf_connection`, `run_jamf_catalog`,
 `_stream_jamf_fleet`, `ingest_webhook` and `webhook_scope`: the order of a sweep, its failure accounting and
-its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads around
-a computer, census for the group and extension-attribute definitions. The half that sibling reuses as it stands
-is `process_sync`, `ingest_computer`, `apply_hashes` and `sweep_failures_allowed`, which take the
-normalized device of app.schemas.payload and never ask who read it. The schedule is
+its commits. What those ask Jamf, and what its answers mean, is app.mdm.jamf's: inventory for the reads
+around a sweep, census for the group and extension-attribute definitions, computer for one record and one read
+by its ID. The half that sibling reuses as it stands is `ingest_observation`, `process_sync`, `apply_hashes`
+and `sweep_failures_allowed`, which take the observation of app.observations.contract and the normalized
+device of app.schemas.payload and never ask who read them. The schedule is
 app.core.scheduling, the run mutex app.core.runs, and the diffing app.changes.
 """
 
@@ -16,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -61,30 +62,31 @@ from app.core.wire import ENVELOPE, envelope, instance_label
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.factory import get_mdm_client
+from app.mdm.factory import (
+    event_to_read,
+    get_mdm_client,
+    interpret_computer,
+    log_unanswered_sections,
+    read_computer,
+    sections_to_read,
+    webhook_failure,
+)
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
 from app.mdm.jamf.client import (
+    COMPUTER_PLATFORM,
     DEFAULT_SWEEP_PAGE_SIZE,
-    REACTIVE_WEBHOOK_EVENTS,
     JamfClient,
-    normalize_computer,
-    parse_webhook_event,
 )
-from app.mdm.jamf.contract import (
-    V0_SECTIONS,
-    Observation,
-    canonicalize_computer,
-    with_extension_attribute_carriers,
-)
-from app.mdm.jamf.errors import fetch_error, refused_value_error
+from app.mdm.jamf.contract import V0_SECTIONS, with_extension_attribute_carriers
+from app.mdm.jamf.errors import refused_value_error
 from app.mdm.jamf.inventory import (
     ReturnedComputers,
+    _log_aperture,
     _log_org_units,
     _refresh_org_units,
     capture_aperture,
     inventory_question,
     log_unanswered,
-    note_unanswered,
 )
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.snapshot import build_inventory_snapshot
@@ -97,6 +99,7 @@ from app.models.schema import (
     MdmSyncState,
     Run,
 )
+from app.observations.contract import Observation
 from app.observations.departure import gone_for_good
 from app.observations.ledger import (
     RecordResult,
@@ -520,27 +523,7 @@ async def _stream_jamf_fleet(
         connection.last_successful_auth_at = datetime.now(UTC)
         await db.commit()
         if run is not None:
-            await run_log(
-                db,
-                run,
-                "info",
-                "aperture captured",
-                apertureDigest=aperture_digest[:12],
-                sections=list(sections),
-                selector=selector,
-            )
-            if "general" not in sections:
-                # A page carries only the sections it asked for, and Jamf keeps a Mac's report
-                # time in General — so say why this run's unchanged Macs read `repeat`
-                # (`ledger.observed_clock`).
-                await run_log(
-                    db,
-                    run,
-                    "info",
-                    "This sweep does not read the general (GENERAL) section, where Jamf keeps each Mac's last "
-                    "inventory report time. A Mac whose sections read the same counts as a repeat, and its last "
-                    "report time on record stands until a sweep that reads general.",
-                )
+            await _log_aperture(db, run, aperture_digest, sections, selector)
             # Not only between devices (#757). The reads before the first device (the org-unit
             # catalogs, a census of one read per smart group, the definition census, the first
             # inventory page) can keep a large or throttled tenant past the stale window, and the
@@ -754,11 +737,29 @@ async def ingest_computer(
     """One raw Jamf computer record, through both layers: the observation ledger and
     the current-state tables. The single function every Jamf ingest path — sweep,
     manual run, webhook — goes through, so the two layers can never disagree about
-    what was seen.
+    what was seen."""
+    observation, view = interpret_computer(raw, sections, quarantined_extension_attributes)
+    return await ingest_observation(
+        db, connection, observation, view, platform=COMPUTER_PLATFORM, aperture_digest=aperture_digest, trigger=trigger
+    )
+
+
+async def ingest_observation(
+    db: AsyncSession,
+    connection: MdmConnection,
+    observation: Observation,
+    view: Callable[[], NormalizedDevice],
+    *,
+    platform: str,
+    aperture_digest: str,
+    trigger: str,
+) -> RecordResult:
+    """One observation of a device and its current-state view, whichever MDM they came from.
 
     The ledger is consulted first because it owns the monotonic guard: if this record
     is older than what the ledger already holds for the device, neither layer is
     written. Otherwise the ledger write and process_sync's updates commit together.
+    `view` is asked for only then, so a record that is not written is not normalized.
     """
     if settings.vuln_tenant_selection:
         from app.core.vuln_selection import lock_assessment
@@ -766,11 +767,10 @@ async def ingest_computer(
         # Take the tenant lock before observation/current-state writes. Reassessment
         # takes it before updating installed apps; the reverse order can deadlock.
         await lock_assessment(db)
-    observation = canonicalize_computer(raw, sections, quarantined_extension_attributes=quarantined_extension_attributes)
     from app.core.runs import fence_write
 
     fence_write(db)
-    await lock_device(db, connection.id, "macos", observation.subject_id)
+    await lock_device(db, connection.id, platform, observation.subject_id)
     current = await current_span(
         db,
         connection_id=connection.id,
@@ -824,17 +824,9 @@ async def ingest_computer(
             collected_at=collected_at,
             aperture_digest=aperture_digest,
         )
-    # The same sections the ledger just recorded as the aperture: the current-state
-    # tables must not consume more of the record than the run declared it read (#93) —
-    # and the same quarantine, so a quarantined EA is absent from both layers (#197).
     # The observation rides along because it is what the snapshot event is built from
     # (#241): the allowlisted view of exactly the record the ledger just wrote.
-    await process_sync(
-        db,
-        normalize_computer(raw, sections, quarantined_extension_attributes=quarantined_extension_attributes),
-        connection,
-        observation=observation,
-    )
+    await process_sync(db, view(), connection, observation=observation)
     return result
 
 
@@ -852,31 +844,8 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
     # rollback expires every ORM attribute, and reading an expired one under asyncio
     # raises MissingGreenlet rather than refreshing (#125).
     connection_id = connection.id
-    event = parse_webhook_event(payload)
-    if event.event_name not in REACTIVE_WEBHOOK_EVENTS:
-        # Dropped by name, not by accident: a ComputerCheckIn is a heartbeat times
-        # the whole fleet, and reacting would mint a run and burn three API reads
-        # per heartbeat (#76). Nothing has been fetched, no client has been built and no
-        # run row exists yet — so this drop is free even on a connection whose stored
-        # credential is unusable (#477).
-        logger.info(
-            "jamf webhook event does not warrant a fetch; dropped by design",
-            extra={"connection_id": connection.id, "event": event.event_name, "jamf_id": event.jamf_id},
-        )
-        return None
-    if event.jamf_id is None:
-        logger.info(
-            "jamf webhook carried a rejected computer id; check the sender's id format"
-            if event.id_present
-            else "jamf webhook carried no computer id; nothing to ingest",
-            extra={
-                "connection_id": connection.id,
-                "event": event.event_name,
-                "id_present": event.id_present,
-                "id_type": event.id_type,
-                "id_length": event.id_length,
-            },
-        )
+    event = event_to_read(payload, connection_id=connection_id)
+    if event is None:
         return None
 
     run_id = None
@@ -939,10 +908,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 client = get_mdm_client(connection)
                 client.deadline = budget.when() or asyncio.get_running_loop().time() + 4.0
                 async with client.http() as http:
-                    aperture = await capture_aperture(
-                        client, http, sections=sections, quarantined_extension_attributes=quarantine
-                    )
-                    raw = await client.fetch_computer_detail(http, event.jamf_id)
+                    aperture, raw = await read_computer(client, http, event.jamf_id, sections=sections, quarantine=quarantine)
                 aperture_digest = await ensure_aperture(db, connection_id=connection_id, aperture=aperture)
                 await db.commit()
                 try:
@@ -970,7 +936,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                 async with asyncio.timeout(1):
                     await db.refresh(run)
                     await _log_collapsed_departures(db, run, collapsed)
-                    await log_unanswered(db, run, note_unanswered({}, raw, sections))
+                    await log_unanswered_sections(db, run, raw, sections)
             except TimeoutError:
                 await db.rollback()
                 logger.warning(
@@ -996,11 +962,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
             # lock/constraint failure. Keep that instruction without rendering its
             # private database cause; generic failures still use safe diagnostics.
             error = (
-                None
-                if committed
-                else str(exc)
-                if isinstance(exc, IngestBusy)
-                else refused_value_error(exc, jamf_id=event.jamf_id) or fetch_error(exc)
+                None if committed else str(exc) if isinstance(exc, IngestBusy) else webhook_failure(exc, jamf_id=event.jamf_id)
             )
             await close(ok=committed, error=error, alarm=not isinstance(exc, IngestBusy))
             if committed:
@@ -1021,12 +983,8 @@ async def webhook_scope(db: AsyncSession, connection: MdmConnection) -> tuple[tu
     )
     collection = result.scalars().first()
     if collection is None or not collection.sections:
-        return tuple(V0_SECTIONS), ()
-    # Closed for the same reason sweep_jamf_connection closes the sweep's (#197).
-    return (
-        with_extension_attribute_carriers(collection.sections),
-        tuple(collection.quarantined_extension_attributes or ()),
-    )
+        return sections_to_read(None), ()
+    return sections_to_read(collection.sections), tuple(collection.quarantined_extension_attributes or ())
 
 
 async def _stamp_presence(db: AsyncSession, connection: MdmConnection, external_id: str) -> None:

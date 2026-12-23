@@ -47,7 +47,7 @@ from app.core.runs import log as run_log
 from app.core.vuln_answer import stored_corpus
 from app.core.vuln_library import earned_corpus
 from app.core.wire import ENVELOPE, envelope, instance_label
-from app.mdm.jamf.contract import SECTIONS, SUBJECT_COMPUTER, Entry, Observation, SectionContent
+from app.mdm.jamf.contract import SECTIONS
 from app.mdm.patch.matching import cached_title_detection, cached_title_names
 from app.mdm.service import _device_meta
 from app.mdm.snapshot import build_inventory_snapshot
@@ -60,6 +60,7 @@ from app.models.schema import (
     ObservationSection,
     Run,
 )
+from app.observations.contract import SUBJECT_COMPUTER, Entry, Observation, SectionContent
 from app.observations.ledger import current_span
 from app.schemas.payload import NormalizedExtensionAttribute
 

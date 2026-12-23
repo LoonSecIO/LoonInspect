@@ -136,6 +136,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path.startswith("/session?"):  # as the server sends it: on a reply, for a while, not for scripts
+            self.send_response(204)
+            self.send_header("Set-Cookie", f"loon_session=fixture; HttpOnly; Path=/; SameSite=Lax; Max-Age={int(self.path.split('=')[1])}")
+            self.end_headers()
+            return
         if self.path.startswith("/navigation/frame"):
             page = (
                 '<!doctype html><html data-loon-theme="light"><body>Child frame theme</body>'
@@ -174,7 +179,7 @@ try:
     result = subprocess.run(
         [str(executable)],
         env=env,
-        timeout=210 if visual_checkpoints else 90,
+        timeout=270 if visual_checkpoints else 150,
         capture_output=True,
         text=True,
         check=False,

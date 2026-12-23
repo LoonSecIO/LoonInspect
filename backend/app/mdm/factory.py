@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from app.mdm.jamf import computer as jamf_computer
 from app.mdm.jamf import connection as jamf_connection
+from app.mdm.jamf import errors as jamf_errors
 from app.mdm.jamf.client import JamfClient
 from app.mdm.jamf.privileges import privilege_names
 from app.mdm.jamf.sign_in import SIGN_INS
@@ -9,6 +11,17 @@ from app.models.schema import MdmConnection
 # Not used here: app.api.connections imports both from this module and keeps its old names for them (#1243).
 DETAIL_MAX_CHARS = jamf_connection.DETAIL_MAX_CHARS
 upstream_detail = jamf_connection.upstream_detail
+
+# One computer, for a webhook or Update this device (#1245): each is app.mdm.jamf.computer's own, under its own name.
+warrants_a_read = jamf_computer.warrants_a_read
+event_to_read = jamf_computer.event_to_read
+sections_to_read = jamf_computer.sections_to_read
+read_computer = jamf_computer.read_computer
+interpret_computer = jamf_computer.interpret_computer
+log_unanswered_sections = jamf_computer.log_unanswered_sections
+refresh_failure = jamf_computer.refresh_failure
+webhook_failure = jamf_computer.webhook_failure
+network_cause = jamf_errors.network_cause
 
 
 def get_mdm_client(connection: MdmConnection) -> JamfClient:
