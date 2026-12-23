@@ -755,6 +755,7 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
             answer = checked_reply(result.content, job.evidence["facts"])
             job.latency_ms = elapsed
             if target:
+                dispatch.record_accepted(job, target)
                 await finish(db, job, "completed", answer)
                 await accepted(result)
                 return True
@@ -786,6 +787,12 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
             await _hold(db, job_id, lease)
             await finish(db, job, "dropped", reason=str(exc))
         except InvalidSummary as exc:
+            if target and (pause := dispatch.record_rejection(job, target, now())):
+                logger.warning(
+                    "Several replies in a row from one AI service were rejected. While another private service can take the "
+                    "work, Automatic prefers that one for a while. Choose another model in Settings > AI. " + REASONS[str(exc)],
+                    extra={"provider": target.provider.value, "reason": str(exc), "pause_seconds": int(pause.total_seconds())},
+                )
             await accepted(result, "unusable")
             await finish(db, job, "failed", reason=str(exc))
         except HTTPException as exc:
