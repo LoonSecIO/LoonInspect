@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opens the app a build made, on a disposable CI runner only: a first launch and a second one, each without a
-# window, answered by its own server and stopped by SIGTERM with nothing left running (#1165). It uses the
-# account's real LoonInspect folder and login keychain, as the app does, so it refuses to run anywhere else.
+# window, answered by its own server and stopped by SIGTERM with its shell, server and database gone (#1165). It uses
+# the account's real LoonInspect folder and login keychain, as the app does, so it refuses to run anywhere else.
 #
 #   macos/tests/open-built-app.sh /path/to/LoonInspect.app
 set -euo pipefail
@@ -46,7 +46,7 @@ for launch in first second; do
     running | grep "/Contents/Resources/$service" >/dev/null || die "the $launch launch is up, and ps does not show its $service: $(running)"
   done
   kill -TERM "$pid"
-  # LoonInspect gives its services 80 s at most before it ends them itself.
+  # LoonInspect's own stop takes 80 s at most, forced ends included.
   for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   if kill -0 "$pid" 2>/dev/null; then tail -20 "$support/logs/shell.log" >&2; die "the $launch launch was still running 100 s after SIGTERM"; fi
   status=0

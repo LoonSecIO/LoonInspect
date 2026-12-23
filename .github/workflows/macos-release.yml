@@ -162,9 +162,9 @@ jobs:
       - run: python3 macos/tests/window/run.py --source-dir .
 
   supported-macos:
-    # Pull requests only, with no secret and no environment, and no release waits for it (#1165). The scripts job runs on
-    # macos-15, where a release is built and where the app does not open: it needs macOS 26. This job opens the app
-    # that build made on a macOS the app supports, and runs the shell checks there with the release's Xcode.
+    # Pull requests only, with no secret and no environment, and no release waits for it (#1165). The scripts job
+    # builds the app on macos-15, as a release does, and the app does not open there: it needs macOS 26. This job
+    # opens the app that job built, on macOS 26, and runs the shell checks there with the release's Xcode.
     name: The Mac app on macOS 26
     needs: scripts
     if: github.event_name == 'pull_request'

@@ -134,8 +134,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         found = jobs()
         opens = found["supported-macos"]
         self.assertRegex(opens, r"(?m)^    if: github\.event_name == 'pull_request'$")
-        for given in ("secrets", "environment:", "permissions:", "github.token"):
+        for given in ("secrets", "environment:", "permissions:", "github.token", "github["):
             self.assertNotIn(given, opens)
+        # What the whole workflow is given, this job has too.
+        everywhere = WORKFLOW.read_text().split("\njobs:\n", 1)[0]
+        self.assertIn("\npermissions:\n  contents: read\n", everywhere)
+        self.assertNotRegex(everywhere, r"(?m)^env:")
         self.assertIn("          persist-credentials: false\n", opens)
         # The app is handed on by a pull request only: a release run has files of its own to keep.
         for step in ("- name: Hand on the app just built\n", "- uses: actions/upload-artifact@"):
