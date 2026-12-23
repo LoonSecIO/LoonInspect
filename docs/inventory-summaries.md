@@ -323,6 +323,8 @@ posture_snapshot: none
 ## Device history integration (#605)
 
 The device-history card retains a summary outcome on its exact source-correlated historical point.
+When summaries are off, or a summary is waiting, dropped or failed, the card links to
+**Settings → AI → Inventory summaries** for an account that can open that page (#1248).
 This does not extend queue/cache TTL, generate a model call, or add a wire event. Unchanged sweeps
 still produce no extra summary jobs; they also do not create a history point when inventory and
 assessment evidence match the last recorded point. See [Device history](device-history.md) for

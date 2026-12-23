@@ -65,6 +65,7 @@ export const historyEnglish = {
     "No comparable changes in the selected values. The recorded change log may contain other changes.",
   advisory: "AI summary · advisory",
   reused: "Reused summary",
+  summarySettings: "Open inventory summary settings",
   deadline: "Original deadline",
   summaryReasons: {
     waiting_for_service: "Waiting until an eligible private service is free. If the wait is long, check queue age on Overview and the saved connections under Settings → AI, or choose a provider there for future summaries.",
@@ -207,6 +208,7 @@ export const historyGerman: typeof historyEnglish = {
     "Keine vergleichbaren Änderungen der gewählten Werte. Das Änderungsprotokoll kann weitere Änderungen enthalten.",
   advisory: "KI-Zusammenfassung · unverbindlich",
   reused: "Wiederverwendete Zusammenfassung",
+  summarySettings: "Einstellungen für Inventar-Zusammenfassungen öffnen",
   deadline: "Ursprüngliche Frist",
   summaryReasons: {
     waiting_for_service: "Wartet, bis ein geeigneter privater Dienst frei ist. Dauert das lange, prüfen Sie die Wartezeit in der Übersicht und die gespeicherten Verbindungen unter Einstellungen → KI, oder wählen Sie dort einen Anbieter für künftige Zusammenfassungen.",

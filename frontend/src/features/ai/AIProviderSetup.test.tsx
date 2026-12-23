@@ -127,3 +127,19 @@ it("says in the test box what a full context window means, in English and German
   setup(undefined, [apple, compatible, anthropic]);
   await send("Senden", "Kontextfenster überschritten", /^Anfrage und Antwort haben das Kontextfenster des Modells gefüllt/);
 });
+
+it.each([["en", /Device summaries set to Automatic are the exception/], ["de", /Gerätezusammenfassungen mit der Auswahl „Automatisch“/]] as const)(
+  "names the Automatic exception beside the Apple requirements only where that choice is offered, in %s (#1248)", async (locale, exception) => {
+    localStorage.setItem("locale", locale);
+    for (const eligibleServices of [["apple_fm"], ["apple_fm", "openai_compatible"]]) {
+      setup();
+      const reads = vi.mocked(apiRequest).getMockImplementation()!;
+      vi.mocked(apiRequest).mockImplementation(async (path, opts) =>
+        path === "/inventory-summaries/settings" ? { ...summary, automatic: false, eligibleServices, automaticBlockedBy: null } : reads(path, opts));
+      await screen.findByDisplayValue(apple.baseUrl);
+      const offered = eligibleServices.length > 1;
+      await waitFor(() => expect(screen.queryAllByRole("option", { name: locale === "de" ? "Automatisch" : "Automatic" }).length > 0).toBe(offered));
+      await waitFor(() => expect(screen.queryByText(exception) !== null).toBe(offered));
+      cleanup();
+    }
+  });

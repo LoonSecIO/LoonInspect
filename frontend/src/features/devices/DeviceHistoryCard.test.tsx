@@ -11,12 +11,13 @@ import type { HistoryDetail, HistoryPage, PreviousRead } from "@/features/device
 import { historyEnglish as copy, historyGerman } from "@/features/devices/historyCopy";
 
 const language = vi.hoisted(() => ({ locale: "en" }));
+const reader = vi.hoisted(() => ({ grants: ["system:read"] }));
 vi.mock("@/i18n/LocaleContext", async () => {
   const { en } = await import("@/i18n/en");
   const { de } = await import("@/i18n/de");
   return { useLocale: () => ({ t: language.locale === "de" ? de : en, locale: language.locale }) };
 });
-vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }) }));
+vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }), useHasPermission: (name: string) => reader.grants.includes(name) }));
 const api = vi.hoisted(() => ({ loadHistory: vi.fn(), loadHistoryPoint: vi.fn(), loadPreviousValue: vi.fn() }));
 vi.mock("@/features/devices/history", async (original) => ({ ...(await original<typeof import("@/features/devices/history")>()), ...api }));
 
@@ -45,7 +46,7 @@ const action = () => screen.queryByRole("button", { name: copy.previous.select }
 // A press as WebKit (Safari, iOS) makes it: it focuses no button, so unless the mousedown is prevented it clears focus first.
 const press = async (el: HTMLElement) => { if (fireEvent.mouseDown(el)) act(() => (document.activeElement as HTMLElement).blur()); fireEvent.click(el); await settle(); };
 afterEach(cleanup);
-afterEach(() => { language.locale = "en"; vi.clearAllMocks(); });
+afterEach(() => { language.locale = "en"; reader.grants = ["system:read"]; vi.clearAllMocks(); });
 
 describe("device summary attribution and queue state (#1240)", () => {
   it("keeps the original service and model visible on a reused answer", async () => {
@@ -106,6 +107,42 @@ describe("device summary attribution and queue state (#1240)", () => {
     }
     expect(screen.getByRole("link", { name: words.evidence }).getAttribute("href")).toContain("spanId=s");
     expect(screen.queryByText("unconfirmed")).toBeNull();
+  });
+});
+
+describe("the way from a missing summary to its settings (#1248)", () => {
+  const said = (status: string) => ({ status, text: status === "completed" ? "A change." : null, provider: null, reason: null });
+  const link = (words = copy) => screen.queryByRole("link", { name: words.summarySettings });
+
+  it.each(["disabled", "pending", "dropped", "failed"])("a %s summary links to the summaries card, in both languages", async (status) => {
+    await open(FOUND, said(status));
+    expect(link()?.getAttribute("href")).toBe("/settings/ai#inventory-summaries");
+    cleanup();
+    language.locale = "de";
+    await open(FOUND, said(status));
+    expect(link(historyGerman)?.getAttribute("href")).toBe("/settings/ai#inventory-summaries");
+  });
+
+  it.each(["completed", "no_updates", "baseline", "incomplete", "processing", "unavailable"])("a %s summary has nothing to set, so no link", async (status) => {
+    await open(FOUND, said(status));
+    expect(link()).toBeNull();
+  });
+
+  it("is not offered on an assessment, which no summary belongs to", async () => {
+    await open(FOUND, said("disabled"));
+    expect(link()).toBeTruthy();
+    cleanup();
+    api.loadHistoryPoint.mockImplementation(async (_: number, id: string) => ({ ...detail(id), kind: "assessment", summary: said("disabled") }));
+    render(<MemoryRouter><DeviceHistoryCard deviceId={7} /></MemoryRouter>);
+    await settle();
+    expect([screen.queryByText(copy.whatMoved) !== null, link()]).toEqual([true, null]);
+  });
+
+  it("is not offered to an account the page would refuse", async () => {
+    reader.grants = [];
+    await open(FOUND, said("disabled"));
+    expect(screen.getByText(copy.summaries.disabled)).toBeTruthy();
+    expect(link()).toBeNull();
   });
 });
 
