@@ -197,7 +197,8 @@ default `DEFAULT_SWEEP_PAGE_SIZE` = 400) is the admin's knob; the width is the m
 **Jamf-specific — a second MDM writes its own:**
 
 - `app/mdm/jamf/*` — the HTTP client and its paging, throttle and retry; the section
-  contract; sign-in and the token cache; the privilege check; the smart-group cost read.
+  contract; sign-in and the token cache; the privilege check; the smart-group cost read;
+  the group and extension-attribute census; what a sweep asks and which Macs came back.
 - `app/mdm/patch/*` — Jamf's patch-title catalog (`jamf_catalog.py`), pulled hourly and
   held global, outside tenancy, and the matcher that answers per title.
 - `app/api/webhooks.py` — the inbound route and its `X-API-Key` scheme. The payload itself

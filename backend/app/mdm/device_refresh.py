@@ -16,7 +16,8 @@ from app.mdm.concurrency import IngestBusy
 from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import get_mdm_client
 from app.mdm.jamf.errors import computer_read_error, network_cause, refused_value_error
-from app.mdm.service import capture_aperture, ingest_computer, log_unanswered, note_unanswered, webhook_scope
+from app.mdm.jamf.inventory import capture_aperture, log_unanswered, note_unanswered
+from app.mdm.service import ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
 from app.observations.ledger import ensure_aperture
 
