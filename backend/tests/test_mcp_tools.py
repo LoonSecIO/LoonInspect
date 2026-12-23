@@ -24,6 +24,7 @@ from app.core import patch_policy_timelines as timelines
 from app.core import patch_policy_views as views
 from app.core.attribute_registry import inventory_attributes
 from app.core.auth import Principal
+from app.core.device_scope import parse_scope
 from app.core.patch_policy_walk import POLICIES
 from app.core.permissions import Permission
 from app.mcp import server
@@ -84,6 +85,55 @@ async def test_device_search_translates_filters_without_widening_population():
         },
     )
     assert result is response  # Preserve absence, rather than manufacturing a healthy count.
+
+
+def _filevault_scope(operator: str, value: str | None = None) -> str:
+    rule = {"field": "attribute", "key": "field:disk_encryption.fileVault2Enabled", "operator": operator}
+    return json.dumps({"rules": [rule if value is None else {**rule, "value": value}]}, separators=(",", ":"))
+
+
+FILEVAULT_SCOPES = {
+    "on": _filevault_scope("is", "true"),
+    "off": _filevault_scope("is", "false"),
+    "not_reported": _filevault_scope("unknown"),
+}
+
+
+@pytest.mark.parametrize("state", ["on", "off"])
+async def test_a_filevault_list_keeps_its_other_filters_and_counts_the_macs_that_report_neither(state):
+    page = {"items": [{"id": 4}], "total": 31, "page": 2, "pageSize": 30, "corpusAsOf": None}
+    request = AsyncMock(side_effect=[page, {"items": [{"id": 9}], "total": 3, "page": 1, "pageSize": 1, "corpusAsOf": None}])
+    arguments = {"filevault": state, "department": "Finance", "connection_id": 7, "page": 2, "page_size": 30}
+    result = await TOOLS["list_devices"].execute(arguments, request)
+    assert result == {**page, "fileVaultNotReported": 3}, "the count is the second read's total, and no Mac of it is listed"
+    filters = {"department": "Finance", "mdmConnectionId": 7, "osVersionOperator": "eq", "includeDeparted": False}
+    listed = {**filters, "deviceScope": FILEVAULT_SCOPES[state], "page": 2, "pageSize": 30}
+    counted = {**filters, "deviceScope": FILEVAULT_SCOPES["not_reported"], "page": 1, "pageSize": 1}
+    assert request.await_args_list == [call("GET", "/api/devices", params=listed), call("GET", "/api/devices", params=counted)]
+
+
+async def test_the_macs_that_do_not_report_filevault_are_a_list_of_their_own():
+    page = {"items": [], "total": 0, "page": 1, "pageSize": 50, "corpusAsOf": None}
+    request = AsyncMock(return_value=page)
+    assert await TOOLS["list_devices"].execute({"filevault": "not_reported"}, request) is page
+    request.assert_awaited_once()
+    assert request.await_args.kwargs["params"]["deviceScope"] == FILEVAULT_SCOPES["not_reported"]
+
+
+@pytest.mark.parametrize("refused_at", [0, 1])
+async def test_a_filevault_list_whose_count_is_refused_is_refused_whole(refused_at):
+    """Without the count a list of none would read as every Mac being encrypted."""
+    answers = [{"items": [], "total": 0}, {"items": [], "total": 2}]
+    answers[refused_at] = APIError(503, "The fleet operation failed. Check its run log and LoonInspect's server log.")
+    with pytest.raises(APIError):
+        await TOOLS["list_devices"].execute({"filevault": "off"}, AsyncMock(side_effect=answers))
+
+
+def test_the_filevault_filter_reads_a_plain_yes_or_no_field_of_the_registry():
+    (field,) = [each for each in inventory_attributes(EffectivePolicy()) if each.key == "field:disk_encryption.fileVault2Enabled"]
+    assert (field.dataType, field.classification) == ("boolean", "plain"), "not an identifier or a personal attribute"
+    for scope in FILEVAULT_SCOPES.values():
+        assert [rule.key for rule in parse_scope(scope).rules] == [field.key], "a scope the device list accepts"
 
 
 async def test_exact_build_device_drilldown_keeps_both_hashes():
@@ -270,11 +320,12 @@ def _rendered(name: str) -> int:
     return len(json.dumps({"type": "function", "function": tool}).encode())
 
 
-@pytest.mark.parametrize(("name", "measured"), [("get_device", 857), ("list_changes", 2035)])
-def test_a_definition_grown_to_name_a_mac_or_list_the_sections_stays_at_its_measured_size(name, measured):
+@pytest.mark.parametrize(("name", "measured"), [("get_device", 857), ("list_changes", 2035), ("list_devices", 2567)])
+def test_a_definition_grown_to_answer_more_stays_at_its_measured_size(name, measured):
     """Every byte of a definition goes into every model call an agent makes, and a run's token cap
-    has little room (docs/spikes/agent-tool-calls.md). These two grew from 645 and 1,682 bytes to
-    name a Mac and to list the change sections. Growing either again is a choice to measure."""
+    has little room (docs/spikes/agent-tool-calls.md). These three grew from 645, 1,682 and 2,279 bytes
+    to name a Mac, to list the change sections and to find Macs by FileVault. Growing one again is a
+    choice to measure."""
     assert _rendered(name) <= measured
 
 
@@ -461,6 +512,10 @@ async def test_mutations_use_only_fixed_existing_actions_and_do_not_retry(name, 
         ("list_devices", {"managed": "false"}),
         ("list_devices", {"last_inventory_after": "2026-11-22T12:00:00"}),
         ("list_devices", {"os_version_operator": "regex"}),
+        ("list_devices", {"filevault": "unknown"}),
+        ("list_devices", {"filevault": False}),
+        ("list_devices", {"filevault": "off", "include_departed": True}),
+        ("list_vulnerable_devices", {"filevault": "off"}),
         ("get_device", {"device_id": True}),
         ("get_device", {"device_id": "../auth/tokens"}),
         ("get_device", {"device_id": -1}),

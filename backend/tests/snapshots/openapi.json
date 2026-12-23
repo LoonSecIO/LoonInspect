@@ -15679,7 +15679,7 @@
                 "type": "null"
               }
             ],
-            "description": "The body the next check would carry, built now: this instance's `stage`, and as `last` the `day` the last answered check was given, absent before the first. Null when `reason` is `disabled` or `dev_build`, and on the `github` shape.",
+            "description": "The body the next check would carry, built now: this instance's `stage`, and as `last` the `day` the last answered check was given, absent before the first. Null when `reason` is `disabled`, `managed` or `dev_build`, and on the `github` shape.",
             "title": "Nextbody"
           },
           "nextCheckAt": {
@@ -15692,7 +15692,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the next check is owed. One in the past is owed now and is asked at the scheduler's next look, within a minute; one that stays in the past means no process runs the scheduler (`SCHEDULER_ENABLED`). Null when `reason` is `disabled` or `dev_build`, which ask nothing, or before the scheduler has made its row.",
+            "description": "When the next check is owed. One in the past is owed now and is asked at the scheduler's next look, within a minute; one that stays in the past means no process runs the scheduler (`SCHEDULER_ENABLED`). Null when `reason` is `disabled`, `managed` or `dev_build`, which ask nothing, or before the scheduler has made its row.",
             "title": "Nextcheckat"
           },
           "noticePending": {

@@ -177,7 +177,7 @@ it("keeps the filter, the search and the box across the segments, and each view 
   expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
   fireEvent.click(screen.getByRole("link", { name: "Migration review" })); // #893's name, as the German case holds Migrationsprüfung.
   expect(await screen.findByText(words.empty.noApps)).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 1, name: en.fleetCatalog.title })).toBeTruthy(); // the same heading over both views
+  expect(screen.getByRole("heading", { level: 2, name: en.fleetCatalog.title })).toBeTruthy(); // the same heading over both views
   expect(asked().map(([path]) => filterOf(path))).toEqual([scope, scope]);
   const titles = new URL(screen.getByRole("link", { name: words.segments.titles }).getAttribute("href")!, "https://example.invalid");
   expect(Object.fromEntries(titles.searchParams)).toEqual({ deviceScope: scope, q: "stable", installedOnly: "1", view: "catalog" });
@@ -188,7 +188,8 @@ it("counts each Fleet title on the filter's Macs beside the organization's, and 
   serve(() => report([], { fleetDeviceCounts: { stable: 3, "example@esr": 0 } })); // Fleet listed `new` after these were read.
   open(`?view=catalog&${new URLSearchParams({ deviceScope: scope })}`);
   await screen.findByText("Public new");
-  const [page, ...more] = screen.getAllByRole("heading", { level: 1 }); // #904's heading, once: the view draws none of its own.
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull(); // The Applications layout around the tab draws the page's h1 (#1163).
+  const [page, ...more] = screen.getAllByRole("heading", { name: en.fleetCatalog.title }); // #904's heading, once: the view draws none of its own.
   expect([page.textContent, more.length, screen.getAllByText(en.fleetCatalog.eyebrow).length]).toEqual([en.fleetCatalog.title, 0, 1]);
   expect(page.compareDocumentPosition(screen.getByRole("heading", { level: 2, name: en.fleetCatalog.titlesHeading })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const counted = (name: string) => row(name).getAllByRole("cell").slice(3, 5).map(cell => cell.textContent); // with app, in scope
