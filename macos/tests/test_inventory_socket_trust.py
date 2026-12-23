@@ -77,6 +77,13 @@ if ["slow", "counted"].contains(arguments.first) { print(most) }
 if arguments.first != "silent" { unlink(InventorySocket.path(getpid())) }
 """
 
+# Declared in the program itself, these stand in front of the system's functions of the same names.
+ANOTHER_ACCOUNT = """
+import Darwin
+func getuid() -> uid_t { Darwin.getuid() + 1 }
+func geteuid() -> uid_t { Darwin.geteuid() + 1 }
+"""
+
 
 def path(pid):
     return f"/private/tmp/io.loonsec.looninspect.inventory-v1.{pid}"
@@ -98,20 +105,13 @@ class InventorySocketTrust(unittest.TestCase):
         main.write_text(SESSION)
         cls.session_binary = root / NAME
         subprocess.run([*compile_swift, main, "-o", cls.session_binary], check=True)
-        # The same listener as another account's app would run it: this account is then neither its owner nor
-        # root. Only the owner the filter is given changes; the peer is still the one the kernel reports.
-        product = SOCKET.read_text()
-        assert product.count("geteuid()") == 1, (
-            "The listener no longer reads its own account in one place, for the peer filter, which is where this "
-            "test makes it another's. Read the listener's check, then update this test."
-        )
+        # The same listener, unchanged, as another account's app would run it: every way the app has of asking
+        # which account is its own answers another one, and the peer is still the one the kernel reports.
         elsewhere = root / "elsewhere"
         elsewhere.mkdir()
-        (elsewhere / SOCKET.name).write_text(product.replace("geteuid()", "(geteuid() + 1)"))
+        (elsewhere / "Account.swift").write_text(ANOTHER_ACCOUNT)
         cls.other_accounts = elsewhere / NAME
-        subprocess.run(
-            ["swiftc", "-module-cache-path", root / "cache", elsewhere / SOCKET.name, main, "-o", cls.other_accounts], check=True
-        )
+        subprocess.run([*compile_swift, elsewhere / "Account.swift", main, "-o", cls.other_accounts], check=True)
 
     @classmethod
     def tearDownClass(cls):
