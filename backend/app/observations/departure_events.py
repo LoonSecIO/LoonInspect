@@ -33,7 +33,6 @@ from app.core.outbox import enqueue_event, enqueue_events
 from app.core.runs import event_time, get_run, run_meta
 from app.core.wire import ENVELOPE, envelope, instance_label
 from app.core.wire_vocabulary import DEPARTURE_EVENT_TYPE, RETURNED_EVENT_TYPE
-from app.mdm.jamf.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.models.schema import (
     Device,
     DeviceExtensionAttribute,
@@ -43,6 +42,7 @@ from app.models.schema import (
     ObservationSpan,
     SubjectDeparture,
 )
+from app.observations.contract import SUBJECT_COMPUTER, SUBJECT_COMPUTER_GROUP, SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION
 from app.observations.departure import DEPARTURE_TAIL_DAYS, CensusVerdict, left_the_fleet, still_gone_under_this_id
 from app.schemas.payload import WIRE_SCHEMA_VERSION
 

@@ -14,9 +14,7 @@ from app.core.vuln_selection import CorpusSelectionRefused
 from app.mdm.census import _log_collapsed_departures
 from app.mdm.concurrency import IngestBusy
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.factory import get_mdm_client
-from app.mdm.jamf.errors import computer_read_error, network_cause, refused_value_error
-from app.mdm.jamf.inventory import capture_aperture, log_unanswered, note_unanswered
+from app.mdm.factory import get_mdm_client, log_unanswered_sections, network_cause, read_computer, refresh_failure
 from app.mdm.service import ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
 from app.observations.ledger import ensure_aperture
@@ -51,10 +49,9 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 client = get_mdm_client(connection)
                 await db.commit()
                 async with client.http() as http:
-                    aperture = await capture_aperture(
-                        client, http, sections=sections, quarantined_extension_attributes=quarantine
+                    aperture, raw = await read_computer(
+                        client, http, quote(external_id, safe=""), sections=sections, quarantine=quarantine
                     )
-                    raw = await client.fetch_computer_detail(http, quote(external_id, safe=""))
                 if str(raw.get("id", "")) != external_id:
                     raise DeviceRefreshError(502, "Jamf returned a different computer. No inventory was updated.")
                 await beat(db, run)
@@ -69,7 +66,7 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                     quarantined_extension_attributes=quarantine,
                 )
                 await _log_collapsed_departures(db, run, collapsed)
-                await log_unanswered(db, run, note_unanswered({}, raw, sections))
+                await log_unanswered_sections(db, run, raw, sections)
         except asyncio.CancelledError:
             await db.rollback()
             reloaded = await db.get(Run, job_id)
@@ -95,11 +92,7 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 # Not Jamf's: the selected intelligence this read binds first (#932). Its own
                 # sentence and status, as every other route answers it.
                 error = DeviceRefreshError(503, str(exc))
-            elif refused := refused_value_error(exc, jamf_id=external_id):
-                # A value of this Mac's the database would not store: the connection is fine, and a
-                # retry reads the same value. Say which value and where in Jamf Pro it is.
-                error = DeviceRefreshError(502, refused)
-            elif said := computer_read_error(exc):
+            elif said := refresh_failure(exc, jamf_id=external_id):
                 error = DeviceRefreshError(502, said)
             elif isinstance(exc, IngestBusy):
                 error = DeviceRefreshError(502, str(exc))
