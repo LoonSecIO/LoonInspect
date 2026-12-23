@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.database import bound_tenant_id, session_for_tenant
@@ -160,6 +160,11 @@ async def work_event(
         values["started_at"] = at
     statement = insert(Work).values(**values)
     changes = {k: statement.excluded[k] for k in ("outcome", "reason", "finished_at", "started_at") if k in values}
+    # At receipt an Automatic job has no service. Attribute it when one is
+    # selected and never overwrite that snapshot on a later retry or edit.
+    if config is not None and feature == "inventory_summary" and provider != "automatic":
+        for key in ("provider", "service_id", "service_label", "service_kind"):
+            changes[key] = case((Work.provider == "automatic", statement.excluded[key]), else_=getattr(Work, key))
     if requested:
         changes["requested"] = statement.excluded.requested
     await db.execute(statement.on_conflict_do_update(index_elements=["id"], set_=changes))
