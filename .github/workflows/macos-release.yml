@@ -131,6 +131,46 @@ jobs:
           LOONINSPECT_REQUIRE_SPARKLE: '1'
           LOONINSPECT_BUILT_APP: macos/build/LoonInspect.app
         run: python3 macos/tests/test_in_app_update_sparkle.py
+      # For the job below, which opens it on a macOS the app supports. Ad-hoc signed: it is not for anyone to install.
+      - name: Hand on the app just built
+        if: github.event_name == 'pull_request'
+        run: ditto -c -k --keepParent macos/build/LoonInspect.app "$RUNNER_TEMP/built-app.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: built-app-for-ci
+          path: ${{ runner.temp }}/built-app.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  supported-macos:
+    # Pull requests only, with no secret and no environment, and no release waits for it (#1165). The job above runs
+    # on macos-15, where a release is built and where the app does not open: it needs macOS 26. This one is a macOS
+    # the app supports, with the release's Xcode, and a window session, which the window checks need.
+    name: The Mac app on macOS 26
+    needs: scripts
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the release's Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          sw_vers
+          swift --version
+      - run: bash macos/tests/run-shell-tests.sh
+      - run: python3 macos/tests/window/run.py --source-dir .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built-app-for-ci
+          path: ${{ runner.temp }}
+      - name: Open the app just built, twice, and stop it
+        run: |
+          ditto -x -k "$RUNNER_TEMP/built-app.zip" "$RUNNER_TEMP/built"
+          macos/tests/open-built-app.sh "$RUNNER_TEMP/built/LoonInspect.app"
 
   notarize:
     name: Build, sign and notarize

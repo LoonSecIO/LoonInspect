@@ -121,9 +121,19 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn(given, web)
         self.assertIn("persist-credentials: false", web)
 
+    def test_the_job_that_opens_the_app_is_given_nothing_and_no_release_waits_for_it(self) -> None:
+        found = jobs()
+        opens = found["supported-macos"]
+        self.assertIn("    if: github.event_name == 'pull_request'\n", opens)
+        for given in ("secrets.", "environment:", "permissions:", "github.token"):
+            self.assertNotIn(given, opens)
+        for name in ("notarize", "update-feed", "draft", "published"):
+            self.assertNotIn("supported-macos", found[name])
+            self.assertNotIn("built-app-for-ci", found[name])
+
     def test_no_other_job_builds_it_and_each_mac_build_takes_it(self) -> None:
         found = jobs()
-        self.assertEqual(sorted(found), ["draft", "notarize", "published", "scripts", "update-feed", "web"])
+        self.assertEqual(sorted(found), ["draft", "notarize", "published", "scripts", "supported-macos", "update-feed", "web"])
         for name in found.keys() - {"web"}:
             for word in ("setup-node", "npm ci", "npm run", "npm install", " cache:", "web-build.sh make"):
                 self.assertNotIn(word, found[name], name)

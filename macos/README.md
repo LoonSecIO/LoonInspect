@@ -206,6 +206,13 @@ same commit and hands on as the workflow artifact `web-app`. It is run by hand, 
 gh workflow run "macOS release" --ref main -f tag=v1.2.0
 ```
 
+A pull request that touches the Mac app runs the same workflow with no release credentials. One job
+builds the app on `macos-15`, as a release is built, and hands it to another on `macos-26`, since
+the app opens on no older macOS. That job runs the shell and window checks with the release's Xcode,
+then opens the app just built, twice and without a window, and stops it
+(`macos/tests/open-built-app.sh`, which refuses to run on a Mac that is not a hosted runner). No
+release waits for it.
+
 The repository admin reads the draft and publishes it. Publishing creates the tag at that
 commit and starts [Release](../.github/workflows/release.yml), which tags and copies the
 container images. The order is the point: this repository's releases are immutable, so a
