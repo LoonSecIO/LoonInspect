@@ -117,11 +117,12 @@ async def test_wait_reason_and_deadline_follow_only_the_corresponding_job(summar
 
 async def test_every_queued_summary_names_the_paused_service_and_its_error(summary_db):
     from app.api.device_history import summary_for
-    from app.models.schema import DeviceHistoryPoint, InventorySummaryJob
+    from app.models.schema import AIProviderConfig, DeviceHistoryPoint, InventorySummaryJob
     from app.summaries import dispatch
-    from tests.test_summary_dispatch import target
+    from app.summaries.eligibility import eligible_targets
 
     db, _ = summary_db
+    (target,) = await eligible_targets(db)
     clock = datetime.now(UTC)
     jobs = [
         InventorySummaryJob(
@@ -142,16 +143,26 @@ async def test_every_queued_summary_names_the_paused_service_and_its_error(summa
     await db.flush()
     queued, manual = (DeviceHistoryPoint(source_id=job.source_id, summary_status="pending") for job in jobs)
     assert (await summary_for(db, queued))["reason"] is None
-    dispatch.record_fault(jobs[0], target(), clock, "http_status")
+    dispatch.record_fault(jobs[0], target, clock, "http_status")
     # No worker has looked at this job yet. It waits for the same service as the head of the queue.
     waiting = await summary_for(db, queued)
     assert (waiting["status"], waiting["reason"]) == ("pending", "waiting_for_paused_service")
-    assert (waiting["provider"], waiting["cause"]) == ("openai_compatible", "http_status")
+    assert (waiting["provider"], waiting["cause"]) == ("apple_fm", "http_status")
     assert waiting["expiresAt"] == jobs[0].expires_at
     untouched = await summary_for(db, manual)
     assert (untouched["reason"], untouched["cause"]) == (None, None)
-    dispatch.record_answer(jobs[0], target())
-    assert (await summary_for(db, queued))["reason"] is None
+    # A retry that can only go back to another card is not waiting for this one.
+    jobs[0].correlation = {"automaticRoute": "elsewhere", "automaticCard": "another card"}
+    await db.flush()
+    assert (await summary_for(db, queued))["cause"] is None
+    jobs[0].correlation, jobs[0].reason = {}, "waiting_for_paused_service"
+    # The administrator corrects the card. It must not be blamed for the rest of the pause.
+    card = await db.scalar(select(AIProviderConfig))
+    card.updated_at = clock + timedelta(seconds=10)
+    await db.flush()
+    corrected = await summary_for(db, queued)
+    assert (corrected["reason"], corrected["cause"]) == ("waiting_for_service", None)
+    dispatch.record_answer(jobs[0], target)
 
 
 @pytest.mark.parametrize("waiting", [True, False], ids=["no-free-service", "never-picked-up"])

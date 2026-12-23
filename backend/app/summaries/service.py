@@ -444,12 +444,11 @@ async def _work_one(tenant_id, answered, transport):
         if as_utc(job.expires_at) <= clock:
             # Preserve the last wait for history and later imports before
             # finish records the common expiry outcome in the queue and metrics.
-            if job.automatic and job.reason in (None, dispatch.WAITING, dispatch.PAUSED):
+            if job.automatic and job.status == "pending" and job.reason in (None, dispatch.WAITING, dispatch.PAUSED):
                 # Most of a long queue ends without a worker ever reaching it. A paused service
                 # explains those as much as the few at its head.
-                fault = dispatch.paused_service(job.tenant_id, clock)
-                if fault or job.reason == dispatch.PAUSED:
-                    waited = {"expiredWaitingForPausedService": True, "pausedProvider": fault.provider if fault else None}
+                if fault := await dispatch.paused_service(db, job, clock):
+                    waited = {"expiredWaitingForPausedService": True, "pausedProvider": fault.provider}
                 else:
                     waited = {"expiredWaitingForService": True} if job.reason else {}
                 job.correlation = {**job.correlation, **waited}

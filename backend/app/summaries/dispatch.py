@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 
 from app.ai import host_detect
+from app.core.ai_configs import list_configs
 from app.core.ai_usage import queue_event
 from app.core.auth import as_utc
 from app.models.schema import InventorySummaryJob as Job
@@ -36,6 +37,7 @@ class Fault(NamedTuple):
     pause: timedelta
     provider: str
     reason: str
+    card: str
 
 
 # The same kind of hint. By route, so an edited card starts afresh. Device history reads it too, in this
@@ -67,7 +69,8 @@ def record_fault(job, target, clock, reason):
     pause = min(2 * last.pause, _LONGEST_PAUSE) if last else _REFUSAL_COOLDOWN
     while len(_faulty) >= _MAX_COOLDOWNS:
         del _faulty[next(iter(_faulty))]
-    _faulty[key] = Fault(clock + pause, pause, target.provider.value, reason)
+    provider = target.provider.value
+    _faulty[key] = Fault(clock + pause, pause, provider, reason, _card(provider, target.config))
     return pause
 
 
@@ -80,9 +83,21 @@ def paused(job, target, clock):
     return fault is not None and clock < fault.until
 
 
-def paused_service(tenant_id, clock):
-    """The service this tenant's queue is waiting out, the latest to fail if there are two, or None."""
-    return next((f for (tenant, _), f in reversed(_faulty.items()) if tenant == tenant_id and clock < f.until), None)
+async def paused_service(db, job, clock):
+    """The service this queued job is waiting out, the latest to fail if there are two, or None.
+
+    Only a card as it is saved now counts: a corrected or removed one must not be blamed for the rest
+    of its pause. A retry that can only go back to its own service waits for no other.
+    """
+    unsent = job.attempts and job.correlation.get("refusedAttempts") == job.attempts
+    own = None if unsent else job.correlation.get("automaticCard")
+    faults = [f for (tenant, _), f in reversed(_faulty.items()) if tenant == job.tenant_id and clock < f.until]
+    if own:
+        faults = [fault for fault in faults if fault.card == own]
+    if not faults:
+        return None
+    saved = {_card(config.provider, config) for config in await list_configs(db)}
+    return next((fault for fault in faults if fault.card in saved), None)
 
 
 def _cooling(job, target, clock):
