@@ -121,7 +121,7 @@ async def test_every_queued_summary_names_the_paused_service_and_its_error(summa
     from app.summaries import dispatch
     from tests.test_summary_dispatch import target
 
-    db, tenant = summary_db
+    db, _ = summary_db
     clock = datetime.now(UTC)
     jobs = [
         InventorySummaryJob(
