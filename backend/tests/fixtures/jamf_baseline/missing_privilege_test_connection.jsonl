@@ -1,0 +1,2 @@
+{"result": ["test connection", "with Read Computers", 200, {"success": true, "message": "Connected — received a short-lived access token.", "detail": "{\n  \"token_type\": \"Bearer\",\n  \"expires_in\": 179\n}"}]}
+{"result": ["test connection", "without Read Computers", 200, {"success": true, "message": "Connected — received a short-lived access token.", "detail": "{\n  \"token_type\": \"Bearer\",\n  \"expires_in\": 179\n}"}]}
