@@ -63,6 +63,8 @@ export interface HistoryDetail extends HistoryPoint {
     status: string;
     text: string | null;
     provider: string | null;
+    model?: string | null;
+    expiresAt?: string | null;
     reason: string | null;
   };
 }

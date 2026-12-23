@@ -8,11 +8,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
 import { DeviceHistoryCard } from "@/features/devices/DeviceHistoryCard";
 import type { HistoryDetail, HistoryPage, PreviousRead } from "@/features/devices/history";
-import { historyEnglish as copy } from "@/features/devices/historyCopy";
+import { historyEnglish as copy, historyGerman } from "@/features/devices/historyCopy";
 
+const language = vi.hoisted(() => ({ locale: "en" }));
 vi.mock("@/i18n/LocaleContext", async () => {
-  const { en: t } = await import("@/i18n/en");
-  return { useLocale: () => ({ t, locale: "en" }) };
+  const { en } = await import("@/i18n/en");
+  const { de } = await import("@/i18n/de");
+  return { useLocale: () => ({ t: language.locale === "de" ? de : en, locale: language.locale }) };
 });
 vi.mock("@/features/auth/store", () => ({ useAuthStore: (pick: (s: object) => unknown) => pick({ user: { id: "a1", tenant: { id: "t1" } } }) }));
 const api = vi.hoisted(() => ({ loadHistory: vi.fn(), loadHistoryPoint: vi.fn(), loadPreviousValue: vi.fn() }));
@@ -30,20 +32,73 @@ const OBSERVED = new Date("2026-11-10T12:00:00Z").toLocaleString("en");
 const mouse = { pointerType: "mouse" };
 
 const settle = async () => { for (let i = 0; i < 2; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 0))); };
-async function open(answer: PreviousRead | Error) {
+async function open(answer: PreviousRead | Error, summary?: HistoryDetail["summary"]) {
   api.loadHistory.mockImplementation(async (_: number, page: number) => PAGES[page]);
-  api.loadHistoryPoint.mockImplementation(async (_: number, id: string) => detail(id));
+  api.loadHistoryPoint.mockImplementation(async (_: number, id: string) => summary ? { ...detail(id), summary } : detail(id));
   api.loadPreviousValue.mockImplementation(async () => { if (answer instanceof Error) throw answer; return answer; });
   render(<MemoryRouter><DeviceHistoryCard deviceId={7} /></MemoryRouter>);
   await settle();
-  return screen.getByRole("button", { name: /^FileVault: Enabled\./ });
+  return screen.getByRole("button", { name: language.locale === "de" ? /^FileVault: Aktiviert\./ : /^FileVault: Enabled\./ });
 }
 const shown = (value: HTMLElement) => document.getElementById(value.getAttribute("aria-controls") ?? "")?.textContent ?? null;
 const action = () => screen.queryByRole("button", { name: copy.previous.select });
 // A press as WebKit (Safari, iOS) makes it: it focuses no button, so unless the mousedown is prevented it clears focus first.
 const press = async (el: HTMLElement) => { if (fireEvent.mouseDown(el)) act(() => (document.activeElement as HTMLElement).blur()); fireEvent.click(el); await settle(); };
 afterEach(cleanup);
-afterEach(() => vi.clearAllMocks());
+afterEach(() => { language.locale = "en"; vi.clearAllMocks(); });
+
+describe("device summary attribution and queue state (#1240)", () => {
+  it("keeps the original service and model visible on a reused answer", async () => {
+    await open(FOUND, { status: "cached", provider: "apple_fm", model: "system", text: "A change.", reason: null });
+    expect(screen.getByText("system").parentElement?.textContent).toContain("Reused summary · Apple FM · system");
+  });
+
+  it("has German words for every reason it explains in English", () => {
+    expect(Object.keys(historyGerman.summaryReasons).sort()).toEqual(Object.keys(copy.summaryReasons).sort());
+  });
+
+  it("names the service that failed, and none for work no service took", async () => {
+    await open(FOUND, { status: "failed", provider: "openai_compatible", text: null, reason: "http_status" });
+    const refused = (_: string, el: Element | null) => el?.tagName === "P" && !!el.textContent?.includes(copy.summaryReasons.http_status);
+    expect(screen.getByText(refused).textContent).toContain("· OpenAI-compatible");
+    cleanup();
+    await open(FOUND, { status: "failed", provider: "automatic", text: null, reason: "http_status" });
+    expect(screen.getByText(refused).textContent).not.toContain("·");
+  });
+
+  it("does not guess a missing service or model on a legacy answer", async () => {
+    await open(FOUND, { status: "completed", provider: null, text: "A change.", reason: null });
+    expect(screen.getByText(copy.advisory).textContent).toBe(copy.advisory);
+  });
+
+  it.each([
+    ["en", "pending", "waiting_for_service"],
+    ["de", "pending", "waiting_for_service"],
+    ["en", "dropped", "expired"],
+    ["de", "dropped", "expired"],
+    ["en", "dropped", "expired_waiting_for_service"],
+    ["de", "dropped", "expired_waiting_for_service"],
+    ["en", "pending", "waiting_for_paused_service"],
+    ["de", "pending", "waiting_for_paused_service"],
+    ["en", "dropped", "expired_waiting_for_paused_service"],
+    ["de", "dropped", "expired_waiting_for_paused_service"],
+    ["en", "dropped", "capacity"],
+  ] as const)("explains %s %s %s with a link to evidence", async (locale, status, reason) => {
+    language.locale = locale;
+    const words = locale === "de" ? historyGerman : copy;
+    const expiresAt = reason === "capacity" ? null : "2026-11-10T13:00:00Z";
+    await open(FOUND, { status, reason, expiresAt, text: null, provider: "automatic", model: "unconfirmed" });
+    const line = screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(words.summaryReasons[reason]));
+    expect(line.querySelector("time")?.dateTime ?? null).toBe(expiresAt);
+    if (reason.startsWith("expired_waiting_for")) {
+      expect(line.textContent).not.toContain(words.summaryReasons.expired);
+      expect(line.textContent).not.toContain(words.summaryReasons.waiting_for_service);
+      expect(line.textContent).not.toContain(words.summaries.dropped);
+    }
+    expect(screen.getByRole("link", { name: words.evidence }).getAttribute("href")).toContain("spanId=s");
+    expect(screen.queryByText("unconfirmed")).toBeNull();
+  });
+});
 
 describe("the previous different value of a Device history value (#617)", () => {
   it("opens on hover, stays open while the pointer travels onto its action, and the action selects that state on its page and focuses its dot", async () => {

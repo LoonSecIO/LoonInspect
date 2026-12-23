@@ -17,6 +17,8 @@ from app.models.schema import InventorySummaryJob as Job
 from app.summaries.evidence import digest
 
 WAITING = "waiting_for_service"
+# The same wait, while a service that could otherwise take the job is paused after an error.
+PAUSED = "waiting_for_paused_service"
 _TRANSIENT = ("overload", "timeout", "unreachable")
 _REFUSAL_COOLDOWN = timedelta(seconds=30)
 _MAX_COOLDOWNS = 1024
@@ -61,8 +63,12 @@ def record_answer(job, target):
     _faulty.pop((job.tenant_id, _route(target)), None)
 
 
+def paused(job, target, clock):
+    return clock < _faulty.get((job.tenant_id, _route(target)), (clock,))[0]
+
+
 def _cooling(job, target, clock):
-    if clock < _faulty.get((job.tenant_id, _route(target)), (clock,))[0]:
+    if paused(job, target, clock):
         return True
     key = (job.tenant_id, target.address)
     until = _refused_until.get(key)
@@ -169,11 +175,15 @@ async def choose_target(db, job, targets, clock, *, refused=None, unsent=False):
     return None
 
 
-async def defer_job(db, job, clock):
-    """Leave attempts and source deadline intact. Count one wait per transition."""
+async def defer_job(db, job, clock, targets=()):
+    """Leave attempts and source deadline intact. Count one wait per transition.
+
+    `targets` are the services the job could have used. If one is paused, the wait says so: an
+    administrator told only that every service is busy would never look for a rejected key.
+    """
     job.status = "pending"
     job.next_attempt_at = min(as_utc(job.expires_at), clock + timedelta(seconds=5))
-    if job.reason != WAITING:
-        job.reason = WAITING
-        await queue_event(db, job.provider, "waiting", clock, work_id=job.id, reason=WAITING, deadline_at=job.expires_at)
+    waiting, job.reason = job.reason in (WAITING, PAUSED), PAUSED if any(paused(job, t, clock) for t in targets) else WAITING
+    if not waiting:
+        await queue_event(db, job.provider, "waiting", clock, work_id=job.id, reason=job.reason, deadline_at=job.expires_at)
     await db.commit()
