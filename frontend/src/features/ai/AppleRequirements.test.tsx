@@ -296,7 +296,7 @@ describe("the Apple card in Settings", () => {
     await screen.findByText(/has not been measured/);
     expect(button("Send").disabled).toBe(true);
     fireEvent.click(button("Check requirements"));
-    expect((await screen.findByRole("status", { name: "" })).textContent).toBe("Measuring the context window…");
+    expect((await screen.findByText("Measuring the context window…")).getAttribute("role")).toBe("status");
     expect(button("Check requirements").disabled).toBe(true);
     expect(calls(CHECK)[0][1]).toEqual({ method: "POST" });
     await act(async () => { finish(met); await pending; });

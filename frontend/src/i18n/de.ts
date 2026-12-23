@@ -2947,12 +2947,14 @@ export const de: Translations = {
     verifiedContextHelp: "Gib das aktive Limit an, das du für diese Basis-URL, diesen Hostzugriff und dieses Modell geprüft hast. Das Limit gilt, wenn das gewählte Modell keine Kontextgröße meldet.",
     reasoningEffort: "Denkaufwand",
     reasoningDefault: "Standard des Endpunkts",
+    reasoningDefaultHelp: "„Standard des Endpunkts“ sendet keine Vorgabe zum Denkaufwand, daher gilt die Standardstufe des Modells. Sie ist je nach Modell verschieden.",
     prompt: "Prompt",
     promptDefault: "Erzähl mir einen Witz.",
     send: "Senden",
     sending: "Sendet…",
     sendBlocked: "Senden setzt das Flag, die Einwilligung, system:write und ausgefüllte Felder voraus.",
     sendFailed: "Die Anfrage konnte nicht gesendet werden.",
+    resultBelow: (outcome: string) => `${outcome}. Einzelheiten stehen unten.`,
     resultHeading: "Antwort",
     outcome: {
       answered: "Beantwortet",
@@ -2982,6 +2984,7 @@ export const de: Translations = {
     keySaved:
       "Ein Schlüssel ist gespeichert – leer lassen, um ihn zu behalten. Senden und Modelle laden verwenden nur einen hier eingegebenen Schlüssel.",
     savedPill: "Gespeichert",
+    savedBy: (when: string, who: string | null) => (who ? `Gespeichert am ${when} von ${who}` : `Gespeichert am ${when}`),
     save: "Speichern",
     saving: "Wird gespeichert…",
     saveBlocked: "Speichern setzt das Flag, system:write, eine Basis-URL und ein Modell voraus.",
