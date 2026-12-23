@@ -39,7 +39,7 @@ backend/
     ├── baseline/           # Compliance baseline rules (docs/baseline-rules.yml) and the evidence report
     ├── ai/                 # The AI layer: providers, the bounded adapter door, the two prompt slots
     └── mdm/                # Jamf sync and diff logic
-        ├── factory.py      # Builds a JamfClient from a connection's stored credentials
+        ├── factory.py      # Builds a JamfClient from a connection's stored credentials; api/connections.py and api/routes.py reach jamf/ only through it
         ├── collections.py  # What to read and when: the rows the minute tick claims
         ├── service.py      # Orchestrates one connection's sync: diffs inventory, then hands off to core's hashing and streaming
         ├── jamf/           # Jamf API client and payload normalizers
