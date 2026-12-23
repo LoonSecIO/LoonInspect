@@ -16,8 +16,9 @@ let ctl = bin + "/looninspectctl"
 let mgmt = bin + "/looninspect-mgmt"
 let gate = volume + "/private/var/run/io.loonsec.looninspect.maintenance"
 let package = "io.loonsec.looninspect.managed"
-/// How long a reservation is taken at its word. Installer needs seconds between the package's two scripts, so one
-/// this old was left by an installation that ended between them. The app holds the same number (its main.swift).
+/// How long a reservation is taken at its word, counted while the Mac is awake: an installation sleeps with it.
+/// Installer needs seconds between the package's two scripts, so one this old was left by an installation that
+/// ended between them. The app holds the same number (its main.swift).
 let strandedAfter: TimeInterval = 30 * 60
 
 /// A payload as inspect() found it: its path, and the file that path named when it was checked.
@@ -85,6 +86,10 @@ func inspect(_ expected: String?, partial: Bool = false) throws -> [Checked] {
 }
 
 func stopped() throws {
+    if try running() { throw Failure("LoonInspect or a bundled service is running. Save work and quit in every session, then retry.", 75) }
+}
+
+func running() throws -> Bool {
     // Full executable paths also catch orphaned Python, PostgreSQL and update processes.
     guard let output = try? run("/bin/ps", ["-axww", "-o", "comm="]) else {
         throw Failure("Cannot check all sessions. Check process visibility and retry.", 75)
@@ -92,8 +97,9 @@ func stopped() throws {
     let paths = String(decoding: output, as: UTF8.self).split(separator: "\n")
     guard !paths.isEmpty else { throw Failure("Cannot check sessions. Check process visibility and retry.", 75) }
     for path in paths where path == "LoonInspect" || path.hasSuffix("/LoonInspect") || path.contains("/LoonInspect.app/Contents/") {
-        throw Failure("LoonInspect or a bundled service is running. Save work and quit in every session, then retry.", 75)
+        return true
     }
+    return false
 }
 
 func begin() throws {
@@ -112,8 +118,8 @@ func end() throws {
 /// One dated in the future stays, since this Mac's clock then says nothing about its age.
 func stranded() -> stat? {
     var s = stat()
-    guard lstat(gate, &s) == 0, s.st_uid == owner, s.st_mode & S_IFMT == S_IFDIR, s.st_mode & 0o022 == 0,
-          Date().timeIntervalSince1970 - TimeInterval(s.st_mtimespec.tv_sec) >= strandedAfter else { return nil }
+    guard lstat(gate, &s) == 0, s.st_uid == owner, s.st_mode & S_IFMT == S_IFDIR, s.st_mode & 0o022 == 0, let woke = lastWake(),
+          Date().timeIntervalSince1970 - max(TimeInterval(s.st_mtimespec.tv_sec), woke) >= strandedAfter else { return nil }
     return s
 }
 
@@ -294,11 +300,15 @@ func main(_ args: [String]) throws {
         try begin()
         do { try preflight() } catch { try end(); throw error }
     case ["finish"]:
+        guard try exists(gate) else {
+            throw Failure("This installation's maintenance reservation is gone: it took so long that another attempt released it. Check the installer log for both, quit LoonInspect in every session, then install this package again.")
+        }
         try protected(gate, directory: true)
         try releasingGate {
             _ = try inspect(packageBuild)
-            // Nothing opens under a fresh reservation. After half an hour the app takes one for stranded.
-            do { try stopped() } catch {
+            // LoonInspect opens past a reservation only once it is this old. Under a younger one, a process of its
+            // name is a launch that was refused, still showing why.
+            if stranded() != nil, try running() {
                 throw Failure("The files are installed, but LoonInspect was opened while they were being replaced. Quit it in every session, then install this package again.", 75)
             }
         }

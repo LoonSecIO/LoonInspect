@@ -1,10 +1,12 @@
 import AppKit
 
 /// Minutes since an installation that never finished reserved maintenance, when this app may open past it (#1116):
-/// after half an hour, which no installation needs, and only if every file of this app is as it was signed.
-/// The number is strandedAfter's in macos/mgmt/main.swift. Anything that cannot be told is a reservation that holds.
+/// after half an hour with the Mac awake, which no installation needs, and only if every file of this app is as it
+/// was signed. Both are the rule of macos/mgmt/main.swift. Anything that cannot be told is a reservation that holds.
 func strandedMinutes(_ gate: stat) -> Int? {
-    let age = Date().timeIntervalSince1970 - TimeInterval(gate.st_mtimespec.tv_sec)
+    var woke = timeval(), size = MemoryLayout<timeval>.size
+    guard sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0 else { return nil }
+    let age = Date().timeIntervalSince1970 - TimeInterval(max(gate.st_mtimespec.tv_sec, woke.tv_sec))
     guard gate.st_uid == 0, gate.st_mode & S_IFMT == S_IFDIR, gate.st_mode & 0o022 == 0, age >= 30 * 60 else { return nil }
     var running: SecCode?, onDisk: SecStaticCode?
     guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
@@ -15,7 +17,8 @@ func strandedMinutes(_ gate: stat) -> Int? {
 }
 
 // The installer places this gate before checking every session. A new process either
-// sees the gate here or is already visible to the check. Never start services under it.
+// sees the gate here or is already visible to the check. Never start services under it,
+// unless the installation that placed it is long gone.
 var maintenance = stat()
 let looked = lstat("/private/var/run/io.loonsec.looninspect.maintenance", &maintenance), reason = errno
 let openedPast = looked == 0 ? strandedMinutes(maintenance) : nil
@@ -37,13 +40,13 @@ MCPCommand.handleIfRequested()
 // LoonInspect.app's entry point. `--headless` does everything the app does except the window
 // (start, health, the same stop on SIGTERM or SIGINT), for testing from a terminal.
 let supervisor = Supervisor()
-if let openedPast {
-    supervisor.log.info("opened past a maintenance reservation made \(openedPast) minutes ago: an installation or removal "
-        + "of LoonInspect started then and did not finish. Every file of this app is as it was signed. The next "
-        + "managed installation releases the reservation, and so does a restart (docs/troubleshooting.md §53)")
-}
 // A closed stderr pipe must not kill the shell and orphan its children; the write just fails.
 signal(SIGPIPE, SIG_IGN)
+if let openedPast {
+    supervisor.log.info("opened past a maintenance reservation \(openedPast) minutes old: an installation or removal "
+        + "of LoonInspect began and did not finish. Every file of this app is as it was signed. The next "
+        + "managed installation releases the reservation, and so does a restart (docs/troubleshooting.md §53)")
+}
 
 // Start only in an app session. The CLI reads an activity summary, never the shell token or run list.
 let inventoryListener = InventorySocket.serve {

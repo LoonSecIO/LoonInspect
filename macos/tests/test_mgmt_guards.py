@@ -34,14 +34,20 @@ SESSIONS_RULE = (
 )
 NAME = f"TestLIMgmt{os.getpid()}"
 
-# test_mgmt.py's fixture Platform, with four additions: codesign's arguments are kept, ps can fail,
-# ps can be the real one, and ps can give the app's name to another entry after the app was checked.
+# test_mgmt.py's fixture Platform, with five additions: codesign's arguments are kept, ps can fail,
+# ps can be the real one, ps can give the app's name to another entry after the app was checked, and the
+# time the Mac last woke is a file.
 FIXTURE = r'''
 import Darwin
 import Foundation
 let volume = FileManager.default.currentDirectoryPath
 let owner = getuid()
 let systemMajor = 26
+// "never slept", or what this file holds: a time, or nothing when it cannot be read.
+func lastWake() -> TimeInterval? {
+    guard let woke = FileManager.default.contents(atPath: volume + "/last-wake") else { return 0 }
+    return TimeInterval(String(decoding: woke, as: UTF8.self))
+}
 func real(_ path: String, _ args: [String]) throws -> Data {
     let task = Process(), pipe = Pipe()
     task.executableURL = URL(fileURLWithPath: path)
@@ -180,7 +186,7 @@ class Volume:
         found = {}
         for path in sorted(self.root.rglob("*")):
             name = str(path.relative_to(self.root))
-            if name in ("processes", "codesign.log", "real-ps", "ps-fails", "wrong-signature"):
+            if name in ("processes", "codesign.log", "real-ps", "ps-fails", "wrong-signature", "last-wake"):
                 continue
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode):
@@ -243,7 +249,7 @@ class FinishThatFails(unittest.TestCase):
     def test_a_finish_nobody_began_is_refused_and_reserves_nothing(self):
         volume = Volume(self)
         volume.install(BUILD)
-        volume.check("finish", 65, "Missing or unmanaged path")
+        volume.check("finish", 65, "This installation's maintenance reservation is gone:")
         self.assertFalse(volume.gate.exists())
         # A file where the gate folder belongs is not the installer's reservation either.
         volume.gate.write_text("planted")
@@ -302,6 +308,23 @@ class InterruptedInstallation(unittest.TestCase):
         volume.gate.chmod(0o777)
         volume.check("prepare-update", 75, "Maintenance already in progress.")
         self.assertTrue(volume.gate.is_dir())
+        volume.gate.rmdir()
+        volume.gate.write_text("")
+        os.utime(volume.gate, (0, 0))
+        volume.check("prepare-update", 75, "Maintenance already in progress.")
+        self.assertTrue(volume.gate.is_file())
+
+    def test_the_half_hour_is_counted_while_the_mac_is_awake(self):
+        # A laptop closed in the middle of an installation wakes with it still under way.
+        volume = Volume(self)
+        volume.install(BUILD)
+        woke = volume.root / "last-wake"
+        for awake, code in (("", 75), (str(time.time() - 60), 75), (str(time.time() - 31 * 60), 0)):
+            with self.subTest(last_wake=awake):
+                self.left(volume, 10 * 60)
+                woke.write_text(awake)
+                volume.check("prepare-update", code)
+                self.assertIs(volume.gate.exists(), code == 75)
 
     def test_the_same_package_repairs_what_it_left_before_its_receipt(self):
         for name, receipt in (("over an earlier build", "10601.9.1"), ("on a Mac with none", None)):
@@ -317,6 +340,16 @@ class InterruptedInstallation(unittest.TestCase):
                 volume.check("begin")
                 volume.check("finish")
                 self.assertFalse(volume.gate.exists())
+        # It can stop before every file is there. With none there, there is nothing to vouch for.
+        volume = Volume(self)
+        volume.install(BUILD, receipt=False)
+        volume.receipt.write_bytes(plistlib.dumps({"pkg-version": "10601.9.1"}))
+        volume.ctl.unlink()
+        volume.check("begin")
+        volume.gate.rmdir()
+        shutil.rmtree(volume.app)
+        volume.mgmt.unlink()
+        volume.check("begin", 65, "Missing ")
 
     def test_what_is_not_wholly_this_package_is_still_refused(self):
         volume = Volume(self)
@@ -334,13 +367,28 @@ class InterruptedInstallation(unittest.TestCase):
                 mend()
         volume.check("begin")
 
-    def test_an_app_opened_while_it_was_being_replaced_fails_the_installation(self):
+    def test_a_launch_refused_during_an_installation_does_not_fail_it(self):
+        # The refusal stays on the screen until somebody closes it, and the process with it.
         volume = Volume(self)
         volume.check("begin")
         volume.install(BUILD, receipt=False)
         (volume.root / "processes").write_text(self.OPEN)
+        volume.check("finish")
+        self.assertFalse(volume.gate.exists())
+
+    def test_an_app_opened_past_the_reservation_fails_the_installation_it_ran_under(self):
+        volume = Volume(self)
+        volume.check("begin")
+        volume.install(BUILD, receipt=False)
+        self.left(volume, 31)
+        (volume.root / "processes").write_text(self.OPEN)
         volume.check("finish", 75, "LoonInspect was opened while they were being replaced.")
         self.assertFalse(volume.gate.exists())
+        # A session check that fails says so, and not that the app was opened.
+        self.left(volume, 31)
+        (volume.root / "ps-fails").touch()
+        volume.check("finish", 75, "Cannot check all sessions.")
+        (volume.root / "ps-fails").unlink()
         (volume.root / "processes").write_text("/sbin/launchd\n")
         volume.check("begin")
         volume.check("finish")

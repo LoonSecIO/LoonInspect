@@ -275,15 +275,17 @@ What the check answers: **Ran**. Through Installer: **Not walked.**
 1. The package's preinstall script reserves maintenance by making the folder
    `/private/var/run/io.loonsec.looninspect.maintenance`. If the folder is already there it exits
    75: *Cannot reserve maintenance. Check for another installer or an interrupted install before
-   retrying.*
+   retrying.* One [left behind](#when-a-step-refuses) more than 30 minutes ago is released first.
 2. It makes the preparation check, and one more that only the package can make. It refuses to go
    over a newer build with exit 65: *The installed build is newer. Select a newer LoonInspect PKG.*
    On any refusal it releases the reservation and nothing is replaced.
 3. While the reservation stands, LoonInspect refuses to open and says *LoonInspect cannot open
-   during maintenance*.
+   during maintenance*. It opens past one left behind for 30 minutes.
 4. The postinstall script checks ownership, permissions, code signatures, identifiers and signing
    team for the app and both tools. It compares only the app's `CFBundleVersion` with the package
-   build, then releases the reservation.
+   build, then releases the reservation. If the reservation was by then 30 minutes old and LoonInspect
+   is open, it exits 75 with the files in place: *LoonInspect was opened while they were being
+   replaced.* Install the same package again.
 
 Installer may report a script's refusal under an exit code of its own. §53, step 3, has an
 administrator look in `/var/log/install.log` for the package's identifier.
@@ -344,7 +346,8 @@ open the app as a standard user and look at their connections, history and colle
 
 The policy's log lists each computer that ran it, with the time, a status and the actions logged,
 and Jamf Pro cuts a log's output off at 25 KB
-([Viewing and Flushing Logs for a Policy][jamf-logs]). Each script prints one line. The
+([Viewing and Flushing Logs for a Policy][jamf-logs]). Each script prints one line, and
+the preparation check a second one when it releases a reservation. The
 Maintenance payload's inventory update ([Policy Payload Reference][jamf-payloads]) has the Mac's
 attributes read again once the policy has run.
 
@@ -417,7 +420,8 @@ Each tool prints one sentence and an exit status.
 | 77 | Not run as `root`. | step 2 |
 
 **A reservation left behind.** An installation interrupted between the package's two scripts leaves
-the reservation folder. For 30 minutes LoonInspect refuses to open and `prepare-update` answers 75:
+the reservation folder. For 30 minutes, counted while the Mac is awake, LoonInspect refuses to open
+and `prepare-update` answers 75:
 *Maintenance already in progress. Retry after the installer finishes.* From then on the policy's
 next run clears it by itself: `prepare-update`, or the package's own check, releases the
 reservation once LoonInspect is closed in every session, with this line in the log:
@@ -426,7 +430,8 @@ reservation once LoonInspect is closed in every session, with this line in the l
 
 People can open LoonInspect again after the same 30 minutes, if the interruption left the app whole.
 macOS writes the receipt last, so such a Mac can have the new app under the earlier receipt. `verify`
-then answers 65, and installing the same package again repairs it. **LoonInspect build** already
+then answers 65, and installing the same package again repairs it if the app is whole (§53, step 4,
+if it is not). **LoonInspect build** already
 reads the new build there, so the Mac leaves the install group unrepaired: find it by its failed
 policy run, not by the group. What the tools do: **Ran**, on fixtures. An installation interrupted
 on a real Mac: **Not walked.**

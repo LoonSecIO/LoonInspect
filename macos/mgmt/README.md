@@ -39,7 +39,8 @@ them, an example policy, and what has been run where.
    installed build and looks for running processes across sessions. New launches of this build
    wait for maintenance to finish by refusing to start. The postinstall check verifies the
    identities and signatures of the app and both tools. It checks the app's build against
-   the package build before releasing the reservation.
+   the package build before releasing the reservation, and that nobody opened the app past a
+   reservation taken for one left behind (exit 75: install again).
 4. After Installer completes, run `looninspect-mgmt verify` and compare `looninspectctl build`
    with the expected receipt version. Reopen as a standard user and check existing connections,
    history and collection. See [troubleshooting §53](../../docs/troubleshooting.md#mac-mgmt).
@@ -49,11 +50,11 @@ candidate requires users to quit manually. The coordinated save/defer prompt, po
 shutdown acknowledgement and multi-session validation remain in #1116.
 
 An installation that ends between the package's scripts leaves its reservation, and may leave the
-new files under the earlier receipt, which macOS writes last. For 30 minutes the reservation holds
-as if the installation were still running. After that the next `prepare-update`, installation or
+new files under the earlier receipt, which macOS writes last. For 30 minutes with the Mac awake the
+reservation holds as if the installation were still running. After that the next `prepare-update`, installation or
 removal releases it once nothing of LoonInspect runs, and the app opens past it if its own signature
-is whole. Installing the same package again repairs the files and the receipt. A restart also
-releases it. This has run on fixtures only: an installation interrupted on a real Mac is still owed
+is whole. Installing the same package again repairs the receipt, if the app is whole. A restart also
+releases the reservation. This has run on fixtures only: an installation interrupted on a real Mac is still owed
 ([below](#validation-still-required)).
 
 To keep updates with IT, deploy

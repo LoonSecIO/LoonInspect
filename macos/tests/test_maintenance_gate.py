@@ -22,6 +22,8 @@ GATE = "/private/var/run/io.loonsec.looninspect.maintenance"
 END = "    exit(75)\n}\n"
 # Who has to own a gate before the app opens past it. The installer is root, and this test is not.
 OWNER = "gate.st_uid == 0"
+# When this Mac last woke. The test's Mac may have slept a minute ago, so it reads the time from its environment.
+WOKE = 'sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0'
 SENTENCE = (
     "LoonInspect is waiting for Mac maintenance to finish. Retry after installation or removal. "
     "If this persists, ask IT to check the installer log.\n"
@@ -58,6 +60,11 @@ class MaintenanceGate(unittest.TestCase):
             main = cls.root / "main.swift"
             head = head.replace(f'"{GATE}"', f'"{cls.gate}"') + 'print("started")\n'
             assert head.count(OWNER) == 1, "the app no longer asks who owns the gate the way this test replaces it"
+            assert head.count(WOKE) == 1, "the app no longer asks when the Mac woke the way this test replaces it"
+            head = head.replace(WOKE, "lastWake(&woke)") + (
+                'func lastWake(_ woke: inout timeval) -> Bool {\n'
+                '    woke.tv_sec = Int(getenv("LAST_WAKE").map { String(cString: $0) } ?? "0")!\n    return true\n}\n'
+            )
             main.write_text(head)
             built = cls.root / "launch"
 
@@ -168,6 +175,21 @@ class MaintenanceGate(unittest.TestCase):
             with self.subTest(minutes=minutes):
                 self.age(minutes)
                 self.assert_answer(owned, opens)
+
+    def test_the_half_hour_is_counted_while_the_mac_is_awake(self):
+        self.launcher()
+        self.gate.mkdir(mode=0o755)
+        self.age(10 * 60)
+        for minutes, code in ((1, 75), (31, 0)):
+            env = {**os.environ, "LAST_WAKE": str(int(time.time()) - minutes * 60)}
+            result = subprocess.run([self.root / "launch-as-installer", "--headless"], env=env, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, code, f"awake for {minutes} minutes")
+
+    def test_shell_log_says_so_in_the_words_the_guide_quotes(self):
+        _, rest = opening()
+        said = "opened past a maintenance reservation"
+        self.assertIn(f'supervisor.log.info("{said} ', rest)
+        self.assertIn(f"*{said}*", (MAC.parent / "docs/troubleshooting.md").read_text())
 
     def test_only_the_installers_own_folder_is_ever_opened_past(self):
         self.launcher()
