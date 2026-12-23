@@ -161,7 +161,7 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           sw_vers
           swift --version
-      - run: python3 macos/tests/webkit-probe.py macos/tests/webkit-probe.swift --persistent
+      - run: python3 macos/tests/window/run.py --source-dir .
       - run: bash macos/tests/run-shell-tests.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
