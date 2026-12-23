@@ -20,6 +20,7 @@ import pytest
 
 from app.mdm.jamf import contract as c
 from app.mdm.jamf.client import normalize_computer
+from app.mdm.jamf.computer import interpret_computer
 from app.schemas.payload import NormalizedDevice, NormalizedExtensionAttribute
 
 FIXTURES = Path(__file__).parent / "fixtures" / "jamf"
@@ -174,6 +175,19 @@ def test_a_quarantined_ea_is_absent_from_every_path(raw: dict) -> None:
 
 
 # --- one helper, both paths ---------------------------------------------------------
+
+
+def test_one_records_two_readings_take_the_same_sections_and_quarantine(raw: dict) -> None:
+    """What an ingest writes from (#1246): the ledger's observation and the current-state view, neither wider than the
+    read (#93), a quarantined EA in neither (#197), and an iterator of ids as good as a list."""
+    sections = ("general", "extension_attributes")
+    assert set(_by_id(normalize_computer(raw, sections))) == {"5", "12", "27"}  # what the quarantine has to act on
+    observation, view = interpret_computer(raw, sections, iter(["12"]))
+    device = view()
+    recorded = {entry.body["definitionId"] for entry in observation.sections["extension_attributes"].entries}
+    assert recorded == set(_by_id(device)) == {"5", "27"}
+    assert set(observation.sections) == device.sections == set(sections)
+    assert device.apps is None
 
 
 def test_the_contract_and_the_normalizer_agree_on_the_set_of_eas(raw: dict, real: dict) -> None:

@@ -35,8 +35,8 @@ from typing import Any
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.models.schema import ObservationSpan, SubjectDeparture
+from app.observations.contract import SUBJECT_COMPUTER
 
 logger = logging.getLogger(__name__)
 

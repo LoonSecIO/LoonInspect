@@ -62,6 +62,31 @@ def inventory_question(run: Run | None, aperture: Aperture, selector: str | None
     return selector, inventory_version
 
 
+async def _log_aperture(db: AsyncSession, run: Run, aperture_digest: str, sections: Sequence[str], selector: str | None) -> None:
+    """What this sweep reads, on the run's own log, and what it cannot tell without Jamf's General section."""
+    await run_log(
+        db,
+        run,
+        "info",
+        "aperture captured",
+        apertureDigest=aperture_digest[:12],
+        sections=list(sections),
+        selector=selector,
+    )
+    if "general" not in sections:
+        # A page carries only the sections it asked for, and Jamf keeps a Mac's report
+        # time in General — so say why this run's unchanged Macs read `repeat`
+        # (`ledger.observed_clock`).
+        await run_log(
+            db,
+            run,
+            "info",
+            "This sweep does not read the general (GENERAL) section, where Jamf keeps each Mac's last "
+            "inventory report time. A Mac whose sections read the same counts as a repeat, and its last "
+            "report time on record stands until a sweep that reads general.",
+        )
+
+
 class ReturnedComputers:
     """Which Macs Jamf returned to one sweep, noted before each is recorded: the census's evidence (#183)."""
 

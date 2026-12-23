@@ -8,16 +8,24 @@ its time limit, the write lock and the ledger stay with them.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.mdm.jamf.client import REACTIVE_WEBHOOK_EVENTS, JamfClient, JamfWebhookEvent, parse_webhook_event
-from app.mdm.jamf.contract import V0_SECTIONS, Aperture, with_extension_attribute_carriers
+from app.mdm.jamf.client import (
+    REACTIVE_WEBHOOK_EVENTS,
+    JamfClient,
+    JamfWebhookEvent,
+    normalize_computer,
+    parse_webhook_event,
+)
+from app.mdm.jamf.contract import V0_SECTIONS, canonicalize_computer, with_extension_attribute_carriers
 from app.mdm.jamf.errors import computer_read_error, fetch_error, refused_value_error
 from app.mdm.jamf.inventory import capture_aperture, log_unanswered, note_unanswered
 from app.models.schema import Run
+from app.observations.contract import Aperture, Observation
+from app.schemas.payload import NormalizedDevice
 
 # The name these lines were logged under before they moved here (#1245): a log search on it still finds them.
 logger = logging.getLogger("app.mdm.service")
@@ -75,6 +83,21 @@ async def read_computer(
     """The computer's whole record by its Jamf ID, and the aperture it was read under."""
     aperture = await capture_aperture(client, http, sections=sections, quarantined_extension_attributes=quarantine)
     return aperture, await client.fetch_computer_detail(http, jamf_id)
+
+
+def interpret_computer(
+    raw: dict, sections: Sequence[str], quarantined_extension_attributes: Iterable[str]
+) -> tuple[Observation, Callable[[], NormalizedDevice]]:
+    """The two readings of one raw record: the observation the ledger hashes, and the view the current-state tables
+    take, built when it is asked for.
+
+    Both under the same sections: the current-state tables must not consume more of the record than the run declared
+    it read (#93). And the same quarantine, so a quarantined EA is absent from both layers (#197)."""
+    quarantined = tuple(quarantined_extension_attributes)
+    return (
+        canonicalize_computer(raw, sections, quarantined_extension_attributes=quarantined),
+        lambda: normalize_computer(raw, sections, quarantined_extension_attributes=quarantined),
+    )
 
 
 async def log_unanswered_sections(db: AsyncSession, run: Run, raw: dict, sections: Sequence[str]) -> None:
