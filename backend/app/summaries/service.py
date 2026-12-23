@@ -532,7 +532,8 @@ async def _work_one(tenant_id, answered, transport):
                 # draining so fresh work can use the other one. A fresh job
                 # already tried every route, so stop until the next tick.
                 pinned_retry = bool(job.correlation.get("automaticRoute"))
-                usable = targets if can_move else [t for t in targets if dispatch.still_eligible(job, (t,))]
+                own = dispatch.own_service_only(job)
+                usable = [t for t in targets if dispatch.still_eligible(job, (t,))] if own else targets
                 await dispatch.defer_job(db, job, clock, usable)
                 return pinned_retry
             try:
@@ -641,7 +642,8 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                 if alternative and not job.attempts:
                     # Release only a new reservation, never a recovered lease
                     # or a pin from an earlier inference attempt.
-                    job.correlation = {k: v for k, v in job.correlation.items() if k != "automaticRoute"}
+                    reservation = ("automaticRoute", "automaticCard")
+                    job.correlation = {k: v for k, v in job.correlation.items() if k not in reservation}
                     job.provider = "automatic"
                 await dispatch.defer_job(db, job, now())
                 return True
@@ -789,8 +791,8 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
         except InvalidSummary as exc:
             if target and (pause := dispatch.record_rejection(job, target, now())):
                 logger.warning(
-                    "Several replies in a row from one AI service were rejected. While another private service can take the "
-                    "work, Automatic prefers that one for a while. Choose another model in Settings > AI. " + REASONS[str(exc)],
+                    "The last ten calls to one AI service gave no usable summary. While another private service does better, "
+                    "Automatic prefers that one for a while. Choose another model in Settings > AI. " + REASONS[str(exc)],
                     extra={"provider": target.provider.value, "reason": str(exc), "pause_seconds": int(pause.total_seconds())},
                 )
             await accepted(result, "unusable")
@@ -823,6 +825,8 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                 "inventory summary attempt failed; " + REASONS[reason], extra={"summary_id": str(job.id), "reason": reason}
             )
             refused = target is not None and reason == "unreachable" and is_connection_refused(exc.__cause__)
+            if target:
+                dispatch.record_no_reply(job, target)
             if refused:
                 dispatch.record_refusal(job, target, now())
             elif target is not None and dispatch.cannot_answer(exc):

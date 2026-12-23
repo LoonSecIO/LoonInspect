@@ -437,51 +437,59 @@ async def test_editing_the_card_ends_the_pause_for_a_service_that_could_not_answ
 REJECTED = "Chrome now has 987654 findings."
 
 
-async def replies(db, tenant, monkeypatch, texts, *, apple):
-    """Ten queued changes, and what became of them after one pass at a frozen clock. `apple` is "busy", "bad" or "off"."""
-    await prepare(db, monkeypatch)
-    for version in range(3, 12):
+async def replies(db, tenant, monkeypatch, texts, *, apple, seconds=(0,)):
+    """Fourteen queued changes, and what became of them after a pass at each of `seconds`. Apple is as `apple` says."""
+    job = await prepare(db, monkeypatch)
+    for version in range(3, 16):
         await emit(db, snapshot(version=str(version)))
         await service.collect(db)
-    clock = service.now()
+    origin = clock = service.now()
     monkeypatch.setattr(service, "now", lambda: clock)
-    held = await occupy(db, "apple_fm", clock) if apple == "busy" else None
+    held = await occupy(db, "apple_fm", clock) if apple in ("busy", "busy-and-poor") else None
     if apple == "off":
         await db.execute(update(AIProviderConfig).where(AIProviderConfig.provider == "apple_fm").values(model="pcc"))
         await db.commit()
+    if apple == "busy-and-poor":
+        target = next(t for t in await service.eligible_targets(db) if t.provider.value == "apple_fm")
+        for used in (True, True, False, True, False, True, False, False, False, False):
+            dispatch._remember(job, target, used)
     calls = []
 
     def send(request):
-        calls.append(request.url.host)
+        calls.append((request.url.host, int((clock - origin).total_seconds())))
         text = next(texts) if request.url.host == PRIVATE else REJECTED
         return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
 
-    await service.drain(tenant, transport=httpx.MockTransport(send))
+    for second in seconds:
+        clock = origin + timedelta(seconds=second)
+        await service.drain(tenant, transport=httpx.MockTransport(send))
     rows = select(InventorySummaryJob.status, InventorySummaryJob.attempts)
     found = sorted((await db.execute(rows.where(InventorySummaryJob.id != held.id) if held else rows)).all())
     await db.rollback()
     return found, calls
 
 
-async def test_three_rejected_replies_in_a_row_leave_the_queue_to_the_other_service(summary_db, monkeypatch):
+async def test_ten_rejected_replies_in_a_row_leave_the_queue_to_the_other_service(summary_db, monkeypatch):
     db, tenant = summary_db
-    found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple="busy")
-    # The rest wait for the busy service, whose replies are used, without an attempt.
-    assert found == [("failed", 1)] * 3 + [("pending", 0)] * 7 and calls == [PRIVATE] * 3
+    # The rest wait for the busy service without an attempt. One tries again after 30 seconds, one a minute later.
+    found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple="busy", seconds=range(0, 95, 5))
+    assert calls == [(PRIVATE, 0)] * 10 + [(PRIVATE, 30), (PRIVATE, 90)]
+    assert found == [("failed", 1)] * 12 + [("pending", 0)] * 2
 
 
 async def test_an_accepted_reply_starts_the_count_again(summary_db, monkeypatch):
     db, tenant = summary_db
-    texts = itertools.cycle([REJECTED, REJECTED, "Chrome changed version."])
-    found, calls = await replies(db, tenant, monkeypatch, texts, apple="busy")
-    assert found == [("completed", 1)] * 3 + [("failed", 1)] * 7 and calls == [PRIVATE] * 10
+    texts = itertools.chain([REJECTED] * 9, ["Chrome changed version."], itertools.repeat(REJECTED))
+    found, _ = await replies(db, tenant, monkeypatch, texts, apple="busy")
+    assert found == [("completed", 1)] + [("failed", 1)] * 13
 
 
-@pytest.mark.parametrize("apple", ["off", "bad"], ids=["one-service", "both-rejected"])
+@pytest.mark.parametrize("apple", ["off", "bad", "busy-and-poor"])
 async def test_rejected_replies_never_hold_up_a_queue_with_nowhere_better_to_go(summary_db, monkeypatch, apple):
+    """One service, two that both return rejected text, and a second that does little better than the first."""
     db, tenant = summary_db
     found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple=apple)
-    assert found == [("failed", 1)] * 10 and len(calls) == 10
+    assert found == [("failed", 1)] * 14 and len(calls) == 14
 
 
 async def test_a_stopped_mac_listener_is_nowhere_better_to_go(summary_db, monkeypatch):
@@ -490,15 +498,52 @@ async def test_a_stopped_mac_listener_is_nowhere_better_to_go(summary_db, monkey
     async def listening(address, port):
         return False
 
-    async def only_the_other(*args, **kwargs):
+    async def in_the_mac_app(*args, **kwargs):
         monkeypatch.setattr(host_detect, "is_native_mac_app", lambda: True)
         monkeypatch.setattr(host_detect, "listening_in_this_account", listening)
         return await drain(*args, **kwargs)
 
     drain = service.drain
-    monkeypatch.setattr(service, "drain", only_the_other)
+    monkeypatch.setattr(service, "drain", in_the_mac_app)
     found, calls = await replies(db, tenant, monkeypatch, itertools.repeat(REJECTED), apple="stopped")
-    assert found == [("failed", 1)] * 10 and calls == [PRIVATE] * 10
+    assert found == [("failed", 1)] * 14 and calls == [(PRIVATE, 0)] * 14
+
+
+async def test_saving_the_card_ends_the_pause_after_rejected_replies(summary_db, monkeypatch):
+    db, tenant = summary_db
+    drain, passes = service.drain, []
+
+    async def saved_before_the_second_pass(*args, **kwargs):
+        passes.append(1)
+        if len(passes) == 2:
+            card = AIProviderConfig.provider == "openai_compatible"
+            await db.execute(update(AIProviderConfig).where(card).values(model="better", updated_at=service.now()))
+            await db.commit()
+        return await drain(*args, **kwargs)
+
+    monkeypatch.setattr(service, "drain", saved_before_the_second_pass)
+    texts = itertools.chain([REJECTED] * 10, itertools.repeat("Chrome changed version."))
+    found, _ = await replies(db, tenant, monkeypatch, texts, apple="busy", seconds=(0, 5))
+    assert found == [("completed", 1)] * 4 + [("failed", 1)] * 10
+
+
+async def test_job_released_after_a_refused_listing_sees_the_paused_service(summary_db, monkeypatch):
+    """Ollama refuses while it is asked for its models. The job is anyone's again, so Apple's error explains its wait."""
+    db, tenant = summary_db
+    job = await prepare(db, monkeypatch, discovery=True)
+    clock = service.now()
+    monkeypatch.setattr(service, "now", lambda: clock)
+    apple, _ = await service.eligible_targets(db)
+    dispatch.record_fault(job, apple, clock, "http_status")
+
+    def send(request):
+        assert request.url.host == PRIVATE and request.method == "GET"
+        refuse()
+
+    assert await service.work_one(tenant, transport=httpx.MockTransport(send))
+    await db.refresh(job)
+    assert not job.correlation.get("automaticRoute") and not job.attempts
+    assert (await dispatch.paused_service(db, job, clock)).provider == "apple_fm"
 
 
 @pytest.mark.parametrize("when", ["before-send", "after-answer", "retry", "one-lookup"])

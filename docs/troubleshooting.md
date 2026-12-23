@@ -2846,8 +2846,9 @@ load a compatible model or choose a fallback. Saving a corrected card ends the p
 
 **One service's summaries keep failing with `unsupported_number`, `unsupported_no_change` or
 `invalid_summary`.** The service works, but LoonInspect rejects what its model writes. After
-three such replies in a row, Automatic sends new summaries to the other private service for a
-while, if one can take them, and the container log says so. The failed summaries in Device
+ten calls in a row with no usable summary, Automatic sends new summaries to the other private
+service for a while, if that one does better, and the container log says so. Waiting summaries
+then show `waiting_for_service`, although one service is idle. The failed summaries in Device
 history name the service. Under **Settings → AI**, choose another model for that card, or
 shorten the preference under **Inventory summaries**. The pause ends with the first reply
 LoonInspect accepts, or when you save the card.
@@ -2871,8 +2872,9 @@ summaries, turn on **AI features** under Settings → Feature Flags and grant co
 under Settings → AI. A saved Automatic choice does not grant consent.
 
 **Device history shows a wait (`waiting_for_service`).** Open **View recorded changes**
-to see the local evidence immediately. The services can be busy with other summaries: check
-queue age under **Overview → Inventory AI**. If it keeps growing, check the private services
+to see the local evidence immediately. The services can be busy with other summaries, or one
+can be passed over because its replies kept being rejected (above). Check queue age and the
+listed outcomes under **Overview → Inventory AI**. If it keeps growing, check the private services
 under Settings → AI. Restore an eligible service before the displayed deadline or select a
 provider manually for future summaries. Waiting uses no attempt and never extends the original
 deadline. If the deadline passes before a private service was free
