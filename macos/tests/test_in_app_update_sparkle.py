@@ -33,6 +33,7 @@ from pathlib import Path
 MACOS = Path(__file__).resolve().parents[1]
 SOURCES = MACOS / "shell/Sources/LoonInspect"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shell_build import language_mode  # noqa: E402  the mode the app is built in
 from test_update_feed_stamp import SEALED  # noqa: E402  what build-app.sh stamps into every build
 
 REQUIRED = os.environ.get("LOONINSPECT_REQUIRE_SPARKLE") == "1"
@@ -50,9 +51,9 @@ import ObjectiveC
 import Sparkle
 
 /// The phase the harness is in, for each thing recorded.
-var phase = "start"
+@MainActor var phase = "start"
 /// What reached Sparkle's standard windows. In the app they are Sparkle's; here none of them opens.
-var standard: [[String]] = []
+@MainActor var standard: [[String]] = []
 
 /// LoonInspect's window, as its updater reaches it: each sheet, an Install and the end of an attempt, in order.
 @MainActor
@@ -284,7 +285,7 @@ class SparkleUpdaterTests(unittest.TestCase):
         harness.write_text(HARNESS)
         frameworks = str(cls.framework.parent)
         compiled = subprocess.run(
-            ["xcrun", "swiftc", "-parse-as-library", "-module-cache-path", str(root / "module-cache"),
+            ["xcrun", "swiftc", "-swift-version", language_mode(), "-parse-as-library", "-module-cache-path", str(root / "module-cache"),
              "-F", frameworks, "-framework", "Sparkle", "-Xlinker", "-rpath", "-Xlinker", frameworks,
              *[str(SOURCES / name) for name in ["Tools.swift", "Supervisor.swift", "MCPCommand.swift", "InAppUpdating.swift",
                                                 "ManagedSettings.swift", "SparkleUpdater.swift"]],

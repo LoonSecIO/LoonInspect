@@ -890,7 +890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // A local page's explicit confirmation (for example Discard draft) needs a native sheet.
     // This public delegate does not replace the browser's separate beforeunload behavior.
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
         guard !quitting, !restarting, !serviceFailed, let port, frame.isMainFrame,
               frame.securityOrigin.protocol == "http", frame.securityOrigin.host == "127.0.0.1",
               frame.securityOrigin.port == port, window.attachedSheet == nil else {

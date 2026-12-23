@@ -19,6 +19,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+from shell_build import environment, language_mode
+
 MACOS = Path(__file__).resolve().parents[1]
 SOURCES = MACOS / "shell/Sources/LoonInspect"
 # What the local server and the backend's daily check are, in AppDelegate's and SparkleUpdater's words.
@@ -208,11 +210,11 @@ class LaunchAfterAnUpdateTests(unittest.TestCase):
         (root / "main.swift").write_text(AFTER_AN_UPDATE)
         (root / "support").mkdir()
         compiled = subprocess.run(
-            ["swiftc", "-module-cache-path", str(root / "module-cache"),
+            ["xcrun", "swiftc", "-swift-version", language_mode(), "-module-cache-path", str(root / "module-cache"),
              *[str(SOURCES / name) for name in ["Tools.swift", "Supervisor.swift", "MCPCommand.swift", "InAppUpdating.swift",
                                                 "ManagedSettings.swift"]],
              str(root / "main.swift"), "-o", str(root / "after-an-update")],
-            capture_output=True, text=True, timeout=300, check=False)
+            env=environment(), capture_output=True, text=True, timeout=300, check=False)
         if compiled.returncode:
             raise RuntimeError(f"the launch-after-an-update check did not compile:\n{compiled.stderr}")
         ran = subprocess.run([str(root / "after-an-update"), str(root / "support")],
