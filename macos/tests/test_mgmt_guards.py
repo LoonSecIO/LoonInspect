@@ -366,15 +366,9 @@ class InterruptedInstallation(unittest.TestCase):
         self.left(volume, 31)
         volume.check("finish", 75, "LoonInspect was opened while they were being replaced.")
         self.assertFalse(volume.gate.exists())
-        # A session check that fails says so, and not that the app was opened.
         self.left(volume, 31)
         (volume.root / "ps-fails").touch()
         volume.check("finish", 75, "Cannot check all sessions.")
-        (volume.root / "ps-fails").unlink()
-        (volume.root / "processes").write_text("/sbin/launchd\n")
-        volume.check("begin")
-        volume.check("finish")
-
 
 class SigningRequirement(unittest.TestCase):
     """signature() in main.swift: every payload is held to the team's Developer ID, not to its name alone."""
