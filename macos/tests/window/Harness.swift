@@ -158,11 +158,12 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
         try await eventually("expired session reloads without input") { !web.isHidden && !web.isLoading }
         let refreshed = try await requestMarker(web)
         try check(refreshed != beforeExpiry, "The expired document survived")
-        // Use a disposable cookie in the nonpersistent test store to exercise the visible-window timer.
-        _ = try await web.evaluateJavaScript("document.cookie='loon_session=fixture; Max-Age=2; path=/'")
+        // Use a disposable cookie in the nonpersistent test store to exercise the visible-window timer. It lasts long
+        // enough for a slow machine to have read it, since a cookie that has already gone sets no timer.
+        _ = try await web.evaluateJavaScript("document.cookie='loon_session=fixture; Max-Age=10; path=/'")
         let set = Date()
         var afterTimer = refreshed
-        while afterTimer == refreshed, Date().timeIntervalSince(set) < 15 {
+        while afterTimer == refreshed, Date().timeIntervalSince(set) < 25 {
             try await Task.sleep(for: .milliseconds(100))
             if !web.isHidden && !web.isLoading { afterTimer = try await requestMarker(web) }
         }
@@ -171,10 +172,10 @@ final class HarnessRunner: NSObject, NSApplicationDelegate {
             let seen = await web.configuration.websiteDataStore.httpCookieStore.allCookies().filter { $0.name == "loon_session" }
                 .map { "expires \($0.expiresDate.map { String(format: "%.1f s after it was set", $0.timeIntervalSince(set)) } ?? "never")" }
             throw HarnessFailure.failed("An idle visible window retained expired content for \(took) s after its session's cookie "
-                + "was set to last 2 s; WebKit's cookie store has \(seen.isEmpty ? "no such cookie" : seen.joined(separator: ", "))")
+                + "was set to last 10 s; WebKit's cookie store has \(seen.isEmpty ? "no such cookie" : seen.joined(separator: ", "))")
         }
         print("PASS: privacy cover (not on app switch), validation, minimized race, unavailable and expired without input "
-            + "(a session of 2 s was replaced \(took) s after it began)")
+            + "(a session of 10 s was replaced \(took) s after it began)")
     }
 
     private func exerciseWindowRecovery() async throws {
