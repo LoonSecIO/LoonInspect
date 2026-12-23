@@ -9,6 +9,7 @@ held run. Mounted on a bare FastAPI app, as tests/test_health.py mounts its rout
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -29,7 +30,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     api.include_router(shell.router)
     monkeypatch.setattr(settings, "instance_kind", "mac-app")
     monkeypatch.setenv(shell.SHELL_TOKEN_VARIABLE, TOKEN)
-    monkeypatch.setattr(shell, "held_collection_runs", lambda *classes: {})  # no run held: nothing to read from a database
+    monkeypatch.setattr(shell, "held_collection_runs", dict)  # no run held: nothing to read from a database
     return TestClient(api)
 
 
@@ -99,10 +100,15 @@ def test_only_collection_runs_are_held_ones_to_ask_about(monkeypatch: pytest.Mon
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch):
-    """The hold's clock, moved by hand. No hold is left behind for another test."""
+    """The hold's clock, moved by hand, with no organization to read runs from. No hold outlives its test."""
     now = SimpleNamespace(seconds=1000.0)
     monkeypatch.setattr(work_hold.time, "monotonic", lambda: now.seconds)
     monkeypatch.setattr(work_hold, "_until", 0.0)
+
+    async def none() -> list[uuid.UUID]:
+        return []
+
+    monkeypatch.setattr(shell, "operational_tenant_ids", none)
     return now
 
 
@@ -110,21 +116,18 @@ HOLD = "/api/shell/hold-new-runs"
 PROOF = {shell.SHELL_TOKEN_HEADER: TOKEN}
 
 
-def test_the_shell_holds_new_runs_and_is_told_what_still_runs(client: TestClient, clock, monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[tuple[str, ...]] = []
-    monkeypatch.setattr(shell, "held_collection_runs", lambda classes=(): asked.append(classes) or {})
+def test_the_shell_holds_new_runs_and_ends_the_hold(client: TestClient, clock) -> None:
     answered = client.post(HOLD, headers=PROOF)
     assert (answered.status_code, answered.json()) == (200, {"runs": []})
     assert answered.headers["cache-control"] == "no-store"
     assert work_hold.held()
-    # A quit would end these four; a webhook run takes seconds and Jamf sends it once.
-    assert asked == [(runs.LOCK_DEVICE_SWEEP, runs.LOCK_CATALOG, runs.LOCK_RE_EMIT, runs.LOCK_DEVICE_REFRESH)]
     released = client.delete(HOLD, headers=PROOF)
     assert (released.status_code, released.content) == (204, b"")
     assert not work_hold.held()
 
 
-def test_a_hold_nobody_renews_ends_by_itself(client: TestClient, clock) -> None:
+def test_a_hold_nobody_renews_ends_by_itself_and_says_so(client: TestClient, clock, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger=work_hold.logger.name)
     client.post(HOLD, headers=PROOF)
     clock.seconds += 29
     assert work_hold.held()
@@ -132,7 +135,11 @@ def test_a_hold_nobody_renews_ends_by_itself(client: TestClient, clock) -> None:
     clock.seconds += 29
     assert work_hold.held()
     clock.seconds += 1
-    assert not work_hold.held()
+    assert not work_hold.held() and not work_hold.held()
+    assert [record.message for record in caplog.records] == [
+        "new collection runs held: LoonInspect.app has a managed update waiting",
+        "new collection runs start again: LoonInspect.app stopped renewing the hold",
+    ]
 
 
 @pytest.mark.parametrize("method", ["POST", "DELETE"])
@@ -150,19 +157,49 @@ def test_nobody_but_the_shell_holds_or_releases(client: TestClient, clock, monke
 
 
 @pytest.mark.asyncio
-async def test_nothing_new_starts_under_a_hold(clock) -> None:
-    """Refused before the database is touched: there is none here."""
+async def test_a_run_let_through_just_before_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An answer that nothing runs is given only once nothing is being started."""
+    with work_hold.starting():
+        waiting = asyncio.create_task(work_hold.settled())
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+    assert await waiting is True
+    monkeypatch.setattr(work_hold, "SETTLE_SECONDS", 0.05)
+    with work_hold.starting():
+        assert await work_hold.settled() is False
+
+
+@pytest.mark.asyncio
+async def test_nothing_new_starts_under_a_hold(clock, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.agent import worker
     from app.mdm.collections import tick_tenant
 
-    work_hold.hold()
+    in_progress = {runs.LOCK_CATALOG: object()}
+
+    async def holder(db, connection_id, lock_class):
+        return in_progress.get(lock_class)
+
+    async def reclaim(db):
+        return 0
+
+    async def insert(*args, **kwargs):
+        return "inserted"
+
+    async def asked():
+        raise AssertionError("the standing orders' worker looked for work under a hold")
+
+    for name, stand_in in (("active_run", holder), ("_reclaim_stale", reclaim), ("_insert", insert)):
+        monkeypatch.setattr(runs, name, stand_in)
+    monkeypatch.setattr(worker, "operational_tenant_ids", asked)
     connection = SimpleNamespace(id=7)
-    for lock_class in (runs.LOCK_DEVICE_SWEEP, runs.LOCK_CATALOG, runs.LOCK_RE_EMIT, runs.LOCK_DEVICE_REFRESH):
+    work_hold.hold()
+    for lock_class in (runs.LOCK_DEVICE_SWEEP, runs.LOCK_RE_EMIT, runs.LOCK_DEVICE_REFRESH):
         with pytest.raises(runs.NewRunsHeld) as refused:
             await runs.acquire(None, connection, trigger=runs.TRIGGER_MANUAL, lock_class=lock_class)
         assert str(refused.value).startswith("Nothing was started: your organization has an update for LoonInspect")
+    # Run now during a run joins it, which starts nothing new.
+    joined = await runs.acquire(None, connection, trigger=runs.TRIGGER_MANUAL, lock_class=runs.LOCK_CATALOG)
+    assert (joined.run, joined.started) == (in_progress[runs.LOCK_CATALOG], False)
+    assert await runs.acquire(None, connection, trigger=runs.TRIGGER_WEBHOOK, lock_class=runs.LOCK_WEBHOOK) == "inserted"
     assert await tick_tenant(None) == []
     assert await worker.tick(None) is False
-    # A webhook goes on to the database, which this test has not got.
-    with pytest.raises(AttributeError):
-        await runs.acquire(None, connection, trigger=runs.TRIGGER_WEBHOOK, lock_class=runs.LOCK_WEBHOOK)

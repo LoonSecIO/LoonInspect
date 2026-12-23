@@ -21,6 +21,7 @@ from app.core.runs import (
     LOCK_CATALOG,
     LOCK_DEVICE_SWEEP,
     AcquisitionBusy,
+    NewRunsHeld,
     RunReclaimed,
     acquire,
     active_connection_ids,
@@ -596,11 +597,11 @@ async def tick_tenant(db: AsyncSession, now: datetime | None = None) -> list[Con
                 .values(next_due_at=due_at)
             )
             await db.commit()
-            logger.warning(
-                "%s The scheduled collection will retry on the next tick.",
-                exc,
-                extra={"collection_id": collection_id, "connection_id": connection_id},
-            )
+            extra = {"collection_id": collection_id, "connection_id": connection_id}
+            if isinstance(exc, NewRunsHeld):
+                logger.info("scheduled collection not started: new runs are held for a managed update. It stays due", extra=extra)
+            else:
+                logger.warning("%s The scheduled collection will retry on the next tick.", exc, extra=extra)
             results.append(
                 ConnectionSyncResult(connection_id=connection_id, collection_id=collection_id, ok=False, error=str(exc))
             )

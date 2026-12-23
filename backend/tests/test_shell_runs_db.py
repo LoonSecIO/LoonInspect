@@ -223,6 +223,22 @@ async def test_what_falls_due_under_a_hold_is_still_due_after_it(db, connection,
     assert await still_due()
 
 
+async def test_a_run_that_is_committed_and_has_not_begun_is_named(db, connection, mac_app) -> None:
+    """Sync now commits its run in the request, and the sweep begins after the answer. A quit in between would end it."""
+    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, acquire, finish, held_collection_runs
+
+    acquired = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)
+    assert acquired.started and not held_collection_runs()
+    waited = await ask(TOKEN, "POST", "hold-new-runs")
+    assert [(run["jobId"], run["connectionName"]) for run in waited.json()["runs"]] == [(str(acquired.run.id), connection.name)]
+    # A row whose process is long gone is not waited for: the next acquisition reclaims it.
+    acquired.run.heartbeat_at = datetime.now(UTC) - timedelta(days=1)
+    await db.commit()
+    assert (await ask(TOKEN, "POST", "hold-new-runs")).json() == {"runs": []}
+    assert (await ask(TOKEN, "DELETE", "hold-new-runs")).status_code == 204
+    await finish(db, acquired.run, ok=False, error="the test's own run")
+
+
 async def test_run_now_under_a_hold_answers_with_the_reason(connection, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi import Request
 
@@ -232,5 +248,5 @@ async def test_run_now_under_a_hold_answers_with_the_reason(connection, monkeypa
     # Found as Starlette finds it: by the exception's own ancestry.
     handler = next(app.exception_handlers[kind] for kind in NewRunsHeld.__mro__ if kind in app.exception_handlers)
     answer = await handler(Request({"type": "http"}), NewRunsHeld(connection.id, LOCK_DEVICE_SWEEP))
-    assert answer.status_code == 503
+    assert (answer.status_code, answer.headers["retry-after"]) == (503, "60")
     assert json.loads(answer.body)["detail"].startswith("Nothing was started: your organization has an update")

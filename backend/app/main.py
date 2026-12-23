@@ -114,7 +114,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, ends_at_stop, purge_runs, stop_held_runs
+from app.core.runs import AcquisitionBusy, NewRunsHeld, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -912,7 +912,9 @@ _unreadable_reported = False
 @app.exception_handler(AcquisitionBusy)
 @app.exception_handler(IngestBusy)
 async def _ingest_busy(request: Request, exc: RuntimeError) -> JSONResponse:
-    return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "1"})
+    # A lost race is over in a second. A managed update's hold (#1116) lasts until somebody answers it.
+    wait = "60" if isinstance(exc, NewRunsHeld) else "1"
+    return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": wait})
 
 
 @app.exception_handler(StoredValueUnreadable)

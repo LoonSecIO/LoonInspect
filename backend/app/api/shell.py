@@ -12,17 +12,17 @@ without a session*, is the decision and what each caller on the Mac can learn.
 
 Before a managed update it asks one thing more, with the same proof: that no new collection run
 starts while the person decides whether to quit (`app.core.work_hold`). That is a lease it renews,
-and the answer names what is still running, so holding and asking are one request.
+and the answer names what is still running once nothing more can start.
 """
 
 from __future__ import annotations
 
-import logging
 import os
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 
 from app.core import work_hold
 from app.core.config import settings
@@ -36,10 +36,10 @@ from app.core.runs import (
     held_collection_runs,
 )
 from app.core.security import tokens_equal
+from app.core.tenant_jobs import operational_tenant_ids
 from app.models.schema import MdmConnection, Run
 from app.schemas.runs import ShellRunOut, ShellRunsOut
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/shell", tags=["system"])
 
 # Set by the shell for each start of the backend (macos Supervisor.backendEnvironment), never by an operator.
@@ -65,20 +65,20 @@ def _only_the_shell(token: str | None) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REFUSED)
 
 
-async def _still_running(held: dict[uuid.UUID, list[uuid.UUID]]) -> ShellRunsOut:
-    found: list[ShellRunOut] = []
-    for tenant_id, run_ids in held.items():
-        async with session_for_tenant(tenant_id) as db:
-            rows = await db.execute(
-                select(Run.id, Run.lock_class, Run.started_at, MdmConnection.name)
-                .join(MdmConnection, MdmConnection.id == Run.mdm_connection_id)
-                # Still its own: a row another process reclaimed is not one a quit here would stop.
-                .where(Run.id.in_(run_ids), Run.status == STATUS_RUNNING)
-            )
-            found += [
-                ShellRunOut(job_id=row.id, connection_name=row.name, lock_class=row.lock_class, started_at=row.started_at)
-                for row in rows
-            ]
+async def _running(tenant_id: uuid.UUID, *which: ColumnElement[bool]) -> list[ShellRunOut]:
+    async with session_for_tenant(tenant_id) as db:
+        rows = await db.execute(
+            select(Run.id, Run.lock_class, Run.started_at, MdmConnection.name)
+            .join(MdmConnection, MdmConnection.id == Run.mdm_connection_id)
+            .where(Run.status == STATUS_RUNNING, *which)
+        )
+        return [
+            ShellRunOut(job_id=row.id, connection_name=row.name, lock_class=row.lock_class, started_at=row.started_at)
+            for row in rows
+        ]
+
+
+def _oldest_first(found: list[ShellRunOut]) -> ShellRunsOut:
     return ShellRunsOut(runs=sorted(found, key=lambda run: run.started_at))
 
 
@@ -95,7 +95,11 @@ async def runs_in_progress(
     """
     _only_the_shell(token)
     response.headers["Cache-Control"] = "no-store"
-    return await _still_running(held_collection_runs())
+    found: list[ShellRunOut] = []
+    for tenant_id, run_ids in held_collection_runs().items():
+        # Still its own: a row another process reclaimed is not one a quit here would stop.
+        found += await _running(tenant_id, Run.id.in_(run_ids))
+    return _oldest_first(found)
 
 
 @router.post("/hold-new-runs", response_model=ShellRunsOut, responses=RESPONSES)
@@ -104,20 +108,25 @@ async def hold_new_runs(response: Response, token: str | None = Header(default=N
     with the ones still in progress. For LoonInspect.app's shell while a managed update waits: it
     asks again every few seconds, and a hold it stops renewing ends by itself.
 
-    The answer also names a re-emit and one computer's update, which a quit would end as well.
+    Read from the runs' own rows, so a run that was committed and has not begun is named. The answer
+    also names a re-emit and one computer's update, which a quit would end as well. A webhook run,
+    which takes seconds, is not. 503 when a run is still being started: ask again.
     """
     _only_the_shell(token)
     response.headers["Cache-Control"] = "no-store"
-    if not work_hold.held():
-        logger.info("new collection runs held: LoonInspect.app has a managed update waiting")
     work_hold.hold()
-    return await _still_running(held_collection_runs(WAITED_FOR))
+    if not await work_hold.settled():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="A run is still being started. Ask again.")
+    # A run whose process stopped reporting is not in progress: the next acquisition reclaims it.
+    alive = Run.heartbeat_at >= datetime.now(UTC) - timedelta(seconds=settings.run_stale_after_seconds)
+    found: list[ShellRunOut] = []
+    for tenant_id in await operational_tenant_ids():
+        found += await _running(tenant_id, Run.lock_class.in_(WAITED_FOR), alive)
+    return _oldest_first(found)
 
 
 @router.delete("/hold-new-runs", status_code=status.HTTP_204_NO_CONTENT, responses=RESPONSES)
 async def release_new_runs(token: str | None = Header(default=None, alias=SHELL_TOKEN_HEADER)) -> None:
-    """End that hold now, because the update was put off. Schedules pick up at the next minute."""
+    """End that hold now. Schedules pick up at the next minute."""
     _only_the_shell(token)
-    if work_hold.held():
-        logger.info("new collection runs start again: the managed update was put off")
     work_hold.release()
