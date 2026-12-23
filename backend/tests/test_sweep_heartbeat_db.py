@@ -124,6 +124,7 @@ def harness(monkeypatch, jamf, connection):
     from app.core.database import engine, session_for_tenant
     from app.core.tenancy import OPERATIONAL_TENANT_ID
     from app.mdm import service
+    from app.mdm.jamf import census as jamf_census
     from app.mdm.jamf.client import JamfClient
     from app.models.schema import MdmConnection
 
@@ -181,6 +182,7 @@ def harness(monkeypatch, jamf, connection):
     monkeypatch.setattr(JamfClient, "_get", get)
     monkeypatch.setattr(service, "ingest_computer", ingest)
     monkeypatch.setattr(service, "beat", beat)
+    monkeypatch.setattr(jamf_census, "beat", beat)  # the group census beats between its waves (#757)
     event.listen(engine.sync_engine, "before_cursor_execute", count_statement)
     event.listen(engine.sync_engine, "commit", count_commit)
     try:
