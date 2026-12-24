@@ -532,6 +532,10 @@ directly.*
    - **400 from HEC** → usually the token's index (step 5) or the URL's path
      (`/services/collector/event`, [`splunk-setup.md`](splunk-setup.md) §3).
    - **200** → step 4.
+   - **You cannot tell which side is wrong** → point the destination at the stand-in
+     ([`splunk-stand-in.md`](splunk-stand-in.md)), from a source checkout on the same computer.
+     If the test passes there, LoonInspect and its request are sound, and the cause is in
+     Splunk, its token or the network between.
    Upstream response bodies are withheld from delivery errors because they can echo
    credentials or inventory. Use the HTTP status and the stated next check. For an
    Elastic item rejection, check index mappings and write permissions in the receiver's

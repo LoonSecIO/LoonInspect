@@ -495,6 +495,10 @@ The first shows one row per section present plus `loon:run` for the sweep's own 
 the third returns that device's app count for that pull, and the same search under
 `sourcetype=loon:jamf:mac:general` returns 1.
 
+**No Splunk to test against?** [`splunk-stand-in.md`](splunk-stand-in.md) is a small developer tool
+that takes Splunk's place on this computer. It shows what LoonInspect sends and how a delivery
+retries. It is not evidence that your own Splunk accepts anything.
+
 ## 9. When nothing arrives
 
 The destinations table is the first place to look: it shows the last delivery error,
