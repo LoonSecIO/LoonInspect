@@ -71,6 +71,7 @@ ends with a reading order through the rest.
 | [`releases/README.md`](releases/README.md) | convention, 2026-11-18 (#811) | How a release's notes file is laid out: the header the draft leaves out, the body it copies, and the `*(filled in at the tag)*` marker the draft run lists and the publication check refuses. |
 | [`operations.md`](operations.md) | runbook, revised 2026-09-16 | Backup, restore, upgrade, rollback — every command run before it was written down. |
 | [`splunk-setup.md`](splunk-setup.md) | runbook, revised 2026-09-16 | Sending events to Splunk: HEC, tokens, sourcetypes, what a dead letter means. |
+| [`splunk-stand-in.md`](splunk-stand-in.md) | developer tool, 2026-12-24 | Trying a Splunk destination with no Splunk: a small program that checks the token, answers as HEC does, keeps what arrives and fails on request. |
 | [`troubleshooting.md`](troubleshooting.md) | ruled, 2026-09-10 (#290) | The step-throughs, written with only what a fresh operator has. |
 
 ## Plan
