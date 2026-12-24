@@ -304,6 +304,7 @@ sweeps nothing ([README §3](../README.md)).
    If a manually triggered connection sync or re-emit fails, its run closes as `failed`
    with the original error and releases the lock immediately. Read that error, correct
    the cause, and retry; there is no heartbeat-staleness wait for a handled failure.
+   A re-emit whose error counts devices did not stop part-way: step 10, before you retry it.
 7. **The panel reports `reclaimed: no heartbeat within 300s — progress was not observed`.**
    Another acquisition released a stale run. An ordinary stop no longer leaves one: it ends
    its runs as interrupted (step 8). What is left is a process that was killed first — a stop
@@ -395,6 +396,26 @@ sweeps nothing ([README §3](../README.md)).
       only what changed since the section was last read; nothing that stayed is added again.
    3. Jamf Pro lists entries for the computer, and every read still comes back without them →
       report it (§8) with the run's `jobID` and the line.
+10. **After Re-emit inventory the panel reads *Failed*, with *1 failed* beside the counts, and
+    under *More details* the run's error is `1 device(s) could not be re-emitted`.** The re-emit
+    did not stop at that Mac. It went through every Mac on the connection, and each one it could
+    send was queued and is delivered as usual. On the log's *re-emit finished* line, `enqueued`
+    counts those and `failed` the ones in the error; `skipped` counts Macs with no recorded
+    observation to send, which is not a failure.
+    1. The container log names each Mac that failed, and why, on a line of its own (its *device
+       skipped* is the run's `failed`, not its `skipped`):
+       ```sh
+       docker compose logs app | grep 're-emit: device skipped' | grep '<jobId>'
+       ```
+       On LoonInspect.app, read `logs/backend.log` (LoonInspect › Show Logs in Finder) with the
+       same two `grep`s. `device_id` is the number at the end of that Mac's page address,
+       `/devices/<device_id>`; `exception` ends with the cause and what to check.
+    2. Correct the cause, then send what is missing. For one Mac, **Update this device** on its
+       page (§19) reads it from Jamf again and sends its inventory to every enabled destination.
+       **Re-emit inventory** sends the whole fleet again.
+    3. Every Mac failed, with one cause → that is the database or this build, not the Macs.
+       Check what the end of `exception` names, then **Re-emit inventory** again.
+    4. The same Mac fails again → report it (§8) with the run's `jobID` and its line.
 
 **A.** A device sweep failed with an error that is not 401 or 403. Report the run's
 `jobID`, its `error`, and the panel's lines.

@@ -213,7 +213,8 @@ in 1.1.0 ([What it leaves out](#what-it-leaves-out)).
 **Quit.** From the menu, with ⌘Q, through AppleScript, at logout, or on SIGTERM, SIGINT or
 SIGHUP: the window's page is replaced with an empty one, then the backend stops (SIGTERM,
 uvicorn's graceful shutdown, SIGKILL after 15 s), then `pg_ctl stop -m fast`, and only then does
-the app exit. On SIGTERM the backend first ends any collection run in progress, a sweep waiting
+the app exit. A quit while the backend restarts waits the same way for the one being replaced.
+On SIGTERM the backend first ends any collection run in progress, a sweep waiting
 on Jamf included, as *interrupted* ([`runs.md`](runs.md) §2): what the run had written is kept,
 its log's last line reads *interrupted: LoonInspect quit while this run was waiting on Jamf; it
 runs again on its schedule*, and Sync now after the next launch starts a run at once. A quit
