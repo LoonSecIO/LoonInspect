@@ -466,10 +466,38 @@ the other's answers. Preserve the site's normal pacing.
 
 | Run | Useful answers by 1 h | Missed deadlines | Errors | Time to finish | Human wait | Hosted calls |
 | --- | --- | --- | --- | --- | --- | --- |
-| Fixed, healthy | | | | | | |
-| Automatic, healthy | | | | | | |
-| Fixed, outage | | | | | | |
-| Automatic, outage | | | | | | |
+| Fixed, healthy | 495 | 0 | 5 | 19 min | 0.9 s | 0 |
+| Automatic, healthy | 500 | 0 | 0 | 11 min | under 0.1 s | 0 |
+| Fixed, outage | 287 | 0 | 213 | 10 min | not asked | 0 |
+| Automatic, outage | 493 | 0 | 7 | 16 min | not asked | 0 |
+| Automatic, no private service, 150 changes | 0 | 92 | 58 | none | not asked | 0 |
+
+Recorded on 2026-12-24 at `39cb056c`, on an isolated site under Docker Desktop with invented
+Macs. The Mac was an Apple M4 Max on macOS 27.3. The services were Apple's `fm serve` (model
+`system`) and Ollama 0.40.25 with `qwen3.8:27b-mlx` (`5642e97495e1`), reasoning effort `none`.
+The first four runs queued 500 distinct changes each, at normal pacing. The fixed choice was
+Ollama, which takes two summaries at once. Automatic gives each service one. In both outage runs
+Apple's service stopped at minute 5 and returned at minute 20, and Ollama stopped at minute 10
+and returned at minute 15.
+
+- **Healthy.** Automatic used both services: 293 answers from Ollama and 207 from Apple's. One Apple
+  call timed out and its summary still completed.
+- **Errors.** The fixed outage run lost 210 summaries to `unreachable`, all within two minutes of
+  Ollama stopping. Automatic lost four. Every other error in the first four runs was
+  `unsupported_number`, from Ollama: five, none, three and three.
+- **One service down.** Apple's service was tried once about every 35 seconds, and Ollama wrote the
+  rest. Three refused summaries moved to Ollama at once. Five found it busy, waited about 36
+  seconds and were then answered there. The last was still waiting when Ollama stopped.
+- **Both down.** The rest waited with their original deadline. Work resumed about five seconds
+  after Ollama returned. Device history named the wait, what to check and the deadline, in
+  English and German. A summary no worker had picked up yet showed the deadline without a reason.
+- **People.** Each service was asked one question during the healthy runs, and the fixed run
+  was asked again later. No wait was longer than one summary takes.
+- **No private service.** With both services stopped for the whole hour and an Anthropic card
+  saved, 58 summaries failed with `unreachable`, about one a minute, and 92 expired at their
+  deadline. The share log holds 178 rows for that hour, 89 for each private address and none for
+  the hosted one. An expired Mac's history said the summary had expired after one hour, gave the
+  deadline and linked to its recorded changes. It did not say that no service had been available.
 
 Hold the release if Automatic misses more deadlines than the corresponding
 fixed run, a queued summary overtakes a person, or any Automatic call leaves
