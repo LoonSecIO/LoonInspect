@@ -3,7 +3,8 @@ launching the app, accessing the Keychain or writing the app's preferences.
 
 Run with python3 macos/tests/test_shell_reliability.py. Swift checks require macOS and
 Xcode's compiler. They compile the real shell sources into an isolated test executable;
-all files live in a temporary directory, and Supervisor is never instantiated.
+all files live in a temporary directory, and that executable never instantiates Supervisor.
+test_supervisor_stop.py, which this file runs in a process of its own, does, in a temporary home.
 """
 
 import importlib.util
@@ -908,6 +909,15 @@ class ShellReliabilityTests(unittest.TestCase):
         ]:
             with self.subTest(runs=runs):
                 self.assertEqual(self.run_harness("run-question", relaunches, *runs), said)
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "requires macOS and swiftc")
+class SupervisorStopTests(unittest.TestCase):
+    def test_what_a_quit_waits_for_in_the_middle_of_a_restart_or_a_start(self):
+        # From here, so run-shell-tests.sh and CI run it, and in a process of its own: it constructs a real Supervisor (#1335).
+        result = subprocess.run([sys.executable, str(MACOS / "tests/test_supervisor_stop.py")],
+                                check=False, capture_output=True, text=True, timeout=900)
+        self.assertEqual(result.returncode, 0, f"test_supervisor_stop.py failed:\n{result.stdout}{result.stderr}")
 
 
 class WindowOrderTests(unittest.TestCase):
