@@ -36,8 +36,9 @@ export function AccountsPage() {
   const [newRoles, setNewRoles] = useState<string[]>(["viewer"]);
   const [submitting, setSubmitting] = useState(false);
 
-  const [resetFor, setResetFor] = useState<string | null>(null);
-  const [resetPw, setResetPw] = useState("");
+  /** The open reset form: its account, and the password typed for it. One value, so that the text
+   *  goes when the form closes or opens on another account (#1338). */
+  const [resetFor, setResetFor] = useState<{ id: string; password: string } | null>(null);
   const [removeFor, setRemoveFor] = useState<string | null>(null);
   const [passkeysFor, setPasskeysFor] = useState<string | null>(null);
 
@@ -151,14 +152,14 @@ export function AccountsPage() {
     }
   }
 
-  async function handleReset(event: FormEvent, account: Account) {
+  async function handleReset(event: FormEvent, account: Account, newPassword: string) {
     event.preventDefault();
     setBusyId(account.id);
     setError(null);
     try {
-      await resetPassword(account.id, resetPw);
-      setResetFor(null);
-      setResetPw("");
+      await resetPassword(account.id, newPassword);
+      // By now the open form may be another account's: that one stays, with what is typed in it.
+      setResetFor((open) => (open?.id === account.id ? null : open));
       await refresh();
     } catch (caught) {
       reportError(caught, t.accounts.errorResetting);
@@ -394,7 +395,7 @@ export function AccountsPage() {
                             size="sm"
                             disabled={busyId === account.id || isSelf}
                             title={isSelf ? t.accounts.cannotResetSelf : undefined}
-                            onClick={() => setResetFor(resetFor === account.id ? null : account.id)}
+                            onClick={() => setResetFor(resetFor?.id === account.id ? null : { id: account.id, password: "" })}
                           >
                             <KeyRound className="mr-1 h-3 w-3" />
                             {t.accounts.resetPassword}
@@ -436,9 +437,9 @@ export function AccountsPage() {
                             </Button>
                           </div>
                         )}
-                        {resetFor === account.id && (
+                        {resetFor?.id === account.id && (
                           <form
-                            onSubmit={(event) => handleReset(event, account)}
+                            onSubmit={(event) => handleReset(event, account, resetFor.password)}
                             className="flex items-center gap-2"
                           >
                             <Input
@@ -447,8 +448,8 @@ export function AccountsPage() {
                               minLength={12}
                               autoComplete="new-password"
                               placeholder={t.accounts.newPassword}
-                              value={resetPw}
-                              onChange={(event) => setResetPw(event.target.value)}
+                              value={resetFor.password}
+                              onChange={(event) => setResetFor({ id: account.id, password: event.target.value })}
                               className="h-9 w-56"
                             />
                             <Button type="submit" size="sm" disabled={busyId === account.id}>
@@ -456,7 +457,7 @@ export function AccountsPage() {
                             </Button>
                           </form>
                         )}
-                        {resetFor === account.id && account.passkeys > 0 && (
+                        {resetFor?.id === account.id && account.passkeys > 0 && (
                           <p className="max-w-md text-right text-xs text-muted-foreground">
                             {t.accounts.resetRemovesPasskeys(account.passkeys)}
                           </p>
