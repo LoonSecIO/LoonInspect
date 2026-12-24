@@ -51,7 +51,11 @@ HARNESS = r"""
 import Foundation
 
 signal(SIGPIPE, SIG_IGN)
-func real(_ path: String) -> String? { realpath(path, nil).map { defer { free($0) }; return String(cString: $0) } }
+func real(_ path: String) -> String? {
+    guard let found = realpath(path, nil) else { return nil }
+    defer { free(found) }
+    return String(cString: found)
+}
 guard let given = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"], let home = real(given), CommandLine.arguments.count == 2,
       let root = real(Bundle.main.resourceURL!.path), home.hasPrefix(root + "/"),
       let support = real(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path),
@@ -125,7 +129,8 @@ case "quit-with-two":
     guard waitFor(30, { exists("new-ready") }) else { fatalError("the new backend did not start") }
     DispatchQueue.global().async { supervisor.stop(); stopped.signal() }
     // The restart asked the old one the first time. Neither exits before it is let.
-    said("stop asked both before either exited: \(waitFor(10, { exists("old-asked-2") && exists("new-asked-1") }))")
+    let both = waitFor(10, { exists("old-asked-2") && exists("new-asked-1") })
+    said("stop asked both before either exited: \(both)")
     letExit("old")
     letExit("new")
     stopped.wait()
