@@ -210,6 +210,7 @@ words nobody sees.
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
+| *The credential fields could not be read* on a connection's form | §12 step 5 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
 | An application record saying a Jamf title *could not be read, so … versions are missing from this comparison* | §6 step 8 |
@@ -2260,7 +2261,7 @@ Read it against the two neighbours it is easy to confuse:
 2. **Edit the connection and fill in Client ID and Client Secret**, then **Save**. Both, not
    one: the sentence names the fields that are missing, and a secret cannot be recovered
    from Jamf — mint a new API client in Jamf Pro (Settings › System › API roles and clients)
-   if the original is gone.
+   if the original is gone. The form has no fields to fill in → step 5.
 3. **Sync now.** The row's sentence disappears on the next page load — it is computed from
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
@@ -2269,6 +2270,20 @@ Read it against the two neighbours it is easy to confuse:
    nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
    this document). A collection that last failed keeps reading *Failed*
    until it runs again; deleting the connection is what clears that.
+5. **The form says *The credential fields could not be read*, and has nowhere to type them.**
+   Each time it opens, the form asks this instance which fields the provider takes
+   (`GET /api/mdm/providers`), and that read had no answer it could use. Nothing saved has
+   changed: the connection keeps the credential it has, and **Save changes** still works for
+   everything but the Base URL. A new connection cannot be added until the fields are back;
+   **Paste JSON instead** needs them too. Reload the page and open the form again. Still there:
+   `docker compose logs app --since 30m | grep '"/api/mdm/providers"'` (in LoonInspect.app, the
+   same `grep` on `logs/backend.log`, under **LoonInspect › Show Logs in Finder**).
+   - No line from when you opened the form → the read never reached the app: it was restarting
+     or unreachable (§4), or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered
+     for it.
+   - `"status_code": 200` → the answer never reached the page; look at what sits between.
+   - `"status_code"` of 500 or more → the app or its database is failing: §4 step 2. If that
+     finds nothing, report those lines (§8).
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox

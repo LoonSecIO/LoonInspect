@@ -55,6 +55,9 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [userAgentOverride, setUserAgentOverride] = useState(connection?.userAgentOverride ?? "");
+  // What the override was when this form opened. `connection` cannot say that at a Save: the page puts a
+  // newer row there whenever it reads its connections again, and this form keeps what it opened with.
+  const [openedOverride] = useState(userAgentOverride);
   const [sweepPageSize, setSweepPageSize] = useState<number>(connection?.sweepPageSize ?? 400);
   const [tokenCacheMode, setTokenCacheMode] = useState<TokenCacheMode>(tokenCacheModeOf(connection));
   const [capabilityDevices, setCapabilityDevices] = useState(connection?.capabilityDevices ?? true);
@@ -66,6 +69,8 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
   // change made there from a copy of the connection read before it.
 
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  // Apart from `error`, which every Save clears. An empty list is an answer and does not set it.
+  const [providersFailed, setProvidersFailed] = useState(false);
   const [credentialsJsonMode, setCredentialsJsonMode] = useState(false);
   const [credentialsJson, setCredentialsJson] = useState("");
   const [jsonParseError, setJsonParseError] = useState<string | null>(null);
@@ -78,7 +83,9 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
   const [showTestDetail, setShowTestDetail] = useState(false);
 
   useEffect(() => {
-    getProviders().then(setProviders);
+    getProviders()
+      .then(setProviders)
+      .catch(() => setProvidersFailed(true));
   }, []);
 
   const credentialFields: ProviderCredentialField[] =
@@ -111,7 +118,8 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
       }
 
       if (typeof parsed.client_name === "string" && !name) setName(parsed.client_name);
-      if (!matchedAny) {
+      // Without the fields, "none of them is in that JSON" would blame the JSON.
+      if (!matchedAny && !providersFailed) {
         setJsonParseError(t.connectionForm.jsonNoMatch(credentialFields.map((f) => f.key).join(", ")));
       }
     } catch {
@@ -185,7 +193,10 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
       capabilityJamfPro
     };
     if (Object.keys(filledCredentials).length > 0) input.credentials = filledCredentials;
-    if (userAgentOverride) input.userAgentOverride = userAgentOverride;
+    // Sent only when it was changed here. The server leaves alone what a save leaves out, so any other
+    // save neither names the override in the audit entry nor undoes one saved since this form opened.
+    // Emptied goes as null, which removes it: "" would be stored as it came.
+    if (userAgentOverride !== openedOverride) input.userAgentOverride = userAgentOverride || null;
     // 400 is the default: stored as null so a connection that never deviated (or slid
     // back) keeps following the instance default if it ever moves.
     input.sweepPageSize = sweepPageSize === 400 ? null : sweepPageSize;
@@ -244,6 +255,12 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
       </div>
 
       <div className="space-y-2 rounded-md border p-3">
+        {/* Above the switch, so both ways of entering a credential have it: neither works without the fields. */}
+        {providersFailed && (
+          <p role="alert" className="text-sm text-destructive">
+            {t.connectionForm.fieldsLoadFailed}
+          </p>
+        )}
         <div className="flex items-center justify-between">
           <span className="text-sm font-medium">{t.connectionForm.credentials}</span>
           <button
@@ -269,7 +286,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
             )}
           </div>
         ) : credentialFields.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t.connectionForm.loadingFields}</p>
+          !providersFailed && <p className="text-xs text-muted-foreground">{t.connectionForm.loadingFields}</p>
         ) : (
           <div className="grid grid-cols-2 gap-4">
             {credentialFields.map((field) => (
