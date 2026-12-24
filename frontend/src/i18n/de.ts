@@ -3041,6 +3041,8 @@ export const de: Translations = {
     jsonPlaceholder: '{"client_id": "...", "client_secret": "...", ...}',
     jsonParsedHint: "Felder aus JSON übernommen.",
     loadingFields: "Felder für diesen Anbieter werden geladen...",
+    fieldsLoadFailed:
+      "Die Felder für die Anmeldedaten konnten nicht gelesen werden; Anmeldedaten lassen sich hier daher weder eingeben noch einfügen. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §12, Schritt 5.",
     setLeaveBlank: "(gesetzt — leer lassen, um beizubehalten)",
     showPrivileges: "Welche Jamf-Pro-Berechtigungen werden benötigt?",
     hidePrivileges: "Berechtigungen ausblenden",

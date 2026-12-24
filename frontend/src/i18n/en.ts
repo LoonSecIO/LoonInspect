@@ -3140,6 +3140,8 @@ export const en = {
     jsonPlaceholder: '{"client_id": "...", "client_secret": "...", ...}',
     jsonParsedHint: "Parsed fields from JSON.",
     loadingFields: "Loading fields for this provider...",
+    fieldsLoadFailed:
+      "The credential fields could not be read, so credentials cannot be typed or pasted here. Check that LoonInspect is running, then reload this page. If it says this again, follow troubleshooting.md §12, step 5.",
     setLeaveBlank: "(set — leave blank to keep)",
     showPrivileges: "Which Jamf Pro privileges does this need?",
     hidePrivileges: "Hide privileges",
