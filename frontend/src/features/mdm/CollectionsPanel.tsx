@@ -69,6 +69,10 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   const [busyId, setBusyId] = useState<number | null>(null);
   const [queuedId, setQueuedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The list could not be read (#1337). Not kept in `error`, which the panel's next action
+  // clears: only a read that succeeds takes this back, the poll's below included. A flag and
+  // not its sentence, so a language switch redraws the words and nothing has to be re-read.
+  const [loadFailed, setLoadFailed] = useState(false);
   // Run now that joined a run already in flight (#582). Not an error, and not styled as
   // one: nothing went wrong, and nothing was queued behind the run it names.
   // An answer to one click, cleared by the next action the panel takes — the same life
@@ -84,7 +88,11 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   const load = useCallback(
     () =>
       listCollections(connection.id)
-        .then((collections) => setRows(collections))
+        .then((collections) => {
+          setRows(collections);
+          setLoadFailed(false);
+        })
+        .catch(() => setLoadFailed(true))
         .finally(() => setLoading(false)),
     [connection.id]
   );
@@ -106,7 +114,10 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
     const handle = setInterval(() => {
       ticks += 1;
       listCollections(connection.id)
-        .then(setRows)
+        .then((collections) => {
+          setRows(collections);
+          setLoadFailed(false);
+        })
         .catch(() => undefined);
       if (ticks >= 20) setQueuedId(null);
     }, 3000);
@@ -148,11 +159,15 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
 
   async function handleDelete(id: number) {
     setBusyId(id);
+    setError(null);
     setNotice(null);
     try {
       await deleteCollection(id);
       setPendingDeleteId(null);
       await refresh();
+    } catch (caught) {
+      // refresh() reports its own failures, so this catch is the delete call's.
+      setError(caught instanceof ApiError && caught.detail ? caught.detail : tc.errorDeleting);
     } finally {
       setBusyId(null);
     }
@@ -243,6 +258,12 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
         />
       )}
 
+      {loadFailed && (
+        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          {rows.length > 0 ? tc.errorRefreshing : tc.errorLoading}
+        </p>
+      )}
+
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b text-left text-muted-foreground">
@@ -264,7 +285,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                 </td>
               </tr>
             )}
-            {!loading && rows.length === 0 && (
+            {!loading && !loadFailed && rows.length === 0 && (
               <tr>
                 <td className="px-3 py-3 text-muted-foreground" colSpan={7}>
                   {tc.empty}

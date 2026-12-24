@@ -2439,6 +2439,12 @@ export const en = {
     add: "Add collection",
     empty: "No collections yet — the defaults are created when a Jamf Pro connection is saved.",
     loading: "Loading collections…",
+    // A read that failed (#1337), which is never `empty`: the first when there is nothing to
+    // show, the second over the rows last read.
+    errorLoading:
+      "This connection's collections could not be read, which is not the same as having none. Check that LoonInspect is running, then reload this page. If it says this again, follow troubleshooting.md §39, step 6.",
+    errorRefreshing:
+      "This list was not refreshed, because its collections could not be read again. It still shows what was last read, so a change you just made may not show. Check that LoonInspect is running, then reload this page. If the list cannot be read then either, follow troubleshooting.md §39, step 6.",
     colName: "Name",
     colKind: "Kind",
     colWhat: "What",
@@ -2489,6 +2495,9 @@ export const en = {
     edit: "Edit",
     delete: "Delete",
     deleteConfirm: (name: string) => `Delete collection "${name}"?`,
+    // For a delete refused without a sentence of the server's, or never answered: it may have worked.
+    errorDeleting:
+      "LoonInspect did not confirm the delete and gave no reason, so this collection may still be there. Reload this page, and if it is still listed, delete it again. If that fails too, follow troubleshooting.md §39, step 6.",
     setUp: "Set up",
     closeSetUp: "Close",
     webhookOffWhat: "Off: webhooks still arrive, and fetch every section",
