@@ -12,8 +12,11 @@ The helper stops verified LoonInspect processes belonging to the current user,
 waits for services to stop, removes the listed local runtime data and login
 Keychain credentials, and removes matching, user-owned app bundles only from
 /Applications and ~/Applications. It refuses symbolic-link paths, changed files,
-unsafe ownership and services that will not stop. Failures identify the next check;
-a failed removal can be partial, so preview again before retrying.
+unsafe ownership and services that will not stop. Using or quitting LoonInspect can
+rewrite, create or remove its preferences, cookies and saved window state, and
+quitting its first launch removes the unfinished database: that is not refused, and
+a file the preview did not show is named before it is removed. Failures identify the
+next check; a failed removal can be partial, so preview again before retrying.
 
 A backup needs a copy of pgdata taken while the app is quit AND its matching
 ENCRYPTION_KEY, postgres-looninspect_app and postgres-looninspect login Keychain

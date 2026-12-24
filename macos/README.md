@@ -479,7 +479,10 @@ Never use `sudo`; it has no alternate-user, custom-path or unattended confirmati
 
 The helper stops verified copies of the app belonging to this user, waits for their services,
 and takes the same instance lock before removing data. It refuses live orphan databases,
-unsafe paths/ownership, changed preview identities and shutdown failures. Only matching,
+unsafe paths/ownership, changed preview identities and shutdown failures. Using or quitting the app
+can rewrite, create or remove its preferences, cookies and saved window state, and quitting a first
+launch removes the unfinished database: that is not refused (#1334), and a file the preview did not
+show is named before it is removed. Only matching,
 user-owned bundles at `/Applications/LoonInspect.app` and `~/Applications/LoonInspect.app`
 are removed. Custom locations and shared bundles owned by another user are retained.
 The removal allowlist covers the local database, unfinished database, logs, audit/cache/cert
