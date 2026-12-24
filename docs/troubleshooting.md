@@ -5122,7 +5122,7 @@ inventory; it is not password recovery. See [Backup](macos-app.md#backup) before
    Using or quitting LoonInspect can rewrite, create or remove its preferences, cookies and saved
    window state, and quitting its first launch removes the unfinished database: that is not refused,
    and a line beginning *Also removing* names a file the preview did not show. A symbolic link or
-   another owner's file in their place still is.
+   another owner's file in their place is still refused.
    A corrupt or unrecognized app bundle is refused before data/key deletion; verify its origin
    before removing it separately. An ad-hoc but valid development signature is accepted. Move the link
    aside without deleting its destination, or resolve ownership through the responsible Mac

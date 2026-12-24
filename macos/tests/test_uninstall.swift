@@ -253,6 +253,7 @@ final class FakeActions: UninstallActions {
                     check("\(failure!)".contains(home + path), "\(scenario): the refusal does not name the path: \(failure!)")
                     check(["clearing", "removing"].contains(moment) || !actions.calls.contains("remove"), "\(scenario): refused only after a removal")
                     check(moment != "confirming" || actions.calls.isEmpty, "\(scenario): refused only after an action")
+                    check(["clearing", "removing"].contains(moment) || !actions.calls.contains("preferences"), "\(scenario): refused only after preferences were cleared")
                     check(!actions.calls.contains("keys"), "\(scenario): keys removed by a run that failed")
                     for each in [data + "pgdata", bundle] where each != path {
                         check(fm.fileExists(atPath: home + each), "\(scenario): \(each) removed by a run that failed")
