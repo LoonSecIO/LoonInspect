@@ -88,6 +88,25 @@ it.each([["left empty", ""], ["filled in", "CustomAgent/1.0"]])("adds a connecti
   expect(["userAgentOverride" in sent, sent.userAgentOverride]).toEqual(typed ? [true, typed] : [false, undefined]);
 });
 
+// Deleting the connection being edited takes its row from under the open form, which keeps its values and
+// becomes an add. The override it shows was never changed here, and still has to be what is added.
+it("adds the User-Agent override it still shows after the connection being edited is deleted", async () => {
+  localStorage.setItem("locale", "en");
+  const deleted = {
+    id: 1, name: "Jamf", provider: "jamf", baseUrl: "https://jamf.example", credentialFieldsSet: [], userAgentOverride: "CustomAgent/1.0"
+  } as unknown as MdmConnection;
+  const onSaved = vi.fn();
+  const form = (connection?: MdmConnection) => <LocaleProvider><ConnectionForm connection={connection} onSaved={onSaved} onCancel={vi.fn()} /></LocaleProvider>;
+  const { rerender } = render(form(deleted));
+  rerender(form());
+  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.advancedSettings }));
+  expect(screen.getByPlaceholderText<HTMLInputElement>(en.connectionForm.userAgentPlaceholder).value).toBe("CustomAgent/1.0");
+  fireEvent.click(screen.getByRole("button", { name: en.connectionForm.addConnectionButton }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  expect(updateConnection).not.toHaveBeenCalled();
+  expect(vi.mocked(createConnection).mock.calls[0][0]).toHaveProperty("userAgentOverride", "CustomAgent/1.0");
+});
+
 it.each([["en", en], ["de", de]] as const)("says the credential fields could not be read in %s", async (locale, t) => {
   localStorage.setItem("locale", locale);
   const unhandled: unknown[] = [];

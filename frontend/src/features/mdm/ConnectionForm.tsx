@@ -193,10 +193,12 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
       capabilityJamfPro
     };
     if (Object.keys(filledCredentials).length > 0) input.credentials = filledCredentials;
-    // Sent only when it was changed here. The server leaves alone what a save leaves out, so any other
-    // save neither names the override in the audit entry nor undoes one saved since this form opened.
+    // An edit sends it only when it was changed here. The server leaves alone what a save leaves out, so any
+    // other save neither names the override in the audit entry nor undoes one saved since this form opened.
+    // An add sends it whenever it is filled in, changed here or not: deleting the connection being edited
+    // leaves this form open as an add, with that connection's values still in it.
     // Emptied goes as null, which removes it: "" would be stored as it came.
-    if (userAgentOverride !== openedOverride) input.userAgentOverride = userAgentOverride || null;
+    if (userAgentOverride !== (connection ? openedOverride : "")) input.userAgentOverride = userAgentOverride || null;
     // 400 is the default: stored as null so a connection that never deviated (or slid
     // back) keeps following the instance default if it ever moves.
     input.sweepPageSize = sweepPageSize === 400 ? null : sweepPageSize;
