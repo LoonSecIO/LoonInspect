@@ -23,6 +23,9 @@ export function LoginPage() {
   const login = useAuthStore((state) => state.login);
   const loginMfa = useAuthStore((state) => state.loginMfa);
   const signInWithPasskey = useAuthStore((state) => state.signInWithPasskey);
+  const logout = useAuthStore((state) => state.logout);
+  const signOutUnconfirmed = useAuthStore((state) => state.signOutUnconfirmed);
+  const signingOut = useAuthStore((state) => state.signingOut);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -54,8 +57,9 @@ export function LoginPage() {
   }, []);
 
   // Open while the password step shows and the browser has the conditional form; aborted when the person signs in
-  // another way or leaves the page (the cleanup), and opened again after anything that ended it short of a session.
-  const offersConditional = second === null && passkeys?.state === "available" && passkeys.conditional;
+  // another way, leaves the page or signs out again (the cleanup), and opened again after anything that ended it short
+  // of a session.
+  const offersConditional = second === null && !signingOut && passkeys?.state === "available" && passkeys.conditional;
   const copy = t.auth.passkeys;
   useEffect(() => {
     if (!offersConditional) return;
@@ -155,6 +159,23 @@ export function LoginPage() {
             <p className="text-sm text-muted-foreground">{t.auth.loginDescription}</p>
           </div>
 
+          {/* The last sign-out from this browser, when the server never confirmed it. Not over the second step: whoever
+              is there is signing in, which replaces the session this is about. */}
+          {!second && signOutUnconfirmed && (
+            <div role="alert" className="space-y-3 rounded-md border border-destructive/40 bg-destructive/5 p-3">
+              <p className="text-sm text-destructive">{t.auth.signOutUnconfirmed}</p>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={signingOut || submitting || passkeyBusy}
+                onClick={() => void logout()}
+              >
+                {signingOut ? t.auth.signingOut : t.auth.signOutAgain}
+              </Button>
+            </div>
+          )}
+
           {second && (
             <SecondStepForm step={second} copy={t.auth} submitting={submitting} dispatch={dispatch} onSubmit={handleCode} />
           )}
@@ -198,8 +219,8 @@ export function LoginPage() {
               </p>
             )}
 
-            <Button type="submit" className="w-full" disabled={submitting}>
-              {submitting ? t.auth.signingIn : t.auth.signIn}
+            <Button type="submit" className="w-full" disabled={submitting || signingOut}>
+              {submitting ? t.auth.signingIn : signingOut ? t.auth.signingOut : t.auth.signIn}
             </Button>
           </form>}
 
@@ -212,7 +233,7 @@ export function LoginPage() {
                 {copy.or}
                 <span className="h-px flex-1 bg-border" />
               </div>
-              <Button type="button" variant="outline" className="w-full" disabled={passkeyBusy || submitting} onClick={handlePasskey}>
+              <Button type="button" variant="outline" className="w-full" disabled={passkeyBusy || submitting || signingOut} onClick={handlePasskey}>
                 <KeyRound className="mr-2 h-4 w-4" />
                 {passkeyBusy ? copy.waiting : copy.signIn}
               </Button>
