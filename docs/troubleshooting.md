@@ -941,6 +941,18 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `vulnerability library not updated: the exchange named a corpus link this container
      refuses …` → the link was not `https`, or named a host this container will not dial
      (loopback, link-local). Reportable state **I**.
+   - `vulnerability library not updated: the corpus link points somewhere this container
+     refuses: …` (or `redirected somewhere …`), ending `it resolves to 127.0.0.1, which is a
+     loopback address` or another such address → this container's DNS gives the store's name
+     an address inside the container or its host, so nothing was dialled. See what it is told
+     (`docker compose exec app getent hosts <host>`), then check the container's DNS server,
+     its hosts file, and any DNS filter that answers a blocked name with `127.0.0.1` or
+     `0.0.0.0`. Then use Settings › Data Sharing › **Send now**. If the DNS is right, or the
+     line does not say `resolves to`, that is reportable state **I**.
+   - `vulnerability library not updated: the corpus link redirected more than 3 times` →
+     something kept sending this container on and never to the file, usually a proxy or a
+     captive portal that answers in the store's place. Fix that, then **Send now**. With
+     nothing of the kind in the way, it is reportable state **I**.
    - `vulnerability library not updated: the exchange named a corpus with no signature`
      (or `… no link to download it from`, `… whose signature is not a sha256 digest`, or
      `… is a str and the format states an object`) → the exchange answered with a corpus
@@ -957,6 +969,17 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `the corpus is published as format 'epoch/2' and this container reads 'epoch/1';
      update the container` → exactly what it says: the published format moved ahead of
      this build. Settings › Support shows the build; upgrade the image.
+   - Any other line that starts `vulnerability library not updated: the corpus bundle`,
+     `… the corpus download`, `… the corpus manifest` or `… epoch 0002's` → what arrived is
+     damaged, is not in the published format, or is larger than a published library should
+     be: in bytes once unpacked, in lines, in the ids its rows name, or in a count. The rest
+     of the line says which. **This is refused on purpose**, before it can use up the
+     container's memory: nothing was imported, and the previous library keeps answering. If
+     the line says `is not a readable bundle`, the download may have stopped part way or been
+     changed on the way here: look for a proxy or gateway that limits or rewrites downloads,
+     then try again with Settings › Data Sharing › **Send now**. For the others there is
+     nothing to change on this container. A line that repeats for more than a day is
+     reportable state **I**.
    - `vulnerability library could not be stored; this process keeps its previously loaded answer`
      → the database rejected the import transaction. Check `docker compose logs db`,
      database availability and available volume space, then use Settings → Data Sharing →
@@ -5332,10 +5355,15 @@ stored, and nothing is deleted to make room for one.
      clock far from the right time can expire it on arrival; compare `date -u` in the container
      with the real time. If the clock is right and the same refusal follows the next exchange,
      that is reportable state **AC**.
-   - *…redirected somewhere this container refuses* or *the exchange named a link this container
-     refuses* → something between the container and the internet answered in the store's place
-     (a proxy or a captive portal), or the link named an address the container will not dial.
-     Fix the proxy; a refused link with no proxy in the way is reportable state **AC**.
+   - *…redirected somewhere this container refuses*, *…redirected more than 3 times* or *the
+     exchange named a link this container refuses* → something between the container and the
+     internet answered in the store's place (a proxy or a captive portal), or the link named an
+     address the container will not dial. Fix the proxy; a refused link with no proxy in the way
+     is reportable state **AC**.
+   - The same, or *…points somewhere this container refuses*, ending *it resolves to …, which is
+     a loopback address* or another such address → this container's DNS gives the store's name an
+     address inside the container or its host, so nothing was dialled. §5 step 2 walks the DNS
+     check; then **Send now**. If the DNS is right, that is reportable state **AC**.
    - *…passed the …-byte ceiling* → far more came back than the document is; something other
      than the store answered. Same as the line above.
    - *…from the exchange's link: the exchange's patch_policy field is …*, *…entry is not an

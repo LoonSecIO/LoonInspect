@@ -26,6 +26,7 @@ import contextvars
 import gzip
 import json
 import os
+import tracemalloc
 import uuid as uuidlib
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -35,6 +36,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 
+from app.core import vuln_library
 from app.core.tenancy import OPERATIONAL_TENANT_ID, get_tenant_id, reset_tenant_id, set_tenant_id
 from app.core.vuln import NO_CORPUS, TIER_OFF, forget_tenant_tiers, loaded_corpus, vuln_block
 from app.core.vuln_library import (
@@ -211,6 +213,24 @@ async def test_the_stored_row_survives_a_restart_with_the_same_answer(db, empty)
     assert json.dumps(after.model_dump(by_alias=True), default=str) == json.dumps(before.model_dump(by_alias=True), default=str)
 
 
+async def test_a_start_holds_little_more_than_the_library_it_reads(db, empty, monkeypatch) -> None:
+    """A stored library is read back at every start. With its rows taken all at once, an epoch
+    could import and then stop the container from starting, every time."""
+    monkeypatch.setattr(vuln_library, "_CHUNK", 100)
+    rows = [_row(key_full=f"v1:{n:064x}", ids=[f"CVE-2026-{n:04}{k:02}" for k in range(20)]) for n in range(2000)]
+    bundle, signature = _rewritten(rows=rows)
+    await load_epoch_if_new(db, _pointer(signature), transport=_serving(bundle))
+
+    tracemalloc.start()
+    try:
+        library = await refresh_from_db(db)
+        kept, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(library.rows) == 2000
+    assert peak < 1.5 * kept, f"{peak} at the most, for {kept} kept"
+
+
 async def test_an_unmoved_signature_downloads_nothing(db, empty) -> None:
     """The reason a daily conversation is affordable. Equality on the signature is the
     only operation, and a second exchange on the same epoch costs one SELECT."""
@@ -219,18 +239,20 @@ async def test_an_unmoved_signature_downloads_nothing(db, empty) -> None:
     assert await stored_signature(db) == SIGNATURE
 
 
-async def test_a_refused_epoch_leaves_the_previous_one_answering(db, empty, caplog) -> None:
+@pytest.mark.parametrize("damage", ["object", "cut-short"])
+async def test_a_refused_epoch_leaves_the_previous_one_answering(db, empty, caplog, damage: str) -> None:
     """Stale and correct beats fresh and wrong. A second epoch whose object does not match
-    its manifest is refused whole: no row is touched, the epoch row still names the epoch
-    that verified, the seam still answers from it — and the container says so in a line
-    that names the state and the next step."""
+    its manifest, or whose download stopped half way, is refused whole: no row is touched, the
+    epoch row still names the epoch that verified, the seam still answers from it — and the
+    container says so in a line that names the state and the next step."""
     await load_epoch_if_new(db, _pointer(), transport=_serving(BUNDLE))
     good = vuln_block(loaded_corpus(), key_title=WIRESHARK_TITLE, key_full=WIRESHARK_BUILD, as_of=TODAY)
 
     tampered, signature = _rewritten(rows=[_row()])
+    served = _corrupt_rows(tampered) if damage == "object" else tampered[: len(tampered) // 2]
 
     with caplog.at_level("WARNING"):
-        assert await load_epoch_if_new(db, _pointer(signature), transport=_serving(_corrupt_rows(tampered))) is None
+        assert await load_epoch_if_new(db, _pointer(signature), transport=_serving(served)) is None
 
     assert "vulnerability library not updated" in caplog.text
     assert "still answers from the epoch it had" in caplog.text
