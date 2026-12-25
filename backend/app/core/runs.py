@@ -38,7 +38,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -1402,9 +1402,15 @@ async def beat(db: AsyncSession, run: Run) -> None:
 
 
 async def _already_alarmed_today(
-    db: AsyncSession, *, connection_id: int, run_id: uuid.UUID, error: str | None, now: datetime
+    db: AsyncSession,
+    *,
+    connection_id: int,
+    run_id: uuid.UUID,
+    error: str | None,
+    now: datetime,
+    also_said_as: Sequence[str] = (),
 ) -> bool:
-    """Has another run on this connection already closed with this exact error today?
+    """Has another run on this connection already closed with this exact error today, or with one of `also_said_as`?
 
     The whole of #393's rate limit, and it needs no table, no column and no memory: the
     `runs` rows are already the record of what failed and when, retention keeps them for
@@ -1416,6 +1422,9 @@ async def _already_alarmed_today(
     names the connection and the field, so "the same failure" and "the same sentence" are
     the same thing, and a connection that starts failing for a *different* reason gets its
     own alarm the same hour. UTC day, because every other boundary in the run object is UTC.
+
+    `also_said_as` is for one failure that names what each run was reading: a refusal by Jamf Pro is one sentence on a
+    sweep and another on a webhook, and one thing to fix. The caller lists the others whole, so this stays an exact match.
     """
     if not error:
         return False
@@ -1426,7 +1435,7 @@ async def _already_alarmed_today(
             Run.mdm_connection_id == connection_id,
             Run.id != run_id,
             Run.status == STATUS_FAILED,
-            Run.error == error,
+            Run.error.in_({error, *also_said_as}),
             Run.finished_at >= day_start,
             Run.finished_at < day_start + timedelta(days=1),
         )
@@ -1447,6 +1456,7 @@ async def finish(
     observations: dict | None = None,
     error: str | None = None,
     standing: bool = False,
+    also_said_as: Sequence[str] = (),
     alarm: bool = True,
     release_timeout: float | None = None,
     bookkeeping_timeout: float | None = None,
@@ -1486,7 +1496,8 @@ async def finish(
     mechanism is a SELECT against `runs` itself — "did another run on this connection
     close with this same error today?" — because the previous failed run is already
     durable state that outlives a restart, and the alternatives (a new table, a column, a
-    process-memory latch) each cost more than the thing they suppress.
+    process-memory latch) each cost more than the thing they suppress. `also_said_as` lists
+    the sentences other runs give the same failure, for one that names what was being read.
 
     Both are enqueued AFTER the release commits, not with it (`_emit_after_release`).
     They used to ride the same transaction as the status flip, which paired them
@@ -1577,7 +1588,14 @@ async def finish(
         rationed = (
             not ok
             and standing
-            and await _already_alarmed_today(db, connection_id=row.mdm_connection_id, run_id=row.id, error=error, now=now)
+            and await _already_alarmed_today(
+                db,
+                connection_id=row.mdm_connection_id,
+                run_id=row.id,
+                error=error,
+                now=now,
+                also_said_as=also_said_as,
+            )
         )
         if rationed:
             await log(

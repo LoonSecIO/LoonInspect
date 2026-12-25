@@ -210,6 +210,8 @@ class ConnectionSyncResult:
     # save would accept now. The run row still records it every time; `finish` gives the
     # outbox at most one run.failed a day for it.
     standing: bool = False
+    # The sentences other runs on the connection give that same failure, so the day's one alarm covers them all.
+    also_said_as: tuple[str, ...] = ()
 
 
 def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
@@ -235,6 +237,7 @@ def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
         "observations": dict(result.observations),
         "error": result.error,
         "standing": result.standing,
+        "also_said_as": result.also_said_as,
     }
 
 

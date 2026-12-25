@@ -483,6 +483,8 @@ async def run_enabled_collections(
         # Only when every failure is one that lasts until a person changes something (#393): an ordinary failure beside it
         # is news, and gets its alarm.
         standing=bool(failed) and all(r.standing for r in failed),
+        # One failure's other sentences. Two different failures in one press are joined above, and that text is their own.
+        also_said_as=failed[0].also_said_as if len({r.error for r in failed}) == 1 else (),
         observations=observations,
         group_count=sum(r.group_count for r in results),
         collection_id=sweeps[0].id if len(sweeps) == 1 else None,
