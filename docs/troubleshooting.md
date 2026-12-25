@@ -1140,7 +1140,11 @@ and step 2 ends with what to check when exchanges complete and none arrives.
      instance with sharing on reads this every day, and that is a supported configuration.
    - `<host> answered 200 with a body that is not JSON …`, or `answered HTTP 302`
      (*Something other than the collector answered …*) → a proxy or a captive portal.
-     The probe above shows who.
+     The probe above shows who. An answer that arrives compressed reads as not JSON too:
+     the container asks for a plain one and never unpacks it.
+   - `<host> answered with more than 8 MiB …` → usually the same, and the probe above shows
+     who. The container stops reading there and keeps none of it. If the probe gets the
+     collector's own `400`, this is reportable state **M**.
    Response text, redirect targets and raw transport exceptions are withheld from the
    share log, because they can echo what was sent. The probe above prints what answers
    at that address to a body of `{}`, which carries nothing of the fleet.
@@ -1226,10 +1230,11 @@ describes, and a `null` there with the tier on is the defect. A `null` with the 
 exchanges read `sent`. Report the exact log line if there is one (it names the epoch and
 the state), the build, and roughly when it started.
 **M.** The exchange reads `failed` for a reason on the collector's side: a `400` or `413`,
-a `429` or `5xx` for more than a day, or a `403`/`404` from `api.next.loonsec.io`, the
-production collector. Report the reason printed under *Last exchange* (the same sentence is
-the `error` field of that row in the share-log download), when it started, the probe's
-answer from step 6, and the build (Settings › Support).
+a `429` or `5xx` for more than a day, a `403`/`404` from `api.next.loonsec.io`, the
+production collector, or more than 8 MiB where step 6's probe gets the collector's own
+answer. Report the reason printed under *Last exchange* (the same sentence is the `error`
+field of that row in the share-log download), when it started, the probe's answer from
+step 6, and the build (Settings › Support).
 
 ### Development preview: tenant-selected intelligence (#621)
 
