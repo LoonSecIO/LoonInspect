@@ -10,6 +10,7 @@ Gated on RUN_DB_TESTS like the other database-backed suites.
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 import pytest
@@ -90,3 +91,47 @@ async def test_an_answer_that_refuses_nothing_keeps_its_alarm_every_time(runs) -
     for how in ("a sweep", "a sweep", "a webhook", "a webhook"):
         await runs.make(how)
     assert await _alarms(runs.db, runs.lab.id) == 4
+
+
+@pytest.mark.parametrize("at_once", [2, 6])
+async def test_refusals_that_arrive_together_raise_one_alarm_between_them(runs, monkeypatch, at_once: int) -> None:
+    """Each run is closed as failed before it asks whether the day's alarm was raised, so runs that close together all see
+    each other. Held here until every one has closed: one must speak, and only one."""
+    from app.core import runs as runs_module
+    from app.core.database import session_for_tenant
+    from app.models.schema import MdmConnection
+
+    asks, everyone = runs_module._already_alarmed_today, asyncio.Barrier(at_once)
+
+    async def once_all_have_closed(*args, **kwargs):
+        await everyone.wait()
+        return await asks(*args, **kwargs)
+
+    tenant_id = (await runs.db.get(MdmConnection, runs.lab.id)).tenant_id
+
+    async def webhook() -> int:
+        async with session_for_tenant(tenant_id) as own:  # each request has a session of its own, as in production
+            return (await _webhook(own, runs.lab.id, runs.jamf.real["id"])).status_code
+
+    monkeypatch.setattr(runs_module, "_already_alarmed_today", once_all_have_closed)
+    runs.answers(403)
+    assert await asyncio.gather(*(webhook() for _ in range(at_once))) == [502] * at_once
+    assert len(await _refused_runs(runs.db, runs.lab.id)) == at_once
+    assert await _alarms(runs.db, runs.lab.id) == 1
+
+
+async def test_an_alarm_that_was_lost_does_not_silence_the_day(runs, monkeypatch) -> None:
+    """The outbox could not take the first one. The next refusal says it, instead of pointing at a run nobody heard of."""
+    from app.core import runs as runs_module
+
+    async def full_disk(*_args, **_kwargs) -> None:
+        raise RuntimeError("no room")
+
+    runs.answers(403)
+    with monkeypatch.context() as patch:
+        patch.setattr(runs_module, "_enqueue_run_failed", full_disk)
+        await runs.make("a sweep")
+    assert await _alarms(runs.db, runs.lab.id) == 0
+    for _ in range(2):
+        await runs.make("a sweep")
+    assert await _alarms(runs.db, runs.lab.id) == 1

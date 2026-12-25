@@ -891,11 +891,13 @@ refused read is worded by what was being read, so a sweep, a webhook and **Updat
 each other's sentences as the same failure. Every refusal is still a `failed` run row
 with the sentence on it, and the run whose event was withheld records that in its own log
 (*run.failed not emitted: this connection already reported this failure today*), so nothing is
-lost from the evidence trail — only from the pager. The mechanism is a SELECT against `runs`, "did
-another run on this connection close with this error today", which needs no new table, no
-column and no process memory, and works across a restart because the previous failed run
-is already durable. **Sync now** and **Update this device** are held to it too: pressed again, or
-pressed after a scheduled run said the same, each records its run and sends no second event.
+lost from the evidence trail — only from the pager. The mechanism is a SELECT against the outbox,
+"was this connection's alarm for this error raised today", which needs no new table, no
+column and no process memory, and works across a restart because the alarm raised is already
+durable. A run asks and raises in one transaction, under a lock of the connection's, so runs refused
+at the same moment raise one alarm between them. **Sync now** and **Update this device** are held to
+it too: pressed again, or pressed after a scheduled run said the same, each records its run and sends
+no second event.
 Nothing else in this section is rationed: an ordinary sweep failure still emits one event per
 failure. The operator's walk-through is [`troubleshooting.md`](troubleshooting.md) §12.
 
