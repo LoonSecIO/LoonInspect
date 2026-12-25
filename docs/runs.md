@@ -891,8 +891,9 @@ with the sentence on it, and the run whose event was withheld records that in it
 lost from the evidence trail — only from the pager. The mechanism is a SELECT against `runs`, "did
 another run on this connection close with this error today", which needs no new table, no
 column and no process memory, and works across a restart because the previous failed run
-is already durable. Nothing else in this section is rationed: an ordinary sweep failure
-still emits one event per failure. The operator's walk-through is
+is already durable. **Sync now** is held to it too: pressed again, or pressed after a scheduled
+run said the same, it records its run and sends no second event. Nothing else in this section is
+rationed: an ordinary sweep failure still emits one event per failure. The operator's walk-through is
 [`troubleshooting.md`](troubleshooting.md) §12.
 
 ## 8. The stamp: what a rendered run id claims (#105)

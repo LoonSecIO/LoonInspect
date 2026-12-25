@@ -2392,7 +2392,8 @@ one of these events per connection per UTC day**, on purpose: before that rule t
 carried one identical alarm per tick — 144 a day for a single unattended connection — to
 every destination. Every refusal is still recorded on its run, and the run whose alarm was
 withheld says so in its own log (*run.failed not emitted: this connection already reported
-this failure today*). So the silence after the first alarm is not the problem clearing:
+this failure today*). **Sync now** counts as one more of them, so pressing it does not send the alert
+again: read the run it starts. So the silence after the first alarm is not the problem clearing:
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the

@@ -124,20 +124,74 @@ async def test_with_the_credential_unusable_too_the_row_and_the_run_name_that_fi
     assert shown.startswith("Re-enter the Jamf API client") and await _refused_runs(db, lab.id) == [shown]
 
 
-async def test_scheduled_runs_and_webhooks_raise_one_alarm_a_day(db, jamf, lab) -> None:
-    """It lasts until someone edits the connection, so it is rationed as an unusable credential is (#393)."""
+async def _alarms(db, connection_id: int) -> int:
     from app.models.schema import EventOutbox
 
+    alarms = select(func.count(func.distinct(EventOutbox.payload["jobID"].astext))).where(
+        EventOutbox.event_type == "run.failed", EventOutbox.payload["connectionID"].astext == str(connection_id)
+    )
+    return await db.scalar(alarms)
+
+
+async def test_scheduled_runs_and_webhooks_raise_one_alarm_a_day(db, jamf, lab) -> None:
+    """It lasts until someone edits the connection, so it is rationed as an unusable credential is (#393)."""
     for _ in range(2):
         await _collect(db, lab.id, "device_sweep")
         await _collect(db, lab.id, "catalog")
         assert (await _webhook(db, lab.id, jamf.real["id"])).status_code == 503
 
     assert len(await _refused_runs(db, lab.id)) == 6, "every refusal is recorded"
-    alarms = select(func.count(func.distinct(EventOutbox.payload["jobID"].astext))).where(
-        EventOutbox.event_type == "run.failed", EventOutbox.payload["connectionID"].astext == str(lab.id)
+    assert await _alarms(db, lab.id) == 1
+
+
+@pytest.mark.parametrize("sweeps", [1, 2])
+async def test_sync_now_shares_the_days_one_alarm(admin, db, lab, sweeps: int) -> None:
+    """Pressed again, and beside the schedule. With two sweeps on the connection the run says the sentence once, or its text
+    would not be the one the day's alarm carried."""
+    from app.models.schema import Collection, Run, RunLogLine
+
+    if sweeps == 2:
+        db.add(Collection(mdm_connection_id=lab.id, name="A second sweep", kind="device_sweep", enabled=True))
+        await db.commit()
+    await _collect(db, lab.id, "device_sweep")
+    for _ in range(3):
+        assert (await admin.post(f"{lab.url}/sync")).status_code == 202
+
+    shown = (await admin.get(lab.url)).json()["credentialProblem"]
+    assert await _refused_runs(db, lab.id) == [shown] * 4, "every refusal is recorded, in the row's own words"
+    tried = select(Collection.last_run_status).where(Collection.mdm_connection_id == lab.id, Collection.kind == "device_sweep")
+    assert list(await db.scalars(tried)) == ["failed"] * sweeps, "a refused sweep does not keep the next one from its turn"
+    assert await _alarms(db, lab.id) == 1
+    withheld = "run.failed not emitted: this connection already reported this failure today"
+    lines = select(func.count()).select_from(RunLogLine).join(Run, Run.id == RunLogLine.run_id)
+    lines = lines.where(Run.mdm_connection_id == lab.id, RunLogLine.message == withheld)
+    assert await db.scalar(lines) == 3, "and each run whose alarm was withheld says so"
+
+
+@pytest.mark.parametrize(("lasting", "alarms"), [([False], 2), ([True, False], 2), ([True, True], 1)])
+async def test_sync_now_still_raises_every_ordinary_failure(
+    admin, db, lab, monkeypatch, lasting: list[bool], alarms: int
+) -> None:
+    """Only a failure that lasts until a person changes something is held to one alarm. An ordinary one beside it is news."""
+    from app.mdm import collections
+    from app.mdm.service import ConnectionSyncResult
+    from app.models.schema import Collection
+
+    db.add_all(
+        Collection(mdm_connection_id=lab.id, name=f"Sweep {n}", kind="device_sweep", enabled=True) for n in range(1, len(lasting))
     )
-    assert await db.scalar(alarms) == 1
+    await db.commit()
+    kinds: list[bool] = []
+
+    async def fails(_db, _collection, **_kwargs) -> ConnectionSyncResult:
+        standing = lasting[len(kinds) % len(lasting)]
+        kinds.append(standing)
+        return ConnectionSyncResult(connection_id=lab.id, ok=False, error=f"made up, lasting: {standing}", standing=standing)
+
+    monkeypatch.setattr(collections, "run_one_collection", fails)
+    for _ in range(2):
+        assert (await admin.post(f"{lab.url}/sync")).status_code == 202
+    assert kinds == lasting * 2 and await _alarms(db, lab.id) == alarms
 
 
 async def test_either_way_out_clears_the_row_and_the_next_run_works(admin, db, jamf, lab, monkeypatch) -> None:
