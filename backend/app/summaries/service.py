@@ -28,7 +28,7 @@ from app.core.outbox import enqueue_event
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.uuid7 import uuid7
 from app.core.wire import ENVELOPE
-from app.core.wire_vocabulary import INVENTORY_SUMMARY_EVENT_TYPE
+from app.core.wire_vocabulary import INVENTORY_SUMMARY_EVENT_TYPE, device_id_of
 from app.models.schema import DataSharingSettings, EventOutbox, FeatureFlag
 from app.models.schema import InventorySummaryJob as Job
 from app.models.schema import InventorySummaryMetric as Metric
@@ -93,7 +93,7 @@ async def finish(db, job, status, summary=None, reason=None, *, config=None):
     """Persist outcome; emit only successful briefings of meaningful changes."""
     job.status, job.summary, job.reason, job.finished_at = status, summary, reason, now()
     meta = job.correlation["deviceMeta"]
-    state = await db.get(State, (job.tenant_id, digest([meta["connectionID"], meta["jamfProID"]])))
+    state = await db.get(State, (job.tenant_id, digest([meta["connectionID"], device_id_of(meta)])))
     if state and state.source_id == job.source_id:
         state.summary_status, state.short_summary = status, summary
     model = (job.reported_model or job.requested_model) if status in ("completed", "cached") else None
@@ -217,7 +217,7 @@ async def collect(db):
         payload = event.payload
         meta = payload.get("deviceMeta") or {}
         try:
-            if not meta.get("connectionID") or not meta.get("jamfProID"):
+            if not meta.get("connectionID") or not device_id_of(meta):
                 raise ValueError("identity")
             source_at = datetime.fromisoformat(payload["occurredAt"].replace("Z", "+00:00"))
             if source_at.tzinfo is None:
@@ -227,7 +227,7 @@ async def collect(db):
             log_drop(event.id, "invalid_observation")
             await count_outcome(db, mode, "dropped", reason="invalid_observation")
         else:
-            device_key = digest([meta["connectionID"], meta["jamfProID"]])
+            device_key = digest([meta["connectionID"], device_id_of(meta)])
             state = await db.get(State, (event.tenant_id, device_key))
             if state and source_at < as_utc(state.source_at):
                 log_drop(event.id, "stale_observation")

@@ -29,15 +29,16 @@ a second MDM plugs into.
 5. **The sweep reads in a fixed order** (`app.mdm.service._stream_jamf_fleet`): the aperture —
    Jamf's version and its inventory-collection settings — then departments and buildings,
    then smart groups with one detail read each, then extension-attribute definitions, then
-   `computers-inventory` in pages of 400 with at most four in flight. Names before ids and
-   definitions before devices, so nothing a device references is older than the device.
+   `computers-inventory` in pages of 400 with at most four in flight, then, by its Jamf ID, each
+   Mac on record that no page named (`every_computer`). Names before ids and definitions before
+   devices, so nothing a device references is older than the device.
 6. **Every device goes through one function.** `ingest_computer` canonicalizes the record,
    asks the ledger's monotonic guard whether it is older than what is stored, writes the
    observation span, and hands `process_sync` the current state. Five writes, one
    transaction per device. A device that raises is rolled back alone and the sweep carries
    on until failures pass the tolerance (`sweep_failures_allowed`).
-7. **After the loop** the census closes the sweep — which Macs Jamf did not return this
-   pass, and what that means (`_reconcile_device_census`) — and a full sweep's last act is
+7. **After the loop** the census closes the sweep — which Macs Jamf said no longer exist, and
+   what that means (`_reconcile_device_census`) — and a full sweep's last act is
    the posture tape (`app.core.posture.record_full_sweep_snapshot`).
 8. **Delivery is decoupled.** Events land in `event_outbox` inside the device's own
    transaction; the outbox worker fans them out and delivers them every 30 seconds. A slow
@@ -184,6 +185,9 @@ the last line is paid once. What the sweep is not is the bill. The **hourly cata
 collection** (`run_jamf_catalog`) repeats the seven *read* lines above the devices — not
 the token — which is `6 + G` reads an hour, 66 at 60 groups, about 1,600 a day against one
 sweep's 70, and so roughly 96 % of the day's Jamf API traffic.
+A sweep also reads `GET /api/v4/computers-inventory-detail/{id}` once for each Mac on record that
+no page named: the computers deleted in Jamf since the last sweep, usually none, and at most 500
+(`UNLISTED_ASKED_AT_MOST`).
 A **webhook costs 3 GETs**: the two aperture reads and one
 `GET /api/v4/computers-inventory-detail/{id}`. A `ComputerCheckIn` costs nothing at all —
 it is dropped by name before a client is even built.
@@ -202,10 +206,13 @@ default `DEFAULT_SWEEP_PAGE_SIZE` = 400) is the admin's knob; the width is the m
   the webhook that names a computer, and the read of one computer.
 - `app/mdm/patch/*` — Jamf's patch-title catalog (`jamf_catalog.py`), pulled hourly and
   held global, outside tenancy, and the matcher that answers per title.
+- `app/mdm/addigy/*` — the first sibling, a preview that is off by default (#1228): its
+  client, the translation into this contract, and its sweep. [`addigy-preview.md`](addigy-preview.md)
+  is what it reads and what it does not.
 - `app/api/webhooks.py` — the inbound route and its `X-API-Key` scheme. The payload itself
   is Jamf's shape, parsed by `parse_webhook_event` in the client above.
 - `app/mdm/credentials.py` — the credential-schema registry; Jamf's client id and secret
-  is one entry in it.
+  is one entry in it, Addigy's organization and token the other.
 
 **Shared, and reused unchanged:** collections and their claim (`app/mdm/collections.py`),
 the run object (`app/core/runs.py`), the observation ledger (`app/observations/*`), change
@@ -214,20 +221,21 @@ destination types (`app/core/outbox.py`, `app/fanout/*`), the posture tape
 (`app/core/posture.py`), `ingest_observation` and `process_sync`, the census and departures
 (`app/mdm/census.py`).
 
-**Addigy, once selected (#165).** What a sibling vertical adds is the left edge of Figure 1
-and nothing to the right of `ingest_observation`: a client with its own auth, paging and
-section contract, a canonicalizer into the same observation shape, its own webhook parse,
-one credential entry, and one dispatch in `app.mdm.factory` — which is
-deliberately Jamf-only today rather than a registry pretending to dispatch, because that
-pretence hid how Jamf-shaped every caller was. What it reuses is everything else: an
-Addigy Mac becomes an observation span, a change row, a catalog answer and the same
-`device.inventory` on the wire as a Jamf Mac, under the same run, the same mutex, the same
-outbox and the same posture keys. Two facts worth holding before that work starts. First,
-the seam does not fall on a module boundary in one place: `app/mdm/service.py` holds
-`sweep_jamf_connection` and `_stream_jamf_fleet` (Jamf's) beside `ingest_observation` and `process_sync`
-(everyone's), so the split there is by function, not by file. Second, a `Device` is found
-by connection, platform and external id together — never by an id assumed unique across
-providers.
+**What a sibling adds, as Addigy did (#1228).** The left edge of Figure 1 and nothing to the
+right of `ingest_observation`: a client with its own auth and paging, a translation into the
+section documents of `app/mdm/jamf/contract.py`, one credential entry, and its own sweep,
+which `app.mdm.collections` picks by the connection's provider. An Addigy Mac is then an
+observation span, a change row, a catalog answer and the same `device.inventory` on the wire
+as a Jamf Mac, under the same run, the same mutex, the same outbox and the same posture keys.
+`app.mdm.factory` answers what the shared callers ask of either MDM (test a connection, which
+permissions, is the preview on) and refuses to hand Jamf's client another MDM's connection.
+Three facts worth holding before the next one. The seam does not fall on a module boundary in
+one place: `app/mdm/service.py` holds `sweep_jamf_connection` and `_stream_jamf_fleet` (Jamf's)
+beside `ingest_observation` and `process_sync` (everyone's), so the split there is by function,
+not by file. A `Device` is found by connection, platform and external id together, never by an
+id assumed unique across providers. And the wire names the vendor twice, in the sourcetype and
+in the key that holds the device's ID (`DEVICE_ID_KEYS` in `app/core/wire_vocabulary.py`), so a
+new MDM needs both ruled before its first event.
 
 ## 7. Glossary
 

@@ -26,9 +26,13 @@ import gzip
 import hashlib
 import io
 import json
+import socket
 import tarfile
+import tracemalloc
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -46,6 +50,7 @@ from app.core.vuln_library import (
     VulnLibrary,
     corpus_pointer,
     download_bundle,
+    download_signed,
     read_bundle,
 )
 from tests.test_vuln_block import LOOSE_IDS
@@ -152,6 +157,11 @@ def _row(**overrides) -> dict:
     }
     row.update(overrides)
     return row
+
+
+def _title(**overrides) -> dict:
+    title = {"title_id": "612", "key_title": "v1:" + "a" * 64, "catalog_last_modified": "2026-09-09T04:11:00Z"}
+    return {**title, "versions_compiled": 1, **overrides}
 
 
 def _library() -> VulnLibrary:
@@ -408,6 +418,207 @@ def test_a_row_count_the_manifest_disagrees_with_is_refused() -> None:
     assert refused.value.state == "digest_mismatch"
 
 
+# --- what a small bundle may unpack to ----------------------------------------------------
+
+MIB = 1024 * 1024
+ROW_LINE = json.dumps(_row()).encode() + b"\n"
+
+
+def _refusal_and_peak(bundle: bytes, signature: str) -> tuple[CorpusRefused, float]:
+    """How the loader refused this bundle, and the most MiB it held on the way there."""
+    tracemalloc.start()
+    try:
+        with pytest.raises(CorpusRefused) as refused:
+            read_bundle(bundle, signature=signature)
+        return refused.value, tracemalloc.get_traced_memory()[1] / MIB
+    finally:
+        tracemalloc.stop()
+
+
+def _member(name: str, size: int = 0, **pax: str) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(f"0001/{name}")
+    info.size, info.pax_headers = size, pax
+    return info
+
+
+def _tar(*members: tarfile.TarInfo, kind: int = tarfile.PAX_FORMAT, shared: dict[str, str] | None = None) -> bytes:
+    """A bundle written header for header, each member as many zeros as it says. `shared` is a
+    pax header for the whole archive, which `tarfile` applies to every member after it."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=kind, pax_headers=shared) as tar:
+        for info in members:
+            tar.addfile(info, io.BytesIO(bytes(info.size)))
+    return buffer.getvalue()
+
+
+# 32 MiB that is all hole: nothing in the bundle backs the size it states.
+_SPARSE = {"GNU.sparse.map": "0,0", "GNU.sparse.size": str(32 * MIB)}
+_HEADERS = "65536 bytes to name its members"
+
+
+@pytest.mark.parametrize(
+    ("build", "because"),
+    [
+        (lambda: _tar(*(_member(f"extra-{n}", MIB) for n in range(30))), "past the 4194304-byte ceiling"),
+        (lambda: _tar(_member(MANIFEST_NAME, 2 * MIB)), "is 2097152 bytes, past the 1048576-byte ceiling"),
+        (lambda: _tar(_member(MANIFEST_NAME, **_SPARSE)), "as a sparse file"),
+        (lambda: _tar(_member("extra", **_SPARSE)), "as a sparse file"),
+        (lambda: _tar(_member("a/" + "b" * 3000)), "bbb…', and the format puts every member directly under one"),
+        (lambda: _tar(*(_member(f"extra-{n}") for n in range(1000))), _HEADERS),
+        (lambda: _tar(_member("a" * 2 * MIB), kind=tarfile.GNU_FORMAT), _HEADERS),
+        (lambda: _tar(_member("a", comment="b" * 2 * MIB)), _HEADERS),
+        (lambda: _tar(*(_member(f"{n}") for n in range(20)), shared={f"k{n}": "" for n in range(20_000)}), _HEADERS),
+    ],
+    ids=["members", "manifest", "sparse-known", "sparse-unknown", "path", "count", "long-name", "pax-record", "shared-header"],
+)
+def test_a_bundle_is_refused_before_it_unpacks_past_a_ceiling(build: Callable[[], bytes], because: str, monkeypatch) -> None:
+    """None of these is the epoch its pointer names, and that is not known until the manifest is
+    out of the tar: whatever unpacking costs is spent before the signature is compared. So the
+    whole bundle has one ceiling, unknown members included, and its headers a smaller one."""
+    monkeypatch.setattr(vuln_library, "_MAX_UNPACKED_BYTES", 4 * MIB)
+    refused, peak = _refusal_and_peak(build(), "0" * 64)
+    assert refused.state == "bundle_malformed" and because in str(refused), str(refused)
+    assert peak < 12
+
+
+@pytest.mark.parametrize(
+    ("lines", "because"),
+    [
+        (ROW_LINE * 60_000, "decompresses past the 1048576-byte ceiling"),
+        (b"\0" * 32 * MIB, "rows.jsonl.gz line 1 runs past the 1048576-byte ceiling"),
+        (b"\n" * 4 * MIB, "holds more than 100000 lines"),
+        (b"{}\n" * MIB, "rows line 1 carries no v1 content key"),
+    ],
+    ids=["object", "one-line", "blank-lines", "bad-rows"],
+)
+def test_an_object_is_read_a_line_at_a_time_and_refused_at_the_first_ceiling(lines: bytes, because: str, monkeypatch) -> None:
+    """The manifest describes each of these correctly, so only the reading is left to refuse
+    it. Nothing here is held whole: not the inflated object, and not the rows after a bad one."""
+    if lines.startswith(ROW_LINE):
+        monkeypatch.setattr(vuln_library, "_MAX_OBJECT_BYTES", MIB)
+    refused, peak = _refusal_and_peak(*_rewritten(raw_objects={ROWS_NAME: gzip.compress(lines, mtime=0)}))
+    assert refused.state == "epoch_malformed" and because in str(refused), str(refused)
+    assert peak < 6
+
+
+def test_the_ceilings_on_what_is_kept_refuse_one_past_and_not_one_at(monkeypatch) -> None:
+    """The fixture is four titles, and three rows naming seventeen ids. What is kept is held again
+    at every start, so an epoch past either count is refused at import, where one line says so.
+    A published row is about 1.6 KB: an object ceiling that `_MAX_ROWS` of those do not fit under
+    would hold every container in the field at an older epoch. Raising a ceiling raises what the
+    worst epoch costs a container, so the number is changed here as well."""
+    limits = (vuln_library._MAX_UNPACKED_BYTES, vuln_library._MAX_OBJECT_BYTES, vuln_library._MAX_ROWS, vuln_library._MAX_IDS)
+    assert limits == (64 * MIB, 160 * MIB, 100_000, 2_000_000) and limits[2] * 1600 <= limits[1]
+    longest = max(len(gzip.decompress(_members()[name])) for name in (ROWS_NAME, TITLES_NAME))
+    monkeypatch.setattr(vuln_library, "_MAX_ROWS", 4)
+    monkeypatch.setattr(vuln_library, "_MAX_IDS", 17)
+    monkeypatch.setattr(vuln_library, "_MAX_OBJECT_BYTES", longest)
+    assert len(read_bundle(BUNDLE, signature=SIGNATURE).rows) == 3
+
+    for name, ceiling, because in (
+        ("_MAX_IDS", 16, "rows name more than 16"),
+        ("_MAX_ROWS", 2, "holds more than 2 lines"),
+        ("_MAX_OBJECT_BYTES", longest - 1, "decompresses past"),
+    ):
+        monkeypatch.setattr(vuln_library, name, ceiling)
+        with pytest.raises(CorpusRefused, match=because):
+            read_bundle(BUNDLE, signature=SIGNATURE)
+
+
+def test_a_second_gzip_stream_is_refused_and_zero_padding_is_not() -> None:
+    """The publisher writes one stream an object. Joining more costs time that grows with the
+    square of how many there are, on the event loop, so the second is named and not read,
+    however much padding is put before it."""
+    one = gzip.compress(ROW_LINE, mtime=0)
+    doubled = _rewritten(raw_objects={ROWS_NAME: one + one})
+    for bundle, signature in (doubled, (BUNDLE + BUNDLE, SIGNATURE), (BUNDLE + bytes(64 * 1024) + BUNDLE, SIGNATURE)):
+        with pytest.raises(CorpusRefused, match="more than one gzip stream"):
+            read_bundle(bundle, signature=signature)
+    assert len(read_bundle(BUNDLE + bytes(512), signature=SIGNATURE).rows) == 3
+
+
+def _described_by(manifest: bytes, rows: bytes = b"") -> tuple[bytes, str]:
+    members = {**_members(), ROWS_NAME: rows, MANIFEST_NAME: manifest}
+    return _bundle(members), hashlib.sha256(manifest).hexdigest()
+
+
+def _member_past_any_offset() -> tuple[bytes, str]:
+    """A pax record that says the member is empty, before a header that says it is 2**70 bytes."""
+    empty = gzip.decompress(_tar(_member("a", **{"GNU.sparse.realsize": "0"})))[:1024]
+    return gzip.compress(empty + _member("a", 2**70).tobuf(tarfile.GNU_FORMAT)), SIGNATURE
+
+
+def _damaged_object() -> tuple[bytes, str]:
+    damaged = gzip.compress(ROW_LINE * 40, mtime=0)[:60] + b"\xff" * 20
+    described = json.loads(_members()[MANIFEST_NAME])
+    described["objects"][ROWS_NAME] = {"sha256": hashlib.sha256(damaged).hexdigest(), "bytes": 80, "rows": 40}
+    return _described_by(json.dumps(described).encode(), damaged)
+
+
+@pytest.mark.parametrize(
+    ("damaged", "because"),
+    [
+        (lambda: (BUNDLE[: len(BUNDLE) // 2], SIGNATURE), "not a readable bundle: its gzip stream is cut short"),
+        (lambda: (gzip.compress(gzip.decompress(BUNDLE)[:600]), SIGNATURE), "ends inside '0001/manifest.json'"),
+        (_member_past_any_offset, "not a readable bundle: Python int too large"),
+        (_damaged_object, "rows.jsonl.gz could not be decompressed: it is not gzip"),
+        (lambda: _described_by(b'{"format": ' + b"[" * 100_000), "the corpus manifest is not JSON"),
+        (lambda: _rewritten(raw_objects={ROWS_NAME: gzip.compress(b"[" * 100_000 + b"\n")}), "line 1 is not JSON"),
+        (lambda: _rewritten(rows=[_row(counts={**_row()["counts"], "total": float("inf")})]), "rows line 1 was refused"),
+    ],
+    ids=["cut-short", "cut-tar", "huge-offset", "damaged-object", "deep-manifest", "deep-row", "infinite-count"],
+)
+def test_damage_of_any_kind_is_a_named_refusal(damaged: Callable[[], tuple[bytes, str]], because: str) -> None:
+    """`load_epoch_if_new` promises never to raise into the exchange, and catches `CorpusRefused`
+    alone. Anything else the unpacking raises reaches the operator as a stack trace under
+    "sharing exchange tick failed", or as Send now failing, instead of a line §5 walks."""
+    bundle, signature = damaged()
+    with pytest.raises(CorpusRefused, match=because):
+        read_bundle(bundle, signature=signature)
+
+
+def _counting(**counts: float) -> dict:
+    """A row with a finding under each of its six counts, and those said here changed."""
+    stated = {**dict.fromkeys(_row()["counts"], 1), **counts}
+    dated = dict.fromkeys(_row()["oldest_published"], "2026-01-01T00:00:00Z")
+    return _row(counts=stated, oldest_published=dated, truncated=stated["total"] > 1)
+
+
+_WIDE = "\U0001f600" * 64
+_NOT_A_DIGEST = ("a" * 63, "a" * 65, "a" * 63 + "A", _WIDE)
+_NOT_TITLE_TEXT = [(name, text) for name in ("title_id", "catalog_last_modified") for text in ("a" * 65, _WIDE, "a\0")]
+_TOO_MANY = [(name, count) for name in _row()["counts"] for count in (2**31, 1e308)]
+
+
+@pytest.mark.parametrize(
+    ("lines", "because"),
+    [
+        ([{"rows": [_row(key_full=f"v1:{key}")]} for key in _NOT_A_DIGEST], "rows line 1 carries no v1 content key"),
+        ([{"titles": [_title(key_title=f"v1:{key}")]} for key in _NOT_A_DIGEST], "titles line 1 carries no v1 content key"),
+        ([{"titles": [_title(**{name: text})]} for name, text in _NOT_TITLE_TEXT], "is not 64 or fewer plain ASCII"),
+        ([{"titles": [_title(versions_compiled=count)]} for count in (-1, 2**31)], "titles line 1 is not the shape"),
+        ([{"rows": [_counting(**{name: count})]} for name, count in _TOO_MANY], "refused: it carries a count past 2147483647"),
+    ],
+    ids=["row-key", "title-key", "title-text", "title-count", "row-count"],
+)
+def test_a_value_wider_than_the_format_is_refused(lines: list[dict], because: str) -> None:
+    """Every value here is held for as long as the epoch answers, and again at each start, and
+    its width in the file does not say what it costs. One emoji makes Python store the whole
+    string at four bytes a character; `1e308` is an integer of 164 bytes. A NUL, or a number
+    past its column, would reach the database and fail there, under advice to check the disk."""
+    for line in lines:
+        bundle, signature = _rewritten(**line)
+        with pytest.raises(CorpusRefused, match=because):
+            read_bundle(bundle, signature=signature)
+
+
+def test_a_count_as_large_as_its_column_is_kept() -> None:
+    most = 2**31 - 1
+    row = _counting(**dict.fromkeys(_row()["counts"], most))
+    bundle, signature = _rewritten(rows=[row], titles=[_title(versions_compiled=most)])
+    assert [kept.total for kept in read_bundle(bundle, signature=signature).rows.values()] == [most]
+
+
 # --- the pointer ------------------------------------------------------------------------
 
 
@@ -519,6 +730,119 @@ async def test_a_redirect_is_followed_only_somewhere_this_container_would_have_d
     assert "refuses" in str(refused.value)
 
 
+class Resolver(dict):
+    """The addresses this container's DNS gives, by name; `asked` is every name it was asked for."""
+
+    def __call__(self, host: str, *_args, **_kwargs) -> list[tuple]:
+        self.asked.append(host)
+        if host not in self:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return [(socket.AF_UNSPEC, socket.SOCK_STREAM, 6, "", (self[host], 0))]
+
+
+@pytest.fixture
+def dns(monkeypatch) -> Resolver:
+    names = Resolver()
+    names.asked = []
+    monkeypatch.setattr(socket, "getaddrinfo", names)
+    return names
+
+
+def _never_dialled(request: httpx.Request) -> httpx.Response:  # pragma: no cover - the assertion is that it is not called
+    raise AssertionError(f"dialled {request.url.host}")
+
+
+NEVER = httpx.MockTransport(_never_dialled)
+
+
+async def _refused_link(url: str, **how) -> str:
+    with pytest.raises(CorpusRefused) as refused:
+        await download_signed(url, what="corpus", max_bytes=99, **how)
+    assert refused.value.state == "download_failed" and "X-Sig" not in str(refused.value)
+    return str(refused.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("address", "kind"),
+    [
+        ("127.0.0.1", "a loopback address"),
+        ("::1", "a loopback address"),
+        ("169.254.169.254", "a link-local address"),
+        ("64:ff9b::a9fe:a9fe", "a link-local address"),  # the same one, from a DNS64 resolver
+    ],
+)
+async def test_a_link_is_judged_by_where_its_name_goes_before_it_is_dialled(dns: Resolver, address: str, kind: str) -> None:
+    """The rule a destination lives under, on the first hop and on every redirect: a name can
+    pass the literal check and lead to this container itself. The refusal says what the DNS
+    answered, because that is the thing an operator can look at."""
+    dns.update({"store.example.com": "203.0.113.9", "inside.example.com": address})
+    expected = f"somewhere this container refuses: the corpus link may not point at inside.example.com: it resolves to {address}"
+    first = await _refused_link("https://inside.example.com/e?X-Sig=1", transport=NEVER, resolve=True)
+    assert first.startswith(f"the corpus link points {expected}, which is {kind}")
+
+    seen: list[str] = []
+
+    def moved(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://inside.example.com/e?X-Sig=2"})
+
+    then = await _refused_link("https://store.example.com/e?X-Sig=1", transport=httpx.MockTransport(moved), resolve=True)
+    assert then.startswith(f"the corpus link redirected {expected}, which is {kind}")
+    assert seen == ["store.example.com"]
+
+
+@pytest.mark.asyncio
+async def test_the_name_is_asked_about_whenever_the_download_is_a_real_one(dns: Resolver) -> None:
+    """Off for a transport that is handed in, on for the one production uses. An address
+    written as one number is a name to the literal check and an address to the resolver."""
+    dns["2852039166"] = "169.254.169.254"
+    assert "it resolves to 169.254.169.254" in await _refused_link("https://2852039166/e")
+    ok = httpx.MockTransport(lambda _: httpx.Response(200, content=b"epoch"))
+    assert await download_bundle(CORPUS_URL, transport=ok) == b"epoch"
+    assert dns.asked == ["2852039166"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("host", "because"),
+    [
+        ("localhost.", "that is a loopback name"),
+        ("127.0.0.1.", "that is a loopback address"),
+        ("127\u30020\u30020\u30021", "that is a loopback address"),
+        ("sub\uff0elocalhost", "that is a loopback name"),
+        ("0177.0.0.1", "is not a URL this server can parse: check the host"),
+    ],
+)
+async def test_a_link_is_judged_by_the_host_that_would_be_dialled(host: str, because: str) -> None:
+    """`urlsplit` reads each of these as some other name, and httpx reads the first four as
+    this container and the last as no address at all. Refused with no resolver to ask."""
+    said = await _refused_link(f"https://{host}/e", transport=NEVER)
+    assert said.startswith("the corpus link points somewhere this container refuses: the corpus link ") and because in said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("host", "asked", "address"),
+    [
+        ("store.example.com", "store.example.com", "64:ff9b::5db8:d822"),  # IPv4 only, on a network with only IPv6
+        ("store.example.com", "store.example.com", "10.0.5.20"),
+        ("store.example.com.", "store.example.com.", "203.0.113.9"),
+        ("stra\u00dfe.example", "xn--strae-oqa.example", "203.0.113.9"),
+        ("store.example.com", "store.example.com", None),  # a resolver with no answer refuses nothing
+    ],
+    ids=["dns64", "private", "rooted", "idn", "no-answer"],
+)
+async def test_an_ordinary_store_still_answers(dns: Resolver, host: str, asked: str, address: str | None) -> None:
+    """The name asked about is the one dialled, letter for letter and with its last dot: another
+    spelling can have another answer."""
+    if address:
+        dns[asked] = address
+    ok = httpx.MockTransport(lambda _: httpx.Response(200, content=b"epoch"))
+    assert await download_signed(f"https://{host}/e", what="corpus", max_bytes=9, transport=ok, resolve=True) == b"epoch"
+    assert dns.asked == [asked]
+
+
 @pytest.mark.asyncio
 async def test_the_ceiling_stops_the_download_rather_than_measuring_it_afterwards(monkeypatch) -> None:
     """A cap applied to `response.content` bounds what is *kept*, not what is *read*: a
@@ -543,6 +867,64 @@ async def test_the_ceiling_stops_the_download_rather_than_measuring_it_afterward
 
 
 @pytest.mark.asyncio
+async def test_a_compressed_answer_is_counted_as_sent_and_never_inflated(monkeypatch) -> None:
+    """httpx asks for gzip by default and inflates what comes back before `aiter_bytes` hands it
+    over, so the ceiling counted a body that was already in memory. The download asks for
+    `identity`, and what a server compresses anyway is counted, and passed on, as it was sent."""
+    monkeypatch.setattr(vuln_library, "_MAX_BUNDLE_BYTES", MIB)
+    sent, asked = gzip.compress(bytes(32 * MIB)), []
+
+    async def body():
+        yield sent
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers["accept-encoding"])
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+
+    tracemalloc.start()
+    try:
+        assert await download_bundle(CORPUS_URL, transport=httpx.MockTransport(handler)) == sent
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert asked == ["identity"]
+    assert peak < 2 * MIB, f"held {peak / MIB:.0f} MiB"
+
+
+@pytest.mark.asyncio
+async def test_the_download_is_let_go_before_its_rows_are_stored(monkeypatch) -> None:
+    """Storing is when an import holds the most, and up to 64 MiB of download is no use to it."""
+    held = []
+
+    async def body():
+        yield BUNDLE + bytes(32 * MIB)
+
+    async def store(db, epoch):
+        held.append(tracemalloc.get_traced_memory()[0] / MIB)
+        raise CorpusRefused("epoch_malformed", "far enough")
+
+    monkeypatch.setattr(vuln_library, "stored_signature", AsyncMock(return_value=None))
+    monkeypatch.setattr(vuln_library, "store_epoch", store)
+    served = httpx.MockTransport(lambda _: httpx.Response(200, content=body()))
+    tracemalloc.start()
+    try:
+        await vuln_library.load_epoch_if_new(None, corpus_pointer({"signature": SIGNATURE, "url": CORPUS_URL}), transport=served)
+    finally:
+        tracemalloc.stop()
+    assert len(held) == 1 and held[0] < 4, held
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["javascript:alert(1)", "mailto:someone@example.com"])
+async def test_a_redirect_to_no_web_address_is_a_refusal_and_not_a_crash(location) -> None:
+    """httpx refuses these itself, with an error that is not one of its HTTP errors: uncaught, it ended the whole exchange."""
+    answer = httpx.MockTransport(lambda _: httpx.Response(302, headers={"Location": location}))
+    with pytest.raises(CorpusRefused) as refused:
+        await download_bundle(CORPUS_URL, transport=answer)
+    assert refused.value.state == "download_failed" and "did not complete" in str(refused.value)
+    assert location not in str(refused.value)
+
+
 async def test_a_redirect_loop_ends_rather_than_spins() -> None:
     circular = httpx.MockTransport(lambda r: httpx.Response(302, headers={"Location": str(r.url)}))
     with pytest.raises(CorpusRefused) as refused:

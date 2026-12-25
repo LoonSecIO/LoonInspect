@@ -4,8 +4,8 @@ Owns what an operator may do to a connection row and the refusals that go with i
 resolves somewhere it may not (app.core.egress), credentials that must be re-entered before that URL
 moves, a sync already running (app.core.runs). The work itself is elsewhere: the sweep is
 app.mdm.service, what to collect and when is app.api.collections over app.mdm.collections, and the
-request and response shapes are app.schemas.connections. The provider enum holds one value today
-(#79); a second MDM adds its credential schema and its test call behind this seam, not another router.
+request and response shapes are app.schemas.connections. Each MDM brings its credential schema and its
+test call behind app.mdm.factory, not another router.
 This module imports nothing from app.mdm.jamf: Test connection's Jamf half and the held sign-in go through
 app.mdm.factory (#1243). A sync still reaches Jamf through app.mdm.collections and app.mdm.service.
 """
@@ -20,10 +20,11 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import ValidationError
 from pydantic.alias_generators import to_camel
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.alerts.service import close_departed_device_latches
 from app.core.audit import AuditAction, audit
 from app.core.auth import Principal, current_principal, require
 from app.core.config import settings
@@ -31,6 +32,7 @@ from app.core.context import Actor, reset_actor, set_actor
 from app.core.database import get_db, session_for_tenant
 from app.core.diagnostics import error_text
 from app.core.egress import BlockedBaseUrl, refuse_blocked_resolution, validate_mdm_base_url
+from app.core.findings import close_departed_device_findings
 from app.core.permissions import Permission
 from app.core.runs import (
     LOCK_DEVICE_SWEEP,
@@ -44,7 +46,7 @@ from app.core.runs import (
     finish,
 )
 from app.core.tenancy import reset_tenant_id, set_tenant_id
-from app.mdm.collections import ensure_default_collections, run_enabled_collections
+from app.mdm.collections import RETIRED_NEEDS_CREDENTIALS, ensure_default_collections, run_enabled_collections
 from app.mdm.credentials import (
     CREDENTIAL_SCHEMAS,
     credential_fingerprint,
@@ -52,7 +54,15 @@ from app.mdm.credentials import (
     fingerprint_field,
     secret_fields,
 )
-from app.mdm.factory import DETAIL_MAX_CHARS, check_connection, forget_sign_in, upstream_detail
+from app.mdm.factory import (
+    DETAIL_MAX_CHARS,
+    address_refusal,
+    base_url_problem,
+    check_connection,
+    forget_sign_in,
+    unavailable_reason,
+    upstream_detail,
+)
 from app.mdm.reemit import re_emit_connection
 from app.mdm.service import set_sync_status, sync_result_kwargs
 from app.models.schema import (
@@ -64,6 +74,7 @@ from app.models.schema import (
     MdmSyncState,
     Run,
 )
+from app.observations.departure import gone_for_good
 from app.schemas.connections import (
     MdmConnectionCreate,
     MdmConnectionOut,
@@ -79,6 +90,8 @@ from app.schemas.connections import (
 from app.schemas.payload import MdmProvider, SyncStatus
 
 logger = logging.getLogger(__name__)
+
+RETIRED_NOT_SENT = "This connection was retired, so its Macs are not part of the fleet and their inventory is not sent again."
 
 # The fields a held Jamf sign-in is built from, plus whether the connection is active at
 # all: an update touching any of them retires the held sign-in at once (#412).
@@ -148,7 +161,10 @@ def _to_out(conn: MdmConnection) -> MdmConnectionOut:
         name=conn.name,
         provider=conn.provider,
         base_url=conn.base_url,
+        organization_id=credentials.get("organization_id"),
+        unavailable_reason=unavailable_reason(conn.provider),
         is_active=conn.is_active,
+        retired_at=conn.retired_at,
         patch_management_provider=conn.patch_management_provider,
         loonsecio_data_sharing_enabled=conn.loonsecio_data_sharing_enabled,
         credential_fields_set=[to_camel(key) for key, value in credentials.items() if value],
@@ -167,7 +183,12 @@ def _to_out(conn: MdmConnection) -> MdmConnectionOut:
         # Validated here rather than remembered anywhere (#393): the sweep's refusal and
         # this row's sentence come out of one function, so the page cannot say a
         # connection is fine while every sweep of it refuses.
-        credential_problem=credential_problem(MdmProvider(conn.provider), conn.name, conn.credentials_encrypted),
+        # The base URL is judged second, as a run judges it. A retired connection holds no credential on purpose and is
+        # never run, so neither is a problem to fix.
+        credential_problem=None
+        if conn.retired_at
+        else credential_problem(MdmProvider(conn.provider), conn.name, conn.credentials_encrypted)
+        or base_url_problem(MdmProvider(conn.provider), conn.name, conn.base_url),
         created_at=conn.created_at,
         updated_at=conn.updated_at,
     )
@@ -207,6 +228,8 @@ async def _get_or_404(connection_id: int, db: AsyncSession, *, for_update: bool 
     dependencies=[Depends(require(Permission.CONNECTION_WRITE))],
 )
 async def create_connection(payload: MdmConnectionCreate, db: AsyncSession = Depends(get_db)) -> MdmConnectionOut:
+    if unavailable := unavailable_reason(payload.provider):
+        raise HTTPException(status_code=422, detail=unavailable)
     await _refuse_blocked_destination(payload.base_url)
     validated_credentials = _validate_credentials(payload.provider, payload.credentials)
 
@@ -285,7 +308,13 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
 
     # Recorded because it's the case where the caller exercised a credential they were
     # never shown — the reason this endpoint sits behind CONNECTION_CREDENTIAL_READ.
-    used_stored_secret = not payload.client_secret
+    # A Jamf form's own two fields win over the same names inside `credentials`: one request, one meaning.
+    own = {"client_id": payload.client_id, "client_secret": payload.client_secret}
+    supplied = _normalize_credential_keys(payload.provider, payload.credentials)
+    supplied |= {name: value for name, value in own.items() if value}
+    secret_name = fingerprint_field(payload.provider) or "client_secret"
+    noun = "client secret" if payload.provider is MdmProvider.jamf else "API token"
+    used_stored_secret = not supplied.get(secret_name)
 
     def _audit_test(outcome: str, **extra: object) -> None:
         audit(
@@ -301,6 +330,10 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
             **extra,
         )
 
+    if unavailable := unavailable_reason(payload.provider):
+        _audit_test("refused", reason="preview_off")
+        return MdmConnectionTestResult(success=False, message=unavailable)
+
     # Before the stored secret is so much as read: this endpoint dials whatever it is
     # given and reports what came back, which is a read primitive against anything the
     # container can reach unless the destination is bounded first (#131). Checked
@@ -314,14 +347,15 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         await refuse_blocked_resolution(payload.base_url)
     except BlockedBaseUrl as exc:
         _audit_test("refused", reason="blocked_base_url")
-        return MdmConnectionTestResult(success=False, message=str(exc))
+        return MdmConnectionTestResult(success=False, message=address_refusal(payload.provider, payload.base_url, exc))
 
-    client_secret = payload.client_secret
     base_url = payload.base_url
 
-    stored_secret = _credentials_dict(existing).get("client_secret") if existing else None
+    # Another MDM's stored secret is not this one's to try: a row and a request that disagree read as nothing stored.
+    stored = _credentials_dict(existing) if existing and existing.provider == payload.provider.value else {}
+    stored_secret = stored.get(secret_name)
 
-    if not client_secret and existing is not None and stored_secret:
+    if not supplied.get(secret_name) and existing is not None and stored_secret:
         # The stored secret goes to the stored URL or it goes nowhere. Accepting the
         # payload's base_url here made this endpoint the read path the product
         # otherwise refuses to have: name an existing connection, omit the secret,
@@ -340,29 +374,35 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
             return MdmConnectionTestResult(
                 success=False,
                 message=(
-                    "The stored client secret can only be tested against this connection's "
-                    "saved URL. Save the new URL first, or enter the client secret to test it."
+                    f"The stored {noun} can only be tested against this connection's "
+                    f"saved URL. Save the new URL first, or enter the {noun} to test it."
                 ),
             )
-        client_secret = stored_secret
+        # A field the form left blank is the stored one: an organization is not re-typed to test a token.
+        supplied = {**stored, **{name: value for name, value in supplied.items() if value}}
         base_url = existing.base_url
 
-    if not client_secret:
-        return MdmConnectionTestResult(success=False, message="Enter a client secret to test.")
+    if not supplied.get(secret_name):
+        article = "a" if payload.provider is MdmProvider.jamf else "an"
+        return MdmConnectionTestResult(success=False, message=f"Enter {article} {noun} to test.")
 
     user_agent_override = payload.user_agent_override or (existing.user_agent_override if existing else None)
-    # The sentence, the detail and the audit reason for each failure are Jamf's (app.mdm.jamf.connection).
-    check = await check_connection(base_url, payload.client_id, client_secret, user_agent_override)
+    # The sentence, the detail and the audit reason for each failure are the MDM's own (app.mdm.factory.check_connection).
+    check = await check_connection(payload.provider, base_url, supplied, user_agent_override)
     if not check.success:
         _audit_test("failure", **check.audit_fields)
-        return MdmConnectionTestResult(success=False, message=check.message, detail=check.detail)
+        return MdmConnectionTestResult(
+            success=False, message=check.message, detail=check.detail, organization_id=check.organization_id
+        )
 
     if existing is not None:
         existing.last_successful_auth_at = _utcnow()
         await db.commit()
 
     _audit_test("success")
-    return MdmConnectionTestResult(success=True, message=check.message, detail=check.detail)
+    return MdmConnectionTestResult(
+        success=True, message=check.message, detail=check.detail, organization_id=check.organization_id
+    )
 
 
 @router.get(
@@ -447,6 +487,26 @@ def _require_credential_re_entry_to_move(connection: MdmConnection, data: dict) 
     )
 
 
+def _refuse_another_fleet(connection: MdmConnection, data: dict) -> None:
+    """A connection is one fleet's history. Pointing it at another MDM or another Addigy organization would record those
+    Macs as this one's and this one's as gone, so each is a connection of its own."""
+    if data.get("provider", connection.provider) != connection.provider:
+        raise HTTPException(
+            status_code=422, detail="A connection's MDM cannot be changed. Add a new connection for the other MDM instead."
+        )
+    chosen = _credentials_dict(connection).get("organization_id")
+    supplied = _normalize_credential_keys(MdmProvider(connection.provider), data.get("credentials") or {})
+    asked = (supplied.get("organization_id") or "").strip()
+    if chosen and asked and asked.casefold() != chosen.casefold():
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"This connection reads Addigy organization {chosen}, and its history is that organization's. Add a new "
+                f"connection to read {asked}."
+            ),
+        )
+
+
 def _refuse_cleared_credentials(credentials: dict[str, str] | None) -> None:
     """PATCH rotates credentials and never clears them (#137). Before this the difference
     was silent: `webhookSecret: null` cleared the secret while `credentials: null` — or a
@@ -456,7 +516,7 @@ def _refuse_cleared_credentials(credentials: dict[str, str] | None) -> None:
         raise HTTPException(
             status_code=422,
             detail=(
-                "Credentials cannot be cleared: send a new value to rotate a field, or delete "
+                "Credentials cannot be cleared: send a new value to rotate a field, or retire "
                 "the connection. Only webhookSecret and loonsecioLicenseKey clear on null."
             ),
         )
@@ -473,11 +533,14 @@ async def update_connection(
     """Partial update: a field absent is left as it is.
 
     `credentials` are merged field by field and can be rotated but never cleared — an
-    explicit null, or an empty value for any field, is refused (422); delete the
+    explicit null, or an empty value for any field, is refused (422); retire the
     connection to remove them. `webhookSecret` and `loonsecioLicenseKey` are the optional
     secrets: an explicit null clears either. Moving `baseUrl` requires re-entering the
     secret credential fields, because a stored credential is only ever sent to the URL it
     was saved against.
+
+    A retired connection holds no credentials. A full set of them reconnects it, and until
+    then it can be renamed but not made active.
     """
     # Locked until the commit, so the move is judged, the credentials merged and the
     # fingerprint stamped on the row this edit writes. Read unlocked, two edits sent
@@ -494,8 +557,12 @@ async def update_connection(
     data = payload.model_dump(exclude_unset=True, mode="json")
     connection = await _get_or_404(connection_id, db, for_update=True)
 
+    _refuse_another_fleet(connection, data)
     if "credentials" in data:
         _refuse_cleared_credentials(data["credentials"])
+    reconnecting = connection.retired_at is not None and bool(data.get("credentials"))
+    if connection.retired_at is not None and data.get("is_active") and not reconnecting:
+        raise HTTPException(status_code=422, detail=RETIRED_NEEDS_CREDENTIALS)
     _require_credential_re_entry_to_move(connection, data)
     if "base_url" in data:
         await _refuse_blocked_destination(data["base_url"])
@@ -506,7 +573,8 @@ async def update_connection(
         connection.provider = data["provider"]
     if "base_url" in data:
         connection.base_url = data["base_url"]
-    if "is_active" in data:
+    # A null is no answer, like a field left out: the column takes none, and the database's refusal would read as a taken name.
+    if data.get("is_active") is not None:
         connection.is_active = data["is_active"]
     if "webhook_secret" in data:
         connection.webhook_secret_encrypted = data["webhook_secret"]
@@ -553,11 +621,16 @@ async def update_connection(
 
         connection.credentials_encrypted = json.dumps(validated)
 
+    if reconnecting:
+        connection.retired_at = None
+        connection.is_active = data.get("is_active") is not False
+
     try:
         validate_jamf_specific_fields(
             MdmProvider(connection.provider),
             PatchManagementProvider(connection.patch_management_provider),
             connection.capability_jamf_pro,
+            connection.capability_webhooks,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -578,6 +651,15 @@ async def update_connection(
         name=connection.name,
         changed=sorted(data.keys()),
     )
+
+    if reconnecting:
+        audit(
+            AuditAction.CONNECTION_RECONNECTED,
+            target_type="mdm_connection",
+            target_id=connection.id,
+            name=connection.name,
+            provider=connection.provider,
+        )
 
     if credential_fields_changed:
         # Separate event, and a higher-signal one: rotating a Jamf secret is the kind
@@ -692,7 +774,10 @@ async def trigger_sync(
     connection = await _get_or_404(connection_id, db)
 
     if not connection.is_active:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Connection is not active")
+        detail = RETIRED_NEEDS_CREDENTIALS if connection.retired_at else "Connection is not active"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    if unavailable := unavailable_reason(connection.provider):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=unavailable)
 
     # Acquiring here, in the request, is what closes the race the old check-then-set
     # left open: two clicks arriving together both INSERT, the index rejects one, and
@@ -751,13 +836,97 @@ async def trigger_sync(
     )
 
 
+async def _refuse_while_running(db: AsyncSession, connection_id: int, act: str) -> None:
+    """409 while a run is live on this connection, for an act a sweep must not be writing under.
+
+    A live sweep is writing devices and spans under this connection right now, and deleting the
+    run row out from under it is the expired-instance sad path (#125) in a new place. Gated on the
+    heartbeat, not on `status == 'running'` alone: a run whose process died sits `running` until
+    the next acquisition reclaims it, and "start a sync before you can delete it" is not an
+    instruction to hand anyone. After the stale window the connection is free again on its own."""
+    live_run = await db.scalar(
+        select(Run.id)
+        .where(
+            Run.mdm_connection_id == connection_id,
+            Run.status == STATUS_RUNNING,
+            Run.heartbeat_at >= _utcnow() - timedelta(seconds=settings.run_stale_after_seconds),
+        )
+        .limit(1)
+    )
+    if live_run is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            # Names the job and the next step. "Conflict" on its own tells a cold
+            # operator nothing, and this is the one refusal on these paths.
+            detail=(
+                f"A sync is running on this connection (job {live_run}). "
+                f"Wait for it to finish — GET /api/runs/{live_run} reports when it has — "
+                f"then {act} the connection."
+            ),
+        )
+
+
+@router.post(
+    "/{connection_id}/retire",
+    response_model=MdmConnectionOut,
+    dependencies=[Depends(require(Permission.CONNECTION_WRITE))],
+)
+async def retire_connection(connection_id: int, db: AsyncSession = Depends(get_db)) -> MdmConnectionOut:
+    """Stop using a connection and keep everything it collected: the end of a move to another MDM.
+
+    Its MDM is not contacted again, by schedule, by hand or by webhook. Its saved credentials, webhook secret and license
+    key are removed. Its Macs leave the fleet at once, out of every current list and count, with their pages, changes and
+    history kept. Their open alerts and findings are closed as *left the fleet*, which does not say fixed. Nothing is sent
+    to a destination: no Mac was found missing.
+
+    Retiring a retired connection changes nothing. Giving it credentials again (`PATCH`) reconnects it, and its Macs are
+    back in the fleet.
+    """
+    # Locked, so an edit sent at the same moment cannot write back the credentials this removes, and a run being started
+    # waits for the answer and then finds the connection inactive.
+    connection = await _get_or_404(connection_id, db, for_update=True)
+    if connection.retired_at is not None:
+        return _to_out(connection)
+    await _refuse_while_running(db, connection_id, "retire")
+
+    at = _utcnow()
+    macs = await db.scalar(
+        select(func.count())
+        .select_from(Device)
+        .where(Device.mdm_connection_id == connection_id, ~gone_for_good(Device.mdm_connection_id, Device.external_id, at=at))
+    )
+    # Which Addigy organization this was is not a secret, and stays: its history is that organization's, so a reconnect
+    # has to be too (`_refuse_another_fleet`).
+    organization = {key: value for key, value in _credentials_dict(connection).items() if key == "organization_id"}
+    connection.retired_at, connection.is_active = at, False
+    connection.credentials_encrypted = json.dumps(organization) if organization else None
+    connection.credentials_fingerprint = connection.credentials_rotated_at = None
+    connection.webhook_secret_encrypted = connection.loonsecio_license_key_encrypted = None
+    await db.flush()
+    await close_departed_device_latches(db, connection_id=connection_id, at=at, run_id=None)
+    await close_departed_device_findings(db, connection_id=connection_id, at=at)
+    await db.commit()
+    await db.refresh(connection)
+
+    audit(
+        AuditAction.CONNECTION_RETIRED,
+        target_type="mdm_connection",
+        target_id=connection.id,
+        name=connection.name,
+        provider=connection.provider,
+        macs=macs,
+    )
+    await forget_sign_in(str(connection.tenant_id), connection.id)
+    return _to_out(connection)
+
+
 @router.delete(
     "/{connection_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require(Permission.CONNECTION_WRITE))],
 )
 async def delete_connection(connection_id: int, db: AsyncSession = Depends(get_db)) -> None:
-    """Remove a connection and everything collected through it.
+    """Remove a connection and everything collected through it. To keep what it collected, retire it.
 
     **Deleting a connection deletes its fleet.** Six of the eight foreign keys into
     `mdm_connections` already declare ON DELETE CASCADE — collections, runs and their
@@ -772,9 +941,8 @@ async def delete_connection(connection_id: int, db: AsyncSession = Depends(get_d
 
     Refusing instead (409, "delete its devices first") was rejected because there is no
     endpoint that deletes a device: the instruction would name a step the operator
-    cannot take. Marking the connection departed was rejected as front-running #135,
-    which has not been ruled — and a departed connection still holds live credentials,
-    which is not what "delete" was asked for.
+    cannot take. Keeping the fleet and dropping only the credentials is a different act
+    with its own route, `POST /{id}/retire`.
 
     What survives, deliberately: `event_outbox` rows already emitted (the wire is an
     append-only record of what was reported, and deleting a connection must not rewrite
@@ -792,39 +960,7 @@ async def delete_connection(connection_id: int, db: AsyncSession = Depends(get_d
     name, provider = connection.name, connection.provider
     tenant_id = str(connection.tenant_id)
 
-    # A live sweep is writing devices and spans under this connection right now, and
-    # deleting the run row out from under it is the expired-instance sad path (#125) in
-    # a new place. Gated on the heartbeat, not on `status == 'running'` alone: a run
-    # whose process died sits `running` until the next acquisition reclaims it, and
-    # "start a sync before you can delete it" is not an instruction to hand anyone.
-    # After the stale window the connection becomes deletable on its own.
-    cutoff = _utcnow() - timedelta(seconds=settings.run_stale_after_seconds)
-    live_run = (
-        (
-            await db.execute(
-                select(Run.id)
-                .where(
-                    Run.mdm_connection_id == connection_id,
-                    Run.status == STATUS_RUNNING,
-                    Run.heartbeat_at >= cutoff,
-                )
-                .limit(1)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if live_run is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            # Names the job and the next step. "Conflict" on its own tells a cold
-            # operator nothing, and this is the one refusal on the delete path.
-            detail=(
-                f"A sync is running on this connection (job {live_run}). "
-                f"Wait for it to finish — GET /api/runs/{live_run} reports when it has — "
-                "then delete the connection."
-            ),
-        )
+    await _refuse_while_running(db, connection_id, "delete")
 
     device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
     await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
@@ -862,6 +998,11 @@ async def _run_connection_re_emit(
             connection = await db.get(MdmConnection, connection_id)
             run = await db.get(Run, job_id)
             if connection is None or run is None:
+                return
+            if connection.retired_at is not None:
+                # Retired between the click and this worker: its Macs are not the fleet any more. Closed failed with the
+                # reason, because the run's ID is what the person who asked is watching.
+                await finish(db, run, ok=False, error=RETIRED_NOT_SENT)
                 return
             async with entered(run):
                 try:
@@ -924,6 +1065,11 @@ async def trigger_re_emit(
     holds its own lock class, reads the ledger, and never touches Jamf.
     """
     connection = await _get_or_404(connection_id, db)
+    if connection.retired_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=RETIRED_NOT_SENT,
+        )
     destination_id = payload.destination_id if payload else None
     if destination_id is not None:
         destination = await db.get(Destination, destination_id)
