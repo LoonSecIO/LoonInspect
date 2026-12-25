@@ -3463,9 +3463,12 @@ the step says so.
    that already signed you in is refused, because a code works once. Wait for the next.
 2. ***The sign-in challenge has expired or is not valid.*** The second step has five
    minutes from the password step. Start again from the password. Inside the five minutes it
-   also means the account's password was changed or reset, or the account disabled, after the
-   password step: that ends what the old password started. Start again with the current one
-   (`sign-in challenge refused: the account's password was changed or reset` in the container log).
+   also means that, after the password step, the account's password was changed or reset, the
+   account was disabled, or another administrator removed its second factor (step 7): that ends
+   what the old sign-in started. Start again with the current password. The audit log says which,
+   and by whom: `account.password.changed`, `account.password.reset`, `account.disabled` or
+   `auth.mfa.removed`. The container log has a `sign-in challenge refused` line for a password
+   changed or reset, and for any of them that came while the code was being answered.
    ***This sign-in has had 5 wrong codes, the most one challenge takes. Start again from the
    password step.*** is the same answer for a challenge that took five wrong codes, from any mix
    of addresses.
