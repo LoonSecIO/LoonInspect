@@ -131,12 +131,13 @@ web view: `~/Library/WebKit/io.loonsec.looninspect` (the page's site data),
 temporary and cache entries under `/var/folders` that WebKit's own processes make.
 
 **The socket path.** `sockaddr_un.sun_path` is 104 bytes on macOS, terminator included, and
-`/Users/<name>/Library/Application Support/LoonInspect/run/.s.PGSQL.5432` leaves about 30
-characters for the account name. A longer home directory path gets the socket in
-`/tmp/io.loonsec.looninspect.<uid>`, a 0700 directory of this user's, where Postgres puts its
-own by default; the shell checks that directory is a directory and this user's before using it,
-and `shell.log` says when it did. The lock, the port file and the logs stay in the support
-directory either way.
+`/Users/<name>/Library/Application Support/LoonInspect/run/.s.PGSQL.5432` leaves 38 bytes for the
+account name. A longer home directory path gets the socket in `io.loonsec.looninspect.db`, a 0700
+folder in the temporary folder macOS keeps for this account alone (`getconf DARWIN_USER_TEMP_DIR`
+prints it, under `/var/folders`); the shell checks that it is a folder and this user's before using
+it, and `shell.log` says when it did. The lock, the port file and the logs stay in the support
+directory either way. `LoonInspect-Uninstall` lists and removes that folder. Through 1.9.0 the socket
+went in `/tmp/io.loonsec.looninspect.<uid>`: nothing uses that folder now, and macOS clears it.
 
 **The secrets** are three generic passwords in the login keychain under the service
 `LoonInspect`: `ENCRYPTION_KEY` (a Fernet key), `postgres-looninspect_app` and
@@ -1072,7 +1073,7 @@ they covered is the spike's, re-read and unchanged except as this document says.
 **Not run:** notarization and stapling (`notarize.sh` needs the maintainer's notarytool profile,
 which this Mac does not hold; the script is written to the documented commands and read, not
 exercised); a second Mac, Intel, or a copy opened from the disk image under quarantine; the
-socket fallback under `/tmp` (a changed `HOME` does not move Application Support, so the long
+socket fallback, then under `/tmp` (a changed `HOME` does not move Application Support, so the long
 path could not be produced; the code is reviewed, not exercised); a file download from the
 window; the first-launch-cut-short cases the spike ran; anything longer than a few minutes of
 running; the backend suite (nothing under `backend/` changed).
