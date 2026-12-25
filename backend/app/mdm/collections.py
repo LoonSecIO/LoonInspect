@@ -460,9 +460,10 @@ async def run_enabled_collections(
 
     results: list[ConnectionSyncResult] = []
     for row in sweeps:
-        if results and not results[-1].ok:
-            # That failure rolled the session back, which expired the sweeps still to run (#125). Read unrefreshed, the next
-            # one ended the whole run on a library's error instead of the reason, and never ran.
+        if results:
+            # The sweep before may have rolled the session back, which expires the sweeps still to run (#125): when it failed,
+            # and also when it lost one device and still went well. Read unrefreshed, the next one ended the whole run on a
+            # library's error instead of the reason, and never ran.
             await db.refresh(row)
         results.append(await run_one_collection(db, row, trigger=trigger, run=run))
     observations: dict[str, int] = {}

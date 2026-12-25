@@ -194,6 +194,36 @@ async def test_sync_now_still_raises_every_ordinary_failure(
     assert kinds == lasting * 2 and await _alarms(db, lab.id) == alarms
 
 
+async def test_sync_now_runs_the_next_sweep_after_one_that_lost_a_device(admin, db, jamf, lab, monkeypatch) -> None:
+    """A sweep that tolerates one device's failure rolled the session back too, and still says it went well."""
+    from app.mdm import service
+    from app.models.schema import Collection, Run
+
+    db.add(Collection(mdm_connection_id=lab.id, name="A second sweep", kind="device_sweep", enabled=True))
+    await db.commit()
+    monkeypatch.setattr(settings, "allow_insecure_mdm_base_url", True)
+    jamf.seed(3)
+    ingest_one, refused = service.ingest_computer, []
+
+    async def one_bad_device(session, *args, **kwargs):
+        if not refused:
+            refused.append(True)
+            # Part way through, as a real one is. With no statement sent there is no transaction, and the rollback does nothing.
+            await session.scalar(select(func.count()).select_from(Collection))
+            raise RuntimeError("one device could not be recorded")
+        return await ingest_one(session, *args, **kwargs)
+
+    monkeypatch.setattr(service, "ingest_computer", one_bad_device)
+    assert (await admin.post(f"{lab.url}/sync")).status_code == 202
+
+    run = await db.scalar(
+        select(Run).where(Run.mdm_connection_id == lab.id, Run.trigger == "manual").order_by(Run.started_at.desc())
+    )
+    assert refused and (run.status, run.devices_failed) == ("succeeded", 1), run.error
+    tried = select(Collection.last_run_status).where(Collection.mdm_connection_id == lab.id, Collection.kind == "device_sweep")
+    assert list(await db.scalars(tried)) == ["ok", "ok"]
+
+
 @pytest.mark.parametrize("problem", ["the base url", "the credential"])
 async def test_update_this_device_shares_the_days_one_alarm(admin, db, jamf, lab, problem: str) -> None:
     """Pressed again and again, beside the schedule and Sync now. It says what they say, or the day's alarm is not found."""
