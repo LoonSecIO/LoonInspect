@@ -3206,7 +3206,7 @@ export const en = {
     testConnection: "Test connection",
     testing: "Testing...",
     testRequestFailed: "Test request failed.",
-    viewRawResponse: "View the raw response from Jamf",
+    viewRawResponse: "View the raw response",
     patchManagement: "Patch management",
     patchProviderLabels: { none: "None", jamf: "Jamf", loonsecio: "LoonSecIO" },
     loonsecioComingSoon: "(coming soon)",

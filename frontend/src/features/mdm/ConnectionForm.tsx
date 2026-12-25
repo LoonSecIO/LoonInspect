@@ -118,7 +118,11 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
   function chooseProvider(next: MdmProviderType) {
     setProvider(next);
     setCredentials({});
+    // The last test was of the other MDM, and so were its details.
     setTestStatus("idle");
+    setTestMessage(null);
+    setTestDetail(null);
+    setShowTestDetail(false);
     // Jamf's own two, which another MDM's form neither shows nor may save.
     if (next !== "jamf") {
       setPatchManagementProvider("none");

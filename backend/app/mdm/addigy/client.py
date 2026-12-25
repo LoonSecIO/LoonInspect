@@ -132,7 +132,7 @@ class AddigyClient:
         """Every device of the organization, a page at a time and sorted by the ID that never changes. Addigy pages by
         position, so a device deleted between two pages moves the rest up and one of them is on neither: a caller that
         misses a Mac asks for it with `fetch_device` before believing it is gone."""
-        page = 1
+        page, fetched = 1, 0
         while True:
             # The trailing slash is Addigy's: without it the same request answers 307, which is not followed.
             reply = await self._ask(
@@ -151,12 +151,15 @@ class AddigyClient:
             rows, total = _page(reply, DEVICES)
             for row in rows:
                 yield row
-            if not rows or page * _DEVICES_PER_PAGE >= total:
+            # By what came, not by what was asked for: a page Addigy keeps shorter than asked is not the last one.
+            fetched += len(rows)
+            if not rows or fetched >= total:
                 return
             page += 1
 
     async def fetch_device(self, http: httpx.AsyncClient, fact_identifiers: list[str], agent_id: str) -> dict | None:
-        """One device by its agent ID, or None when Addigy has no such device."""
+        """One device by its agent ID, or None when Addigy says it has no such device, which is the one answer that lets a
+        Mac be counted as gone. An answer about another device, or a count with no device, is not that answer."""
         reply = await self._ask(
             http,
             DEVICES,
@@ -169,8 +172,12 @@ class AddigyClient:
                 "query": {"filters": [{"audit_field": "agentid", "operation": "=", "value": agent_id}]},
             },
         )
-        rows, _total = _page(reply, DEVICES)
-        return next((row for row in rows if row.get("agentid") == agent_id), None)
+        rows, total = _page(reply, DEVICES)
+        if found := next((row for row in rows if row.get("agentid") == agent_id), None):
+            return found
+        if rows or total:
+            raise AddigyUnexpected(DEVICES.what, "it does not answer for the Mac that was asked about")
+        return None
 
     async def fetch_apps(self, http: httpx.AsyncClient, agent_id: str) -> list[dict] | None:
         """The apps MDM reports for one Mac, or None when Addigy's pages name different totals or do not add up to them: a
@@ -192,8 +199,13 @@ class AddigyClient:
                 },
             )
             rows, total = _page(reply, APPS)
-            apps.extend(rows)
             totals.add(total)
+            if len(apps) + len(rows) < total:
+                # The identifier sorted by is not unique, and Addigy promises no order among equals: two copies of one app
+                # split between two pages could come as the same copy twice. They are read together, on the next page.
+                last = next((row.get("identifier") for row in reversed(rows)), None)
+                rows = [row for row in rows if row.get("identifier") != last] or rows
+            apps.extend(rows)
             if not rows or len(apps) >= total:
                 break
         if totals != {len(apps)} or not all(self.owns(row) and row.get("agent_id") == agent_id for row in apps):

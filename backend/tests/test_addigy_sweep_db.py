@@ -305,6 +305,18 @@ async def test_another_organizations_token_and_rows_are_never_recorded(preview) 
     assert preview.fake.requests == ["GET /api/v2/configuration/whoami"], "nothing is read with a token of another organization"
 
 
+async def test_a_mac_that_moved_to_another_organization_leaves_and_is_counted_once(preview) -> None:
+    moved = preview.fake.add_mac(2)
+    await preview.sweep()
+    moved["orgid"] = OTHER_ORGANIZATION
+    preview.fake.requests.clear()
+    run = await preview.sweep()
+    assert run.status == "succeeded" and preview.fake.asked("/devices/") == 1, "Addigy already said where it went"
+    assert any(line.startswith("Addigy listed 1 device of another organization") for line in await preview.said(run))
+    (gone,) = await preview.rows(s.SubjectDeparture)
+    assert gone.subject_id == moved["agentid"]
+
+
 @pytest.mark.parametrize("answer", ["empty", "without any", "far shorter"])
 async def test_a_custom_fact_list_that_comes_back_short_removes_nothing(preview, answer) -> None:
     """The census will not call a definition gone on an empty or collapsed list, so the values must not go either."""
@@ -587,8 +599,16 @@ async def test_the_one_collection_can_be_rescheduled_and_nothing_else(preview) -
     target = f"/api/mdm/collections/{collection.id}"
     moved = await preview.client.patch(target, json={"atHour": 4})
     assert (moved.status_code, moved.json()["atHour"]) == (200, 4)
-    for change in ({"selector": 'general.name=="x"'}, {"quarantinedExtensionAttributes": ["1"]}):
-        assert (await preview.client.patch(target, json=change)).status_code == 422
+    refused = (
+        {"selector": 'general.name=="x"'},
+        {"quarantinedExtensionAttributes": ["1"]},
+        {"sections": ["general"]},
+        {"pageSize": 200},
+    )
+    for change in refused:
+        assert (await preview.client.patch(target, json=change)).status_code == 422, change
+    same = {"sections": moved.json()["sections"], "selector": None, "pageSize": None}
+    assert (await preview.client.patch(target, json=same)).status_code == 200, "what it reads anyway is not a choice"
     catalog = {"name": "Groups", "kind": "catalog", "frequency": "hourly", "atMinute": 5, "timezone": "UTC"}
     refused = await preview.client.post(f"/api/mdm/connections/{preview.connection.id}/collections", json=catalog)
     assert refused.status_code == 422 and "Addigy" in refused.json()["detail"]

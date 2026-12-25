@@ -258,6 +258,14 @@ async def test_newly_supplied_credentials_reach_an_arbitrary_url(client, attempt
     assert attempts[0]["client_secret"] == "typed-by-the-admin"
 
 
+async def test_a_jamf_request_naming_a_secret_twice_uses_its_own_fields(client, attempts) -> None:
+    """`credentials` is how another MDM's form sends its fields. Jamf's own two are not replaced from inside it."""
+    twice = {"clientId": "other-id", "clientSecret": "other-secret"}
+    response = await client.post("/api/mdm/connections/test", json=_test_payload(clientSecret="typed", credentials=twice))
+    assert response.json()["success"] is True, response.text
+    assert (attempts[0]["client_id"], attempts[0]["client_secret"]) == ("stored-client-id", "typed")
+
+
 async def test_a_retyped_secret_may_be_tested_against_a_new_url_before_saving(client, connection, attempts) -> None:
     """The distinction the fix turns on: the edit form sends connectionId alongside a
     changed baseUrl. With a secret typed into the form that is a legitimate test of new

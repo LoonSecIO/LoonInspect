@@ -135,11 +135,13 @@ def _finalize(collection: Collection, provider: str) -> None:
     if provider == MdmProvider.addigy.value:
         # An Addigy sweep reads one fixed set, so the schedule is what there is to choose. A choice it would not honor is
         # refused rather than saved and ignored.
-        if collection.kind != KIND_DEVICE_SWEEP or collection.selector or collection.quarantined_extension_attributes:
+        other_sections = collection.sections and set(collection.sections) != set(ADDIGY_SECTIONS)
+        filtered = collection.selector or collection.quarantined_extension_attributes
+        if collection.kind != KIND_DEVICE_SWEEP or filtered or other_sections or collection.page_size is not None:
             raise HTTPException(
                 status_code=422,
                 detail="An Addigy connection has one kind of collection, a full device sweep: its schedule can be changed, "
-                "and a device filter or an attribute quarantine is not available yet.",
+                "and a device filter, an attribute quarantine, a choice of sections or a page size is not available yet.",
             )
         collection.sections = list(ADDIGY_SECTIONS)
         collection.page_size = None

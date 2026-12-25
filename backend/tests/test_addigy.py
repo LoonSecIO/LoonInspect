@@ -98,10 +98,51 @@ async def test_every_page_of_macs_and_apps_is_read_once(addigy, monkeypatch) -> 
     assert client.request_count == len(addigy.requests)
 
 
+async def test_a_page_shorter_than_asked_is_not_the_last_one(addigy, monkeypatch) -> None:
+    """Addigy may hold a page to fewer rows than were asked for. Judged by what was asked, the rest were never read."""
+    for number in range(2, 6):
+        addigy.add_mac(number)
+    real = addigy.handler
+
+    def at_most_two(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/devices/"):
+            return real(request)
+        body = json.loads(request.content) | {"per_page": 2}
+        return real(httpx.Request(request.method, request.url, headers=request.headers, json=body))
+
+    monkeypatch.setattr(addigy, "handler", at_most_two)
+    client = _client()
+    async with client.http() as http:
+        devices = [device["agentid"] async for device in client.iter_devices(http, ["udid"])]
+    assert len(devices) == len(set(devices)) == 5
+
+
+async def test_copies_of_one_app_are_read_together_whatever_order_they_come_in(addigy, monkeypatch) -> None:
+    """Two copies share the identifier the list is sorted by, and Addigy promises no order between them. Split between two
+    pages, the same copy could come twice and the other never, with a total that still agrees."""
+    agent = addigy.devices[0]["agentid"]
+    apps = sorted(addigy.apps[agent], key=lambda row: row["identifier"])
+    named = [row["identifier"] for row in apps]
+    twice = next(index for index, name in enumerate(named) if named.count(name) == 2)
+    monkeypatch.setattr(client_module, "_APPS_PER_PAGE", twice + 1)  # the first page ends between the two
+    addigy.between_pages = [lambda: addigy.apps[agent].reverse()]
+    read = await _ask("fetch_apps", agent)
+    assert sorted(map(json.dumps, read)) == sorted(map(json.dumps, apps))
+
+
 async def test_one_device_is_asked_for_by_its_id(addigy) -> None:
     second = addigy.add_mac(2)
     assert (await _ask("fetch_device", ["udid"], second["agentid"]))["agentid"] == second["agentid"]
     assert await _ask("fetch_device", ["udid"], "nobody") is None
+
+
+@pytest.mark.parametrize("reply", ["another Mac", "a count and no Mac"])
+async def test_only_no_such_device_means_a_mac_is_gone(addigy, monkeypatch, reply) -> None:
+    """Had Addigy stopped reading the filter, every Mac asked about would look deleted."""
+    page = {"items": addigy.devices if reply == "another Mac" else [], "metadata": {"total": 1}}
+    monkeypatch.setattr(addigy, "handler", lambda request: httpx.Response(200, json=page))
+    with pytest.raises(AddigyUnexpected, match="does not answer for the Mac"):
+        await _ask("fetch_device", ["udid"], "nobody")
 
 
 async def test_an_app_list_that_shrinks_between_pages_is_not_a_list(addigy, monkeypatch) -> None:

@@ -3097,7 +3097,7 @@ export const de: Translations = {
     testConnection: "Verbindung testen",
     testing: "Wird getestet...",
     testRequestFailed: "Testanfrage fehlgeschlagen.",
-    viewRawResponse: "Die Rohantwort von Jamf anzeigen",
+    viewRawResponse: "Rohantwort anzeigen",
     patchManagement: "Patch-Verwaltung",
     patchProviderLabels: { none: "Keine", jamf: "Jamf", loonsecio: "LoonSecIO" },
     loonsecioComingSoon: "(demnächst)",

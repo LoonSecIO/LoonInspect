@@ -289,10 +289,10 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
 
     # Recorded because it's the case where the caller exercised a credential they were
     # never shown — the reason this endpoint sits behind CONNECTION_CREDENTIAL_READ.
-    supplied = _normalize_credential_keys(
-        payload.provider,
-        {"client_id": payload.client_id, "client_secret": payload.client_secret or "", **payload.credentials},
-    )
+    # A Jamf form's own two fields win over the same names inside `credentials`: one request, one meaning.
+    own = {"client_id": payload.client_id, "client_secret": payload.client_secret}
+    supplied = _normalize_credential_keys(payload.provider, payload.credentials)
+    supplied |= {name: value for name, value in own.items() if value}
     secret_name = fingerprint_field(payload.provider) or "client_secret"
     noun = "client secret" if payload.provider is MdmProvider.jamf else "API token"
     used_stored_secret = not supplied.get(secret_name)

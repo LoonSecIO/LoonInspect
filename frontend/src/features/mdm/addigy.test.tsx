@@ -83,6 +83,21 @@ test("a new Addigy connection: the address is filled in, Test names the organiza
   expect(sent[1].body).toMatchObject({ provider: "addigy", credentials: { organizationId: organization, apiToken: "a-token" } });
 });
 
+test("another MDM's test result does not follow the form to this one", async () => {
+  answers["/mdm/connections/test"] = { success: false, message: "Refused.", detail: "What Addigy answered", organizationId: null };
+  show(<ConnectionForm onSaved={vi.fn()} onCancel={vi.fn()} />);
+  await screen.findByRole("option", { name: "Addigy" });
+  fireEvent.change(screen.getByLabelText(words.provider), { target: { value: "addigy" } });
+  fireEvent.change(screen.getByLabelText("API token"), { target: { value: "a-token" } });
+  fireEvent.click(screen.getByRole("button", { name: words.testConnection }));
+  await screen.findByText("Refused.");
+  fireEvent.click(screen.getByTitle(words.viewRawResponse));
+  expect(screen.getByText("What Addigy answered")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(words.provider), { target: { value: "jamf" } });
+  for (const gone of ["Refused.", "What Addigy answered"]) expect(screen.queryByText(gone)).toBeNull();
+  expect(screen.queryByTitle(words.viewRawResponse)).toBeNull();
+});
+
 test("a typed organization that is not the token's is left for the reader to see", async () => {
   answers["/mdm/connections/test"] = { success: false, message: "This API token belongs to another organization.", organizationId: organization };
   show(<ConnectionForm onSaved={vi.fn()} onCancel={vi.fn()} />);

@@ -21085,7 +21085,7 @@
             }
           },
           {
-            "description": "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, whatever `includeDeparted` says.",
+            "description": "JSON device scope to intersect with the list filters. A scope lists current Macs only, whatever `includeDeparted` says.",
             "in": "query",
             "name": "deviceScope",
             "required": false,
@@ -21099,7 +21099,7 @@
                   "type": "null"
                 }
               ],
-              "description": "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, whatever `includeDeparted` says.",
+              "description": "JSON device scope to intersect with the list filters. A scope lists current Macs only, whatever `includeDeparted` says.",
               "title": "Devicescope"
             }
           }
@@ -21477,7 +21477,7 @@
             }
           },
           {
-            "description": "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, whatever `includeDeparted` says.",
+            "description": "JSON device scope to intersect with the list filters. A scope lists current Macs only, whatever `includeDeparted` says.",
             "in": "query",
             "name": "deviceScope",
             "required": false,
@@ -21491,7 +21491,7 @@
                   "type": "null"
                 }
               ],
-              "description": "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, whatever `includeDeparted` says.",
+              "description": "JSON device scope to intersect with the list filters. A scope lists current Macs only, whatever `includeDeparted` says.",
               "title": "Devicescope"
             }
           }

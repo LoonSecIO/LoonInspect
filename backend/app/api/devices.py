@@ -321,7 +321,7 @@ async def device_selection(
             alias="deviceScope",
             max_length=12000,
             description=(
-                "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, "
+                "JSON device scope to intersect with the list filters. A scope lists current Macs only, "
                 "whatever `includeDeparted` says."
             ),
         ),

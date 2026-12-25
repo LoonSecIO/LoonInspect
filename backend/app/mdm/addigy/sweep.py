@@ -82,7 +82,7 @@ class _Tally:
     seen: set[str] = field(default_factory=set)
     macs: list[str] = field(default_factory=list)
     lineage: dict[tuple[str, str], str] = field(default_factory=dict)
-    other_organization: int = 0
+    foreign: set[str] = field(default_factory=set)  # agent IDs Addigy listed under another organization
     unidentified: int = 0
     facts_failed: int = 0
     macs_with_failures: int = 0
@@ -206,7 +206,7 @@ async def _stream(
         if run is not None:
             await beat(db, run)
 
-        asked = [*contract.FACTS, *(attributes or {})]
+        asked = list(dict.fromkeys([*contract.FACTS, *(attributes or {})]))
 
         async def take(device: Mapping) -> None:
             await _take(
@@ -333,7 +333,7 @@ async def _on_record_and_unlisted(db: AsyncSession, connection: MdmConnection, t
     population, listed = set(on_record) - gone, len(set(tally.macs))
     if not listed or (len(population) >= MIN_POPULATION_FOR_COLLAPSE and listed < COLLAPSE_RATIO * len(population)):
         return []
-    return sorted(population - tally.seen)
+    return sorted(population - tally.seen - tally.foreign)  # another organization's Mac has left this one: no need to ask
 
 
 async def _held(db: AsyncSession, connection: MdmConnection, agent_id: str) -> contract.Held:
@@ -423,7 +423,7 @@ async def _take(
     if not agent_id or agent_id in tally.seen:
         return
     if not client.owns(device):
-        tally.other_organization += 1
+        tally.foreign.add(agent_id)
         return
     tally.seen.add(agent_id)
     mac = contract.is_mac(device)
@@ -581,14 +581,14 @@ async def _close_lines(db: AsyncSession, run: Run | None, client: AddigyClient, 
             "tell whether it is a Mac. It is read once the device has reported to Addigy.",
             devices=tally.unidentified,
         )
-    if tally.other_organization:
+    if tally.foreign:
         await _say(
             db,
             run,
             "warning",
-            f"Addigy listed {_macs(tally.other_organization, 'device')} of another organization, and none was recorded. This "
+            f"Addigy listed {_macs(len(tally.foreign), 'device')} of another organization, and none was recorded. This "
             f"connection reads organization {client.organization_id} only; add a connection for each other organization.",
-            devices=tally.other_organization,
+            devices=len(tally.foreign),
         )
     await _say(
         db,
