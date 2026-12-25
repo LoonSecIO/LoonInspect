@@ -4424,6 +4424,19 @@ which takes no more files: the way out is the next version, from a draft the wor
     Window** keeps the current route and query. Save important work before reloading or quitting;
     a page's explicit confirmation sheet does not guarantee a browser unload warning.
 
+12. **A link in the window does nothing.** A link that leaves LoonInspect opens in this Mac's default
+    browser, and only a link to a web address (http or https) that you click does. For any other,
+    `logs/shell.log` has a line, once for each kind of address until the app is opened again: *the page
+    asked to open an address that begins …:, and it was not opened*.
+    - No such line → the link did go to the browser. Look for a new tab, and check **System Settings ›
+      Desktop & Dock › Default web browser**.
+    - It begins `http:` or `https:` → nobody clicked a link: the page tried to go there by itself, or a
+      link was dropped on the window. Open a link you dropped in the browser yourself. If you dropped
+      none, treat it as the next case.
+    - It begins with anything else → no LoonInspect page has such a link. Do not look for the address
+      to open it by hand. Report it privately (**Settings › Support**, *Report a vulnerability
+      privately*) with the line, the page you were on and the build.
+
 ## 26. "A promoted application is not being sent, or Promote is refused"
 
 A promotion (#793, [`data-sharing.md`](data-sharing.md#promoted-applications)) is an administrator's
