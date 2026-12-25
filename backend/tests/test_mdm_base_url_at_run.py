@@ -49,6 +49,8 @@ def opt_in_off(monkeypatch: pytest.MonkeyPatch) -> None:
         ("https://169.254.169.254", "link-local"),
         ("https://127.0.0.1:8443", "loopback address"),
         ("https://localhost:8443", "loopback name"),
+        ("https://localhost.:8443", "loopback name"),
+        ("https://[::1%.]:8443", "loopback address"),
         ("https://jamf.example.com/?a=1", "query string"),
     ],
 )
@@ -65,8 +67,8 @@ async def test_security_a_saved_url_no_save_would_accept_builds_no_client(url: s
 
 async def test_a_run_never_waits_for_the_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
     """Decided, not missed: a lookup on each run would cost one per webhook, wait out a silent resolver where a proxy
-    does the resolving, and refuse networks that work (an address translated from IPv4, a link-local answer beside a
-    private one). Over https the server's certificate is what says a moved name is still Jamf Pro.
+    does the resolving, and refuse networks that work (a link-local answer beside a private one). Over https the
+    server's certificate is what says a moved name is still Jamf Pro.
 
     The whole sign-in, with only the transport replaced: the one part that has to look the name up, to connect."""
     jamf, asked = FakeJamf(), []
