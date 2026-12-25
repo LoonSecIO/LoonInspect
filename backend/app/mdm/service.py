@@ -70,6 +70,7 @@ from app.mdm.factory import (
     log_unanswered_sections,
     read_computer,
     sections_to_read,
+    sweep_failure,
     webhook_failure,
 )
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
@@ -377,7 +378,8 @@ async def sweep_jamf_connection(
         return ConnectionSyncResult(
             connection_id=connection_id,
             ok=False,
-            error=error_text(exc),
+            # A refused inventory read names the privilege and where to add it (#1378); anything else keeps its words.
+            error=sweep_failure(exc) or error_text(exc),
             collection_id=collection_id,
             observations={"requests": client.request_count} if client else {},
         )

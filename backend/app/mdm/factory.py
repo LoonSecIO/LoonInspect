@@ -29,6 +29,8 @@ log_unanswered_sections = jamf_computer.log_unanswered_sections
 refresh_failure = jamf_computer.refresh_failure
 webhook_failure = jamf_computer.webhook_failure
 network_cause = jamf_errors.network_cause
+# What a failed sweep says when Jamf refused its read of computer inventory, else None (#1378).
+sweep_failure = jamf_errors.inventory_read_error
 
 
 def address_refusal(provider: MdmProvider, base_url: str, refused: BlockedBaseUrl) -> str:

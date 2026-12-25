@@ -44,6 +44,50 @@ def fetch_error(exc: BaseException) -> str:
     return f"Computer inventory could not be recorded ({type(exc).__name__}). Check this run's container log."
 
 
+# What each read of computers is called in the sentence a refusal of it gets (`refused_read_error`).
+THIS_COMPUTER = "this computer"  # Update this device, on that computer's page
+COMPUTER_INVENTORY = "computer inventory"  # a sweep's pages
+WEBHOOK_COMPUTER = "the computer a webhook named"
+
+
+def refused_read_error(exc: BaseException, *, read: str) -> str | None:
+    """What a read of computers says when Jamf Pro refused it, whichever run asked (#1267, #1378); None when `exc` is
+    not Jamf's 401 or 403.
+
+    The read, the status, why, and what to check. A 403 is an API Role without Read Computers, the one privilege every
+    read of computers needs (app.mdm.jamf.privileges). A 401 is Jamf's second: `JamfClient._get` signs in again after
+    the first and asks once more, so Jamf accepted both sign-ins; a refused sign-in is `JamfSignInError`. The status is
+    Jamf's own: httpx's text and the address never reach the sentence, on the run or on the `run.failed` event built
+    from it.
+    """
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return None
+    status = exc.response.status_code
+    if status == 401:
+        return (
+            f"Jamf Pro refused to read {read} (401), although it accepted the sign-in. Check that no proxy in front "
+            "of Jamf Pro drops the Authorization header, and that the connection's API client is still enabled."
+        )
+    if status == 403:
+        return (
+            f"Jamf Pro refused to read {read} (403): the connection's API Role needs Read Computers. In Jamf Pro, "
+            "open Settings → System → API roles and clients, add it to the role, then try again."
+        )
+    return None
+
+
+def inventory_read_error(exc: BaseException) -> str | None:
+    """What a sweep says when Jamf Pro refused its read of computer inventory (#1378), or None for any other failure.
+
+    Every other read of a sweep answers its own refusal: the aperture's two, the group and extension attribute
+    censuses, the department and building catalogs, and a computer the pages did not name. So a 401 or a 403 that ends
+    a sweep answered an inventory page. Pages asked for together can be refused together, and arrive as one group.
+    """
+    refused = exc.exceptions if isinstance(exc, BaseExceptionGroup) else (exc,)
+    said = {refused_read_error(one, read=COMPUTER_INVENTORY) for one in refused}
+    return said.pop() if len(said) == 1 else None
+
+
 def computer_read_error(exc: BaseException) -> str | None:
     """Why Jamf's answer to a read of one computer was no use, for **Update this device** (#1267); None when the
     failure was not Jamf's.
@@ -62,17 +106,9 @@ def computer_read_error(exc: BaseException) -> str | None:
             "HTTPS_PROXY setting if there is one: a special character in its password has to be percent-encoded."
         )
     if isinstance(exc, httpx.HTTPStatusError):
+        if refusal := refused_read_error(exc, read=THIS_COMPUTER):
+            return refusal
         status = exc.response.status_code
-        if status == 401:
-            return (
-                "Jamf Pro refused to read this computer (401), although it accepted the sign-in. Check that no proxy in front "
-                "of Jamf Pro drops the Authorization header, and that the connection's API client is still enabled."
-            )
-        if status == 403:
-            return (
-                "Jamf Pro refused to read this computer (403): the connection's API Role needs Read Computers. In Jamf Pro, "
-                "open Settings → System → API roles and clients, add it to the role, then try again."
-            )
         if status == 404:
             return "This computer was not found in Jamf. The saved inventory has been kept."
         if status == 429:
