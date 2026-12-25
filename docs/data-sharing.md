@@ -430,7 +430,8 @@ ignores it, which is the same clause every other field of this response lives un
   never written to the share log, never stored in a column, and never logged — only its
   origin reaches a log line. The URL is refused outright unless it is `https` and names a
   host this container is willing to dial (`app.core.egress`, the same loopback and
-  link-local rules a destination URL lives under).
+  link-local rules a destination URL lives under). Its name is resolved before every hop,
+  redirects included, and refused if it leads to one of those addresses.
 - **Verified whole, or refused whole.** The bundle's manifest must be the one the
   signature names; every object must match its digest, its byte count and its row count;
   every row must be one the wire model would accept. A refusal imports nothing, leaves the

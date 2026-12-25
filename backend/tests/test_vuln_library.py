@@ -26,6 +26,7 @@ import gzip
 import hashlib
 import io
 import json
+import socket
 import tarfile
 import tracemalloc
 from collections.abc import Callable
@@ -49,6 +50,7 @@ from app.core.vuln_library import (
     VulnLibrary,
     corpus_pointer,
     download_bundle,
+    download_signed,
     read_bundle,
 )
 from tests.test_vuln_block import LOOSE_IDS
@@ -726,6 +728,119 @@ async def test_a_redirect_is_followed_only_somewhere_this_container_would_have_d
         await download_bundle(CORPUS_URL, transport=to_metadata)
     assert refused.value.state == "download_failed"
     assert "refuses" in str(refused.value)
+
+
+class Resolver(dict):
+    """The addresses this container's DNS gives, by name; `asked` is every name it was asked for."""
+
+    def __call__(self, host: str, *_args, **_kwargs) -> list[tuple]:
+        self.asked.append(host)
+        if host not in self:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return [(socket.AF_UNSPEC, socket.SOCK_STREAM, 6, "", (self[host], 0))]
+
+
+@pytest.fixture
+def dns(monkeypatch) -> Resolver:
+    names = Resolver()
+    names.asked = []
+    monkeypatch.setattr(socket, "getaddrinfo", names)
+    return names
+
+
+def _never_dialled(request: httpx.Request) -> httpx.Response:  # pragma: no cover - the assertion is that it is not called
+    raise AssertionError(f"dialled {request.url.host}")
+
+
+NEVER = httpx.MockTransport(_never_dialled)
+
+
+async def _refused_link(url: str, **how) -> str:
+    with pytest.raises(CorpusRefused) as refused:
+        await download_signed(url, what="corpus", max_bytes=99, **how)
+    assert refused.value.state == "download_failed" and "X-Sig" not in str(refused.value)
+    return str(refused.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("address", "kind"),
+    [
+        ("127.0.0.1", "a loopback address"),
+        ("::1", "a loopback address"),
+        ("169.254.169.254", "a link-local address"),
+        ("64:ff9b::a9fe:a9fe", "a link-local address"),  # the same one, from a DNS64 resolver
+    ],
+)
+async def test_a_link_is_judged_by_where_its_name_goes_before_it_is_dialled(dns: Resolver, address: str, kind: str) -> None:
+    """The rule a destination lives under, on the first hop and on every redirect: a name can
+    pass the literal check and lead to this container itself. The refusal says what the DNS
+    answered, because that is the thing an operator can look at."""
+    dns.update({"store.example.com": "203.0.113.9", "inside.example.com": address})
+    expected = f"somewhere this container refuses: the corpus link may not point at inside.example.com: it resolves to {address}"
+    first = await _refused_link("https://inside.example.com/e?X-Sig=1", transport=NEVER, resolve=True)
+    assert first.startswith(f"the corpus link points {expected}, which is {kind}")
+
+    seen: list[str] = []
+
+    def moved(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://inside.example.com/e?X-Sig=2"})
+
+    then = await _refused_link("https://store.example.com/e?X-Sig=1", transport=httpx.MockTransport(moved), resolve=True)
+    assert then.startswith(f"the corpus link redirected {expected}, which is {kind}")
+    assert seen == ["store.example.com"]
+
+
+@pytest.mark.asyncio
+async def test_the_name_is_asked_about_whenever_the_download_is_a_real_one(dns: Resolver) -> None:
+    """Off for a transport that is handed in, on for the one production uses. An address
+    written as one number is a name to the literal check and an address to the resolver."""
+    dns["2852039166"] = "169.254.169.254"
+    assert "it resolves to 169.254.169.254" in await _refused_link("https://2852039166/e")
+    ok = httpx.MockTransport(lambda _: httpx.Response(200, content=b"epoch"))
+    assert await download_bundle(CORPUS_URL, transport=ok) == b"epoch"
+    assert dns.asked == ["2852039166"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("host", "because"),
+    [
+        ("localhost.", "that is a loopback name"),
+        ("127.0.0.1.", "that is a loopback address"),
+        ("127\u30020\u30020\u30021", "that is a loopback address"),
+        ("sub\uff0elocalhost", "that is a loopback name"),
+        ("0177.0.0.1", "is not a URL this server can parse: check the host"),
+    ],
+)
+async def test_a_link_is_judged_by_the_host_that_would_be_dialled(host: str, because: str) -> None:
+    """`urlsplit` reads each of these as some other name, and httpx reads the first four as
+    this container and the last as no address at all. Refused with no resolver to ask."""
+    said = await _refused_link(f"https://{host}/e", transport=NEVER)
+    assert said.startswith("the corpus link points somewhere this container refuses: the corpus link ") and because in said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("host", "asked", "address"),
+    [
+        ("store.example.com", "store.example.com", "64:ff9b::5db8:d822"),  # IPv4 only, on a network with only IPv6
+        ("store.example.com", "store.example.com", "10.0.5.20"),
+        ("store.example.com.", "store.example.com.", "203.0.113.9"),
+        ("stra\u00dfe.example", "xn--strae-oqa.example", "203.0.113.9"),
+        ("store.example.com", "store.example.com", None),  # a resolver with no answer refuses nothing
+    ],
+    ids=["dns64", "private", "rooted", "idn", "no-answer"],
+)
+async def test_an_ordinary_store_still_answers(dns: Resolver, host: str, asked: str, address: str | None) -> None:
+    """The name asked about is the one dialled, letter for letter and with its last dot: another
+    spelling can have another answer."""
+    if address:
+        dns[asked] = address
+    ok = httpx.MockTransport(lambda _: httpx.Response(200, content=b"epoch"))
+    assert await download_signed(f"https://{host}/e", what="corpus", max_bytes=9, transport=ok, resolve=True) == b"epoch"
+    assert dns.asked == [asked]
 
 
 @pytest.mark.asyncio
