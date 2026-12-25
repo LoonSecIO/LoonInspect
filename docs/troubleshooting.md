@@ -2242,6 +2242,14 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    to patch first. The audit log records it as `ai.vulnerabilities-prompt.sent` with `outcome`
    `invalid` and `reason` `not_about_vulnerabilities`; the question itself is never recorded.
 
+   **A script gets 403 *Insufficient permissions* from `POST /api/vulnerabilities/prompt`:** its API
+   token lacks `app:read` or `vuln:read`. The answer counts installed builds, the same count this
+   page's list shows, so asking needs both. The `curl` above needs only `vuln:read`, so it can say
+   `available: true` to a token that is then refused the question. Nothing was sent to the model. The
+   audit file has an `authz.denied` entry whose `missing_permissions` names what the token lacks.
+   Create a token with both on **Settings › API Tokens**. Every role holds both, so a signed-in
+   browser is not refused this way.
+
 **O.** The *Changes Prompt bar* line says *shown* while the bar stays missing after a reload; the
 rows under an answer disagree with `GET /api/changes` run with the filters on screen; or a
 question about changes is called *Invalid question* however it is worded. Report the line, the
