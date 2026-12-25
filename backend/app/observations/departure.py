@@ -7,7 +7,7 @@ is **detection and state**. The wire format is #179's and lives in
 `app.observations.departure_events`, which reads the rows this module returns; nothing here
 emits.
 
-Three rules, in the order they are applied:
+Four rules, in the order they are applied:
 
 * **Census.** The catalog pass already reads every smart group and, since #178, every
   extension-attribute definition. A subject whose current span exists and that the census
@@ -17,6 +17,10 @@ Three rules, in the order they are applied:
   against, departs nobody and says so loudly: "every group departed at once" must be
   unreachable by that path. Returns are still honoured on a collapsed census — a subject the
   census *did* name is present, whatever else the census failed to say.
+* **Or the provider's own word.** A list read a page at a time can miss a computer that is still there
+  (#1345), so a Jamf sweep asks for each one its pages did not name and passes the ids Jamf said do
+  not exist (`confirmed_gone`). Then those alone depart, and every other absent subject is counted
+  present and said to be (`CensusVerdict.unconfirmed`).
 * **The ledger stays clean.** Absence was never observed, so it opens and closes no span
   (#135 rider 4). Departure is a `subject_departures` row: derived, timestamped, and
   re-derivable from the spans and the census that found it. A return closes the row, and a return
@@ -31,12 +35,12 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -137,6 +141,7 @@ class CensusVerdict:
     departed: tuple[SubjectDeparture, ...] = ()
     returned: tuple[SubjectDeparture, ...] = ()
     skipped: str | None = None
+    unconfirmed: int = 0  # absent, and left present because the provider did not say they are gone (#1345)
 
     @property
     def returned_by_serial(self) -> int:
@@ -181,6 +186,33 @@ async def _returned_by_serial(
     return found
 
 
+def _refusal(observed: int, population: int) -> str | None:
+    """Why the breaker refuses a census that named `observed` of `population`, or None when it may judge."""
+    if population and not observed:
+        return SKIP_EMPTY
+    if population >= MIN_POPULATION_FOR_COLLAPSE and observed < COLLAPSE_RATIO * population:
+        return SKIP_COLLAPSED
+    return None
+
+
+def _current_ids(connection_id: int, subject_kind: str) -> Select[tuple[str]]:
+    return select(ObservationSpan.subject_id).where(
+        ObservationSpan.mdm_connection_id == connection_id,
+        ObservationSpan.subject_kind == subject_kind,
+        ObservationSpan.is_current,
+    )
+
+
+async def absent_from(db: AsyncSession, *, connection_id: int, subject_kind: str, listed: Iterable[str]) -> list[str]:
+    """The subjects on record, less those already gone, that a listing did not name: who a sweep has to ask about
+    before its census may call them gone (#1345). Empty when the breaker would refuse that listing, which departs
+    nobody whatever the answers are. Reads only."""
+    on_record = set(await db.scalars(_current_ids(connection_id, subject_kind)))
+    gone = await open_departures(db, subject_kind=subject_kind, connection_id=connection_id)
+    population, named = on_record - {subject_id for _, subject_id in gone}, set(listed)
+    return [] if _refusal(len(named), len(population)) else sorted(population - named)
+
+
 async def reconcile_census(
     db: AsyncSession,
     *,
@@ -190,6 +222,7 @@ async def reconcile_census(
     at: datetime,
     census_run_id: uuid.UUID | None = None,
     observed_lineage: _Lineage | None = None,
+    confirmed_gone: Collection[str] | None = None,
 ) -> CensusVerdict:
     """Apply one census to the departures table. Commits nothing; the caller does.
 
@@ -199,20 +232,12 @@ async def reconcile_census(
     `observed_lineage` maps every (serial, UDID) the same census carried to the id it carried them
     under (#475); `None` is "none to carry" — no `hardware` section — so the match is id-only and the
     run says so.
+
+    `confirmed_gone` is every id the provider itself said does not exist (#1345). Only those may depart, and
+    whoever else is absent is counted present; empty, it departs nobody. `None` is a census that did not ask,
+    whose absences are departures on their own.
     """
-    current_ids = set(
-        (
-            await db.execute(
-                select(ObservationSpan.subject_id).where(
-                    ObservationSpan.mdm_connection_id == connection_id,
-                    ObservationSpan.subject_kind == subject_kind,
-                    ObservationSpan.is_current,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    current_ids = set(await db.scalars(_current_ids(connection_id, subject_kind)))
     # Keyed by the id each row is gone under — for a row a serial match re-keyed, the one it departed
     # under, not the one it came back as (#475). The population is what the ledger holds minus exactly
     # these: absence closes no span, so a retired id left in departs again next census, forever.
@@ -263,13 +288,14 @@ async def reconcile_census(
         row.returned_at, row.matched_by = at, MATCHED_BY_SERIAL
         returned.append(row)
 
-    if not observed and population:
+    refused = _refusal(len(observed), len(population))
+    if refused == SKIP_EMPTY:
         logger.warning(
             "census returned nothing; departing nobody",
             extra={"connection_id": connection_id, "subject_kind": subject_kind, "population": len(population)},
         )
         return CensusVerdict(subject_kind, 0, len(population), (), tuple(returned), SKIP_EMPTY)
-    if len(population) >= MIN_POPULATION_FOR_COLLAPSE and len(observed) < COLLAPSE_RATIO * len(population):
+    if refused == SKIP_COLLAPSED:
         logger.warning(
             "census collapsed against the population; departing nobody",
             extra={
@@ -282,7 +308,9 @@ async def reconcile_census(
         return CensusVerdict(subject_kind, len(observed), len(population), (), tuple(returned), SKIP_COLLAPSED)
 
     departed: list[SubjectDeparture] = []
-    for subject_id in sorted(population - observed):
+    unnamed = population - observed
+    gone = unnamed if confirmed_gone is None else unnamed.intersection(confirmed_gone)
+    for subject_id in sorted(gone):
         row = SubjectDeparture(
             mdm_connection_id=connection_id,
             subject_kind=subject_kind,
@@ -292,7 +320,14 @@ async def reconcile_census(
         )
         db.add(row)
         departed.append(row)
-    return CensusVerdict(subject_kind, len(observed), len(population), tuple(departed), tuple(returned))
+    return CensusVerdict(
+        subject_kind,
+        len(observed),
+        len(population),
+        tuple(departed),
+        tuple(returned),
+        unconfirmed=len(unnamed) - len(gone),
+    )
 
 
 async def open_departures(
