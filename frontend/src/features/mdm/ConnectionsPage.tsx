@@ -334,7 +334,7 @@ export function ConnectionsPage() {
                             syncingId === connection.id ||
                             syncStatuses[connection.id]?.status === "syncing" ||
                             !connection.isActive ||
-                            connection.unavailableReason !== null
+                            Boolean(connection.unavailableReason)
                           }
                           onClick={() => handleSync(connection.id)}
                         >

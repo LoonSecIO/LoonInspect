@@ -330,7 +330,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === row.id || !row.enabled || !connection.isActive || connection.unavailableReason !== null}
+                            disabled={busyId === row.id || !row.enabled || !connection.isActive || Boolean(connection.unavailableReason)}
                             onClick={() => handleRun(row.id)}
                           >
                             {queuedId === row.id ? (
