@@ -2561,7 +2561,8 @@ change history stay, and **Show departed** in the filter bar (`includeDeparted=t
      the line says why. *Because a sweep asks for at most 500*: many computers left Jamf at once, and
      each sweep departs up to 500 more. Run the collection again to go on now, or let its schedule do
      it. *Because it stopped after 3 reads in a row had no usable answer*: the *Could not be checked*
-     line above it says what was wrong.
+     line above it says what was wrong. Each sweep asks in a new order, so computers Jamf always fails
+     on do not keep the others from being asked for.
    - *device census: …; N Macs on record that Jamf neither returned nor said are gone counted as
      present, not departed* → the total the last two lines left present (`unconfirmed`). With
      neither of those lines on the run, a webhook recorded the Mac while the sweep was closing, and

@@ -478,7 +478,8 @@ row, and one that is still there lands on no page. Jamf's 404 is the only answer
 One Jamf returns is ingested like any other; one whose read fails, or that was not asked for, counts as
 present, and the run says how many. One sweep asks for at most 500, and stops after three reads in a
 row with no usable answer, so a mass deletion departs over several sweeps rather than costing a read
-per computer in one. When the breaker would refuse the listing, the sweep asks for nobody. A census
+per computer in one. It asks in a new order each time, so a few computers Jamf always fails on cannot
+hold back the rest. When the breaker would refuse the listing, the sweep asks for nobody. A census
 logs *device census: N observed, D departed, R returned (M by serial, under a new Jamf id), T in their
 seven-day tail, L left the fleet; matched by …*, plus *N Macs Jamf returned but this sweep failed to
 record counted as present* when any did, and *N Macs on record that Jamf neither returned nor said are
