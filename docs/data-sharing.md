@@ -555,6 +555,10 @@ Semantics the server may rely on:
 - **Failure is silent and logged locally.** Timeout/5xx → exponential backoff within
   the run (3 attempts), then wait for tomorrow. No user-visible error, no repeating log
   noise — an air-gapped instance with sharing left on is a supported configuration.
+- **An answer is read up to 8 MiB, as sent.** The container asks for an uncompressed one
+  (`Accept-Encoding: identity`) and never unpacks another. A longer answer, a compressed one
+  or one that is not JSON is a failed attempt like any other; the body of a refusal is not
+  read at all.
 - `413` → the container **sheds the reveals** and retries; the snapshot itself is never
   shrunk. The retry is the next attempt in the same backoff schedule, not an extra one,
   and it carries `"reveals": []` with the snapshot byte-for-byte unchanged. Reveals are
