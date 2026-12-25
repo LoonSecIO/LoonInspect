@@ -4183,9 +4183,18 @@ which takes no more files: the way out is the next version, from a draft the wor
      app stopped before loading the workspace. The step-through *LoonInspect.app says another program
      answered on its port*, later in this file, names the program with `lsof` and says what to do.
    - *The database socket would be …, N bytes, and macOS allows 103 for a Unix socket path; the
-     fallback /tmp/io.loonsec.looninspect.<uid> exists and is not a directory owned by this user*
-     → a long home directory path sends the socket under `/tmp`, and something else holds that
-     name. The sentence says what to remove.
+     folder used instead, …/io.loonsec.looninspect.db, is not a directory owned by this user* → a
+     long home directory path sends the socket to a folder in this account's own temporary folder,
+     and something else has that name there. Nobody but this account and an administrator can put
+     anything there, so you can move it: in Finder, **Go › Go to Folder…** with the path up to
+     `/T/`, then move `io.loonsec.looninspect.db` to the Desktop, and open the app again.
+   - *…; the folder used instead, …/io.loonsec.looninspect.db, could not be made (…)* → the brackets hold
+     macOS's own reason. *No space left on device* is a full startup disk; for any other, log out and in
+     again and open the app. If it repeats, report it (§8) with the sentence.
+   - *…; macOS named no temporary folder for this account with room for it either* → log out and in
+     again, then open the app. If it repeats, report it (§8) with the sentence and what
+     `getconf DARWIN_USER_TEMP_DIR` prints in Terminal. A shorter home directory path does without that
+     folder.
    - *postgres exited unexpectedly* or *backend exited unexpectedly (status …)*, after it was
      running → the named log's last lines, then quit and open the app again, which starts both.
 3. **The window stays on the startup screen or is blank.** If startup is still running, check

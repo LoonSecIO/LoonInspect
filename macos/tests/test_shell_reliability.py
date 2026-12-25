@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,13 @@ case "port-busy":
         return 60000
     }
     print("\(chosen):\(requests.map(String.init).joined(separator: ","))")
+case "socket-directory":
+    // Arguments: the run folder, and the account's temporary folder ("-" for none).
+    let temporary = CommandLine.arguments[3]
+    do { print(try Supervisor.socketDirectory(run: URL(fileURLWithPath: CommandLine.arguments[2]), temporary: temporary == "-" ? nil : temporary).path) }
+    catch { print(error) }
+case "account-temporary-folder":
+    print(Supervisor.accountTemporaryFolder() ?? "none")
 case "log":
     let log = ShellLog(url: URL(fileURLWithPath: CommandLine.arguments[2]))
     log.info("survived a failed log sink")
@@ -334,6 +342,83 @@ class ShellReliabilityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "60000:49152,0")
 
+    def socket_directory(self, place, account, temporary="t/"):
+        # `temporary` is relative to `place`, so that the limit on the whole path does not depend on where the tests run.
+        run = f"/Users/{account}/Library/Application Support/LoonInspect/run"
+        (said,) = self.run_harness("socket-directory", run, temporary, cwd=place)
+        return run, said
+
+    def test_a_long_home_directory_moves_the_socket_and_a_shorter_one_does_not(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as place:
+            temporary = Path(place, "t")
+            temporary.mkdir()
+            run, said = self.socket_directory(place, "a" * 38)
+            self.assertEqual((said, len(f"{run}/.s.PGSQL.5432")), (run, 103))
+            self.assertEqual(list(temporary.iterdir()), [], "a folder was made that nothing uses")
+            folder = temporary / "io.loonsec.looninspect.db"
+            for account in ["a" * 39, "\u00e9" * 20]:  # bytes, not characters
+                with self.subTest(account=account):
+                    _, said = self.socket_directory(place, account)
+                    self.assertTrue(os.path.samefile(said, folder), said)
+                    self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+            # This user's own from an earlier start is used again, and closed to everyone else.
+            (folder / "kept").touch()
+            folder.chmod(0o755)
+            self.socket_directory(place, "a" * 39)
+            self.assertEqual((stat.S_IMODE(folder.stat().st_mode), [path.name for path in folder.iterdir()]), (0o700, ["kept"]))
+
+    def test_a_socket_folder_that_cannot_be_used_stops_the_start_and_says_what_to_do(self):
+        makes = {
+            "a link": lambda path: path.symlink_to(path.parent.parent),
+            "a link to nothing": lambda path: path.symlink_to(path.parent / "nothing"),
+            "a file": lambda path: path.write_text("kept"),
+        }
+        for what, make in makes.items():
+            with self.subTest(what), tempfile.TemporaryDirectory(dir=self.root) as place:
+                folder = Path(place, "t/io.loonsec.looninspect.db")
+                folder.parent.mkdir()
+                make(folder)
+                before = folder.lstat()
+                run, said = self.socket_directory(place, "a" * 39)
+                self.assertTrue(said.startswith(f"The database socket would be {run}/.s.PGSQL.5432, 104 bytes, and macOS allows 103"), said)
+                self.assertTrue(said.endswith("the folder used instead, t/io.loonsec.looninspect.db, is not a directory owned by this user. "
+                                              "Move it aside, or shorten the home directory path, and open LoonInspect again."), said)
+                self.assertEqual((folder.lstat(), os.listdir(folder.parent)), (before, [folder.name]))
+        # Nothing of that name is in the way: the sentence does not ask for it to be moved.
+        for what, mode, why in [("no such folder", None, "No such file or directory"), ("a folder closed to its owner", 0o500, "Permission denied")]:
+            with self.subTest(what), tempfile.TemporaryDirectory(dir=self.root) as place:
+                if mode:
+                    Path(place, "t").mkdir(mode)
+                _, said = self.socket_directory(place, "a" * 39)
+                self.assertTrue(said.endswith(f"the folder used instead, t/io.loonsec.looninspect.db, could not be made ({why}). Check that the "
+                                              "startup disk has room, or shorten the home directory path, and open LoonInspect again."), said)
+        for temporary in ["-", "t" * 70 + "/"]:
+            with self.subTest(temporary=temporary), tempfile.TemporaryDirectory(dir=self.root) as place:
+                Path(place, "t" * 70).mkdir()
+                _, said = self.socket_directory(place, "a" * 39, temporary)
+                self.assertIn("macOS named no temporary folder for this account with room for it either", said)
+                self.assertEqual(list(Path(place, "t" * 70).iterdir()), [])
+
+    def test_the_socket_folder_is_in_this_accounts_own_temporary_folder(self):
+        # As macOS names it, whatever TMPDIR says. It is read here and nothing is made in it.
+        (named,) = self.run_harness("account-temporary-folder", env={**os.environ, "TMPDIR": "/tmp"})
+        self.assertEqual(named, os.confstr(65537))  # _CS_DARWIN_USER_TEMP_DIR, in <unistd.h>
+        info, resolved = os.stat(named), os.path.realpath(named)
+        self.assertEqual((info.st_uid, stat.S_IMODE(info.st_mode)), (os.getuid(), 0o700))
+        self.assertLessEqual(len(os.fsencode(f"{resolved}/io.loonsec.looninspect.db/.s.PGSQL.5432")), 103)
+        # The app and the helper that removes the folder are two programs, and each names it. WebKit has the folder
+        # named for the bundle identifier alone, and /tmp is every account's.
+        supervisor, helper = ((MACOS / name).read_text() for name in ("shell/Sources/LoonInspect/Supervisor.swift", "uninstall/main.swift"))
+        self.assertIn('static let socketFolderName = "io.loonsec.looninspect.db"', supervisor)
+        self.assertIn("Self.socketDirectory(run: runDir, temporary: Self.accountTemporaryFolder())", supervisor)
+        self.assertIn('socket: String(cString: temporary) + "/io.loonsec.looninspect.db")', helper)
+        self.assertIn("confstr(_CS_DARWIN_USER_TEMP_DIR, &named, named.count)", helper)
+        self.assertIn("let temporary = realpath(named, nil)", helper)  # macOS names it through its /var link, which a plan refuses
+        # Whose folder it is, held here only: a test cannot make a folder that belongs to someone else.
+        self.assertIn("(status.st_mode & S_IFMT) == S_IFDIR, status.st_uid == getuid(),", supervisor)
+        for source in (supervisor, helper):
+            self.assertNotRegex(source, r'"(/private)?/tmp')
+
     def test_closed_stderr_does_not_prevent_file_logging(self):
         target = self.root / "broken-stderr.log"
         reader, writer = os.pipe()
@@ -553,8 +638,8 @@ class ShellReliabilityTests(unittest.TestCase):
         # With both keys the updater starts, and the line is the ready one (SparkleUpdater.start).
         self.assertEqual(self.run_harness("in-app-update-off", "2.10.1", feed, key), ["on"])
 
-    def run_harness(self, *arguments):
-        result = subprocess.run([str(self.executable), *arguments], check=False, capture_output=True, text=True, timeout=10)
+    def run_harness(self, *arguments, **options):
+        result = subprocess.run([str(self.executable), *arguments], check=False, capture_output=True, text=True, timeout=10, **options)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()
 

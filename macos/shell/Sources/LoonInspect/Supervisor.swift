@@ -134,27 +134,53 @@ final class Supervisor: @unchecked Sendable {
         try chooseSocketDirectory()
     }
 
-    /// The socket goes in `run/` under the support directory. sockaddr_un.sun_path is 104 bytes on
-    /// macOS, terminator included, and under /Users/<name>/Library/Application Support/LoonInspect/run
-    /// that leaves about 30 characters for the account name; a longer home directory path gets the
-    /// socket in a 0700 directory of this user's under /tmp instead, where Postgres puts its own by
-    /// default. The directory is checked to be ours before it is used, since /tmp is shared.
-    private func chooseSocketDirectory() throws {
-        let socketName = ".s.PGSQL.\(Self.postgresPort)"
-        let preferred = runDir.appendingPathComponent(socketName).path
-        if preferred.utf8.count <= 103 { socketDir = runDir; return }
-        let fallback = URL(fileURLWithPath: "/tmp/io.loonsec.looninspect.\(getuid())", isDirectory: true)
-        try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: false,
-                                                 attributes: [.posixPermissions: 0o700])
-        var status = stat()
-        guard lstat(fallback.path, &status) == 0, (status.st_mode & S_IFMT) == S_IFDIR, status.st_uid == getuid(),
-              chmod(fallback.path, 0o700) == 0 else {
-            throw ShellFailure("The database socket would be \(preferred), \(preferred.utf8.count) bytes, and macOS allows "
-                + "103 for a Unix socket path; the fallback \(fallback.path) exists and is not a directory owned by this "
-                + "user. Remove it, or shorten the home directory path, and open LoonInspect again.")
+    /// The longest path a Unix socket may have: sockaddr_un.sun_path is 104 bytes on macOS, terminator included.
+    static let socketPathLimit = 103
+    /// The socket's folder when `run/` is too long for it. LoonInspect-Uninstall looks for this name (uninstall/main.swift).
+    /// Not the bundle identifier alone: WebKit keeps a folder of that name in the same place.
+    static let socketFolderName = "io.loonsec.looninspect.db"
+
+    /// The temporary folder macOS keeps for this account alone (0700, under /var/folders), as macOS names it. Not TMPDIR,
+    /// which a launch can set to any folder, and not /tmp, which every account shares.
+    static func accountTemporaryFolder() -> String? {
+        var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
+        let length = buffer.withUnsafeMutableBytes { confstr(_CS_DARWIN_USER_TEMP_DIR, $0.baseAddress, $0.count) }
+        guard length > 1, length <= buffer.count else { return nil }
+        return String(decoding: buffer[..<(length - 1)], as: UTF8.self)
+    }
+
+    /// Where Postgres puts its socket: `run/` under the support directory, which leaves 38 bytes for the account name
+    /// under /Users. A longer home directory path gets a 0700 folder of its own in `temporary` instead, checked to be a
+    /// folder of this user's before it is used.
+    static func socketDirectory(run: URL, temporary: String?) throws -> URL {
+        let name = ".s.PGSQL.\(postgresPort)", preferred = run.appendingPathComponent(name).path
+        if preferred.utf8.count <= socketPathLimit { return run }
+        let tooLong = "The database socket would be \(preferred), \(preferred.utf8.count) bytes, and macOS allows "
+            + "\(socketPathLimit) for a Unix socket path"
+        guard let folder = temporary.map({ ($0 as NSString).appendingPathComponent(socketFolderName) }),
+              (folder as NSString).appendingPathComponent(name).utf8.count <= socketPathLimit else {
+            throw ShellFailure(tooLong + "; macOS named no temporary folder for this account with room for it either. Log out "
+                + "and in again, or shorten the home directory path, and open LoonInspect again.")
         }
-        log.info("socket directory: \(fallback.path), because \(preferred) is \(preferred.utf8.count) bytes and a Unix socket path may be 103")
-        socketDir = fallback
+        let problem = mkdir(folder, 0o700) == 0 ? 0 : errno
+        guard problem == 0 || problem == EEXIST else {
+            throw ShellFailure(tooLong + "; the folder used instead, \(folder), could not be made (\(String(cString: strerror(problem)))). "
+                + "Check that the startup disk has room, or shorten the home directory path, and open LoonInspect again.")
+        }
+        var status = stat()
+        guard lstat(folder, &status) == 0, (status.st_mode & S_IFMT) == S_IFDIR, status.st_uid == getuid(),
+              chmod(folder, 0o700) == 0 else {
+            throw ShellFailure(tooLong + "; the folder used instead, \(folder), is not a directory owned by this user. "
+                + "Move it aside, or shorten the home directory path, and open LoonInspect again.")
+        }
+        return URL(fileURLWithPath: folder, isDirectory: true)
+    }
+
+    private func chooseSocketDirectory() throws {
+        socketDir = try Self.socketDirectory(run: runDir, temporary: Self.accountTemporaryFolder())
+        guard socketDir != runDir else { return }
+        log.info("socket directory: \(socketDir.path), because in \(runDir.path) the socket's path would be longer than the "
+            + "\(Self.socketPathLimit) bytes macOS allows")
     }
 
     /// A log over `logRotationBytes` is moved to `<name>.1`, replacing the one before, before any
