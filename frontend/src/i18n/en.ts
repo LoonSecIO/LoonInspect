@@ -2400,8 +2400,8 @@ export const en = {
     syncDeviceCount: (n: number) => `${n} device${n === 1 ? "" : "s"}`,
     syncError: "Could not start the sync.",
     // #393: the label only. The sentence after it is the server's, names this connection
-    // and the field that is missing, and is the same text the failed run carries.
-    credentialProblem: "Credential problem:",
+    // and what to change (its credential or its base URL), and is the failed run's own text.
+    credentialProblem: "Needs attention:",
     // Which one organization an Addigy connection reads (#1228), so two rows cannot be confused.
     organization: (id: string) => `Organization ${id}`,
     // The label only, like the one above: the sentence is the server's.

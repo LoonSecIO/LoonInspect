@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.core.egress import BlockedBaseUrl
 from app.mdm.addigy import connection as addigy_connection
 from app.mdm.addigy.client import REQUIRED_PERMISSIONS as ADDIGY_PERMISSIONS
 from app.mdm.jamf import computer as jamf_computer
@@ -17,6 +18,9 @@ from app.schemas.payload import MdmProvider
 DETAIL_MAX_CHARS = jamf_connection.DETAIL_MAX_CHARS
 upstream_detail = jamf_connection.upstream_detail
 
+# A saved base URL no save would accept now: a run refuses it, and the Connections page says so in the same words.
+BaseUrlRefused = jamf_connection.BaseUrlRefused
+
 # One computer, for a webhook or Update this device (#1245): each is app.mdm.jamf.computer's own, under its own name.
 warrants_a_read = jamf_computer.warrants_a_read
 event_to_read = jamf_computer.event_to_read
@@ -27,6 +31,18 @@ log_unanswered_sections = jamf_computer.log_unanswered_sections
 refresh_failure = jamf_computer.refresh_failure
 webhook_failure = jamf_computer.webhook_failure
 network_cause = jamf_errors.network_cause
+
+
+def address_refusal(provider: MdmProvider, base_url: str, refused: BlockedBaseUrl) -> str:
+    """What Test connection says of an address the save's rule refuses, in the words of the MDM it is for."""
+    return addigy_connection.address_refusal(base_url, refused) if provider is MdmProvider.addigy else str(refused)
+
+
+def base_url_problem(provider: MdmProvider, connection_name: str, base_url: str) -> str | None:
+    """Why no run of this connection may use its saved base URL, in its own MDM's words, or None."""
+    if provider is MdmProvider.addigy:
+        return addigy_connection.base_url_problem(connection_name, base_url)
+    return jamf_connection.base_url_problem(connection_name, base_url)
 
 
 def get_mdm_client(connection: MdmConnection) -> JamfClient:

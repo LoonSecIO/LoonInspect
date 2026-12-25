@@ -2368,7 +2368,7 @@ export const de: Translations = {
     syncNever: "Nie synchronisiert",
     syncDeviceCount: (n: number) => `${n} Gerät${n === 1 ? "" : "e"}`,
     syncError: "Die Synchronisierung konnte nicht gestartet werden.",
-    credentialProblem: "Problem mit den Anmeldedaten:",
+    credentialProblem: "Handlungsbedarf:",
     organization: (id: string) => `Organisation ${id}`,
     unavailable: "Nicht kontaktiert:",
     preview: "Vorschau",

@@ -54,7 +54,15 @@ from app.mdm.credentials import (
     fingerprint_field,
     secret_fields,
 )
-from app.mdm.factory import DETAIL_MAX_CHARS, check_connection, forget_sign_in, unavailable_reason, upstream_detail
+from app.mdm.factory import (
+    DETAIL_MAX_CHARS,
+    address_refusal,
+    base_url_problem,
+    check_connection,
+    forget_sign_in,
+    unavailable_reason,
+    upstream_detail,
+)
 from app.mdm.reemit import re_emit_connection
 from app.mdm.service import set_sync_status, sync_result_kwargs
 from app.models.schema import (
@@ -175,10 +183,12 @@ def _to_out(conn: MdmConnection) -> MdmConnectionOut:
         # Validated here rather than remembered anywhere (#393): the sweep's refusal and
         # this row's sentence come out of one function, so the page cannot say a
         # connection is fine while every sweep of it refuses.
-        # A retired connection holds none on purpose, which is not a problem to fix.
+        # The base URL is judged second, as a run judges it. A retired connection holds no credential on purpose and is
+        # never run, so neither is a problem to fix.
         credential_problem=None
         if conn.retired_at
-        else credential_problem(MdmProvider(conn.provider), conn.name, conn.credentials_encrypted),
+        else credential_problem(MdmProvider(conn.provider), conn.name, conn.credentials_encrypted)
+        or base_url_problem(MdmProvider(conn.provider), conn.name, conn.base_url),
         created_at=conn.created_at,
         updated_at=conn.updated_at,
     )
@@ -337,7 +347,7 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         await refuse_blocked_resolution(payload.base_url)
     except BlockedBaseUrl as exc:
         _audit_test("refused", reason="blocked_base_url")
-        return MdmConnectionTestResult(success=False, message=str(exc))
+        return MdmConnectionTestResult(success=False, message=address_refusal(payload.provider, payload.base_url, exc))
 
     base_url = payload.base_url
 
