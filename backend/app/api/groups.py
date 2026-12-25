@@ -131,11 +131,20 @@ async def group_detail(
     lookup = connection_id if 0 < connection_id <= 2147483647 else None
     identity = (span.mdm_connection_id == lookup, span.subject_id == group_id)
     connection = (
-        await db.execute(select(MdmConnection.base_url, MdmConnection.group_catalog_status).where(MdmConnection.id == lookup))
+        await db.execute(
+            select(MdmConnection.base_url, MdmConnection.provider, MdmConnection.group_catalog_status).where(
+                MdmConnection.id == lookup
+            )
+        )
     ).one_or_none()
     status = (connection.group_catalog_status or {}) if connection else {}
     definition = (await db.execute(group_rows().where(*identity))).one_or_none() if connection else None
     if definition is None:
+        if "denied" in status.values() and connection.provider == "addigy":
+            raise HTTPException(
+                404,
+                "Policy unavailable. Addigy denied the last read of its policies. Check the API token's permissions.",
+            )
         if "denied" in status.values():
             raise HTTPException(
                 404, "Group unavailable. Jamf denied a group catalog read. Check the connection's group read privileges."
@@ -157,7 +166,10 @@ async def group_detail(
     links = await criterion_keys(db, connection_id, criteria)
     kind = "smart" if smart else "static"
     return GroupDetail(
-        jamf_url=jamf_record_url(connection.base_url, f"{kind}ComputerGroups.html", group_id) if connection else None,
+        mdm_provider=connection.provider,
+        jamf_url=jamf_record_url(connection.base_url, f"{kind}ComputerGroups.html", group_id)
+        if connection.provider == "jamf"
+        else None,
         catalog_status=status.get(kind),
         criterion_attributes={name: key for name, key in links.items() if key.startswith("ea:") and "/" not in key},
         mdm_connection_id=connection_id,

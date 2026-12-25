@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§57, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§58, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -108,6 +108,8 @@ they were written — §9 ends by saying the paths continue at §10.
   answer](#56-a-question-to-the-agent-is-refused-or-its-run-ends-without-an-answer)
 - **§57** [A standing order is not kept or renewed, or cannot be read or
   stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
+- **§58** [An Addigy connection reads nothing, or its installed apps stand
+  still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -152,6 +154,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145, with no spend limit or billing problem and an organization that keeps data for 30 days |
 | **AI** | §55 | An agent run's read is refused for a reason only LoonInspect itself can cause, or after its run's own clock should have stopped it |
 | **AJ** | §56 | An agent's run ends *Stopped: an unexpected error in LoonInspect*, or stays running past three minutes after a read of it |
+| **AK** | §58 | An Addigy sweep failed with a sentence the path does not list, or Addigy returned devices of an organization the connection does not read |
 
 ## 0. The four things you can read
 
@@ -1600,6 +1603,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    - `receiving_off` — **Turn on** under Set up.
    - `no_secret_set` — **Generate secret** under Set up, then paste its header into each
      Jamf webhook.
+   - `not_a_jamf_connection` — the id at the end of the address is a connection that reads
+     another MDM. Only Jamf Pro sends webhooks here: remove the address from the sender.
    - `connection_inactive` — Settings › Connections shows the connection inactive, and an
      inactive connection refuses every webhook.
    - `unknown_connection` — the id at the end of the address is no connection here: copy
@@ -7382,3 +7387,59 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
       refused (`already_kept`), so it cannot make two orders.
     - The lists are read when the page opens and after a press, and never on a clock. Reload the page
       to see a run that ended since.
+
+## 58. An Addigy connection reads nothing, or its installed apps stand still
+
+The Addigy preview ([`addigy-preview.md`](addigy-preview.md)) is off by default. Start with the connection's
+row on **Settings › Connections**, then the run's log: **Sync now**, then **More details**.
+
+1. **Addigy is not in the Provider list, or the row says *Not contacted: The Addigy preview is off on this
+   server*.** `ADDIGY_PREVIEW` is not `true` in this server's environment. Set it and restart. Nothing that was
+   collected was removed.
+2. **Skipped: *Not run: the Addigy preview is off…*** under Collections is the same switch, met by the schedule.
+3. **A run failed.** Its error is one of these:
+   - *Addigy refused this connection's API token (401)* → the token expired, was deleted or was mistyped.
+     Create one in Addigy under **Account › Integrations** and enter it on the connection. The Macs keep what
+     they had, with its dates.
+   - *This API token belongs to Addigy organization … , not …* → the token is another organization's, and
+     nothing was read. Use a token made in the organization the row names, or add a connection for the other.
+   - *Addigy refused to let this connection's API token read …(403)* → the sentence names the permission.
+   - *Addigy is limiting this connection's requests (429)* → the sweep stopped at once and did not ask again,
+     because Addigy can lock a token that keeps asking. Look for another tool that uses the same token. The
+     next scheduled run asks again.
+   - *LoonInspect could not reach Addigy (…)* → the server's network, its proxy, or the base URL, which is
+     `https://api.addigy.com`.
+   - *Addigy's answer about … was not usable* → an address that is not Addigy's API, or a change in it. If the
+     base URL is right and it repeats, report the sentence and the run's ID.
+4. ***Couldn't read installed apps for this organization. Check the token's app inventory permissions.*** The
+   Macs were updated and their apps were not. Each Mac keeps its earlier app list, nothing was recorded as
+   removed, and the collection's last success stays at the last sweep that read apps. In Addigy, check that the
+   token has **View Devices**, then run the sweep again.
+5. **The run succeeded and one Mac's apps are old.** The log says which case it is:
+   - *Addigy has no app list yet for N Macs* → the list comes through MDM. In Addigy, open the Mac and check
+     that it is enrolled in MDM and has checked in.
+   - *…is more than 7 days older than the rest of its inventory* → Addigy's agent reports and MDM does not.
+     Check that the Mac can reach Apple's push service (`17.0.0.0/8`, port 5223 or 443).
+   - *Addigy's app list for N Macs failed or changed while it was read* → the next sweep reads it again.
+   A value that stands still beside newer ones is the same rule for a single fact: *N facts failed or did not come on
+   N Macs, and each keeps the value it last had*. In Addigy, open the Mac's facts to see which show an error. When every
+   custom fact stands still, look for *Addigy's list of custom facts came back empty or far shorter than before*.
+6. **A device is missing.** *N devices not recorded: Addigy does not know the model yet* → it has not reported to
+   Addigy. A device that is not a Mac is counted as `otherDevices` on the *sweep complete* line and never
+   recorded.
+7. **A removed Mac is still listed.** A Mac that a sweep's list does not name is asked for by its ID, and is counted as
+   gone only when Addigy answers that it has no such device. It then stays listed for seven days, as in
+   [§16](#16-a-mac-i-deleted-in-jamf-is-still-listed-or-a-mac-vanished-from-the-list). Until it is counted as gone, the
+   run's log says why:
+   - *Could not be checked: N Macs that Addigy's list did not name* → Addigy answered neither with the Mac nor that it has
+     none. The line names the first one's agent ID, the reason and what to check. The next sweep asks again.
+   - *Not asked for: N Macs …, because a sweep asks for at most 500* → many Macs left Addigy at once, and each sweep settles
+     up to 500 more. *Because it stopped after 3 answers in a row were no use* → the *Could not be checked* line above it
+     says what was wrong.
+   - *device census refused: …* → Addigy's list came back empty or named under half the Macs on record, so nobody is counted
+     as gone and none is asked for. Check in Addigy that the Macs are still there, then use **Sync now**.
+8. ***N devices of another organization, and none was recorded*** → Addigy returned rows this connection does not
+   read. Report it with the run's ID: LoonInspect asks for one organization only, so this is not expected.
+
+**AK.** A run failed with a sentence this path does not list, or step 8 → report it (§8), with the sentence and the
+run's ID.

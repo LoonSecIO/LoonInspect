@@ -7905,6 +7905,9 @@
             "title": "Mdmconnectionid",
             "type": "integer"
           },
+          "mdmProvider": {
+            "$ref": "#/components/schemas/MdmProvider"
+          },
           "members": {
             "title": "Members",
             "type": "integer"
@@ -7959,6 +7962,7 @@
           "jamfUrl",
           "kind",
           "mdmConnectionId",
+          "mdmProvider",
           "members",
           "membershipBasis",
           "name",
@@ -9748,6 +9752,17 @@
             "title": "Name",
             "type": "string"
           },
+          "organizationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizationid"
+          },
           "patchManagementProvider": {
             "$ref": "#/components/schemas/PatchManagementProvider"
           },
@@ -9773,6 +9788,17 @@
             ],
             "title": "Tokencachemode",
             "type": "string"
+          },
+          "unavailableReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailablereason"
           },
           "updatedAt": {
             "format": "date-time",
@@ -9850,6 +9876,14 @@
             ],
             "title": "Connectionid"
           },
+          "credentials": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Credentials",
+            "type": "object"
+          },
           "provider": {
             "$ref": "#/components/schemas/MdmProvider"
           },
@@ -9889,6 +9923,17 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "organizationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizationid"
           },
           "success": {
             "title": "Success",
@@ -10104,7 +10149,8 @@
       },
       "MdmProvider": {
         "enum": [
-          "jamf"
+          "jamf",
+          "addigy"
         ],
         "title": "MdmProvider",
         "type": "string"
@@ -23856,7 +23902,7 @@
     },
     "/api/mdm/providers": {
       "get": {
-        "description": "What the connection form needs to draw itself \u2014 including the privileges the\ncredentials will need on the other side.\n\nThe privilege list is served rather than hardcoded in the form because the form is\nthe second place an operator could have read it and the first place they will. It\nis keyed off `provider` explicitly, the way `mdm.factory` refuses to pretend it\ndispatches: a sibling vertical added later brings its own list, and inheriting\nJamf's by falling through would be worse than showing none.",
+        "description": "What the connection form needs to draw itself \u2014 including the privileges the\ncredentials will need on the other side.\n\nThe privilege list is served rather than hardcoded in the form because the form is\nthe second place an operator could have read it and the first place they will. It\nis keyed off `provider` explicitly: each vertical brings its own list, and inheriting\nJamf's by falling through would be worse than showing none. An MDM whose preview is\noff is left out, so the form never offers a connection the server would refuse.",
         "operationId": "list_providers_api_mdm_providers_get",
         "responses": {
           "200": {

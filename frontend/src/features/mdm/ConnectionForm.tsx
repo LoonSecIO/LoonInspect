@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Info, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createConnection, getProviders, testConnection, updateConnection } from "@/features/mdm/api";
+import { mdmName } from "@/features/mdm/provider";
 import type {
   MdmConnection,
   MdmConnectionInput,
@@ -20,7 +21,8 @@ interface ConnectionFormProps {
   onCancel: () => void;
 }
 
-const providerOptions: MdmProviderType[] = ["jamf"];
+// Addigy's own address, which every organization shares: the organization is a field of its own.
+const ADDIGY_BASE_URL = "https://api.addigy.com";
 
 const inputClasses =
   "w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -85,6 +87,38 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
     providers.find((p) => p.provider === provider)?.credentialFields ?? [];
   const requiredPrivileges: string[] =
     providers.find((p) => p.provider === provider)?.requiredPrivileges ?? [];
+  // The server lists an MDM only while it will contact it, so a preview that is off is not offered. A saved
+  // connection keeps its own: which MDM a connection reads is what it is, and is never changed.
+  const providerOptions: MdmProviderType[] = connection
+    ? [connection.provider]
+    : [...new Set<MdmProviderType>(["jamf", ...providers.map((p) => p.provider)])];
+  const addigy = provider === "addigy";
+  const wording = addigy
+    ? {
+        scope: t.connectionForm.addigy.scope, show: t.connectionForm.addigy.showPermissions,
+        hide: t.connectionForm.addigy.hidePermissions, intro: t.connectionForm.addigy.permissionsIntro,
+        exact: t.connectionForm.addigy.token, proves: t.connectionForm.addigy.testProves,
+        userAgent: t.connectionForm.addigy.userAgentHint
+      }
+    : {
+        scope: t.common.computersOnlyScope, show: t.connectionForm.showPrivileges, hide: t.connectionForm.hidePrivileges,
+        intro: t.connectionForm.privilegesIntro, exact: t.connectionForm.privilegesExactNames,
+        proves: t.connectionForm.testProvesOnlyAuth, userAgent: t.connectionForm.userAgentHint
+      };
+
+  function chooseProvider(next: MdmProviderType) {
+    setProvider(next);
+    setCredentials({});
+    setTestStatus("idle");
+    // Jamf's own two, which another MDM's form neither shows nor may save.
+    if (next !== "jamf") {
+      setPatchManagementProvider("none");
+      setCapabilityJamfPro(false);
+    }
+    // Filled in, and still editable: a typed address is the operator's.
+    if (next === "addigy" && !baseUrl) setBaseUrl(ADDIGY_BASE_URL);
+    if (next === "jamf" && baseUrl === ADDIGY_BASE_URL) setBaseUrl("");
+  }
 
   function setCredentialField(key: string, value: string) {
     setCredentials((current) => ({ ...current, [key]: value }));
@@ -130,13 +164,19 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
         connectionId: connection?.id,
         provider,
         baseUrl,
-        clientId: credentials.clientId ?? "",
-        clientSecret: credentials.clientSecret || undefined,
+        ...(addigy
+          ? { clientId: "", credentials: Object.fromEntries(Object.entries(credentials).filter(([, value]) => value)) }
+          : { clientId: credentials.clientId ?? "", clientSecret: credentials.clientSecret || undefined }),
         userAgentOverride: userAgentOverride || undefined
       });
       setTestStatus(result.success ? "success" : "failure");
       setTestMessage(result.message);
       setTestDetail(result.detail ?? null);
+      // Addigy says whose token it is, so nobody has to look the ID up. Only into an empty box: an ID that was
+      // typed and does not match is the mistake the test exists to show.
+      if (result.organizationId && !credentials.organizationId && !connection) {
+        setCredentialField("organizationId", result.organizationId);
+      }
     } catch {
       setTestStatus("failure");
       setTestMessage(t.connectionForm.testRequestFailed);
@@ -145,8 +185,10 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
 
   const canTest =
     Boolean(baseUrl) &&
-    Boolean(credentials.clientId) &&
-    (Boolean(credentials.clientSecret) || connection?.credentialFieldsSet.includes("clientSecret"));
+    (addigy
+      ? Boolean(credentials.apiToken) || connection?.credentialFieldsSet.includes("apiToken")
+      : Boolean(credentials.clientId) &&
+        (Boolean(credentials.clientSecret) || connection?.credentialFieldsSet.includes("clientSecret")));
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -218,14 +260,12 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
           <select
             className={inputClasses}
             value={provider}
-            onChange={(e) => {
-              setProvider(e.target.value as MdmProviderType);
-              setCredentials({});
-            }}
+            disabled={Boolean(connection)}
+            onChange={(e) => chooseProvider(e.target.value as MdmProviderType)}
           >
             {providerOptions.map((option) => (
               <option key={option} value={option}>
-                {option}
+                {mdmName(option)}
               </option>
             ))}
           </select>
@@ -237,7 +277,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
             className={inputClasses}
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder={t.connectionForm.baseUrlPlaceholder}
+            placeholder={addigy ? ADDIGY_BASE_URL : t.connectionForm.baseUrlPlaceholder}
             required
           />
         </label>
@@ -246,16 +286,19 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
       <div className="space-y-2 rounded-md border p-3">
         <div className="flex items-center justify-between">
           <span className="text-sm font-medium">{t.connectionForm.credentials}</span>
-          <button
-            type="button"
-            className="text-xs font-medium text-primary underline-offset-2 hover:underline"
-            onClick={() => setCredentialsJsonMode((current) => !current)}
-          >
-            {credentialsJsonMode ? t.connectionForm.enterManually : t.connectionForm.pasteJson}
-          </button>
+          {/* Jamf Pro hands out its client as JSON; Addigy shows a token to copy. */}
+          {!addigy && (
+            <button
+              type="button"
+              className="text-xs font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() => setCredentialsJsonMode((current) => !current)}
+            >
+              {credentialsJsonMode ? t.connectionForm.enterManually : t.connectionForm.pasteJson}
+            </button>
+          )}
         </div>
 
-        {credentialsJsonMode ? (
+        {credentialsJsonMode && !addigy ? (
           <div className="space-y-1">
             <textarea
               className={`${inputClasses} h-24 font-mono text-xs`}
@@ -272,7 +315,13 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
           <p className="text-xs text-muted-foreground">{t.connectionForm.loadingFields}</p>
         ) : (
           <div className="grid grid-cols-2 gap-4">
-            {credentialFields.map((field) => (
+            {credentialFields.map((field) => connection?.organizationId && field.key === "organizationId" ? (
+              <div key={field.key} className="space-y-1 text-sm">
+                <span className="font-medium">{field.label}</span>
+                <p className="break-all font-mono text-xs">{connection.organizationId}</p>
+                <p className="text-xs text-muted-foreground">{t.connectionForm.addigy.organizationFixed}</p>
+              </div>
+            ) : (
               <label key={field.key} className="space-y-1 text-sm">
                 <span className="font-medium">
                   {field.label}
@@ -297,7 +346,8 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
             after the first sweep. Always shown, not folded into the toggle below --
             the privileges are setup-time detail; this is the fact that matters
             whether or not that detail is ever opened. */}
-        <p className="text-xs text-muted-foreground">{t.common.computersOnlyScope}</p>
+        <p className="text-xs text-muted-foreground">{wording.scope}</p>
+        {addigy && <p className="text-xs text-muted-foreground">{wording.exact}</p>}
 
         {/* The privileges the credentials will need on the other side, served by
             /api/mdm/providers rather than written out here: this is the second place an
@@ -312,17 +362,17 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
               className="text-xs font-medium text-primary underline-offset-2 hover:underline"
               onClick={() => setShowPrivileges((current) => !current)}
             >
-              {showPrivileges ? t.connectionForm.hidePrivileges : t.connectionForm.showPrivileges}
+              {showPrivileges ? wording.hide : wording.show}
             </button>
             {showPrivileges && (
               <div className="space-y-2 rounded-md border p-3 text-xs text-muted-foreground">
-                <p>{t.connectionForm.privilegesIntro}</p>
+                <p>{wording.intro}</p>
                 <ul className="list-disc space-y-0.5 pl-4 font-mono text-foreground">
                   {requiredPrivileges.map((privilege) => (
                     <li key={privilege}>{privilege}</li>
                   ))}
                 </ul>
-                <p>{t.connectionForm.privilegesExactNames}</p>
+                {!addigy && <p>{wording.exact}</p>}
               </div>
             )}
           </div>
@@ -371,7 +421,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
         {/* Always shown, never only after a green tick: a role with no read privileges
             passes this test, because the token exchange is the one Jamf call that needs
             no privilege. The empty first sweep is otherwise the first hint. */}
-        <p className="text-xs text-muted-foreground">{t.connectionForm.testProvesOnlyAuth}</p>
+        <p className="text-xs text-muted-foreground">{wording.proves}</p>
 
         {showTestDetail && testDetail && (
           <pre className="max-h-48 overflow-auto rounded-md bg-muted p-2 text-xs">{testDetail}</pre>
@@ -380,7 +430,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
         {/* Beside the credentials the sign-in is exchanged for, not folded into Advanced
             settings (#412): each option says what it costs Jamf Pro, and that is the
             whole choice. */}
-        <fieldset className="space-y-2 pt-2">
+        {!addigy && <fieldset className="space-y-2 pt-2">
           <legend className="text-sm font-medium">{t.connectionForm.signInReuse.label}</legend>
           <p className="text-xs text-muted-foreground">{t.connectionForm.signInReuse.intro}</p>
           {TOKEN_CACHE_MODES.map((mode) => (
@@ -401,10 +451,10 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
               </span>
             </label>
           ))}
-        </fieldset>
+        </fieldset>}
       </div>
 
-      <div className="space-y-2">
+      {!addigy && <div className="space-y-2">
         <span className="text-sm font-medium">{t.connectionForm.patchManagement}</span>
         <div className="flex gap-4">
           {(["none", "jamf"] as PatchManagementProvider[]).map((option) => (
@@ -434,7 +484,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
             <span className="text-xs">{t.connectionForm.loonsecioComingSoon}</span>
           </label>
         </div>
-      </div>
+      </div>}
 
       <div className="space-y-2">
         <button
@@ -455,10 +505,10 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
                 onChange={(e) => setUserAgentOverride(e.target.value)}
                 placeholder={t.connectionForm.userAgentPlaceholder}
               />
-              <p className="text-xs text-muted-foreground">{t.connectionForm.userAgentHint}</p>
+              <p className="text-xs text-muted-foreground">{wording.userAgent}</p>
             </label>
 
-            <label className="space-y-1 text-sm">
+            {!addigy && <label className="space-y-1 text-sm">
               <span className="font-medium">
                 {t.connectionForm.sweepPageSize}: {sweepPageSize}
                 {sweepPageSize === 400 ? ` ${t.connectionForm.sweepPageSizeDefault}` : ""}
@@ -473,9 +523,9 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
                 onChange={(e) => setSweepPageSize(Number(e.target.value))}
               />
               <p className="text-xs text-muted-foreground">{t.connectionForm.sweepPageSizeHint}</p>
-            </label>
+            </label>}
 
-            <div className="space-y-2">
+            {!addigy && <div className="space-y-2">
               <span className="text-sm font-medium">{t.connectionForm.whatUsedFor}</span>
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex items-center gap-2 text-sm">
@@ -508,7 +558,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
               </div>
 
               <p className="text-xs text-muted-foreground">{t.connectionForm.webhooksMoved}</p>
-            </div>
+            </div>}
 
             {connection && (
               <div className="space-y-1 text-xs text-muted-foreground">

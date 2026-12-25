@@ -59,6 +59,7 @@ from app.core.vuln import loaded_corpus
 from app.core.vuln_answer import stored_corpus
 from app.core.vuln_library import read_tenant_tier
 from app.core.wire import ENVELOPE, envelope, instance_label
+from app.core.wire_vocabulary import DEVICE_ID_KEYS
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
@@ -1071,7 +1072,8 @@ def _device_meta(existing: Device) -> dict[str, object]:
         # Jamf's own primary key, and the half of a deep link that cannot be
         # reconstructed. Emitted as the stored string, not coerced to an int: Splunk
         # searches both identically, and a sibling MDM's id need not be numeric.
-        "jamfProID": existing.external_id,
+        # An Addigy Mac's goes under a key of its own (`DEVICE_ID_KEYS`), and this one is then absent.
+        DEVICE_ID_KEYS[existing.mdm_provider]: existing.external_id,
         # The cross-tool identity. Every other sourcetype in a customer's Splunk — EDR,
         # DHCP, VPN, identity — keys on the hostname and none of them know a serial.
         "hostName": existing.hostname or None,
@@ -1342,7 +1344,12 @@ async def process_sync(
     # The envelope rides on each payload and is lifted off again at delivery
     # (app.core.wire) — `_build_body` can reach neither the run nor the connection, so
     # this is the only moment `source` and the occurrence time are both in hand.
-    hints = envelope(occurred_at=occurred_at, host=existing.hostname, source=instance_label(connection.base_url))
+    hints = envelope(
+        occurred_at=occurred_at,
+        host=existing.hostname,
+        source=instance_label(connection.base_url),
+        vendor=connection.provider,
+    )
 
     # The snapshot, first and unconditionally (#241). Enqueued in the same transaction as
     # the ledger write above and the row updates, before the delta's early return below,
