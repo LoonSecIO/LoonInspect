@@ -31,6 +31,8 @@ export function ConnectionsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [formMode, setFormMode] = useState<FormMode>("closed");
+  // A save on its way: Edit waits for the answer, which is about the form that sent it.
+  const [saving, setSaving] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -208,7 +210,10 @@ export function ConnectionsPage() {
 
       {formMode !== "closed" && (
         <ConnectionForm
+          // A form reads its row once, when it opens, so each row gets a form of its own (#1348).
+          key={formMode}
           connection={editingConnection}
+          onSaving={setSaving}
           onSaved={() => {
             setFormMode("closed");
             refresh();
@@ -349,7 +354,7 @@ export function ConnectionsPage() {
                       )}
                       {canWrite && (
                         <>
-                          <Button variant="outline" size="sm" onClick={() => setFormMode(connection.id)}>
+                          <Button variant="outline" size="sm" disabled={saving} onClick={() => setFormMode(connection.id)}>
                             {t.settings.edit}
                           </Button>
                           <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(connection.id)}>
