@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -203,24 +205,34 @@ async def test_a_mass_deletion_is_asked_for_in_bounded_steps_and_says_so(
     _asked(jamf)
     jamf.deleted = set(gone)
 
-    for left, departed in ((3, gone[:2]), (1, gone[:4])):
+    asked = []
+    for left in (3, 1):
         assert (await _sweep(db, connection)).ok
-        assert len(_asked(jamf)) == 2
-        assert await _departed(db, connection.id) == departed, "Jamf's 404 departs a Mac; not having asked does not"
+        asked += _asked(jamf)
+        assert len(asked) == len(gone) - left
+        assert sorted(await _departed(db, connection.id)) == sorted(asked), "a 404 departs a Mac; not having asked does not"
         line = await _line(db, connection.id, f"Not asked for: {left} Mac")
         assert line.level == "warning" and line.fields["notAsked"] == left
         assert "because a sweep asks for at most 2. Counted as present, not departed." in line.message
         assert (await _line(db, connection.id, "device census: ")).fields["unconfirmed"] == left
 
     assert (await _sweep(db, connection)).ok
-    assert await _departed(db, connection.id) == gone
+    assert sorted(await _departed(db, connection.id)) == gone
     assert len(beats) == len(gone), "a long run of 404s yields no record, so each ask keeps the run alive itself"
     assert not [line for line in await _lines(db, connection.id) if "Not asked for" in line.message]
 
 
-async def test_a_jamf_that_stops_answering_is_not_asked_for_every_mac(db, jamf: FakeJamf, connection) -> None:  # noqa: F811
+async def test_a_jamf_that_stops_answering_is_not_asked_for_every_mac(
+    db,
+    jamf: FakeJamf,
+    connection,  # noqa: F811
+    monkeypatch,
+) -> None:
+    from app.mdm.jamf import inventory
     from app.mdm.jamf.inventory import UNLISTED_FAILURES_IN_A_ROW
 
+    # This test is about which failures follow each other, so it asks in the order the IDs sort.
+    monkeypatch.setattr(inventory, "random", SimpleNamespace(sample=lambda missing, count: missing[:count]))
     jamf.seed(8)
     gone = sorted(computer["id"] for computer in jamf._extra[:5])
     assert (await _sweep(db, connection)).ok
@@ -238,6 +250,34 @@ async def test_a_jamf_that_stops_answering_is_not_asked_for_every_mac(db, jamf: 
     assert await _departed(db, connection.id) == [gone[2]]
     line = await _line(db, connection.id, "Not asked for: 1 Mac that")
     assert "because it stopped after 3 reads in a row had no usable answer" in line.message
+
+
+async def test_computers_jamf_always_fails_on_do_not_hold_back_the_rest(
+    db,
+    jamf: FakeJamf,
+    connection,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Enough computers to end the asking fail on every sweep, and their Jamf IDs sort first. Asked in that order each
+    time, the deleted Mac behind them would never be asked for and would stay listed for good."""
+    from app.mdm.jamf import inventory
+
+    jamf.seed(12)
+    missing = sorted(computer["id"] for computer in jamf._extra[:6])
+    failing, deleted = missing[:-1], missing[-1]
+    assert len(failing) > inventory.UNLISTED_FAILURES_IN_A_ROW
+    assert (await _sweep(db, connection)).ok
+    jamf.deleted = set(missing)
+    _asked(jamf)
+    monkeypatch.setattr(inventory, "random", random.Random(0))
+
+    for _ in range(12):
+        jamf.transient = [(f"detail/{jamf_id}", 500, {}) for jamf_id in failing]
+        assert (await _sweep(db, connection)).ok
+        assert _asked(jamf), "the census judged this sweep, so it asked"
+        if departed := await _departed(db, connection.id):
+            break
+    assert departed == [deleted], "and not one of those that Jamf never answered for"
 
 
 async def test_a_sweep_that_judges_nobody_asks_for_nobody(db, jamf: FakeJamf, connection) -> None:  # noqa: F811

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§58, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -110,6 +110,8 @@ they were written — §9 ends by saying the paths continue at §10.
   stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
 - **§58** [An Addigy connection reads nothing, or its installed apps stand
   still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
+- **§59** ["The sign-in page says *The server did not confirm the
+  sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -225,6 +227,7 @@ words nobody sees.
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
 | *No passkey can be added or used at …* under My Account › Passkeys | §52 step 1 |
+| *The server did not confirm the sign-out* on the sign-in page | §59 |
 
 ### The front page is not the same for every role
 
@@ -1150,7 +1153,11 @@ and step 2 ends with what to check when exchanges complete and none arrives.
      instance with sharing on reads this every day, and that is a supported configuration.
    - `<host> answered 200 with a body that is not JSON …`, or `answered HTTP 302`
      (*Something other than the collector answered …*) → a proxy or a captive portal.
-     The probe above shows who.
+     The probe above shows who. An answer that arrives compressed reads as not JSON too:
+     the container asks for a plain one and never unpacks it.
+   - `<host> answered with more than 8 MiB …` → usually the same, and the probe above shows
+     who. The container stops reading there and keeps none of it. If the probe gets the
+     collector's own `400`, this is reportable state **M**.
    Response text, redirect targets and raw transport exceptions are withheld from the
    share log, because they can echo what was sent. The probe above prints what answers
    at that address to a body of `{}`, which carries nothing of the fleet.
@@ -1236,10 +1243,11 @@ describes, and a `null` there with the tier on is the defect. A `null` with the 
 exchanges read `sent`. Report the exact log line if there is one (it names the epoch and
 the state), the build, and roughly when it started.
 **M.** The exchange reads `failed` for a reason on the collector's side: a `400` or `413`,
-a `429` or `5xx` for more than a day, or a `403`/`404` from `api.next.loonsec.io`, the
-production collector. Report the reason printed under *Last exchange* (the same sentence is
-the `error` field of that row in the share-log download), when it started, the probe's
-answer from step 6, and the build (Settings › Support).
+a `429` or `5xx` for more than a day, a `403`/`404` from `api.next.loonsec.io`, the
+production collector, or more than 8 MiB where step 6's probe gets the collector's own
+answer. Report the reason printed under *Last exchange* (the same sentence is the `error`
+field of that row in the share-log download), when it started, the probe's answer from
+step 6, and the build (Settings › Support).
 
 ### Development preview: tenant-selected intelligence (#621)
 
@@ -2403,7 +2411,8 @@ one of these events per connection per UTC day**, on purpose: before that rule t
 carried one identical alarm per tick — 144 a day for a single unattended connection — to
 every destination. Every refusal is still recorded on its run, and the run whose alarm was
 withheld says so in its own log (*run.failed not emitted: this connection already reported
-this failure today*). So the silence after the first alarm is not the problem clearing:
+this failure today*). **Sync now** and **Update this device** count as one more of them, so pressing
+either does not send the alert again: read the run it starts. So the silence after the first alarm is not the problem clearing:
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
@@ -2655,7 +2664,8 @@ change history stay, and **Show departed** in the filter bar (`includeDeparted=t
      the line says why. *Because a sweep asks for at most 500*: many computers left Jamf at once, and
      each sweep departs up to 500 more. Run the collection again to go on now, or let its schedule do
      it. *Because it stopped after 3 reads in a row had no usable answer*: the *Could not be checked*
-     line above it says what was wrong.
+     line above it says what was wrong. Each sweep asks in a new order, so computers Jamf always fails
+     on do not keep the others from being asked for.
    - *device census: …; N Macs on record that Jamf neither returned nor said are gone counted as
      present, not departed* → the total the last two lines left present (`unconfirmed`). With
      neither of those lines on the run, a webhook recorded the Mac while the sweep was closing, and
@@ -3213,7 +3223,7 @@ line's `cause` names it. Find the sentence:
 8. **“Another device update is running on this connection”, “Another inventory read is still being
    saved for this Mac”**, or **“A run could not be started for connection N”.** Nothing is wrong.
    Retry when that one finishes.
-9. **“The Jamf connection's credentials need attention in Settings › Connections.”** What is stored
+9. **“Re-enter the Jamf API client for … on Settings › Connections”.** What is stored
    is not a usable credential, so nothing was sent to Jamf → §12. **“The Base URL saved for … cannot
    be used, so nothing is sent to Jamf Pro.”** → §12 step 6. **“Stored credentials cannot be
    read”** is not the connection: this server has the wrong encryption key, or runs an image older
@@ -7652,7 +7662,8 @@ row on **Settings › Connections**, then the run's log: **Sync now**, then **Mo
      none. The line names the first one's agent ID, the reason and what to check. The next sweep asks again.
    - *Not asked for: N Macs …, because a sweep asks for at most 500* → many Macs left Addigy at once, and each sweep settles
      up to 500 more. *Because it stopped after 3 answers in a row were no use* → the *Could not be checked* line above it
-     says what was wrong.
+     says what was wrong. Each sweep asks in a new order, so Macs Addigy always fails on do not keep the others from being
+     asked for.
    - *device census refused: …* → Addigy's list came back empty or named under half the Macs on record, so nobody is counted
      as gone and none is asked for. Check in Addigy that the Macs are still there, then use **Sync now**.
 8. ***N devices of another organization, and none was recorded*** → Addigy returned rows this connection does not
@@ -7660,3 +7671,41 @@ row on **Settings › Connections**, then the run's log: **Sync now**, then **Mo
 
 **AK.** A run failed with a sentence this path does not list, or step 8 → report it (§8), with the sentence and the
 run's ID.
+
+## 59. "The sign-in page says *The server did not confirm the sign-out*"
+
+**Sign out** ends the session on the server, whose answer removes the session's cookie from the
+browser. No such answer came within ten seconds, and LoonInspect could not see either that the session
+was over, so it may still be live. Until the server confirms the sign-out, or somebody signs in here,
+the address you signed out at does not let this browser back into the app: each page load there asks for
+the sign-out again. At another port of the same host LoonInspect still opens signed in (step 6). A
+LoonInspect tab that was already open stays signed in until it is reloaded, so close it.
+
+1. **Press *Try signing out again*.** The message goes away: the session is over. It stays: step 2.
+2. **Is the app answering?** `curl -s $BASE/api/health` is `{"status":"ok"}` → step 3.
+   `{"status":"unavailable","reason":"database"}`: check `docker compose ps db`, then §4. No answer:
+   the app is down (§4), or this network does not reach it. The session is kept in the database, so it
+   is live again when the app is.
+3. **Did the sign-out reach it?** `docker compose logs app --since 30m | grep /api/auth/logout` has one
+   line for each that did.
+   - No line: something in between answered instead, such as a proxy that asks for a sign-in of its
+     own first ([a proxy in front](#a-proxy-in-front-answers-for-itself)).
+   - `"status_code": 204`: the session was ended and the answer was lost. Step 1 confirms it.
+   - 500 or more: the app failed. Step 1 again, now that step 2 says it is well; still failing: report
+     those lines (§8).
+4. **You have to leave this browser first.** Delete this site's cookies in the browser's settings:
+   nothing in it can use the session after that. Closing the browser is not enough. It keeps the cookie
+   for the session's idle limit, an hour unless `SESSION_LIFETIME_SECONDS` says otherwise. With `0`
+   there is no limit, and a browser that reopens its last windows can bring the cookie back. The session
+   itself ends at that limit, or as soon as you change your password in another browser (**My Account ›
+   Change password**) or an administrator resets it (**Settings › Accounts**).
+5. **In LoonInspect.app**, **View › Reload Window** asks for the sign-out again. Still not confirmed: the
+   local service is not answering, §25. The app keeps the cookie too, it has no settings to delete it in,
+   and quitting it does not end the session. To end it on the server, take either way at the end of
+   step 4, in the browser that **LoonInspect › Open in Browser** opens.
+6. **LoonInspect opened signed in after this message, and nobody had signed in.** The browser remembers
+   the sign-out for the address you signed out at, and the cookie works at every port of that host. Either
+   LoonInspect was opened at another port (a tunnel's, a second proxy's, or the new one LoonInspect.app
+   takes when its last one is busy), or the browser could not remember, most often because its storage for
+   this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
+   for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.

@@ -37,7 +37,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app.core import vuln_library
+from app.core import egress, vuln_library
 from app.core.content_keys import app_full_key, app_title_key
 from app.core.egress import BlockedCorpusUrl, validate_corpus_url
 from app.core.vuln import NO_CORPUS, AssessedBuild, VulnCorpus, VulnFinding, loaded_corpus, vuln_block
@@ -812,11 +812,21 @@ async def test_the_name_is_asked_about_whenever_the_download_is_a_real_one(dns: 
         ("127\u30020\u30020\u30021", "that is a loopback address"),
         ("sub\uff0elocalhost", "that is a loopback name"),
         ("0177.0.0.1", "is not a URL this server can parse: check the host"),
+        ("0177.0.0.1.", "is not a URL this server can parse: check the host"),
+        (".", "must name a host"),
+        ("...", "must name a host"),
     ],
 )
-async def test_a_link_is_judged_by_the_host_that_would_be_dialled(host: str, because: str) -> None:
-    """`urlsplit` reads each of these as some other name, and httpx reads the first four as
-    this container and the last as no address at all. Refused with no resolver to ask."""
+@pytest.mark.parametrize("shared_rule_reads_spellings", [True, False])
+async def test_a_link_is_judged_by_the_host_that_would_be_dialled(
+    host: str, because: str, shared_rule_reads_spellings: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`urlsplit` reads each of these as some other name. httpx reads the first four as this
+    container and `0177.0.0.1` as no address at all; without its last dot `0177.0.0.1.` is the
+    same, and the dots name no host. Refused with no resolver to ask, and by the download's own
+    reading even where the shared rule has none."""
+    if not shared_rule_reads_spellings:
+        monkeypatch.setattr(egress, "_judged_host", lambda name: name)
     said = await _refused_link(f"https://{host}/e", transport=NEVER)
     assert said.startswith("the corpus link points somewhere this container refuses: the corpus link ") and because in said
 

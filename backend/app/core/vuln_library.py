@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import ipaddress
 import json
 import logging
 import re
@@ -69,7 +68,6 @@ from app.core.config import settings
 from app.core.egress import (
     UNPARSEABLE_URL,
     BlockedCorpusUrl,
-    blocked_address_reason,
     corpus_url_for_log,
     refuse_blocked_resolution,
     validate_corpus_url,
@@ -156,9 +154,6 @@ _MAX_COUNT = 2**31 - 1
 _INFLATE_STEP = 64 * 1024
 _DOWNLOAD_TIMEOUT_SECONDS = 60.0
 _MAX_REDIRECTS = 3
-
-# Where a DNS64 resolver puts an IPv4 address for a network that has only IPv6 (RFC 6052).
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 # Rows are written in chunks for the same reason `app.catalog.index` writes its index in
 # chunks: one statement per epoch would build a parameter list the driver has to hold
@@ -464,16 +459,8 @@ async def _dialable(url: str, link: str, *, resolve: bool) -> str:
         raise BlockedCorpusUrl(f"{link} is not a URL this server can parse: {UNPARSEABLE_URL}") from None
     validate_corpus_url(unrooted, name=link)
     if resolve:
-        await refuse_blocked_resolution(dialled, field=link, refusal=BlockedCorpusUrl, reason_for=_store_address_reason)
+        await refuse_blocked_resolution(dialled, field=link, refusal=BlockedCorpusUrl)
     return url
-
-
-def _store_address_reason(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
-    """`blocked_address_reason`, asked about the IPv4 address inside a DNS64 answer. The answer
-    itself reads as reserved, which would refuse every store that has no IPv6 address."""
-    if address in _NAT64:
-        address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-    return blocked_address_reason(address)
 
 
 async def _read_capped(response: httpx.Response, *, what: str, max_bytes: int) -> bytes:
