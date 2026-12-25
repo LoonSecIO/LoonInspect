@@ -414,6 +414,7 @@ def test_accepted_inference_urls(url, carries_key):
         ("http://host:notaport/v1", False, "parse"),
         ("http://169.254.169.254/v1", False, "link-local"),
         ("http://[::ffff:169.254.169.254]/v1", False, "link-local"),
+        ("http://[fd00:ec2::254]/v1", False, "cloud service address"),
         ("http://0.0.0.0/v1", False, "unspecified"),
         # The one place this rule is stricter than the MDM rule: a key in clear to a
         # host that is not local.

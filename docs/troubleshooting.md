@@ -560,7 +560,8 @@ directly.*
      add the exact hostname or IP to that JSON array and recreate every delivering
      container. No scheme, port, path, or wildcard belongs in an entry. `*.internal`,
      `localhost`, `127.0.0.1`, and `::1` are built-in exceptions. A list entry permits
-     loopback resolution but never link-local metadata addresses. See
+     loopback resolution but never a link-local metadata address, nor one in Amazon's IPv6
+     service range, `fd00:ec2::/32`. See
      [`splunk-setup.md`](splunk-setup.md) §3 for the configuration example.
    - **`host.docker.internal` fails** → read the reason before changing its name. An HTTP
      refusal needs Allow HTTP; a connection refusal needs the receiver's listening port
@@ -1097,6 +1098,20 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    build, a hand-edited row). The app reads **outside the corpus** until the next judge pass
    rewrites it, which the *Refresh* button above does immediately. If it comes back after a
    refresh, that is reportable state **H**, and include the line — it names the build key.
+
+   **No such line, and the app was renamed or is a second copy** ("Google Chrome 2.app", or the
+   old name of an app its vendor renamed). A changed name does not lose the answer: the container
+   also looks the build up by its bundle ID and version, under the names Jamf lists for them. To
+   see why this one still has none, open Devices › Applications › **Jamf Patch**, search for the
+   app's bundle ID, and open every title that shows it. On each, find the installed version in the
+   version table and read its **Vulnerability** column:
+   - **No title lists that exact version**: there is nothing to match it to, and amber is the
+     answer. Compare the whole version, not only its first numbers.
+   - **One title has an answer and another says the version is not in the corpus, or their answers
+     differ**: two products share the bundle ID, and the container does not guess which one this
+     Mac has. Amber is deliberate here.
+   - **Every title that lists the version gives the same answer**, and the app still reads amber
+     after *Refresh*: that is reportable state **H**. Include the app's name, bundle ID and version.
 5. **The date on the banner is old.** The container **reports** the corpus generation
    date; it does not judge it. There is no staleness threshold to fail — the published
    format does not set a cadence, so any number this container invented would be a
@@ -7269,7 +7284,8 @@ beside each status here.
      with must be loopback, in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, or in
      `fc00::/7`. A name that answers with any other address, that does not resolve, or whose
      lookup takes more than two seconds is refused with this same sentence, and so is a
-     link-local address such as `169.254.169.254`. The run then dials the one address the name
+     link-local address such as `169.254.169.254`, or one in Amazon's IPv6 service range,
+     `fd00:ec2::/32`. The run then dials the one address the name
      answered with, for every model call, with the card's name still sent as `Host`; what the
      name answers later changes nothing for that run. A call to that address uses no proxy named
      in the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), so a model server that is
