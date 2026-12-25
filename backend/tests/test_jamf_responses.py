@@ -16,6 +16,7 @@ from app.mdm.jamf.errors import (
     computer_read_error,
     fetch_error,
     inventory_read_error,
+    refused_read_sentences,
 )
 from app.mdm.jamf.sign_in import TokenState
 
@@ -291,6 +292,19 @@ def test_only_a_refused_inventory_page_is_given_the_sweeps_refusal():
     for other in (_answered(404), _answered(429), _answered(500), httpx.ReadTimeout("private"), ValueError("private")):
         assert inventory_read_error(other) is None
     assert inventory_read_error(JamfSignInError("Signing in to Jamf Pro failed.")) is None
+
+
+def test_pages_refused_together_are_one_refusal_only_when_they_agree() -> None:
+    alone = refused_read_sentences(_answered(403))
+    assert len(set(alone)) == 3
+    assert (
+        refused_read_sentences(ExceptionGroup("a wave", [_answered(403), _answered(403, "/api/v4/computers-inventory?page=2")]))
+        == alone
+    )
+    for other in ([_answered(403), _answered(401)], [_answered(403), _answered(500)], [ValueError("private")]):
+        assert refused_read_sentences(ExceptionGroup("a wave", other)) == ()
+    for other in (_answered(404), _answered(500), httpx.ReadTimeout("private"), ValueError("private")):
+        assert refused_read_sentences(other) == ()
 
 
 def test_a_webhook_failure_that_is_not_a_refusal_keeps_its_words():

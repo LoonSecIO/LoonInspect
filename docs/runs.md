@@ -882,10 +882,13 @@ one missing a field — is refused before a request leaves, with one sentence in
 credential has no clientId or clientSecret.*). So is one whose saved base URL has a scheme, a
 form or a literal address no save would accept now, such as `http://` after
 `ALLOW_INSECURE_MDM_BASE_URL` was turned off (*The Base URL saved for "lab jamf" on Settings ›
-Connections cannot be used, so nothing is sent to Jamf Pro. …*). These two are the only
-failures that will recur identically on every tick until a person changes something, and they
-are therefore the only ones whose `run.failed` is rate-limited: **at most one event per
-connection per UTC day for the same error text.** Every refusal is still a `failed` run row
+Connections cannot be used, so nothing is sent to Jamf Pro. …*). A third kind reaches Jamf Pro
+and is refused there: the API Role lacks **Read Computers** (*Jamf Pro refused to read computer
+inventory (403): …*), or Jamf Pro accepts the sign-in and then refuses the read (401). These recur
+on every run until a person changes something, and their `run.failed` is therefore rate-limited:
+**at most one event per connection per UTC day for the same failure**, told by its error text. A
+refused read is worded by what was being read, so a sweep, a webhook and **Update this device** count
+each other's sentences as the same failure. Every refusal is still a `failed` run row
 with the sentence on it, and the run whose event was withheld records that in its own log
 (*run.failed not emitted: this connection already reported this failure today*), so nothing is
 lost from the evidence trail — only from the pager. The mechanism is a SELECT against `runs`, "did
