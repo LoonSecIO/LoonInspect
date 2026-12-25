@@ -736,7 +736,8 @@ grant names a session or an order, never both and never neither; step 5 refuses 
 not.
 
 *Judging it.* Steps 1 to 6 are the same. In place of steps 7 to 11, `order_standing` in
-`core/auth.py` rereads at every read, in this order:
+`core/auth.py` rereads at every read, and before each of the run's model calls (`_order_ended` in
+`api/agent.py`), in this order:
 
 | # | Refused when | `reason` |
 | --- | --- | --- |
@@ -748,7 +749,8 @@ not.
 | 10 | the roles held now, cut to the order's permissions, leave nothing | `no_permissions` |
 | 11 | the organization's policy asks for a second factor that the sign-in the order was kept or last renewed from does not answer | `second_factor_owed` |
 
-Each answers 401 and ends the run, as for a person's. The order and the switch are read in the
+Each answers 401 and ends the run, as for a person's. Before a model call there is no request to
+answer: the call is not sent, and the run ends the same. The order and the switch are read in the
 order's organization and the account at its home, which can be another organization, so they are
 two statements. No gap between them matters: a credential generation only rises.
 
@@ -756,9 +758,9 @@ two statements. No gap between them matters: a credential generation only rises.
 the switch turned off. A disable stops every order the account holds, in every organization, in
 the disable's own transaction (`end_for_account` in `agent/orders.py`, ruled 2026-12-22), under
 `account_disabled`. Enabling the account again brings none back: a stopped order is never renewed,
-and a run in flight reads nothing more. A keep in flight comes wholly before the disable, which
-then stops its order, or wholly after, and is refused: it holds the author's account row, taken
-after the organization's lock, until it commits. A password change by the author and an
+and a run in flight reads nothing more and sends its model nothing more. A keep in flight comes
+wholly before the disable, which then stops its order, or wholly after, and is refused: it holds
+the author's account row, taken after the organization's lock, until it commits. A password change by the author and an
 administrator's reset: each moves the account's credential generation past the one the order
 holds, so no run starts until the author signs in and renews the order, which writes the
 generation, the sign-in method, when that session was made and the read permissions again. A run
