@@ -21,6 +21,7 @@ from app.mdm.patch.policy import Rule, Rules
 from app.models.schema import (
     AppCatalogEntry,
     AppCatalogTitleMatch,
+    AppCatalogVersion,
     Device,
     FleetMaintainedApp,
     InstalledApp,
@@ -228,6 +229,32 @@ async def test_scoped_comparisons_keep_local_identity_and_both_ends_in_one_relea
     entry.vuln_signature = None  # `covered` and signed by no release: with no epoch, `stored_corpus` is never asked.
     (unsigned,) = (await app_assessments(db, {one: title}, include_builds=True, **(read | {"epoch": None}))).values()
     assert unsigned.builds[0].comparison == "unknown_source"
+
+
+async def test_a_renamed_apps_target_is_found_under_the_name_jamf_lists(db, monkeypatch):
+    """Both ends or neither: a renamed copy whose installed build is answered must not read its target as unknown."""
+    monkeypatch.setattr(settings, "vuln_tenant_selection", True)
+    tag, title, (mac,), seen = await _estate(db, 1)
+    bundle, held, other = title.bundle_id, tag * 2, tag[::-1] * 2
+    release = {"asof": NOW, "loaded_at": NOW, "row_count": 1, "title_count": 1}
+    db.add_all(VulnCorpusRelease(signature=stamp, epoch_id=stamp[:32], **release) for stamp in (held, other))
+    db.add(JamfPatchTitle(id=tag, name="One", current_version="3", last_modified="x"))
+    await db.flush()
+    keys = {key: value for key, value in _keys("One.app", bundle, "3").items() if key != "name"}
+    entry = catalog_row("One 2.app", bundle, "1", [CVE], held)
+    db.add_all([entry, install(mac, "One 2.app", bundle, "1"), library_row(other, "One.app", bundle, "3", [CVE])])
+    db.add(AppCatalogVersion(title_id=tag, title_name="One", app_name="One.app", **keys))
+    await db.flush()
+
+    async def comparison():
+        read = {**seen, "epoch": held, "rules": Rules(), "include_builds": True}
+        (assessed,) = (await app_assessments(db, {entry.app_hash: title}, **read)).values()
+        return assessed.builds[0].comparison, assessed.addresses
+
+    assert await comparison() == ("unknown_target", None)  # Only a release this organization does not hold has it.
+    db.add(library_row(held, "One.app", bundle, "3", []))
+    await db.flush()
+    assert await comparison() == ("exact", 1)
 
 
 async def test_a_builds_verdict_reads_the_severity_the_jamf_patch_title_page_reads(db):
