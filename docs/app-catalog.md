@@ -106,7 +106,7 @@ exactly those rows once.
    judged (`match_app` + `summarize` from #65 on the row's own facts); rows whose
    `vuln_signature` is not the loaded corpus epoch's are joined to `vuln_library_rows` in one
    set-based statement; each app row gets its copy — when it is new, when its catalog row was
-   just judged, or when the corpus epoch on its copy is not the one its catalog row now
+   just judged, or when the vulnerability answer on its copy is not the one its catalog row now
    carries, which is the build some *other* Mac's sweep judged.
    A (name, bundle ID, version) the fleet has not shown before is therefore answered the moment
    it appears, not at the next schedule.
@@ -118,8 +118,8 @@ exactly those rows once.
    The same pass is where a moved **corpus epoch** is caught: rows whose only stale half is
    `vuln_signature` are re-joined by one `UPDATE … FROM` and their copies by one more, without
    re-running a title match whose answer did not change (#381). That copy statement runs on
-   every pass. It compares the installed Jamf fields and corpus epoch with the catalog row
-   for the same platform and build. A Mac can therefore stay offline while another Mac
+   every pass. It compares the installed Jamf fields and vulnerability answer with the catalog
+   row for the same platform and build. A Mac can therefore stay offline while another Mac
    judges its build and still receive the new answer on refresh. Matching copies incur no
    write. A copy locked by a concurrent device pass remains eligible on the next refresh.
 3. Rows outlive devices by design — an app nobody carries any more keeps its first/last seen —

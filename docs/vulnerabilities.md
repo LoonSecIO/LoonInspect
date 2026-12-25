@@ -482,8 +482,8 @@ under the names `app_catalog_versions` lists for its exact bundle ID and exact v
 R-D stands: a row is still the only thing that means "assessed". The app's own keys do not change,
 on the row or on the wire. The same lookup answers for the release an update would install, below,
 and for a [Fleet target version](fleet-catalog.md#migration-detail). Because Jamf's list of names
-can now move an answer while the epoch stands still, an installed row's copy is compared on its
-assessments as well as its epoch.
+can now move an answer while the epoch stands still, an installed row's copy is compared on the
+whole answer, not on its epoch.
 
 **Where the answer lives, and when it is judged** (#381, built 2026-09-11). The join runs
 **once per distinct build** and the answer is a column, not a lookup: `app_catalog` carries

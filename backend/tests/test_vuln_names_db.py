@@ -7,7 +7,8 @@ is, where it must still read `unknown_app`.
 """
 
 import pytest
-from sqlalchemy import select, update
+import pytest_asyncio
+from sqlalchemy import delete, select, update
 
 from app.catalog.service import _repair_answer_copies, judge_vuln, refresh_tenant
 from app.core.content_keys import app_full_key
@@ -47,6 +48,14 @@ CLEAN = {
     "counts": dict.fromkeys(("total", "kev", "critical", "high", "medium", "low"), 0),
     "oldest_published": dict.fromkeys(("total", "critical", "high", "medium", "low")),
 }
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def nothing_listed(db) -> None:
+    """`app_catalog_versions` is global and `test_catalog_db.py` leaves the index it built, which lists this very bundle
+    ID. Each test here says what Jamf lists, so it starts from nothing listed."""
+    await db.execute(delete(AppCatalogVersion).where(AppCatalogVersion.bundle_id == BUNDLE_ID))
+    await db.commit()
 
 
 async def _listed(db, *names: str, version: str = "4.2.0") -> None:
@@ -190,6 +199,42 @@ async def test_an_answer_found_under_an_unmoved_epoch_reaches_every_mac(db, flee
     await refresh_tenant(db)
     await db.commit()
     assert (await _stored(db, macs[2], COPY_BUILD))[0] == "covered"
+    assert await _repair_answer_copies(db, now=NOW) == 0
+
+
+@pytest.mark.parametrize("half", ["the build", "its update"])
+async def test_a_changed_answer_under_an_unmoved_epoch_reaches_every_mac(db, fleet, half) -> None:  # noqa: F811
+    """Jamf lists the build under a new name whose row differs. Both rows are `covered` in one epoch, so neither the
+    epoch nor the assessment says the answer moved: only the findings do, and each Mac's copy must follow them."""
+    connection, _ = fleet
+    await _with_titles(db)
+    version = "4.2.0" if half == "the build" else "4.6.8"
+    await _listed(db, "Wireshark.app", version=version)
+    renamed = _row(key_full=app_full_key("Wireshark Preview.app", BUNDLE_ID, version, None), **CLEAN)
+    await _epoch_with_target(db, {"ids": HERE, "counts": {**CLEAN["counts"], "total": 17, "high": 17}}, extra=[renamed])
+    macs = [await _device(db, connection, f"C02NAMES003{n}", [COPY]) for n in range(3)]
+    column = InstalledApp.vuln_counts if half == "the build" else InstalledApp.vuln_target_counts
+
+    async def totals() -> list[int]:
+        held = {mac.id: await db.scalar(select(column).where(InstalledApp.device_id == mac.id)) for mac in macs}
+        return [counts["total"] for counts in held.values()]
+
+    for mac in macs:
+        await _judge(db, mac)
+    assert await totals() == [17, 17, 17]
+    listed = AppCatalogVersion.title_id == TARGET_TITLE_ID
+    await db.execute(
+        update(AppCatalogVersion).where(listed).values(app_name="Wireshark Preview.app", key_full=renamed["key_full"])
+    )
+    await db.execute(update(AppCatalogEntry).where(AppCatalogEntry.key_full == COPY_BUILD).values(evaluated_signature="moved"))
+    await db.commit()
+
+    await _judge(db, macs[0])
+    await _judge(db, macs[1])
+    assert await totals() == [0, 0, 17]
+    await refresh_tenant(db)
+    await db.commit()
+    assert await totals() == [0, 0, 0]
     assert await _repair_answer_copies(db, now=NOW) == 0
 
 

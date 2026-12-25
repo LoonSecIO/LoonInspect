@@ -91,11 +91,6 @@ LAST_SEEN_GRANULARITY = timedelta(minutes=15)
 # go a thousand a statement, as the ledger pages its entries (`_ENTRY_BATCH`).
 CATALOG_INSERT_BATCH = 1000
 
-# What says an installed row's copy of the vulnerability answer is not its catalog row's. The epoch
-# alone was enough while an answer could only move with it; a name Jamf adds or drops can now answer
-# a renamed build under an epoch that has not moved (`app.core.vuln_names`).
-VULN_COPY_WITNESSES = ("vuln_signature", "vuln_assessment", "vuln_target_assessment")
-
 
 def catalog_signature(catalog: Catalog) -> str:
     """The match shape and catalog revision. v2 re-matched existing rows for per-title targets (#526);
@@ -508,9 +503,10 @@ async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
     answer = answer_columns(AppCatalogEntry)
     # A new Jamf release can change the target build's vulnerability answer within the
     # same corpus epoch. Copy both answers together whenever the Jamf columns differ.
-    jamf_changed = or_(
-        *(getattr(app, name).is_distinct_from(value) for name, value in answer.items() if name not in VULN_ANSWER_COLUMNS)
-    )
+    # The vulnerability answer is compared whole, not by its epoch: a name Jamf adds, drops or
+    # changes can move a renamed build's findings within one epoch (`app.core.vuln_names`).
+    differs = {name: getattr(app, name).is_distinct_from(value) for name, value in answer.items()}
+    jamf_changed = or_(*(changed for name, changed in differs.items() if name not in VULN_ANSWER_COLUMNS))
     stale = (
         select(
             app.id,
@@ -522,10 +518,7 @@ async def _repair_answer_copies(db: AsyncSession, *, now: datetime) -> int:
         .join(
             AppCatalogEntry, and_(AppCatalogEntry.platform == Device.platform, AppCatalogEntry.version_hash == app.version_hash)
         )
-        .where(
-            jamf_changed
-            | or_(*(getattr(app, name).is_distinct_from(getattr(AppCatalogEntry, name)) for name in VULN_COPY_WITNESSES))
-        )
+        .where(or_(*differs.values()))
         # A device writer can already own an app row while waiting for the catalog row
         # this refresh judged. Leave that copy eligible for the next pass.
         .with_for_update(of=app, skip_locked=True)
@@ -544,8 +537,8 @@ async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime 
     """`process_sync`'s hook, after the device's app rows are flushed: every app the device
     reports is seen now (first_seen_at on creation; last_seen_at moved when older than the
     granularity), rows the current catalog has not judged are judged, and app rows that are new,
-    whose row's answer moved, or whose stored corpus epoch is not the one their catalog row
-    now carries get their copy. Returns the rows judged."""
+    whose row's answer moved, or whose stored vulnerability answer is not the one their
+    catalog row now carries get their copy. Returns the rows judged."""
     if settings.vuln_tenant_selection:
         from app.core.vuln_selection import prepare_assessment
 
@@ -622,12 +615,12 @@ async def record_device_apps(db: AsyncSession, device: Device, *, now: datetime 
         if entry is None:
             continue
         # A copy costs an UPDATE per app row; only when the row is new (no answer yet), when
-        # the catalog row it points at was just judged, or when this row's stored epoch is
+        # the catalog row it points at was just judged, or when this row's stored answer is
         # not the one its catalog row now carries. That last clause is the build ANOTHER
         # Mac's sweep judged: nothing this device did put it in `moved`, and without it this
         # device would keep reading `unknown_app` for an assessed build until the hourly
         # pass. Refreshes after a catalog sync update the copies in bulk (refresh_tenant).
-        behind = any(getattr(row, name) != getattr(entry, name) for name in VULN_COPY_WITNESSES)
+        behind = any(getattr(row, name) != getattr(entry, name) for name in VULN_ANSWER_COLUMNS)
         if row.last_patch_check_at is None or row.version_hash in moved or behind:
             copy_answer(entry, row, now=now)
     return judged
