@@ -184,11 +184,15 @@ async def _record_failure(db: AsyncSession, identifier: str, ip: str) -> None:
             .on_conflict_do_nothing(constraint="uq_login_attempt_identifier_ip")
         )
         attempt = await _get_attempt(db, identifier, ip)
-        if attempt is None:
-            # The winner's row was cleared by a successful login in between. Nothing
-            # to count against: the address just signed in.
-            await db.commit()
-            return
+    if attempt is not None:
+        # Under the row's lock: an UPDATE of a row a sign-in has just cleared would be a 500.
+        locked = select(LoginAttempt).where(LoginAttempt.id == attempt.id).with_for_update()
+        attempt = (await db.execute(locked.execution_options(populate_existing=True))).scalar_one_or_none()
+    if attempt is None:
+        # The row was cleared by a successful login in between. Nothing to count against: the
+        # address just signed in.
+        await db.commit()
+        return
 
     attempt.failure_count += 1
     attempt.last_failure_at = now
