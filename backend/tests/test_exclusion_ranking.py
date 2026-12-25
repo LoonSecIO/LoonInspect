@@ -72,7 +72,8 @@ def test_only_loopback_and_private_networks_are_local(address):
 
 
 @pytest.mark.parametrize(
-    "address", ["8.8.8.8", "1.1.1.1", "169.254.169.254", "0.0.0.0", "::", "fe80::1", "192.0.2.1", "::ffff:8.8.8.8"]
+    "address",
+    ["8.8.8.8", "1.1.1.1", "169.254.169.254", "fd00:ec2::254", "0.0.0.0", "::", "fe80::1", "192.0.2.1", "::ffff:8.8.8.8"],
 )
 def test_public_metadata_and_special_networks_are_refused(address):
     assert not local_address(address)
