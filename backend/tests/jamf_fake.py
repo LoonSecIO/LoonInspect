@@ -11,6 +11,8 @@ exercised against the same arithmetic a tenant performs:
 - `seed(n)` grows the fleet with clones so page_size=1 tests have pages to fan out.
 - `appear_after_first_page` holds devices that enroll right after page 0 is served —
   the case where totalCount is a floor, not gospel.
+- `delete_after_first_page` holds the ids of computers deleted right after page 0 is
+  served: every later row moves up, so the first row of page 1 lands on no page.
 - `transient` scripts one-shot answers (a 429 with Retry-After, a 502) in front of any
   request whose full URL contains the match string — a path, or one page's "&page=5" —
   consumed in order.
@@ -44,6 +46,8 @@ class FakeJamf:
         self.real["id"] = f"3{suffix}"
         self._extra: list[dict] = []
         self.appear_after_first_page: list[dict] = []
+        self.deleted: set[str] = set()
+        self.delete_after_first_page: set[str] = set()
         self.transient: list[tuple[str, int, dict[str, str]]] = []
         self.requests: list[str] = []
         self.filters: list[str | None] = []  # the RSQL `filter=` each inventory page asked for
@@ -111,7 +115,7 @@ class FakeJamf:
 
     @property
     def computers(self) -> list[dict]:
-        return [self.real, self.synthetic, *self._extra]
+        return [computer for computer in (self.real, self.synthetic, *self._extra) if computer["id"] not in self.deleted]
 
     def seed(self, count: int) -> None:
         """Grow the fleet with clones of the synthetic record — distinct ids, serials,
@@ -157,6 +161,9 @@ class FakeJamf:
                 # sent named the old fleet; only the serial tail can find the new one.
                 self._extra.extend(self.appear_after_first_page)
                 self.appear_after_first_page = []
+            if page == 0 and self.delete_after_first_page:
+                self.deleted |= self.delete_after_first_page
+                self.delete_after_first_page = set()
             return httpx.Response(200, json={"totalCount": len(fleet), "results": results})
         if path.startswith("/api/v4/computers-inventory-detail/"):
             wanted = path.rsplit("/", 1)[1]

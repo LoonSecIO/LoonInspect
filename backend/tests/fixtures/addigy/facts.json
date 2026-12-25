@@ -1,0 +1,41 @@
+[
+ {
+  "community_fact_id": "",
+  "community_version": 0,
+  "identifier": "serial_number",
+  "name": "Serial Number",
+  "notes": "The serial number of the device.",
+  "orgid": "dddddddd-0002-4000-8000-000000000001",
+  "os_architectures": {},
+  "provider": "addigy",
+  "return_type": "string",
+  "source": "agent",
+  "version": 4
+ },
+ {
+  "community_fact_id": "",
+  "community_version": 0,
+  "identifier": "os_version",
+  "name": "OS Version",
+  "notes": "Retrieves the macOS system version information. The value is 'n/a' if it is not available.",
+  "orgid": "dddddddd-0002-4000-8000-000000000001",
+  "os_architectures": {},
+  "provider": "addigy",
+  "return_type": "string",
+  "source": "agent",
+  "version": 5
+ },
+ {
+  "community_fact_id": "",
+  "community_version": 0,
+  "identifier": "is_supervised",
+  "name": "Is Supervised",
+  "notes": "Indicates whether an Apple device is supervised or not. Supervised devices have additional management capabilities and restrictions compared to unsupervised devices.",
+  "orgid": "dddddddd-0002-4000-8000-000000000001",
+  "os_architectures": {},
+  "provider": "addigy",
+  "return_type": "boolean",
+  "source": "mdm",
+  "version": 2
+ }
+]
