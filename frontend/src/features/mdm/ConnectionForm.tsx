@@ -19,6 +19,8 @@ interface ConnectionFormProps {
   connection?: MdmConnection;
   onSaved: () => void;
   onCancel: () => void;
+  /** Told when a save is sent and when it is answered: until then no other form may take this one's place. */
+  onSaving?: (saving: boolean) => void;
 }
 
 // Addigy's own address, which every organization shares: the organization is a field of its own.
@@ -41,7 +43,7 @@ function sameBaseUrl(supplied: string, stored: string): boolean {
   return supplied.trim().replace(/\/+$/, "") === stored.trim().replace(/\/+$/, "");
 }
 
-export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionFormProps) {
+export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: ConnectionFormProps) {
   const { t, locale } = useLocale();
   const patchProviderLabels = t.connectionForm.patchProviderLabels;
 
@@ -220,6 +222,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
     }
 
     setSubmitting(true);
+    onSaving?.(true);
 
     const filledCredentials = Object.fromEntries(
       Object.entries(credentials).filter(([, value]) => value)
@@ -257,6 +260,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
       setError(t.connectionForm.saveError);
     } finally {
       setSubmitting(false);
+      onSaving?.(false);
     }
   }
 
@@ -607,7 +611,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
         <Button type="submit" disabled={submitting}>
           {connection ? t.connectionForm.saveChanges : t.connectionForm.addConnectionButton}
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
           {t.connectionForm.cancel}
         </Button>
       </div>
