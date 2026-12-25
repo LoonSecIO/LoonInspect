@@ -27,6 +27,7 @@ from app.core.outbox import _build_body
 from app.core.runs import TRIGGER_SWEEP, pull_event_id
 from app.core.wire import ENVELOPE, instance_label
 from app.core.wire_vocabulary import CHANGE_EVENT_TYPE, SECTION_WRAPPERS
+from tests.connection_rows import remove_connections
 from tests.jamf_fake import HOST, FakeJamf
 
 pytestmark = [
@@ -37,14 +38,7 @@ pytestmark = [
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def connection(db):
-    from app.models.schema import (
-        ChangePolicy,
-        Device,
-        DeviceExtensionAttribute,
-        InstalledApp,
-        MdmConnection,
-        MdmSyncState,
-    )
+    from app.models.schema import ChangePolicy, MdmConnection
 
     row = MdmConnection(
         name=f"changes jamf {uuidlib.uuid4().hex[:8]}",
@@ -60,12 +54,7 @@ async def connection(db):
         yield row
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))  # changes cascade
+        await remove_connections(db, connection_id)
         await db.execute(delete(ChangePolicy))  # this tenant's policy row, so the next run starts from defaults
         await db.commit()
 
