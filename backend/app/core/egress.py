@@ -46,6 +46,13 @@ _RESOLVE_TIMEOUT_SECONDS = 2.0
 
 _IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
+# Where a DNS64 resolver puts an IPv4 address for a network that has only IPv6 (RFC 6052).
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+# The other full stops that end a label in an international host name (RFC 3490). httpx turns
+# each into "." before it dials.
+_FULL_STOPS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
 
 class BlockedBaseUrl(ValueError):
     """A base_url this server refuses to send a credential to, and why.
@@ -124,6 +131,11 @@ def inference_blocked_reason(address: _IpAddress) -> str | None:
 
 def _blocked_reason(address: _IpAddress, *, allow_loopback: bool) -> str | None:
     ip = _unwrap(address)
+    if ip in _NAT64:
+        # Judged by the IPv4 address inside. The whole reads as reserved, which would refuse
+        # every IPv4-only host on such a network. A loopback address in there is the
+        # translator's and never this machine's, so no exception for loopback covers it.
+        ip, allow_loopback = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF), False
     if ip.is_loopback and not allow_loopback:
         return "a loopback address"
     if ip.is_link_local:
@@ -142,6 +154,19 @@ def _as_ip(host: str) -> _IpAddress | None:
         return ipaddress.ip_address(host)
     except ValueError:
         return None
+
+
+def _judged_host(host: str) -> str:
+    """The host as the refusals that go by spelling read it: small letters, every full stop a
+    dot, and none at the end, so `localhost.` is refused wherever `localhost` is. An IPv6
+    address is left as it is: a dot in its zone id ends no label, and without it the address
+    would read as a name.
+
+    Only for refusing. What is stored, looked up and dialled stays as typed, and passing here
+    does not say where a host leads: with a last dot even an address is a name to look up.
+    """
+    # `urlsplit` leaves whatever follows a "%" in the case it was typed in.
+    return host if ":" in host else host.translate(_FULL_STOPS).rstrip(".").lower()
 
 
 def _allowed_schemes() -> tuple[str, ...]:
@@ -188,14 +213,18 @@ def _refuse_blocked_host(
 ) -> None:
     """The host rules shared by both sinks: a loopback name is as good as the literal,
     and a literal is judged here, exhaustively, so the resolver is never asked about
-    one."""
+    one written plainly."""
+    name = _judged_host(host)
+    if not name:
+        raise refusal(f"{field} must name a host")
+
     # RFC 6761 reserves these for the loopback interface, so the name is as good as the
     # literal and refusing it by name makes the answer deterministic when the container
     # has no resolver to ask.
-    if (host == "localhost" or host.endswith(".localhost")) and reason_for(ipaddress.ip_address("127.0.0.1")):
+    if (name == "localhost" or name.endswith(".localhost")) and reason_for(ipaddress.ip_address("127.0.0.1")):
         raise refusal(f"{field} may not point at {host}: that is a loopback name")
 
-    literal = _as_ip(host)
+    literal = _as_ip(name)
     if literal is not None:
         reason = reason_for(literal)
         if reason is not None:
@@ -351,10 +380,15 @@ async def refuse_blocked_resolution(
     host = urlsplit(url).hostname
     if host is None:
         return
-    if _as_ip(host) is not None or host == "localhost" or host.endswith(".localhost"):
-        if judge_literals:
+    name = _judged_host(host)
+    if _as_ip(name) is not None or name == "localhost" or name.endswith(".localhost"):
+        # A caller may only have judged the plain spelling, so another one is judged here for all.
+        if judge_literals or name != host:
             _refuse_blocked_host(host, field=field, refusal=refusal, reason_for=reason_for)
-        return  # otherwise a literal was already judged, exhaustively, by the schema
+        if name == host:
+            return  # otherwise a literal was already judged, exhaustively, by the schema
+        # Not the end of it for another spelling: `10.0.5.20.` is a name to the resolver, which
+        # may send it anywhere, and the request will ask.
 
     loop = asyncio.get_running_loop()
     try:
@@ -426,7 +460,7 @@ def validate_inference_base_url(value: str, *, carries_key: bool) -> str:
     host = parsed.hostname
     if not host:
         raise BlockedBaseUrl("baseUrl names no host")
-    literal = _as_ip(host)
+    literal = _as_ip(_judged_host(host))
     if literal is not None:
         reason = inference_blocked_reason(literal)
         if reason is not None:

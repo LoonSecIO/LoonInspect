@@ -132,10 +132,9 @@ def base_url_problem(connection_name: str, base_url: str) -> str | None:
 
     Scheme, shape and literal addresses only. What a name resolves to is asked at the save and by Test connection, and
     deliberately not here, unlike a destination's delivery: a lookup on every run would cost one per webhook, wait out
-    a silent resolver where a proxy does the resolving, and refuse networks that work (an address translated from
-    IPv4, a link-local answer beside a private one). A name that moved to a public address would pass it anyway; over
-    https the server's certificate is the control for a moved name. Built this way by default, 2026-12-24: Kyle
-    confirms or overrules.
+    a silent resolver where a proxy does the resolving, and refuse networks that work (a link-local answer beside a
+    private one). A name that moved to a public address would pass it anyway; over https the server's certificate is
+    the control for a moved name. Built this way by default, 2026-12-24: Kyle confirms or overrules.
     """
     try:
         validate_mdm_base_url(base_url)
