@@ -33,7 +33,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 it("lists registry metadata and restores the combined bookmark filters on Back", async () => {
   const fetch = open("?q=serial&origin=jamf_inventory&section=hardware&tracked=1&deviceScope=keep");
   const row = (await screen.findByText("Serial number")).closest("tr")!;
-  for (const text of ["Jamf inventory", "Hardware", "Text", "High · Tracked"]) expect(within(row).getByText(text)).toBeTruthy();
+  for (const text of ["Inventory", "Hardware", "Text", "High · Tracked"]) expect(within(row).getByText(text)).toBeTruthy();
   expect(screen.queryByText("Rollout")).toBeNull();
   expect(screen.getByRole("link", { name: "Serial number" }).getAttribute("href")).toContain("deviceScope=keep");
   expect(screen.queryByLabelText(/Allow value charts/)).toBeNull();
@@ -60,7 +60,7 @@ it("filters independently by section and origin from the address bar and control
   expect(screen.queryByText("Serial number")).toBeNull();
   fireEvent.change(screen.getByLabelText("Section"), { target: { value: "" } });
   expect(screen.getByText("Serial number")).toBeTruthy();
-  expect(within(screen.getByText("group:7:42").closest("tr")!).getByText("Jamf group membership")).toBeTruthy();
+  expect(within(screen.getByText("group:7:42").closest("tr")!).getByText("Group membership")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Origin"), { target: { value: "jamf_inventory" } });
   expect(screen.queryByText("Rollout")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("?origin=jamf_inventory");

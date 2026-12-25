@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§57, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -108,6 +108,10 @@ they were written — §9 ends by saying the paths continue at §10.
   answer](#56-a-question-to-the-agent-is-refused-or-its-run-ends-without-an-answer)
 - **§57** [A standing order is not kept or renewed, or cannot be read or
   stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
+- **§58** [An Addigy connection reads nothing, or its installed apps stand
+  still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
+- **§59** ["The sign-in page says *The server did not confirm the
+  sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -152,6 +156,7 @@ spreadsheet columns do — **AA**, **AB**, … **AZ**, **BA** — and never star
 | **AH** | §54 | Every request on every listed Anthropic model answers 400, on a build with #1145, with no spend limit or billing problem and an organization that keeps data for 30 days |
 | **AI** | §55 | An agent run's read is refused for a reason only LoonInspect itself can cause, or after its run's own clock should have stopped it |
 | **AJ** | §56 | An agent's run ends *Stopped: an unexpected error in LoonInspect*, or stays running past three minutes after a read of it |
+| **AK** | §58 | An Addigy sweep failed with a sentence the path does not list, or Addigy returned devices of an organization the connection does not read |
 
 ## 0. The four things you can read
 
@@ -210,7 +215,9 @@ words nobody sees.
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
+| *Needs attention:* and a sentence under a connection's name | §12 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
+| *Connection retired* beside a Mac, or a sync refused because its connection was retired | §16 step 6 |
 | *This connection's collections could not be read*, *This list was not refreshed* or *LoonInspect did not confirm the delete* above a connection's collections | §39 step 6 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
@@ -220,6 +227,7 @@ words nobody sees.
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
 | *No passkey can be added or used at …* under My Account › Passkeys | §52 step 1 |
+| *The server did not confirm the sign-out* on the sign-in page | §59 |
 
 ### The front page is not the same for every role
 
@@ -936,6 +944,18 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `vulnerability library not updated: the exchange named a corpus link this container
      refuses …` → the link was not `https`, or named a host this container will not dial
      (loopback, link-local). Reportable state **I**.
+   - `vulnerability library not updated: the corpus link points somewhere this container
+     refuses: …` (or `redirected somewhere …`), ending `it resolves to 127.0.0.1, which is a
+     loopback address` or another such address → this container's DNS gives the store's name
+     an address inside the container or its host, so nothing was dialled. See what it is told
+     (`docker compose exec app getent hosts <host>`), then check the container's DNS server,
+     its hosts file, and any DNS filter that answers a blocked name with `127.0.0.1` or
+     `0.0.0.0`. Then use Settings › Data Sharing › **Send now**. If the DNS is right, or the
+     line does not say `resolves to`, that is reportable state **I**.
+   - `vulnerability library not updated: the corpus link redirected more than 3 times` →
+     something kept sending this container on and never to the file, usually a proxy or a
+     captive portal that answers in the store's place. Fix that, then **Send now**. With
+     nothing of the kind in the way, it is reportable state **I**.
    - `vulnerability library not updated: the exchange named a corpus with no signature`
      (or `… no link to download it from`, `… whose signature is not a sha256 digest`, or
      `… is a str and the format states an object`) → the exchange answered with a corpus
@@ -952,6 +972,17 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `the corpus is published as format 'epoch/2' and this container reads 'epoch/1';
      update the container` → exactly what it says: the published format moved ahead of
      this build. Settings › Support shows the build; upgrade the image.
+   - Any other line that starts `vulnerability library not updated: the corpus bundle`,
+     `… the corpus download`, `… the corpus manifest` or `… epoch 0002's` → what arrived is
+     damaged, is not in the published format, or is larger than a published library should
+     be: in bytes once unpacked, in lines, in the ids its rows name, or in a count. The rest
+     of the line says which. **This is refused on purpose**, before it can use up the
+     container's memory: nothing was imported, and the previous library keeps answering. If
+     the line says `is not a readable bundle`, the download may have stopped part way or been
+     changed on the way here: look for a proxy or gateway that limits or rewrites downloads,
+     then try again with Settings › Data Sharing › **Send now**. For the others there is
+     nothing to change on this container. A line that repeats for more than a day is
+     reportable state **I**.
    - `vulnerability library could not be stored; this process keeps its previously loaded answer`
      → the database rejected the import transaction. Check `docker compose logs db`,
      database availability and available volume space, then use Settings → Data Sharing →
@@ -1602,6 +1633,8 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    - `receiving_off` — **Turn on** under Set up.
    - `no_secret_set` — **Generate secret** under Set up, then paste its header into each
      Jamf webhook.
+   - `not_a_jamf_connection` — the id at the end of the address is a connection that reads
+     another MDM. Only Jamf Pro sends webhooks here: remove the address from the sender.
    - `connection_inactive` — Settings › Connections shows the connection inactive, and an
      inactive connection refuses every webhook.
    - `unknown_connection` — the id at the end of the address is no connection here: copy
@@ -1646,11 +1679,11 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    it backs off, doubling up to ten minutes. Reads share a five-second cooldown only for credential/endpoint rejections or invalid token bodies;
    cancelled requests, transport errors and 5xx replies do not delay the next caller. For persistent refusals,
    the fix is the same as for anything on `/api/oauth/token` above: **Test connection**.
-6. **`"status_code": 503`**, beside `jamf webhook refused: the stored credential is not a
-   credential` → the callback was right, and this connection cannot ask Jamf Pro anything:
-   what is stored against it is not a credential, so nothing was sent. The log line carries
-   the whole sentence and names the connection; §12 is the walk-through, and the webhook's
-   own failed run says the same thing.
+6. **`"status_code": 503`**, beside `jamf webhook refused:` and a sentence → the callback was
+   right, and this connection cannot ask Jamf Pro anything: what is stored against it is not a
+   credential, or no save would accept its Base URL now, so nothing was sent. The sentence says
+   which and names the connection; §12 is the walk-through, and the webhook's own failed run
+   says the same thing.
 
    `Run close bookkeeping timed out` means the terminal verdict committed, but a closing
    event or log may be absent. Check database connectivity and the run’s recorded counts.
@@ -2242,6 +2275,14 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    to patch first. The audit log records it as `ai.vulnerabilities-prompt.sent` with `outcome`
    `invalid` and `reason` `not_about_vulnerabilities`; the question itself is never recorded.
 
+   **A script gets 403 *Insufficient permissions* from `POST /api/vulnerabilities/prompt`:** its API
+   token lacks `app:read` or `vuln:read`. The answer counts installed builds, the same count this
+   page's list shows, so asking needs both. The `curl` above needs only `vuln:read`, so it can say
+   `available: true` to a token that is then refused the question. Nothing was sent to the model. The
+   audit file has an `authz.denied` entry whose `missing_permissions` names what the token lacks.
+   Create a token with both on **Settings › API Tokens**. Every role holds both, so a signed-in
+   browser is not refused this way.
+
 **O.** The *Changes Prompt bar* line says *shown* while the bar stays missing after a reload; the
 rows under an answer disagree with `GET /api/changes` run with the filters on screen; or a
 question about changes is called *Invalid question* however it is worded. Report the line, the
@@ -2263,6 +2304,30 @@ the row has a credential column, it decrypts, and what comes out of it is an emp
 or one missing a field. Nothing was asked of Jamf — the sweep refuses before it opens a
 connection, so this is not a Jamf outage, a privilege problem or a network problem, and
 nothing is retried.
+
+**The same refusal has a second cause, the Base URL,** and a sentence of its own:
+
+> The Base URL saved for "lab jamf" on Settings › Connections cannot be used, so nothing is
+> sent to Jamf Pro. baseUrl must use https: the client-credentials POST carries the Jamf
+> client secret in its body, and http puts it on the wire in clear. Set
+> ALLOW_INSECURE_MDM_BASE_URL=true to accept that for a lab instance.
+
+A run uses a saved Base URL only if a save would accept its scheme, its form and any address
+written in it. (What a hostname resolves to is judged only by the save and by **Test connection**:
+a run still contacts a name that now leads to an address those two refuse.) So a connection saved
+as `http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off, and
+one saved before the address rules existed stops if its URL breaks them; the end of the sentence
+says which rule. The credential is fine → step 6.
+
+An Addigy connection (preview) is held to the same rule. Its sentence ends *nothing is sent to
+Addigy*, and for `http://` it goes on: *The address must use https: Addigy's API token goes out with every
+request, and http puts it on the wire in clear.* Step 6 is the way out there too, with the **API
+token** typed again in place of the client secret. The form asks for that token only while the preview
+is on: if the row also says *Not contacted: The Addigy preview is off*, turn it on first (§58 step 1).
+
+A retired connection (§16 step 6) is never run, so its row shows neither sentence. If reconnecting one
+answers only *Failed to save connection*, its saved address may be the reason: **Test connection** on
+the same form names it, and step 6 is the way out.
 
 Read it against the two neighbours it is easy to confuse:
 
@@ -2287,7 +2352,9 @@ Read it against the two neighbours it is easy to confuse:
 3. **Sync now.** The row's sentence disappears on the next page load — it is computed from
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
-   keep is fixed by clearing **Active** on it, or by deleting it. An inactive connection is
+   keep is fixed by deleting it, or by turning it off through the API, since the form has no
+   switch for that: the command in §39 step 3, with `false`. One whose Macs have moved to another MDM is
+   **retired** instead, which keeps their history (§16 step 6). An inactive connection is
    not swept and not ticked: its collections read *Skipped* from their next due time, and
    nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
    this document). A collection that last failed keeps reading *Failed*
@@ -2306,6 +2373,19 @@ Read it against the two neighbours it is easy to confuse:
    - `"status_code": 200` → the answer never reached the page; look at what sits between.
    - `"status_code"` of 500 or more → the app or its database is failing: §4 step 2. If that
      finds nothing, report those lines (§8).
+6. **The sentence begins *The Base URL saved for…*** Until the address or the setting changes,
+   the form saves nothing else about the connection either, not even a new name: it sends the
+   Base URL with every save, and answers *Failed to save connection*.
+   - **Move it to `https://`.** Edit the connection, change the **Base URL**, type the **Client
+     Secret** again (a stored one is only ever sent to the URL it was saved with), **Test
+     connection**, then **Save changes**. This is also the way out of every other ending of the
+     sentence, such as a loopback or link-local address, `localhost`, or a query string.
+   - **Or accept `http://` for a lab Jamf Pro.** Everyone on the network path can then read the
+     client secret. Set `ALLOW_INSECURE_MDM_BASE_URL=true` in the `.env` beside
+     `docker-compose.yml`, then `docker compose up -d`: it is read when the app starts. For
+     LoonInspect.app the file is `~/Library/Application Support/LoonInspect/.env`, which is not
+     there until you make it; then quit and reopen LoonInspect.
+   - **Or stop using the connection** → step 4.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -2316,8 +2396,8 @@ this failure today*). So the silence after the first alarm is not the problem cl
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
-credential is unusable, a connection answers `503` to every callback it would have acted
-on — a `ComputerAdded` or `ComputerInventoryCompleted` naming a computer. A
+credential or the Base URL is unusable, a connection answers `503` to every callback it would
+have acted on — a `ComputerAdded` or `ComputerInventoryCompleted` naming a computer. A
 `ComputerCheckIn` is still dropped by name before any of this and still answers `200`, so
 a fleet-wide check-in webhook is not what you are looking at.
 `docker compose logs app --since 30m | grep 'jamf webhook refused'` carries the same
@@ -2326,7 +2406,10 @@ one per callback Jamf Pro sent or retried, which is why the run list can fill fa
 the ten-minute tick would explain. It is the same failure on a second path, not a second
 failure: the ration is counted over the connection's failed runs whatever wrote them, so
 one `run.failed` a day covers ticks, webhooks and any mix of the two, and the **Save** in
-step 2 ends both at once.
+step 2, or step 6, ends both at once.
+
+Under **Sign-in reuse: Perpetual cache** the container log also has the sentence once a minute,
+after *perpetual cache could not hold this connection's Jamf Pro sign-in:*, until it is fixed.
 
 **P.** The connection's row says nothing and `credentialProblem` is `null`, while its runs
 keep failing with this sentence — or the sentence stays on the row after a successful Save
@@ -2622,7 +2705,20 @@ change history stay, and **Show departed** in the filter bar (`includeDeparted=t
    and a connection swept only by a selector never ships a closed tail to a SIEM while the app
    still lists the alert. An open latch still sitting on a Mac that left *is* a fault: no device
    sweep has run since it crossed day seven (step 1), and if one has, state **T**.
-6. **You want it gone for good.** Nothing removes a Mac's history today — not this, not
+6. **Every Mac of one MDM left at once, and the rows say *Connection retired*.** Somebody pressed **Retire** on that
+   connection (Settings › Connections, which lists it as *Retired ⟨date⟩*; the audit log's `connection.retired` says who, and
+   how many Macs). That takes its Macs out of every current list and count at once, with no seven-day tail, and closes their open
+   alerts and findings as *left the fleet*. Nothing is deleted: **Show departed** lists them, and each page keeps its history.
+   No `subject.departure` is sent, because no Mac was found missing.
+   - **To bring them back**, press **Reconnect** and enter the connection's credentials. The Macs return at once, and the next
+     sweep brings them up to date. A webhook secret has to be set again.
+   - *This connection was retired and its credentials were removed* → what a sync, a collection's **Run now** or a change to
+     active answers until then.
+   - *A sync is running on this connection … then retire the connection* → wait for the run it names, then press **Retire** again.
+   - Retiring removes the credentials from LoonInspect only. Delete the API client in Jamf Pro, or the token in Addigy, as well.
+   - An Addigy connection keeps its organization ID, and reconnects only with a token of that organization.
+   - The nightly posture numbers fall by the retired Macs from the next capture, and `devices.departed_24h` doesn't count them.
+7. **You want it gone for good.** Nothing removes a Mac's history today — not this, not
    deleting the connection. Honouring a Jamf deletion as an erasure is a stated, deliberate
    deferral (`future`); [`jamf-observations.md`](jamf-observations.md) §8 says what is held.
 
@@ -3108,7 +3204,8 @@ line's `cause` names it. Find the sentence:
    saved for this Mac”**, or **“A run could not be started for connection N”.** Nothing is wrong.
    Retry when that one finishes.
 9. **“The Jamf connection's credentials need attention in Settings › Connections.”** What is stored
-   is not a usable credential, so nothing was sent to Jamf → §12. **“Stored credentials cannot be
+   is not a usable credential, so nothing was sent to Jamf → §12. **“The Base URL saved for … cannot
+   be used, so nothing is sent to Jamf Pro.”** → §12 step 6. **“Stored credentials cannot be
    read”** is not the connection: this server has the wrong encryption key, or runs an image older
    than its database → §4 steps 3 and 4.
 10. **“The Jamf connection is unavailable or inactive”** or **“This device has no supported Jamf
@@ -3378,9 +3475,12 @@ the step says so.
    that already signed you in is refused, because a code works once. Wait for the next.
 2. ***The sign-in challenge has expired or is not valid.*** The second step has five
    minutes from the password step. Start again from the password. Inside the five minutes it
-   also means the account's password was changed or reset, or the account disabled, after the
-   password step: that ends what the old password started. Start again with the current one
-   (`sign-in challenge refused: the account's password was changed or reset` in the container log).
+   also means that, after the password step, the account's password was changed or reset, the
+   account was disabled, or another administrator removed its second factor (step 7): that ends
+   what the old sign-in started. Start again with the current password. The audit log says which,
+   and by whom: `account.password.changed`, `account.password.reset`, `account.disabled` or
+   `auth.mfa.removed`. The container log has a `sign-in challenge refused` line for a password
+   changed or reset, and for any of them that came while the code was being answered.
    ***This sign-in has had 5 wrong codes, the most one challenge takes. Start again from the
    password step.*** is the same answer for a challenge that took five wrong codes, from any mix
    of addresses.
@@ -4205,9 +4305,18 @@ which takes no more files: the way out is the next version, from a draft the wor
      app stopped before loading the workspace. The step-through *LoonInspect.app says another program
      answered on its port*, later in this file, names the program with `lsof` and says what to do.
    - *The database socket would be …, N bytes, and macOS allows 103 for a Unix socket path; the
-     fallback /tmp/io.loonsec.looninspect.<uid> exists and is not a directory owned by this user*
-     → a long home directory path sends the socket under `/tmp`, and something else holds that
-     name. The sentence says what to remove.
+     folder used instead, …/io.loonsec.looninspect.db, is not a directory owned by this user* → a
+     long home directory path sends the socket to a folder in this account's own temporary folder,
+     and something else has that name there. Nobody but this account and an administrator can put
+     anything there, so you can move it: in Finder, **Go › Go to Folder…** with the path up to
+     `/T/`, then move `io.loonsec.looninspect.db` to the Desktop, and open the app again.
+   - *…; the folder used instead, …/io.loonsec.looninspect.db, could not be made (…)* → the brackets hold
+     macOS's own reason. *No space left on device* is a full startup disk; for any other, log out and in
+     again and open the app. If it repeats, report it (§8) with the sentence.
+   - *…; macOS named no temporary folder for this account with room for it either* → log out and in
+     again, then open the app. If it repeats, report it (§8) with the sentence and what
+     `getconf DARWIN_USER_TEMP_DIR` prints in Terminal. A shorter home directory path does without that
+     folder.
    - *postgres exited unexpectedly* or *backend exited unexpectedly (status …)*, after it was
      running → the named log's last lines, then quit and open the app again, which starts both.
 3. **The window stays on the startup screen or is blank.** If startup is still running, check
@@ -4327,6 +4436,19 @@ which takes no more files: the way out is the next version, from a draft the wor
     but the native bar does not, report the app build and the chosen app/macOS themes. **Reload
     Window** keeps the current route and query. Save important work before reloading or quitting;
     a page's explicit confirmation sheet does not guarantee a browser unload warning.
+
+12. **A link in the window does nothing.** A link that leaves LoonInspect opens in this Mac's default
+    browser, and only a link to a web address (http or https) that you click does. For any other,
+    `logs/shell.log` has a line, once for each kind of address until the app is opened again: *the page
+    asked to open an address that begins …:, and it was not opened*.
+    - No such line → the link did go to the browser. Look for a new tab, and check **System Settings ›
+      Desktop & Dock › Default web browser**.
+    - It begins `http:` or `https:` → nobody clicked a link: the page tried to go there by itself, or a
+      link was dropped on the window. Open a link you dropped in the browser yourself. If you dropped
+      none, treat it as the next case.
+    - It begins with anything else → no LoonInspect page has such a link. Do not look for the address
+      to open it by hand. Report it privately (**Settings › Support**, *Report a vulnerability
+      privately*) with the line, the page you were on and the build.
 
 ## 26. "A promoted application is not being sent, or Promote is refused"
 
@@ -5274,10 +5396,15 @@ stored, and nothing is deleted to make room for one.
      clock far from the right time can expire it on arrival; compare `date -u` in the container
      with the real time. If the clock is right and the same refusal follows the next exchange,
      that is reportable state **AC**.
-   - *…redirected somewhere this container refuses* or *the exchange named a link this container
-     refuses* → something between the container and the internet answered in the store's place
-     (a proxy or a captive portal), or the link named an address the container will not dial.
-     Fix the proxy; a refused link with no proxy in the way is reportable state **AC**.
+   - *…redirected somewhere this container refuses*, *…redirected more than 3 times* or *the
+     exchange named a link this container refuses* → something between the container and the
+     internet answered in the store's place (a proxy or a captive portal), or the link named an
+     address the container will not dial. Fix the proxy; a refused link with no proxy in the way
+     is reportable state **AC**.
+   - The same, or *…points somewhere this container refuses*, ending *it resolves to …, which is
+     a loopback address* or another such address → this container's DNS gives the store's name an
+     address inside the container or its host, so nothing was dialled. §5 step 2 walks the DNS
+     check; then **Send now**. If the DNS is right, that is reportable state **AC**.
    - *…passed the …-byte ceiling* → far more came back than the document is; something other
      than the store answered. Same as the line above.
    - *…from the exchange's link: the exchange's patch_policy field is …*, *…entry is not an
@@ -6326,15 +6453,18 @@ Updates Daily** changed), and the sentence under it begins *Another program on t
 checked was free a moment before, and the server opens that port only after its database updates, a second
 or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
 opens the workspace only when `/api/health` answers with the random identity this start gave its own
-server, while that server is still running. An answer without it stops the start before the window loads
-the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP clients where to
-connect. The check itself sent that program one `GET /api/health`, with no cookie and no credential.
+server, while that server is still running. An answer without it, or a redirect, stops the start before the
+window loads the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP
+clients where to connect. The check itself sent that program one `GET /api/health`, with no cookie and no
+credential, and a redirect is not followed. The app's other question, about collection runs in progress,
+carries this start's token, and is asked only once its own server has answered.
 
 1. **Name the program.** In Terminal, with the port from the sentence:
    `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Its COMMAND, PID and USER columns say what is listening and which
    account runs it. `logs/shell.log` has the matching line, *health: 127.0.0.1:N/api/health answered 200
-   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*), and
-   says whether the server LoonInspect started was still running then.
+   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*; a
+   program that redirects reads *answered 302 with a redirect*), and says whether the server LoonInspect
+   started was still running then.
 2. **A program you know**: a development server, a tool that remembers its own port, or LoonInspect opened
    by another account on this Mac at the same moment (COMMAND `Python`, USER that account). Quit it or move
    it to another port, or leave it, and reopen LoonInspect: while the port is taken the app picks a free
@@ -7028,7 +7158,11 @@ file.
     `order_id` beside `run_id`. Its `agent.run.started` and `agent.run.ended` entries are under
     the `system` actor and name the order and its author in their metadata. The standing orders'
     worker starts these runs (§57 step 7). A read refused part-way ends the run, which is not a
-    miss; the order's next run is then refused before it starts (step 12).
+    miss; the order's next run is then refused before it starts (step 12). The same is asked
+    before each of the run's model calls. A run that stops there has `a standing order's run ended
+    before its next model call, and nothing more was sent to its model: …` in place of the line of
+    step 1, with the same `reason`, `run_id`, `account_id` and `order_id`, and it ends and is read
+    in the same way.
     - `order_ended`: its author deleted the order, an administrator stopped it or disabled its
       author's account, it was paused or it expired, or its author renewed it after a password
       change or reset made since this run began. The order's state and expiry say which. A renewal
@@ -7181,6 +7315,13 @@ beside each status here.
      off while the run was going. The run reads the switch before each model call and ended
      there, without sending the next one. The `trail` and the `counts` hold what it had done.
      While the switch is off the run cannot be read or stopped; turned on again, it reads so.
+   - *Stopped: the model card was changed or removed*: an administrator saved or removed the
+     OpenAI-compatible card on **Settings › AI** while the run was going. The run compares the
+     card with the one it began with before each model call and ended there, without sending the
+     next one. Any save counts, one that changes nothing included. A call already with the model
+     server is not recalled. Ask again: the new question uses the card as it is saved now, or is
+     refused as in step 1 when none is. The audit file's `ai.config.saved` or `ai.config.removed`
+     entry with `openai_compatible` as its `target_id` says who and when.
 4. ***Interrupted: LoonInspect stopped before the run ended*.** LoonInspect was restarted,
    updated or shut down while the run was going, and a run does not resume. One the process
    could close itself reads *Interrupted* at once, with the `trail` and the `counts` of what it
@@ -7376,7 +7517,8 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - `expired: true`: its 30 days ran out. Its author renews it (step 4) or deletes it.
    - *Paused: its last runs gave no answer that passed the check. Renew it to try again.*: three
      runs in a row ended without a checked answer. Its author renews it. The model server's own
-     stops, the switches and a person's stop are not counted.
+     stops, a card changed or removed during the run, the switches and a person's stop are not
+     counted.
    - *Paused: the password of the account that kept it was changed or reset since it was kept or
      last renewed. Its author renews it from a new sign-in.* (`generation`): the author's password
      was changed or reset. Its author signs in and renews it.
@@ -7403,9 +7545,9 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - *Stopped: the account that kept it was disabled. Enabling the account again does not bring it
      back; its author keeps the question again.*: an administrator disabled the author's account on
      **Settings › Accounts**, which stops every order the account holds, in every organization, in
-     the same step. A run in progress then reads nothing more and writes nothing on the order. Once
-     the account is enabled again, its author deletes the order and keeps the question again.
-     Otherwise it is deleted, with its findings, 30 days after the disable.
+     the same step. A run in progress then reads nothing more, sends its model nothing more and
+     writes nothing on the order. Once the account is enabled again, its author deletes the order
+     and keeps the question again. Otherwise it is deleted, with its findings, 30 days after the disable.
    - active and not expired, and its run is refused part-way: §55 step 11.
 
    Each pause the worker writes has one `agent.order.paused` entry (step 9).
@@ -7452,3 +7594,97 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
       refused (`already_kept`), so it cannot make two orders.
     - The lists are read when the page opens and after a press, and never on a clock. Reload the page
       to see a run that ended since.
+
+## 58. An Addigy connection reads nothing, or its installed apps stand still
+
+The Addigy preview ([`addigy-preview.md`](addigy-preview.md)) is off by default. Start with the connection's
+row on **Settings › Connections**, then the run's log: **Sync now**, then **More details**.
+
+1. **Addigy is not in the Provider list, or the row says *Not contacted: The Addigy preview is off on this
+   server*.** `ADDIGY_PREVIEW` is not `true` in this server's environment. Set it and restart. Nothing that was
+   collected was removed.
+2. **Skipped: *Not run: the Addigy preview is off…*** under Collections is the same switch, met by the schedule.
+3. **A run failed.** Its error is one of these:
+   - *Addigy refused this connection's API token (401)* → the token expired, was deleted or was mistyped.
+     Create one in Addigy under **Account › Integrations** and enter it on the connection. The Macs keep what
+     they had, with its dates.
+   - *This API token belongs to Addigy organization … , not …* → the token is another organization's, and
+     nothing was read. Use a token made in the organization the row names, or add a connection for the other.
+   - *Addigy refused to let this connection's API token read …(403)* → the sentence names the permission.
+   - *Addigy is limiting this connection's requests (429)* → the sweep stopped at once and did not ask again,
+     because Addigy can lock a token that keeps asking. Look for another tool that uses the same token. The
+     next scheduled run asks again.
+   - *LoonInspect could not reach Addigy (…)* → the server's network, its proxy, or the base URL, which is
+     `https://api.addigy.com`.
+   - *Addigy's answer about … was not usable* → an address that is not Addigy's API, or a change in it. If the
+     base URL is right and it repeats, report the sentence and the run's ID.
+4. ***Couldn't read installed apps for this organization. Check the token's app inventory permissions.*** The
+   Macs were updated and their apps were not. Each Mac keeps its earlier app list, nothing was recorded as
+   removed, and the collection's last success stays at the last sweep that read apps. In Addigy, check that the
+   token has **View Devices**, then run the sweep again.
+5. **The run succeeded and one Mac's apps are old.** The log says which case it is:
+   - *Addigy has no app list yet for N Macs* → the list comes through MDM. In Addigy, open the Mac and check
+     that it is enrolled in MDM and has checked in.
+   - *…is more than 7 days older than the rest of its inventory* → Addigy's agent reports and MDM does not.
+     Check that the Mac can reach Apple's push service (`17.0.0.0/8`, port 5223 or 443).
+   - *Addigy's app list for N Macs failed or changed while it was read* → the next sweep reads it again.
+   A value that stands still beside newer ones is the same rule for a single fact: *N facts failed or did not come on
+   N Macs, and each keeps the value it last had*. In Addigy, open the Mac's facts to see which show an error. When every
+   custom fact stands still, look for *Addigy's list of custom facts came back empty or far shorter than before*.
+6. **A device is missing.** *N devices not recorded: Addigy does not know the model yet* → it has not reported to
+   Addigy. A device that is not a Mac is counted as `otherDevices` on the *sweep complete* line and never
+   recorded.
+7. **A removed Mac is still listed.** A Mac that a sweep's list does not name is asked for by its ID, and is counted as
+   gone only when Addigy answers that it has no such device. It then stays listed for seven days, as in
+   [§16](#16-a-mac-i-deleted-in-jamf-is-still-listed-or-a-mac-vanished-from-the-list). Until it is counted as gone, the
+   run's log says why:
+   - *Could not be checked: N Macs that Addigy's list did not name* → Addigy answered neither with the Mac nor that it has
+     none. The line names the first one's agent ID, the reason and what to check. The next sweep asks again.
+   - *Not asked for: N Macs …, because a sweep asks for at most 500* → many Macs left Addigy at once, and each sweep settles
+     up to 500 more. *Because it stopped after 3 answers in a row were no use* → the *Could not be checked* line above it
+     says what was wrong.
+   - *device census refused: …* → Addigy's list came back empty or named under half the Macs on record, so nobody is counted
+     as gone and none is asked for. Check in Addigy that the Macs are still there, then use **Sync now**.
+8. ***N devices of another organization, and none was recorded*** → Addigy returned rows this connection does not
+   read. Report it with the run's ID: LoonInspect asks for one organization only, so this is not expected.
+
+**AK.** A run failed with a sentence this path does not list, or step 8 → report it (§8), with the sentence and the
+run's ID.
+
+## 59. "The sign-in page says *The server did not confirm the sign-out*"
+
+**Sign out** ends the session on the server, whose answer removes the session's cookie from the
+browser. No such answer came within ten seconds, and LoonInspect could not see either that the session
+was over, so it may still be live. Until the server confirms the sign-out, or somebody signs in here,
+the address you signed out at does not let this browser back into the app: each page load there asks for
+the sign-out again. At another port of the same host LoonInspect still opens signed in (step 6). A
+LoonInspect tab that was already open stays signed in until it is reloaded, so close it.
+
+1. **Press *Try signing out again*.** The message goes away: the session is over. It stays: step 2.
+2. **Is the app answering?** `curl -s $BASE/api/health` is `{"status":"ok"}` → step 3.
+   `{"status":"unavailable","reason":"database"}`: check `docker compose ps db`, then §4. No answer:
+   the app is down (§4), or this network does not reach it. The session is kept in the database, so it
+   is live again when the app is.
+3. **Did the sign-out reach it?** `docker compose logs app --since 30m | grep /api/auth/logout` has one
+   line for each that did.
+   - No line: something in between answered instead, such as a proxy that asks for a sign-in of its
+     own first ([a proxy in front](#a-proxy-in-front-answers-for-itself)).
+   - `"status_code": 204`: the session was ended and the answer was lost. Step 1 confirms it.
+   - 500 or more: the app failed. Step 1 again, now that step 2 says it is well; still failing: report
+     those lines (§8).
+4. **You have to leave this browser first.** Delete this site's cookies in the browser's settings:
+   nothing in it can use the session after that. Closing the browser is not enough. It keeps the cookie
+   for the session's idle limit, an hour unless `SESSION_LIFETIME_SECONDS` says otherwise. With `0`
+   there is no limit, and a browser that reopens its last windows can bring the cookie back. The session
+   itself ends at that limit, or as soon as you change your password in another browser (**My Account ›
+   Change password**) or an administrator resets it (**Settings › Accounts**).
+5. **In LoonInspect.app**, **View › Reload Window** asks for the sign-out again. Still not confirmed: the
+   local service is not answering, §25. The app keeps the cookie too, it has no settings to delete it in,
+   and quitting it does not end the session. To end it on the server, take either way at the end of
+   step 4, in the browser that **LoonInspect › Open in Browser** opens.
+6. **LoonInspect opened signed in after this message, and nobody had signed in.** The browser remembers
+   the sign-out for the address you signed out at, and the cookie works at every port of that host. Either
+   LoonInspect was opened at another port (a tunnel's, a second proxy's, or the new one LoonInspect.app
+   takes when its last one is busy), or the browser could not remember, most often because its storage for
+   this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
+   for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.

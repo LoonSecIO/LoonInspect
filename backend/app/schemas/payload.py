@@ -20,10 +20,14 @@ from pydantic.alias_generators import to_camel
 
 
 class MdmProvider(StrEnum):
-    # Jamf only, deliberately (#79). The enum, the `provider` column, and the
-    # credential-schema registry are the seam a second provider plugs into; the seam
-    # stays, the stub implementations behind it did not survive to launch.
     jamf = "jamf"
+    # A preview, off unless ADDIGY_PREVIEW is set (#1228). A row can hold it while the preview is off, so it is always a
+    # value a connection or a device may have; app.mdm.addigy.connection decides whether Addigy is contacted.
+    addigy = "addigy"
+
+
+# What a sentence calls each MDM. A product name, so it is the same in every language.
+PROVIDER_NAMES: dict[MdmProvider, str] = {MdmProvider.jamf: "Jamf", MdmProvider.addigy: "Addigy"}
 
 
 class SyncStatus(StrEnum):

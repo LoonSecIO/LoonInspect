@@ -3,7 +3,7 @@ import { listFeatureFlags } from "@/features/settings/api";
 import type { FeatureFlag } from "@/features/settings/types";
 
 /**
- * One flag state for the whole signed-in session (#402).
+ * One flag state for the whole signed-in session (#402), and for no longer than that.
  *
  * The flags used to be read into `NavigationProvider`'s own state, which mounts once and
  * never refetches, so a toggle on Settings › Feature Flags reached the sidebar only after
@@ -45,17 +45,24 @@ export function flagGate(read: FlagRead, enabled: ReadonlySet<string>, flag: str
 interface FeatureFlagStore {
   read: FlagRead;
   enabled: ReadonlySet<string>;
-  /** Read where the signed-in layout mounts, and again if it mounts again — it puts `read`
-   *  back to "loading" first, so one session never reads the last one's answer as its own,
-   *  while the set stands until the new answer lands. Never throws: the failure is a state,
-   *  and the empty set with it keeps a flag-gated nav entry hidden exactly as before. */
+  /** Read where the signed-in layout mounts, and again when a surface learns a switch has moved.
+   *  It puts `read` back to "loading" first, so nothing is judged on the older answer, while the
+   *  set stands until the new one lands, so the sidebar does not empty and refill. Never throws:
+   *  the failure is a state, and the empty set with it keeps a flag-gated nav entry hidden
+   *  exactly as before. */
   load: () => Promise<void>;
   /** The Feature Flags page's confirmed toggle. It leaves `read` alone — a set that could
    *  not be read is still one, whatever a single later PATCH confirmed. */
   apply: (updated: FeatureFlag) => void;
+  /** Back to what a page load gives, when the account it was read for leaves
+   *  (`NavigationProvider`). A listing still out then is dropped when it answers. A toggle still
+   *  out is dropped until the next account's own read starts, and folded in after that: a switch
+   *  belongs to the organization, not to the account that pressed it. An account the two-step
+   *  policy holds starts no read, so no earlier toggle reaches it while it is held. */
+  forget: () => void;
 }
 
-export const useFeatureFlagStore = create<FeatureFlagStore>((set) => {
+export const useFeatureFlagStore = create<FeatureFlagStore>((set, get) => {
   // Each listing owns its overlay of PATCH answers received while it was in flight.
   // A later load replaces it, so neither old listings nor their failures can win.
   let pending: Map<string, FeatureFlag> | null = null;
@@ -82,8 +89,16 @@ export const useFeatureFlagStore = create<FeatureFlagStore>((set) => {
     },
 
     apply(updated) {
+      // Nothing read and no listing out: the account that made this toggle has left, and
+      // nobody has started a read since.
+      if (get().read === "loading" && pending === null) return;
       pending?.set(updated.key, updated);
       set((state) => ({ enabled: withFlag(state.enabled, updated) }));
+    },
+
+    forget() {
+      pending = null;
+      set({ enabled: new Set<string>(), read: "loading" });
     }
   };
 });

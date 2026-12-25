@@ -654,11 +654,12 @@ consent, a saved provider, in that order, read by slot 1's own `prompt_status` r
 copy of it — and where it is not, there is no lever and no mention of one. Its last position is
 this viewer's `localStorage`, and a browser that has never seen it starts **off**.
 
-**What leaves the pod.** `POST /api/vulnerabilities/prompt`, under `vuln:read`: the static
-instructions in `backend/app/ai/vulnerabilities_prompt.py` and the sanitised question, nothing
-else. The sanitiser and the control-token strip (#435) are slot 1's functions, imported. The
-gate is `require_ai` with `query_text` as the one disclosed field, and one share-log row before
-the first byte. An id never leaves at all: the box routes it.
+**What leaves the pod.** `POST /api/vulnerabilities/prompt`, under `vuln:read` and `app:read`
+(its answer carries the catalog's count): the static instructions in
+`backend/app/ai/vulnerabilities_prompt.py` and the sanitised question, nothing else. The
+sanitiser and the control-token strip (#435) are slot 1's functions, imported. The gate is
+`require_ai` with `query_text` as the one disclosed field, and one share-log row before the
+first byte. An id never leaves at all: the box routes it.
 
 **What comes back.** Five fields — `app`, `state`, `band`, `order`, `unsupported` — forced into
 the page's four filter keys (`q`, `vuln`, `band`, `order`) by the same parse/coerce/guard path.

@@ -59,6 +59,8 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   const tc = t.collections;
   const canWrite = useHasPermission(PERMISSIONS.CONNECTION_WRITE);
   const canRun = useHasPermission(PERMISSIONS.DEVICE_SYNC);
+  // An Addigy connection has one sweep of a fixed scope (#1228): nothing to add, and only a schedule to edit.
+  const scheduleOnly = connection.provider === "addigy";
 
   const [rows, setRows] = useState<Collection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -227,9 +229,9 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
           <h3 className="text-base font-semibold">
             {tc.heading} · {connection.name}
           </h3>
-          <p className="text-sm text-muted-foreground">{tc.intro}</p>
+          <p className="text-sm text-muted-foreground">{scheduleOnly ? tc.addigyIntro : tc.intro}</p>
         </div>
-        {canWrite && formMode === "closed" && (
+        {canWrite && !scheduleOnly && formMode === "closed" && (
           <Button size="sm" onClick={() => setFormMode("create")}>
             {tc.add}
           </Button>
@@ -253,6 +255,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
           // A form reads its row once, when it opens, so each row gets a form of its own (#1348).
           key={formMode}
           connectionId={connection.id}
+          scheduleOnly={scheduleOnly}
           collection={editing}
           onSaving={setSaving}
           onSaved={() => {
@@ -308,7 +311,8 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                   <td className="px-3 py-2 text-xs">{describeWhat(row)}</td>
                   <td className="px-3 py-2 text-xs">{describeWhen(row)}</td>
                   <td className="px-3 py-2 text-xs">{describeLastRun(row)}
-                    {row.kind === "device_sweep" && row.frequency === "daily" && typeof row.lastRunSummary?.jobId === "string" &&
+                    {/* What the recent-activity runs between two daily sweeps missed: a Jamf collection's question. */}
+                    {!scheduleOnly && row.kind === "device_sweep" && row.frequency === "daily" && typeof row.lastRunSummary?.jobId === "string" &&
                       <DailyCoverage jobId={row.lastRunSummary.jobId}/>}
                   </td>
                   <td className="px-3 py-2 text-xs">
@@ -331,7 +335,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                           <Button
                             variant="outline"
                             size="sm"
-                            disabled={busyId === row.id || !row.enabled || !connection.isActive}
+                            disabled={busyId === row.id || !row.enabled || !connection.isActive || Boolean(connection.unavailableReason)}
                             onClick={() => handleRun(row.id)}
                           >
                             {queuedId === row.id ? (
@@ -396,6 +400,8 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
 
 interface CollectionFormProps {
   connectionId: number;
+  /** Only the name, the switch and the schedule can be changed. */
+  scheduleOnly: boolean;
   collection?: Collection;
   onSaved: () => void;
   onCancel: () => void;
@@ -403,7 +409,7 @@ interface CollectionFormProps {
   onSaving: (saving: boolean) => void;
 }
 
-function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving }: CollectionFormProps) {
+function CollectionForm({ connectionId, scheduleOnly, collection, onSaved, onCancel, onSaving }: CollectionFormProps) {
   const { t } = useLocale();
   const tf = t.collections.form;
   const tc = t.collections;
@@ -428,6 +434,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (scheduleOnly) return;
     listJamfSections()
       .then((available) => {
         setSectionsAvailable(available);
@@ -439,7 +446,8 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
   }, []);
 
   const scheduled = kind !== "webhook";
-  const usesSections = kind !== "catalog";
+  const usesSections = kind !== "catalog" && !scheduleOnly;
+  const usesFilter = (kind === "device_sweep" || kind === "recent_activity") && !scheduleOnly;
 
   // Extension attributes are reported inside the section an admin displays them under,
   // so asking for them reads the five carriers too. The server closes the set on save
@@ -463,9 +471,9 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
       name,
       kind,
       enabled,
-      sections: usesSections ? effectiveSections : [],
-      selector: (kind === "device_sweep" || kind === "recent_activity") && selector.trim() ? selector.trim() : null,
-      pageSize: (kind === "device_sweep" || kind === "recent_activity") && pageSize.trim() ? Number(pageSize) : null,
+      sections: scheduleOnly ? undefined : usesSections ? effectiveSections : [],
+      selector: usesFilter && selector.trim() ? selector.trim() : null,
+      pageSize: usesFilter && pageSize.trim() ? Number(pageSize) : null,
       quarantinedExtensionAttributes: quarantine
         .split(",")
         .map((s) => s.trim())
@@ -498,7 +506,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
           <span className="font-medium">{tf.name}</span>
           <input className={inputClasses} value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
-        <label className="space-y-1 text-sm">
+        {!scheduleOnly && <label className="space-y-1 text-sm">
           <span className="font-medium">{tf.kind}</span>
           <select
             className={inputClasses}
@@ -519,7 +527,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
             ))}
           </select>
           <span className="block text-xs text-muted-foreground">{tf.kindHelp}</span>
-        </label>
+        </label>}
       </div>
 
       <label className="flex items-center gap-2 text-sm">
@@ -567,7 +575,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
         </fieldset>
       )}
 
-      {(kind === "device_sweep" || kind === "recent_activity") && (
+      {usesFilter && (
         <label className="block space-y-1 text-sm">
           <span className="font-medium">{tf.selector}</span>
           <div className="flex gap-2">
@@ -587,7 +595,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving 
         </label>
       )}
 
-      {(kind === "device_sweep" || kind === "recent_activity") && (
+      {usesFilter && (
         <label className="block space-y-1 text-sm">
           <span className="font-medium">{tf.pageSize}</span>
           <input

@@ -354,5 +354,6 @@ async def test_the_runbook_quotes_the_lines_a_run_writes() -> None:
         "a sweep asks for at most",
     ):
         assert phrase in INVENTORY and phrase in RUNBOOK, phrase
-    phrase = "on record that Jamf neither returned nor said are gone counted as present, not departed"
-    assert phrase in CENSUS and phrase in RUNBOOK
+    # The census names the MDM the sweep read (#1228); the runbook's path is Jamf's.
+    phrase = "on record that {mdm} neither returned nor said are gone counted as present, not departed"
+    assert phrase in CENSUS and phrase.replace("{mdm}", "Jamf") in RUNBOOK

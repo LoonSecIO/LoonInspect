@@ -100,7 +100,7 @@ def rollout_steps(name, target):
 async def build_snapshot(db, payload, organization):
     attributes = await prepare_scope(db, payload.scope)
     now = datetime.now(UTC)
-    devices = scoped_devices(payload.scope, now)
+    devices = scoped_devices(payload.scope, now, jamf_only=True)
     app = InstalledApp
     selected = select(app).join(devices, devices.c.id == app.device_id).where(app.app_hash.in_(payload.app_hashes))
     # Aggregate before materializing: a large fleet yields one row per installed version, not one per Mac.
@@ -135,7 +135,9 @@ async def build_snapshot(db, payload, organization):
         grouped[row.app_hash].append(row)
     if set(payload.app_hashes) != set(grouped):
         raise HTTPException(
-            409, "Some selected applications are no longer installed in this device scope. Refresh the list and rebuild."
+            409,
+            "Some selected applications are not installed on a Jamf Mac in this device scope, and a plan is carried out in Jamf "
+            "Pro. Refresh the list and rebuild without them.",
         )
     corpus = await earned_corpus(db)
     stamp = corpus_as_of(corpus)
@@ -144,7 +146,9 @@ async def build_snapshot(db, payload, organization):
         raise HTTPException(409, NO_ANSWER)
     risk_rows = (
         await db.execute(
-            application_rows(payload.scope, payload.application_scope, epoch, app_hashes=payload.app_hashes, now=now)
+            application_rows(
+                payload.scope, payload.application_scope, epoch, app_hashes=payload.app_hashes, now=now, jamf_only=True
+            )
         )
     ).all()
     if {row.app_hash for row in risk_rows} != set(payload.app_hashes):

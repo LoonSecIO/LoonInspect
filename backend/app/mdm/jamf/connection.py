@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 import httpx
 from pydantic import ValidationError
 
+from app.core.egress import BlockedBaseUrl, validate_mdm_base_url
 from app.mdm.credentials import CredentialUnusable, JamfCredentials, decoded_credentials, refusal_sentence
 from app.mdm.jamf.client import JamfClient
 from app.mdm.jamf.sign_in import SIGN_INS, HeldSignIn
@@ -115,6 +116,37 @@ async def check_token_exchange(base_url: str, client_id: str, client_secret: str
     )
 
 
+class BaseUrlRefused(CredentialUnusable):
+    """The saved base URL is one no save would accept now, so no client is built for it.
+
+    A CredentialUnusable because it is the same kind of failure and every run already knows what to do with one:
+    nothing was asked of Jamf, the sentence is the whole diagnosis, and it lasts until a person changes something, so
+    it raises one alarm a day (#393) and answers a webhook 503 (#477)."""
+
+
+def base_url_problem(connection_name: str, base_url: str) -> str | None:
+    """Why no run of this connection may use its saved base URL, in one sentence, or None.
+
+    The save's own rule, asked of the row. ALLOW_INSECURE_MDM_BASE_URL belongs to the process and the URL to the row,
+    so an http:// connection outlives the opt-in it was saved under, as a destination did until #581.
+
+    Scheme, shape and literal addresses only. What a name resolves to is asked at the save and by Test connection, and
+    deliberately not here, unlike a destination's delivery: a lookup on every run would cost one per webhook, wait out
+    a silent resolver where a proxy does the resolving, and refuse networks that work (an address translated from
+    IPv4, a link-local answer beside a private one). A name that moved to a public address would pass it anyway; over
+    https the server's certificate is the control for a moved name. Built this way by default, 2026-12-24: Kyle
+    confirms or overrules.
+    """
+    try:
+        validate_mdm_base_url(base_url)
+    except BlockedBaseUrl as exc:
+        return (
+            f'The Base URL saved for "{connection_name}" on Settings › Connections cannot be used, '
+            f"so nothing is sent to Jamf Pro. {exc}"
+        )
+    return None
+
+
 def client_for_run(connection: MdmConnection) -> JamfClient:
     """A fresh client for one run, borrowing the connection's held sign-in. Behind app.mdm.factory.get_mdm_client."""
     credentials = _credentials(connection)
@@ -147,7 +179,12 @@ def _credentials(connection: MdmConnection) -> JamfCredentials:
 def _builder(connection: MdmConnection, credentials: JamfCredentials) -> Callable[[HeldSignIn | None], JamfClient]:
     """A client factory over plain values. A held sign-in outlives the database session
     that loaded the row, and its renewal builds clients long after — an ORM attribute read
-    then would be a detached-instance error, so nothing here reads the row lazily."""
+    then would be a detached-instance error, so nothing here reads the row lazily.
+
+    Every client for a saved row starts here, so this is where the row's base URL is judged. Once is enough for a
+    held sign-in's renewals too: the setting is read when the process starts, and a new URL is a new sign-in."""
+    if refused := base_url_problem(connection.name, connection.base_url):
+        raise BaseUrlRefused(refused)
     base_url = connection.base_url
     user_agent_override = connection.user_agent_override
     client_id = credentials.client_id

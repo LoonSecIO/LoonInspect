@@ -31,7 +31,7 @@ function Language() {
 describe("device scope builder", () => {
   it("shows and applies an imported registry condition without replacing its key or comparison", async () => {
     const change = setup();
-    await screen.findByText(/42 current Jamf Macs/);
+    await screen.findByText(/42 current Macs/);
     const rule = { field: "attribute", key: "ea:7:19", operator: "is_not", value: "Pilot" };
     fireEvent.change(screen.getByLabelText("Import scope JSON"), { target: { value: JSON.stringify({ rules: [rule] }) } });
     fireEvent.click(screen.getByText("Load JSON into builder"));
@@ -43,7 +43,7 @@ describe("device scope builder", () => {
   });
   it("edits indented groups and applies only on demand", async () => {
     const change = setup();
-    await screen.findByText(/42 current Jamf Macs/);
+    await screen.findByText(/42 current Macs/);
     fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
     fireEvent.click(screen.getByRole("button", { name: "Add group" }));
     fireEvent.change(screen.getByLabelText("Condition 2.1 field"), { target: { value: "contact" } });
@@ -61,7 +61,7 @@ describe("device scope builder", () => {
   });
   it("keeps imported JSON and named filters as drafts", async () => {
     const change = setup();
-    await screen.findByText(/42 current Jamf Macs/);
+    await screen.findByText(/42 current Macs/);
     fireEvent.click(screen.getByText("Save or inspect scope JSON"));
     fireEvent.change(screen.getByLabelText("Import scope JSON"), { target: { value: JSON.stringify({ match: "any", rules: [newRule()] }) } });
     fireEvent.click(screen.getByRole("button", { name: "Load JSON into builder" }));
@@ -77,7 +77,7 @@ describe("device scope builder", () => {
   });
   it("shows an AI proposal, then requires load and apply separately", async () => {
     const change = setup();
-    await screen.findByText(/42 current Jamf Macs/);
+    await screen.findByText(/42 current Macs/);
     fireEvent.click(screen.getByText("Propose a group with AI"));
     const draft = { match: "all", rules: [newRule()] };
     const previous = request.getMockImplementation()!;
@@ -97,7 +97,7 @@ describe("device scope builder", () => {
 
 it("reviews Managed conditions on mode changes without silently deleting them", async () => {
   const change = setup();
-  await screen.findByText(/42 current Jamf Macs/);
+  await screen.findByText(/42 current Macs/);
   fireEvent.click(screen.getByRole("button", { name: "Add group" }));
   fireEvent.click(screen.getByRole("button", { name: "Smart group style" }));
   expect(screen.getByRole("alert").textContent).toContain("Remove Managed conditions");
@@ -111,7 +111,7 @@ it("reviews Managed conditions on mode changes without silently deleting them", 
 
 it("switches activity windows to date pickers and preserves only compatible values", async () => {
   setup();
-  await screen.findByText(/42 current Jamf Macs/);
+  await screen.findByText(/42 current Macs/);
   fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
   fireEvent.change(screen.getByLabelText("Condition 1 field"), { target: { value: "inventory" } });
   fireEvent.change(screen.getByLabelText("Condition 1 comparison"), { target: { value: "before" } });
@@ -140,12 +140,12 @@ describe("the device filter editor in German (#1163)", () => {
     setup("de");
     // Before the count arrives.
     expect(screen.getByText("Wählen Sie, welche Geräte installierte Anwendungen und Patch-Pläne beisteuern.")).toBeTruthy();
-    await screen.findByText("42 aktuelle Jamf-Macs entsprechen dem angewendeten Filter.");
+    await screen.findByText("42 aktuelle Macs entsprechen dem angewendeten Filter.");
     expect(screen.getByRole("region", { name: "Gerätefilter" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Gerätefilter" })).toBeTruthy();
-    expect(options("Jamf-Verbindung")).toEqual(["Alle Verbindungen", "Jamf"]);
+    expect(options("Verbindung")).toEqual(["Alle Verbindungen", "Jamf"]);
     // The words drawn above the list, which are not its first choice.
-    expect(screen.getByRole("combobox", { name: "Jamf-Verbindung" }).closest("label")!.textContent).toMatch(/^Jamf-Verbindung /);
+    expect(screen.getByRole("combobox", { name: "Verbindung" }).closest("label")!.textContent).toMatch(/^Verbindung /);
 
     const modes = within(screen.getByRole("group", { name: "Suchmodus" })).getAllByRole("button");
     expect(modes.map(mode => [mode.textContent, mode.getAttribute("aria-pressed")])).toEqual([["Erweiterte Suche", "true"], ["Im Stil smarter Gruppen", "false"]]);
@@ -155,7 +155,7 @@ describe("the device filter editor in German (#1163)", () => {
     expect(screen.getByRole("group", { name: "Hauptgruppe" })).toBeTruthy();
     expect(options("Hauptgruppe – Verknüpfung")).toEqual(["UND", "ODER"]);
     expect(screen.getByText("Alle in dieser Klammer")).toBeTruthy();
-    expect(screen.getByText("Alle aktuellen Jamf-Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.")).toBeTruthy();
+    expect(screen.getByText("Alle aktuellen Macs dieser Verbindung. Fügen Sie eine Bedingung hinzu, um den Filter einzugrenzen.")).toBeTruthy();
     expect(screen.getByText("0/20 Bedingungen · 1/10 Gruppen · angewendet")).toBeTruthy();
     for (const name of ["Bedingung hinzufügen", "Gruppe hinzufügen", "Gerätefilter anwenden", "Filter löschen"]) expect(button(name)).toBeTruthy();
 
@@ -190,10 +190,10 @@ describe("the device filter editor in German (#1163)", () => {
 
   it("counts conditions and groups in English as it did, and says which draft it is", async () => {
     setup();
-    await screen.findByText("42 current Jamf Macs match the applied filter.");
+    await screen.findByText("42 current Macs match the applied filter.");
     expect(screen.getByText("0/20 conditions · 1/10 groups · applied")).toBeTruthy();
-    expect(options("Jamf connection")).toEqual(["All connections", "Jamf"]);
-    expect(screen.getByRole("combobox", { name: "Jamf connection" }).closest("label")!.textContent).toMatch(/^Jamf connection /);
+    expect(options("Connection")).toEqual(["All connections", "Jamf"]);
+    expect(screen.getByRole("combobox", { name: "Connection" }).closest("label")!.textContent).toMatch(/^Connection /);
     fireEvent.click(button("Add condition"));
     fireEvent.click(button("Add group"));
     fireEvent.click(button("Remove condition 2.1"));
@@ -202,9 +202,9 @@ describe("the device filter editor in German (#1163)", () => {
 
   it("the rule rows use the page's language", async () => {
     setup("de");
-    await screen.findByText(/42 aktuelle Jamf-Macs/);
+    await screen.findByText(/42 aktuelle Macs/);
     fireEvent.click(screen.getByRole("button", { name: "Bedingung hinzufügen" }));
-    expect(options("Bedingung 1 – Feld")).toEqual(["Verwaltet", "Betreut", "Jamf-Gruppe", "Letzter Kontakt", "Letzte Inventur", "Erweiterungsattribut", "Standort", "Abteilungs-ID", "Gebäude-ID", "macOS-Version"]);
+    expect(options("Bedingung 1 – Feld")).toEqual(["Verwaltet", "Betreut", "Gruppe", "Letzter Kontakt", "Letzte Inventur", "Erweiterungsattribut", "Standort", "Abteilungs-ID", "Gebäude-ID", "macOS-Version"]);
     expect(options("Bedingung 1 – Vergleich")).toEqual(["ist", "ist unbekannt"]);
     expect(options("Bedingung 1 – Wert")).toEqual(["Ja", "Nein"]);
     expect(screen.getByRole("button", { name: "Bedingung 1 entfernen" }).textContent).toBe("Entfernen");
@@ -214,7 +214,7 @@ describe("the device filter editor in German (#1163)", () => {
     const saved = [{ name: "Pilot", scope: { match: "any", rules: [newRule()] } }];
     localStorage.setItem("looninspect.device-scopes.org.operator", JSON.stringify(saved));
     setup("de");
-    await screen.findByText(/42 aktuelle Jamf-Macs/);
+    await screen.findByText(/42 aktuelle Macs/);
     const alert = () => screen.getByRole("alert").textContent;
     const status = () => screen.getByRole("status").textContent;
     fireEvent.click(screen.getByText("Filter speichern oder als JSON ansehen"));
@@ -261,7 +261,7 @@ describe("the device filter editor in German (#1163)", () => {
 
   it("reads the AI proposal in German: the request, the wait, the result and a failure", async () => {
     setup("de");
-    await screen.findByText(/42 aktuelle Jamf-Macs/);
+    await screen.findByText(/42 aktuelle Macs/);
     fireEvent.click(screen.getByText("Gruppe mit KI vorschlagen"));
     expect(screen.getByText("Beschreiben Sie die Macs, die enthalten sein sollen. Die KI entwirft einen lokalen Filter zur Prüfung. Wenn Sie ihn anwenden, filtert er LoonInspect; in Jamf wird keine Gruppe angelegt.")).toBeTruthy();
     const question = await screen.findByLabelText("Vorgeschlagene Gerätegruppe beschreiben") as HTMLTextAreaElement;
@@ -327,10 +327,10 @@ describe("the device filter editor in German (#1163)", () => {
   });
 
   it.each([
-    ["en", 1, "1 current Jamf Mac matches the applied filter.", "1 Mac matched when proposed."],
-    ["en", 12345, "12,345 current Jamf Macs match the applied filter.", "12,345 Macs matched when proposed."],
-    ["de", 1, "1 aktueller Jamf-Mac entspricht dem angewendeten Filter.", "1 Mac entsprach dem Vorschlag, als er erstellt wurde."],
-    ["de", 12345, "12.345 aktuelle Jamf-Macs entsprechen dem angewendeten Filter.", "12.345 Macs entsprachen dem Vorschlag, als er erstellt wurde."],
+    ["en", 1, "1 current Mac matches the applied filter.", "1 Mac matched when proposed."],
+    ["en", 12345, "12,345 current Macs match the applied filter.", "12,345 Macs matched when proposed."],
+    ["de", 1, "1 aktueller Mac entspricht dem angewendeten Filter.", "1 Mac entsprach dem Vorschlag, als er erstellt wurde."],
+    ["de", 12345, "12.345 aktuelle Macs entsprechen dem angewendeten Filter.", "12.345 Macs entsprachen dem Vorschlag, als er erstellt wurde."],
   ] as const)("says one Mac in the singular and groups thousands by the app's language (%s, %i)", async (locale, devices, counted, matched) => {
     answer({ scope: { devices, connections: [], groups: [], attributes: [] },
       proposal: () => Promise.resolve({ outcome: "proposed", scope: defaultScope, detail: "", matchedDevices: devices, warnings: [], provider: "ollama", model: "Qwen" }) });
@@ -355,7 +355,7 @@ describe("the device filter editor in German (#1163)", () => {
   it("says a message it is showing again when the language changes", async () => {
     answer({ proposal: () => Promise.reject(new Error("timeout")) });
     setup();
-    await screen.findByText(/42 current Jamf Macs/);
+    await screen.findByText(/42 current Macs/);
     fireEvent.change(await screen.findByLabelText("Describe the proposed device group"), { target: { value: "Macs" } });
     fireEvent.click(screen.getByRole("button", { name: "Propose a group" }));
     await screen.findByText("The group proposal could not be read. Check the AI service or try a shorter request.");

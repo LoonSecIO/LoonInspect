@@ -32,7 +32,7 @@ from app.core.context import get_request_id
 from app.core.outbox import enqueue_event, enqueue_events
 from app.core.runs import event_time, get_run, run_meta
 from app.core.wire import ENVELOPE, envelope, instance_label
-from app.core.wire_vocabulary import DEPARTURE_EVENT_TYPE, RETURNED_EVENT_TYPE
+from app.core.wire_vocabulary import DEPARTURE_EVENT_TYPE, DEVICE_ID_KEYS, RETURNED_EVENT_TYPE, object_id_keys
 from app.models.schema import (
     Device,
     DeviceExtensionAttribute,
@@ -98,12 +98,21 @@ async def emit_census_events(db: AsyncSession, *, connection: MdmConnection, ver
             device_count=await _device_count(db, connection.id, row.subject_kind, row.subject_id),
             occurred_at=at,
             source=source,
-            device_meta=_object_device_meta(row.subject_id),
+            vendor=connection.provider,
+            device_meta=_object_device_meta(row.subject_id, connection.provider),
         )
         await enqueue_event(db, DEPARTURE_EVENT_TYPE, body, request_id=get_request_id())
     for row in verdict.returned:
         label, _seen = spans.get(row.subject_id, (None, None))
-        body = _returned_body(row, label=label, occurred_at=at, source=source, device_meta=_object_device_meta(row.subject_id))
+        body = _returned_body(
+            row,
+            label=label,
+            occurred_at=at,
+            source=source,
+            vendor=connection.provider,
+            device_meta=_object_device_meta(row.subject_id, connection.provider),
+            matched_by=MATCHED_BY_ID if connection.provider == "jamf" else None,
+        )
         await enqueue_event(db, RETURNED_EVENT_TYPE, body, request_id=get_request_id())
     return len(moved)
 
@@ -183,10 +192,11 @@ async def _emit_macs(
                     device_count=None,
                     occurred_at=at,
                     source=source,
+                    vendor=connection.provider,
                     state=state,
                     notice_day=DEPARTURE_TAIL_DAYS if state == STATE_REMOVED else row.notice_day,
                     host=hostname,
-                    device_meta=_mac_device_meta(device, subject_id=gone, pulled=False),
+                    device_meta=_mac_device_meta(device, subject_id=gone, pulled=False, vendor=connection.provider),
                 )
             )
         await enqueue_events(db, DEPARTURE_EVENT_TYPE, bodies, request_id=get_request_id())
@@ -212,10 +222,15 @@ async def _emit_mac_returns(
                     label=hostname,
                     occurred_at=at,
                     source=source,
+                    vendor=connection.provider,
                     host=hostname,
-                    matched_by=row.matched_by or MATCHED_BY_ID,
-                    prior_jamf_pro_id=row.prior_jamf_pro_id,
-                    device_meta=_mac_device_meta(device, subject_id=row.subject_id, pulled=True),
+                    # The row spells an ID match Jamf's way whichever MDM it is; the wire names the key the block carries.
+                    matched_by=DEVICE_ID_KEYS[connection.provider]
+                    if (row.matched_by or MATCHED_BY_ID) == MATCHED_BY_ID
+                    else row.matched_by,
+                    # `priorJamfProID` is a Jamf ID by name. An Addigy Mac back under a new agent ID is joined by serial.
+                    prior_jamf_pro_id=row.prior_jamf_pro_id if connection.provider == "jamf" else None,
+                    device_meta=_mac_device_meta(device, subject_id=row.subject_id, pulled=True, vendor=connection.provider),
                 )
             )
         await enqueue_events(db, RETURNED_EVENT_TYPE, bodies, request_id=get_request_id())
@@ -234,6 +249,7 @@ def _departure_body(
     state: str = STATE_DEPARTED,
     notice_day: int = OBJECT_NOTICE_DAY,
     host: str | None = None,
+    vendor: str = "jamf",
 ) -> dict:
     """4.3's body, which is 4.4's with a different `subjectKind`, written in the ruled order
     and delivered in it — `ordered_event_keys` keeps a family's own keys in their relative
@@ -259,6 +275,7 @@ def _departure_body(
         occurred_at=occurred_at,
         host=host,
         source=source,
+        vendor=vendor,
     )
 
 
@@ -270,8 +287,9 @@ def _returned_body(
     source: str | None,
     device_meta: dict[str, object],
     host: str | None = None,
-    matched_by: str = MATCHED_BY_ID,
+    matched_by: str | None = MATCHED_BY_ID,
     prior_jamf_pro_id: str | None = None,
+    vendor: str = "jamf",
 ) -> dict:
     """4.6's body: the departure it closes, named exactly, so a subject that departs, returns,
     departs and returns again yields four events that join with no "most recent open departure"
@@ -295,35 +313,39 @@ def _returned_body(
         occurred_at=occurred_at,
         host=host,
         source=source,
+        vendor=vendor,
     )
 
 
-def _delivered(body: dict[str, object | None], *, occurred_at: datetime, host: str | None, source: str | None) -> dict:
+def _delivered(
+    body: dict[str, object | None], *, occurred_at: datetime, host: str | None, source: str | None, vendor: str
+) -> dict:
     """Nulls dropped, then the envelope — the one rule `_event_payload` applies (#308). `host`
     is absent for an object, as it is for a `computer_group` change: "Sonoma 14.6 rollout"
     shipped as a host would invent Macs and corrupt every `dc(host)` in the index. `time` is
     `event_time(occurredAt)`, the one back-dating rule, so a sweep's departures sit at its window."""
     payload = {key: value for key, value in body.items() if value is not None}
-    payload[ENVELOPE] = envelope(occurred_at=event_time(occurred_at), host=host, source=source)
+    payload[ENVELOPE] = envelope(occurred_at=event_time(occurred_at), host=host, source=source, vendor=vendor)
     return payload
 
 
-def _object_device_meta(subject_id: str) -> dict[str, object]:
+def _object_device_meta(subject_id: str, vendor: str = "jamf", *, mac: bool = False) -> dict[str, object]:
     """#189's block, degrading by subject kind exactly as `_change_device_meta` degrades it:
-    an object takes the run half plus `jamfProID` — its own id — plus `schemaVersion`, and no
+    an object takes the run half plus its own id (`object_id_keys`) plus `schemaVersion`, and no
     `hostName` or `serialNumber`, because an absent identity is recoverable where an invented
     one is not. No `eventID` on either of its two events (4.2): a census of all is not a pull of one."""
-    meta = {**run_meta(), "jamfProID": subject_id, "schemaVersion": WIRE_SCHEMA_VERSION}
+    identity = {DEVICE_ID_KEYS[vendor]: subject_id} if mac else object_id_keys(vendor, subject_id)
+    meta = {**run_meta(), **identity, "schemaVersion": WIRE_SCHEMA_VERSION}
     return {key: value for key, value in meta.items() if value is not None}
 
 
-def _mac_device_meta(device: Device | None, *, subject_id: str, pulled: bool) -> dict[str, object]:
+def _mac_device_meta(device: Device | None, *, subject_id: str, pulled: bool, vendor: str = "jamf") -> dict[str, object]:
     """A Mac's WHOLE block as the `Device` row last knew it (4.2), from the one builder the inventory family uses,
     so a departure and that Mac's last `device.inventory` cannot disagree about eleven keys. Imported at call time:
     `mdm.service` imports this module. `eventID` names a pull, so a departure drops it and a return keeps it; a Mac
     with no `Device` row takes the object block."""
     if device is None:
-        return _object_device_meta(subject_id)
+        return _object_device_meta(subject_id, vendor, mac=True)
     from app.mdm.service import _device_meta
 
     meta = _device_meta(device)

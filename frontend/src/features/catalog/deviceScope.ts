@@ -14,7 +14,7 @@ export function scopeJson(scope: DeviceScope | string): string {
   return JSON.stringify(scope, (key, value) => value === scopeDefaults[key] ? undefined : value);
 }
 export const defaultScope: DeviceScope = { match: "all", rules: [] };
-export const scopeFields: [ScopeField, string][] = [["managed", "Managed"], ["supervised", "Supervised"], ["group", "Jamf group"], ["contact", "Last contact"],
+export const scopeFields: [ScopeField, string][] = [["managed", "Managed"], ["supervised", "Supervised"], ["group", "Group"], ["contact", "Last contact"],
   ["inventory", "Last inventory"], ["ea", "Extension attribute"], ["site", "Site"], ["department", "Department ID"],
   ["building", "Building ID"], ["os_version", "macOS version"], ["attribute", "Attribute"]];
 export const comparisonLabels: Record<ScopeOperator, string> = {
