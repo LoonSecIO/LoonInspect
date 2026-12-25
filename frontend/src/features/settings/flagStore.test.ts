@@ -90,11 +90,51 @@ describe("the flag set", () => {
   it("a second read starts at loading, not at the last account's answer", async () => {
     listFeatureFlags.mockResolvedValue([flag(AI, true)]);
     await store().load();
-    // Signing out and back in mounts the layout again on a store that still holds the
-    // previous answer; the set stands until the new one lands, but `read` may not.
+    // A read again within one session: the set stands until the new answer lands, so the
+    // sidebar does not empty and refill, but `read` may not. Nothing stands across a
+    // sign-out: the layout forgets the set when the account leaves.
     listFeatureFlags.mockReturnValue(new Promise<FeatureFlag[]>(() => {}));
     void store().load();
     expect([store().read, store().enabled.has(AI)]).toEqual(["loading", true]);
+  });
+
+  it("forgets the account that left, and takes nothing that was still out for it", async () => {
+    listFeatureFlags.mockResolvedValue([flag(AI, true)]);
+    await store().load();
+    store().forget();
+    expect([store().read, store().enabled.size]).toEqual(["loading", 0]);
+
+    // A listing out when the account left, whether it answers or fails.
+    for (const last of [Promise.resolve([flag(AI, true)]), Promise.reject(new Error("no answer"))]) {
+      listFeatureFlags.mockReturnValue(last);
+      const reading = store().load();
+      store().forget();
+      await reading;
+      expect([store().read, store().enabled.size]).toEqual(["loading", 0]);
+    }
+
+    // And a toggle the server confirms only after the person who pressed it has signed out.
+    store().apply(flag(AI, true));
+    expect([store().read, store().enabled.size]).toEqual(["loading", 0]);
+
+    // The next account's own listing is read as on a page load.
+    listFeatureFlags.mockResolvedValue([flag("other", true)]);
+    await store().load();
+    expect([store().read, ...store().enabled]).toEqual(["read", "other"]);
+  });
+
+  it("folds in the last account's late toggle once the next account's own read has started", async () => {
+    listFeatureFlags.mockResolvedValue([flag(AI, false), flag("other", false)]);
+    await store().load();
+    store().forget();
+    // Confirmed while the next account's listing is out, then after it has answered. Either way
+    // it lands: a switch belongs to the organization, not to the account that pressed it.
+    const reading = store().load();
+    store().apply(flag(AI, true));
+    await reading;
+    expect([store().read, ...store().enabled]).toEqual(["read", AI]);
+    store().apply(flag("other", true));
+    expect([...store().enabled]).toEqual([AI, "other"]);
   });
 
   it("a read that failed is its own state, and holds no keys", async () => {

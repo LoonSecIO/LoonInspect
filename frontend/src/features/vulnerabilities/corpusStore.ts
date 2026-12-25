@@ -32,24 +32,37 @@ interface CorpusStore {
    *  selector that built a new Set per render would hand React a new snapshot every time. */
   answering: ReadonlySet<string>;
   load: () => Promise<void>;
+  /** Back to what a page load gives, when the account it was read for leaves
+   *  (`NavigationProvider`). An answer still out then is dropped. */
+  forget: () => void;
 }
 
 function answered(read: CorpusRead, corpusAsOf: string | null) {
   return { read, corpusAsOf, answering: answeringKeys(read, corpusAsOf) };
 }
 
+/** Which account's session the contents belong to, as `attentionStore` counts it: bumped by
+ *  `forget`, and read back by a `load` once its answer is in. */
+let generation = 0;
+
 export const useCorpusStore = create<CorpusStore>((set) => ({
   ...answered("loading", null),
 
   async load() {
+    const mine = generation;
     set(answered("loading", null));
     try {
       const status = await apiRequest<{ corpusAsOf: string | null }>("/vulnerabilities/status");
-      set(answered("read", status.corpusAsOf));
+      if (mine === generation) set(answered("read", status.corpusAsOf));
     } catch {
       // Never throws: the failure is a state, and it keeps the entry hidden exactly as a
       // corpus that is genuinely silent does — without ever calling it silent.
-      set(answered("failed", null));
+      if (mine === generation) set(answered("failed", null));
     }
+  },
+
+  forget() {
+    generation += 1;
+    set(answered("loading", null));
   }
 }));
