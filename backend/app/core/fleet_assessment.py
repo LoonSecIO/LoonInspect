@@ -43,7 +43,7 @@ from app.core.content_keys import app_full_key
 from app.core.patch_plans import release_order
 from app.core.vuln import AssessedBuild, VulnCorpus
 from app.core.vuln_answer import stored_corpus
-from app.core.vuln_names import answering_keys
+from app.core.vuln_names import answering_key
 from app.core.vuln_read import corpus_as_of
 from app.core.vuln_versions import _assessed
 from app.mdm.patch import policy
@@ -190,10 +190,11 @@ async def _answers(db: AsyncSession, targets: Mapping[str, tuple[str, str]], sig
     columns = {"key_full": keys, "bundle_id": [targets[key][0] for key in keys], "version": [targets[key][1] for key in keys]}
     arrays = (bindparam(name, values, type_=ARRAY(String)) for name, values in columns.items())
     names = func.unnest(*arrays).table_valued(*columns).render_derived()
-    asked = select(names.c.key_full.label("id"), *names.c, true().label("by_build")).subquery()
-    answering = answering_keys(asked, row, matching)
+    answering = answering_key(row, matching, key_full=names.c.key_full, bundle_id=names.c.bundle_id, version=names.c.version)
     query = (
-        select(answering.c.id, row.counts, row.oldest_published, row.ids, row.truncated)
+        select(names.c.key_full, row.counts, row.oldest_published, row.ids, row.truncated)
+        .select_from(names)
+        .join(answering, true())
         .join(row, matching(row, answering.c.key_full))
         .where(same_release)
     )

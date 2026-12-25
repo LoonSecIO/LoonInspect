@@ -54,7 +54,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, delete, null, or_, select, update
+from sqlalchemy import and_, case, delete, null, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -65,7 +65,7 @@ from app.core.content_keys import app_full_key
 from app.core.tenant_jobs import operational_tenant_ids, tenant_job
 from app.core.vuln_answer import VULN_ANSWER_COLUMNS
 from app.core.vuln_library import loaded_epoch_signature, read_tenant_tier
-from app.core.vuln_names import answering_keys
+from app.core.vuln_names import answering_key
 from app.mdm.patch.matching import CATALOG_PROBE_INTERVAL, Catalog, TitleMatch, load_catalog, match_app, summarize
 from app.mdm.patch.requirements import Facts, jamf_platform_name
 from app.models.schema import (
@@ -227,20 +227,12 @@ async def judge_vuln(
         target = aliased(row_type)
         by_build = and_(AppCatalogEntry.platform == "macos", AppCatalogEntry.short_version.is_(None))
 
-        def keys(asker, key, version):
-            asked = select(
-                asker.id.label("id"),
-                key.label("key_full"),
-                AppCatalogEntry.bundle_id.label("bundle_id"),
-                version.label("version"),
-                by_build.label("by_build"),
-            )
-            if asker is not AppCatalogEntry:
-                asked = asked.join(AppCatalogEntry, AppCatalogEntry.id == asker.app_catalog_id)
-            return answering_keys(asked.where(scope).subquery(), row_type, matching)
+        def answering(key, version):
+            build = {"bundle_id": AppCatalogEntry.bundle_id, "version": version, "by_build": by_build}
+            return answering_key(row_type, matching, key_full=key, **build)
 
-        installed_key = keys(AppCatalogEntry, AppCatalogEntry.key_full, AppCatalogEntry.version)
-        target_key = keys(AppCatalogEntry, AppCatalogEntry.vuln_target_key, AppCatalogEntry.latest_version)
+        installed_key = answering(AppCatalogEntry.key_full, AppCatalogEntry.version)
+        target_key = answering(AppCatalogEntry.vuln_target_key, AppCatalogEntry.latest_version)
         # `vuln_target_version` is the record of WHICH release this pass looked up, so it may
         # only be written where a lookup happened — hence the `case` rather than the column.
         # The two clocks make the difference a real state and not a theoretical one: the key
@@ -270,12 +262,14 @@ async def judge_vuln(
                 target.truncated.label("target_truncated"),
             )
             .select_from(AppCatalogEntry)
-            .outerjoin(installed_key, installed_key.c.id == AppCatalogEntry.id)
+            .outerjoin(installed_key, true())
             .outerjoin(row_type, matching(row_type, installed_key.c.key_full))
-            .outerjoin(target_key, target_key.c.id == AppCatalogEntry.id)
+            .outerjoin(target_key, true())
             .outerjoin(target, matching(target, target_key.c.key_full))
             .where(scope)
-            .subquery()
+            # Worked out once and then joined to the rows it updates, whatever the planner expects.
+            .cte("judged_builds")
+            .prefix_with("MATERIALIZED")
         )
         stmt = (
             update(AppCatalogEntry)
@@ -309,7 +303,7 @@ async def judge_vuln(
             .values(**dict.fromkeys([name for name in VULN_ANSWER_COLUMNS if name.startswith("vuln_target_")], None))
         )
     else:
-        title_key = keys(match, match.vuln_target_key, match.latest_version)
+        title_key = answering(match.vuln_target_key, match.latest_version)
         target_rows = (
             select(
                 match.id.label("id"),
@@ -321,10 +315,11 @@ async def judge_vuln(
             )
             .select_from(match)
             .join(AppCatalogEntry, AppCatalogEntry.id == match.app_catalog_id)
-            .outerjoin(title_key, title_key.c.id == match.id)
+            .outerjoin(title_key, true())
             .outerjoin(row_type, matching(row_type, title_key.c.key_full))
             .where(scope)
-            .subquery()
+            .cte("judged_targets")
+            .prefix_with("MATERIALIZED")
         )
         titles = (
             update(match)

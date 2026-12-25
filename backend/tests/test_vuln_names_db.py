@@ -8,13 +8,14 @@ is, where it must still read `unknown_app`.
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event, func, insert, select, text, update
 
 from app.catalog.service import _repair_answer_copies, judge_vuln, refresh_tenant
 from app.core.content_keys import app_full_key
+from app.core.database import engine
 from app.core.vuln_library import load_epoch_if_new
 from app.core.vuln_selection import record_acquisition, selected_signature
-from app.models.schema import AppCatalogEntry, AppCatalogTitleMatch, AppCatalogVersion, InstalledApp
+from app.models.schema import AppCatalogEntry, AppCatalogTitleMatch, AppCatalogVersion, InstalledApp, VulnLibraryRow
 from tests.test_vuln_answer_db import (  # noqa: F401
     HERE,
     NOW,
@@ -94,9 +95,9 @@ async def test_a_renamed_copy_keeps_the_answer_its_build_has(db, fleet) -> None:
     assert (await _block(db, device, COPY_BUILD)).counts.total == 17
     line = await _update(db, device, COPY_BUILD)
     assert (line.assessment, line.closes, line.opens) == ("covered", 17, 0)
-    match = AppCatalogTitleMatch  # And each named title's own line (#526).
-    titles = select(match.vuln_target_assessment).where(match.app_catalog_id == entry.id, match.title_id == TARGET_TITLE_ID)
-    assert await db.scalar(titles) == "covered"
+    match = AppCatalogTitleMatch  # And each named title's own line (#526), about the update and not the installed build.
+    titles = select(match.vuln_target_counts).where(match.app_catalog_id == entry.id, match.title_id == TARGET_TITLE_ID)
+    assert await db.scalar(titles) == CLEAN["counts"]
 
 
 async def test_a_target_nobody_formed_a_key_for_is_not_answered_by_name(db, fleet) -> None:  # noqa: F811
@@ -236,6 +237,56 @@ async def test_a_changed_answer_under_an_unmoved_epoch_reaches_every_mac(db, fle
     await db.commit()
     assert await totals() == [0, 0, 0]
     assert await _repair_answer_copies(db, now=NOW) == 0
+
+
+async def test_a_wrong_row_estimate_does_not_multiply_the_work(db, fleet) -> None:  # noqa: F811
+    """The statistics say no build is due and a thousand are, as when a release has just moved. The first version of
+    this lookup nested joins of the builds to themselves there, and ran out two timeouts in the suite over 95 builds.
+    Rows handled, not seconds: a count is the same on a laptop and in CI. Nothing here is committed."""
+    await _with_titles(db)
+    signature = await _epoch_with_target(db, None)
+    builds = 1000
+    await db.execute(
+        insert(AppCatalogEntry),
+        [
+            {"name": f"App {n}.app", "bundle_id": f"org.example.n{n}", "version": "1", "platform": "macos"}
+            | {"app_hash": f"names-{n}", "version_hash": f"names-{n}", "key_title": f"names-{n}", "key_full": f"names-{n}"}
+            | {"first_seen_at": NOW, "last_seen_at": NOW, "vuln_signature": signature}
+            for n in range(builds)
+        ],
+    )
+    listed = {"title_id": TARGET_TITLE_ID, "title_name": "App", "version": "1"}
+    names = [{"app_name": "App.app", "bundle_id": f"org.example.n{n}", "key_full": f"listed-{n}"} | listed for n in range(builds)]
+    await db.execute(insert(AppCatalogVersion), names)
+    answers = {"ids": HERE, "counts": CLEAN["counts"], "oldest_published": CLEAN["oldest_published"], "truncated": False}
+    await db.execute(insert(VulnLibraryRow), [{"key_full": f"listed-{n}"} | answers for n in range(builds)])
+    for table in ("app_catalog", "app_catalog_versions", "vuln_library_rows"):
+        await db.execute(text(f"ANALYZE {table}"))
+    await db.execute(update(AppCatalogEntry).values(vuln_signature="earlier").execution_options(synchronize_session=False))
+    sent: list[tuple] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        sent.append((statement, parameters))
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with db.begin_nested() as judged_once:
+            assert await judge_vuln(db, None, now=NOW) >= builds
+            answered = AppCatalogEntry.vuln_assessment == "covered", AppCatalogEntry.app_hash.like("names-%")
+            assert await db.scalar(select(func.count()).select_from(AppCatalogEntry).where(*answered)) == builds
+            await judged_once.rollback()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    ((statement, parameters),) = [one for one in sent if "vuln_library_rows" in one[0]]
+    driver = (await (await db.connection()).get_raw_connection()).driver_connection
+    plan = (await driver.fetchval(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", *parameters))[0]["Plan"]
+    await db.rollback()
+
+    def handled(node: dict) -> float:
+        rows = sum(node.get(name, 0) for name in ("Actual Rows", "Rows Removed by Join Filter", "Rows Removed by Filter"))
+        return rows * node["Actual Loops"] + sum(handled(child) for child in node.get("Plans", ()))
+
+    assert handled(plan) <= 100 * builds, f"{handled(plan):,.0f} rows handled to judge {builds}"
 
 
 async def test_a_retained_release_answers_a_renamed_copy_from_its_own_rows(db, selected) -> None:  # noqa: F811
