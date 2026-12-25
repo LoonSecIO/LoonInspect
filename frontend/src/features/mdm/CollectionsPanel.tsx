@@ -63,6 +63,8 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
   const [rows, setRows] = useState<Collection[]>([]);
   const [loading, setLoading] = useState(true);
   const [formMode, setFormMode] = useState<FormMode>("closed");
+  // A save on its way: Edit waits for the answer, which is about the form that sent it.
+  const [saving, setSaving] = useState(false);
   // The webhook row whose setup panel is open (#406) — under its row, like the run panel.
   const [setupOpenId, setSetupOpenId] = useState<number | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
@@ -248,8 +250,11 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
 
       {formMode !== "closed" && (
         <CollectionForm
+          // A form reads its row once, when it opens, so each row gets a form of its own (#1348).
+          key={formMode}
           connectionId={connection.id}
           collection={editing}
+          onSaving={setSaving}
           onSaved={() => {
             setFormMode("closed");
             refresh();
@@ -357,7 +362,7 @@ export function CollectionsPanel({ connection, onConnectionChanged }: Collection
                                 {row.enabled ? tc.disable : tc.enable}
                               </Button>
                             )}
-                            <Button variant="outline" size="sm" onClick={() => setFormMode(row.id)}>
+                            <Button variant="outline" size="sm" disabled={saving} onClick={() => setFormMode(row.id)}>
                               {tc.edit}
                             </Button>
                             <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(row.id)}>
@@ -394,9 +399,11 @@ interface CollectionFormProps {
   collection?: Collection;
   onSaved: () => void;
   onCancel: () => void;
+  /** Told when a save is sent and when it is answered: until then no other form may take this one's place. */
+  onSaving: (saving: boolean) => void;
 }
 
-function CollectionForm({ connectionId, collection, onSaved, onCancel }: CollectionFormProps) {
+function CollectionForm({ connectionId, collection, onSaved, onCancel, onSaving }: CollectionFormProps) {
   const { t } = useLocale();
   const tf = t.collections.form;
   const tc = t.collections;
@@ -450,6 +457,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel }: Collect
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setSubmitting(true);
+    onSaving(true);
     setError(null);
     const input: CollectionInput = {
       name,
@@ -477,6 +485,7 @@ function CollectionForm({ connectionId, collection, onSaved, onCancel }: Collect
       setError(caught instanceof ApiError && caught.detail ? caught.detail : tf.error);
     } finally {
       setSubmitting(false);
+      onSaving(false);
     }
   }
 
