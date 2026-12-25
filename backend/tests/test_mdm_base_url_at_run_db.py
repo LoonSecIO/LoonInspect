@@ -194,6 +194,39 @@ async def test_sync_now_still_raises_every_ordinary_failure(
     assert kinds == lasting * 2 and await _alarms(db, lab.id) == alarms
 
 
+@pytest.mark.parametrize("problem", ["the base url", "the credential"])
+async def test_update_this_device_shares_the_days_one_alarm(admin, db, jamf, lab, problem: str) -> None:
+    """Pressed again and again, beside the schedule and Sync now. It says what they say, or the day's alarm is not found."""
+    from app.models.schema import MdmConnection
+
+    if problem == "the credential":
+        connection = await db.get(MdmConnection, lab.id)
+        connection.base_url, connection.credentials_encrypted = "https://jamf.example.com", json.dumps({})
+        await db.commit()
+    shown = (await admin.get(lab.url)).json()["credentialProblem"]
+    for _ in range(3):
+        answer = await admin.post(f"/api/devices/{lab.device_id}/refresh")
+        assert (answer.status_code, answer.json()["detail"]) == (409, shown)
+    await _collect(db, lab.id, "device_sweep")
+    assert (await admin.post(f"{lab.url}/sync")).status_code == 202
+
+    assert await _refused_runs(db, lab.id) == [shown] * 5 and jamf.requests == []
+    assert await _alarms(db, lab.id) == 1
+
+
+async def test_update_this_device_still_raises_every_ordinary_failure(admin, db, jamf, lab, monkeypatch) -> None:
+    from app.models.schema import Device
+
+    monkeypatch.setattr(settings, "allow_insecure_mdm_base_url", True)
+    external_id = (await db.get(Device, lab.device_id)).external_id
+    for _ in range(2):
+        jamf.transient.append((f"computers-inventory-detail/{external_id}", 404, {}))
+        assert (await admin.post(f"/api/devices/{lab.device_id}/refresh")).status_code == 502
+    errors = await _refused_runs(db, lab.id)
+    assert len(errors) == 2 and errors[0] == errors[1], "the same words twice"
+    assert await _alarms(db, lab.id) == 2, "and Jamf may answer the next press, so neither is held back"
+
+
 async def test_either_way_out_clears_the_row_and_the_next_run_works(admin, db, jamf, lab, monkeypatch) -> None:
     """The two fixes docs/troubleshooting.md §12 gives: the setting back on, or the URL moved to https."""
     from app.mdm.collections import run_enabled_collections
