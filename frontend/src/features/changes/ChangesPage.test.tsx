@@ -146,7 +146,7 @@ describe("Changes deterministic filters", () => {
     fireEvent.change(screen.getByLabelText("Changed field"), { target: { value: "version" } });
     fireEvent.change(screen.getByLabelText("Changed to exactly"), { target: { value: "27.2.1" } });
     fireEvent.change(screen.getByLabelText("Connection ID"), { target: { value: "7" } });
-    fireEvent.change(screen.getByLabelText("Managed by Jamf"), { target: { value: "false" } });
+    fireEvent.change(screen.getByLabelText("Managed by MDM"), { target: { value: "false" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply field, time and device filters" }));
     await screen.findByText("51 matching changes · 3 distinct devices");
     expect(vi.mocked(listChanges).mock.calls.at(-1)![0]).toMatchObject({ changedTo: "27.2.1", connectionId: 7, managed: "false" });

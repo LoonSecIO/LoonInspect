@@ -167,6 +167,15 @@ connection is an operator turning a source off, a departure is Jamf saying the M
 Narrowing those helpers to active connections is a second, separate redefinition of five
 key families, and nothing here rules it.
 
+**Retired connections (#1361, 2026-12-24).** `gone_for_good()` has a second way to be true: the Mac's connection was
+retired at or before the instant asked about. So every key above drops a retired connection's Macs from the first
+capture after it, and a capture as of an earlier instant still counts them. This is not the active-connection filter
+ruled out above. Deactivating is an operator turning a source off, and its Macs are still the fleet. Retiring says
+the fleet has left that source, which is the end of a move to another MDM: counting its Macs would count each moved
+Mac twice. No capture written before it could hold a retired connection, so no series changes under itself, the
+same argument #183 makes. `devices.departed_24h` does not count them: it counts Macs on active connections, and a
+retired one is inactive. Reconnecting puts them back from the next capture.
+
 **Captures taken before 2026-09-16 count deleted Macs** — the gap is closed, and the tape it
 left is permanent. The predicate activated with #476 on the day it was ruled; before that
 `last_seen_at` was the only evidence of absence and no key read it, so every key above counted

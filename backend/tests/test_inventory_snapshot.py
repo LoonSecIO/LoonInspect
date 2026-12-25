@@ -151,6 +151,7 @@ def _rows(
 
 def _device(raw: dict) -> Device:
     return Device(
+        mdm_provider="jamf",
         external_id=str(raw["id"]),
         # The ID space the id lives in (#233): part of `eventID`'s name since #234.
         platform="macos",

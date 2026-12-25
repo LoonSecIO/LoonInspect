@@ -36,7 +36,7 @@ from app.core.egress import BlockedDestinationUrl, refuse_destination_resolution
 from app.core.hec_fanout import fan_out
 from app.core.outbound_errors import deadline_failure, http_failure, transport_failure
 from app.core.scheduling import Schedule, next_due
-from app.core.wire import ENVELOPE, hec_event
+from app.core.wire import ENVELOPE, hec_event, vendor_of
 from app.core.wire_vocabulary import (
     ASSERTION_EVENT_TYPES,
     ASSERTION_SOURCETYPE,
@@ -253,7 +253,7 @@ def _build_headers(destination: Destination) -> dict[str, str]:
     return headers
 
 
-def _single_event_sourcetype(payload: Mapping[str, object]) -> str | None:
+def _single_event_sourcetype(payload: Mapping[str, object], *, vendor: str = "jamf") -> str | None:
     """The string one single-event payload is stamped with on Splunk, or None.
 
     Decided by `app.core.wire_vocabulary` and stamped here — #222's rule, "`sourcetype`
@@ -295,7 +295,7 @@ def _single_event_sourcetype(payload: Mapping[str, object]) -> str | None:
         return DELTA_SOURCETYPE
     if event in DEPARTURE_EVENT_TYPES:
         return DEPARTURE_SOURCETYPE
-    return change_sourcetype(event, subject_kind=payload.get("subjectKind"), section=payload.get("section"))
+    return change_sourcetype(event, subject_kind=payload.get("subjectKind"), section=payload.get("section"), vendor=vendor)
 
 
 def hec_events(payload: Mapping[str, object]) -> list[dict[str, object]]:
@@ -319,7 +319,8 @@ def hec_events(payload: Mapping[str, object]) -> list[dict[str, object]]:
     # `ordered_event_keys` here and not inside `hec_event`: the fan-out builds its own
     # layout key by key and is already right, so ordering there would be a second pass
     # over N sub-events to reach the order they were constructed in (#286).
-    return [hec_event(ordered_event_keys(body), hints, sourcetype=_single_event_sourcetype(body))]
+    sourcetype = _single_event_sourcetype(body, vendor=vendor_of(hints))
+    return [hec_event(ordered_event_keys(body), hints, sourcetype=sourcetype)]
 
 
 def _build_body(destination: Destination, payload: dict) -> dict:

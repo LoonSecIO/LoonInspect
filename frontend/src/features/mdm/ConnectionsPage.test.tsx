@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createConnection, listConnections, updateConnection } from "@/features/mdm/api";
-import type { MdmConnection } from "@/features/mdm/types";
+import { ApiError } from "@/config/api";
+import { createConnection, deleteConnection, getProviders, listConnections, retireConnection, updateConnection } from "@/features/mdm/api";
+import type { MdmConnection, ProviderInfo } from "@/features/mdm/types";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ConnectionsPage } from "./ConnectionsPage";
@@ -13,17 +14,20 @@ const may = vi.hoisted(() => ({ write: false }));
 vi.mock("@/features/mdm/api", () => ({
   listConnections: vi.fn(),
   listSyncStatus: async () => [{ mdmConnectionId: 1, status: "idle", lastSyncAt, deviceCount: 3 }],
-  getProviders: async () => [{ provider: "jamf", credentialFields: [{ key: "clientSecret", label: "Client secret", secret: true }], requiredPrivileges: [] }],
+  getProviders: vi.fn(),
   createConnection: vi.fn(),
-  updateConnection: vi.fn()
+  updateConnection: vi.fn(),
+  retireConnection: vi.fn(),
+  deleteConnection: vi.fn()
 }));
-vi.mock("@/features/mdm/CollectionsPanel", () => ({ CollectionsPanel: () => null }));
+vi.mock("@/features/mdm/CollectionsPanel", () => ({ CollectionsPanel: ({ connection }: { connection: MdmConnection }) => <p>{`Collections of ${connection.name}`}</p> }));
 vi.mock("@/features/auth/store", () => ({ useHasPermission: () => may.write }));
 const row = (id: number, name: string) => ({
   id, name, provider: "jamf", baseUrl: `https://${name.toLowerCase()}.example`, isActive: true, credentialFieldsSet: ["clientSecret"], sweepPageSize: id * 100
 }) as unknown as MdmConnection;
-beforeEach(() => { may.write = false; vi.mocked(listConnections).mockResolvedValue([row(1, "Berlin"), row(2, "Chicago")]); });
-afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.mocked(createConnection).mockReset(); vi.mocked(updateConnection).mockReset(); });
+const providers: ProviderInfo[] = [{ provider: "jamf", credentialFields: [{ key: "clientSecret", label: "Client secret", secret: true }], requiredPrivileges: [] }];
+beforeEach(() => { vi.mocked(getProviders).mockResolvedValue(providers); may.write = false; vi.mocked(listConnections).mockResolvedValue([row(1, "Berlin"), row(2, "Chicago")]); });
+afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.mocked(createConnection).mockReset(); vi.mocked(updateConnection).mockReset(); vi.mocked(retireConnection).mockReset(); vi.mocked(deleteConnection).mockReset(); });
 
 it.each(["en", "de"])("dates a connection's last sync in %s", async locale => {
   localStorage.setItem("locale", locale);
@@ -110,4 +114,77 @@ it("leaves Edit free after a save this form refused itself, without asking the s
   expect(screen.getByText(words.baseUrlChangeNeedsSecret("Client secret"))).toBeTruthy();
   expect(updateConnection).not.toHaveBeenCalled();
   expect(edits().map((each) => each.disabled)).toEqual([false, false]);
+});
+
+const retiredAt = "2026-12-24T12:00:00Z";
+const retired = { ...row(1, "Berlin"), isActive: false, retiredAt, credentialFieldsSet: [] } as MdmConnection;
+
+it("retires a connection only after saying what goes and what stays", async () => {
+  await open();
+  expect(screen.getByText("Collections of Berlin")).toBeTruthy();
+  await press(screen.getAllByRole("button", { name: settings.retire })[0]);
+  expect(retireConnection).not.toHaveBeenCalled();
+  const question = screen.getByText(settings.retireConfirm("Berlin"));
+  vi.mocked(retireConnection).mockResolvedValue(retired);
+  vi.mocked(listConnections).mockResolvedValue([retired, row(2, "Chicago")]);
+  await press(within(question.parentElement!).getByRole("button", { name: settings.retire }));
+  expect(retireConnection).toHaveBeenCalledExactlyOnceWith(1);
+  expect(deleteConnection).not.toHaveBeenCalled();
+  // Retired, the row keeps its report, offers the way back, and asks for nothing that would contact the MDM.
+  const line = screen.getByText("Berlin").closest("tr")!;
+  expect(within(line).getByText(settings.retired(new Date(retiredAt).toLocaleDateString("en")))).toBeTruthy();
+  const names = within(line).getAllByRole("button").map((each) => each.textContent);
+  expect(names).toEqual([settings.reconnect, settings.delete]);
+  expect(within(line).getByRole("link", { name: settings.evidenceReport })).toBeTruthy();
+  expect(screen.queryByText("Collections of Berlin")).toBeNull();
+});
+
+it.each([
+  ["the server's reason when it gave one", new ApiError(409, "A sync is running on this connection."), "A sync is running on this connection."],
+  ["its own when it did not", new ApiError(500, null), settings.errorRetiring]
+])("says why a connection was not retired: %s", async (_what, refusal, said) => {
+  await open();
+  await press(screen.getAllByRole("button", { name: settings.retire })[0]);
+  vi.mocked(retireConnection).mockRejectedValue(refusal);
+  await press(within(screen.getByText(settings.retireConfirm("Berlin")).parentElement!).getByRole("button", { name: settings.retire }));
+  expect(screen.getByRole("alert").textContent).toBe(said);
+});
+
+it("points at Retire from Delete, except on a connection that already is", async () => {
+  vi.mocked(listConnections).mockResolvedValue([retired, row(2, "Chicago")]);
+  await open();
+  const deletes = () => screen.getAllByRole("button", { name: settings.delete });
+  await press(deletes()[1]);
+  expect(screen.getByText(settings.deleteConfirm("Chicago", false)).textContent).toContain("retire it instead");
+  await press(button(settings.cancel));
+  await press(deletes()[0]);
+  expect(screen.getByText(settings.deleteConfirm("Berlin", true)).textContent).not.toContain("retire it instead");
+});
+
+it("reconnects with every credential and not without", async () => {
+  vi.mocked(listConnections).mockResolvedValue([retired]);
+  await open();
+  await press(button(settings.reconnect));
+  expect(screen.getByText(words.reconnectHelp(new Date(retiredAt).toLocaleDateString("en")))).toBeTruthy();
+  await press(button(words.saveChanges));
+  expect(updateConnection).not.toHaveBeenCalled();
+  expect(screen.getByText(words.reconnectNeedsCredentials("Client secret"))).toBeTruthy();
+  type(secret(), "fresh");
+  vi.mocked(updateConnection).mockResolvedValue(row(1, "Berlin"));
+  await press(button(words.saveChanges));
+  expect(vi.mocked(updateConnection).mock.calls[0]).toMatchObject([1, { credentials: { clientSecret: "fresh" } }]);
+});
+
+it.each([
+  ["were refused", () => Promise.reject(new ApiError(500, null)), words.fieldsLoadFailed],
+  ["have not come", () => new Promise<ProviderInfo[]>(() => undefined), words.loadingFields]
+])("sends no reconnect while the credential fields %s", async (_what, answer, said) => {
+  vi.mocked(getProviders).mockImplementation(answer);
+  vi.mocked(listConnections).mockResolvedValue([retired]);
+  await open();
+  await press(button(settings.reconnect));
+  const before = screen.getAllByText(said).length;
+  await press(button(words.saveChanges));
+  expect(updateConnection).not.toHaveBeenCalled();
+  expect(screen.getAllByText(said)).toHaveLength(before + 1);
 });
