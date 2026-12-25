@@ -31,6 +31,7 @@ log_unanswered_sections = jamf_computer.log_unanswered_sections
 refresh_failure = jamf_computer.refresh_failure
 webhook_failure = jamf_computer.webhook_failure
 network_cause = jamf_errors.network_cause
+sweep_error = jamf_errors.sweep_error  # and what a failed device sweep records
 
 
 def address_refusal(provider: MdmProvider, base_url: str, refused: BlockedBaseUrl) -> str:

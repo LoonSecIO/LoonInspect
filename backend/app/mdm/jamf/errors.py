@@ -2,7 +2,7 @@
 
 import httpx
 
-from app.core.diagnostics import RefusedValue, database_error_message, refused_value
+from app.core.diagnostics import RefusedValue, database_error_message, error_text, refused_value
 from app.mdm.jamf.contract import IDENTIFIER_WIDTH, fit
 
 
@@ -44,6 +44,33 @@ def fetch_error(exc: BaseException) -> str:
     return f"Computer inventory could not be recorded ({type(exc).__name__}). Check this run's container log."
 
 
+def inventory_refused(exc: BaseException, read: str = "read this computer") -> str | None:
+    """Why Jamf refused an inventory read after it accepted the sign-in, or None when that is not what `exc` is.
+
+    One sentence for the three ways a computer is read: **Update this device**, a webhook and a sweep, whose `read` is
+    the whole list (#1378). Only an inventory read is answered for, by its path: these are the reads that need Read
+    Computers, and another read's refusal is not that privilege's.
+    """
+    if not isinstance(exc, httpx.HTTPStatusError) or "/computers-inventory" not in exc.request.url.path:
+        return None
+    if exc.response.status_code == 401:
+        return (
+            f"Jamf Pro refused to {read} (401), although it accepted the sign-in. Check that no proxy in front "
+            "of Jamf Pro drops the Authorization header, and that the connection's API client is still enabled."
+        )
+    if exc.response.status_code == 403:
+        return (
+            f"Jamf Pro refused to {read} (403): the connection's API Role needs Read Computers. In Jamf Pro, "
+            "open Settings → System → API roles and clients, add it to the role, then try again."
+        )
+    return None
+
+
+def sweep_error(exc: BaseException) -> str:
+    """What a failed sweep records."""
+    return inventory_refused(exc, "list this connection's computers") or error_text(exc)
+
+
 def computer_read_error(exc: BaseException) -> str | None:
     """Why Jamf's answer to a read of one computer was no use, for **Update this device** (#1267); None when the
     failure was not Jamf's.
@@ -61,18 +88,10 @@ def computer_read_error(exc: BaseException) -> str | None:
             "LoonInspect could not use the address it was given for Jamf Pro. Check the connection's base URL, and the "
             "HTTPS_PROXY setting if there is one: a special character in its password has to be percent-encoded."
         )
+    if refused := inventory_refused(exc):
+        return refused
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
-        if status == 401:
-            return (
-                "Jamf Pro refused to read this computer (401), although it accepted the sign-in. Check that no proxy in front "
-                "of Jamf Pro drops the Authorization header, and that the connection's API client is still enabled."
-            )
-        if status == 403:
-            return (
-                "Jamf Pro refused to read this computer (403): the connection's API Role needs Read Computers. In Jamf Pro, "
-                "open Settings → System → API roles and clients, add it to the role, then try again."
-            )
         if status == 404:
             return "This computer was not found in Jamf. The saved inventory has been kept."
         if status == 429:

@@ -282,10 +282,15 @@ sweeps nothing ([README §3](../README.md)).
    - `webhook` → one device per Jamf event; go to §2, step 1.
    - `device_sweep` → continue.
 2. **Read `status` and `error` on the run.**
-   - `failed`, and the error mentions **401** → the Client ID or Client Secret is wrong or
-     was rotated in Jamf. Settings › Connections › Edit, re-enter the secret, Sync now.
-   - `failed`, and the error mentions **403** → the API Role lacks **Read Computers**.
-     Step 3.
+   - `failed`, and the error says *Signing in to Jamf Pro failed. Jamf Pro answered 401* → the
+     Client ID or Client Secret is wrong or was rotated in Jamf. Settings › Connections › Edit,
+     re-enter the secret, Sync now.
+   - `failed`, and the error begins *Jamf Pro refused to list this connection's computers (403):
+     the connection's API Role needs Read Computers* → step 3.
+   - `failed`, and the error begins *Jamf Pro refused to list this connection's computers (401),
+     although it accepted the sign-in* → the secret is right, and Jamf refused the token it had just
+     given. Check that no proxy in front of Jamf Pro drops the `Authorization` header, and in Jamf
+     Pro that the API client is still enabled.
    - `failed`, and the error begins **reclaimed: no heartbeat** → step 7.
    - `interrupted`, and the error begins **interrupted:** → step 8.
    - `failed` with another error → reportable state **A**.
@@ -1659,7 +1664,10 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    run's error names the operation and the next check:
    - anything on `/api/oauth/token` → the connection's credentials or base URL; **Test
      connection** on the connection checks both;
-   - `403` → the connection's API Role, which needs `Read Computers` ([README §3](../README.md));
+   - *Jamf Pro refused to read this computer (403): the connection's API Role needs Read
+     Computers* → add it to the role ([README §3](../README.md));
+   - *Jamf Pro refused to read this computer (401), although it accepted the sign-in* → a proxy in
+     front of Jamf Pro that drops the `Authorization` header, or an API client that was disabled;
    - `404` on the computer's own inventory → a computer deleted since the event;
    - a timeout or connection error → Jamf Pro unreachable from this container;
    - an invalid token or computer response → check the base URL and any intervening

@@ -70,6 +70,7 @@ from app.mdm.factory import (
     log_unanswered_sections,
     read_computer,
     sections_to_read,
+    sweep_error,
     webhook_failure,
 )
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
@@ -377,7 +378,7 @@ async def sweep_jamf_connection(
         return ConnectionSyncResult(
             connection_id=connection_id,
             ok=False,
-            error=error_text(exc),
+            error=sweep_error(exc),
             collection_id=collection_id,
             observations={"requests": client.request_count} if client else {},
         )

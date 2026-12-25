@@ -20,7 +20,7 @@ pytestmark = [
 
 from tests.test_jamf_baseline_db import baseline  # noqa: E402, F401 - the fixture: servers, connections, purge
 
-# The refused update's whole answer, and its run's error (#1267).
+# The refused update's whole answer, and its run's error (#1267). A webhook's run says the same, and a sweep's names the list.
 REFRESH_502 = (
     "Jamf Pro refused to read this computer (403): the connection's API Role needs Read Computers. In Jamf Pro, open Settings → "
     "System → API roles and clients, add it to the role, then try again."
@@ -72,5 +72,5 @@ async def test_a_missing_read_computers_fails_each_read_and_moves_nothing(baseli
     runs = sorted((run["connection"], run["trigger"], run["status"]) for run in moved["run"])
     assert runs == [("A", "manual", "failed"), ("A", "sweep", "failed"), ("A", "webhook", "failed")]  # B ran nothing
     errors = {run["trigger"]: run["error"] for run in moved["run"]}
-    assert "403" in errors["sweep"] and "403" in errors["webhook"], errors  # httpx's own words, stored raw today
-    assert errors["manual"] == REFRESH_502
+    assert errors["manual"] == errors["webhook"] == REFRESH_502  # one computer, one sentence (#1378)
+    assert errors["sweep"] == REFRESH_502.replace("read this computer", "list this connection's computers")

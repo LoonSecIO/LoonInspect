@@ -7,7 +7,8 @@ import pytest
 
 from app.core.diagnostics import cause_without_text
 from app.mdm.jamf.client import JamfClient
-from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, computer_read_error, fetch_error
+from app.mdm.jamf.computer import refresh_failure, webhook_failure
+from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, computer_read_error, fetch_error, sweep_error
 from app.mdm.jamf.sign_in import TokenState
 
 
@@ -239,6 +240,43 @@ def test_a_refused_read_of_one_computer_names_its_status_and_next_check(status, 
     sentence = computer_read_error(refused.value)
     assert said in sentence
     assert not [word for word in ("https://", "tok", "a body") if word in sentence]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_read_says_the_same_on_a_sweep_a_webhook_and_the_button(status):
+    """One sentence, less what was read: a sweep's is the whole list (#1378)."""
+
+    def refused(path: str) -> httpx.HTTPStatusError:
+        request = httpx.Request("GET", f"https://jamf.test{path}", headers={"Authorization": "Bearer tok"})
+        with pytest.raises(httpx.HTTPStatusError) as caught:
+            httpx.Response(status, request=request, text="a body").raise_for_status()
+        return caught.value
+
+    one = refused("/api/v4/computers-inventory-detail/1")
+    button = refresh_failure(one, jamf_id="1")
+    assert webhook_failure(one, jamf_id="1") == button and f"refused to read this computer ({status})" in button
+    for version in (3, 4):
+        swept = sweep_error(refused(f"/api/v{version}/computers-inventory?page=0"))
+        assert swept == button.replace("read this computer", "list this connection's computers")
+    # Another read's refusal is not Read Computers', so it is not given that advice.
+    for elsewhere in ("/api/v3/computer-groups/smart-groups", "/api/v2/computer-inventory-collection-settings"):
+        said = sweep_error(refused(elsewhere))
+        assert "Read Computers" not in said and "this connection's computers" not in said
+
+
+def test_the_runbook_quotes_each_refusal():
+    from pathlib import Path
+
+    runbook = " ".join((Path(__file__).parents[2] / "docs" / "troubleshooting.md").read_text().split())
+    for read in ("list this connection's computers", "read this computer"):
+        assert f"Jamf Pro refused to {read} (403): the connection's API Role needs Read Computers" in runbook
+        assert f"Jamf Pro refused to {read} (401), although it accepted the sign-in" in runbook
+    assert "Signing in to Jamf Pro failed. Jamf Pro answered 401" in runbook
+
+
+def test_a_sweeps_other_failures_keep_their_own_words():
+    assert sweep_error(JamfSignInError("fixed words")) == "fixed words"
+    assert sweep_error(ValueError("a list that moved")) == "a list that moved"
 
 
 def test_a_failure_that_is_not_jamfs_is_not_given_jamfs_words():

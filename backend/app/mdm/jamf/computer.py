@@ -21,7 +21,7 @@ from app.mdm.jamf.client import (
     parse_webhook_event,
 )
 from app.mdm.jamf.contract import V0_SECTIONS, canonicalize_computer, with_extension_attribute_carriers
-from app.mdm.jamf.errors import computer_read_error, fetch_error, refused_value_error
+from app.mdm.jamf.errors import computer_read_error, fetch_error, inventory_refused, refused_value_error
 from app.mdm.jamf.inventory import capture_aperture, log_unanswered, note_unanswered
 from app.models.schema import Run
 from app.observations.contract import Aperture, Observation
@@ -114,4 +114,4 @@ def refresh_failure(exc: BaseException, *, jamf_id: str) -> str | None:
 
 def webhook_failure(exc: BaseException, *, jamf_id: str) -> str:
     """The same for a webhook's run, which records every failure under some sentence."""
-    return refused_value_error(exc, jamf_id=jamf_id) or fetch_error(exc)
+    return refused_value_error(exc, jamf_id=jamf_id) or inventory_refused(exc) or fetch_error(exc)

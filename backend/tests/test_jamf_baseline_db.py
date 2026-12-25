@@ -41,7 +41,6 @@ RUNBOOK = (Path(__file__).resolve().parents[2] / "docs" / "troubleshooting.md").
 SECRET, CREDENTIALS = "jamf-baseline-webhook-secret", json.dumps({"clientId": "client", "clientSecret": "secret"})
 ADMIN = ("jamf-baseline-admin@build.example.com", "jamf-baseline-admin-password")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?")
-HTTP_ERROR = re.compile(r"\b([1-5]\d\d)\b.*?(https?://[^?'\"\s]+)", re.S)
 RUN = "id trigger lock_class comparison status error device_count devices_processed devices_failed observations"
 SPAN = "id previous_id subject_kind subject_id udid serial_number contract_version aperture_digest head_digest section_digests"
 SPAN += " report_at first_observed_at last_observed_at observation_count last_trigger"
@@ -89,13 +88,9 @@ def normalise(value, names: dict[str, str], since: datetime, key: str | None = N
     names `Baseline.state` gives them; our own clock, a timestamp from `since` (five minutes before the test's
     first write) to now as ISO text or epoch seconds, becomes `<now>`, that window's date (`shortDate`) `<today>`
     (device time, all in 2025 here, lies outside the window: a value moving between the clocks fails);
-    `removedApps` is sorted, listed today in whatever order Postgres returns the Mac's app rows (no ORDER BY); and
-    an `error` naming an HTTP status and then a URL, which today is httpx's own text stored raw ("Client error
-    '403 Forbidden' for url '…'"), becomes `<HTTP 403 for the URL less its query>`: httpx may reword it."""
+    and `removedApps` is sorted, listed today in whatever order Postgres returns the Mac's app rows (no ORDER BY)."""
     if key == "connectionID":
         return names.get(f"connection {value}", value)
-    if key == "error" and isinstance(value, str) and (said := HTTP_ERROR.search(value)):
-        return f"<HTTP {said[1]} for {said[2]}>"
     if key == "removedApps" and isinstance(value, list):
         value = sorted(value, key=lambda app: json.dumps(app, sort_keys=True))
     if isinstance(value, dict):
