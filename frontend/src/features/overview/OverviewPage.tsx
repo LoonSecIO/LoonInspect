@@ -168,9 +168,11 @@ function OverviewContent() {
         listRuns(undefined, 50),
         canReadDestinations ? listDestinations() : Promise.resolve(null)
       ])
-        .then(async ([mdmConnections, syncStatuses, recentRuns, destinationRows]) => {
+        .then(async ([everyConnection, syncStatuses, recentRuns, destinationRows]) => {
           if (!mounted.current) return;
-          setConnected(mdmConnections.length > 0);
+          // A retired connection has no next sweep and no fleet: its line here would never say anything new.
+          const mdmConnections = everyConnection.filter((connection) => !connection.retiredAt);
+          setConnected(everyConnection.length > 0);
           setStatuses(syncStatuses);
           setRuns(recentRuns);
           setDestinations(destinationRows);
@@ -183,7 +185,7 @@ function OverviewContent() {
           // endpoints to it would have meant a 500 from `/runs/summary` blanking the
           // changes feed and the baseline line as well, which is a much larger blast
           // radius than the line those endpoints draw.
-          if (mdmConnections.length === 0) return;
+          if (everyConnection.length === 0) return;
           try {
             const [summaries, collectionLists] = await Promise.all([
               listRunSummaries(),

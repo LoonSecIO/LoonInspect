@@ -63,6 +63,7 @@ import pytest_asyncio
 from sqlalchemy import delete, func, select
 
 from app.core.runs import TRIGGER_SWEEP
+from tests.connection_rows import remove_connections
 from tests.jamf_fake import HOST, FakeJamf
 
 # One event loop for the whole module: app.core.database's engine is created at import
@@ -511,13 +512,7 @@ async def test_the_delivery_pass_reads_a_bounded_due_set_oldest_first(db) -> Non
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def connection(db):
-    from app.models.schema import (
-        Device,
-        DeviceExtensionAttribute,
-        InstalledApp,
-        MdmConnection,
-        MdmSyncState,
-    )
+    from app.models.schema import MdmConnection
 
     row = MdmConnection(
         name=f"outbox jamf {uuidlib.uuid4().hex[:8]}",
@@ -533,12 +528,7 @@ async def connection(db):
         yield row
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await remove_connections(db, connection_id)
         await db.commit()
 
 

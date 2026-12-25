@@ -155,7 +155,8 @@ the version changes while this instance is watching.
 
 The hosts are fixed in the code and no setting points the check elsewhere. A redirect is not
 followed; it is reported. Before dialling, each name is resolved and refused if it resolves to
-loopback or link-local, the rule every other outbound call's host passes.
+loopback or link-local, as a destination's is at every delivery and the store's is before each of
+LoonSec's signed downloads.
 
 ## Version history
 

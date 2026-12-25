@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, func, select
 
+from tests.connection_rows import remove_connections
 from tests.jamf_fake import HOST, FakeJamf
 
 pytestmark = [
@@ -64,7 +65,7 @@ async def collections(db):
     """A Jamf connection with the three default collections, removed with its fleet."""
     from app.core.scheduling import KIND_DEVICE_SWEEP, KIND_WEBHOOK
     from app.mdm.collections import ensure_default_collections
-    from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
+    from app.models.schema import MdmConnection
 
     connection = MdmConnection(
         name=f"run-now jamf {uuidlib.uuid4().hex[:8]}",
@@ -82,12 +83,7 @@ async def collections(db):
         yield connection, kinds[KIND_DEVICE_SWEEP], kinds[KIND_WEBHOOK]
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await remove_connections(db, connection_id)
         await db.commit()
 
 

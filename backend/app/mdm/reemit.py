@@ -232,7 +232,9 @@ async def re_emit_connection(
                     title_detection=title_detection,
                 )
                 payload = snapshot.to_payload()
-                payload[ENVELOPE] = dict(envelope(occurred_at=occurred_at, host=device.hostname, source=source))
+                payload[ENVELOPE] = envelope(
+                    occurred_at=occurred_at, host=device.hostname, source=source, vendor=connection.provider
+                )
                 await enqueue_event(db, snapshot.event, payload, request_id=get_request_id(), only_destination_id=destination_id)
             processed += 1
         except RunReclaimed:

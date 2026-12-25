@@ -14,7 +14,14 @@ from app.core.vuln_selection import CorpusSelectionRefused
 from app.mdm.census import _log_collapsed_departures
 from app.mdm.concurrency import IngestBusy
 from app.mdm.credentials import CredentialUnusable
-from app.mdm.factory import get_mdm_client, log_unanswered_sections, network_cause, read_computer, refresh_failure
+from app.mdm.factory import (
+    BaseUrlRefused,
+    get_mdm_client,
+    log_unanswered_sections,
+    network_cause,
+    read_computer,
+    refresh_failure,
+)
 from app.mdm.service import ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
 from app.observations.ledger import ensure_aperture
@@ -86,6 +93,8 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 error = exc
             elif isinstance(exc, TimeoutError):
                 error = DeviceRefreshError(504, "Jamf did not finish the device update within 60 seconds. Try again.")
+            elif isinstance(exc, BaseUrlRefused):
+                error = DeviceRefreshError(409, str(exc))
             elif isinstance(exc, CredentialUnusable):
                 error = DeviceRefreshError(409, "The Jamf connection's credentials need attention in Settings › Connections.")
             elif isinstance(exc, CorpusSelectionRefused):
