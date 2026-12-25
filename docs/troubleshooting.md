@@ -2522,14 +2522,17 @@ If a group detail request says “Group unavailable”, check its connection and
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
-LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a
-**clean census** may judge — a device sweep that succeeded and carried no RSQL selector — and a Mac
-it does not name enters a **seven-day tail**. A Mac Jamf returned that the sweep then failed to
-record still counts as present, so it never departs through its own failure, and the census judges
-everyone else. A Mac in the tail is still listed, still counted, its row chipped *Leaving the
-fleet* and its page saying *Not returned by Jamf since ⟨date⟩; leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**, out of
-the device count on the Overview — and nothing is deleted: its row, observations and whole change
-history stay, and **Show departed** in the filter bar (`includeDeparted=true`) reads it back chipped
+LoonInspect notices which Macs a sweep stopped returning, then asks Jamf for each of those by its
+Jamf ID. Only a **clean census** may judge — a device sweep that succeeded and carried no RSQL
+selector — and a Mac enters a **seven-day tail** only when Jamf answers that the computer does not
+exist (a 404). It asks because Jamf's inventory is read a page at a time: a computer deleted in Jamf
+while a sweep reads moves every later one up a row, and one that is still there can land on no page.
+A Mac Jamf returned that the sweep then failed to record still counts as present, so it never departs
+through its own failure, and the census judges everyone else. A Mac in the tail is still listed,
+still counted, its row chipped *Leaving the fleet* and its page saying *Not returned by Jamf since
+⟨date⟩; leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**,
+out of the device count on the Overview — and nothing is deleted: its row, observations and whole
+change history stay, and **Show departed** in the filter bar (`includeDeparted=true`) reads it back chipped
 *Left the fleet*. A sweep that names it again puts it straight back — by Jamf computer id, or by
 **serial and UDID** on the same connection, which is how a wiped or re-enrolled Mac comes back.
 
@@ -2548,6 +2551,21 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
      *was not recorded*, otherwise path 1 or 2 — and the Mac records on the next sweep. Builds
      before this one wrote *device census not taken…* with `reason=device_failures` instead and
      departed nobody until a sweep failed no Mac at all.
+   - *Jamf's inventory pages did not name N Macs on record, so this sweep asked Jamf for M by Jamf
+     ID: …* → the answers, counted. Those *no longer in Jamf* depart on this sweep. Those *still
+     there* were read by ID and stay: if yours is one, it was not deleted in this Jamf Pro.
+   - *Could not be checked: N Macs that Jamf's inventory pages did not name.* → Jamf gave
+     neither the computer nor a 404, so each counts as present. The line names the first one's Jamf
+     ID, the reason and what to check. Fix that and run the collection again.
+   - *Not asked for: N Macs that Jamf's inventory pages did not name* → each counts as present, and
+     the line says why. *Because a sweep asks for at most 500*: many computers left Jamf at once, and
+     each sweep departs up to 500 more. Run the collection again to go on now, or let its schedule do
+     it. *Because it stopped after 3 reads in a row had no usable answer*: the *Could not be checked*
+     line above it says what was wrong.
+   - *device census: …; N Macs on record that Jamf neither returned nor said are gone counted as
+     present, not departed* → the total the last two lines left present (`unconfirmed`). With
+     neither of those lines on the run, a webhook recorded the Mac while the sweep was closing, and
+     the next sweep reads it.
    - *device census refused: only N of M Macs came back, fewer than half the fleet*, or
      *device census refused: the sweep returned no Macs at all* → departing a fleet on a short
      read is refused by design. Usually a lost privilege or a short page: path 1.
@@ -2557,6 +2575,9 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
    `departedAt` — the first clean census that did not return it — and its page, observations and
    changes are all still there by id. If Jamf Pro still holds the Mac, ask Jamf for it with path
    2's `curl` against `/api/v4/computers-inventory`; if Jamf returns it, reportable state **T**.
+   Builds before this one could depart a Mac that was still in Jamf when another computer was deleted
+   while the sweep was reading; the next full sweep put it back. Your SIEM then holds a
+   `subject.departure` and, about one sweep later, a `subject.returned` for a Mac nobody deleted.
 3. **You re-enrolled the Mac and it is still departing.** A wipe, a rebuild or a re-enrolment mints
    a *new* Jamf computer id and keeps the board, so the return is matched by **serial and UDID
    together** on the same connection, counted as *returned N (M by serial, under a new Jamf id)*.

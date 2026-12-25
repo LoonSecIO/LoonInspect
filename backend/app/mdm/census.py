@@ -16,7 +16,7 @@ app.observations.contract's.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -132,6 +132,12 @@ def _failed_present_clause(devices_failed: int) -> str:
     )
 
 
+def _unconfirmed_present_clause(count: int) -> str:
+    """What the census did with the Macs it has only a missing row for (#1345, troubleshooting path 16)."""
+    macs = "Mac" if count == 1 else "Macs"
+    return f"{count} {macs} on record that Jamf neither returned nor said are gone counted as present, not departed"
+
+
 def _finding_close_clause(count: int) -> str:
     return (
         f"{count} open finding(s) closed on Macs that left the fleet; this does not mean fixed — "
@@ -148,6 +154,7 @@ async def _reconcile_device_census(
     observed_lineage: dict[tuple[str, str], str] | None,
     selector: str | None,
     devices_failed: int,
+    confirmed_gone: Collection[str] | None = None,
 ) -> None:
     """Reconcile device departures, terminal events, alerts and findings for a sweep.
 
@@ -164,6 +171,10 @@ async def _reconcile_device_census(
     and a value one Mac reported on every sweep then stopped every departure on its connection for
     as long as the value stayed; there was no next clean night to catch up on. The census line says
     how many Macs it counted present that way (`devices_failed`), beside the lines naming each.
+
+    `confirmed_gone` is every Mac Jamf said does not exist when the sweep asked for it by ID (#1345): its pages are
+    read by position, so a Mac they did not name may still be there, and only these depart. None is a sweep that
+    did not ask, whose list is the whole evidence.
 
     `observed_lineage` is None when this sweep's sections carry no `hardware` (#475): no serial to
     census with, so a Mac back under a new id is not recognised, and the line says which match it got
@@ -212,6 +223,7 @@ async def _reconcile_device_census(
         at=at,
         census_run_id=run.id if run is not None else None,
         observed_lineage=observed_lineage,
+        confirmed_gone=confirmed_gone,
     )
     # The wire, inside this transaction so an event and the row it describes land together (#179, built
     # by #495). Returns first: the census closes a returning Mac's row before the tail is walked.
@@ -253,6 +265,8 @@ async def _reconcile_device_census(
         # On the refusal too: a Mac counted present is part of `observed`, so it is in the number the
         # breaker compared, and the operator reading either sentence should know it was not recorded.
         line += f". {_failed_present_clause(devices_failed)}"
+    if verdict.unconfirmed:
+        line += f". {_unconfirmed_present_clause(verdict.unconfirmed)}"
     # On both census lines, refusal included, and on the not-a-census line above: the same words
     # wherever a latch closed, because the operator reads one of the three (`_latch_close_clause`).
     if latches_closed:
@@ -270,6 +284,7 @@ async def _reconcile_device_census(
         latchesClosed=latches_closed,
         findingsClosed=findings_closed,
         devicesFailed=devices_failed,
+        unconfirmed=verdict.unconfirmed,
         # What went on the wire, so "my SIEM saw nothing" is answerable from the run (troubleshooting §16.4).
         eventsEnqueued=emitted,
         macsRemoved=removed,
