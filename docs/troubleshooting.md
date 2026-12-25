@@ -7006,7 +7006,11 @@ file.
     `order_id` beside `run_id`. Its `agent.run.started` and `agent.run.ended` entries are under
     the `system` actor and name the order and its author in their metadata. The standing orders'
     worker starts these runs (§57 step 7). A read refused part-way ends the run, which is not a
-    miss; the order's next run is then refused before it starts (step 12).
+    miss; the order's next run is then refused before it starts (step 12). The same is asked
+    before each of the run's model calls. A run that stops there has `a standing order's run ended
+    before its next model call, and nothing more was sent to its model: …` in place of the line of
+    step 1, with the same `reason`, `run_id`, `account_id` and `order_id`, and it ends and is read
+    in the same way.
     - `order_ended`: its author deleted the order, an administrator stopped it or disabled its
       author's account, it was paused or it expired, or its author renewed it after a password
       change or reset made since this run began. The order's state and expiry say which. A renewal
@@ -7389,9 +7393,9 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - *Stopped: the account that kept it was disabled. Enabling the account again does not bring it
      back; its author keeps the question again.*: an administrator disabled the author's account on
      **Settings › Accounts**, which stops every order the account holds, in every organization, in
-     the same step. A run in progress then reads nothing more and writes nothing on the order. Once
-     the account is enabled again, its author deletes the order and keeps the question again.
-     Otherwise it is deleted, with its findings, 30 days after the disable.
+     the same step. A run in progress then reads nothing more, sends its model nothing more and
+     writes nothing on the order. Once the account is enabled again, its author deletes the order
+     and keeps the question again. Otherwise it is deleted, with its findings, 30 days after the disable.
    - active and not expired, and its run is refused part-way: §55 step 11.
 
    Each pause the worker writes has one `agent.order.paused` entry (step 9).

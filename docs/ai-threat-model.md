@@ -885,4 +885,6 @@ is started by the standing orders' worker (`app/agent/worker.py`), every
 24 hours while the organization's switch is on, and holds the process's one place for the agent
 as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
 acting for the order's organization, from the order's own row, and its run reads no more than the
-order holds and its author still holds.
+order holds and its author still holds. What each of its reads is asked is asked before each of
+its model calls too, so what it has read is not sent on once the order, its author or the switch
+says no.

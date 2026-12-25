@@ -27,6 +27,7 @@ from sqlalchemy import delete, func, select, text, update
 
 from app import main
 from app.agent import findings, orders, runs, worker
+from app.agent.bridge import ToolBridge
 from app.ai.providers import Provider
 from app.api import agent as routes
 from app.core import outbox, run_grant
@@ -57,6 +58,7 @@ from tests.agent.test_agent_orders_db import answered
 from tests.agent.test_agent_route_db import (
     ABSENT_BYTES,
     CARD,
+    CARD_ROUTE,
     CONNECTION,
     PROVIDER,
     Server,
@@ -652,6 +654,82 @@ async def test_an_administrator_s_stop_while_the_order_runs_is_kept(worked, monk
         before.ask_again,
     )
     assert await _tick() is False and len(await _runs_of(order_id)) == 1
+
+
+async def _delete_order(worked, admin, order_id) -> None:
+    async with signed_in(worked.asker) as author:
+        assert (await author.delete(f"{ORDERS}/{order_id}", headers=NAMED_HOME)).status_code == 204
+
+
+async def _stop_order(worked, admin, order_id) -> None:
+    assert (await admin.post(f"{ORDERS}/{order_id}/stop", headers=NAMED_HOME)).status_code == 200
+
+
+async def _disable_author(worked, admin, order_id) -> None:
+    assert (await _disable(admin, worked.asker_id)).status_code == 200
+
+
+async def _orders_off(worked, admin, order_id) -> None:
+    await setting(False)
+
+
+async def _remove_card(worked, admin, order_id) -> None:
+    assert (await admin.delete(CARD_ROUTE)).status_code == 204
+
+
+async def _nothing(worked, admin, order_id) -> None:
+    pass
+
+
+# What happens after an order's run has read its last, how the run then ends and the log line's word.
+AFTER_THE_LAST_READ = {
+    "nothing": (_nothing, orders.ANSWERED, None),
+    "standing orders off": (_orders_off, "access_ended", "setting_off"),
+    "the order stopped": (_stop_order, "access_ended", "order_ended"),
+    "the order deleted": (_delete_order, "access_ended", "order_ended"),
+    "its author disabled": (_disable_author, "access_ended", "order_ended"),
+    "the card removed": (_remove_card, "card_changed", None),
+}
+
+
+@pytest.mark.parametrize("what", AFTER_THE_LAST_READ)
+async def test_an_order_that_may_not_be_read_for_is_not_sent_to_the_model_either(worked, monkeypatch, caplog, what) -> None:
+    """The rule each read is held to is asked before each model call too, so what a run has read is
+    not sent on once its order, its author, the switch or the card says no. It is not a miss."""
+    act, outcome, reason = AFTER_THE_LAST_READ[what]
+    server = _stands_in(monkeypatch, answers())
+    read, go, real = asyncio.Event(), asyncio.Event(), ToolBridge.call
+
+    async def call(bridge, *given, **named):
+        result = await real(bridge, *given, **named)
+        read.set()
+        await go.wait()
+        return result
+
+    monkeypatch.setattr(ToolBridge, "call", call)
+    async with signed_in(worked.asker) as browser:
+        order_id = await _order(browser)
+    ticking = asyncio.create_task(worker.tick(app))
+    try:
+        await asyncio.wait_for(read.wait(), PATIENCE)
+        async with signed_in(worked.admin) as admin:
+            await act(worked, admin, order_id)
+        go.set()
+        assert await _settled(ticking, PATIENCE) is True
+    finally:
+        go.set()
+        await _enabled(worked.asker_id)
+    # From the audit trail: a deleted order's run no longer names it on its row.
+    ended = _one(_of("agent.run.ended", "order_id", order_id), "end records")
+    calls = 2 if what == "nothing" else 1
+    assert (ended["outcome"], ended["metadata"]["model_calls"], ended["metadata"]["tool_calls"]) == (outcome, calls, 1)
+    assert len(server.bodies) == calls, "what the last read returned was sent on"
+    after = await _row(order_id)
+    assert after is None or after.misses == 0
+    said = [line for line in caplog.records if "ended before its next model call" in line.getMessage()]
+    named = [(reason, ended["target_id"], str(order_id))] if reason else []
+    assert [(line.reason, line.run_id, line.order_id) for line in said] == named
+    assert not any("nothing was read" in line.getMessage() for line in said), "it had read"
 
 
 # --- An administrator's disable of the author, while a run starts or runs -------------------------

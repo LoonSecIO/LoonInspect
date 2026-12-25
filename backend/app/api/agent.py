@@ -76,7 +76,14 @@ from app.api.changes_prompt import chosen_config
 from app.core import run_grant
 from app.core.ai import AIRefused, ai_features_enabled
 from app.core.ai_configs import list_configs, saved_config
-from app.core.auth import MFA_ENROLMENT_REQUIRED, Principal, current_principal, require_session
+from app.core.auth import (
+    MFA_ENROLMENT_REQUIRED,
+    Principal,
+    current_principal,
+    order_refusal,
+    order_standing,
+    require_session,
+)
 from app.core.database import get_db, session_for_tenant
 from app.core.egress import BlockedBaseUrl, _is_local_host
 from app.core.feature_flags import AGENT_FLAG
@@ -419,6 +426,29 @@ async def _card_changed(db: AsyncSession, saved_at: Any) -> bool:
     return latest is None or latest.updated_at != saved_at
 
 
+async def _order_ended(grant: run_grant.RunGrant) -> bool:
+    """Whether a standing order's run may send nothing more: the rule each of its reads is held to
+    (`order_standing`), asked of its model calls too. A person's run is held to it by its reads alone
+    (docs/auth-design.md §4.11). In a session of its own: that function binds it to the account's home."""
+    if grant.order_id is None:
+        return False
+    async with session_for_tenant(grant.acting_tenant_id) as own:
+        _, _, refused = await order_standing(own, grant)
+    if refused is None:
+        return False
+    logger.warning(
+        "a standing order's run ended before its next model call, and nothing more was sent to its model: %s",
+        order_refusal(refused).replace("; nothing was read", ""),  # written for a read, and the run may have read
+        extra={
+            "reason": refused,
+            "run_id": str(grant.run_id),
+            "account_id": grant.account_id,
+            "order_id": str(grant.order_id),
+        },
+    )
+    return True
+
+
 async def _target(db: AsyncSession, run_id: UUID, card: Any, address: str) -> ModelTarget | Run:
     """Where the run's model is, or the run's ending when the card cannot be used now. `address` is
     the one the card's name was pinned to: the model selection dials it, and so will the run."""
@@ -493,7 +523,9 @@ async def _answer(
                 return await switched_on(db)
 
             async def stopped_by() -> tuple[str, str | None] | None:
-                return ("card_changed", CARD_CHANGED) if await _card_changed(db, saved_at) else None
+                if await _card_changed(db, saved_at):
+                    return "card_changed", CARD_CHANGED
+                return ("access_ended", None) if await _order_ended(grant) else None
 
             run = await _target(db, run_id, card, address)
             if isinstance(run, ModelTarget):
