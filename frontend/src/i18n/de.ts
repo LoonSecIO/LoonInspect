@@ -2402,6 +2402,10 @@ export const de: Translations = {
     add: "Sammlung hinzufügen",
     empty: "Noch keine Sammlungen – die Standardsammlungen entstehen beim Speichern einer Jamf-Pro-Verbindung.",
     loading: "Sammlungen werden geladen…",
+    errorLoading:
+      "Die Sammlungen dieser Verbindung konnten nicht gelesen werden – und unbekannt ist nicht dasselbe wie keine. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §39, Schritt 6.",
+    errorRefreshing:
+      "Diese Liste wurde nicht aktualisiert, weil ihre Sammlungen nicht erneut gelesen werden konnten. Sichtbar ist weiter, was zuletzt gelesen wurde; eine gerade vorgenommene Änderung kann darin fehlen. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Kann die Liste auch dann nicht gelesen werden, folgen Sie troubleshooting.md §39, Schritt 6.",
     colName: "Name",
     colKind: "Art",
     colWhat: "Was",
@@ -2450,6 +2454,8 @@ export const de: Translations = {
     edit: "Bearbeiten",
     delete: "Löschen",
     deleteConfirm: (name: string) => `Sammlung „${name}“ löschen?`,
+    errorDeleting:
+      "LoonInspect hat das Löschen nicht bestätigt und keinen Grund genannt; diese Sammlung ist also möglicherweise noch vorhanden. Laden Sie diese Seite neu und löschen Sie die Sammlung erneut, falls sie noch aufgeführt ist. Schlägt das wieder fehl, folgen Sie troubleshooting.md §39, Schritt 6.",
     setUp: "Einrichten",
     closeSetUp: "Schließen",
     webhookOffWhat: "Aus: Webhooks kommen weiter an und rufen jede Sektion ab",
@@ -3041,6 +3047,8 @@ export const de: Translations = {
     jsonPlaceholder: '{"client_id": "...", "client_secret": "...", ...}',
     jsonParsedHint: "Felder aus JSON übernommen.",
     loadingFields: "Felder für diesen Anbieter werden geladen...",
+    fieldsLoadFailed:
+      "Die Felder für die Anmeldedaten konnten nicht gelesen werden; Anmeldedaten lassen sich hier daher weder eingeben noch einfügen. Prüfen Sie, ob LoonInspect läuft, und laden Sie diese Seite neu. Erscheint der Hinweis wieder, folgen Sie troubleshooting.md §12, Schritt 5.",
     setLeaveBlank: "(gesetzt — leer lassen, um beizubehalten)",
     showPrivileges: "Welche Jamf-Pro-Berechtigungen werden benötigt?",
     hidePrivileges: "Berechtigungen ausblenden",

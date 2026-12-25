@@ -65,7 +65,7 @@ export interface MdmConnectionInput {
   credentials?: Record<string, string>;
   webhookSecret?: string;
   patchManagementProvider?: PatchManagementProvider;
-  userAgentOverride?: string;
+  userAgentOverride?: string | null;
   sweepPageSize?: number | null;
   tokenCacheMode?: TokenCacheMode;
   capabilityDevices?: boolean;

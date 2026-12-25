@@ -412,6 +412,9 @@ would stop showing), and a closure taken for the main actor's ends the process w
 runs it (`--headless` would die at SIGTERM before it stopped its services). `build-app.sh` holds the
 first in the program it built: `macos/scripts/check-delegate-methods.sh` looks for each method in
 `macos/shell/delegate-methods.txt`, which changes with the shell's delegate methods.
+`macos/tests/test_supervisor_stop.py`, which `test_shell_reliability.py` runs, holds what a quit waits
+for when it arrives while the backend restarts, or before the app has taken its instance lock: the
+real `Supervisor` in a temporary home, with scripts in place of the backend and `pg_ctl`.
 It never starts the real app or reads its Keychain items. These checks also run in macOS CI.
 The backend test suite's `tests/test_mcp_bridge.py` checks MCP identity validation, private
 runtime files, credential transport, cancellation, response limits and failure handling

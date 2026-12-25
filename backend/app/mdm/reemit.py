@@ -191,44 +191,49 @@ async def re_emit_connection(
                 # assessment, then reload metadata after every batch commit.
                 await lock_assessment(db)
             corpus = await earned_corpus(db)
+        # Outside the try on purpose: a lost connection fails here and ends the run, rather than
+        # being logged as a failure of every device that is left.
         device = await db.get(Device, device_id)
         if device is None:
             skipped += 1
             continue
         try:
-            observation = await observation_from_ledger(db, connection_id=connection.id, device=device)
-            if observation is None:
-                skipped += 1
-                continue
-            apps = (await db.execute(select(InstalledApp).where(InstalledApp.device_id == device.id))).scalars().all()
-            eas = None
-            if _EXTENSION_ATTRIBUTES in observation.sections:
-                rows = (
-                    (await db.execute(select(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id == device.id)))
-                    .scalars()
-                    .all()
+            # A savepoint per device (#1333): a statement Postgres refuses aborts its whole
+            # transaction, and here that is the batch. Never a rollback() or a commit per device
+            # instead: either ends the transaction that the run fence and the assessment lock
+            # belong to, and both are taken only where a batch begins.
+            async with db.begin_nested():
+                observation = await observation_from_ledger(db, connection_id=connection.id, device=device)
+                if observation is None:
+                    skipped += 1
+                    continue
+                apps = (await db.execute(select(InstalledApp).where(InstalledApp.device_id == device.id))).scalars().all()
+                eas = None
+                if _EXTENSION_ATTRIBUTES in observation.sections:
+                    rows = await db.scalars(
+                        select(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id == device.id)
+                    )
+                    eas = _extension_attributes(list(rows))
+                # A manual run stamps now (app.core.runs.event_time): this is a re-emit, and
+                # what it emits is a newer observation than the one that was lost.
+                occurred_at = event_time(device.last_inventory_at)
+                snapshot = build_inventory_snapshot(
+                    observation,
+                    extension_attributes=eas,
+                    apps=apps,
+                    occurred_at=occurred_at,
+                    device_meta=_device_meta(device),
+                    # The answers stored on this device's own rows (#381). The gate above is
+                    # read per batch in the preview (once per run otherwise), over the rows just
+                    # loaded, so a re-emit of forty thousand devices still derives nothing per
+                    # device and asks the corpus nothing per app.
+                    corpus=stored_corpus(corpus, apps),
+                    title_names=title_names,
+                    title_detection=title_detection,
                 )
-                eas = _extension_attributes(list(rows))
-            # A manual run stamps now (app.core.runs.event_time): this is a re-emit, and
-            # what it emits is a newer observation than the one that was lost.
-            occurred_at = event_time(device.last_inventory_at)
-            snapshot = build_inventory_snapshot(
-                observation,
-                extension_attributes=eas,
-                apps=apps,
-                occurred_at=occurred_at,
-                device_meta=_device_meta(device),
-                # The answers stored on this device's own rows (#381). The gate above is
-                # read per batch in the preview (once per run otherwise), over the rows just
-                # loaded, so a re-emit of forty thousand devices still derives nothing per
-                # device and asks the corpus nothing per app.
-                corpus=stored_corpus(corpus, apps),
-                title_names=title_names,
-                title_detection=title_detection,
-            )
-            payload = snapshot.to_payload()
-            payload[ENVELOPE] = dict(envelope(occurred_at=occurred_at, host=device.hostname, source=source))
-            await enqueue_event(db, snapshot.event, payload, request_id=get_request_id(), only_destination_id=destination_id)
+                payload = snapshot.to_payload()
+                payload[ENVELOPE] = dict(envelope(occurred_at=occurred_at, host=device.hostname, source=source))
+                await enqueue_event(db, snapshot.event, payload, request_id=get_request_id(), only_destination_id=destination_id)
             processed += 1
         except RunReclaimed:
             raise

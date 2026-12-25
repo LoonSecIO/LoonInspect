@@ -44,6 +44,9 @@ final class Supervisor: @unchecked Sendable {
     private var stopping = false
     private var postgres: Process?
     private var backend: Process?
+    /// The backend restartBackend has let go of, until it has exited: stop() waits for it too, since it still holds
+    /// connections (#1335). Not kept in `backend`, where its exit would be reported as a crash.
+    private var outgoing: Process?
     /// initdb or a single-user postgres while a first launch runs one, so stop() can end it.
     private var tool: Process?
     private var instanceLock: Int32 = -1
@@ -193,6 +196,10 @@ final class Supervisor: @unchecked Sendable {
             close(fd)
             throw ShellFailure("Another LoonInspect is already running from \(support.path). Quit that one first.")
         }
+        // A stop() that has begun took this process to hold no instance lock, and may be over: nothing would close this one.
+        lock.lock()
+        defer { lock.unlock() }
+        if stopping { close(fd); throw ShellFailure.stopping }
         instanceLock = fd
     }
 
@@ -694,6 +701,7 @@ final class Supervisor: @unchecked Sendable {
     func restartBackend() throws {
         lock.lock()
         let old = backend, secrets = self.secrets, port = self.port
+        if let old { outgoing = old }
         backend = nil
         lock.unlock()
         guard let secrets, let port else { throw ShellFailure("The backend never started, so it cannot be restarted.") }
@@ -708,6 +716,9 @@ final class Supervisor: @unchecked Sendable {
                 _ = waitForExit(old, seconds: 5)
             }
         }
+        lock.lock()
+        if outgoing?.isRunning == false { outgoing = nil }  // one SIGKILL has not ended yet stays for stop()
+        lock.unlock()
         let backend = try startBackend(port: port, secrets: secrets)
         try waitUntilHealthy(port: port, backend: backend)
         try publishMCPRuntime(port: port, instanceID: backend.instanceID)
@@ -716,12 +727,13 @@ final class Supervisor: @unchecked Sendable {
 
     // MARK: - stop
 
-    /// The backend first (it holds connections), then Postgres with pg_ctl's fast shutdown.
-    /// Safe to call more than once, from any thread, and before start() has finished.
+    /// The backend first (it holds connections), along with one a restart is still replacing, then Postgres with
+    /// pg_ctl's fast shutdown. Safe to call more than once, from any thread, and before start() has finished.
     func stop() {
         lock.lock()
         stopping = true
-        let backend = self.backend, postgres = self.postgres, tool = self.tool, ownsData = instanceLock >= 0
+        let backends = [backend, outgoing].compactMap { $0 }
+        let postgres = self.postgres, tool = self.tool, ownsData = instanceLock >= 0
         lock.unlock()
         if ownsData { try? FileManager.default.removeItem(at: runDir.appendingPathComponent("mcp.json")) }
         // A first launch cut short. initdb answers SIGTERM by removing what it built once its
@@ -735,15 +747,19 @@ final class Supervisor: @unchecked Sendable {
                 _ = waitForExit(tool, seconds: 5)
             }
         }
-        if let backend, backend.isRunning {
+        // Each is asked before any is waited for, and they share one 15 s and one 5 s: in turn, two could take a quit
+        // past the 35 s LoonInspect-Uninstall gives it.
+        let running = backends.filter(\.isRunning)
+        for backend in running {
             log.info("stopping the backend (PID \(backend.processIdentifier))")
             backend.terminate()
-            if !waitForExit(backend, seconds: 15) {
-                log.error("the backend did not stop within 15 s; killing it")
-                kill(backend.processIdentifier, SIGKILL)
-                _ = waitForExit(backend, seconds: 5)
-            }
         }
+        let deadline = Date().addingTimeInterval(15)
+        for backend in running where !waitForExit(backend, seconds: deadline.timeIntervalSinceNow) {
+            log.error("the backend did not stop within 15 s; killing it")
+            kill(backend.processIdentifier, SIGKILL)
+        }
+        for backend in running { _ = waitForExit(backend, seconds: deadline.timeIntervalSinceNow + 5) }
         // Without the instance lock this process never touched the database, and must not now.
         if ownsData {
             if postgres?.isRunning == true
