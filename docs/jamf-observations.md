@@ -385,6 +385,22 @@ An EA defined on the server but unanswered by the device is still an entry —
 `{"definitionId": "2"}` — so a first value later is a change, not an appearance. The view
 keeps it too, as an item with an empty `values`.
 
+**A list Jamf did not answer** (#1320). The section is read only when every list it is
+gathered from came back as a list: the top-level one, and the one inside each display
+section the read asked for. `null`, no key, any other value, or a display section that is
+itself not an object, and the list was not answered; `[]` is an answer. One list short, the
+whole section was not read for that Mac (`unanswered_sections`, the test #1265 set for the
+other list sections): the observation carries no `extension_attributes` section, the view
+carries `None`, the Mac's rows stand, the snapshot has no `ea` wrapper, and the run log names
+the list. Whole, not list by list, because of what records it. A span holds one digest for
+the section and the contract does not keep which list an entry came from (`source`, above),
+so the entries that did arrive, recorded as the section, would read as every other attribute
+removed; and the wire has two things to say about a section, its whole list or no wrapper,
+and nothing for a list that is only part of one. The cost is that a change in a list that
+did arrive waits for the next read that gets all of them, where it is compared with the
+last read that held the section and recorded once. Before this, a missing list was passed
+over without a word and its attributes were recorded as removed.
+
 **Quarantine.** EAs that report uptime, battery, or free disk change on every recon and
 would open a new span per device per sweep. The quarantine is applied inside the hoist,
 so a quarantined definition id is absent from the ledger, the current-state rows and the

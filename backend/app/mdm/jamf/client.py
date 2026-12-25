@@ -1054,7 +1054,9 @@ def normalize_computer(
     own test (`unanswered_sections`), so applications come back None and `sections`
     leaves it out, as the ledger does. This used to say that Jamf omitting a key we
     asked for *is* an empty read (#93, #98), which removed every app on record; `[]`
-    is still that read.
+    is still that read. Extension attributes follow the same rule over all their lists
+    (#1320): with any one of them unanswered they come back None, where the lists that
+    did arrive used to be taken for all of them and every other row was deleted.
 
     Extension attributes come through `hoist_extension_attributes`, the one merge the
     observation contract also uses (#197). Jamf spreads them over six arrays — the
@@ -1073,10 +1075,11 @@ def normalize_computer(
     requested = set(sections)
     hoist = hoist_extension_attributes(computer, sections=requested, quarantined=quarantined_extension_attributes)
     _report_unadmitted(hoist.unadmitted, computer_id=computer.get("id"))
+    # Judged on the record as Jamf answered it: the copy below has lost its extension attribute lists.
+    read = requested.difference(unanswered_sections(computer, requested))
     # Every section read below comes from the copy the hoist stripped, so no section
     # object still carries an `extensionAttributes` array beside the real list.
     computer = hoist.computer
-    read = requested.difference(unanswered_sections(computer, requested))
     general = computer.get("general", computer) if "general" in requested else {}
     hardware = computer.get("hardware", {}) if "hardware" in requested else {}
     operating_system = computer.get("operatingSystem", {}) if "operating_system" in requested else {}
@@ -1084,7 +1087,7 @@ def normalize_computer(
     applications = computer["applications"] if "applications" in read else None
     extension_attributes = (
         [_extension_attribute(hoisted) for hoisted in hoist.items if _definition_id(hoisted.item) is not None]
-        if "extension_attributes" in requested
+        if "extension_attributes" in read
         else None
     )
 
