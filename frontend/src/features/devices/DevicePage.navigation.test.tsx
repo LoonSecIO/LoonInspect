@@ -32,7 +32,7 @@ const editor = { id: 5, name: "Editor.app", bundleId: "com.example.editor", vers
   eaAssumed: null, referenceTitleId: null, sentenceTitleId: null, daysSincePatchAvailable: null, vuln: { assessment: "off" }, vulnUpdate: null };
 const assetTag = { definitionId: "5", name: "Asset tag", values: ["A1"], source: "jamf", enabled: true };
 
-function serve(record: { apps?: unknown[]; extensionAttributes?: unknown[]; departedAt?: string } = {}, observation: Partial<DeviceObservation> = {}) {
+function serve(record: { apps?: unknown[]; extensionAttributes?: unknown[]; departedAt?: string; connectionRetiredAt?: string } = {}, observation: Partial<DeviceObservation> = {}) {
   vi.mocked(apiRequest).mockImplementation(async (path: string) => {
     if (path.startsWith("/devices?")) return { items: [mac], total: 120, corpusAsOf: null };
     if (path === "/devices/1") return { ...mac, corpusAsOf: null, apps: [], extensionAttributes: [], ...record };
@@ -297,4 +297,18 @@ it("names the MDM that reported the Mac, and leaves a Jamf Mac's words as they w
     expect(screen.queryAllByText("Not set in Jamf").length).toBe(mdmProvider === "jamf" ? 3 : 0);
     cleanup();
   }
+});
+
+it.each([["en", en], ["de", de]] as const)("says a retired connection's Mac is a record and no longer updated, in %s", async (locale, t) => {
+  localStorage.setItem("locale", locale);
+  const connectionRetiredAt = "2026-12-24T12:00:00Z", departedAt = "2026-12-23T12:00:00Z";
+  useAuthStore.setState({ user: { permissions: [PERMISSIONS.DEVICE_SYNC] } as unknown as AuthUser });
+  serve({ connectionRetiredAt, departedAt });
+  window.history.replaceState(null, "", "/devices/1");
+  app();
+  const { departure } = t.devices.detail;
+  const day = (at: string) => new Date(at).toLocaleDateString(locale);
+  expect(await screen.findByText(departure.retired(day(connectionRetiredAt)))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t.devices.detail.updateDevice })).toBeNull();
+  expect(screen.queryByText(departure.inTail("Jamf", day(departedAt), leavesTheFleetAt(departedAt).toLocaleDateString(locale)))).toBeNull();
 });

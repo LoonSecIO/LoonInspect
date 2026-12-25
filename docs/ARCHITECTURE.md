@@ -29,15 +29,16 @@ a second MDM plugs into.
 5. **The sweep reads in a fixed order** (`app.mdm.service._stream_jamf_fleet`): the aperture —
    Jamf's version and its inventory-collection settings — then departments and buildings,
    then smart groups with one detail read each, then extension-attribute definitions, then
-   `computers-inventory` in pages of 400 with at most four in flight. Names before ids and
-   definitions before devices, so nothing a device references is older than the device.
+   `computers-inventory` in pages of 400 with at most four in flight, then, by its Jamf ID, each
+   Mac on record that no page named (`every_computer`). Names before ids and definitions before
+   devices, so nothing a device references is older than the device.
 6. **Every device goes through one function.** `ingest_computer` canonicalizes the record,
    asks the ledger's monotonic guard whether it is older than what is stored, writes the
    observation span, and hands `process_sync` the current state. Five writes, one
    transaction per device. A device that raises is rolled back alone and the sweep carries
    on until failures pass the tolerance (`sweep_failures_allowed`).
-7. **After the loop** the census closes the sweep — which Macs Jamf did not return this
-   pass, and what that means (`_reconcile_device_census`) — and a full sweep's last act is
+7. **After the loop** the census closes the sweep — which Macs Jamf said no longer exist, and
+   what that means (`_reconcile_device_census`) — and a full sweep's last act is
    the posture tape (`app.core.posture.record_full_sweep_snapshot`).
 8. **Delivery is decoupled.** Events land in `event_outbox` inside the device's own
    transaction; the outbox worker fans them out and delivers them every 30 seconds. A slow
@@ -184,6 +185,9 @@ the last line is paid once. What the sweep is not is the bill. The **hourly cata
 collection** (`run_jamf_catalog`) repeats the seven *read* lines above the devices — not
 the token — which is `6 + G` reads an hour, 66 at 60 groups, about 1,600 a day against one
 sweep's 70, and so roughly 96 % of the day's Jamf API traffic.
+A sweep also reads `GET /api/v4/computers-inventory-detail/{id}` once for each Mac on record that
+no page named: the computers deleted in Jamf since the last sweep, usually none, and at most 500
+(`UNLISTED_ASKED_AT_MOST`).
 A **webhook costs 3 GETs**: the two aperture reads and one
 `GET /api/v4/computers-inventory-detail/{id}`. A `ComputerCheckIn` costs nothing at all —
 it is dropped by name before a client is even built.

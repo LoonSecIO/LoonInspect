@@ -62,7 +62,7 @@ export function CompliancePage() {
         setConnections(rows);
         // The connection we were sent to, else the first, at the endpoint's default window: a page that
         // opened empty and waited for a click would be a step 3 on the way to what the reader came for.
-        const first = rows.find((row) => row.id === sent) ?? rows[0];
+        const first = rows.find((row) => row.id === sent) ?? rows.find((row) => !row.retiredAt) ?? rows[0];
         if (first) { setChosen(first.id); setAsked({ id: first.id, dates: { start: "", asOf: "" } }); }
       })
       .catch((error: unknown) => void (cancelled || (setConnections([]), setListFailed(listFailure(error)))));

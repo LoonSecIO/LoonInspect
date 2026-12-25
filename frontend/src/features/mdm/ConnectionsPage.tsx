@@ -10,7 +10,7 @@ import { useHasPermission } from "@/features/auth/store";
 import { PERMISSIONS } from "@/features/auth/types";
 import { listDestinations } from "@/features/destinations/api";
 import type { Destination } from "@/features/destinations/types";
-import { deleteConnection, listConnections, listSyncStatus, reEmitConnection, syncConnection } from "@/features/mdm/api";
+import { deleteConnection, listConnections, listSyncStatus, reEmitConnection, retireConnection, syncConnection } from "@/features/mdm/api";
 import { mdmName } from "@/features/mdm/provider";
 import type { MdmConnection, MdmSyncStatus } from "@/features/mdm/types";
 import { useLocale } from "@/i18n/LocaleContext";
@@ -34,7 +34,8 @@ export function ConnectionsPage() {
   const [formMode, setFormMode] = useState<FormMode>("closed");
   // A save on its way: Edit waits for the answer, which is about the form that sent it.
   const [saving, setSaving] = useState(false);
-  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  // The row being asked about, and whether the question is to retire it or to delete it.
+  const [pending, setPending] = useState<{ id: number; act: "retire" | "delete" } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [syncStatuses, setSyncStatuses] = useState<Record<number, MdmSyncStatus>>({});
@@ -165,18 +166,17 @@ export function ConnectionsPage() {
     }
   }
 
-  async function handleDelete(id: number) {
+  async function handlePending({ id, act }: { id: number; act: "retire" | "delete" }) {
     setDeleting(true);
     setDeleteError(null);
     try {
-      await deleteConnection(id);
-      setPendingDeleteId(null);
+      await (act === "retire" ? retireConnection(id) : deleteConnection(id));
+      setPending(null);
       await refresh();
     } catch (caught) {
-      // refresh() reports its own failures, so this catch is the delete call's.
-      setDeleteError(
-        caught instanceof ApiError && caught.detail ? caught.detail : t.settings.errorDeleting
-      );
+      // refresh() reports its own failures, so this catch is the call's own.
+      const own = act === "retire" ? t.settings.errorRetiring : t.settings.errorDeleting;
+      setDeleteError(caught instanceof ApiError && caught.detail ? caught.detail : own);
     } finally {
       setDeleting(false);
     }
@@ -291,7 +291,11 @@ export function ConnectionsPage() {
                   )}
                 </td>
                 <td className="px-4 py-2">{connection.patchManagementProvider}</td>
-                <td className="px-4 py-2">{connection.isActive ? t.settings.active : t.settings.inactive}</td>
+                <td className="px-4 py-2">
+                  {connection.retiredAt
+                    ? t.settings.retired(new Date(connection.retiredAt).toLocaleDateString(locale))
+                    : connection.isActive ? t.settings.active : t.settings.inactive}
+                </td>
                 <td className="px-4 py-2 text-xs">
                   {(() => {
                     const state = syncStatuses[connection.id];
@@ -309,29 +313,37 @@ export function ConnectionsPage() {
                   })()}
                 </td>
                 <td className="px-4 py-2">
-                  {pendingDeleteId === connection.id ? (
-                    <div className="flex items-center justify-end gap-2">
-                      <span className="text-xs text-muted-foreground">{t.settings.deleteConfirm(connection.name)}</span>
+                  {pending?.id === connection.id ? (
+                    // The question sits over its answers and is narrower than a phone, so a table scrolled to its
+                    // buttons still shows every word of what they do.
+                    <div className="ml-auto flex w-72 flex-wrap justify-end gap-2">
+                      <span className="w-full whitespace-normal text-right text-xs text-muted-foreground">
+                        {pending.act === "retire"
+                          ? t.settings.retireConfirm(connection.name)
+                          : t.settings.deleteConfirm(connection.name, Boolean(connection.retiredAt))}
+                      </span>
                       <Button
-                        variant="destructive"
+                        variant={pending.act === "retire" ? "default" : "destructive"}
                         size="sm"
                         disabled={deleting}
-                        onClick={() => handleDelete(connection.id)}
+                        onClick={() => handlePending(pending)}
                       >
-                        {deleting ? t.settings.deleting : t.settings.confirm}
+                        {pending.act === "retire"
+                          ? deleting ? t.settings.retiring : t.settings.retire
+                          : deleting ? t.settings.deleting : t.settings.confirm}
                       </Button>
                       <Button
                         variant="outline"
                         size="sm"
                         disabled={deleting}
-                        onClick={() => setPendingDeleteId(null)}
+                        onClick={() => setPending(null)}
                       >
                         {t.settings.cancel}
                       </Button>
                     </div>
                   ) : (
                     <div className="flex justify-end gap-2">
-                      {canSync && (
+                      {canSync && !connection.retiredAt && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -353,7 +365,7 @@ export function ConnectionsPage() {
                           {t.settings.syncNow}
                         </Button>
                       )}
-                      {canReEmit && (
+                      {canReEmit && !connection.retiredAt && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -374,9 +386,14 @@ export function ConnectionsPage() {
                       {canWrite && (
                         <>
                           <Button variant="outline" size="sm" disabled={saving} onClick={() => setFormMode(connection.id)}>
-                            {t.settings.edit}
+                            {connection.retiredAt ? t.settings.reconnect : t.settings.edit}
                           </Button>
-                          <Button variant="destructive" size="sm" onClick={() => setPendingDeleteId(connection.id)}>
+                          {!connection.retiredAt && (
+                            <Button variant="outline" size="sm" onClick={() => setPending({ id: connection.id, act: "retire" })}>
+                              {t.settings.retire}
+                            </Button>
+                          )}
+                          <Button variant="destructive" size="sm" onClick={() => setPending({ id: connection.id, act: "delete" })}>
                             {t.settings.delete}
                           </Button>
                         </>
@@ -457,15 +474,17 @@ export function ConnectionsPage() {
 
       {/* What each connection collects, and when (#27). The connection holds
           credentials; the pulls live here. */}
-      {connections.map((connection) => (
-        <CollectionsPanel
-          key={connection.id}
-          connection={connection}
-          onConnectionChanged={(updated) =>
-            setConnections((current) => current.map((row) => (row.id === updated.id ? updated : row)))
-          }
-        />
-      ))}
+      {connections
+        .filter((connection) => !connection.retiredAt)
+        .map((connection) => (
+          <CollectionsPanel
+            key={connection.id}
+            connection={connection}
+            onConnectionChanged={(updated) =>
+              setConnections((current) => current.map((row) => (row.id === updated.id ? updated : row)))
+            }
+          />
+        ))}
     </section>
   );
 }

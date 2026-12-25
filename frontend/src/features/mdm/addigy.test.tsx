@@ -83,6 +83,20 @@ test("a new Addigy connection: the address is filled in, Test names the organiza
   expect(sent[1].body).toMatchObject({ provider: "addigy", credentials: { organizationId: organization, apiToken: "a-token" } });
 });
 
+test("a retired Addigy connection reconnects with its token alone", async () => {
+  const retired = { ...connection, isActive: false, retiredAt: "2026-12-24T12:00:00Z", credentialFieldsSet: ["organizationId"] };
+  const saved = vi.fn();
+  show(<ConnectionForm connection={retired} onSaved={saved} onCancel={vi.fn()} />);
+  await screen.findByText(words.addigy.organizationFixed);
+  fireEvent.click(screen.getByRole("button", { name: words.saveChanges }));
+  expect(await screen.findByText(words.reconnectNeedsCredentials("API token"))).toBeTruthy();
+  expect(sent).toEqual([]);
+  fireEvent.change(screen.getByLabelText("API token"), { target: { value: "fresh" } });
+  fireEvent.click(screen.getByRole("button", { name: words.saveChanges }));
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  expect(sent[0].body).toMatchObject({ credentials: { apiToken: "fresh" } });
+});
+
 test("another MDM's test result does not follow the form to this one", async () => {
   answers["/mdm/connections/test"] = { success: false, message: "Refused.", detail: "What Addigy answered", organizationId: null };
   show(<ConnectionForm onSaved={vi.fn()} onCancel={vi.fn()} />);

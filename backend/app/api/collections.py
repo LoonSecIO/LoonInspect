@@ -20,6 +20,7 @@ from app.core.tenancy import reset_tenant_id, set_tenant_id
 from app.mdm.addigy.contract import SECTIONS as ADDIGY_SECTIONS
 from app.mdm.collections import (
     LOCK_CLASS_FOR_KIND,
+    RETIRED_NEEDS_CREDENTIALS,
     apply_schedule,
     list_all_collections,
     list_collections,
@@ -444,7 +445,8 @@ async def run_collection_now(
         raise HTTPException(status_code=409, detail="A webhook collection is event-driven and cannot be run")
     connection = await _connection_or_404(row.mdm_connection_id, db)
     if not connection.is_active:
-        raise HTTPException(status_code=409, detail="Connection is not active")
+        detail = RETIRED_NEEDS_CREDENTIALS if connection.retired_at else "Connection is not active"
+        raise HTTPException(status_code=409, detail=detail)
     if unavailable := unavailable_reason(connection.provider):
         raise HTTPException(status_code=409, detail=unavailable)
 

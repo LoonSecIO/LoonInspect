@@ -96,7 +96,7 @@ class MdmConnectionUpdate(BaseModel):
     is_active: bool | None = None
     # The asymmetry, stated rather than left to be discovered (#137): credentials can be
     # rotated field by field and never cleared — they are the connection's identity to
-    # its MDM, and a connection without them is a row with no purpose; delete the
+    # its MDM, and an active connection without them is a row with no purpose; retire the
     # connection to remove them. The two optional secrets below clear on an explicit null.
     # `str | None` per field so a null reaches the route's refusal and is answered in
     # words, rather than as a bare "Input should be a valid string" from validation.
@@ -105,7 +105,8 @@ class MdmConnectionUpdate(BaseModel):
         description=(
             "Merged field by field: a field sent replaces the stored value, a field absent is "
             "kept. Cannot be cleared — an explicit null, or an empty value for any field, is "
-            "refused with 422; delete the connection to remove its credentials."
+            "refused with 422; retire the connection to remove its credentials. On a retired "
+            "connection, a full set of credentials reconnects it."
         ),
     )
     webhook_secret: str | None = Field(
@@ -187,6 +188,8 @@ class MdmConnectionOut(BaseModel):
     # Why this server does not contact the connection's MDM at all, whatever `is_active` says. Null for every Jamf one.
     unavailable_reason: str | None = None
     is_active: bool
+    # When it was retired: not read again, its credentials removed, its Macs out of the fleet with their history kept.
+    retired_at: datetime | None = None
     patch_management_provider: PatchManagementProvider
     loonsecio_data_sharing_enabled: bool
     credential_fields_set: list[str]

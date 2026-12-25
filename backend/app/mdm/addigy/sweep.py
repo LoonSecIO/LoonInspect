@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.derive import collecting_departures, derive_and_record
@@ -46,14 +45,14 @@ from app.mdm.service import (
     sweep_failures_allowed,
     sync_state,
 )
-from app.models.schema import MdmConnection, ObservationSpan, Run
+from app.models.schema import MdmConnection, Run
 from app.observations.contract import (
     SUBJECT_COMPUTER,
     SUBJECT_COMPUTER_GROUP,
     SUBJECT_EXTENSION_ATTRIBUTE_DEFINITION,
     Observation,
 )
-from app.observations.departure import COLLAPSE_RATIO, MIN_POPULATION_FOR_COLLAPSE, open_departures
+from app.observations.departure import absent_from
 from app.observations.ledger import current_span, current_spans, ensure_aperture, record_observation
 from app.observations.read import _section
 from app.schemas.payload import SyncStatus
@@ -83,6 +82,7 @@ class _Tally:
     macs: list[str] = field(default_factory=list)
     lineage: dict[tuple[str, str], str] = field(default_factory=dict)
     foreign: set[str] = field(default_factory=set)  # agent IDs Addigy listed under another organization
+    gone: set[str] = field(default_factory=set)  # Macs on record that Addigy said it does not have
     unidentified: int = 0
     facts_failed: int = 0
     macs_with_failures: int = 0
@@ -240,6 +240,8 @@ async def _stream(
             observed_lineage=tally.lineage,
             selector=None,
             devices_failed=tally.failed,
+            # Addigy's word on each Mac: it has none, it lists it as another organization's, or it is no Mac any more.
+            confirmed_gone=tally.gone | tally.foreign | (tally.seen - set(tally.macs)),
         )
     await sync_state(db, connection)
     await db.commit()
@@ -258,10 +260,11 @@ async def _ask_for_the_unlisted(
     """Each Mac on record that the list did not name, asked for by its ID before the census may count it as gone.
 
     Only Addigy's answer that it has no such device lets one depart. A Mac whose answer was no use, or that was not asked
-    for, is counted present. A refused token or a throttle still ends the sweep, before any census."""
-    unlisted = await _on_record_and_unlisted(db, connection, tally)
+    for, is counted present by the census. A refused token or a throttle still ends the sweep, before any census."""
+    missing = await absent_from(db, connection_id=connection.id, subject_kind=SUBJECT_COMPUTER, listed=tally.macs)
+    unlisted = [agent_id for agent_id in missing if agent_id not in tally.seen | tally.foreign]
     await db.commit()  # the reads below can take minutes, and no transaction waits on Addigy
-    gone = present = in_a_row = 0
+    present = in_a_row = 0
     failures: list[tuple[str, str]] = []
     for agent_id in unlisted[:_UNLISTED_ASKED_AT_MOST]:
         note_progress()
@@ -277,12 +280,12 @@ async def _ask_for_the_unlisted(
             continue
         in_a_row = 0
         if device is None:
-            gone += 1
+            tally.gone.add(agent_id)
         else:
             present += 1
             await take(device)
+    gone = len(tally.gone)
     asked = gone + present + len(failures)
-    tally.macs += [agent_id for agent_id, _ in failures] + unlisted[asked:]
     if not unlisted:
         return
     await _say(
@@ -318,22 +321,6 @@ async def _ask_for_the_unlisted(
             "departed. The next sweep goes on; use Sync now to go on at once.",
             notAsked=not_asked,
         )
-
-
-async def _on_record_and_unlisted(db: AsyncSession, connection: MdmConnection, tally: _Tally) -> list[str]:
-    """The Macs this connection has on record, less those already counted as gone, that the list did not name. Nobody when
-    the list is one the census will refuse, empty or under half the fleet: it departs nobody whatever the answers are."""
-    span = ObservationSpan
-    on_record = await db.scalars(
-        select(span.subject_id).where(
-            span.mdm_connection_id == connection.id, span.subject_kind == SUBJECT_COMPUTER, span.is_current
-        )
-    )
-    gone = {subject for _, subject in await open_departures(db, subject_kind=SUBJECT_COMPUTER, connection_id=connection.id)}
-    population, listed = set(on_record) - gone, len(set(tally.macs))
-    if not listed or (len(population) >= MIN_POPULATION_FOR_COLLAPSE and listed < COLLAPSE_RATIO * len(population)):
-        return []
-    return sorted(population - tally.seen - tally.foreign)  # another organization's Mac has left this one: no need to ask
 
 
 async def _held(db: AsyncSession, connection: MdmConnection, agent_id: str) -> contract.Held:

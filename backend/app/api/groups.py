@@ -15,7 +15,7 @@ from app.core.group_membership import current_memberships, group_rows, membershi
 from app.core.permissions import Permission
 from app.mdm.jamf.contract import GROUP_DEFINITION_SECTION, SUBJECT_COMPUTER_GROUP
 from app.models.schema import MdmConnection, ObservationSpan
-from app.observations.departure import open_departures
+from app.observations.departure import gone_definitions
 from app.schemas.smart_groups import GroupDetail, GroupList, GroupOut
 
 router = APIRouter(tags=["groups"])
@@ -69,7 +69,7 @@ async def groups(
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
     definitions = await group_definitions(db)
-    departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
+    departed = await gone_definitions(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     ranked = await ranked_groups(db, definitions, departed)
     ranks = {(r.mdm_connection_id, r.id): i for i, r in enumerate(ranked, 1)}
     totals, counts = await membership_counts(db, scope)
@@ -160,7 +160,7 @@ async def group_detail(
         .where(*identity, span.subject_kind == SUBJECT_COMPUTER_GROUP, definition_changed(span, previous))
     )
     dates = await db.scalars(revisions.order_by(span.first_observed_at.desc()))
-    departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER_GROUP)
+    departed = await gone_definitions(db, subject_kind=SUBJECT_COMPUTER_GROUP)
     smart = body.get("smartGroup") is not False
     criteria = body.get("criteria", []) if smart else []
     links = await criterion_keys(db, connection_id, criteria)

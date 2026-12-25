@@ -424,6 +424,8 @@ async def test_a_missing_mac_whose_answer_is_no_use_stays_and_the_others_are_jud
     assert any("did not name 2 Macs" in line and "1 no longer in Addigy, 0 still there" in line for line in said), said
     (line,) = [line for line in said if line.startswith("Could not be checked: 1 Mac ")]
     assert "agent ID aaaaaaaa-0005" in line and "HTTP 500" in line
+    census = next(line for line in said if line.startswith("device census:"))
+    assert "4 observed, 1 departed" in census and "1 Mac on record that Addigy neither returned nor said are gone" in census
     preview.fake.handler = real
     await preview.sweep()
     assert len(await preview.rows(s.SubjectDeparture)) == 2, "the next sweep asks again, and Addigy answers"
@@ -612,6 +614,29 @@ async def test_the_one_collection_can_be_rescheduled_and_nothing_else(preview) -
     catalog = {"name": "Groups", "kind": "catalog", "frequency": "hourly", "atMinute": 5, "timezone": "UTC"}
     refused = await preview.client.post(f"/api/mdm/connections/{preview.connection.id}/collections", json=catalog)
     assert refused.status_code == 422 and "Addigy" in refused.json()["detail"]
+
+
+async def test_a_retired_connection_reconnects_only_as_the_organization_it_was(preview) -> None:
+    """Its history is that organization's. Another customer's token would record their Macs into it."""
+    await preview.sweep()
+    url = f"/api/mdm/connections/{preview.connection.id}"
+    retired = (await preview.client.post(f"{url}/retire")).raise_for_status().json()
+    assert (retired["credentialFieldsSet"], retired["organizationId"]) == (["organizationId"], ORGANIZATION)
+    held = await preview.db.scalar(
+        select(s.MdmConnection.credentials_encrypted).where(s.MdmConnection.id == preview.connection.id)
+    )
+    assert json.loads(held) == {"organization_id": ORGANIZATION}, "the token is gone"
+    assert (await preview.client.get("/api/devices", params={"mdmConnectionId": preview.connection.id})).json()["total"] == 0
+    asked = len(preview.fake.requests)
+    assert "This connection was retired" in (await preview.client.post(f"{url}/sync")).json()["detail"]
+    other = {"credentials": {"organizationId": OTHER_ORGANIZATION, "apiToken": TOKEN}}
+    refused = await preview.client.patch(url, json=other)
+    assert refused.status_code == 422 and "Add a new connection" in refused.json()["detail"]
+    assert len(preview.fake.requests) == asked
+    back = (await preview.client.patch(url, json={"credentials": {"apiToken": TOKEN}})).raise_for_status().json()
+    assert back["retiredAt"] is None and back["isActive"]
+    run = await preview.sweep()
+    assert run.status == "succeeded" and not await preview.rows(s.DeviceChange) and not await preview.rows(s.SubjectDeparture)
 
 
 async def test_what_only_jamf_can_do_says_so(preview) -> None:

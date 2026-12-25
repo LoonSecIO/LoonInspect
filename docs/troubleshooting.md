@@ -214,6 +214,7 @@ words nobody sees.
 | Needs Attention saying *Deliveries are failing* | §3 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
+| *Connection retired* beside a Mac, or a sync refused because its connection was retired | §16 step 6 |
 | *This connection's collections could not be read*, *This list was not refreshed* or *LoonInspect did not confirm the delete* above a connection's collections | §39 step 6 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
@@ -2292,7 +2293,8 @@ Read it against the two neighbours it is easy to confuse:
 3. **Sync now.** The row's sentence disappears on the next page load — it is computed from
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
-   keep is fixed by clearing **Active** on it, or by deleting it. An inactive connection is
+   keep is fixed by clearing **Active** on it, or by deleting it. One whose Macs have moved to another MDM is
+   **retired** instead, which keeps their history (§16 step 6). An inactive connection is
    not swept and not ticked: its collections read *Skipped* from their next due time, and
    nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
    this document). A collection that last failed keeps reading *Failed*
@@ -2527,14 +2529,17 @@ If a group detail request says “Group unavailable”, check its connection and
 
 ## 16. "A Mac I deleted in Jamf is still listed, or a Mac vanished from the list"
 
-LoonInspect never asks Jamf what was deleted; it notices what a sweep stopped returning. Only a
-**clean census** may judge — a device sweep that succeeded and carried no RSQL selector — and a Mac
-it does not name enters a **seven-day tail**. A Mac Jamf returned that the sweep then failed to
-record still counts as present, so it never departs through its own failure, and the census judges
-everyone else. A Mac in the tail is still listed, still counted, its row chipped *Leaving the
-fleet* and its page saying *Not returned by Jamf since ⟨date⟩; leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**, out of
-the device count on the Overview — and nothing is deleted: its row, observations and whole change
-history stay, and **Show departed** in the filter bar (`includeDeparted=true`) reads it back chipped
+LoonInspect notices which Macs a sweep stopped returning, then asks Jamf for each of those by its
+Jamf ID. Only a **clean census** may judge — a device sweep that succeeded and carried no RSQL
+selector — and a Mac enters a **seven-day tail** only when Jamf answers that the computer does not
+exist (a 404). It asks because Jamf's inventory is read a page at a time: a computer deleted in Jamf
+while a sweep reads moves every later one up a row, and one that is still there can land on no page.
+A Mac Jamf returned that the sweep then failed to record still counts as present, so it never departs
+through its own failure, and the census judges everyone else. A Mac in the tail is still listed,
+still counted, its row chipped *Leaving the fleet* and its page saying *Not returned by Jamf since
+⟨date⟩; leaves the fleet on ⟨date⟩*. Seven days later it **leaves the fleet** — out of **Devices**,
+out of the device count on the Overview — and nothing is deleted: its row, observations and whole
+change history stay, and **Show departed** in the filter bar (`includeDeparted=true`) reads it back chipped
 *Left the fleet*. A sweep that names it again puts it straight back — by Jamf computer id, or by
 **serial and UDID** on the same connection, which is how a wiped or re-enrolled Mac comes back.
 
@@ -2553,6 +2558,21 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
      *was not recorded*, otherwise path 1 or 2 — and the Mac records on the next sweep. Builds
      before this one wrote *device census not taken…* with `reason=device_failures` instead and
      departed nobody until a sweep failed no Mac at all.
+   - *Jamf's inventory pages did not name N Macs on record, so this sweep asked Jamf for M by Jamf
+     ID: …* → the answers, counted. Those *no longer in Jamf* depart on this sweep. Those *still
+     there* were read by ID and stay: if yours is one, it was not deleted in this Jamf Pro.
+   - *Could not be checked: N Macs that Jamf's inventory pages did not name.* → Jamf gave
+     neither the computer nor a 404, so each counts as present. The line names the first one's Jamf
+     ID, the reason and what to check. Fix that and run the collection again.
+   - *Not asked for: N Macs that Jamf's inventory pages did not name* → each counts as present, and
+     the line says why. *Because a sweep asks for at most 500*: many computers left Jamf at once, and
+     each sweep departs up to 500 more. Run the collection again to go on now, or let its schedule do
+     it. *Because it stopped after 3 reads in a row had no usable answer*: the *Could not be checked*
+     line above it says what was wrong.
+   - *device census: …; N Macs on record that Jamf neither returned nor said are gone counted as
+     present, not departed* → the total the last two lines left present (`unconfirmed`). With
+     neither of those lines on the run, a webhook recorded the Mac while the sweep was closing, and
+     the next sweep reads it.
    - *device census refused: only N of M Macs came back, fewer than half the fleet*, or
      *device census refused: the sweep returned no Macs at all* → departing a fleet on a short
      read is refused by design. Usually a lost privilege or a short page: path 1.
@@ -2562,6 +2582,9 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
    `departedAt` — the first clean census that did not return it — and its page, observations and
    changes are all still there by id. If Jamf Pro still holds the Mac, ask Jamf for it with path
    2's `curl` against `/api/v4/computers-inventory`; if Jamf returns it, reportable state **T**.
+   Builds before this one could depart a Mac that was still in Jamf when another computer was deleted
+   while the sweep was reading; the next full sweep put it back. Your SIEM then holds a
+   `subject.departure` and, about one sweep later, a `subject.returned` for a Mac nobody deleted.
 3. **You re-enrolled the Mac and it is still departing.** A wipe, a rebuild or a re-enrolment mints
    a *new* Jamf computer id and keeps the board, so the return is matched by **serial and UDID
    together** on the same connection, counted as *returned N (M by serial, under a new Jamf id)*.
@@ -2605,7 +2628,20 @@ history stay, and **Show departed** in the filter bar (`includeDeparted=true`) r
    and a connection swept only by a selector never ships a closed tail to a SIEM while the app
    still lists the alert. An open latch still sitting on a Mac that left *is* a fault: no device
    sweep has run since it crossed day seven (step 1), and if one has, state **T**.
-6. **You want it gone for good.** Nothing removes a Mac's history today — not this, not
+6. **Every Mac of one MDM left at once, and the rows say *Connection retired*.** Somebody pressed **Retire** on that
+   connection (Settings › Connections, which lists it as *Retired ⟨date⟩*; the audit log's `connection.retired` says who, and
+   how many Macs). That takes its Macs out of every current list and count at once, with no seven-day tail, and closes their open
+   alerts and findings as *left the fleet*. Nothing is deleted: **Show departed** lists them, and each page keeps its history.
+   No `subject.departure` is sent, because no Mac was found missing.
+   - **To bring them back**, press **Reconnect** and enter the connection's credentials. The Macs return at once, and the next
+     sweep brings them up to date. A webhook secret has to be set again.
+   - *This connection was retired and its credentials were removed* → what a sync, a collection's **Run now** or a change to
+     active answers until then.
+   - *A sync is running on this connection … then retire the connection* → wait for the run it names, then press **Retire** again.
+   - Retiring removes the credentials from LoonInspect only. Delete the API client in Jamf Pro, or the token in Addigy, as well.
+   - An Addigy connection keeps its organization ID, and reconnects only with a token of that organization.
+   - The nightly posture numbers fall by the retired Macs from the next capture, and `devices.departed_24h` doesn't count them.
+7. **You want it gone for good.** Nothing removes a Mac's history today — not this, not
    deleting the connection. Honouring a Jamf deletion as an erasure is a stated, deliberate
    deferral (`future`); [`jamf-observations.md`](jamf-observations.md) §8 says what is held.
 

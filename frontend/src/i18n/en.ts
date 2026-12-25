@@ -1396,6 +1396,7 @@ export const en = {
     // The seven-day tail (#475): the chip so a departed Mac read back is not taken for a present one, the toggle so nobody types a URL.
     tailChip: "Leaving the fleet",
     leftChip: "Left the fleet",
+    retiredChip: "Connection retired",
     showDeparted: "Show departed",
     // #535. Apps, never findings summed across them — the column header says which. The
     // unknowns are a second string so they can be muted beside the count and never printed
@@ -1433,7 +1434,9 @@ export const en = {
       },
       departure: {
         inTail: (mdm: string, since: string, leaves: string) => `Not returned by ${mdm} since ${since}; leaves the fleet on ${leaves}.`,
-        left: (mdm: string, since: string) => `Left the fleet — not returned by ${mdm} since ${since}. Nothing was deleted: this record, its observations and its whole change history are kept, and a sweep that names this Mac again puts it straight back.`
+        left: (mdm: string, since: string) => `Left the fleet — not returned by ${mdm} since ${since}. Nothing was deleted: this record, its observations and its whole change history are kept, and a sweep that names this Mac again puts it straight back.`,
+        retired: (when: string) =>
+          `This Mac's connection was retired on ${when}, so it is no longer part of the fleet. This page is what LoonInspect last read, and nothing here is updated.`
       },
       lastRecordedChange: (when: string, level: string) => `Last recorded change: ${when} (${level})`,
       noRecordedChange: "No change has been recorded for this Mac yet",
@@ -2430,10 +2433,18 @@ export const en = {
     errorDeleting: "Could not delete the connection.",
     active: "Active",
     inactive: "Inactive",
+    // Retired: not read again, its credentials removed, its Macs out of the fleet, everything collected kept.
+    retired: (when: string) => `Retired ${when}`,
+    retire: "Retire",
+    retiring: "Retiring…",
+    reconnect: "Reconnect",
+    errorRetiring: "Could not retire the connection.",
+    retireConfirm: (name: string) =>
+      `Retire "${name}"? LoonInspect stops reading it and removes its saved credentials. Its Macs leave your current lists and counts. Their history is kept.`,
     // Names the consequence, because the button now has one: the delete takes the
     // fleet with it. "Delete X?" alone read like unlinking an integration.
-    deleteConfirm: (name: string) =>
-      `Delete "${name}"? Its devices, their apps and their history go with it.`,
+    deleteConfirm: (name: string, retired: boolean) =>
+      `Delete "${name}"? Its devices, their apps and their history go with it.${retired ? "" : " To keep the history, retire it instead."}`,
     deleting: "Deleting...",
     confirm: "Confirm",
     cancel: "Cancel",
@@ -3228,6 +3239,9 @@ export const en = {
     readOnly: "(read)",
     webhooksMoved:
       "Jamf Pro webhooks are set up under Set up on this connection's Webhook collection, in Collections below the connections table.",
+    reconnectHelp: (when: string) =>
+      `This connection was retired on ${when} and its credentials were removed. Enter them to start reading it again. Its Macs return to the fleet. If it received webhooks, set a new webhook secret afterwards.`,
+    reconnectNeedsCredentials: (fields: string) => `Enter every credential to reconnect: ${fields}.`,
     baseUrlChangeNeedsSecret: (fields: string) =>
       `Changing the URL means re-entering the ${fields}. The stored credential is only ever sent to the URL it was saved against.`,
     lastSuccessfulAuth: "Last successful authentication:",
