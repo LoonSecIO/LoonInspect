@@ -7159,6 +7159,13 @@ beside each status here.
      off while the run was going. The run reads the switch before each model call and ended
      there, without sending the next one. The `trail` and the `counts` hold what it had done.
      While the switch is off the run cannot be read or stopped; turned on again, it reads so.
+   - *Stopped: the model card was changed or removed*: an administrator saved or removed the
+     OpenAI-compatible card on **Settings › AI** while the run was going. The run compares the
+     card with the one it began with before each model call and ended there, without sending the
+     next one. Any save counts, one that changes nothing included. A call already with the model
+     server is not recalled. Ask again: the new question uses the card as it is saved now, or is
+     refused as in step 1 when none is. The audit file's `ai.config.saved` or `ai.config.removed`
+     entry with `openai_compatible` as its `target_id` says who and when.
 4. ***Interrupted: LoonInspect stopped before the run ended*.** LoonInspect was restarted,
    updated or shut down while the run was going, and a run does not resume. One the process
    could close itself reads *Interrupted* at once, with the `trail` and the `counts` of what it
@@ -7354,7 +7361,8 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - `expired: true`: its 30 days ran out. Its author renews it (step 4) or deletes it.
    - *Paused: its last runs gave no answer that passed the check. Renew it to try again.*: three
      runs in a row ended without a checked answer. Its author renews it. The model server's own
-     stops, the switches and a person's stop are not counted.
+     stops, a card changed or removed during the run, the switches and a person's stop are not
+     counted.
    - *Paused: the password of the account that kept it was changed or reset since it was kept or
      last renewed. Its author renews it from a new sign-in.* (`generation`): the author's password
      was changed or reset. Its author signs in and renews it.

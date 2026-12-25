@@ -120,6 +120,7 @@ NOT_COUNTED = frozenset(
         "access_ended",
         "ai_off",
         "agent_off",
+        "card_changed",
         "model_not_listed",
         "apple_model",
         "anthropic_route",

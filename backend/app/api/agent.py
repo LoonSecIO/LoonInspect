@@ -36,10 +36,11 @@ to its own asker once they hold fewer permissions than it was read with.
 told anything of another person's run but that the agent is busy.
 
 **Endings.** Each writes the row once, ends the grant and frees the place: an answer, a stop the
-run names, the person's stop, the switch turned off (the run ends at its next model call), the
-application stopping, and a fault. A run stopped or faulted part-way keeps the calls it had made
-and its counts, up to the moment its result is written; from then a stop only waits, as it does
-while a fault's ending is written. A run does not stop when the page is left.
+run names, the person's stop, the switch turned off or the card saved again or removed (the run
+ends at its next model call), the application stopping, and a fault. A run stopped or faulted
+part-way keeps the calls it had made and its counts, up to the moment its result is written; from
+then a stop only waits, as it does while a fault's ending is written. A run does not stop when the
+page is left.
 
 **One end record.** `agent.run.ended` is written by whichever write ended the row, with the word
 and the counts that write put there. A task whose write ended nothing writes no record: another
@@ -74,7 +75,7 @@ from app.api.ai import judged_endpoint
 from app.api.changes_prompt import chosen_config
 from app.core import run_grant
 from app.core.ai import AIRefused, ai_features_enabled
-from app.core.ai_configs import list_configs
+from app.core.ai_configs import list_configs, saved_config
 from app.core.auth import MFA_ENROLMENT_REQUIRED, Principal, current_principal, require_session
 from app.core.database import get_db, session_for_tenant
 from app.core.egress import BlockedBaseUrl, _is_local_host
@@ -115,6 +116,11 @@ PERMISSIONS_LOWERED = "This answer was read with permissions this account no lon
 ELSEWHERE = "This run is held by another LoonInspect process. It ends on its own within three minutes."
 AI_OFF = OUTCOMES["ai_off"][0]
 NOT_FOUND = "Run not found"
+# The sentence of a run that ends as `card_changed`.
+CARD_CHANGED = (
+    "The OpenAI-compatible card was changed or removed while this question was being answered, so nothing more was sent "
+    "to its model. Ask again."
+)
 
 # How long the card's address may take to judge and its model to choose, before the run's own clock.
 SETUP_SECONDS = 10.0
@@ -404,6 +410,15 @@ def _unaddressed(run: Run, card: Any, address: str) -> Run:
     return replace(run, detail=None)
 
 
+async def _card_changed(db: AsyncSession, saved_at: Any) -> bool:
+    """Whether the saved card is no longer the one a run began with: saved since, or removed. No
+    administrator then stands behind the address, key and model the run holds. Every save moves the
+    stamp, one that changes nothing included, and a measured context window does not. Explain and
+    patch-plan research ask the same."""
+    latest = await saved_config(db, Provider.openai_compatible)
+    return latest is None or latest.updated_at != saved_at
+
+
 async def _target(db: AsyncSession, run_id: UUID, card: Any, address: str) -> ModelTarget | Run:
     """Where the run's model is, or the run's ending when the card cannot be used now. `address` is
     the one the card's name was pinned to: the model selection dials it, and so will the run."""
@@ -415,6 +430,11 @@ async def _target(db: AsyncSession, run_id: UUID, card: Any, address: str) -> Mo
     try:
         async with asyncio.timeout(SETUP_SECONDS):
             wire, base, destination, host = await judged_endpoint(provider, card.host_reach, card.base_url, carries_key=bool(key))
+            if card.ollama_policy:
+                # Such a card is asked which model it has loaded, with its key, before any model call.
+                if await _card_changed(db, card.updated_at):
+                    return ended("card_changed", CARD_CHANGED)
+                await db.commit()  # asking waits for a slot, and holds no pooled connection meanwhile
             selection = await select_model(
                 db,
                 provider=provider,
@@ -467,9 +487,13 @@ async def _answer(
 
     try:
         async with asyncio.timeout(max(0.0, grant.deadline - time.monotonic())), session_for_tenant(tenant) as db:
+            saved_at = card.updated_at  # taken now: a later read of the card must not move what it is compared with
 
             async def still_on() -> bool:
                 return await switched_on(db)
+
+            async def stopped_by() -> tuple[str, str | None] | None:
+                return ("card_changed", CARD_CHANGED) if await _card_changed(db, saved_at) else None
 
             run = await _target(db, run_id, card, address)
             if isinstance(run, ModelTarget):
@@ -483,6 +507,7 @@ async def _answer(
                     run_id=run_id,
                     unfinished=did,
                     switched_on=still_on,
+                    stopped_by=stopped_by,
                 )
             # The run has returned. From here a stop only waits, and the first ending holds.
             place.returned = True
