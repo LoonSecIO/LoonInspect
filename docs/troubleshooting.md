@@ -7642,7 +7642,8 @@ row on **Settings › Connections**, then the run's log: **Sync now**, then **Mo
      none. The line names the first one's agent ID, the reason and what to check. The next sweep asks again.
    - *Not asked for: N Macs …, because a sweep asks for at most 500* → many Macs left Addigy at once, and each sweep settles
      up to 500 more. *Because it stopped after 3 answers in a row were no use* → the *Could not be checked* line above it
-     says what was wrong.
+     says what was wrong. Each sweep asks in a new order, so Macs Addigy always fails on do not keep the others from being
+     asked for.
    - *device census refused: …* → Addigy's list came back empty or named under half the Macs on record, so nobody is counted
      as gone and none is asked for. Check in Addigy that the Macs are still there, then use **Sync now**.
 8. ***N devices of another organization, and none was recorded*** → Addigy returned rows this connection does not

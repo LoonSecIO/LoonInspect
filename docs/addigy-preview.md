@@ -64,8 +64,9 @@ Mac on record that the list did not name.
   FileVault. The same holds for a custom fact, and for all of them when the list of custom facts comes back empty.
 - **A missing Mac is asked for before it is counted as gone.** Addigy pages by position, so a device deleted during a sweep
   can push another off every page. Each Mac on record that the list did not name is asked for by its agent ID first, at
-  most 500 a sweep, and only Addigy's answer that it has no such device counts. One it could not answer for stays. When the
-  list is empty or names under half the Macs on record, nobody is asked for and nobody is counted as gone.
+  most 500 a sweep, and only Addigy's answer that it has no such device counts. One it could not answer for stays. Each sweep
+  asks in a new order, so a few that always fail cannot hold back the rest. When the list is empty or names under half the
+  Macs on record, nobody is asked for and nobody is counted as gone.
 - **An app list that did not come is not an empty one.** Refused, failed, changed while it was read, or not
   reported yet: each Mac keeps the list it had, and nothing is recorded as removed.
 - **App names** get the `.app` their bundle has on disk. Addigy says "Wireshark" where the Mac, Jamf and the
