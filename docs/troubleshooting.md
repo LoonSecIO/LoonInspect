@@ -6304,15 +6304,18 @@ Updates Daily** changed), and the sentence under it begins *Another program on t
 checked was free a moment before, and the server opens that port only after its database updates, a second
 or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
 opens the workspace only when `/api/health` answers with the random identity this start gave its own
-server, while that server is still running. An answer without it stops the start before the window loads
-the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP clients where to
-connect. The check itself sent that program one `GET /api/health`, with no cookie and no credential.
+server, while that server is still running. An answer without it, or a redirect, stops the start before the
+window loads the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP
+clients where to connect. The check itself sent that program one `GET /api/health`, with no cookie and no
+credential, and a redirect is not followed. The app's other question, about collection runs in progress,
+carries this start's token, and is asked only once its own server has answered.
 
 1. **Name the program.** In Terminal, with the port from the sentence:
    `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Its COMMAND, PID and USER columns say what is listening and which
    account runs it. `logs/shell.log` has the matching line, *health: 127.0.0.1:N/api/health answered 200
-   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*), and
-   says whether the server LoonInspect started was still running then.
+   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*; a
+   program that redirects reads *answered 302 with a redirect*), and says whether the server LoonInspect
+   started was still running then.
 2. **A program you know**: a development server, a tool that remembers its own port, or LoonInspect opened
    by another account on this Mac at the same moment (COMMAND `Python`, USER that account). Quit it or move
    it to another port, or leave it, and reopen LoonInspect: while the port is taken the app picks a free

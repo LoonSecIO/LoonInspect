@@ -7,6 +7,7 @@ all files live in a temporary directory, and that executable never instantiates 
 test_supervisor_stop.py, which this file runs in a process of its own, does, in a temporary home.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -242,17 +243,28 @@ case "health-wait":
     do {
         try Supervisor.waitForOwnHealth(
             port: Int(CommandLine.arguments[2])!,
-            backend: Supervisor.BackendStart(process: child, instanceID: CommandLine.arguments[3]),
+            backend: Supervisor.BackendStart(process: child, instanceID: CommandLine.arguments[3], shellToken: "fake-token"),
             seconds: Double(CommandLine.arguments[5])!, logURL: URL(fileURLWithPath: CommandLine.arguments[6]))
         print("accepted")
     } catch let refused as Supervisor.HealthRefusal {
-        print("refused \(refused.answer)")
+        print("refused \(refused.status) \(refused.answer)")
         print(refused.failure)
     } catch {
         print("failed")
         print(error)
     }
     if child.isRunning { child.terminate(); child.waitUntilExit() }
+case "ask":
+    // Arguments: port, token, timeout. The question about runs, as collectionRunsInProgress asks it, and how long it took.
+    let began = Date()
+    let answer = Supervisor.ask(port: Int(CommandLine.arguments[2])!, path: InAppUpdate.runsPath,
+                                token: CommandLine.arguments[3], timeout: Double(CommandLine.arguments[4])!)
+    print(answer.status.map(String.init) ?? answer.failure ?? "nothing")
+    print(Date().timeIntervalSince(began))
+    // One given up on is over for its listener too, which sees the connection close while this program still runs.
+    if answer.status == nil { Thread.sleep(forTimeInterval: 2) }
+case "probe-proxies":
+    print(Supervisor.probeConfiguration().connectionProxyDictionary.map { "\($0.count) settings" } ?? "this Mac's settings")
 default:
     fatalError("Unknown harness operation")
 }
@@ -786,6 +798,8 @@ class ShellReliabilityTests(unittest.TestCase):
             )
             elapsed = time.monotonic() - began
         self.assertEqual(result.returncode, 0, result.stderr)
+        # Who answers is not known until this wait is over, so no question it asks carries this start's token.
+        self.assertEqual(set(listener.tokens), {None}, "the health check carried a token")
         return result.stdout.splitlines(), elapsed, listener.requests, listener.port
 
     def test_health_from_another_program_is_refused_at_once(self):
@@ -799,7 +813,7 @@ class ShellReliabilityTests(unittest.TestCase):
         ]:
             with self.subTest(body=body):
                 lines, elapsed, requests, port = self.wait_for_health([(200, body)], THIS_INSTANCE, "live")
-                self.assertEqual(lines[0], f"refused {said}")
+                self.assertEqual(lines[0], f"refused 200 {said}")
                 sentence = "\n".join(lines[1:])
                 self.assertIn(f"Another program on this Mac answered on 127.0.0.1:{port}", sentence)
                 self.assertIn("your workspace was not opened", sentence)
@@ -807,6 +821,55 @@ class ShellReliabilityTests(unittest.TestCase):
                 self.assertNotIn(THIS_INSTANCE, sentence)
                 self.assertEqual(requests, 1)
                 self.assertLess(elapsed, 15)
+
+    def test_a_redirect_is_refused_at_once_and_never_followed(self):
+        # By the wait for the server's health, and by the question about runs, which carries this start's token: a
+        # URLSession that follows a redirect sends the request's own headers along.
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status), HealthListener([(200, {"runs": []})]) as elsewhere:
+                moved = (status, {}, ("Location", f"http://localhost:{elsewhere.port}/"))
+                lines, elapsed, requests, port = self.wait_for_health([moved], THIS_INSTANCE, "live")
+                self.assertEqual(lines[0], f"refused {status} with a redirect")
+                self.assertIn(f"Another program on this Mac answered on 127.0.0.1:{port}", lines[1])
+                self.assertLess(elapsed, 15)
+                with HealthListener([moved]) as listener:
+                    said, _ = self.run_harness("ask", str(listener.port), "fake-token", "5")
+                self.assertEqual((said, listener.tokens), (str(status), ["fake-token"]))
+                self.assertEqual((requests, elsewhere.requests), (1, 0))
+
+    def test_an_answer_that_never_completes_ends_at_the_limit(self):
+        # A quit waits for this answer on the main thread. One byte at a time restarts a request's own timeoutInterval.
+        # 120 bytes take 30 s, so 15 tells a wait that ended from one that did not, on a busy Mac too.
+        for drips in (0, 120):
+            with self.subTest(drips=drips), HealthListener([(200, {})], owes=1000, drips=drips) as listener:
+                asked = [str(self.executable), "ask", str(listener.port), "fake-token", "1.2"]
+                said, took = subprocess.run(asked, check=True, capture_output=True, text=True, timeout=25).stdout.splitlines()
+                self.assertEqual(said, "no complete answer within 1.2 s")
+                self.assertGreater(float(took), 1.1)
+                self.assertLess(float(took), 15)
+                self.assertGreater(time.monotonic() - listener.hung_up, 0.5, "the request went on after its answer was given up on")
+
+    def test_this_macs_proxy_settings_are_not_asked_about_the_backend(self):
+        # Empty, not nil: nil means this Mac's settings, and a PAC file is asked about 127.0.0.1 too.
+        self.assertEqual(self.run_harness("probe-proxies"), ["0 settings"])
+        supervisor = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text()
+        self.assertEqual(re.findall(r"URLSession\(.*", supervisor), ["URLSession(configuration: probeConfiguration(), delegate: NoRedirects(), delegateQueue: nil)"])
+
+    def test_the_runs_question_carries_the_token_which_is_kept_only_once_this_starts_backend_has_answered(self):
+        # looninspectctl can have the question asked from the moment the app opens.
+        supervisor = (MACOS / "shell/Sources/LoonInspect/Supervisor.swift").read_text()
+        def body(head):
+            return supervisor.split(head)[1].split("\n    }\n")[0]
+        self.assertEqual(re.findall(r"^ +(?:self\.)?shellToken = \S+", supervisor, re.M), ["        self.shellToken = nil", "        shellToken = backend.shellToken"])
+        self.assertLess(body("func startBackend(").index("self.shellToken = nil"), body("func startBackend(").index("try launch(process"))
+        wait = body("func waitUntilHealthy(")
+        self.assertLess(wait.index("try Self.waitForOwnHealth("), wait.index("throw refused.failure"))
+        refused, answered = wait.split("            throw refused.failure\n        }\n")
+        self.assertNotIn("shellToken", refused, "kept before the answer, or after another program's")
+        self.assertIn("shellToken = backend.shellToken", answered)
+        self.assertIn("/api/health answered \\(refused.status) \\(refused.answer) while", refused)
+        # Without it the server answers 403, and an update would go in without the question.
+        self.assertIn("Self.ask(port: port, path: InAppUpdate.runsPath, token: token, timeout: timeout)", body("func collectionRunsInProgress("))
 
     def test_this_starts_identity_from_an_exited_backend_is_refused(self):
         lines, _, _, _ = self.wait_for_health([(200, {"status": "ok", "instanceId": THIS_INSTANCE})], THIS_INSTANCE, "exited")
@@ -1046,24 +1109,44 @@ MCP_DESCRIPTOR_ID = r"[a-fA-F0-9-]{36}"
 
 class HealthListener:
     """A loopback HTTP listener on an ephemeral port that answers every request with the next of
-    `answers` (status, JSON object or text), repeating the last. Stands where another program or
-    the backend would answer on the shell's port; nothing else is listening or reached."""
+    `answers` (status, JSON object or text, then any more headers), repeating the last. One that `owes`
+    bytes never completes: it promises that many more, sends `drips` of them a quarter of a second
+    apart, and holds the connection until the shell closes it, at `hung_up`. `tokens` has what each
+    request carried as the shell's token. Stands where another program or the backend would answer on
+    the shell's port; nothing else is listening or reached."""
 
-    def __init__(self, answers):
+    def __init__(self, answers, owes=0, drips=0):
         self.answers = list(answers)
+        self.closing = threading.Event()
+        self.hung_up = float("inf")
         self.requests = 0
+        self.tokens = []
         listener = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                status, body = listener.answers[min(listener.requests, len(listener.answers) - 1)]
+                status, body, *headers = listener.answers[min(listener.requests, len(listener.answers) - 1)]
                 listener.requests += 1
+                listener.tokens.append(self.headers.get("X-LoonInspect-Shell-Token"))
                 data = (json.dumps(body) if isinstance(body, dict) else body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json" if isinstance(body, dict) else "text/html")
-                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Length", str(len(data) + owes))
+                for name, value in headers:
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
+                for _ in range(drips):
+                    if listener.closing.wait(0.25):
+                        break
+                    try:
+                        self.wfile.write(b" ")
+                    except OSError:  # the shell has hung up
+                        break
+                if owes:
+                    with contextlib.suppress(OSError):
+                        self.rfile.read(1)  # nothing comes: it ends with the connection
+                    listener.hung_up = time.monotonic()
 
             def log_message(self, *args):
                 pass
@@ -1076,6 +1159,7 @@ class HealthListener:
         return self
 
     def __exit__(self, *exc):
+        self.closing.set()
         self.server.shutdown()
         self.server.server_close()
 

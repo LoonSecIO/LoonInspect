@@ -389,8 +389,10 @@ its own: `UPDATE_FEED_CONFIG` names a file in place of `update-feed.conf`, and
 watchdog behavior, export replacement and the backend's environment for each state of Check for
 Updates Daily and of the app's own environment, using temporary files and mocked signals. It
 checks the wait for the server's health against a listener of its own on a free loopback port: a
-200 without this start's identity is refused at once with the sentence that names the port, this
-start's identity from a server that has exited is refused, and from a running one accepted. It
+200 without this start's identity is refused at once with the sentence that names the port, and so is
+a redirect, which is not followed; this start's identity from a server that has exited is refused, and
+from a running one accepted. What the shell asks its server goes past this Mac's proxy settings and
+ends at its limit. It
 also holds in-app update (#1087): what `shell.log` says for each state of the bundle's two keys;
 the feed the shell answers Sparkle with, with and without `UPDATE_FEED_URL` and with a `SUFeedURL`
 planted in the preferences; that every check but a person's is refused; the sheet for each of
