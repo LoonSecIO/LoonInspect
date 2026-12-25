@@ -1,13 +1,23 @@
 """Invalid Jamf replies and failed token refreshes have bounded, safe outcomes."""
 
 import asyncio
+import re
+from pathlib import Path
 
 import httpx
 import pytest
 
 from app.core.diagnostics import cause_without_text
 from app.mdm.jamf.client import JamfClient
-from app.mdm.jamf.errors import JamfResponseError, JamfSignInError, computer_read_error, fetch_error
+from app.mdm.jamf.computer import webhook_failure
+from app.mdm.jamf.errors import (
+    JamfResponseError,
+    JamfSignInError,
+    computer_read_error,
+    fetch_error,
+    inventory_read_error,
+    refused_read_sentences,
+)
 from app.mdm.jamf.sign_in import TokenState
 
 
@@ -239,6 +249,79 @@ def test_a_refused_read_of_one_computer_names_its_status_and_next_check(status, 
     sentence = computer_read_error(refused.value)
     assert said in sentence
     assert not [word for word in ("https://", "tok", "a body") if word in sentence]
+
+
+def _answered(status: int, path: str = "/api/v4/computers-inventory?page=0") -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", f"https://jamf.test{path}", headers={"Authorization": "Bearer tok"})
+    with pytest.raises(httpx.HTTPStatusError) as refused:
+        httpx.Response(status, request=request, text="a body").raise_for_status()
+    return refused.value
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (
+            403,
+            "(403): the connection's API Role needs Read Computers. In Jamf Pro, open Settings → System → API roles and "
+            "clients, add it to the role, then try again.",
+        ),
+        (
+            401,
+            "(401), although it accepted the sign-in. Check that no proxy in front of Jamf Pro drops the Authorization "
+            "header, and that the connection's API client is still enabled.",
+        ),
+    ],
+)
+def test_a_refused_sweep_or_webhook_read_names_the_read_and_the_privilege(status, said):
+    """#1378: the read, the status, why and what to check, as Update this device says them. Never httpx's text."""
+    refused = _answered(status)
+    sweep, webhook = inventory_read_error(refused), webhook_failure(refused, jamf_id="1")
+    assert sweep == f"Jamf Pro refused to read computer inventory {said}"
+    assert webhook == f"Jamf Pro refused to read the computer a webhook named {said}"
+    assert computer_read_error(refused) == f"Jamf Pro refused to read this computer {said}"
+    assert not [word for word in ("https://", "tok", "a body", "Client error") if word in sweep + webhook]
+
+
+def test_only_a_refused_inventory_page_is_given_the_sweeps_refusal():
+    """Pages asked for together can be refused together (`JamfClient._wave`); any other failure keeps its own words."""
+    refused, said = _answered(403), inventory_read_error(_answered(403))
+    assert inventory_read_error(ExceptionGroup("a wave", [refused, _answered(403, "/api/v4/computers-inventory?page=2")])) == said
+    for other in (ExceptionGroup("a wave", [refused, _answered(500)]), ExceptionGroup("a wave", [refused, _answered(401)])):
+        assert inventory_read_error(other) is None
+    for other in (_answered(404), _answered(429), _answered(500), httpx.ReadTimeout("private"), ValueError("private")):
+        assert inventory_read_error(other) is None
+    assert inventory_read_error(JamfSignInError("Signing in to Jamf Pro failed.")) is None
+
+
+def test_pages_refused_together_are_one_refusal_only_when_they_agree() -> None:
+    alone = refused_read_sentences(_answered(403))
+    assert len(set(alone)) == 3
+    assert (
+        refused_read_sentences(ExceptionGroup("a wave", [_answered(403), _answered(403, "/api/v4/computers-inventory?page=2")]))
+        == alone
+    )
+    for other in ([_answered(403), _answered(401)], [_answered(403), _answered(500)], [ValueError("private")]):
+        assert refused_read_sentences(ExceptionGroup("a wave", other)) == ()
+    for other in (_answered(404), _answered(500), httpx.ReadTimeout("private"), ValueError("private")):
+        assert refused_read_sentences(other) == ()
+
+
+def test_a_webhook_failure_that_is_not_a_refusal_keeps_its_words():
+    assert "Timed out reading computer inventory" in webhook_failure(httpx.ReadTimeout(""), jamf_id="1")
+    assert webhook_failure(JamfSignInError("Signing in to Jamf Pro failed."), jamf_id="1") == "Signing in to Jamf Pro failed."
+    assert webhook_failure(ValueError("The stored words."), jamf_id="1") == "The stored words."
+
+
+def test_the_runbook_quotes_each_refusal():
+    """The words and their step-through ship together (docs/diagnosability.md rule 4): §1 has the sweep's two
+    sentences and §7 the webhook's, whole."""
+    runbook = (Path(__file__).resolve().parents[2] / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
+    sections = re.split(r"^## (\d+)\. ", runbook, flags=re.M)
+    said = {sections[n]: re.sub(r"\s+", " ", sections[n + 1]).replace("*", "") for n in range(1, len(sections), 2)}
+    for status in (401, 403):
+        assert inventory_read_error(_answered(status)) in said["1"]
+        assert webhook_failure(_answered(status), jamf_id="1") in said["7"]
 
 
 def test_a_failure_that_is_not_jamfs_is_not_given_jamfs_words():

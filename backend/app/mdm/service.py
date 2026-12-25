@@ -69,7 +69,9 @@ from app.mdm.factory import (
     interpret_computer,
     log_unanswered_sections,
     read_computer,
+    refused_read_sentences,
     sections_to_read,
+    sweep_failure,
     webhook_failure,
 )
 from app.mdm.jamf.census import _log_definition_census, _observe_extension_attribute_definitions, _observe_groups
@@ -209,6 +211,8 @@ class ConnectionSyncResult:
     # save would accept now. The run row still records it every time; `finish` gives the
     # outbox at most one run.failed a day for it.
     standing: bool = False
+    # The sentences other runs on the connection give that same failure, so the day's one alarm covers them all.
+    also_said_as: tuple[str, ...] = ()
 
 
 def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
@@ -234,6 +238,7 @@ def sync_result_kwargs(result: ConnectionSyncResult) -> dict[str, object]:
         "observations": dict(result.observations),
         "error": result.error,
         "standing": result.standing,
+        "also_said_as": result.also_said_as,
     }
 
 
@@ -377,9 +382,12 @@ async def sweep_jamf_connection(
         return ConnectionSyncResult(
             connection_id=connection_id,
             ok=False,
-            error=error_text(exc),
+            # A refused inventory read names the privilege and where to add it (#1378); anything else keeps its words.
+            error=sweep_failure(exc) or error_text(exc),
             collection_id=collection_id,
             observations={"requests": client.request_count} if client else {},
+            standing=bool(refused_read_sentences(exc)),
+            also_said_as=refused_read_sentences(exc),
         )
 
     logger.info(
@@ -871,7 +879,9 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
         nonlocal run_id
         run_id = candidate.id
 
-    async def close(*, ok: bool, error: str | None = None, standing: bool = False, alarm: bool = True) -> None:
+    async def close(
+        *, ok: bool, error: str | None = None, standing: bool = False, also_said_as: tuple[str, ...] = (), alarm: bool = True
+    ) -> None:
         if run_id is None:
             return
         try:
@@ -887,6 +897,7 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
                     ok=ok,
                     error=error,
                     standing=standing,
+                    also_said_as=also_said_as,
                     alarm=alarm,
                     device_count=1 if ok else 0,
                     devices_processed=1 if ok else 0,
@@ -978,7 +989,14 @@ async def ingest_webhook(db: AsyncSession, connection: MdmConnection, payload: d
             error = (
                 None if committed else str(exc) if isinstance(exc, IngestBusy) else webhook_failure(exc, jamf_id=event.jamf_id)
             )
-            await close(ok=committed, error=error, alarm=not isinstance(exc, IngestBusy))
+            refused = refused_read_sentences(exc)
+            await close(
+                ok=committed,
+                error=error,
+                standing=bool(refused),
+                also_said_as=refused,
+                alarm=not isinstance(exc, IngestBusy),
+            )
             if committed:
                 logger.warning("Inventory was saved; closing bookkeeping failed. Check this run's log.", exc_info=True)
                 return result

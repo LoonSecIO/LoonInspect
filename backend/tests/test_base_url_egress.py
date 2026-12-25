@@ -86,6 +86,12 @@ from app.schemas.connections import MdmConnectionCreate, MdmConnectionUpdate
         ("https://169.254.170.2/v2/credentials", "link-local"),
         ("https://[fe80::1]", "link-local"),
         ("https://[::ffff:169.254.169.254]", "link-local"),
+        # Over IPv6, Amazon's metadata and the EKS pod credentials have unique-local addresses,
+        # so the range they are in is refused, up to its last address.
+        ("https://[fd00:ec2::254]/latest/meta-data/", "cloud service address"),
+        ("https://[FD00:0EC2:0:0::254%eth0]", "cloud service address"),
+        ("https://[fd00:ec2::23]/v1/credentials", "cloud service address"),
+        ("https://[fd00:ec2:ffff:ffff:ffff:ffff:ffff:ffff]", "from fd00:ec2::/32"),
         ("https://0.0.0.0", "unspecified"),
         ("https://224.0.0.1", "multicast"),
         ("https://240.0.0.1", "reserved"),
@@ -115,6 +121,9 @@ def test_a_refused_base_url_says_which_rule_refused_it(url: str, because: str) -
         "https://192.168.1.50",
         # IPv6 unique-local is the same case as 10/8.
         "https://[fd00:1234::20]:8443",
+        # Right beside that range, on either side.
+        "https://[fd00:ec1:ffff:ffff:ffff:ffff:ffff:ffff]",
+        "https://[fd00:ec3::]",
         # Carrier-grade NAT: where a Tailscale or similar overlay puts the host.
         "https://100.64.0.20",
         "https://jamf.example.com/context/path",

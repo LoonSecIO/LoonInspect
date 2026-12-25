@@ -120,8 +120,9 @@ def normalise(value, names: dict[str, str], since: datetime, key: str | None = N
     first write) to now as ISO text or epoch seconds, becomes `<now>`, that window's date (`shortDate`) `<today>`
     (device time, all in 2025 here, lies outside the window: a value moving between the clocks fails);
     `removedApps` is sorted, listed today in whatever order Postgres returns the Mac's app rows (no ORDER BY); and
-    an `error` naming an HTTP status and then a URL, which today is httpx's own text stored raw ("Client error
-    '403 Forbidden' for url '…'"), becomes `<HTTP 403 for the URL less its query>`: httpx may reword it."""
+    an `error` naming an HTTP status and then a URL, httpx's own text where a run still stores it raw ("Server error
+    '500 Internal Server Error' for url '…'"), becomes `<HTTP 500 for the URL less its query>`: httpx may reword it.
+    No recorded file holds one since a read Jamf refused began to name its privilege instead (#1378)."""
     if key == "connectionID":
         return names.get(f"connection {value}", value)
     if key == "error" and isinstance(value, str) and (said := HTTP_ERROR.search(value)):

@@ -282,10 +282,19 @@ sweeps nothing ([README §3](../README.md)).
    - `webhook` → one device per Jamf event; go to §2, step 1.
    - `device_sweep` → continue.
 2. **Read `status` and `error` on the run.**
-   - `failed`, and the error mentions **401** → the Client ID or Client Secret is wrong or
-     was rotated in Jamf. Settings › Connections › Edit, re-enter the secret, Sync now.
-   - `failed`, and the error mentions **403** → the API Role lacks **Read Computers**.
-     Step 3.
+   - `failed`, and the error mentions **401 on /api/oauth/token** → the Client ID or Client
+     Secret is wrong or was rotated in Jamf. Settings › Connections › Edit, re-enter the
+     secret, Sync now.
+   - `failed`, and the error is *Jamf Pro refused to read computer inventory (403): the
+     connection's API Role needs Read Computers. In Jamf Pro, open Settings → System → API
+     roles and clients, add it to the role, then try again.* → the sign-in worked, and the
+     API Role lacks **Read Computers**. Step 3; to try again, Sync now.
+   - `failed`, and the error is *Jamf Pro refused to read computer inventory (401), although
+     it accepted the sign-in. Check that no proxy in front of Jamf Pro drops the Authorization
+     header, and that the connection's API client is still enabled.* → Jamf Pro accepted the
+     Client ID and Client Secret, so re-entering them changes nothing. Something in front of
+     Jamf Pro, such as a proxy, is most likely dropping the Authorization header. Otherwise the
+     API client was disabled or changed while the sweep ran: check it in Jamf Pro, then Sync now.
    - `failed`, and the error begins **reclaimed: no heartbeat** → step 7.
    - `interrupted`, and the error begins **interrupted:** → step 8.
    - `failed` with another error → reportable state **A**.
@@ -569,7 +578,8 @@ directly.*
      add the exact hostname or IP to that JSON array and recreate every delivering
      container. No scheme, port, path, or wildcard belongs in an entry. `*.internal`,
      `localhost`, `127.0.0.1`, and `::1` are built-in exceptions. A list entry permits
-     loopback resolution but never link-local metadata addresses. See
+     loopback resolution but never a link-local metadata address, nor one in Amazon's IPv6
+     service range, `fd00:ec2::/32`. See
      [`splunk-setup.md`](splunk-setup.md) §3 for the configuration example.
    - **`host.docker.internal` fails** → read the reason before changing its name. An HTTP
      refusal needs Allow HTTP; a connection refusal needs the receiver's listening port
@@ -1106,6 +1116,20 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    build, a hand-edited row). The app reads **outside the corpus** until the next judge pass
    rewrites it, which the *Refresh* button above does immediately. If it comes back after a
    refresh, that is reportable state **H**, and include the line — it names the build key.
+
+   **No such line, and the app was renamed or is a second copy** ("Google Chrome 2.app", or the
+   old name of an app its vendor renamed). A changed name does not lose the answer: the container
+   also looks the build up by its bundle ID and version, under the names Jamf lists for them. To
+   see why this one still has none, open Devices › Applications › **Jamf Patch**, search for the
+   app's bundle ID, and open every title that shows it. On each, find the installed version in the
+   version table and read its **Vulnerability** column:
+   - **No title lists that exact version**: there is nothing to match it to, and amber is the
+     answer. Compare the whole version, not only its first numbers.
+   - **One title has an answer and another says the version is not in the corpus, or their answers
+     differ**: two products share the bundle ID, and the container does not guess which one this
+     Mac has. Amber is deliberate here.
+   - **Every title that lists the version gives the same answer**, and the app still reads amber
+     after *Refresh*: that is reportable state **H**. Include the app's name, bundle ID and version.
 5. **The date on the banner is old.** The container **reports** the corpus generation
    date; it does not judge it. There is no staleness threshold to fail — the published
    format does not set a cadence, so any number this container invented would be a
@@ -1157,7 +1181,11 @@ and step 2 ends with what to check when exchanges complete and none arrives.
      instance with sharing on reads this every day, and that is a supported configuration.
    - `<host> answered 200 with a body that is not JSON …`, or `answered HTTP 302`
      (*Something other than the collector answered …*) → a proxy or a captive portal.
-     The probe above shows who.
+     The probe above shows who. An answer that arrives compressed reads as not JSON too:
+     the container asks for a plain one and never unpacks it.
+   - `<host> answered with more than 8 MiB …` → usually the same, and the probe above shows
+     who. The container stops reading there and keeps none of it. If the probe gets the
+     collector's own `400`, this is reportable state **M**.
    Response text, redirect targets and raw transport exceptions are withheld from the
    share log, because they can echo what was sent. The probe above prints what answers
    at that address to a body of `{}`, which carries nothing of the fleet.
@@ -1243,10 +1271,11 @@ describes, and a `null` there with the tier on is the defect. A `null` with the 
 exchanges read `sent`. Report the exact log line if there is one (it names the epoch and
 the state), the build, and roughly when it started.
 **M.** The exchange reads `failed` for a reason on the collector's side: a `400` or `413`,
-a `429` or `5xx` for more than a day, or a `403`/`404` from `api.next.loonsec.io`, the
-production collector. Report the reason printed under *Last exchange* (the same sentence is
-the `error` field of that row in the share-log download), when it started, the probe's
-answer from step 6, and the build (Settings › Support).
+a `429` or `5xx` for more than a day, a `403`/`404` from `api.next.loonsec.io`, the
+production collector, or more than 8 MiB where step 6's probe gets the collector's own
+answer. Report the reason printed under *Last exchange* (the same sentence is the `error`
+field of that row in the share-log download), when it started, the probe's answer from
+step 6, and the build (Settings › Support).
 
 ### Development preview: tenant-selected intelligence (#621)
 
@@ -1677,7 +1706,16 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    run's error names the operation and the next check:
    - anything on `/api/oauth/token` → the connection's credentials or base URL; **Test
      connection** on the connection checks both;
-   - `403` → the connection's API Role, which needs `Read Computers` ([README §3](../README.md));
+   - *Jamf Pro refused to read the computer a webhook named (403): the connection's API Role
+     needs Read Computers. In Jamf Pro, open Settings → System → API roles and clients, add it
+     to the role, then try again.* → the role your client is assigned to lacks `Read Computers`
+     ([README §3](../README.md)). To try again, fire the webhook again (`sudo jamf recon` on a
+     test Mac, as above) or Sync now;
+   - *Jamf Pro refused to read the computer a webhook named (401), although it accepted the
+     sign-in. Check that no proxy in front of Jamf Pro drops the Authorization header, and that
+     the connection's API client is still enabled.* → Jamf Pro accepted the credentials.
+     Something in front of Jamf Pro, such as a proxy, is most likely dropping the header;
+     otherwise the API client was disabled or changed while the read ran;
    - `404` on the computer's own inventory → a computer deleted since the event;
    - a timeout or connection error → Jamf Pro unreachable from this container;
    - an invalid token or computer response → check the base URL and any intervening
@@ -2411,7 +2449,9 @@ carried one identical alarm per tick — 144 a day for a single unattended conne
 every destination. Every refusal is still recorded on its run, and the run whose alarm was
 withheld says so in its own log (*run.failed not emitted: this connection already reported
 this failure today*). **Sync now** and **Update this device** count as one more of them, so pressing
-either does not send the alert again: read the run it starts. So the silence after the first alarm is not the problem clearing:
+either does not send the alert again: read the run it starts. A read that Jamf Pro refuses, such as
+one without **Read Computers** (§1 step 2), is held to the same one a day, for sweeps, webhooks and
+both buttons together. So the silence after the first alarm is not the problem clearing:
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
@@ -7262,7 +7302,8 @@ beside each status here.
      with must be loopback, in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, or in
      `fc00::/7`. A name that answers with any other address, that does not resolve, or whose
      lookup takes more than two seconds is refused with this same sentence, and so is a
-     link-local address such as `169.254.169.254`. The run then dials the one address the name
+     link-local address such as `169.254.169.254`, or one in Amazon's IPv6 service range,
+     `fd00:ec2::/32`. The run then dials the one address the name
      answered with, for every model call, with the card's name still sent as `Host`; what the
      name answers later changes nothing for that run. A call to that address uses no proxy named
      in the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), so a model server that is
