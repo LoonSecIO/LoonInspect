@@ -956,6 +956,17 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `the corpus is published as format 'epoch/2' and this container reads 'epoch/1';
      update the container` → exactly what it says: the published format moved ahead of
      this build. Settings › Support shows the build; upgrade the image.
+   - Any other line that starts `vulnerability library not updated: the corpus bundle`,
+     `… the corpus download`, `… the corpus manifest` or `… epoch 0002's` → what arrived is
+     damaged, is not in the published format, or is larger than a published library should
+     be: in bytes once unpacked, in lines, in the ids its rows name, or in a count. The rest
+     of the line says which. **This is refused on purpose**, before it can use up the
+     container's memory: nothing was imported, and the previous library keeps answering. If
+     the line says `is not a readable bundle`, the download may have stopped part way or been
+     changed on the way here: look for a proxy or gateway that limits or rewrites downloads,
+     then try again with Settings › Data Sharing › **Send now**. For the others there is
+     nothing to change on this container. A line that repeats for more than a day is
+     reportable state **I**.
    - `vulnerability library could not be stored; this process keeps its previously loaded answer`
      → the database rejected the import transaction. Check `docker compose logs db`,
      database availability and available volume space, then use Settings → Data Sharing →
