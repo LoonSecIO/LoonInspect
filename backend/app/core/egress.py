@@ -15,8 +15,8 @@ attack its own admin has no need to mount — a worse outcome than the SSRF. Wha
 refused is the narrower set nothing legitimate is served from and an attacker wants
 most: loopback (the app's own container, and anything sharing its network namespace),
 link-local (169.254.169.254 on AWS/Azure/GCP, and the ECS task credential endpoint at
-169.254.170.2 — the reason this is HIGH on a pod rather than a lab curiosity), and the
-unspecified/multicast/reserved space.
+169.254.170.2 — the reason this is HIGH on a pod rather than a lab curiosity), the range
+Amazon puts such services in over IPv6, and the unspecified/multicast/reserved space.
 
 Destinations have separate transport and host choices: local exceptions and an optional
 exact deployment allowlist. These do not change the MDM rules described above.
@@ -48,6 +48,10 @@ _IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 # Where a DNS64 resolver puts an IPv4 address for a network that has only IPv6 (RFC 6052).
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+# Where Amazon puts its own services over IPv6: instance metadata at ::254, EKS pod credentials
+# at ::23. These addresses are unique-local, not link-local, so no other rule here covers them.
+_AWS_SERVICES = ipaddress.ip_network("fd00:ec2::/32")
 
 # The other full stops that end a label in an international host name (RFC 3490). httpx turns
 # each into "." before it dials.
@@ -103,7 +107,8 @@ def blocked_address_reason(address: _IpAddress) -> str | None:
     """Why this address may not be dialled, or None if it may.
 
     Deliberately does not test `is_private`: 10/8, 172.16/12, 192.168/16 and IPv6
-    unique-local are where on-premises Jamf Pro lives (see the module docstring).
+    unique-local are where on-premises Jamf Pro lives (see the module docstring). One
+    unique-local range is refused all the same: `_AWS_SERVICES`.
     """
     return _blocked_reason(address, allow_loopback=False)
 
@@ -140,6 +145,8 @@ def _blocked_reason(address: _IpAddress, *, allow_loopback: bool) -> str | None:
         return "a loopback address"
     if ip.is_link_local:
         return "a link-local address — cloud instance metadata is served at 169.254.169.254"
+    if ip in _AWS_SERVICES:
+        return "a cloud service address — Amazon serves instance metadata over IPv6 from fd00:ec2::/32"
     if ip.is_unspecified:
         return "the unspecified address"
     if ip.is_multicast:
