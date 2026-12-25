@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 pytestmark = [
     pytest.mark.skipif(not os.environ.get("RUN_DB_TESTS"), reason="needs Postgres; set RUN_DB_TESTS=1"),
@@ -288,6 +288,31 @@ async def test_an_expired_token_and_a_throttle_stop_the_sweep_and_change_nothing
     assert preview.fake.asked("/installed-apps/") == 1 and preview.fake.requests[-1].endswith("/installed-apps/mdm/query")
     assert len(await preview.rows(s.ObservationSpan)) == spans and (await preview.device()).last_inventory_at == seen
     assert not await preview.rows(s.SubjectDeparture)
+
+
+async def test_security_a_saved_http_address_stops_the_sweep_before_the_token_leaves(preview) -> None:
+    await preview.db.execute(
+        update(s.MdmConnection).where(s.MdmConnection.id == preview.connection.id).values(base_url="http://addigy.example.com")
+    )
+    await preview.db.commit()
+    run = await preview.sweep()
+    assert run.status == "failed" and "nothing is sent to Addigy" in run.error and preview.fake.requests == []
+    url = f"/api/mdm/connections/{preview.connection.id}"
+    assert (await preview.client.get(url)).json()["credentialProblem"] == run.error, "the page says it in the same words"
+    await preview.client.post(f"{url}/retire")
+    assert (await preview.client.get(url)).json()["credentialProblem"] is None, "a retired connection is not run"
+
+
+async def test_testing_an_http_address_is_refused_in_addigys_words_and_jamfs_in_jamfs(preview) -> None:
+    async def tested(**body) -> str:
+        typed = {"baseUrl": "http://mdm.example.com", "clientId": "", **body}
+        answer = (await preview.client.post("/api/mdm/connections/test", json=typed)).json()
+        assert answer["success"] is False and preview.fake.requests == []
+        return answer["message"]
+
+    said = await tested(provider="addigy", credentials={"organizationId": ORGANIZATION, "apiToken": "not-a-real-token"})
+    assert "Addigy's API token goes out with every request" in said and "Jamf" not in said
+    assert "Jamf client secret" in await tested(provider="jamf", clientId="client", clientSecret="secret")
 
 
 async def test_another_organizations_token_and_rows_are_never_recorded(preview) -> None:

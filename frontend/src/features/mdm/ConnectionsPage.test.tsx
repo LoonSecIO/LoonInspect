@@ -10,6 +10,7 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ConnectionsPage } from "./ConnectionsPage";
 
 const lastSyncAt = "2026-10-12T16:30:00Z";
+const refusal = 'The Base URL saved for "Jamf" on Settings › Connections cannot be used, so nothing is sent to Jamf Pro.';
 const may = vi.hoisted(() => ({ write: false }));
 vi.mock("@/features/mdm/api", () => ({
   listConnections: vi.fn(),
@@ -33,6 +34,14 @@ it.each(["en", "de"])("dates a connection's last sync in %s", async locale => {
   localStorage.setItem("locale", locale);
   render(<MemoryRouter><LocaleProvider><ConnectionsPage /></LocaleProvider></MemoryRouter>);
   expect(await screen.findByText(new Date(lastSyncAt).toLocaleString(locale), { exact: false })).toBeTruthy();
+});
+
+// The sentence is the server's, and is about the credential or the Base URL, so the label over it names neither.
+it.each([["en", "Needs attention:"], ["de", "Handlungsbedarf:"]])("shows what a connection needs in %s", async (locale, label) => {
+  localStorage.setItem("locale", locale);
+  vi.mocked(listConnections).mockResolvedValue([{ ...row(1, "Jamf"), credentialProblem: refusal }]);
+  render(<MemoryRouter><LocaleProvider><ConnectionsPage /></LocaleProvider></MemoryRouter>);
+  expect((await screen.findByText(label)).parentElement?.textContent).toBe(`${label} ${refusal}`);
 });
 
 const { connectionForm: words, settings } = en;

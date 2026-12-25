@@ -35,6 +35,7 @@ _PAGE_SENTENCES = (
     "not reported",
     "Deliveries are failing",
     "Last sync failed",
+    "Needs attention:",
     "AI search unavailable — the filters below still work.",
     "No Jamf Patch titles synced yet.",
     "is available, and this build does not contain it.",

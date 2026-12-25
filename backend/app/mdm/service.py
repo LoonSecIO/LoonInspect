@@ -205,8 +205,9 @@ class ConnectionSyncResult:
     # and for connection-level runs that aggregate several).
     collection_id: int | None = None
     # A failure that will recur identically on every tick until a person edits the
-    # connection — a stored credential that is not a credential (#393). The run row still
-    # records it every time; `finish` gives the outbox at most one run.failed a day for it.
+    # connection — a stored credential that is not a credential (#393), or a base URL no
+    # save would accept now. The run row still records it every time; `finish` gives the
+    # outbox at most one run.failed a day for it.
     standing: bool = False
 
 
@@ -320,10 +321,12 @@ async def sweep_jamf_connection(
         # generic handler, for three reasons: the sentence is the whole diagnosis so
         # there is no traceback worth logging, nothing was fetched so there is no
         # accounting to report, and it will happen again on the next tick and every tick
-        # after — which is what `standing` tells `finish` about the outbox.
+        # after — which is what `standing` tells `finish` about the outbox. A base URL no
+        # save would accept now (`BaseUrlRefused`) is refused here too.
         await db.rollback()
         logger.warning(
-            "jamf sweep refused: the stored credential is not a credential",
+            "jamf sweep refused: %s",
+            exc,
             extra={"connection_id": connection_id, "collection_id": collection_id, "trigger": trigger},
         )
         await db.refresh(connection)
@@ -460,7 +463,8 @@ async def run_jamf_catalog(
         # the pydantic report back into `runs.error` on every catalog tick (#393).
         await db.rollback()
         logger.warning(
-            "jamf catalog refresh refused: the stored credential is not a credential",
+            "jamf catalog refresh refused: %s",
+            exc,
             extra={"connection_id": connection_id, "collection_id": collection_id, "trigger": trigger},
         )
         return ConnectionSyncResult(
