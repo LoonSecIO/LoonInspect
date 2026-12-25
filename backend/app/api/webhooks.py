@@ -290,9 +290,10 @@ async def jamf_webhook(
         # failure path was given words to avoid. `503`, not the `502` below: nothing was
         # asked of Jamf Pro, so naming it as a bad gateway would point the reader at the
         # wrong host. The refusal is already recorded on the webhook's own run, and the
-        # alarm behind it is rationed to one a day (docs/troubleshooting.md §12).
+        # alarm behind it is rationed to one a day (docs/troubleshooting.md §12). A base URL
+        # no save would accept now (`BaseUrlRefused`) is answered here too.
         logger.warning(
-            "jamf webhook refused: the stored credential is not a credential. %s",
+            "jamf webhook refused: %s",
             exc,
             extra={"connection_id": connection_id},
         )

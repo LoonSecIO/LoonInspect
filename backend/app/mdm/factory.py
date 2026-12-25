@@ -12,6 +12,10 @@ from app.models.schema import MdmConnection
 DETAIL_MAX_CHARS = jamf_connection.DETAIL_MAX_CHARS
 upstream_detail = jamf_connection.upstream_detail
 
+# A saved base URL no save would accept now: a run refuses it, and the Connections page says so in the same words.
+BaseUrlRefused = jamf_connection.BaseUrlRefused
+base_url_problem = jamf_connection.base_url_problem
+
 # One computer, for a webhook or Update this device (#1245): each is app.mdm.jamf.computer's own, under its own name.
 warrants_a_read = jamf_computer.warrants_a_read
 event_to_read = jamf_computer.event_to_read

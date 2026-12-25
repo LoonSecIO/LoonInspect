@@ -52,7 +52,7 @@ from app.mdm.credentials import (
     fingerprint_field,
     secret_fields,
 )
-from app.mdm.factory import DETAIL_MAX_CHARS, check_connection, forget_sign_in, upstream_detail
+from app.mdm.factory import DETAIL_MAX_CHARS, base_url_problem, check_connection, forget_sign_in, upstream_detail
 from app.mdm.reemit import re_emit_connection
 from app.mdm.service import set_sync_status, sync_result_kwargs
 from app.models.schema import (
@@ -167,7 +167,9 @@ def _to_out(conn: MdmConnection) -> MdmConnectionOut:
         # Validated here rather than remembered anywhere (#393): the sweep's refusal and
         # this row's sentence come out of one function, so the page cannot say a
         # connection is fine while every sweep of it refuses.
-        credential_problem=credential_problem(MdmProvider(conn.provider), conn.name, conn.credentials_encrypted),
+        # The base URL is judged second, as a run judges it.
+        credential_problem=credential_problem(MdmProvider(conn.provider), conn.name, conn.credentials_encrypted)
+        or base_url_problem(conn.name, conn.base_url),
         created_at=conn.created_at,
         updated_at=conn.updated_at,
     )

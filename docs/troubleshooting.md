@@ -210,6 +210,7 @@ words nobody sees.
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
+| *Needs attention:* and a sentence under a connection's name | §12 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
 | *This connection's collections could not be read*, *This list was not refreshed* or *LoonInspect did not confirm the delete* above a connection's collections | §39 step 6 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
@@ -1646,11 +1647,11 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    it backs off, doubling up to ten minutes. Reads share a five-second cooldown only for credential/endpoint rejections or invalid token bodies;
    cancelled requests, transport errors and 5xx replies do not delay the next caller. For persistent refusals,
    the fix is the same as for anything on `/api/oauth/token` above: **Test connection**.
-6. **`"status_code": 503`**, beside `jamf webhook refused: the stored credential is not a
-   credential` → the callback was right, and this connection cannot ask Jamf Pro anything:
-   what is stored against it is not a credential, so nothing was sent. The log line carries
-   the whole sentence and names the connection; §12 is the walk-through, and the webhook's
-   own failed run says the same thing.
+6. **`"status_code": 503`**, beside `jamf webhook refused:` and a sentence → the callback was
+   right, and this connection cannot ask Jamf Pro anything: what is stored against it is not a
+   credential, or no save would accept its Base URL now, so nothing was sent. The sentence says
+   which and names the connection; §12 is the walk-through, and the webhook's own failed run
+   says the same thing.
 
    `Run close bookkeeping timed out` means the terminal verdict committed, but a closing
    event or log may be absent. Check database connectivity and the run’s recorded counts.
@@ -2264,6 +2265,20 @@ or one missing a field. Nothing was asked of Jamf — the sweep refuses before i
 connection, so this is not a Jamf outage, a privilege problem or a network problem, and
 nothing is retried.
 
+**The same refusal has a second cause, the Base URL,** and a sentence of its own:
+
+> The Base URL saved for "lab jamf" on Settings › Connections cannot be used, so nothing is
+> sent to Jamf Pro. baseUrl must use https: the client-credentials POST carries the Jamf
+> client secret in its body, and http puts it on the wire in clear. Set
+> ALLOW_INSECURE_MDM_BASE_URL=true to accept that for a lab instance.
+
+A run uses a saved Base URL only if a save would accept its scheme, its form and any address
+written in it. (What a hostname resolves to is judged only by the save and by **Test connection**:
+a run still contacts a name that now leads to an address those two refuse.) So a connection saved
+as `http://` while `ALLOW_INSECURE_MDM_BASE_URL` was on stops when the setting is turned off, and
+one saved before the address rules existed stops if its URL breaks them; the end of the sentence
+says which rule. The credential is fine → step 6.
+
 Read it against the two neighbours it is easy to confuse:
 
 - **Section 4, step 3** is the *key* being wrong: every connection and every destination is
@@ -2287,7 +2302,8 @@ Read it against the two neighbours it is easy to confuse:
 3. **Sync now.** The row's sentence disappears on the next page load — it is computed from
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
-   keep is fixed by clearing **Active** on it, or by deleting it. An inactive connection is
+   keep is fixed by deleting it, or by turning it off through the API, since the form has no
+   switch for that: the command in §39 step 3, with `false`. An inactive connection is
    not swept and not ticked: its collections read *Skipped* from their next due time, and
    nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
    this document). A collection that last failed keeps reading *Failed*
@@ -2306,6 +2322,19 @@ Read it against the two neighbours it is easy to confuse:
    - `"status_code": 200` → the answer never reached the page; look at what sits between.
    - `"status_code"` of 500 or more → the app or its database is failing: §4 step 2. If that
      finds nothing, report those lines (§8).
+6. **The sentence begins *The Base URL saved for…*** Until the address or the setting changes,
+   the form saves nothing else about the connection either, not even a new name: it sends the
+   Base URL with every save, and answers *Failed to save connection*.
+   - **Move it to `https://`.** Edit the connection, change the **Base URL**, type the **Client
+     Secret** again (a stored one is only ever sent to the URL it was saved with), **Test
+     connection**, then **Save changes**. This is also the way out of every other ending of the
+     sentence, such as a loopback or link-local address, `localhost`, or a query string.
+   - **Or accept `http://` for a lab Jamf Pro.** Everyone on the network path can then read the
+     client secret. Set `ALLOW_INSECURE_MDM_BASE_URL=true` in the `.env` beside
+     `docker-compose.yml`, then `docker compose up -d`: it is read when the app starts. For
+     LoonInspect.app the file is `~/Library/Application Support/LoonInspect/.env`, which is not
+     there until you make it; then quit and reopen LoonInspect.
+   - **Or stop using the connection** → step 4.
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -2316,8 +2345,8 @@ this failure today*). So the silence after the first alarm is not the problem cl
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
-credential is unusable, a connection answers `503` to every callback it would have acted
-on — a `ComputerAdded` or `ComputerInventoryCompleted` naming a computer. A
+credential or the Base URL is unusable, a connection answers `503` to every callback it would
+have acted on — a `ComputerAdded` or `ComputerInventoryCompleted` naming a computer. A
 `ComputerCheckIn` is still dropped by name before any of this and still answers `200`, so
 a fleet-wide check-in webhook is not what you are looking at.
 `docker compose logs app --since 30m | grep 'jamf webhook refused'` carries the same
@@ -2326,7 +2355,10 @@ one per callback Jamf Pro sent or retried, which is why the run list can fill fa
 the ten-minute tick would explain. It is the same failure on a second path, not a second
 failure: the ration is counted over the connection's failed runs whatever wrote them, so
 one `run.failed` a day covers ticks, webhooks and any mix of the two, and the **Save** in
-step 2 ends both at once.
+step 2, or step 6, ends both at once.
+
+Under **Sign-in reuse: Perpetual cache** the container log also has the sentence once a minute,
+after *perpetual cache could not hold this connection's Jamf Pro sign-in:*, until it is fixed.
 
 **P.** The connection's row says nothing and `credentialProblem` is `null`, while its runs
 keep failing with this sentence — or the sentence stays on the row after a successful Save
@@ -3086,7 +3118,8 @@ line's `cause` names it. Find the sentence:
    saved for this Mac”**, or **“A run could not be started for connection N”.** Nothing is wrong.
    Retry when that one finishes.
 9. **“The Jamf connection's credentials need attention in Settings › Connections.”** What is stored
-   is not a usable credential, so nothing was sent to Jamf → §12. **“Stored credentials cannot be
+   is not a usable credential, so nothing was sent to Jamf → §12. **“The Base URL saved for … cannot
+   be used, so nothing is sent to Jamf Pro.”** → §12 step 6. **“Stored credentials cannot be
    read”** is not the connection: this server has the wrong encryption key, or runs an image older
    than its database → §4 steps 3 and 4.
 10. **“The Jamf connection is unavailable or inactive”** or **“This device has no supported Jamf

@@ -262,7 +262,7 @@ export function ConnectionsPage() {
                 <td className="px-4 py-2">
                   {connection.name}
                   {/* The sweep's refusal, on the row that can fix it (#393). The sentence is
-                      the server's — it names this connection and the missing field — so only
+                      the server's — it names this connection and what to change — so only
                       the label around it is translated. */}
                   {connection.credentialProblem && (
                     <p className="mt-1 max-w-md text-xs text-destructive">
