@@ -127,6 +127,24 @@ def test_security_an_addigy_connection_is_held_to_the_same_rule_in_its_own_words
     assert "Jamf" not in said and "client secret" not in said and "not-a-real-token" not in said
 
 
+@pytest.mark.parametrize(
+    ("url", "because"),
+    [
+        ("http://127.0.0.1", "loopback address"),
+        ("http://169.254.169.254", "link-local"),
+        ("http://lab.example.com/?a=1", "query string"),
+    ],
+)
+def test_with_the_lab_setting_on_the_sentence_names_the_rule_that_refused(monkeypatch, url: str, because: str) -> None:
+    """It must not tell an administrator to turn on what is on."""
+    from app.mdm.addigy.connection import client_for_run
+
+    monkeypatch.setattr(settings, "allow_insecure_mdm_base_url", True)
+    with pytest.raises(CredentialUnusable) as refused:
+        client_for_run(_addigy(url))
+    assert because in str(refused.value) and "ALLOW_INSECURE" not in str(refused.value)
+
+
 def test_an_addigy_connection_a_save_would_accept_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.mdm.addigy.connection import client_for_run
 

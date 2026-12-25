@@ -21,7 +21,7 @@ PREVIEW_OFF = (
 )
 
 HTTP_REFUSED = (
-    "It must use https: Addigy's API token goes out with every request, and http puts it on the wire in clear. Set "
+    "The address must use https: Addigy's API token goes out with every request, and http puts it on the wire in clear. Set "
     "ALLOW_INSECURE_MDM_BASE_URL=true to accept that for a lab."
 )
 
@@ -42,17 +42,22 @@ def credentials_of(connection: MdmConnection) -> AddigyCredentials:
         raise CredentialUnusable(refusal_sentence(MdmProvider.addigy, connection.name, exc)) from exc
 
 
+def address_refusal(base_url: str, refused: BlockedBaseUrl) -> str:
+    """Why the address rule refused this one, in words that are true of Addigy. The rule words `http://` for Jamf's sign-in, and
+    Addigy's token goes out with every request, not one. With the lab setting on, `http://` was not the reason."""
+    over_http = base_url.strip().lower().startswith("http:") and not settings.allow_insecure_mdm_base_url
+    return HTTP_REFUSED if over_http else str(refused)
+
+
 def base_url_problem(connection_name: str, base_url: str) -> str | None:
     """Why no run may use this connection's saved base URL, in one sentence, or None: the save's own rule asked of the row
     again, as for a Jamf connection (`app.mdm.jamf.connection.base_url_problem`), and like it with no name looked up."""
     try:
         validate_mdm_base_url(base_url)
     except BlockedBaseUrl as exc:
-        # The rule words `http://` for Jamf's sign-in. Addigy's token goes out with every request, not one.
-        why = HTTP_REFUSED if base_url.strip().lower().startswith("http:") else str(exc)
         return (
             f'The Base URL saved for "{connection_name}" on Settings › Connections cannot be used, '
-            f"so nothing is sent to Addigy. {why}"
+            f"so nothing is sent to Addigy. {address_refusal(base_url, exc)}"
         )
     return None
 

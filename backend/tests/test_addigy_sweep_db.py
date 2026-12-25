@@ -303,6 +303,18 @@ async def test_security_a_saved_http_address_stops_the_sweep_before_the_token_le
     assert (await preview.client.get(url)).json()["credentialProblem"] is None, "a retired connection is not run"
 
 
+async def test_testing_an_http_address_is_refused_in_addigys_words_and_jamfs_in_jamfs(preview) -> None:
+    async def tested(**body) -> str:
+        typed = {"baseUrl": "http://mdm.example.com", "clientId": "", **body}
+        answer = (await preview.client.post("/api/mdm/connections/test", json=typed)).json()
+        assert answer["success"] is False and preview.fake.requests == []
+        return answer["message"]
+
+    said = await tested(provider="addigy", credentials={"organizationId": ORGANIZATION, "apiToken": "not-a-real-token"})
+    assert "Addigy's API token goes out with every request" in said and "Jamf" not in said
+    assert "Jamf client secret" in await tested(provider="jamf", clientId="client", clientSecret="secret")
+
+
 async def test_another_organizations_token_and_rows_are_never_recorded(preview) -> None:
     stranger = preview.fake.add_mac(2)
     stranger["orgid"] = OTHER_ORGANIZATION

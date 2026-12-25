@@ -2309,10 +2309,14 @@ one saved before the address rules existed stops if its URL breaks them; the end
 says which rule. The credential is fine → step 6.
 
 An Addigy connection (preview) is held to the same rule. Its sentence ends *nothing is sent to
-Addigy*, and for `http://` it goes on: *It must use https: Addigy's API token goes out with every
+Addigy*, and for `http://` it goes on: *The address must use https: Addigy's API token goes out with every
 request, and http puts it on the wire in clear.* Step 6 is the way out there too, with the **API
-token** typed again in place of the client secret. A retired connection (§16 step 6) is never run,
-so its row shows neither sentence.
+token** typed again in place of the client secret. The form asks for that token only while the preview
+is on: if the row also says *Not contacted: The Addigy preview is off*, turn it on first (§58 step 1).
+
+A retired connection (§16 step 6) is never run, so its row shows neither sentence. If reconnecting one
+answers only *Failed to save connection*, its saved address may be the reason: **Test connection** on
+the same form names it, and step 6 is the way out.
 
 Read it against the two neighbours it is easy to confuse:
 

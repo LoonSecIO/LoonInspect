@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.core.egress import BlockedBaseUrl
 from app.mdm.addigy import connection as addigy_connection
 from app.mdm.addigy.client import REQUIRED_PERMISSIONS as ADDIGY_PERMISSIONS
 from app.mdm.jamf import computer as jamf_computer
@@ -30,6 +31,11 @@ log_unanswered_sections = jamf_computer.log_unanswered_sections
 refresh_failure = jamf_computer.refresh_failure
 webhook_failure = jamf_computer.webhook_failure
 network_cause = jamf_errors.network_cause
+
+
+def address_refusal(provider: MdmProvider, base_url: str, refused: BlockedBaseUrl) -> str:
+    """What Test connection says of an address the save's rule refuses, in the words of the MDM it is for."""
+    return addigy_connection.address_refusal(base_url, refused) if provider is MdmProvider.addigy else str(refused)
 
 
 def base_url_problem(provider: MdmProvider, connection_name: str, base_url: str) -> str | None:

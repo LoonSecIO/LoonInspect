@@ -56,6 +56,7 @@ from app.mdm.credentials import (
 )
 from app.mdm.factory import (
     DETAIL_MAX_CHARS,
+    address_refusal,
     base_url_problem,
     check_connection,
     forget_sign_in,
@@ -346,7 +347,7 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         await refuse_blocked_resolution(payload.base_url)
     except BlockedBaseUrl as exc:
         _audit_test("refused", reason="blocked_base_url")
-        return MdmConnectionTestResult(success=False, message=str(exc))
+        return MdmConnectionTestResult(success=False, message=address_refusal(payload.provider, payload.base_url, exc))
 
     base_url = payload.base_url
 
