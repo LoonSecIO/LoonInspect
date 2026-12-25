@@ -2392,7 +2392,8 @@ one of these events per connection per UTC day**, on purpose: before that rule t
 carried one identical alarm per tick — 144 a day for a single unattended connection — to
 every destination. Every refusal is still recorded on its run, and the run whose alarm was
 withheld says so in its own log (*run.failed not emitted: this connection already reported
-this failure today*). So the silence after the first alarm is not the problem clearing:
+this failure today*). **Sync now** and **Update this device** count as one more of them, so pressing
+either does not send the alert again: read the run it starts. So the silence after the first alarm is not the problem clearing:
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
@@ -3203,7 +3204,7 @@ line's `cause` names it. Find the sentence:
 8. **“Another device update is running on this connection”, “Another inventory read is still being
    saved for this Mac”**, or **“A run could not be started for connection N”.** Nothing is wrong.
    Retry when that one finishes.
-9. **“The Jamf connection's credentials need attention in Settings › Connections.”** What is stored
+9. **“Re-enter the Jamf API client for … on Settings › Connections”.** What is stored
    is not a usable credential, so nothing was sent to Jamf → §12. **“The Base URL saved for … cannot
    be used, so nothing is sent to Jamf Pro.”** → §12 step 6. **“Stored credentials cannot be
    read”** is not the connection: this server has the wrong encryption key, or runs an image older

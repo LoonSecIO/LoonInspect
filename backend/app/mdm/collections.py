@@ -458,7 +458,14 @@ async def run_enabled_collections(
         logger.info("connection has no enabled device sweep", extra={"connection_id": connection.id})
         return ConnectionSyncResult(connection_id=connection.id, skipped=True)
 
-    results = [await run_one_collection(db, row, trigger=trigger, run=run) for row in sweeps]
+    results: list[ConnectionSyncResult] = []
+    for row in sweeps:
+        if results:
+            # The sweep before may have rolled the session back, which expires the sweeps still to run (#125): when it failed,
+            # and also when it lost one device and still went well. Read unrefreshed, the next one ended the whole run on a
+            # library's error instead of the reason, and never ran.
+            await db.refresh(row)
+        results.append(await run_one_collection(db, row, trigger=trigger, run=run))
     observations: dict[str, int] = {}
     for result in results:
         for key, value in result.observations.items():
@@ -470,7 +477,12 @@ async def run_enabled_collections(
         devices_processed=sum(r.devices_processed for r in results),
         devices_failed=sum(r.devices_failed for r in results),
         ok=not failed,
-        error="; ".join(r.error for r in failed if r.error) or None,
+        # Each sentence once. Two sweeps refused for one reason are one failure, and `finish` finds the day's earlier alarm
+        # by the error's exact text.
+        error="; ".join(dict.fromkeys(r.error for r in failed if r.error)) or None,
+        # Only when every failure is one that lasts until a person changes something (#393): an ordinary failure beside it
+        # is news, and gets its alarm.
+        standing=bool(failed) and all(r.standing for r in failed),
         observations=observations,
         group_count=sum(r.group_count for r in results),
         collection_id=sweeps[0].id if len(sweeps) == 1 else None,
