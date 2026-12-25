@@ -501,7 +501,7 @@ async def _stream_jamf_fleet(
     """The streaming device loop: one Jamf sweep, paged through and committed device by device.
 
     Captures the read aperture, reads the org-unit catalogs and — unless the collection asked for
-    devices only — the group and extension-attribute definitions, then streams `iter_computers`
+    devices only — the group and extension-attribute definitions, then streams every computer
     into `ingest_computer` one record at a time. A 40,000-device tenant is therefore never held in
     memory, and a failure on device 30,000 leaves 29,999 recorded. Failures are absorbed up to
     `sweep_failures_allowed` and then stop the sweep with `SweepFailureThresholdExceeded`.
@@ -586,8 +586,15 @@ async def _stream_jamf_fleet(
         # The collection's override wins, then the connection's setting, then the
         # default — the collection knows its sections, the connection its worst case.
         effective_page_size = page_size or connection.sweep_page_size or DEFAULT_SWEEP_PAGE_SIZE
-        async for raw in client.iter_computers(
-            http, sections, rsql_filter=selector, page_size=effective_page_size, inventory_version=inventory_version
+        async for raw in returned.every_computer(
+            db,
+            connection,
+            client,
+            http,
+            selector=selector,
+            page_size=effective_page_size,
+            inventory_version=inventory_version,
+            run=run,
         ):
             note_progress()
             device_count += 1
@@ -685,6 +692,7 @@ async def _stream_jamf_fleet(
         if run is not None:
             await _log_collapsed_departures(db, run, collapsed)
             await log_unanswered(db, run, returned.unanswered)
+            await returned.log_unlisted(db, run)
             if client.adaptive.changes:
                 await run_log(db, run, "warning", "throttled: sweep width reduced", reductions=client.adaptive.changes)
             if throttle:
@@ -710,6 +718,7 @@ async def _stream_jamf_fleet(
             observed_lineage=returned.lineage,
             selector=selector,
             devices_failed=devices_failed,
+            confirmed_gone=returned.unlisted.gone,
         )
 
     await sync_state(db, connection)
