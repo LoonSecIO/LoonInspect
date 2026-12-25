@@ -213,6 +213,8 @@ words nobody sees.
 | An evidence row reading *not reported* | §17 |
 | Needs Attention saying *Deliveries are failing* | §3 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
+| *The credential fields could not be read* on a connection's form | §12 step 5 |
+| *This connection's collections could not be read*, *This list was not refreshed* or *LoonInspect did not confirm the delete* above a connection's collections | §39 step 6 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
 | An application record saying a Jamf title *could not be read, so … versions are missing from this comparison* | §6 step 8 |
@@ -2286,7 +2288,7 @@ Read it against the two neighbours it is easy to confuse:
 2. **Edit the connection and fill in Client ID and Client Secret**, then **Save**. Both, not
    one: the sentence names the fields that are missing, and a secret cannot be recovered
    from Jamf — mint a new API client in Jamf Pro (Settings › System › API roles and clients)
-   if the original is gone.
+   if the original is gone. The form has no fields to fill in → step 5.
 3. **Sync now.** The row's sentence disappears on the next page load — it is computed from
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
@@ -2295,6 +2297,20 @@ Read it against the two neighbours it is easy to confuse:
    nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
    this document). A collection that last failed keeps reading *Failed*
    until it runs again; deleting the connection is what clears that.
+5. **The form says *The credential fields could not be read*, and has nowhere to type them.**
+   Each time it opens, the form asks this instance which fields the provider takes
+   (`GET /api/mdm/providers`), and that read had no answer it could use. Nothing saved has
+   changed: the connection keeps the credential it has, and **Save changes** still works for
+   everything but the Base URL. A new connection cannot be added until the fields are back;
+   **Paste JSON instead** needs them too. Reload the page and open the form again. Still there:
+   `docker compose logs app --since 30m | grep '"/api/mdm/providers"'` (in LoonInspect.app, the
+   same `grep` on `logs/backend.log`, under **LoonInspect › Show Logs in Finder**).
+   - No line from when you opened the form → the read never reached the app: it was restarting
+     or unreachable (§4), or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered
+     for it.
+   - `"status_code": 200` → the answer never reached the page; look at what sits between.
+   - `"status_code"` of 500 or more → the app or its database is failing: §4 step 2. If that
+     finds nothing, report those lines (§8).
 
 **Why your alert only fired once.** A destination subscribed to `run.failed` gets **at most
 one of these events per connection per UTC day**, on purpose: before that rule the outbox
@@ -5145,6 +5161,10 @@ inventory; it is not password recovery. See [Backup](macos-app.md#backup) before
    wait for shutdown, then retry. If an orphan remains, restart this Mac or open and quit the
    app cleanly. The helper never force-kills a PID from a database file.
 5. **Symbolic link / ownership / changed path / app signature:** inspect the exact reported path.
+   Using or quitting LoonInspect can rewrite, create or remove its preferences, cookies and saved
+   window state, and quitting its first launch removes the unfinished database: that is not refused,
+   and a line beginning *Also removing* names a file the preview did not show. A symbolic link or
+   another owner's file in their place is still refused.
    A corrupt or unrecognized app bundle is refused before data/key deletion; verify its origin
    before removing it separately. An ad-hoc but valid development signature is accepted. Move the link
    aside without deleting its destination, or resolve ownership through the responsible Mac
@@ -6010,6 +6030,34 @@ skipped with the reason instead of running, and its next due time moves on as us
    while the connection was active, and the connection was made inactive before the run
    started. The run did nothing and asked Jamf Pro for nothing; the sentence is its whole
    record.
+6. **A red line above the collections.** It is about this browser asking LoonInspect, not
+   about Jamf Pro: it neither stops a collection nor says that one has stopped.
+   - ***This connection's collections could not be read, which is not the same as having none.
+     …*** → there is no row to show, and that is not an answer: the connection may have
+     collections. Reload the page.
+   - ***This list was not refreshed, because its collections could not be read again. …*** →
+     the rows are what was read before. With no other red line, the change you just made was
+     accepted and only the reading after it failed: reload before you make it again.
+   - ***LoonInspect did not confirm the delete and gave no reason, …*** → the delete failed, or
+     it worked and its answer was lost. Reload: a collection still listed was not deleted.
+   - Any other sentence after **Delete** is LoonInspect's own. *Collection not found* → it is
+     already deleted; reload. *Insufficient permissions* → your role does not hold
+     `connection:write`; an administrator's does.
+
+   When a reload brings the line back, or the delete fails again, the log says what became of
+   the request: `docker compose logs app --since 30m | grep -E '/api/mdm/.*collections'` (in
+   LoonInspect.app, the same `grep` on `logs/backend.log`, under **LoonInspect › Show Logs in
+   Finder**).
+   - No line from when you asked → the request never reached the app: it was restarting or
+     unreachable (§4), or [a proxy in front](#a-proxy-in-front-answers-for-itself) answered
+     for it.
+   - `"status_code"` of 200 or 204 → the app answered, and the answer never reached the page;
+     look at what sits between.
+   - 403 → the *permission denied* line beside it names the permission your role lacks. 404 →
+     the connection or the collection has been deleted; reload.
+   - 500 → the *request failed* line carries the error. No `"status":"ok"` from
+     `curl -s $BASE/api/health` → the database does not answer, or refuses the app: §4 steps 1
+     and 2. Healthy → reportable **G** (§4).
 
 ## 40. "A request is refused with 413: *The request body is larger than the 2 MiB this server accepts*"
 

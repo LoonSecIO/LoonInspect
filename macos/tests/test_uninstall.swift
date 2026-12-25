@@ -5,13 +5,15 @@ final class FakeActions: UninstallActions {
     var calls: [String] = []
     var fail: String?
     var onClearPreferences: (() throws -> Void)?
+    var onStop: (() throws -> Void)?
+    var onRemove: ((String) throws -> Void)?
     func step(_ name: String) throws { calls.append(name); if fail == name { throw UninstallFailure("Synthetic \(name) refusal") } }
     func validateApp(_ path: String) throws { try step("identity") }
     func prepareKeychain() throws { try step("prepare") }
-    func stopServices(plan: UninstallPlan) throws { try step("stop") }
+    func stopServices(plan: UninstallPlan) throws { try step("stop"); try onStop?() }
     func removeKeychainItems() throws { try step("keys") }
     func clearPreferences() throws { try step("preferences"); try onClearPreferences?() }
-    func removeItem(at path: String) throws { try step("remove"); try FileManager.default.removeItem(atPath: path) }
+    func removeItem(at path: String) throws { try step("remove"); try onRemove?(path); try FileManager.default.removeItem(atPath: path) }
 }
 
 @main struct UninstallTests {
@@ -138,6 +140,159 @@ final class FakeActions: UninstallActions {
             try executeUninstall(preview, actions: actions) { _ in }
             check(!fm.fileExists(atPath: path), "Synchronized preferences retained")
             passed += 1
+        }
+        // An ordinary quit rewrites, creates or removes some of the previewed files while stopServices waits for it
+        // (#1334): each such quit still ends in the removal that was confirmed, and leaves none of them behind.
+        do {
+            let library = "/Library/", id = UninstallPlan.bundleID
+            let preferences = library + "Preferences/" + id + ".plist", cookies = library + "HTTPStorages/" + id + ".binarycookies"
+            let saved = library + "Saved Application State/" + id + ".savedState/windows.plist"
+            let unfinished = library + "Application Support/LoonInspect/pgdata.initdb"
+            // Moved aside and written again, so the new file never gets the old one's inode back.
+            func rewrite(_ path: String) throws { try fm.moveItem(atPath: path, toPath: path + ".old"); try write(path, "rewritten"); try fm.removeItem(atPath: path + ".old") }
+            let quits: [(name: String, before: [String], quit: (String) throws -> Void)] = [
+                ("preferences rewritten", [preferences], { try rewrite($0 + preferences) }),
+                ("preferences created", [], { try write($0 + preferences) }),
+                ("cookies rewritten", [cookies], { try rewrite($0 + cookies) }),
+                ("cookies created", [], { try write($0 + cookies) }),
+                ("saved window state created", [], { try write($0 + saved) }),
+                ("saved window state removed", [saved], { try fm.removeItem(atPath: (($0 + saved) as NSString).deletingLastPathComponent) }),
+                ("unfinished database removed", [unfinished + "/PG_VERSION"], { try fm.removeItem(atPath: $0 + unfinished) }),
+            ]
+            var refusals: [String] = []
+            for (name, before, quit) in quits {
+                let (home, support, socket) = try fixture("quit-" + name.replacingOccurrences(of: " ", with: "-"))
+                try write(support + "/pgdata/PG_VERSION", "17"); try app(home + "/Applications/LoonInspect.app")
+                for path in before { try write(home + path) }
+                let actions = FakeActions(); actions.onStop = { try quit(home) }
+                do { try executeUninstall(plan(home, socket), actions: actions) { _ in } }
+                catch {
+                    refusals.append("\(name): \(error) [database \(fm.fileExists(atPath: support + "/pgdata/PG_VERSION") ? "kept" : "REMOVED"), "
+                        + "keys \(actions.calls.contains("keys") ? "REMOVED" : "kept")]")
+                    continue
+                }
+                check(actions.calls.contains("keys"), "Keys retained after a quit with \(name)")
+                for path in [support + "/pgdata", home + "/Applications/LoonInspect.app", home + preferences, home + cookies,
+                             ((home + saved) as NSString).deletingLastPathComponent, home + unfinished] {
+                    check(!fm.fileExists(atPath: path), "\(path) retained after a quit with \(name)")
+                }
+                passed += 1
+            }
+            check(refusals.isEmpty, "An ordinary quit stopped the removal:\n  " + refusals.joined(separator: "\n  "))
+        }
+        // What a quit does not do stays a refusal with nothing removed: another database, another app, a link.
+        for change in ["database", "app", "link"] {
+            let (home, support, socket) = try fixture("shutdown-" + change)
+            let bundle = home + "/Applications/LoonInspect.app", preferences = home + "/Library/Preferences/" + UninstallPlan.bundleID + ".plist"
+            try write(support + "/pgdata/PG_VERSION", "17"); try write(preferences); try write(home + "/outside/keep"); try app(bundle)
+            let actions = FakeActions()
+            actions.onStop = {
+                switch change {
+                case "database": try fm.moveItem(atPath: support + "/pgdata", toPath: home + "/moved"); try write(support + "/pgdata/PG_VERSION", "17")
+                case "app": try fm.moveItem(atPath: bundle, toPath: home + "/moved.app"); try app(bundle)
+                default: try fm.removeItem(atPath: preferences); try fm.createSymbolicLink(atPath: preferences, withDestinationPath: home + "/outside/keep")
+                }
+            }
+            refused { try executeUninstall(plan(home, socket), actions: actions) { _ in } }
+            check(!actions.calls.contains("remove") && !actions.calls.contains("keys") && fm.fileExists(atPath: support + "/pgdata/PG_VERSION")
+                  && fm.fileExists(atPath: bundle) && fm.fileExists(atPath: home + "/outside/keep"), "A changed \(change) was removed")
+            passed += 1
+        }
+        // Every previewed path, changed in every way ahead of each comparison a run makes (#1334). Only the paths the one
+        // rule names may change, and no run that fails over one of them has removed the database, its keys or the app.
+        do {
+            let id = UninstallPlan.bundleID, data = "/Library/Application Support/LoonInspect/", bundle = "/Applications/LoonInspect.app"
+            let mayChange = ["Preferences/\(id).plist", "Preferences/ByHost/\(id).12345678-ABCD-1234-ABCD-123456789ABC.plist",
+                             "HTTPStorages/\(id).binarycookies", "Cookies/\(id).binarycookies",
+                             "Saved Application State/\(id).savedState"].map { "/Library/" + $0 }
+            let mayOnlyGo = data + "pgdata.initdb", named = mayChange + [mayOnlyGo]
+            var exact = ["pgdata", "logs", "data/audit", "data/sofa", "data/certs", "preferred-port", "run", "update-attempt.json"].map { data + $0 }
+            exact += ["/Library/WebKit/\(id)", "/Library/Caches/\(id)", "/Library/HTTPStorages/\(id)", bundle]
+            let all = named + exact
+            func make(_ path: String) throws {
+                let isFile = [".plist", ".binarycookies", ".json", "-port"].contains { path.hasSuffix($0) }
+                if path.hasSuffix(".app") { try app(path) } else { try write(isFile ? path : path + "/content") }
+            }
+            func runs(_ path: String, _ change: String, during moment: String) throws {
+                let scenario = "\(path) \(change) while \(moment)", (home, _, socket) = try fixture("change-\(passed)")
+                for each in all where each != path || change != "created" { try make(home + each) }
+                try write(home + "/outside/keep")
+                func alter() throws {
+                    if change == "locked" { throw UninstallFailure("Synthetic removal failure") }
+                    // Moved aside first, so that a new one never gets the old one's inode back.
+                    if change != "created" { try fm.moveItem(atPath: home + path, toPath: home + "/aside") }
+                    if change == "linked" { try fm.createSymbolicLink(atPath: home + path, withDestinationPath: home + "/outside") }
+                    else if change != "gone" { try make(home + path) }
+                }
+                let preview = try plan(home, socket), actions = FakeActions(); var said: [String] = [], failure: Error?
+                let written = "\(home)/Library/Preferences/ByHost/\(id).UnknownHostID.plist"
+                switch moment {
+                case "confirming": try alter()                                      // then the check before anything is stopped
+                case "quitting": actions.onStop = alter                             // then the check after the stop
+                case "naming": actions.onStop = { try write(written) }              // altered below, then the check before clearing
+                case "clearing": actions.onClearPreferences = alter                 // then the check at each removal
+                default: actions.onRemove = { if $0 == home + path { try alter() } } // "removing": after the last check of it
+                }
+                do {
+                    try executeUninstall(preview, actions: actions) {
+                        said.append($0)
+                        if moment == "naming" && $0.hasPrefix("Also removing \(written):") { try! alter() }
+                    }
+                } catch { failure = error }
+                // The last plan is made once the app has quit. A path that appears later is in no plan: it stops nothing and stays.
+                let stays = change == "created" && ["naming", "clearing"].contains(moment)
+                let accepted = stays || (mayChange.contains(path) ? !["linked", "locked"].contains(change) : path == mayOnlyGo && change == "gone")
+                check((failure == nil) == accepted, "\(scenario): \(failure.map { "\($0)" } ?? "removed")")
+                check(fm.fileExists(atPath: home + "/outside/keep"), "\(scenario): a link was followed")
+                if accepted {
+                    for each in all { check(fm.fileExists(atPath: home + each) == (stays && each == path), "\(scenario): wrong end for \(each)") }
+                    check(!fm.fileExists(atPath: written), "\(scenario): a file the quit wrote was retained")
+                    let last = ["Removed this user's LoonInspect database keys and MCP credentials.", "Removed \(home)\(bundle)", "Removed \(home)\(data)run"]
+                    check(Array(said.suffix(3)) == last, "\(scenario): keys, app and run/ did not go last, in that order")
+                } else {
+                    check("\(failure!)".contains(home + path), "\(scenario): the refusal does not name the path: \(failure!)")
+                    check(["clearing", "removing"].contains(moment) || !actions.calls.contains("remove"), "\(scenario): refused only after a removal")
+                    check(moment != "confirming" || actions.calls.isEmpty, "\(scenario): refused only after an action")
+                    check(["clearing", "removing"].contains(moment) || !actions.calls.contains("preferences"), "\(scenario): refused only after preferences were cleared")
+                    check(!actions.calls.contains("keys"), "\(scenario): keys removed by a run that failed")
+                    for each in [data + "pgdata", bundle] where each != path {
+                        check(fm.fileExists(atPath: home + each), "\(scenario): \(each) removed by a run that failed")
+                    }
+                }
+                var unshown = moment == "naming" ? [written] : []
+                if change == "created" && accepted && !stays { unshown.append(home + path) }
+                check(said.filter { $0.hasPrefix("Also") } == unshown.map { "Also removing \($0): LoonInspect or macOS wrote it after the preview." },
+                      "\(scenario): what the preview did not show is not what was named")
+                passed += 1
+            }
+            for change in ["replaced", "created", "gone", "linked"] {
+                for path in all { for moment in ["confirming", "quitting"] { try runs(path, change, during: moment) } }
+                for path in named { for moment in ["naming", "clearing"] { try runs(path, change, during: moment) } }
+            }
+            for path in named { for change in ["gone", "locked"] { try runs(path, change, during: "removing") } }
+            // Another account's file where a listed one was. A test cannot give a file away, so the plan is another
+            // account's, made before anything is there, and the file is this one's.
+            for path in mayChange {
+                let (home, _, socket) = try fixture("owner-\(passed)")
+                let preview = try UninstallPlan(home: home, uid: getuid() &+ 1, applications: [], socket: socket), actions = FakeActions()
+                actions.onStop = { try make(home + path) }
+                do { try executeUninstall(preview, actions: actions) { _ in }; fatalError("Another account's \(path) was accepted") }
+                catch { check("\(error)".contains("not a regular file or directory owned by this user"), "Another account's \(path): \(error)") }
+                refused { _ = try preview.verify(Removal(path: home + path, device: 0, inode: 0, bundle: false)) }
+                check(actions.calls == ["prepare", "stop"] && fm.fileExists(atPath: home + path), "Another account's \(path) was removed")
+                passed += 1
+            }
+            // A first launch that finishes meanwhile turns the unfinished database into one the preview never showed.
+            for moment in ["confirming", "quitting"] {
+                let (home, _, socket) = try fixture("finished-" + moment), actions = FakeActions()
+                try make(home + mayOnlyGo)
+                let preview = try plan(home, socket), finish = { try fm.moveItem(atPath: home + mayOnlyGo, toPath: home + data + "pgdata") }
+                if moment == "confirming" { try finish() } else { actions.onStop = finish }
+                refused { try executeUninstall(preview, actions: actions) { _ in } }
+                check(!actions.calls.contains("remove") && !actions.calls.contains("keys") && fm.fileExists(atPath: home + data + "pgdata/content"),
+                      "A database finished while \(moment) was removed")
+                passed += 1
+            }
         }
         do {
             let (home, _, socket) = try fixture("redirected-byhost")

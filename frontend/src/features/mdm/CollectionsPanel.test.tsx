@@ -1,14 +1,24 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { apiRequest } from "@/config/api";
-import { LocaleProvider } from "@/i18n/LocaleContext";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError, apiRequest } from "@/config/api";
+import { de } from "@/i18n/de";
+import { en } from "@/i18n/en";
+import { LocaleProvider, useLocale } from "@/i18n/LocaleContext";
 import { CollectionsPanel } from "./CollectionsPanel";
 import type { MdmConnection } from "./types";
 
-vi.mock("@/config/api", () => ({ apiRequest: vi.fn(), setUnauthorizedHandler: vi.fn() }));
+vi.mock("@/config/api", async (original) => ({
+  ...(await original<typeof import("@/config/api")>()), apiRequest: vi.fn(), setUnauthorizedHandler: vi.fn()
+}));
 vi.mock("@/features/auth/store", () => ({ useHasPermission: () => true }));
-afterEach(cleanup);
+
+// A rejection no handler took, as Node reports it one turn of the event loop later.
+const unhandled: unknown[] = [];
+const note = (reason: unknown) => void unhandled.push(reason);
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve)));
+beforeEach(() => { unhandled.length = 0; vi.mocked(apiRequest).mockReset(); process.on("unhandledRejection", note); });
+afterEach(() => { cleanup(); vi.useRealTimers(); process.off("unhandledRejection", note); });
 const lastRunAt = "2026-10-12T16:30:00Z", nextDueAt = "2026-10-13T16:30:00Z";
 
 it.each([
@@ -25,4 +35,110 @@ it.each([
   expect(screen.getByText(new Date(nextDueAt).toLocaleString(locale))).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: add }));
   expect(screen.getByText(help)).toBeTruthy();
+});
+
+const jamf = { id: 1, name: "Jamf", isActive: true } as MdmConnection;
+const groups = { id: 7, name: "Groups", kind: "catalog", enabled: true, frequency: "hourly", quarantinedExtensionAttributes: [], sections: [] };
+
+// What the server answers each kind of request with. A test changes one while the panel is up.
+const down = () => { throw new ApiError(500, null); };
+let answers: Record<"GET" | "PATCH" | "POST" | "DELETE", () => unknown>;
+beforeEach(() => { answers = { GET: () => [groups], PATCH: () => groups, POST: () => ({ jobId: "job-1", started: true }), DELETE: () => undefined }; });
+
+/** The header's language switch, as far as the panel can tell. */
+function Deutsch() {
+  const { setLocale } = useLocale();
+  return <button onClick={() => setLocale("de")}>Deutsch</button>;
+}
+async function open(locale: "en" | "de" = "en") {
+  localStorage.setItem("locale", locale);
+  vi.mocked(apiRequest).mockImplementation(async (_path, options) => answers[(options?.method ?? "GET") as keyof typeof answers]());
+  render(<LocaleProvider><Deutsch /><CollectionsPanel connection={jamf} onConnectionChanged={vi.fn()} /></LocaleProvider>);
+  await settle();
+}
+const press = async (name: string) => { fireEvent.click(screen.getByRole("button", { name })); await settle(); };
+const alerts = () => screen.queryAllByRole("alert").map((line) => line.textContent);
+const { collections: words } = en;
+
+it.each([["en", en], ["de", de]] as const)("does not call a list it could not read empty in %s", async (locale, t) => {
+  answers.GET = down;
+  await open(locale);
+  expect.soft(unhandled).toEqual([]);
+  expect.soft(screen.queryByText(t.collections.empty)).toBeNull();
+  expect.soft(alerts()).toEqual([t.collections.errorLoading]);
+});
+
+it("calls a list it read empty, with no alert", async () => {
+  answers.GET = () => [];
+  await open();
+  expect(screen.getByText(words.empty)).toBeTruthy();
+  expect(alerts()).toEqual([]);
+});
+
+it("words a failed read in the language switched to, without reading again", async () => {
+  answers.GET = down;
+  await open();
+  const reads = vi.mocked(apiRequest).mock.calls.length;
+  await press("Deutsch");
+  expect(alerts()).toEqual([de.collections.errorLoading]);
+  expect(apiRequest).toHaveBeenCalledTimes(reads);
+});
+
+it("keeps the rows when a re-read fails, says the list was not refreshed, and takes that back when the next one works", async () => {
+  await open();
+  answers.GET = down;
+  await press(words.disable);
+  expect(unhandled).toEqual([]);
+  expect(alerts()).toEqual([words.errorRefreshing]);
+  expect(screen.getByText("Groups")).toBeTruthy();
+  answers.GET = () => [{ ...groups, enabled: false }];
+  await press(words.disable);
+  expect(alerts()).toEqual([]);
+  expect(screen.getByRole("button", { name: words.enable })).toBeTruthy();
+});
+
+it("takes a failed read back when the poll after Run now reads the list, and not before", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  await open();
+  answers.GET = down;
+  await press(words.disable);
+  await press(words.runNow);
+  expect(alerts()).toEqual([words.errorRefreshing]);
+  answers.GET = () => [{ ...groups, name: "Groups, read again" }];
+  vi.advanceTimersByTime(3000);
+  await settle();
+  expect(screen.getByText("Groups, read again")).toBeTruthy();
+  expect(alerts()).toEqual([]);
+});
+
+it.each([
+  ["with the server's sentence when it sent one", new ApiError(404, "Collection not found"), "Collection not found"],
+  ["with its own when it did not", new ApiError(500, null), words.errorDeleting],
+  ["with its own when no answer came", new TypeError("Failed to fetch"), words.errorDeleting]
+])("says a collection was not deleted, %s", async (_what, refusal, said) => {
+  answers.DELETE = () => { throw refusal; };
+  await open();
+  await press(words.delete);
+  await press(en.settings.confirm);
+  expect(apiRequest).toHaveBeenCalledWith("/mdm/collections/7", { method: "DELETE" });
+  expect.soft(unhandled).toEqual([]);
+  expect.soft(alerts()).toEqual([said]);
+  // The question is still open. Answered again, by a server that deletes it, it leaves no refusal behind.
+  answers.DELETE = () => undefined;
+  answers.GET = () => [];
+  await press(en.settings.confirm);
+  expect(alerts()).toEqual([]);
+  expect(screen.getByText(words.empty)).toBeTruthy();
+});
+
+it("says the list was not refreshed, never that the delete failed, when only the read after a delete fails", async () => {
+  await open();
+  await press(words.delete);
+  answers.GET = down;
+  await press(en.settings.confirm);
+  expect(apiRequest).toHaveBeenCalledWith("/mdm/collections/7", { method: "DELETE" });
+  expect(unhandled).toEqual([]);
+  expect(alerts()).toEqual([words.errorRefreshing]);
+  expect(screen.getByText("Groups")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: en.settings.confirm })).toBeNull();
 });
