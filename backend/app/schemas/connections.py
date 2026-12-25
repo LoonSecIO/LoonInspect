@@ -43,6 +43,7 @@ def validate_jamf_specific_fields(
     mdm_provider: MdmProvider,
     patch_management_provider: PatchManagementProvider,
     capability_jamf_pro: bool,
+    capability_webhooks: bool = False,
 ) -> None:
     if mdm_provider == MdmProvider.jamf:
         return
@@ -50,6 +51,8 @@ def validate_jamf_specific_fields(
         raise ValueError("Jamf patch management requires the connection's provider to be Jamf")
     if capability_jamf_pro:
         raise ValueError("The Jamf Pro capability requires the connection's provider to be Jamf")
+    if capability_webhooks:
+        raise ValueError("Receiving webhooks requires the connection's provider to be Jamf")
 
 
 class MdmConnectionCreate(BaseModel):
@@ -78,7 +81,9 @@ class MdmConnectionCreate(BaseModel):
     @model_validator(mode="after")
     def _check_patch_management(self) -> MdmConnectionCreate:
         validate_patch_provider_available(self.patch_management_provider)
-        validate_jamf_specific_fields(self.provider, self.patch_management_provider, self.capability_jamf_pro)
+        validate_jamf_specific_fields(
+            self.provider, self.patch_management_provider, self.capability_jamf_pro, self.capability_webhooks
+        )
         return self
 
 
@@ -91,7 +96,7 @@ class MdmConnectionUpdate(BaseModel):
     is_active: bool | None = None
     # The asymmetry, stated rather than left to be discovered (#137): credentials can be
     # rotated field by field and never cleared — they are the connection's identity to
-    # its MDM, and a connection without them is a row with no purpose; delete the
+    # its MDM, and an active connection without them is a row with no purpose; retire the
     # connection to remove them. The two optional secrets below clear on an explicit null.
     # `str | None` per field so a null reaches the route's refusal and is answered in
     # words, rather than as a bare "Input should be a valid string" from validation.
@@ -100,7 +105,8 @@ class MdmConnectionUpdate(BaseModel):
         description=(
             "Merged field by field: a field sent replaces the stored value, a field absent is "
             "kept. Cannot be cleared — an explicit null, or an empty value for any field, is "
-            "refused with 422; delete the connection to remove its credentials."
+            "refused with 422; retire the connection to remove its credentials. On a retired "
+            "connection, a full set of credentials reconnects it."
         ),
     )
     webhook_secret: str | None = Field(
@@ -130,8 +136,11 @@ class MdmConnectionTestRequest(BaseModel):
     # of request validation reaches the form as the generic "could not test" — the one
     # place the reason is worth carrying is the one place it would be thrown away.
     base_url: str
+    # Jamf's two, as this request has always spelled them; empty for any other provider.
     client_id: str
     client_secret: str | None = None
+    # Any other provider's, keyed as `credentials` is on a create: the fields the connection form was told to draw.
+    credentials: dict[str, str] = {}
     user_agent_override: str | None = None
 
 
@@ -163,6 +172,8 @@ class MdmConnectionTestResult(BaseModel):
     success: bool
     message: str
     detail: str | None = None
+    # Which Addigy organization the token belongs to, by Addigy's own answer, so the form can show it before it is saved.
+    organization_id: str | None = None
 
 
 class MdmConnectionOut(BaseModel):
@@ -172,7 +183,13 @@ class MdmConnectionOut(BaseModel):
     name: str
     provider: MdmProvider
     base_url: str
+    # The one organization an Addigy connection reads (#1228). Not a secret: Addigy prints it in the console's addresses.
+    organization_id: str | None = None
+    # Why this server does not contact the connection's MDM at all, whatever `is_active` says. Null for every Jamf one.
+    unavailable_reason: str | None = None
     is_active: bool
+    # When it was retired: not read again, its credentials removed, its Macs out of the fleet with their history kept.
+    retired_at: datetime | None = None
     patch_management_provider: PatchManagementProvider
     loonsecio_data_sharing_enabled: bool
     credential_fields_set: list[str]

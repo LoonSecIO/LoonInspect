@@ -204,7 +204,7 @@ function deviceLine(device: PromptDevice, words: PromptStrings): string {
   // Serial first: it is the name that survives a rename, and the one an operator pastes
   // into Jamf. A Mac Jamf named after its own serial is not printed twice.
   const names = [...new Set([device.serial, device.label].filter((name): name is string => Boolean(name)))];
-  const who = names.length > 0 ? names.join(" — ") : words.answerJamfId(device.subjectId);
+  const who = names.length > 0 ? names.join(" — ") : words.answerDeviceId(device.subjectId);
   const counts = CHANGE_KINDS.filter((kind) => device[kind] > 0).map((kind) => `${words.answerKinds[kind]} ${device[kind]}`);
   // This Mac's newest, last: the list is ordered by it, so "which was most recent" is read
   // off the order and "when" off the line itself.
