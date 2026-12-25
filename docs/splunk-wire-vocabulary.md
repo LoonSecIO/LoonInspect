@@ -624,8 +624,9 @@ Its actor is the account that asked, as on the start record, and never the run's
 `target_type` is `agent_run` and `target_id` is the run's UUID. `outcome` is the word the run
 ended with, not `success` or `failure`: `answered`; one of the run's own stops, such as
 `time_cap`, `no_answer` or `model_error`; `stopped`, when the person who asked stopped it;
-`agent_off`, when the organization's switch was turned off while it ran; `interrupted`, when
-the application stopped first; or `internal_error`. Its metadata is `model_calls` and
+`agent_off`, when the organization's switch was turned off while it ran; `card_changed`, when the
+OpenAI-compatible card was saved again or removed while it ran; `interrupted`, when the
+application stopped first; or `internal_error`. Its metadata is `model_calls` and
 `tool_calls`, two counts. The record is written by whichever write ended the run's stored row,
 with the word and the counts that write stored, so a run has one end record and it says what the
 row says; a run stopped part-way carries the calls it had made. A run whose process was killed,

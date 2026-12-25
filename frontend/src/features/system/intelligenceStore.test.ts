@@ -49,6 +49,34 @@ describe("intelligenceStore (#622)", () => {
   });
 });
 
+describe("forget", () => {
+  const store = () => useIntelligenceStore.getState();
+  const FRESH = { enabled: false, submissions: false, receipts: false, answering: new Set() };
+  const ALL_ON = { enabled: true, submissions: true, receipts: true, casesToWithdraw: true };
+
+  it("goes back to off when the account it was read for leaves", async () => {
+    vi.mocked(apiRequest).mockResolvedValue(ALL_ON);
+    await store().load();
+    expect(store()).toMatchObject({ enabled: true, submissions: true, receipts: true, answering: new Set([INTELLIGENCE_ACCESS]) });
+    store().forget();
+    expect(store()).toMatchObject(FRESH);
+  });
+
+  it.each(["an answer", "a failure"])("takes nothing from %s that arrives after the next account's own", async (late) => {
+    let arrive!: () => void;
+    vi.mocked(apiRequest).mockReturnValueOnce(new Promise((resolve, reject) => {
+      arrive = () => (late === "an answer" ? resolve(ALL_ON) : reject(new Error("no answer")));
+    }));
+    const slow = store().load();
+    store().forget();
+    vi.mocked(apiRequest).mockResolvedValue({ enabled: true });
+    await store().load();
+    arrive();
+    await slow;
+    expect(store()).toMatchObject({ enabled: true, submissions: false, receipts: false, answering: new Set([INTELLIGENCE_ACCESS]) });
+  });
+});
+
 describe("Settings › Intelligence Access in an administrator's sidebar (#706)", () => {
   /** Whether the entry is listed once the store has read `answer`: the store and the tree, as the layout joins them. */
   async function listed(answer: object | Error): Promise<boolean> {

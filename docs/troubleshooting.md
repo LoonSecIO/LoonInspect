@@ -2275,6 +2275,14 @@ check AI Activity for the attempt. Explain rejected the reply and kept the facts
    to patch first. The audit log records it as `ai.vulnerabilities-prompt.sent` with `outcome`
    `invalid` and `reason` `not_about_vulnerabilities`; the question itself is never recorded.
 
+   **A script gets 403 *Insufficient permissions* from `POST /api/vulnerabilities/prompt`:** its API
+   token lacks `app:read` or `vuln:read`. The answer counts installed builds, the same count this
+   page's list shows, so asking needs both. The `curl` above needs only `vuln:read`, so it can say
+   `available: true` to a token that is then refused the question. Nothing was sent to the model. The
+   audit file has an `authz.denied` entry whose `missing_permissions` names what the token lacks.
+   Create a token with both on **Settings › API Tokens**. Every role holds both, so a signed-in
+   browser is not refused this way.
+
 **O.** The *Changes Prompt bar* line says *shown* while the bar stays missing after a reload; the
 rows under an answer disagree with `GET /api/changes` run with the filters on screen; or a
 question about changes is called *Invalid question* however it is worded. Report the line, the
@@ -3466,9 +3474,12 @@ the step says so.
    that already signed you in is refused, because a code works once. Wait for the next.
 2. ***The sign-in challenge has expired or is not valid.*** The second step has five
    minutes from the password step. Start again from the password. Inside the five minutes it
-   also means the account's password was changed or reset, or the account disabled, after the
-   password step: that ends what the old password started. Start again with the current one
-   (`sign-in challenge refused: the account's password was changed or reset` in the container log).
+   also means that, after the password step, the account's password was changed or reset, the
+   account was disabled, or another administrator removed its second factor (step 7): that ends
+   what the old sign-in started. Start again with the current password. The audit log says which,
+   and by whom: `account.password.changed`, `account.password.reset`, `account.disabled` or
+   `auth.mfa.removed`. The container log has a `sign-in challenge refused` line for a password
+   changed or reset, and for any of them that came while the code was being answered.
    ***This sign-in has had 5 wrong codes, the most one challenge takes. Start again from the
    password step.*** is the same answer for a challenge that took five wrong codes, from any mix
    of addresses.
@@ -4293,9 +4304,18 @@ which takes no more files: the way out is the next version, from a draft the wor
      app stopped before loading the workspace. The step-through *LoonInspect.app says another program
      answered on its port*, later in this file, names the program with `lsof` and says what to do.
    - *The database socket would be …, N bytes, and macOS allows 103 for a Unix socket path; the
-     fallback /tmp/io.loonsec.looninspect.<uid> exists and is not a directory owned by this user*
-     → a long home directory path sends the socket under `/tmp`, and something else holds that
-     name. The sentence says what to remove.
+     folder used instead, …/io.loonsec.looninspect.db, is not a directory owned by this user* → a
+     long home directory path sends the socket to a folder in this account's own temporary folder,
+     and something else has that name there. Nobody but this account and an administrator can put
+     anything there, so you can move it: in Finder, **Go › Go to Folder…** with the path up to
+     `/T/`, then move `io.loonsec.looninspect.db` to the Desktop, and open the app again.
+   - *…; the folder used instead, …/io.loonsec.looninspect.db, could not be made (…)* → the brackets hold
+     macOS's own reason. *No space left on device* is a full startup disk; for any other, log out and in
+     again and open the app. If it repeats, report it (§8) with the sentence.
+   - *…; macOS named no temporary folder for this account with room for it either* → log out and in
+     again, then open the app. If it repeats, report it (§8) with the sentence and what
+     `getconf DARWIN_USER_TEMP_DIR` prints in Terminal. A shorter home directory path does without that
+     folder.
    - *postgres exited unexpectedly* or *backend exited unexpectedly (status …)*, after it was
      running → the named log's last lines, then quit and open the app again, which starts both.
 3. **The window stays on the startup screen or is blank.** If startup is still running, check
@@ -4415,6 +4435,19 @@ which takes no more files: the way out is the next version, from a draft the wor
     but the native bar does not, report the app build and the chosen app/macOS themes. **Reload
     Window** keeps the current route and query. Save important work before reloading or quitting;
     a page's explicit confirmation sheet does not guarantee a browser unload warning.
+
+12. **A link in the window does nothing.** A link that leaves LoonInspect opens in this Mac's default
+    browser, and only a link to a web address (http or https) that you click does. For any other,
+    `logs/shell.log` has a line, once for each kind of address until the app is opened again: *the page
+    asked to open an address that begins …:, and it was not opened*.
+    - No such line → the link did go to the browser. Look for a new tab, and check **System Settings ›
+      Desktop & Dock › Default web browser**.
+    - It begins `http:` or `https:` → nobody clicked a link: the page tried to go there by itself, or a
+      link was dropped on the window. Open a link you dropped in the browser yourself. If you dropped
+      none, treat it as the next case.
+    - It begins with anything else → no LoonInspect page has such a link. Do not look for the address
+      to open it by hand. Report it privately (**Settings › Support**, *Report a vulnerability
+      privately*) with the line, the page you were on and the build.
 
 ## 26. "A promoted application is not being sent, or Promote is refused"
 
@@ -6419,15 +6452,18 @@ Updates Daily** changed), and the sentence under it begins *Another program on t
 checked was free a moment before, and the server opens that port only after its database updates, a second
 or two later. Until then any program on this Mac, run by any account, can open the port first. So the app
 opens the workspace only when `/api/health` answers with the random identity this start gave its own
-server, while that server is still running. An answer without it stops the start before the window loads
-the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP clients where to
-connect. The check itself sent that program one `GET /api/health`, with no cookie and no credential.
+server, while that server is still running. An answer without it, or a redirect, stops the start before the
+window loads the page, before the setup claim token is handed over, and before `run/mcp.json` tells MCP
+clients where to connect. The check itself sent that program one `GET /api/health`, with no cookie and no
+credential, and a redirect is not followed. The app's other question, about collection runs in progress,
+carries this start's token, and is asked only once its own server has answered.
 
 1. **Name the program.** In Terminal, with the port from the sentence:
    `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Its COMMAND, PID and USER columns say what is listening and which
    account runs it. `logs/shell.log` has the matching line, *health: 127.0.0.1:N/api/health answered 200
-   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*), and
-   says whether the server LoonInspect started was still running then.
+   with no instanceId* (or *with another instanceId*, or *with a body that is not the backend's JSON*; a
+   program that redirects reads *answered 302 with a redirect*), and says whether the server LoonInspect
+   started was still running then.
 2. **A program you know**: a development server, a tool that remembers its own port, or LoonInspect opened
    by another account on this Mac at the same moment (COMMAND `Python`, USER that account). Quit it or move
    it to another port, or leave it, and reopen LoonInspect: while the port is taken the app picks a free
@@ -7121,7 +7157,11 @@ file.
     `order_id` beside `run_id`. Its `agent.run.started` and `agent.run.ended` entries are under
     the `system` actor and name the order and its author in their metadata. The standing orders'
     worker starts these runs (§57 step 7). A read refused part-way ends the run, which is not a
-    miss; the order's next run is then refused before it starts (step 12).
+    miss; the order's next run is then refused before it starts (step 12). The same is asked
+    before each of the run's model calls. A run that stops there has `a standing order's run ended
+    before its next model call, and nothing more was sent to its model: …` in place of the line of
+    step 1, with the same `reason`, `run_id`, `account_id` and `order_id`, and it ends and is read
+    in the same way.
     - `order_ended`: its author deleted the order, an administrator stopped it or disabled its
       author's account, it was paused or it expired, or its author renewed it after a password
       change or reset made since this run began. The order's state and expiry say which. A renewal
@@ -7274,6 +7314,13 @@ beside each status here.
      off while the run was going. The run reads the switch before each model call and ended
      there, without sending the next one. The `trail` and the `counts` hold what it had done.
      While the switch is off the run cannot be read or stopped; turned on again, it reads so.
+   - *Stopped: the model card was changed or removed*: an administrator saved or removed the
+     OpenAI-compatible card on **Settings › AI** while the run was going. The run compares the
+     card with the one it began with before each model call and ended there, without sending the
+     next one. Any save counts, one that changes nothing included. A call already with the model
+     server is not recalled. Ask again: the new question uses the card as it is saved now, or is
+     refused as in step 1 when none is. The audit file's `ai.config.saved` or `ai.config.removed`
+     entry with `openai_compatible` as its `target_id` says who and when.
 4. ***Interrupted: LoonInspect stopped before the run ended*.** LoonInspect was restarted,
    updated or shut down while the run was going, and a run does not resume. One the process
    could close itself reads *Interrupted* at once, with the `trail` and the `counts` of what it
@@ -7469,7 +7516,8 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - `expired: true`: its 30 days ran out. Its author renews it (step 4) or deletes it.
    - *Paused: its last runs gave no answer that passed the check. Renew it to try again.*: three
      runs in a row ended without a checked answer. Its author renews it. The model server's own
-     stops, the switches and a person's stop are not counted.
+     stops, a card changed or removed during the run, the switches and a person's stop are not
+     counted.
    - *Paused: the password of the account that kept it was changed or reset since it was kept or
      last renewed. Its author renews it from a new sign-in.* (`generation`): the author's password
      was changed or reset. Its author signs in and renews it.
@@ -7496,9 +7544,9 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
    - *Stopped: the account that kept it was disabled. Enabling the account again does not bring it
      back; its author keeps the question again.*: an administrator disabled the author's account on
      **Settings › Accounts**, which stops every order the account holds, in every organization, in
-     the same step. A run in progress then reads nothing more and writes nothing on the order. Once
-     the account is enabled again, its author deletes the order and keeps the question again.
-     Otherwise it is deleted, with its findings, 30 days after the disable.
+     the same step. A run in progress then reads nothing more, sends its model nothing more and
+     writes nothing on the order. Once the account is enabled again, its author deletes the order
+     and keeps the question again. Otherwise it is deleted, with its findings, 30 days after the disable.
    - active and not expired, and its run is refused part-way: §55 step 11.
 
    Each pause the worker writes has one `agent.order.paused` entry (step 9).

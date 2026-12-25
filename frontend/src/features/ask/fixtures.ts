@@ -614,7 +614,7 @@ export const AGENT_OFF_PART_WAY: AgentRun = {
   counts: {"modelCalls": 1, "toolCalls": 1, "inputTokens": 1000, "outputTokens": 0, "seconds": 3.5},
 };
 
-// One ended run for each of the 23 words a run's outcome can hold.
+// One ended run for each of the 24 words a run's outcome can hold.
 export const ENDED_BY_WORD: Record<string, AgentRun> = {
   answered: ANSWERED_IN_ROUTE_TEST,
   answer_refused: REFUSED_BY_CHECK,
@@ -633,6 +633,7 @@ export const ENDED_BY_WORD: Record<string, AgentRun> = {
   busy: leftNothing("7b0c5d1e-0000-4000-8000-000000000056", "busy", "Another AI request from this account was running", "Another AI request from this account is still running, and each account gets one at a time so that one person's questions cannot keep the model from everyone else's. Wait for that answer (it may be in another tab, or a script using one of this account's API tokens), then ask again."),
   model_error: leftNothing("7b0c5d1e-0000-4000-8000-000000000057", "model_error", "The model server failed", "The model's reply could not be sent back to it: it held a broken Unicode character, a number that is not finite, or arguments nested too deep. The run stopped there."),
   ai_off: leftNothing("7b0c5d1e-0000-4000-8000-000000000058", "ai_off", "AI features or AI-inference consent is off", "AI features are off; agent may not run"),
+  card_changed: leftNothing("7b0c5d1e-0000-4000-8000-000000000065", "card_changed", "Stopped: the model card was changed or removed", "The OpenAI-compatible card was changed or removed while this question was being answered, so nothing more was sent to its model. Ask again."),
   model_not_listed: leftNothing("7b0c5d1e-0000-4000-8000-000000000059", "model_not_listed", "Not run: this model is not on the agent's list", "The agent runs on qwen4:35b-a3b-nvfp4 or qwen3.8:27b-mlx."),
   apple_model: leftNothing("7b0c5d1e-0000-4000-8000-000000000060", "apple_model", "Not run: the agent does not use Apple's on-device model"),
   anthropic_route: leftNothing("7b0c5d1e-0000-4000-8000-000000000061", "anthropic_route", "Not run: the agent is off on the Anthropic card"),
