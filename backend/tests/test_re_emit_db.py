@@ -18,6 +18,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.runs import TRIGGER_SWEEP
+from tests.connection_rows import remove_connections
 from tests.jamf_fake import HOST, FakeJamf
 
 pytestmark = [
@@ -76,7 +77,7 @@ async def viewer(accounts):
 @pytest_asyncio.fixture(loop_scope="session")
 async def connection(db):
     """A Jamf connection answered by the fake, removed with its fleet afterwards."""
-    from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
+    from app.models.schema import MdmConnection
 
     row = MdmConnection(
         name=f"re-emit jamf {uuidlib.uuid4().hex[:8]}",
@@ -92,12 +93,7 @@ async def connection(db):
         yield row
     finally:
         await db.rollback()
-        device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
-        await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
-        await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
-        await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmSyncState).where(MdmSyncState.mdm_connection_id == connection_id))
-        await db.execute(delete(MdmConnection).where(MdmConnection.id == connection_id))
+        await remove_connections(db, connection_id)
         await db.commit()
 
 

@@ -84,6 +84,8 @@ class AuditAction(StrEnum):
     CONNECTION_CREATED = "connection.created"
     CONNECTION_UPDATED = "connection.updated"
     CONNECTION_DELETED = "connection.deleted"
+    CONNECTION_RETIRED = "connection.retired"
+    CONNECTION_RECONNECTED = "connection.reconnected"
     CONNECTION_CREDENTIALS_UPDATED = "connection.credentials.updated"
     CONNECTION_TESTED = "connection.tested"
     CONNECTION_SYNC_TRIGGERED = "connection.sync.triggered"
