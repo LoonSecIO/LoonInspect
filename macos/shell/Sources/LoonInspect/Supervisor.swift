@@ -455,10 +455,12 @@ final class Supervisor: @unchecked Sendable {
         return env.merging(updateCheck(checksDaily: checksDaily, inherited: inherited, managed: managed)) { $1 }
     }
 
-    /// A backend process and the identity it was started with, which its /api/health must echo.
+    /// A backend process, the identity it was started with, which its /api/health must echo, and the token that proves
+    /// this shell to it.
     struct BackendStart {
         let process: Process
         let instanceID: String
+        let shellToken: String
     }
 
     /// A fresh identity for one backend start, the first and every restart: 16 bytes from the
@@ -494,7 +496,7 @@ final class Supervisor: @unchecked Sendable {
         lock.lock()
         let postgresPID = postgres?.processIdentifier
         self.secrets = secrets
-        self.shellToken = shellToken
+        self.shellToken = nil  // waitUntilHealthy keeps this start's, once its backend has answered as itself
         backendUpdateCheck = Self.updateCheck(checksDaily: checksDaily, inherited: inherited, managed: managed)
         lock.unlock()
         env["LOON_SHELL_PGDATA"] = pgdata.path
@@ -510,7 +512,7 @@ final class Supervisor: @unchecked Sendable {
         process.standardOutput = handle
         process.standardError = handle
         try launch(process, name: "backend") { $0.backend = $1 }
-        return BackendStart(process: process, instanceID: instanceID)
+        return BackendStart(process: process, instanceID: instanceID, shellToken: shellToken)
     }
 
     private func waitUntilHealthy(port: Int, backend: BackendStart) throws {
@@ -518,11 +520,16 @@ final class Supervisor: @unchecked Sendable {
         do {
             try Self.waitForOwnHealth(port: port, backend: backend, seconds: 180, logURL: logURL) { isStopping }
         } catch let refused as HealthRefusal {
-            log.error("health: 127.0.0.1:\(port)/api/health answered 200 \(refused.answer) while the backend started as "
+            log.error("health: 127.0.0.1:\(port)/api/health answered \(refused.status) \(refused.answer) while the backend started as "
                 + "PID \(backend.process.processIdentifier) was \(refused.backendRunning ? "running" : "gone"); "
                 + "not loading the window or writing mcp.json. lsof -nP -iTCP:\(port) -sTCP:LISTEN names the listener")
             throw refused.failure
         }
+        // Not before: until its own backend has answered, the port can be another program's, and the first question
+        // about runs would hand that program the token.
+        lock.lock()
+        shellToken = backend.shellToken
+        lock.unlock()
     }
 
     /// What one answer from /api/health says about the backend a start launched.
@@ -531,12 +538,13 @@ final class Supervisor: @unchecked Sendable {
         case notYet
         /// 200, with this start's identity.
         case ours
-        /// 200 without this start's identity: something else answers on the port. The words say
-        /// which, for shell.log; the identity itself is never logged.
+        /// 200 without this start's identity, or a redirect, which the backend never sends: something else
+        /// answers on the port. The words say which, for shell.log; the identity itself is never logged.
         case someoneElse(String)
     }
 
     static func healthVerdict(status: Int?, body: Data?, instanceID: String) -> HealthVerdict {
+        if let status, (300...399).contains(status) { return .someoneElse("with a redirect") }
         guard status == 200 else { return .notYet }
         let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         switch fields?["instanceId"] {
@@ -546,8 +554,9 @@ final class Supervisor: @unchecked Sendable {
         }
     }
 
-    /// A 200 from /api/health that is not this start's backend: the reason the wait stopped.
+    /// An answer from /api/health that is not this start's backend's: the reason the wait stopped.
     struct HealthRefusal: Error {
+        let status: Int
         let answer: String
         let backendRunning: Bool
         let failure: ShellFailure
@@ -557,24 +566,23 @@ final class Supervisor: @unchecked Sendable {
     /// `instanceId` is the identity this start gave it, read while its process still runs. Any 200
     /// is not enough: the port is free from choosePort's bind until the backend binds it after its
     /// migrations, and whatever answers on it meanwhile would be handed the window (its session
-    /// cookies, the setup claim token) and mcp.json. A 200 without the identity stops the wait at
-    /// once, and the operator reads which port and what to check. Not a 200 (no answer yet, a 503
-    /// while the database is unavailable) keeps waiting.
+    /// cookies, the setup claim token) and mcp.json. A 200 without the identity, or a redirect, stops
+    /// the wait at once, and the operator reads which port and what to check. Anything else (no answer
+    /// yet, a 503 while the database is unavailable) keeps waiting.
     static func waitForOwnHealth(port: Int, backend: BackendStart, seconds: Double, logURL: URL,
                                  isStopping: () -> Bool = { false }) throws {
-        let url = URL(string: "http://127.0.0.1:\(port)/api/health")!
         let process = backend.process
         let deadline = Date().addingTimeInterval(seconds)
         while true {
             if isStopping() { throw ShellFailure.stopping }
-            let answer = fetchHealth(url)
+            let answer = ask(port: port, path: "/api/health", timeout: 3)
             // After the answer: a process still running now was running when it answered.
             let running = process.isRunning
             switch healthVerdict(status: answer.status, body: answer.body, instanceID: backend.instanceID) {
             case .ours where running:
                 return
             case .someoneElse(let what):
-                throw HealthRefusal(answer: what, backendRunning: running, failure: ShellFailure(
+                throw HealthRefusal(status: answer.status ?? 0, answer: what, backendRunning: running, failure: ShellFailure(
                     "Another program on this Mac answered on 127.0.0.1:\(port), the port LoonInspect started its server on, "
                     + "so your workspace was not opened: the window, its sign-in and MCP clients would have been talking to "
                     + "that program. In Terminal, lsof -nP -iTCP:\(port) -sTCP:LISTEN names the program and the account "
@@ -594,42 +602,56 @@ final class Supervisor: @unchecked Sendable {
         }
     }
 
-    private static let probe = URLSession(configuration: .ephemeral)
+    /// Refuses every redirect. The backend sends the shell none, so whoever sends one is not followed anywhere, and a
+    /// request that carries this start's token is not repeated to a second address.
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    /// How the shell talks to its own backend: to 127.0.0.1 and nowhere else, as the MCP helper does (loon_mcp.py). An
+    /// empty dictionary, because nil, the default, means this Mac's proxy settings, and a PAC file is asked about
+    /// 127.0.0.1 too.
+    static func probeConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        return configuration
+    }
+
+    private static let probe = URLSession(configuration: probeConfiguration(), delegate: NoRedirects(), delegateQueue: nil)
+
+    /// One GET of 127.0.0.1:`port`, over within `timeout` whatever answers. The wait is what ends it: a request's own
+    /// timeoutInterval starts again with every byte that arrives.
+    static func ask(port: Int, path: String, token: String? = nil, timeout: TimeInterval) -> (status: Int?, body: Data?, failure: String?) {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!, cachePolicy: .reloadIgnoringLocalCacheData)
+        if let token { request.setValue(token, forHTTPHeaderField: InAppUpdate.shellTokenHeader) }
+        let done = DispatchSemaphore(value: 0)
+        let answer = OSAllocatedUnfairLock<(status: Int?, body: Data?, failure: String?)>(initialState: (nil, nil, nil))
+        let task = probe.dataTask(with: request) { data, response, error in
+            let read = ((response as? HTTPURLResponse)?.statusCode, data, error?.localizedDescription)
+            answer.withLock { $0 = read }
+            done.signal()
+        }
+        task.resume()
+        guard done.wait(timeout: .now() + timeout) == .success else {
+            task.cancel()
+            return (nil, nil, "no complete answer within \(String(format: "%g", timeout)) s")
+        }
+        return answer.withLock { $0 }
+    }
 
     /// Whether the backend this shell started is performing a collection run that a quit would stop, and on which
-    /// connection (#1089): asked before an update is installed, with this start's token. Blocks for about `timeout`
-    /// at most. The answer and its failures name no token.
+    /// connection (#1089): asked before an update is installed, with this start's token, which there is only once that
+    /// backend has answered as itself. Blocks for `timeout` at most. The answer and its failures name no token.
     func collectionRunsInProgress(timeout: TimeInterval) -> InAppUpdate.RunsAnswer {
         lock.lock()
         let port = self.port, token = shellToken, running = backend?.isRunning == true
         lock.unlock()
         guard let port, let token, running else { return .noAnswer("the local server is not running") }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(InAppUpdate.runsPath)")!,
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        request.setValue(token, forHTTPHeaderField: InAppUpdate.shellTokenHeader)
-        let done = DispatchSemaphore(value: 0)
-        let answer = OSAllocatedUnfairLock(initialState: InAppUpdate.RunsAnswer.noAnswer("the local server did not answer"))
-        Self.probe.dataTask(with: request) { data, response, error in
-            let read = InAppUpdate.runsAnswer(status: (response as? HTTPURLResponse)?.statusCode, body: data,
-                                              failure: error?.localizedDescription)
-            answer.withLock { $0 = read }
-            done.signal()
-        }.resume()
-        done.wait()
-        return answer.withLock { $0 }
-    }
-
-    private static func fetchHealth(_ url: URL) -> (status: Int?, body: Data?) {
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
-        let done = DispatchSemaphore(value: 0)
-        let answer = OSAllocatedUnfairLock<(status: Int?, body: Data?)>(initialState: (nil, nil))
-        probe.dataTask(with: request) { data, response, _ in
-            let status = (response as? HTTPURLResponse)?.statusCode
-            answer.withLock { $0 = (status, data) }
-            done.signal()
-        }.resume()
-        done.wait()
-        return answer.withLock { $0 }
+        let answer = Self.ask(port: port, path: InAppUpdate.runsPath, token: token, timeout: timeout)
+        return InAppUpdate.runsAnswer(status: answer.status, body: answer.body, failure: answer.failure)
     }
 
     private func launch(_ process: Process, name: String, store: (Supervisor, Process) -> Void) throws {

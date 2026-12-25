@@ -72,16 +72,17 @@ class SubEvent(NamedTuple):
     sourcetype: str | None
 
 
-def expand(payload: Mapping[str, object]) -> list[SubEvent]:
+def expand(payload: Mapping[str, object], *, vendor: str = "jamf") -> list[SubEvent]:
     """Every sub-event one stored `device.inventory` payload becomes, in order.
 
     `payload` is the stored row minus the envelope key and minus nothing else: the head
-    keys are skipped by name (`SNAPSHOT_HEAD_KEYS`) and every other key is a section.
+    keys are skipped by name (`SNAPSHOT_HEAD_KEYS`) and every other key is a section. `vendor` is the MDM the device
+    came from, which that envelope names (`app.core.wire.vendor_of`).
     """
     sub_events: list[SubEvent] = []
     emitted: set[str] = set()
 
-    for section, _response_key, wrapper, sourcetype in registry_rows():
+    for section, _response_key, wrapper, sourcetype in registry_rows(vendor=vendor):
         if wrapper not in payload:
             # Outside this read's aperture: nothing is asserted about it (the 2026-08-29
             # ruling, per section).

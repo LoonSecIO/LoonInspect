@@ -266,6 +266,7 @@ export const askGerman: AskCopy = {
     model_error: "Fehler beim Modellserver",
     ai_off: "KI-Funktionen oder die Einwilligung zur KI-Inferenz sind aus",
     agent_off: "Gestoppt: Der Agent wurde für diese Organisation ausgeschaltet",
+    card_changed: "Gestoppt: Die Modellkarte wurde geändert oder entfernt",
     model_not_listed: "Nicht ausgeführt: Dieses Modell steht nicht auf der Liste des Agenten",
     apple_model: "Nicht ausgeführt: Der Agent verwendet Apples On-Device-Modell nicht",
     anthropic_route: "Nicht ausgeführt: Der Agent ist für die Anthropic-Karte aus",

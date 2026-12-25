@@ -62,7 +62,7 @@ from app.core.database import bound_tenant_id
 from app.core.outbox import enqueue_events
 from app.core.runs import event_time, get_run, pull_event_id, run_meta
 from app.core.wire import ENVELOPE, envelope, instance_label
-from app.core.wire_vocabulary import CHANGE_EVENT_TYPE
+from app.core.wire_vocabulary import CHANGE_EVENT_TYPE, DEVICE_ID_KEYS, object_id_keys
 from app.mdm.jamf.client import COMPUTER_PLATFORM
 from app.mdm.jamf.contract import DEFINITION_SCRIPT_DIGEST, SECTIONS, canonical_json, has_group_id
 from app.models.schema import (
@@ -780,7 +780,7 @@ async def derive_and_record(
     # Built once per subject, not once per row: every change derived from one observation
     # describes the same device on the same pull, so the block is the same object for all
     # of them and re-deriving it per row would only invite the copies to disagree.
-    device_meta = _change_device_meta(observation)
+    device_meta = _change_device_meta(observation, connection.provider)
     # One batched write, not a round trip per row (#568). A Mac that installed 250 apps derived 250
     # events and paid an INSERT and a flush on each, inside that device's own transaction, while the
     # quiet device paid nothing — the cost fell on exactly the devices with the most to say. The
@@ -857,7 +857,7 @@ def _wrap(value) -> dict | None:
     return {"value": value}
 
 
-def _change_device_meta(observation: Observation) -> dict[str, object]:
+def _change_device_meta(observation: Observation, vendor: str = "jamf") -> dict[str, object]:
     """#189's `deviceMeta` block for one subject's changes — built from the observation
     and the run, never from the `Device` row.
 
@@ -916,7 +916,8 @@ def _change_device_meta(observation: Observation) -> dict[str, object]:
             else None
         ),
         "serialNumber": observation.serial_number if is_computer else None,
-        "jamfProID": observation.subject_id,
+        # Slot 2, or an Addigy Mac's own key in its place.
+        **({DEVICE_ID_KEYS[vendor]: observation.subject_id} if is_computer else object_id_keys(vendor, observation.subject_id)),
         # The observation's label IS the hostname for a computer: both are Jamf's
         # `general.name`, which is also what the Device row stores and what the envelope
         # ships as `host`.
@@ -1083,5 +1084,6 @@ def _event_payload(row: DeviceChange, connection: MdmConnection, device_meta: di
         occurred_at=event_time(row.observed_at),
         host=row.subject_label if row.subject_kind == SUBJECT_COMPUTER else None,
         source=instance_label(connection.base_url),
+        vendor=connection.provider,
     )
     return payload

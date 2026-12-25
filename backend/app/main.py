@@ -126,6 +126,7 @@ from app.core.vuln_selection import CorpusSelectionRefused
 from app.mcp.server import MCPRuntime
 from app.mdm.collections import tick_tenant
 from app.mdm.concurrency import IngestBusy
+from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import keep_sign_in
 from app.mdm.jamf.sign_in import MODE_NO_CACHE, MODE_PERPETUAL, SIGN_INS
 from app.mdm.patch.jamf_catalog import JamfPatchCatalogUnconfigured, JamfPatchCatalogUnreachable, sync_catalog
@@ -156,7 +157,9 @@ async def sign_in_tick() -> None:
     for tenant_id in await operational_tenant_ids():
         keep: set[int] = set()
         async with tenant_job(tenant_id) as db:
-            connections = (await db.execute(select(MdmConnection).where(MdmConnection.is_active.is_(True)))).scalars().all()
+            # Jamf's sign-in only: an Addigy token is sent with each request, so there is nothing to hold.
+            jamf = select(MdmConnection).where(MdmConnection.is_active.is_(True), MdmConnection.provider == "jamf")
+            connections = (await db.execute(jamf)).scalars().all()
             for connection in connections:
                 if connection.token_cache_mode == MODE_NO_CACHE:
                     continue
@@ -165,6 +168,13 @@ async def sign_in_tick() -> None:
                     continue
                 try:
                     keep_sign_in(connection)
+                except CredentialUnusable as exc:
+                    # Nothing can be sent with what is saved. The sentence is the whole diagnosis, as it is on a run.
+                    logger.warning(
+                        "perpetual cache could not hold this connection's Jamf Pro sign-in: %s",
+                        exc,
+                        extra={"tenant_id": str(tenant_id), "connection_id": connection.id},
+                    )
                 except Exception:
                     # Credentials this container cannot read are every run's problem too,
                     # and the run log says so; the renewal simply has nothing to renew.

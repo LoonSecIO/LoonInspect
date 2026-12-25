@@ -17,10 +17,12 @@ rather than restating them: a filter added to one without the others fails here.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, get_args, get_origin, get_type_hints
 
 import pytest
+from fastapi import APIRouter
 
 from app.ai import changes_prompt as slot_one
 from app.ai import vulnerabilities_prompt as slot_two
@@ -38,7 +40,10 @@ from app.ai.vulnerabilities_prompt import (
     no_filters,
 )
 from app.api.catalog import list_catalog
-from app.api.vulnerabilities_prompt import sanitize_question
+from app.api.catalog import router as catalog_router
+from app.api.vulnerabilities_prompt import ask, lever_status, sanitize_question
+from app.api.vulnerabilities_prompt import router as lever_router
+from app.core.permissions import ROLE_PERMISSIONS, Permission
 
 _ROOT = Path(__file__).resolve().parents[2]
 PAGE_TSX = _ROOT / "frontend" / "src" / "features" / "vulnerabilities" / "VulnerabilitiesPage.tsx"
@@ -322,6 +327,33 @@ def test_the_lever_is_mounted_before_the_route_that_would_swallow_it() -> None:
     main = (_ROOT / "backend" / "app" / "main.py").read_text()
     order = [main.index(f"app.include_router({name}_router)") for name in ("vulnerabilities_prompt", "vulnerabilities")]
     assert order[0] < order[1], "the prompt router must be included before app.api.vulnerabilities"
+
+
+def _asks_for(router: APIRouter, endpoint: Callable) -> set[Permission]:
+    """What `require(...)` asks on one route, read off the route's own dependencies."""
+    (route,) = [route for route in router.routes if route.endpoint is endpoint]
+    cells = [cell.cell_contents for dependant in route.dependant.dependencies for cell in dependant.call.__closure__ or ()]
+    return {value for cell in cells if isinstance(cell, tuple) for value in cell if isinstance(value, Permission)}
+
+
+def test_asking_takes_what_the_list_it_counts_takes() -> None:
+    """The count is `GET /api/catalog`'s own function, called as one, so that route's guard never
+    runs: this route has to name what it asks for. Held to the list's guard and not only to a
+    literal, so a permission the list comes to ask for is missed here."""
+    counted = _asks_for(catalog_router, list_catalog)
+    assert counted == {Permission.APP_READ}
+    assert _asks_for(lever_router, ask) == {Permission.VULN_READ} | counted
+    # Whether the lever is drawn counts nothing, so it asks for no more than the page does.
+    assert _asks_for(lever_router, lever_status) == {Permission.VULN_READ}
+
+
+def test_no_role_loses_the_lever_when_asking_takes_both() -> None:
+    """Every role holds the pair today, `_INVENTORY_READ` granting it as a block. The day one holds
+    only `vuln:read`, the page would draw it a lever that refuses every question; this names it.
+    The refusal itself needs a narrowed API token: `tests/test_vulnerabilities_prompt_db.py`."""
+    required = {Permission.VULN_READ, Permission.APP_READ}
+    lost = sorted(role for role, granted in ROLE_PERMISSIONS.items() if not required <= granted)
+    assert lost == [], f"roles the lever would refuse: {lost}"
 
 
 def test_the_reply_keys_hold_no_count_no_date_and_no_id() -> None:

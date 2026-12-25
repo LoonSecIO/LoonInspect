@@ -38,6 +38,9 @@ from app.core.scheduling import (
     validate_schedule,
     within_rate_floor,
 )
+from app.mdm.addigy.contract import SECTIONS as ADDIGY_SECTIONS
+from app.mdm.addigy.sweep import sweep_addigy_connection
+from app.mdm.factory import unavailable_reason
 from app.mdm.jamf.contract import V0_SECTIONS
 from app.mdm.recent_activity import collection_scope
 from app.mdm.service import (
@@ -49,7 +52,7 @@ from app.mdm.service import (
     sync_result_kwargs,
 )
 from app.models.schema import Collection, MdmConnection, Run
-from app.schemas.payload import MdmProvider, SyncStatus
+from app.schemas.payload import PROVIDER_NAMES, MdmProvider, SyncStatus
 
 logger = logging.getLogger(__name__)
 
@@ -62,28 +65,51 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def inactive_reason(connection_id: int) -> str:
+# What a retired connection answers when it is asked to run or to be made active.
+RETIRED_NEEDS_CREDENTIALS = (
+    "This connection was retired and its credentials were removed. Enter its credentials again to reconnect it."
+)
+
+
+def inactive_reason(connection_id: int, provider: str = MdmProvider.jamf.value, retired_at: datetime | None = None) -> str:
     """Why a collection did not run because its connection is inactive, in the words the
     operator has: the Connections settings page, which lists the connection as Inactive, and
-    the one switch that changes it (the API's `isActive`; the page has no toggle). Written on
+    the one switch that changes it (the API's `isActive`; the page has no toggle). A retired
+    connection is listed as Retired, and only new credentials change that. Written on
     the collection's row when the tick skips it, and onto a run that was requested and
     then could not start."""
+    mdm = "Jamf Pro" if provider == MdmProvider.jamf.value else PROVIDER_NAMES[MdmProvider(provider)]
+    if retired_at is not None:
+        return (
+            f"Not run: this collection's connection was retired on {retired_at:%Y-%m-%d}, so {mdm} is not contacted. "
+            "Settings › Connections lists it as Retired; to read it again, press Reconnect there and enter its credentials."
+        )
     return (
-        "Not run: this collection's connection is inactive, so its schedule is paused and Jamf Pro is not "
+        f"Not run: this collection's connection is inactive, so its schedule is paused and {mdm} is not "
         "contacted. Settings › Connections lists it as Inactive; to resume, set it active again "
         f'(PATCH /api/mdm/connections/{connection_id} with {{"isActive": true}}).'
     )
 
 
-async def _connection_is_active(db: AsyncSession, connection_id: int) -> bool:
-    """The connection's Active switch as the database holds it now.
+async def _paused_now(db: AsyncSession, connection: MdmConnection) -> str | None:
+    """`_paused_reason` by the connection's row as the database holds it now.
 
     A column read rather than `connection.is_active`: the session does not expire on
     commit (`app.core.database`), so a connection instance loaded by an earlier run in the
     same tick — a sweep that took an hour — still reads the value it had then, and a
-    deactivation made in the meantime would not be seen."""
-    active = await db.scalar(select(MdmConnection.is_active).where(MdmConnection.id == connection_id))
-    return bool(active)
+    deactivation or a retirement made in the meantime would not be seen."""
+    now = await db.execute(select(MdmConnection.is_active, MdmConnection.retired_at).where(MdmConnection.id == connection.id))
+    active, retired_at = now.one_or_none() or (False, None)
+    return _paused_reason(connection.id, connection.provider, active, retired_at)
+
+
+def _paused_reason(connection_id: int, provider: str, active: bool, retired_at: datetime | None) -> str | None:
+    """Why nothing is asked of this connection's MDM, or None when it may be: the connection's own switch first, then
+    the server's, which only a preview has."""
+    if not active:
+        return inactive_reason(connection_id, provider, retired_at)
+    unavailable = unavailable_reason(provider)
+    return f"Not run: {unavailable[0].lower()}{unavailable[1:]}" if unavailable else None
 
 
 async def _record_skip(db: AsyncSession, collection_id: int, reason: str) -> bool:
@@ -130,21 +156,25 @@ def apply_schedule(collection: Collection, now: datetime | None = None) -> None:
 
 
 def default_collections(connection: MdmConnection, now: datetime | None = None) -> list[Collection]:
-    """The rows a Jamf connection starts with. Real, visible, editable, deletable — a
+    """The rows a connection starts with. Real, visible, editable, deletable — a
     default with no row behind it is a support ticket (docs/ingest-scheduling.md §3.2).
 
     The full sweep inherits the old global SYNC_HOUR / SYNC_MINUTE / SYNC_TIMEZONE as
     its own schedule, so those settings become first-run defaults rather than a cron.
     The catalog's minute is spread by connection id so thirty connections do not all
     read their groups on the same minute.
+
+    An Addigy connection starts with the sweep alone: its policies are one read inside
+    that sweep, and nothing listens for an Addigy webhook.
     """
     now = now or _utcnow()
+    addigy = connection.provider == MdmProvider.addigy.value
     sweep = Collection(
         mdm_connection_id=connection.id,
         name=DEFAULT_SWEEP_NAME,
         kind=KIND_DEVICE_SWEEP,
         enabled=True,
-        sections=list(V0_SECTIONS),
+        sections=list(ADDIGY_SECTIONS if addigy else V0_SECTIONS),
         selector=None,
         quarantined_extension_attributes=[],
         frequency="daily",
@@ -152,6 +182,9 @@ def default_collections(connection: MdmConnection, now: datetime | None = None) 
         at_minute=settings.sync_minute,
         timezone=settings.sync_timezone,
     )
+    if addigy:
+        apply_schedule(sweep, now)
+        return [sweep]
     catalog = Collection(
         mdm_connection_id=connection.id,
         name=DEFAULT_CATALOG_NAME,
@@ -188,17 +221,20 @@ async def list_all_collections(db: AsyncSession) -> list[Collection]:
     No tenant predicate: the session is already scoped, so "every" means every one this
     tenant may see and a second connection's rows cannot appear here by accident.
     Exists so a caller asking a fleet-wide question — is anything overdue, is anything
-    stale — asks once instead of once per connection.
+    stale — asks once instead of once per connection. A retired connection's are left out:
+    nothing reads it again, so its last failure and the age of its inventory ask nothing of anybody.
     """
-    result = await db.execute(select(Collection).order_by(Collection.mdm_connection_id, Collection.id))
+    result = await db.execute(
+        select(Collection)
+        .join(MdmConnection, MdmConnection.id == Collection.mdm_connection_id)
+        .where(MdmConnection.retired_at.is_(None))
+        .order_by(Collection.mdm_connection_id, Collection.id)
+    )
     return list(result.scalars().all())
 
 
 async def ensure_default_collections(db: AsyncSession, connection: MdmConnection) -> list[Collection]:
-    """Add whichever default kinds the connection is missing. Flushes, does not commit.
-    Only Jamf connections have collections; other providers keep the generic path."""
-    if connection.provider != MdmProvider.jamf.value:
-        return []
+    """Add whichever default kinds the connection is missing. Flushes, does not commit."""
     existing = await list_collections(db, connection.id)
     present = {row.kind for row in existing}
     added = [row for row in default_collections(connection) if row.kind not in present]
@@ -247,9 +283,10 @@ async def run_one_collection(
     # look, for a connection made inactive after the claim (or after Run now / Sync now
     # answered 202) and before this frame reached it — a tick runs its claims one after
     # another, so that gap can be a long sweep wide.
-    if not await _connection_is_active(db, connection.id):
+    if paused := await _paused_now(db, connection):
         logger.info(
-            "collection not run: its connection is inactive; Settings › Connections lists it as Inactive",
+            "collection not run: %s",
+            paused,
             extra={"collection_id": collection.id, "connection_id": connection.id, "trigger": trigger},
         )
         if run is None:
@@ -259,9 +296,7 @@ async def run_one_collection(
             return ConnectionSyncResult(connection_id=connection.id, skipped=True, collection_id=collection.id)
         # A run handed in was acquired for someone who asked while the connection was
         # active, and is the jobID they are watching: it closes failed, with the reason.
-        return ConnectionSyncResult(
-            connection_id=connection.id, ok=False, error=inactive_reason(connection.id), collection_id=collection.id
-        )
+        return ConnectionSyncResult(connection_id=connection.id, ok=False, error=paused, collection_id=collection.id)
 
     owned = run is None
     if run is None:
@@ -312,18 +347,21 @@ async def run_one_collection(
                         }
                     await db.commit()
                 await set_sync_status(db, connection, SyncStatus.syncing)
-                result = await sweep_jamf_connection(
-                    db,
-                    connection,
-                    trigger=trigger,
-                    sections=collection.sections or V0_SECTIONS,
-                    selector=collection.selector,
-                    page_size=collection.page_size,
-                    quarantined_extension_attributes=collection.quarantined_extension_attributes or (),
-                    include_catalog=not poll,
-                    collection_id=collection.id,
-                    run=run,
-                )
+                if connection.provider == MdmProvider.addigy.value:
+                    result = await sweep_addigy_connection(db, connection, trigger=trigger, collection_id=collection.id, run=run)
+                else:
+                    result = await sweep_jamf_connection(
+                        db,
+                        connection,
+                        trigger=trigger,
+                        sections=collection.sections or V0_SECTIONS,
+                        selector=collection.selector,
+                        page_size=collection.page_size,
+                        quarantined_extension_attributes=collection.quarantined_extension_attributes or (),
+                        include_catalog=not poll,
+                        collection_id=collection.id,
+                        run=run,
+                    )
             else:
                 result = await run_jamf_catalog(db, connection, trigger=trigger, collection_id=collection.id, run=run)
         except RunReclaimed as exc:
@@ -461,7 +499,7 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
     now = now or _utcnow()
     candidates = (
         await db.execute(
-            select(Collection, MdmConnection.is_active)
+            select(Collection, MdmConnection.is_active, MdmConnection.provider, MdmConnection.retired_at)
             .join(MdmConnection, MdmConnection.id == Collection.mdm_connection_id)
             .where(
                 Collection.enabled.is_(True),
@@ -482,11 +520,13 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
     busy = await active_connection_ids(db, LOCK_DEVICE_SWEEP)
 
     claimed: list[tuple[Collection, datetime, datetime | None]] = []
-    for collection, connection_active in sorted(candidates, key=lambda row: (row[0].kind == KIND_RECENT, row[0].id)):
-        # Busy matters only to a claim that will run; an inactive connection's is recorded
+    in_turn = sorted(candidates, key=lambda row: (row[0].kind == KIND_RECENT, row[0].id))
+    for collection, connection_active, provider, retired_at in in_turn:
+        paused = _paused_reason(collection.mdm_connection_id, provider, connection_active, retired_at)
+        # Busy matters only to a claim that will run; a paused connection's is recorded
         # as skipped whatever is in flight.
         busy_here = collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT) and collection.mdm_connection_id in busy
-        if connection_active and busy_here:
+        if paused is None and busy_here:
             continue
         # Captured before the UPDATE overwrites it. This is the occurrence being served —
         # the run's window, and so the `_time` every event of this sweep is stamped with.
@@ -503,11 +543,11 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
         ).scalar_one_or_none()
         if won is None or due_at is None:
             continue
-        if not connection_active:
-            written = await _record_skip(db, collection.id, inactive_reason(collection.mdm_connection_id))
+        if paused:
+            written = await _record_skip(db, collection.id, paused)
             logger.info(
-                "collection skipped: its connection is inactive; Settings › Connections lists it as Inactive, "
-                "and scheduled runs resume when it is set active again",
+                "collection skipped: %s",
+                paused,
                 extra={
                     "collection_id": collection.id,
                     "connection_id": collection.mdm_connection_id,

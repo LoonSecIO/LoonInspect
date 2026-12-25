@@ -70,6 +70,7 @@ async def select_model(
     preview=False,
     gate_at_admission=False,
     before_send=None,
+    background=None,
     report_refusal=False,
 ):
     if not policy:
@@ -91,6 +92,7 @@ async def select_model(
             preview=preview,
             admit_metadata=admit,
             before_send=before_send,
+            background=background,
         )
     except AIRefused as exc:
         raise HTTPException(409, str(exc)) from exc

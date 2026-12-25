@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import mfa
@@ -184,11 +185,15 @@ async def _record_failure(db: AsyncSession, identifier: str, ip: str) -> None:
             .on_conflict_do_nothing(constraint="uq_login_attempt_identifier_ip")
         )
         attempt = await _get_attempt(db, identifier, ip)
-        if attempt is None:
-            # The winner's row was cleared by a successful login in between. Nothing
-            # to count against: the address just signed in.
-            await db.commit()
-            return
+    if attempt is not None:
+        # Under the row's lock: an UPDATE of a row a sign-in has just cleared would be a 500.
+        locked = select(LoginAttempt).where(LoginAttempt.id == attempt.id).with_for_update()
+        attempt = (await db.execute(locked.execution_options(populate_existing=True))).scalar_one_or_none()
+    if attempt is None:
+        # The row was cleared by a successful login in between. Nothing to count against: the
+        # address just signed in.
+        await db.commit()
+        return
 
     attempt.failure_count += 1
     attempt.last_failure_at = now
@@ -633,12 +638,29 @@ async def login_mfa(
             ),
         )
 
-    method = mfa.METHOD_TOTP
+    # Checked and spent on the factor as reread under the account row's lock, and committed before
+    # anything else is done with the code: of two answers with one code, the second meets what the
+    # first wrote (docs/auth-design.md §4.6). The lock ends with that commit, so the lockout rows
+    # below are cleared without it, the order a reset relies on (api/accounts.py).
+    account = await db.get(Account, account_id, with_for_update=True, populate_existing=True)
+    identity = mfa.confirmed(account) if account is not None and account.status == "active" else None
+    if account is None or identity is None or generation != account.credential_generation:
+        logger.info(
+            "sign-in challenge refused: the account's password was changed or reset, its second factor removed, or "
+            "the account disabled, while its code was being answered; the audit log says which, and the next sign-in "
+            "starts from the password",
+            extra={"account_id": account_id, "client_ip": ip},
+        )
+        raise expired
+    method = None
     step = mfa.verify_code(identity.secret_encrypted or "", payload.code, identity.last_otp_step, now=now)
     if step is not None:
-        identity.last_otp_step = step
+        method, identity.last_otp_step = mfa.METHOD_TOTP, step
     elif mfa.consume_recovery_code(identity, payload.code):
         method = mfa.METHOD_RECOVERY
+    await db.commit()
+
+    if method == mfa.METHOD_RECOVERY:
         audit(
             AuditAction.MFA_RECOVERY_CODE_USED,
             actor=Actor(type="account", id=account.id, label=account.email, tenant_id=account.tenant_id),
@@ -646,7 +668,7 @@ async def login_mfa(
             target_id=account.id,
             remaining=len(identity.recovery_codes),
         )
-    else:
+    elif method is None:
         await _record_failure(db, account.email, ip)
         if refused >= _SECOND_STEP_ACCOUNT_BUDGET:
             await _lock_second_step(db, account, ip, now)
@@ -662,16 +684,28 @@ async def login_mfa(
     await _clear_failures(db, account.email, ip)
     # The account's count and its challenges' rows go with a sign-in, as the address's does.
     await _clear_second_step(db, account.email)
-    session, raw_token = await create_session(
-        db,
-        account,
-        identity_id=identity.id,
-        auth_method=method,
-        factor_verified_at=now,
-        ip=ip,
-        user_agent=request.headers.get("user-agent"),
-        credential_generation=generation,
-    )
+    try:
+        session, raw_token = await create_session(
+            db,
+            account,
+            identity_id=identity.id,
+            auth_method=method,
+            factor_verified_at=now,
+            ip=ip,
+            user_agent=request.headers.get("user-agent"),
+            credential_generation=generation,
+        )
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None) != "sessions_identity_id_fkey":
+            raise
+        # The factor this session would name went between the two commits: an administrator removed it.
+        await db.rollback()
+        logger.info(
+            "sign-in challenge refused: the account's second factor was removed just after its code was accepted; "
+            "auth.mfa.removed in the audit log says by whom, and the next sign-in starts from the password",
+            extra={"account_id": account_id, "client_ip": ip},
+        )
+        raise expired from None
     account.last_login_at = now
     identity.last_used_at = now
     await db.commit()

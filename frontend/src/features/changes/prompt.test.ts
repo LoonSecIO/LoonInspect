@@ -232,12 +232,12 @@ describe("readback — the handoff's describe(), in the page's labels", () => {
     expect(readback({ osVersion: "26", department: "5" }, en.changes)).toBe(
       "Showing changes on Macs observed on OS 26, on Macs in Jamf department 5"
     );
-    expect(readback({ managed: "false" }, en.changes)).toBe("Showing changes on Macs Jamf does not manage");
+    expect(readback({ managed: "false" }, en.changes)).toBe("Showing changes on Macs not managed by MDM");
     // #450: the name the server resolved, when it resolved one; the id otherwise.
     expect(readback({ department: "5", departmentName: "Engineering : Product" }, en.changes)).toBe(
       "Showing changes on Macs in department “Engineering : Product”"
     );
-    expect(readback({ managed: "true" }, en.changes)).toBe("Showing changes on Macs Jamf manages");
+    expect(readback({ managed: "true" }, en.changes)).toBe("Showing changes on Macs managed by MDM");
     expect(readback({ model: "Mac mini" }, de.changes)).toBe("Angezeigt werden Änderungen auf Macs mit Modell „Mac mini“");
   });
 
@@ -340,7 +340,7 @@ describe("answerLines — the response box, written from the server's count", ()
     expect(answerLines(summary(), en.changes)).toEqual(["No changes match."]);
   });
 
-  it("names every kind that moved, and a device with no name by its Jamf ID", () => {
+  it("names every kind that moved, and a device with no name by its device ID", () => {
     const [, line] = answerLines(
       summary({
         total: 4,
@@ -349,7 +349,7 @@ describe("answerLines — the response box, written from the server's count", ()
       }),
       en.changes
     );
-    expect(line).toBe(`Jamf ID 42 · added 1, removed 2, changed 1 · ${at(OBSERVED)}`);
+    expect(line).toBe(`Device ID 42 · added 1, removed 2, changed 1 · ${at(OBSERVED)}`);
   });
 
   it("a Mac named after its own serial is not printed twice", () => {
@@ -441,7 +441,7 @@ describe("answerLines — the response box, written from the server's count", ()
     );
     expect(line).toBe(`Observed ${at(OBSERVED)}.`);
     expect(answerLines(summary({ total: 1, devicesTotal: 1, devices: [], when: when({ previousObservedAt: OBSERVED, previousCollectedAt: earlierCollection, deviceTimeMoved: false }) }), en.changes).at(-1)).toBe(
-      `Its inventory time did not move, so this came from Jamf's copy or from what LoonInspect reads: seen here between ${at(earlierCollection)} and ${at(COLLECTED)}.`
+      `Its inventory time did not move, so this came from the MDM's copy or from what LoonInspect reads: seen here between ${at(earlierCollection)} and ${at(COLLECTED)}.`
     );
   });
 

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var blanking: WKNavigation?
     private var afterBlank: [() -> Void] = []
     private var downloads: [ObjectIdentifier: ExportDestination] = [:]
+    private var refusedAddresses = RefusedAddresses()
     private var reportedFirstPage = false
     private var signalSources: [DispatchSourceSignal] = []
     /// In-app update's sheets on the window now, which a quit ends rather than waits for.
@@ -587,6 +588,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func buildWindow() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        // No page opens a window by itself. A clicked link that asks for one still reaches createWebViewWith.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         webView = WKWebView(frame: .zero, configuration: configuration)
         // The page's one way to ask (#1088), in its own world, only where the menu has Check for Updates… that reads the feed.
         if updaterRuns {
@@ -801,6 +804,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         url.scheme == "http" && url.host == "127.0.0.1" && url.port == port && port != nil
     }
 
+    /// The one way an address a page asked for leaves the window.
+    private func openOutside(_ url: URL, clicked: Bool) {
+        if clicked, let web = ExternalLink.web(url) {
+            NSWorkspace.shared.open(web)
+        } else if let line = refusedAddresses.line(for: url) {
+            supervisor.log.error(line)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         // History/gestures stay within this instance even if a non-app document entered WebKit's list.
@@ -814,8 +826,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let url = action.request.url, !isOurs(url), !["about", "blob", "data"].contains(url.scheme ?? "") else {
             return decisionHandler(.allow)
         }
-        // Anything off this instance (documentation, GitHub, a Jamf console) opens in the browser.
-        NSWorkspace.shared.open(url)
+        // A link off this instance (documentation, GitHub, a Jamf console) opens in the browser. A page that would move
+        // there by itself, by script, refresh or redirect, stays where it is.
+        openOutside(url, clicked: action.navigationType == .linkActivated)
         decisionHandler(.cancel)
     }
 
@@ -893,7 +906,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url {
-            if isOurs(url) { webView.load(action.request) } else { NSWorkspace.shared.open(url) }
+            // Not only .linkActivated: Open Link in New Window comes as .other, and no page gets here unasked (buildWindow).
+            if isOurs(url) { webView.load(action.request) } else { openOutside(url, clicked: true) }
         }
         return nil
     }

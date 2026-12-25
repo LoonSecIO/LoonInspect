@@ -71,6 +71,7 @@ else:
         "StatusView.swift",
         "MacGuideWindow.swift",
         "ExportDestination.swift",
+        "ExternalLink.swift",
         "PageFindController.swift",
         "PageFindBridge.swift",
         "WindowNavigationController.swift",
