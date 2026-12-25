@@ -38,8 +38,12 @@ _BOTH = ((_ROOT / "backend/app/mdm/census.py").read_text(), (_ROOT / "docs/troub
 @pytest_asyncio.fixture(loop_scope="session")
 async def connection(db):
     """A Jamf connection, removed with everything under it afterwards; spans, apertures
-    and departures cascade in the database."""
-    from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
+    and departures cascade in the database.
+
+    `app_catalog` is the tenant's, not the connection's, so no cascade reaches the rows a sweep
+    made for the Macs' apps. They go by hand, or a later file that judges the same builds finds
+    them already there."""
+    from app.models.schema import AppCatalogEntry, Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, MdmSyncState
 
     row = MdmConnection(
         name=f"departure {uuidlib.uuid4().hex[:8]}",
@@ -56,6 +60,8 @@ async def connection(db):
     finally:
         await db.rollback()
         device_ids = select(Device.id).where(Device.mdm_connection_id == connection_id)
+        builds = select(InstalledApp.version_hash).where(InstalledApp.device_id.in_(device_ids))
+        await db.execute(delete(AppCatalogEntry).where(AppCatalogEntry.version_hash.in_(builds)))
         await db.execute(delete(InstalledApp).where(InstalledApp.device_id.in_(device_ids)))
         await db.execute(delete(DeviceExtensionAttribute).where(DeviceExtensionAttribute.device_id.in_(device_ids)))
         await db.execute(delete(Device).where(Device.mdm_connection_id == connection_id))
