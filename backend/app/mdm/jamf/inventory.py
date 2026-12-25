@@ -9,6 +9,7 @@ ledger stay with the callers.
 
 from __future__ import annotations
 
+import random
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -164,7 +165,9 @@ class ReturnedComputers:
         await db.commit()  # the reads below can take minutes, and no transaction waits on Jamf
         unlisted, failures = self.unlisted, 0
         unlisted.total = len(missing)
-        for jamf_id in missing[:UNLISTED_ASKED_AT_MOST]:
+        # A new order each sweep. In a fixed one, a few computers Jamf always fails on would end every sweep's asking at
+        # the same place, and a deleted Mac behind them would stay listed for good.
+        for jamf_id in random.sample(missing, min(len(missing), UNLISTED_ASKED_AT_MOST)):
             if run is not None:
                 await beat(db, run)
             unlisted.asked += 1
