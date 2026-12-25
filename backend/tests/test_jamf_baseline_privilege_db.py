@@ -89,7 +89,7 @@ async def test_a_missing_read_computers_fails_each_read_and_moves_nothing(baseli
     assert runs == [("A", "manual", "failed"), ("A", "sweep", "failed"), ("A", "webhook", "failed")]  # B ran nothing
     errors, sent = _failed(before, after)
     assert errors == {trigger: REFUSED_403.format(read=read) for trigger, read in READS.items()}  # each names its read
-    assert sent == errors  # and a SIEM is sent the same sentence
+    assert sent == {"sweep": errors["sweep"]}  # a SIEM is sent the first one's, and one refusal is one alarm a day
 
 
 async def test_a_401_after_an_accepted_sign_in_says_so_for_each_read(baseline) -> None:  # noqa: F811
@@ -114,4 +114,4 @@ async def test_a_401_after_an_accepted_sign_in_says_so_for_each_read(baseline) -
     ]
     errors, sent = _failed(before, await baseline.state())
     assert errors == {trigger: REFUSED_401.format(read=read) for trigger, read in READS.items()}
-    assert sent == errors
+    assert sent == {"sweep": errors["sweep"]}

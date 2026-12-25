@@ -88,6 +88,19 @@ def inventory_read_error(exc: BaseException) -> str | None:
     return said.pop() if len(said) == 1 else None
 
 
+def refused_read_sentences(exc: BaseException) -> tuple[str, ...]:
+    """Every sentence a run on the connection gives the refusal in `exc`, or () when Jamf Pro refused no read of computers.
+
+    It lasts until a person changes the API Role, the API client or the proxy, so `finish` gives it one alarm a day, and
+    finds the day's earlier alarm by its text. Each run names its own read, so all of them are listed (#1378).
+    """
+    refused = exc.exceptions if isinstance(exc, BaseExceptionGroup) else (exc,)
+    reads = (THIS_COMPUTER, COMPUTER_INVENTORY, WEBHOOK_COMPUTER)
+    said = {tuple(refused_read_error(one, read=read) or "" for read in reads) for one in refused}
+    one_refusal = said.pop() if len(said) == 1 else ()
+    return one_refusal if all(one_refusal) else ()
+
+
 def computer_read_error(exc: BaseException) -> str | None:
     """Why Jamf's answer to a read of one computer was no use, for **Update this device** (#1267); None when the
     failure was not Jamf's.

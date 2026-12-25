@@ -2431,7 +2431,9 @@ carried one identical alarm per tick — 144 a day for a single unattended conne
 every destination. Every refusal is still recorded on its run, and the run whose alarm was
 withheld says so in its own log (*run.failed not emitted: this connection already reported
 this failure today*). **Sync now** and **Update this device** count as one more of them, so pressing
-either does not send the alert again: read the run it starts. So the silence after the first alarm is not the problem clearing:
+either does not send the alert again: read the run it starts. A read that Jamf Pro refuses, such as
+one without **Read Computers** (§1 step 2), is held to the same one a day, for sweeps, webhooks and
+both buttons together. So the silence after the first alarm is not the problem clearing:
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the

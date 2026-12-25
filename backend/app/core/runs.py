@@ -38,12 +38,12 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import ColumnElement, and_, event, or_, select, update
+from sqlalchemy import ColumnElement, and_, event, func, or_, select, update
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,7 +55,7 @@ from app.core.outbox import enqueue_event
 from app.core.uuid7 import uuid7
 from app.core.wire import ENVELOPE, envelope, instance_label
 from app.core.wire_vocabulary import RUN_COMPLETED_EVENT_TYPE, RUN_FAILED_EVENT_TYPE
-from app.models.schema import Collection, MdmConnection, MdmSyncState, Run, RunLogLine
+from app.models.schema import Collection, EventOutbox, MdmConnection, MdmSyncState, Run, RunLogLine
 from app.schemas.payload import SyncStatus
 
 logger = logging.getLogger(__name__)
@@ -356,6 +356,11 @@ async def _connection_wire(db: AsyncSession, connection_id: int) -> tuple[str | 
     return row.name, (instance_label(row.base_url) if row.base_url else None)
 
 
+def _error_summary(error: str | None) -> str | None:
+    """A run's error as `run.failed` carries it."""
+    return (error or "")[:_ERROR_SUMMARY_MAX] or None
+
+
 async def _enqueue_run_failed(
     db: AsyncSession,
     *,
@@ -394,7 +399,7 @@ async def _enqueue_run_failed(
             "trigger": trigger,
             "windowStart": window_start.isoformat(),
             "windowEnd": window_end.isoformat(),
-            "error": (error or "")[:_ERROR_SUMMARY_MAX] or None,
+            "error": _error_summary(error),
             # `window_end` is the moment the run reached `failed` at both producers —
             # finish's failure path and the reclaim — so it is the occurrence, and no
             # new field had to be minted to carry it. NOT `event_time()`: that
@@ -1401,38 +1406,46 @@ async def beat(db: AsyncSession, run: Run) -> None:
     await db.commit()
 
 
+# The first of the two numbers of the lock below; the second is the connection. #393 is the limit it serves.
+_ALARM_LOCK = 393
+
+
 async def _already_alarmed_today(
-    db: AsyncSession, *, connection_id: int, run_id: uuid.UUID, error: str | None, now: datetime
+    db: AsyncSession, *, connection_id: int, error: str | None, now: datetime, also_said_as: Sequence[str] = ()
 ) -> bool:
-    """Has another run on this connection already closed with this exact error today?
+    """Was `run.failed` already raised today for this connection with this exact error, or with one of `also_said_as`?
 
-    The whole of #393's rate limit, and it needs no table, no column and no memory: the
-    `runs` rows are already the record of what failed and when, retention keeps them for
-    thirty days, and two processes racing to refuse the same connection both see whichever
-    one committed first. The current run is excluded by id — `finish` commits its own row
-    before this is asked.
+    The whole of #393's rate limit, and it needs no table, no column and no memory: the outbox is the record of what was
+    raised and when, and keeps a day of it at the least (`event_outbox_retention_days`).
 
-    Deliberately an exact match on the error text rather than a category: the sentence
-    names the connection and the field, so "the same failure" and "the same sentence" are
-    the same thing, and a connection that starts failing for a *different* reason gets its
-    own alarm the same hour. UTC day, because every other boundary in the run object is UTC.
+    **Ask and raise in one transaction, one run at a time.** The lock is the connection's, and lasts until the caller's
+    commit, which is also what makes its alarm visible to the next run that asks. It used to ask `runs` whether another had
+    failed. Every run is closed as failed before it asks, so runs refused at the same moment each found the others, and
+    the day had no alarm at all. Asking the outbox also means that an alarm that was lost is not counted as raised.
+
+    Deliberately an exact match on the error text rather than a category: the sentence names the connection and the field,
+    so "the same failure" and "the same sentence" are the same thing, and a connection that starts failing for a
+    *different* reason gets its own alarm the same hour. UTC day, because every other boundary in the run object is UTC.
+
+    `also_said_as` is for one failure that names what each run was reading: a refusal by Jamf Pro is one sentence on a
+    sweep and another on a webhook, and one thing to fix. The caller lists the others whole, so this stays an exact match.
     """
     if not error:
         return False
+    await db.execute(select(func.pg_advisory_xact_lock(_ALARM_LOCK, connection_id)))
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    seen = await db.execute(
-        select(Run.id)
+    raised = await db.execute(
+        select(EventOutbox.id)
         .where(
-            Run.mdm_connection_id == connection_id,
-            Run.id != run_id,
-            Run.status == STATUS_FAILED,
-            Run.error == error,
-            Run.finished_at >= day_start,
-            Run.finished_at < day_start + timedelta(days=1),
+            EventOutbox.event_type == RUN_FAILED_EVENT,
+            EventOutbox.payload["connectionID"].astext == str(connection_id),
+            EventOutbox.payload["error"].astext.in_({_error_summary(said) for said in (error, *also_said_as)}),
+            EventOutbox.created_at >= day_start,
+            EventOutbox.created_at < day_start + timedelta(days=1),
         )
         .limit(1)
     )
-    return seen.first() is not None
+    return raised.first() is not None
 
 
 async def finish(
@@ -1447,6 +1460,7 @@ async def finish(
     observations: dict | None = None,
     error: str | None = None,
     standing: bool = False,
+    also_said_as: Sequence[str] = (),
     alarm: bool = True,
     release_timeout: float | None = None,
     bookkeeping_timeout: float | None = None,
@@ -1483,10 +1497,11 @@ async def finish(
     night at ten-minute intervals and the outbox carried every one of them to every
     destination. The run row still records the refusal every time, and so does the run
     log; only the event is rationed, to at most one per connection per UTC day. The
-    mechanism is a SELECT against `runs` itself — "did another run on this connection
-    close with this same error today?" — because the previous failed run is already
-    durable state that outlives a restart, and the alternatives (a new table, a column, a
-    process-memory latch) each cost more than the thing they suppress.
+    mechanism is a SELECT against the outbox itself — "was this connection's alarm for this
+    error raised today?" — because the alarm is already durable state that outlives a
+    restart, and the alternatives (a new table, a column, a process-memory latch) each cost
+    more than the thing they suppress. `also_said_as` lists the sentences other runs give the
+    same failure, for one that names what was being read.
 
     Both are enqueued AFTER the release commits, not with it (`_emit_after_release`).
     They used to ride the same transaction as the status flip, which paired them
@@ -1574,22 +1589,17 @@ async def finish(
                 )
 
             await _emit_after_release(db, row.id, RUN_COMPLETED_EVENT, emit_completed)
-        rationed = (
-            not ok
-            and standing
-            and await _already_alarmed_today(db, connection_id=row.mdm_connection_id, run_id=row.id, error=error, now=now)
-        )
-        if rationed:
-            await log(
-                db,
-                run,
-                "info",
-                "run.failed not emitted: this connection already reported this failure today",
-                error=error,
-            )
-        elif not ok and alarm:
+        if not ok and alarm:
+            rationed = False
 
             async def emit_failed() -> None:
+                nonlocal rationed
+                if standing:
+                    rationed = await _already_alarmed_today(
+                        db, connection_id=row.mdm_connection_id, error=error, now=now, also_said_as=also_said_as
+                    )
+                    if rationed:
+                        return
                 await _enqueue_run_failed(
                     db,
                     run_id=row.id,
@@ -1605,6 +1615,14 @@ async def finish(
             # is paged by: losing it because the heartbeat beside it could not be written
             # would be the worst possible pairing to keep.
             await _emit_after_release(db, row.id, RUN_FAILED_EVENT, emit_failed)
+            if rationed:
+                await log(
+                    db,
+                    run,
+                    "info",
+                    "run.failed not emitted: this connection already reported this failure today",
+                    error=error,
+                )
         await log(
             db,
             run,

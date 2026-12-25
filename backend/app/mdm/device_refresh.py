@@ -20,6 +20,7 @@ from app.mdm.factory import (
     network_cause,
     read_computer,
     refresh_failure,
+    refused_read_sentences,
 )
 from app.mdm.service import ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
@@ -131,7 +132,9 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                     device_count=1,
                     devices_failed=1,
                     error=str(error),
-                    standing=isinstance(exc, CredentialUnusable),  # the same on every press until a person changes it (#393)
+                    # The same on every press until a person changes it (#393).
+                    standing=isinstance(exc, CredentialUnusable) or bool(refused_read_sentences(exc)),
+                    also_said_as=refused_read_sentences(exc),
                 )
             if error is exc:
                 raise

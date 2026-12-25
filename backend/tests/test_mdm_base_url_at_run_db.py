@@ -194,6 +194,57 @@ async def test_sync_now_still_raises_every_ordinary_failure(
     assert kinds == lasting * 2 and await _alarms(db, lab.id) == alarms
 
 
+@pytest.mark.parametrize(
+    ("said", "alarms"),
+    [
+        # One refusal, named by what each run was reading: one thing to fix.
+        ([("refused a list", ("refused one",)), ("refused one", ("refused a list",))], 1),
+        # A lasting failure nobody listed is another thing to fix, and has its own alarm.
+        ([("refused a list", ("refused one",)), ("something else", ())], 2),
+    ],
+)
+async def test_one_failure_in_another_runs_words_is_still_one_alarm(admin, db, lab, monkeypatch, said, alarms: int) -> None:
+    from app.mdm import collections
+    from app.mdm.service import ConnectionSyncResult
+
+    turn = iter(said * 2)
+
+    async def fails(_db, _collection, **_kwargs) -> ConnectionSyncResult:
+        error, others = next(turn)
+        return ConnectionSyncResult(connection_id=lab.id, ok=False, error=error, standing=True, also_said_as=others)
+
+    monkeypatch.setattr(collections, "run_one_collection", fails)
+    for _ in range(4):
+        assert (await admin.post(f"{lab.url}/sync")).status_code == 202
+    assert len(await _refused_runs(db, lab.id)) == 4 and await _alarms(db, lab.id) == alarms
+
+
+async def test_two_failures_in_one_press_are_not_hidden_by_one_of_them(admin, db, lab, monkeypatch) -> None:
+    """Joined, their text is their own: the day's alarm for the first says nothing of the second."""
+    from app.mdm import collections
+    from app.mdm.service import ConnectionSyncResult
+    from app.models.schema import Collection
+
+    def failed(error: str) -> ConnectionSyncResult:
+        return ConnectionSyncResult(connection_id=lab.id, ok=False, error=error, standing=True, also_said_as=("refused one",))
+
+    async def press(*errors: str) -> int:
+        turn = iter(errors)
+
+        async def fails(_db, _collection, **_kwargs) -> ConnectionSyncResult:
+            return failed(next(turn))
+
+        monkeypatch.setattr(collections, "run_one_collection", fails)
+        assert (await admin.post(f"{lab.url}/sync")).status_code == 202
+        return await _alarms(db, lab.id)
+
+    assert await press("refused one") == 1
+    db.add(Collection(mdm_connection_id=lab.id, name="A second sweep", kind="device_sweep", enabled=True))
+    await db.commit()
+    assert await press("refused a list", "refused a list") == 1, "the same failure, twice in one press"
+    assert await press("refused a list", "something else") == 2, "and one that is news"
+
+
 async def test_sync_now_runs_the_next_sweep_after_one_that_lost_a_device(admin, db, jamf, lab, monkeypatch) -> None:
     """A sweep that tolerates one device's failure rolled the session back too, and still says it went well."""
     from app.mdm import service
