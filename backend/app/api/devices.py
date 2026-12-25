@@ -37,6 +37,7 @@ from app.core.vuln_answer import counted, served, stored_corpus
 from app.core.vuln_library import earned_corpus, loaded_epoch_signature
 from app.core.vuln_read import NO_ANSWER, assess, corpus_as_of, today, update_line
 from app.core.vuln_targets import load_title_updates
+from app.mdm.collections import RETIRED_NEEDS_CREDENTIALS
 from app.mdm.device_refresh import DeviceRefreshError, refresh_device
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.mdm.org_units import BUILDING, DEPARTMENT, OrgUnitNames, ids_for_name, load_names, name_for
@@ -93,7 +94,9 @@ async def update_device_from_jamf(
         raise HTTPException(status_code=409, detail="This device has no supported Jamf connection.")
     connection = await db.get(MdmConnection, device.mdm_connection_id)
     if connection is None or not connection.is_active:
-        raise HTTPException(status_code=409, detail="The Jamf connection is unavailable or inactive.")
+        retired = connection is not None and connection.retired_at is not None
+        detail = RETIRED_NEEDS_CREDENTIALS if retired else "The Jamf connection is unavailable or inactive."
+        raise HTTPException(status_code=409, detail=detail)
     audit(AuditAction.DEVICE_REFRESH_REQUESTED, target_type="device", target_id=device_id, connection_id=connection.id)
     try:
         return await refresh_device(db, connection, device.external_id, actor_label=principal.account.email)

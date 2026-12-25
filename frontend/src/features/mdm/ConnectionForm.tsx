@@ -182,7 +182,12 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
     const filledCredentials = Object.fromEntries(
       Object.entries(credentials).filter(([, value]) => value)
     );
-    // Saved without them, a retired connection would stay retired and this form would close as if it had worked.
+    // Saved without them, a retired connection would stay retired and this form would close as if it had worked. Until
+    // this server says which credentials there are, none can have been typed.
+    if (connection?.retiredAt && credentialFields.length === 0) {
+      setError(providersFailed ? t.connectionForm.fieldsLoadFailed : t.connectionForm.loadingFields);
+      return;
+    }
     if (connection?.retiredAt && credentialFields.some((field) => !filledCredentials[field.key])) {
       setError(t.connectionForm.reconnectNeedsCredentials(credentialFields.map((field) => field.label).join(", ")));
       return;

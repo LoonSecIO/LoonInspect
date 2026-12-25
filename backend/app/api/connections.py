@@ -83,6 +83,8 @@ from app.schemas.payload import MdmProvider, SyncStatus
 
 logger = logging.getLogger(__name__)
 
+RETIRED_NOT_SENT = "This connection was retired, so its Macs are not part of the fleet and their inventory is not sent again."
+
 # The fields a held Jamf sign-in is built from, plus whether the connection is active at
 # all: an update touching any of them retires the held sign-in at once (#412).
 _SIGN_IN_FIELDS = frozenset({"base_url", "credentials", "user_agent_override", "token_cache_mode", "is_active"})
@@ -519,7 +521,8 @@ async def update_connection(
         connection.provider = data["provider"]
     if "base_url" in data:
         connection.base_url = data["base_url"]
-    if "is_active" in data:
+    # A null is no answer, like a field left out: the column takes none, and the database's refusal would read as a taken name.
+    if data.get("is_active") is not None:
         connection.is_active = data["is_active"]
     if "webhook_secret" in data:
         connection.webhook_secret_encrypted = data["webhook_secret"]
@@ -568,7 +571,7 @@ async def update_connection(
 
     if reconnecting:
         connection.retired_at = None
-        connection.is_active = data.get("is_active", True)
+        connection.is_active = data.get("is_active") is not False
 
     try:
         validate_jamf_specific_fields(
@@ -937,6 +940,11 @@ async def _run_connection_re_emit(
             run = await db.get(Run, job_id)
             if connection is None or run is None:
                 return
+            if connection.retired_at is not None:
+                # Retired between the click and this worker: its Macs are not the fleet any more. Closed failed with the
+                # reason, because the run's ID is what the person who asked is watching.
+                await finish(db, run, ok=False, error=RETIRED_NOT_SENT)
+                return
             async with entered(run):
                 try:
                     result = await re_emit_connection(db, connection, run=run, destination_id=destination_id)
@@ -1001,7 +1009,7 @@ async def trigger_re_emit(
     if connection.retired_at is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This connection was retired, so its Macs are not part of the fleet and their inventory is not sent again.",
+            detail=RETIRED_NOT_SENT,
         )
     destination_id = payload.destination_id if payload else None
     if destination_id is not None:

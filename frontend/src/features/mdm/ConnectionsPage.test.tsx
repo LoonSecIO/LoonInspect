@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/config/api";
-import { createConnection, deleteConnection, listConnections, retireConnection, updateConnection } from "@/features/mdm/api";
-import type { MdmConnection } from "@/features/mdm/types";
+import { createConnection, deleteConnection, getProviders, listConnections, retireConnection, updateConnection } from "@/features/mdm/api";
+import type { MdmConnection, ProviderInfo } from "@/features/mdm/types";
 import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleContext";
 import { ConnectionsPage } from "./ConnectionsPage";
@@ -14,7 +14,7 @@ const may = vi.hoisted(() => ({ write: false }));
 vi.mock("@/features/mdm/api", () => ({
   listConnections: vi.fn(),
   listSyncStatus: async () => [{ mdmConnectionId: 1, status: "idle", lastSyncAt, deviceCount: 3 }],
-  getProviders: async () => [{ provider: "jamf", credentialFields: [{ key: "clientSecret", label: "Client secret", secret: true }], requiredPrivileges: [] }],
+  getProviders: vi.fn(),
   createConnection: vi.fn(),
   updateConnection: vi.fn(),
   retireConnection: vi.fn(),
@@ -25,7 +25,8 @@ vi.mock("@/features/auth/store", () => ({ useHasPermission: () => may.write }));
 const row = (id: number, name: string) => ({
   id, name, provider: "jamf", baseUrl: `https://${name.toLowerCase()}.example`, isActive: true, credentialFieldsSet: ["clientSecret"], sweepPageSize: id * 100
 }) as unknown as MdmConnection;
-beforeEach(() => { may.write = false; vi.mocked(listConnections).mockResolvedValue([row(1, "Berlin"), row(2, "Chicago")]); });
+const providers: ProviderInfo[] = [{ provider: "jamf", credentialFields: [{ key: "clientSecret", label: "Client secret", secret: true }], requiredPrivileges: [] }];
+beforeEach(() => { vi.mocked(getProviders).mockResolvedValue(providers); may.write = false; vi.mocked(listConnections).mockResolvedValue([row(1, "Berlin"), row(2, "Chicago")]); });
 afterEach(() => { cleanup(); localStorage.removeItem("locale"); vi.mocked(createConnection).mockReset(); vi.mocked(updateConnection).mockReset(); vi.mocked(retireConnection).mockReset(); vi.mocked(deleteConnection).mockReset(); });
 
 it.each(["en", "de"])("dates a connection's last sync in %s", async locale => {
@@ -172,4 +173,18 @@ it("reconnects with every credential and not without", async () => {
   vi.mocked(updateConnection).mockResolvedValue(row(1, "Berlin"));
   await press(button(words.saveChanges));
   expect(vi.mocked(updateConnection).mock.calls[0]).toMatchObject([1, { credentials: { clientSecret: "fresh" } }]);
+});
+
+it.each([
+  ["were refused", () => Promise.reject(new ApiError(500, null)), words.fieldsLoadFailed],
+  ["have not come", () => new Promise<ProviderInfo[]>(() => undefined), words.loadingFields]
+])("sends no reconnect while the credential fields %s", async (_what, answer, said) => {
+  vi.mocked(getProviders).mockImplementation(answer);
+  vi.mocked(listConnections).mockResolvedValue([retired]);
+  await open();
+  await press(button(settings.reconnect));
+  const before = screen.getAllByText(said).length;
+  await press(button(words.saveChanges));
+  expect(updateConnection).not.toHaveBeenCalled();
+  expect(screen.getAllByText(said)).toHaveLength(before + 1);
 });

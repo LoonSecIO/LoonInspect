@@ -177,6 +177,9 @@ async def test_a_retired_connection_is_never_contacted_and_every_refusal_says_wh
     )
     refused = await fleet.client.post(f"/api/mdm/collections/{sweep.id}/run")
     assert (refused.status_code, refused.json()["detail"]) == (409, NEEDS)
+    mac = (await fleet.macs(includeDeparted="true"))[0]["id"]
+    refused = await fleet.client.post(f"/api/devices/{mac}/refresh")
+    assert (refused.status_code, refused.json()["detail"]) == (409, NEEDS)
     hook = await fleet.client.post(f"/webhooks/jamf/{fleet.id}", json={}, headers={"X-API-Key": "hook"})
     assert hook.status_code == 401
 
@@ -195,6 +198,42 @@ async def test_a_retired_connection_is_never_contacted_and_every_refusal_says_wh
         "Needs Attention reads this list, and has nothing to ask"
     )
     assert len(fleet.jamf.requests) == asked
+
+
+async def test_a_re_send_asked_for_just_before_retiring_sends_nothing(fleet) -> None:
+    """The click was answered 202 while the connection was live, and it was retired before the worker started."""
+    from app.api.connections import _run_connection_re_emit
+    from app.core.context import system_actor_for
+    from app.core.runs import LOCK_RE_EMIT, acquire
+    from app.core.tenancy import OPERATIONAL_TENANT_ID
+
+    await fleet.sweep()
+    await fleet.db.refresh(fleet.row)
+    asked = await acquire(fleet.db, fleet.row, trigger="manual", lock_class=LOCK_RE_EMIT, actor_label="a person")
+    assert asked.started
+    await fleet.db.execute(
+        update(s.MdmConnection)
+        .where(s.MdmConnection.id == fleet.id)
+        .values(retired_at=datetime.now(UTC), is_active=False, credentials_encrypted=None)
+    )
+    await fleet.db.commit()
+    last = await fleet.db.scalar(select(func.coalesce(func.max(s.EventOutbox.id), 0)))
+    tenant = OPERATIONAL_TENANT_ID
+    await _run_connection_re_emit(fleet.id, None, system_actor_for(tenant), tenant, asked.run.id)
+    await fleet.db.commit()
+    run = await fleet.db.get(s.Run, asked.run.id, populate_existing=True)
+    assert run.status == "failed" and "This connection was retired" in run.error
+    sent = await fleet.db.scalars(select(s.EventOutbox.event_type).where(s.EventOutbox.id > last))
+    assert set(sent) == {"run.completed", "run.failed"}, "the run says how it ended, and no Mac's inventory goes out"
+
+
+async def test_a_null_active_is_no_answer(fleet) -> None:
+    """Written through, it met the column's own refusal and came back as a name already taken."""
+    kept = await fleet.client.patch(fleet.url, json={"isActive": None})
+    assert kept.status_code == 200 and kept.json()["isActive"] is True, kept.text
+    await fleet.retire()
+    back = await fleet.client.patch(fleet.url, json={"isActive": None, "credentials": CREDENTIALS})
+    assert back.status_code == 200 and back.json()["isActive"] and back.json()["retiredAt"] is None, back.text
 
 
 async def test_only_its_credentials_bring_it_back_and_its_macs_come_with_it(fleet, caplog) -> None:

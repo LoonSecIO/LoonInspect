@@ -533,7 +533,10 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
         if not connection_active:
             written = await _record_skip(db, collection.id, inactive_reason(collection.mdm_connection_id, retired_at))
             logger.info(
-                "collection skipped: its connection is inactive; Settings › Connections lists it as Inactive, "
+                "collection skipped: its connection is retired; Settings › Connections lists it as Retired, "
+                "and Reconnect there starts its schedule again"
+                if retired_at
+                else "collection skipped: its connection is inactive; Settings › Connections lists it as Inactive, "
                 "and scheduled runs resume when it is set active again",
                 extra={
                     "collection_id": collection.id,
