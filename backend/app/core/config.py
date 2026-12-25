@@ -307,6 +307,10 @@ class Settings(BaseSettings):
     # default; pods-ingress runs 130 s (#401), so a pod sets 135.
     keep_alive_timeout_seconds: int = 5
 
+    # The Addigy preview (#1228): whether an Addigy connection can be added, and whether Addigy is contacted at all. Off
+    # stops every Addigy read, scheduled ones included, and leaves what was collected (docs/addigy-preview.md).
+    addigy_preview: bool = False
+
     # Lets an MDM connection's base_url be plain http. Off by default: the Jamf
     # client-credentials POST carries the client secret in its body, so http hands it
     # to anyone on the path. On rather than absent because a lab Jamf Pro on an

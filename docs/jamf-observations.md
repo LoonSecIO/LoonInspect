@@ -472,11 +472,18 @@ so a stale-skipped read stamps `last_seen_at` and counts as presence (rider 3) �
 whose ingest failed**, whose ids the sweep collects before ingesting them, so a Mac cannot depart
 through its own failure and the census still judges everyone else. (It used to refuse the whole
 census when any device failed; one Mac that failed every sweep then stopped every departure on its
-connection.) A census logs *device census: N observed, D departed, R returned (M by serial, under a
-new Jamf id), T in their seven-day tail, L left the fleet; matched by …*, plus *N Macs Jamf returned
-but this sweep failed to record counted as present* when any did; a scoped sweep says *device
-census not taken…*; one the breaker refused says *device census refused: …*, never a healthy
-sentence at a louder level.
+connection.) **A Mac the pages did not name is asked for by its Jamf ID before it may depart** (#1345):
+the pages are read by position, so a computer deleted from a page already read moves the rest up a
+row, and one that is still there lands on no page. Jamf's 404 is the only answer that departs a Mac.
+One Jamf returns is ingested like any other; one whose read fails, or that was not asked for, counts as
+present, and the run says how many. One sweep asks for at most 500, and stops after three reads in a
+row with no usable answer, so a mass deletion departs over several sweeps rather than costing a read
+per computer in one. When the breaker would refuse the listing, the sweep asks for nobody. A census
+logs *device census: N observed, D departed, R returned (M by serial, under a new Jamf id), T in their
+seven-day tail, L left the fleet; matched by …*, plus *N Macs Jamf returned but this sweep failed to
+record counted as present* when any did, and *N Macs on record that Jamf neither returned nor said are
+gone counted as present* when there were any; a scoped sweep says *device census not taken…*; one the
+breaker refused says *device census refused: …*, never a healthy sentence at a louder level.
 
 The consequence is the **seven-day tail**: an open row *is* the tail, and seven days after
 `departed_at` — the first clean census that did not name the Mac — it has **left the fleet**, out of
