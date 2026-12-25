@@ -63,7 +63,7 @@ product wrote in an index it shares with EDR, DHCP and identity logs.
 
 **The vendor segment is insurance.** Addigy, Fleet and SimpleMDM produce records that
 genuinely differ in shape; `loon:*:mac:app` covers them all in one dashboard on the day
-they exist. `pro` is dropped — Jamf School, if it ever happens, is `loon:jamfschool:*`.
+they exist. Addigy's exists since #1228, as a preview: `loon:addigy:mac:app`. `pro` is dropped — Jamf School, if it ever happens, is `loon:jamfschool:*`.
 
 **No vendor segment means LoonInspect's own assertions.** `loon:run` carries
 `run.completed` and `run.failed`: statements about a run, not about a fleet. This is also
@@ -275,7 +275,9 @@ into a search bar, not to this product's own HTTP contract, and renaming the que
 parameter would churn the frontend and break bookmarked URLs for no consumer's benefit.
 
 The id vocabulary, ruled in #189 and applied: `eventID`, `jobID`, `connectionID`,
-`jamfProID`. `collectionID` was in this list because the block shipped it, not because
+`jamfProID`. An Addigy Mac's own ID is `addigyAgentID` (ruled 2026-12-24, #1228), the
+thirteenth and last key `deviceMeta` has room for: an event carries it or `jamfProID`, never
+both, and an event about an Addigy policy carries neither. `collectionID` was in this list because the block shipped it, not because
 #189 ruled it in — the ruling refused it, and it was removed from `deviceMeta` along with
 `comparison`. Its casing stands if a run-family key ever carries the collection; nothing
 emits one today. See [`runs.md`](runs.md) §4.

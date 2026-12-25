@@ -99,6 +99,9 @@ services:
       # exchange carries the client secret in the request body. Only turn this on
       # for a lab Jamf Pro whose traffic you accept in clear (docs/auth-design.md §5.1).
       ALLOW_INSECURE_MDM_BASE_URL: ${ALLOW_INSECURE_MDM_BASE_URL:-false}
+      # The Addigy preview (docs/addigy-preview.md): true lets an Addigy connection be added and read;
+      # false stops every Addigy read and keeps what was collected.
+      ADDIGY_PREVIEW: ${ADDIGY_PREVIEW:-false}
       # Legacy default; each destination can explicitly allow or refuse HTTP in the UI.
       # Off by default: HTTP exposes credentials and events without encryption. This and
       # the allowlist below: docs/splunk-setup.md §3.

@@ -41,7 +41,7 @@ from app.models.schema import Destination, DeviceChange, EventOutbox
 SPLUNK = SimpleNamespace(type="splunk_hec")
 WEBHOOK = SimpleNamespace(type="webhook")
 ELASTIC = SimpleNamespace(type="elastic")
-CONNECTION = SimpleNamespace(id=1, base_url="https://acme.jamfcloud.com")
+CONNECTION = SimpleNamespace(id=1, provider="jamf", base_url="https://acme.jamfcloud.com")
 
 
 @pytest.mark.parametrize(

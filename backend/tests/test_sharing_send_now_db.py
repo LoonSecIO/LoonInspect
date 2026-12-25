@@ -193,6 +193,30 @@ async def test_a_failed_send_is_still_an_answer_and_says_why(client, db, clean, 
         assert private not in json.dumps(audited[-1])
 
 
+async def test_a_corpus_link_no_request_can_be_built_for_does_not_end_the_exchange(client, clean, monkeypatch, caplog) -> None:
+    """`0177.0.0.1` passes the link's own check and is no address httpx accepts. The corpus is
+    refused in its own words, the press is answered, and the patch-policy download that comes
+    after it in the same exchange still runs."""
+    link = {"signature": "a" * 64, "asof": "2026-11-23T20:00:00Z"}
+    offered = {"patch_walk/2": {**link, "url": "https://store.example.com/p"}}
+    answer = {"contract": "v1", "corpus": {**link, "url": "https://0177.0.0.1/e"}, "patch_policy": offered}
+    dialled: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        dialled.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json=answer) if request.method == "POST" else httpx.Response(404)
+
+    monkeypatch.setattr("app.api.system.transport_override", httpx.MockTransport(handler))
+    with caplog.at_level("WARNING"):
+        response = await client.post("/api/system/data-sharing/send")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["exchange"]["outcome"] == "sent"
+    assert dialled == ["POST /v1/exchange", "GET /p"]
+    refused = "vulnerability library not updated: the corpus link points somewhere this container refuses"
+    assert refused in caplog.text
+
+
 async def test_an_off_tier_is_refused_and_nothing_is_written(client, db, clean, monkeypatch) -> None:
     from app.core.sharing import REFUSED_OFF, get_or_create_settings
 
