@@ -716,9 +716,13 @@ async def get_device(device_id: int, db: AsyncSession = Depends(get_vuln_read_db
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER)
-    retired = await retired_connections(db)
+    # One read for both: this page's statements are counted (`tests/test_vuln_answer_db.py`).
+    found = await db.execute(
+        select(MdmConnection.base_url, MdmConnection.retired_at).where(MdmConnection.id == device.mdm_connection_id)
+    )
+    base_url, retired_at = found.one_or_none() or (None, None)
+    retired = {} if retired_at is None else {device.mdm_connection_id: retired_at}
     detail = _stamped(DeviceDetailOut.model_validate(device), device, await load_names(db), departed, retired)
-    base_url = await db.scalar(select(MdmConnection.base_url).where(MdmConnection.id == device.mdm_connection_id))
     if device.mdm_provider == "jamf" and device.platform == "macos":
         detail.jamf_url = jamf_computer_url(base_url, device.external_id)
     # One read of this tenant's data-sharing tier for the whole response, not one per app:
