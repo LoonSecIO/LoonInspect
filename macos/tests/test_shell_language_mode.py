@@ -25,7 +25,7 @@ from shell_build import MACOS, environment, language_mode
 SOURCES = MACOS / "shell/Sources/LoonInspect"
 GATE = '"/private/var/run/io.loonsec.looninspect.maintenance"'
 REAL = ["InventorySocket", "AppDelegate", "WorkspacePrivacy", "InAppUpdating", "ManagedSettings", "StatusView", "MacGuideWindow",
-        "ExportDestination", "PageFindController", "PageFindBridge", "WindowNavigationController"]
+        "ExportDestination", "ExternalLink", "PageFindController", "PageFindBridge", "WindowNavigationController"]
 CHECK = MACOS / "scripts/check-delegate-methods.sh"
 # What WebKit, AppKit and Sparkle ask each class for by name: the list the app's build is held to.
 METHODS = [line.split() for line in (MACOS / "shell/delegate-methods.txt").read_text().splitlines() if line and line[0] != "#"]
