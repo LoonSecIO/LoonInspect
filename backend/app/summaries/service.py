@@ -156,6 +156,10 @@ async def finish(db, job, status, summary=None, reason=None, *, config=None):
 
 
 async def cached_job(db, key):
+    """A manual job's stored answer, while inference consent stands. An earlier completion is no permission
+    to publish it again, so without consent the job goes on to the gate, which drops it as `consent_missing`."""
+    if not await db.scalar(select(DataSharingSettings.ai_inference)):
+        return None
     return await db.scalar(
         select(Job).where(Job.cache_key == key, Job.status == "completed").order_by(Job.finished_at.desc()).limit(1)
     )

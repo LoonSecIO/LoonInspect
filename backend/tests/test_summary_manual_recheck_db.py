@@ -209,3 +209,51 @@ async def test_a_mac_that_slept_past_the_deadline_sends_nothing_when_it_wakes(su
     await work_behind_other_calls(monkeypatch, tenant, far_end, sleep)
     assert far_end.paths == []
     assert await ended(db) == [("dropped", "expired")]
+
+
+@pytest.mark.parametrize("consent", [True, False], ids=["consent stands", "consent withdrawn"])
+@pytest.mark.parametrize("where", ["intake", "worker", "after discovery"])
+async def test_a_stored_answer_is_published_again_only_while_consent_stands(summary_db, monkeypatch, where, consent):
+    db, tenant = summary_db
+    devices = ("1",) if where == "intake" else ("1", "2")
+    await queued(db, monkeypatch, loaded_model=where == "after discovery", devices=devices)
+    if where == "intake":
+        await emit(db, snapshot(version="1"), device="2")
+        await service.collect(db)
+    far_end = Service()
+    assert await service.work_one(tenant, transport=httpx.MockTransport(far_end))
+
+    async def respond(request):
+        if where == "after discovery" and not consent and request.url.path == "/api/show":
+            await change(tenant, "consent withdrawn")
+        return await far_end(request)
+
+    if where != "after discovery" and not consent:
+        await change(tenant, "consent withdrawn")
+    if where == "intake":
+        await emit(db, snapshot(version="2"), device="2")
+        await service.collect(db)
+    while await service.work_one(tenant, transport=httpx.MockTransport(respond)):
+        pass
+    assert far_end.paths.count("/v1/chat/completions") == 1
+    assert await ended(db) == [("completed", None), ("cached", None) if consent else ("dropped", "consent_missing")]
+    assert await published(db) == (2 if consent else 1)
+
+
+async def test_consent_withdrawn_part_way_through_an_intake_pass_stops_the_rest_of_it(summary_db, monkeypatch):
+    db, tenant = summary_db
+    await queued(db, monkeypatch)
+    far_end, use_cache = Service(), service.use_cache
+    assert await service.work_one(tenant, transport=httpx.MockTransport(far_end))
+
+    async def withdrawn_after_the_first(*args, **kwargs):
+        await use_cache(*args, **kwargs)
+        await change(tenant, "consent withdrawn")
+
+    monkeypatch.setattr(service, "use_cache", withdrawn_after_the_first)
+    for version in ("1", "2"):
+        for device in ("2", "3"):
+            await emit(db, snapshot(version=version), device=device)
+        await service.collect(db)
+    assert await ended(db) == [("completed", None), ("cached", None), ("pending", None)]
+    assert await published(db) == 2
