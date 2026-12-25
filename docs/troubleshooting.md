@@ -940,6 +940,18 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    - `vulnerability library not updated: the exchange named a corpus link this container
      refuses …` → the link was not `https`, or named a host this container will not dial
      (loopback, link-local). Reportable state **I**.
+   - `vulnerability library not updated: the corpus link points somewhere this container
+     refuses: …` (or `redirected somewhere …`), ending `it resolves to 127.0.0.1, which is a
+     loopback address` or another such address → this container's DNS gives the store's name
+     an address inside the container or its host, so nothing was dialled. See what it is told
+     (`docker compose exec app getent hosts <host>`), then check the container's DNS server,
+     its hosts file, and any DNS filter that answers a blocked name with `127.0.0.1` or
+     `0.0.0.0`. Then use Settings › Data Sharing › **Send now**. If the DNS is right, or the
+     line does not say `resolves to`, that is reportable state **I**.
+   - `vulnerability library not updated: the corpus link redirected more than 3 times` →
+     something kept sending this container on and never to the file, usually a proxy or a
+     captive portal that answers in the store's place. Fix that, then **Send now**. With
+     nothing of the kind in the way, it is reportable state **I**.
    - `vulnerability library not updated: the exchange named a corpus with no signature`
      (or `… no link to download it from`, `… whose signature is not a sha256 digest`, or
      `… is a str and the format states an object`) → the exchange answered with a corpus
@@ -5304,10 +5316,15 @@ stored, and nothing is deleted to make room for one.
      clock far from the right time can expire it on arrival; compare `date -u` in the container
      with the real time. If the clock is right and the same refusal follows the next exchange,
      that is reportable state **AC**.
-   - *…redirected somewhere this container refuses* or *the exchange named a link this container
-     refuses* → something between the container and the internet answered in the store's place
-     (a proxy or a captive portal), or the link named an address the container will not dial.
-     Fix the proxy; a refused link with no proxy in the way is reportable state **AC**.
+   - *…redirected somewhere this container refuses*, *…redirected more than 3 times* or *the
+     exchange named a link this container refuses* → something between the container and the
+     internet answered in the store's place (a proxy or a captive portal), or the link named an
+     address the container will not dial. Fix the proxy; a refused link with no proxy in the way
+     is reportable state **AC**.
+   - The same, or *…points somewhere this container refuses*, ending *it resolves to …, which is
+     a loopback address* or another such address → this container's DNS gives the store's name an
+     address inside the container or its host, so nothing was dialled. §5 step 2 walks the DNS
+     check; then **Send now**. If the DNS is right, that is reportable state **AC**.
    - *…passed the …-byte ceiling* → far more came back than the document is; something other
      than the store answered. Same as the line above.
    - *…from the exchange's link: the exchange's patch_policy field is …*, *…entry is not an

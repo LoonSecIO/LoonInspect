@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
 import json
 import logging
 import re
@@ -65,7 +66,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.egress import BlockedCorpusUrl, corpus_url_for_log, validate_corpus_url
+from app.core.egress import (
+    UNPARSEABLE_URL,
+    BlockedCorpusUrl,
+    blocked_address_reason,
+    corpus_url_for_log,
+    refuse_blocked_resolution,
+    validate_corpus_url,
+)
 from app.core.tenancy import get_tenant_id
 from app.core.user_agent import build_user_agent
 from app.core.vuln import (
@@ -148,6 +156,9 @@ _MAX_COUNT = 2**31 - 1
 _INFLATE_STEP = 64 * 1024
 _DOWNLOAD_TIMEOUT_SECONDS = 60.0
 _MAX_REDIRECTS = 3
+
+# Where a DNS64 resolver puts an IPv4 address for a network that has only IPv6 (RFC 6052).
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 # Rows are written in chunks for the same reason `app.catalog.index` writes its index in
 # chunks: one statement per epoch would build a parameter list the driver has to hold
@@ -391,6 +402,7 @@ async def download_signed(
     what: str,
     max_bytes: int,
     transport: httpx.AsyncBaseTransport | None = None,
+    resolve: bool | None = None,
 ) -> bytes:
     """One object behind a signed link the exchange named: the corpus bundle, or LoonSec's
     patch-policy document (#614, `app.core.patch_policy_feed`).
@@ -399,10 +411,15 @@ async def download_signed(
     download…`) and the User-Agent's comment; `max_bytes` is its ceiling. Everything else is one
     rule for both: a capped stream, redirects followed by hand with every hop validated, and no
     part of a signed URL in any refusal.
+
+    `resolve` asks where each hop's name goes before it is dialled. A `transport` that is handed
+    in answers for every name itself, so there it is off unless a test asks for it.
     """
     headers = {"User-Agent": build_user_agent(what), "Accept-Encoding": "identity"}
-    link = f"the {what} link"
+    link, went = f"the {what} link", "points"
+    resolve = transport is None if resolve is None else resolve
     try:
+        url = await _dialable(url, link, resolve=resolve)
         async with httpx.AsyncClient(timeout=_DOWNLOAD_TIMEOUT_SECONDS, transport=transport, follow_redirects=False) as client:
             # Redirects are followed by hand, and **every hop is validated like the first**.
             # `follow_redirects=True` would hand the egress rules a one-hop guarantee: the
@@ -411,7 +428,8 @@ async def download_signed(
             for _ in range(_MAX_REDIRECTS + 1):
                 async with client.stream("GET", url, headers=headers) as response:
                     if response.is_redirect and response.has_redirect_location:
-                        url = validate_corpus_url(str(response.next_request.url), name=link)
+                        went = "redirected"
+                        url = await _dialable(str(response.next_request.url), link, resolve=resolve)
                         continue
                     response.raise_for_status()
                     data = await _read_capped(response, what=what, max_bytes=max_bytes)
@@ -419,13 +437,43 @@ async def download_signed(
             else:
                 raise CorpusRefused("download_failed", f"{link} redirected more than {_MAX_REDIRECTS} times")
     except BlockedCorpusUrl as exc:
-        raise CorpusRefused("download_failed", f"{link} redirected somewhere this container refuses: {exc}") from exc
-    except (httpx.HTTPError, ValueError) as exc:
+        raise CorpusRefused("download_failed", f"{link} {went} somewhere this container refuses: {exc}") from exc
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        # `InvalidURL` is neither of the others: httpx raises it while it reads a redirect that leads to no web address
+        # (`javascript:`, `mailto:`), before the hop can be judged here.
         # HTTP errors can include the complete presigned URL. Keep only a safe category.
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
         reason = f"HTTP {status}" if status is not None else type(exc).__name__
         raise CorpusRefused("download_failed", f"the {what} download did not complete ({reason})", http_status=status) from None
     return data
+
+
+async def _dialable(url: str, link: str, *, resolve: bool) -> str:
+    """One hop's URL, or `BlockedCorpusUrl` when this container should not dial where it goes.
+
+    Judged by the host httpx will dial, which is not always the one `urlsplit` reads: httpx
+    takes an ideographic full stop for a dot, and `localhost.` is `localhost`. Then by where
+    that name resolves, asked about exactly as it will be dialled, its last dot included. A
+    name can still move between this answer and the dial (`refuse_blocked_resolution`).
+    """
+    url = validate_corpus_url(url, name=link)
+    try:
+        host = httpx.URL(url).raw_host.decode("ascii")
+        dialled, unrooted = (str(httpx.URL(scheme="https", host=name)) for name in (host, host.rstrip(".")))
+    except httpx.InvalidURL:
+        raise BlockedCorpusUrl(f"{link} is not a URL this server can parse: {UNPARSEABLE_URL}") from None
+    validate_corpus_url(unrooted, name=link)
+    if resolve:
+        await refuse_blocked_resolution(dialled, field=link, refusal=BlockedCorpusUrl, reason_for=_store_address_reason)
+    return url
+
+
+def _store_address_reason(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+    """`blocked_address_reason`, asked about the IPv4 address inside a DNS64 answer. The answer
+    itself reads as reserved, which would refuse every store that has no IPv6 address."""
+    if address in _NAT64:
+        address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return blocked_address_reason(address)
 
 
 async def _read_capped(response: httpx.Response, *, what: str, max_bytes: int) -> bytes:
