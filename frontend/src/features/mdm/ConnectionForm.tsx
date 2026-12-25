@@ -179,12 +179,22 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
       return;
     }
 
-    setSubmitting(true);
-    onSaving?.(true);
-
     const filledCredentials = Object.fromEntries(
       Object.entries(credentials).filter(([, value]) => value)
     );
+    // Saved without them, a retired connection would stay retired and this form would close as if it had worked. Until
+    // this server says which credentials there are, none can have been typed.
+    if (connection?.retiredAt && credentialFields.length === 0) {
+      setError(providersFailed ? t.connectionForm.fieldsLoadFailed : t.connectionForm.loadingFields);
+      return;
+    }
+    if (connection?.retiredAt && credentialFields.some((field) => !filledCredentials[field.key])) {
+      setError(t.connectionForm.reconnectNeedsCredentials(credentialFields.map((field) => field.label).join(", ")));
+      return;
+    }
+
+    setSubmitting(true);
+    onSaving?.(true);
 
     const input: Partial<MdmConnectionInput> = {
       name,
@@ -224,6 +234,11 @@ export function ConnectionForm({ connection, onSaved, onCancel, onSaving }: Conn
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border bg-card p-6">
+      {connection?.retiredAt && (
+        <p className="text-sm text-muted-foreground">
+          {t.connectionForm.reconnectHelp(new Date(connection.retiredAt).toLocaleDateString(locale))}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-4">
         <label className="space-y-1 text-sm">
           <span className="font-medium">{t.connectionForm.name}</span>

@@ -1440,6 +1440,7 @@ export const de: Translations = {
     carrierChipUnnamed: "Läuft eine Anwendung",
     tailChip: "Verlässt die Flotte",
     leftChip: "Flotte verlassen",
+    retiredChip: "Verbindung stillgelegt",
     showDeparted: "Ausgeschiedene anzeigen", // nicht "Abgemeldete" — das ist #184s Stilllegung
     // #535: Apps, nie über Apps summierte Funde. Die Unbekannten stehen als eigener String
     // daneben und werden nie ohne die Zahl gedruckt — eine "0" allein wäre der Freispruch,
@@ -1474,7 +1475,9 @@ export const de: Translations = {
       },
       departure: {
         inTail: (since: string, leaves: string) => `Seit ${since} nicht mehr von Jamf zurückgegeben; verlässt die Flotte am ${leaves}.`,
-        left: (since: string) => `Hat die Flotte verlassen – seit ${since} nicht mehr von Jamf zurückgegeben. Nichts wurde gelöscht: dieser Datensatz, seine Beobachtungen und die gesamte Änderungshistorie bleiben erhalten, und ein Sweep, der diesen Mac wieder nennt, holt ihn sofort zurück.`
+        left: (since: string) => `Hat die Flotte verlassen – seit ${since} nicht mehr von Jamf zurückgegeben. Nichts wurde gelöscht: dieser Datensatz, seine Beobachtungen und die gesamte Änderungshistorie bleiben erhalten, und ein Sweep, der diesen Mac wieder nennt, holt ihn sofort zurück.`,
+        retired: (when: string) =>
+          `Die Verbindung dieses Mac wurde am ${when} stillgelegt, er gehört daher nicht mehr zur Flotte. Diese Seite zeigt, was LoonInspect zuletzt gelesen hat, und wird nicht mehr aktualisiert.`
       },
       lastRecordedChange: (when: string, level: string) => `Letzte aufgezeichnete Änderung: ${when} (${level})`,
       noRecordedChange: "Für diesen Mac wurde noch keine Änderung aufgezeichnet",
@@ -2388,8 +2391,15 @@ export const de: Translations = {
     errorDeleting: "Die Verbindung konnte nicht gelöscht werden.",
     active: "Aktiv",
     inactive: "Inaktiv",
-    deleteConfirm: (name: string) =>
-      `"${name}" löschen? Die zugehörigen Geräte, deren Apps und deren Verlauf werden mitgelöscht.`,
+    retired: (when: string) => `Stillgelegt am ${when}`,
+    retire: "Stilllegen",
+    retiring: "Wird stillgelegt…",
+    reconnect: "Neu verbinden",
+    errorRetiring: "Die Verbindung konnte nicht stillgelegt werden.",
+    retireConfirm: (name: string) =>
+      `"${name}" stilllegen? LoonInspect liest sie nicht mehr und entfernt die gespeicherten Zugangsdaten. Die zugehörigen Macs verschwinden aus den aktuellen Listen und Zählungen. Ihr Verlauf bleibt erhalten.`,
+    deleteConfirm: (name: string, retired: boolean) =>
+      `"${name}" löschen? Die zugehörigen Geräte, deren Apps und deren Verlauf werden mitgelöscht.${retired ? "" : " Um den Verlauf zu behalten, legen Sie sie stattdessen still."}`,
     deleting: "Wird gelöscht...",
     confirm: "Bestätigen",
     cancel: "Abbrechen",
@@ -3104,6 +3114,9 @@ export const de: Translations = {
     readOnly: "(lesend)",
     webhooksMoved:
       "Jamf-Pro-Webhooks werden unter Einrichten in der Webhook-Sammlung dieser Verbindung eingerichtet – bei den Sammlungen unter der Verbindungstabelle.",
+    reconnectHelp: (when: string) =>
+      `Diese Verbindung wurde am ${when} stillgelegt und ihre Zugangsdaten wurden entfernt. Geben Sie sie ein, um sie wieder zu lesen. Ihre Macs kehren in die Flotte zurück. Falls sie Webhooks empfangen hat, setzen Sie danach ein neues Webhook-Geheimnis.`,
+    reconnectNeedsCredentials: (fields: string) => `Geben Sie alle Zugangsdaten ein, um neu zu verbinden: ${fields}.`,
     baseUrlChangeNeedsSecret: (fields: string) =>
       `Beim Ändern der URL müssen ${fields} erneut eingegeben werden. Die gespeicherten Anmeldedaten werden nur an die URL gesendet, unter der sie gespeichert wurden.`,
     lastSuccessfulAuth: "Letzte erfolgreiche Authentifizierung:",

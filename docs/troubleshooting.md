@@ -211,6 +211,7 @@ words nobody sees.
 | Needs Attention saying *Deliveries are failing* | §3 |
 | A connection reading *Last sync failed* — 401, 403, or another error | §1 step 2 |
 | *The credential fields could not be read* on a connection's form | §12 step 5 |
+| *Connection retired* beside a Mac, or a sync refused because its connection was retired | §16 step 6 |
 | *This connection's collections could not be read*, *This list was not refreshed* or *LoonInspect did not confirm the delete* above a connection's collections | §39 step 6 |
 | *AI search unavailable — the filters below still work.* | §11 step 2 |
 | *No Jamf Patch titles synced yet.* | §6 |
@@ -2287,7 +2288,8 @@ Read it against the two neighbours it is easy to confuse:
 3. **Sync now.** The row's sentence disappears on the next page load — it is computed from
    the stored credential on every read, not remembered — and the run should reach `running`.
 4. **Or turn the connection off.** A leftover or half-built connection that nobody meant to
-   keep is fixed by clearing **Active** on it, or by deleting it. An inactive connection is
+   keep is fixed by clearing **Active** on it, or by deleting it. One whose Macs have moved to another MDM is
+   **retired** instead, which keeps their history (§16 step 6). An inactive connection is
    not swept and not ticked: its collections read *Skipped* from their next due time, and
    nothing is asked of Jamf Pro (*"A connection's collections say Skipped…"*, near the end of
    this document). A collection that last failed keeps reading *Failed*
@@ -2621,7 +2623,19 @@ change history stay, and **Show departed** in the filter bar (`includeDeparted=t
    and a connection swept only by a selector never ships a closed tail to a SIEM while the app
    still lists the alert. An open latch still sitting on a Mac that left *is* a fault: no device
    sweep has run since it crossed day seven (step 1), and if one has, state **T**.
-6. **You want it gone for good.** Nothing removes a Mac's history today — not this, not
+6. **Every Mac of one MDM left at once, and the rows say *Connection retired*.** Somebody pressed **Retire** on that
+   connection (Settings › Connections, which lists it as *Retired ⟨date⟩*; the audit log's `connection.retired` says who, and
+   how many Macs). That takes its Macs out of every current list and count at once, with no seven-day tail, and closes their open
+   alerts and findings as *left the fleet*. Nothing is deleted: **Show departed** lists them, and each page keeps its history.
+   No `subject.departure` is sent, because no Mac was found missing.
+   - **To bring them back**, press **Reconnect** and enter the connection's credentials. The Macs return at once, and the next
+     sweep brings them up to date. A webhook secret has to be set again.
+   - *This connection was retired and its credentials were removed* → what a sync, a collection's **Run now** or a change to
+     active answers until then.
+   - *A sync is running on this connection … then retire the connection* → wait for the run it names, then press **Retire** again.
+   - Retiring removes the credentials from LoonInspect only. Delete the API client in Jamf Pro as well.
+   - The nightly posture numbers fall by the retired Macs from the next capture, and `devices.departed_24h` doesn't count them.
+7. **You want it gone for good.** Nothing removes a Mac's history today — not this, not
    deleting the connection. Honouring a Jamf deletion as an erasure is a stated, deliberate
    deferral (`future`); [`jamf-observations.md`](jamf-observations.md) §8 says what is held.
 
