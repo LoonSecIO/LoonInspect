@@ -86,6 +86,8 @@ before `killApps` is stripped, and `jamf_patch_titles.app_name_source` says whic
 two release years — the first is taken, and that is a possible miss, never a wrong key.** A key
 is only ever compared for equality against what an inventory reports, so a name no Mac carries
 joins to nothing; it can never make some other app's row answer.
+The vulnerability answer no longer pays for that miss: where the name key finds no row, it is
+looked up by bundle ID and version ([`vulnerabilities.md`](vulnerabilities.md) §4f).
 
 **The page says which of the three it is looking at (#478).** `app_name_source` is served as
 `appNameSource` on `GET /api/jamf-patch/titles` and on the title detail, and Devices ›
