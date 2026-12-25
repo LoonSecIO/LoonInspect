@@ -8,6 +8,11 @@ The master switch and inference consent are both required. The 500-character pre
 sets tone and emphasis. It grants no tools or action authority. Encrypted secrets stay
 server-side. Settings and metrics are available in English and German.
 
+A manual choice, consent, the master switch and the saved card are checked again after a
+summary has waited for its turn, before anything is sent. If one of them has changed, the
+summary is dropped with its reason. A request already on its way cannot be recalled; its
+answer is discarded.
+
 **Automatic** becomes available for summaries when two saved private services qualify.
 Cards with the same resolved address and port count once. If only one service still
 qualifies, Automatic stays selected and can use that service. If none qualify, jobs that
@@ -122,11 +127,12 @@ creation time and ID. Intake reads at most 500 snapshots since enablement, with 
 Malformed identity/time is counted and marked, so one bad event cannot starve the queue forever.
 
 A tenant may have 1000 pending/leased changed jobs. Capacity drops record a counter and reason,
-not another full evidence row. With a manual choice, completed cache entries can be used at intake even
-when that queue is full. Terminal changed jobs/cache expire after eight days; minute counters after 25 hours,
-including while inference is disabled. At 30,000 devices, six *unchanged* sweeps a day no longer
-produce roughly 1.44 million eight-day job receipts. A fleet with genuinely changing evidence at
-that frequency can still produce many jobs; this is not a proven 30,000-device capacity claim.
+not another full evidence row. With a manual choice and inference consent on, completed cache entries
+can be used at intake even when that queue is full. Terminal changed jobs/cache expire after eight days;
+minute counters after 25 hours, including while inference is disabled. At 30,000 devices, six
+*unchanged* sweeps a day no longer produce roughly 1.44 million eight-day job receipts. A fleet with
+genuinely changing evidence at that frequency can still produce many jobs; this is not a proven
+30,000-device capacity claim.
 
 Two workers drain available jobs for up to 30 seconds of scheduling time each (an active request
 can finish within its own timeout), with a 1000-job fairness bound. Cache hits are drained in the
@@ -145,10 +151,12 @@ TTL remains one hour from **source enqueue**, never extended by retry. `queuedAt
 job creation independently. Calls have at most 60 seconds and no more than remaining TTL. Claims
 have a two-minute recovery lease. Rate-limit/timeouts/unreachable failures retry up to three attempts.
 Within a tenant, manual cache entries match the selected configuration, prompt version
-and complete evidence. Automatic checks the rendered preference and evidence across
-devices before dispatch. Only an original Automatic completion from a still-eligible
-service with a verified model choice can supply an answer. A cache hit keeps a separate
-history for each device and cannot extend the original eight-day lifetime.
+and complete evidence. With consent off no stored answer is used, although reusing one
+calls no AI service: the summary is dropped as `consent_missing`, as it is under Automatic.
+Automatic checks the rendered preference and evidence across devices before dispatch.
+Only an original Automatic completion from a still-eligible service with a verified model
+choice can supply an answer. A cache hit keeps a separate history for each device and
+cannot extend the original eight-day lifetime.
 A process crash after inference and before commit can repeat the call.
 
 **Destination and model history (#1237).** At dispatch the worker records a digest of the

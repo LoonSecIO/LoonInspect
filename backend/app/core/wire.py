@@ -34,6 +34,11 @@ from urllib.parse import urlparse
 # vocabulary a customer writes SPL against.
 ENVELOPE = "_envelope"
 
+# The hints `hec_event` puts on the wire. `vendor` is the one that stays inside: it picks the sourcetype's second segment
+# at delivery, and is stored only where it is not Jamf's, so a Jamf event's row is byte for byte what it was.
+_HEC_FIELDS = ("time", "host", "source")
+_VENDOR = "vendor"
+
 # Ports that carry no information because they are the scheme's own default.
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 
@@ -70,7 +75,13 @@ def instance_label(base_url: str) -> str:
     return host
 
 
-def envelope(*, occurred_at, host: str | None, source: str | None) -> dict[str, object]:
+def vendor_of(hints: Mapping[str, object] | None) -> str:
+    """Which MDM an event came from, for its sourcetype."""
+    vendor = (hints or {}).get(_VENDOR)
+    return vendor if isinstance(vendor, str) else "jamf"
+
+
+def envelope(*, occurred_at, host: str | None, source: str | None, vendor: str = "jamf") -> dict[str, object]:
     """The envelope hints for one event, dropping anything absent.
 
     `time` is epoch seconds, which is what HEC expects. Setting it from the event's own
@@ -92,6 +103,7 @@ def envelope(*, occurred_at, host: str | None, source: str | None) -> dict[str, 
         "time": occurred_at.timestamp() if occurred_at else None,
         "host": host or None,
         "source": source or None,
+        _VENDOR: None if vendor == "jamf" else vendor,
     }
     return {key: value for key, value in hints.items() if value is not None}
 
@@ -117,5 +129,5 @@ def hec_event(body: Mapping[str, object], hints: Mapping[str, object], *, source
     event: dict[str, object] = {"event": body}
     if sourcetype is not None:
         event["sourcetype"] = sourcetype
-    event.update(hints)
+    event.update({key: hints[key] for key in _HEC_FIELDS if key in hints})
     return event

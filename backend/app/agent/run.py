@@ -155,6 +155,7 @@ OUTCOMES: dict[str, tuple[str, str | None]] = {
     "model_error": ("The model server failed", "failed"),
     "ai_off": ("AI features or AI-inference consent is off", "skipped"),
     "agent_off": ("Stopped: the agent was turned off for this organization", "skipped"),
+    "card_changed": ("Stopped: the model card was changed or removed", "skipped"),
     "model_not_listed": ("Not run: this model is not on the agent's list", None),
     "apple_model": ("Not run: the agent does not use Apple's on-device model", None),
     "anthropic_route": ("Not run: the agent is off on the Anthropic card", None),
@@ -265,6 +266,8 @@ class _State:
     new_turns: int = 0
     trimmed: bool = False
     switched_on: Callable[[], Awaitable[bool]] | None = None  # the caller's switch, asked before each model call
+    # The caller's other reasons to send nothing more, asked after the switch: a word of OUTCOMES and its sentence, or None.
+    stopped_by: Callable[[], Awaitable[tuple[str, str | None] | None]] | None = None
 
 
 def _estimate(size: int) -> int:
@@ -351,6 +354,8 @@ async def _ask(db, run_id, target: ModelTarget, state: _State, tools, deadline, 
         # The caller's switch first, so a call that is not sent logs nothing in the share log.
         if state.switched_on is not None and not await state.switched_on():
             raise _Stop("agent_off", detail=AGENT_OFF)
+        if state.stopped_by is not None and (ending := await state.stopped_by()) is not None:
+            raise _Stop(ending[0], detail=ending[1])
         await require_ai(
             db, feature=FEATURE, destination=target.destination, fields=fields, model=target.model, retention_checked=not first
         )
@@ -564,6 +569,7 @@ async def run_question(
     run_id: uuid.UUID | None = None,
     unfinished: list[Run] | None = None,
     switched_on: Callable[[], Awaitable[bool]] | None = None,
+    stopped_by: Callable[[], Awaitable[tuple[str, str | None] | None]] | None = None,
 ) -> Run:
     """Take one question to a checked answer or to a named stop.
 
@@ -577,9 +583,10 @@ async def run_question(
     counts, is first appended to `unfinished`, as `interrupted` or INTERNAL_ERROR. That holds until
     the run returns, so also after the model's last reply. `switched_on` is the caller's own switch
     for the agent, if it has one. It is asked before each model call, in the door's `before_send`
-    beside the AI switches: False sends nothing and ends the run as `agent_off`."""
+    beside the AI switches: False sends nothing and ends the run as `agent_off`. `stopped_by` is asked
+    next: a word of OUTCOMES and its sentence send nothing and end the run under that word."""
     run_id, started = run_id or uuid.uuid4(), time.monotonic()
-    state = _State(messages=[ChatTurn("user", plain_text(question))], switched_on=switched_on)
+    state = _State(messages=[ChatTurn("user", plain_text(question))], switched_on=switched_on, stopped_by=stopped_by)
 
     def ended(outcome: str, *, detail: str | None = None, answer: CheckedAnswer | None = None) -> Run:
         counts = Counts(

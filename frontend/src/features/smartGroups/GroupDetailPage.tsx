@@ -19,7 +19,7 @@ const help = "https://github.com/LoonSecIO/LoonInspect/blob/main/docs/troublesho
 interface Criterion { name?: string; andOr?: string; searchType?: string; value?: string; openingParen?: boolean; closingParen?: boolean }
 interface Detail {
   name: string | null; mdmConnectionId: number; id: string; kind: "smart" | "static"; siteId: string | null;
-  jamfUrl: string | null; catalogStatus: "ambiguous" | "denied" | "empty" | "unreadable" | "observed" | null; departedAt: string | null; criteria: Criterion[];
+  mdmProvider: string; jamfUrl: string | null; catalogStatus: "ambiguous" | "denied" | "empty" | "unreadable" | "observed" | null; departedAt: string | null; criteria: Criterion[];
   criterionAttributes: Record<string, string>; attributeKey: string; members: number; notMembers: number; unknown: number;
 }
 
@@ -56,6 +56,7 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
   const guide = <a className="underline" href={help}>{w.help}</a>;
   if (error) return <><p role="alert">{w[error]} {guide}</p><ScopeBar filter={filter} total={null} /></>;
   if (!data) return <p>{t.auth.loading}</p>;
+  const policy = data.mdmProvider === "addigy"; // An Addigy group is always a policy.
   const counts = [data.members, data.notMembers, data.unknown], labels = [list.members, list.notMembers, list.unknown];
   const selected = states.find(value => value === params.get("membership"));
   const tableScope = selected ? filter.withRule({ field: "attribute", key: data.attributeKey, operator: "is", value: selected }, true) : raw;
@@ -69,9 +70,9 @@ function GroupRecord({ path, raw, filter }: { path: string; raw: string; filter:
     <h2 className="text-2xl font-bold">{data.name ?? data.id}</h2>
     <p>{list[data.kind]} · {list.site}: {data.siteId === "-1" ? w.noSite : data.siteId ?? t.attributes.unknown}
       {data.jamfUrl && <> · <a className="underline" href={data.jamfUrl}>{w.jamf}</a></>}</p>
-    {data.catalogStatus && data.catalogStatus !== "observed" && <p role="status">{w[data.catalogStatus]} {guide}</p>}
+    {data.catalogStatus && data.catalogStatus !== "observed" && <p role="status">{policy && data.catalogStatus === "denied" ? w.policyDenied : w[data.catalogStatus]} {guide}</p>}
     {data.departedAt && <p>{cost.departed(new Date(data.departedAt).toLocaleString(locale))}</p>}
-    {data.kind === "static" ? <p>{w.manual}</p> : !data.criteria.length ? <p>{cost.noCriteria}</p> :
+    {data.kind === "static" ? <p>{policy ? w.policy : w.manual}</p> : !data.criteria.length ? <p>{cost.noCriteria}</p> :
       <div className="overflow-x-auto"><table className="text-left"><caption>{list.criteria}</caption><thead><tr>
         {[w.join, cost.criterionField, cost.criterionOperator, cost.criterionValue].map(label => <th key={label}>{label}</th>)}
       </tr></thead><tbody>{data.criteria.map((c, i) => {

@@ -176,7 +176,10 @@ binds it after its migrations, and any account's program could answer there firs
 this start's identity, or a redirect, stops the start at once with a sentence that names the port
 ([`troubleshooting.md`](troubleshooting.md), *LoonInspect.app says another program answered on its
 port*), so the window does not load from that program, and neither the setup claim token nor
-`run/mcp.json` points at it. Links that leave the instance open in the default browser. Downloads ask where to save the file and report
+`run/mcp.json` points at it. Web links (http and https) that leave the instance open in the default
+browser when they are clicked. The app opens no other kind of address a page asks for, and none a page
+goes to by itself; `shell.log` says so, once for each kind ([`troubleshooting.md`](troubleshooting.md)
+§25 step 12). Downloads ask where to save the file and report
 completion or failure; cancelling the save dialog cancels that download.
 
 | Setting | Container | App | Why |

@@ -10,7 +10,7 @@ import { GroupDetailPage } from "./GroupDetailPage";
 const ask = vi.fn();
 const words = en.groupDetail, list = en.groupList;
 const base = JSON.stringify({ match: "any", rules: [{ field: "managed", value: "true" }, { field: "site", value: "A" }] });
-const data = { name: "Lab", kind: "smart", siteId: "3", mdmConnectionId: 7, id: "4", attributeKey: "group:7:4",
+const data = { name: "Lab", mdmProvider: "jamf", kind: "smart", siteId: "3", mdmConnectionId: 7, id: "4", attributeKey: "group:7:4",
   jamfUrl: "https://example.invalid/smartComputerGroups.html?id=4", catalogStatus: "observed", departedAt: null,
   criteria: [{ name: "Answer", searchType: "is", value: "Yes", openingParen: true, closingParen: true }],
   criterionAttributes: { Answer: "ea:7:8" }, members: 1, notMembers: 1, unknown: 1 };
@@ -77,4 +77,11 @@ it("leaves the keyboard on the chosen segment when All Macs in scope goes (#1195
   expect(screen.queryByRole("button", { name: words.all })).toBeNull();
   expect(document.activeElement).toBe(legend);
   expect(legend.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("calls an Addigy group the policy it is, with no way into Jamf (#1228)", async () => {
+  open(Response.json({ ...data, mdmProvider: "addigy", kind: "static", jamfUrl: null, criteria: [], catalogStatus: "denied" }));
+  expect(await screen.findByText(words.policy)).toBeTruthy();
+  expect(screen.getByText(words.policyDenied, { exact: false })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: words.jamf })).toBeNull();
 });

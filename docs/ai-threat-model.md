@@ -859,6 +859,14 @@ no more than they hold (P8). Fleet values in the tools' results are untrusted da
 prompt (P1, P3). Each model call is gated and logged before it is sent (P6), and the run is
 bounded in calls, tokens and time (P7).
 
+The run also asks, before each model call and before that call's share-log row, whether the saved
+card is still the one it began with. A card saved again, with a change or without one, or removed
+ends the run as `card_changed`, and nothing more goes to the address or with the key it held. A
+card that prefers a loaded model is asked the same once before its server is asked which one that
+is. What this does not do: a request already sent is not recalled, and a card removed while that
+question about models waits its turn is still asked it, with its key and no fleet data. A person's
+sign-out ends their run at its next read, not at its next model call (`auth-design.md` §4.11).
+
 What comes back is the checked answer and never the model's reply: facts written by code from
 the tools' results, an optional likely cause labelled as the model's, or a refusal. The trail
 of tool calls comes with it and holds the model's own arguments, so a page shows it as text
@@ -877,4 +885,6 @@ is started by the standing orders' worker (`app/agent/worker.py`), every
 24 hours while the organization's switch is on, and holds the process's one place for the agent
 as a person's question does. Its grant (`auth-design.md` §4.11) is made only by a scheduled job
 acting for the order's organization, from the order's own row, and its run reads no more than the
-order holds and its author still holds.
+order holds and its author still holds. What each of its reads is asked is asked before each of
+its model calls too, so what it has read is not sent on once the order, its author or the switch
+says no.

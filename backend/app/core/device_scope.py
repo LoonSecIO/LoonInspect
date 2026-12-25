@@ -110,12 +110,15 @@ def group_predicate(group, now):
     )
 
 
-def scoped_devices(scope: DeviceScope, now: datetime | None = None, *, include_historical=False):
+def scoped_devices(scope: DeviceScope, now: datetime | None = None, *, include_historical=False, jamf_only=False):
+    """The Macs a scope selects, whichever MDM reported them. `jamf_only` is for an answer that is carried out in Jamf Pro:
+    a patch plan's steps and a smart group's criteria name nothing an Addigy Mac could be reached through."""
     now = now or datetime.now(UTC)
     stmt = select(Device.id, Device.mdm_connection_id, Device.external_id, Device.last_check_in, Device.last_inventory_at).where(
         Device.platform == "macos",
-        Device.mdm_provider == "jamf",
     )
+    if jamf_only or scope.mode == "smart_group":
+        stmt = stmt.where(Device.mdm_provider == "jamf")
     if not include_historical:
         stmt = stmt.where(~gone_for_good(Device.mdm_connection_id, Device.external_id, at=now))
     if scope.connection_id is not None:

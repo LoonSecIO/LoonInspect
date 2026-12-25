@@ -37,11 +37,12 @@ from app.core.vuln_answer import counted, served, stored_corpus
 from app.core.vuln_library import earned_corpus, loaded_epoch_signature
 from app.core.vuln_read import NO_ANSWER, assess, corpus_as_of, today, update_line
 from app.core.vuln_targets import load_title_updates
+from app.mdm.collections import RETIRED_NEEDS_CREDENTIALS
 from app.mdm.device_refresh import DeviceRefreshError, refresh_device
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.mdm.org_units import BUILDING, DEPARTMENT, OrgUnitNames, ids_for_name, load_names, name_for
 from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, ObservationSpan, Run
-from app.observations.departure import gone_for_good, open_departures
+from app.observations.departure import gone_for_good, open_departures, retired_connections
 from app.observations.read import device_observation
 from app.schemas.catalog import CatalogTitleRef, VulnTitleUpdateOut
 from app.schemas.devices import (
@@ -54,6 +55,7 @@ from app.schemas.devices import (
     ExtensionAttributeFilter,
     VersionOperator,
 )
+from app.schemas.payload import MdmProvider
 
 # Applied at router level rather than per route: every endpoint here reads device
 # inventory, so a route added later inherits the requirement instead of needing it
@@ -89,11 +91,18 @@ async def update_device_from_jamf(
     device = await db.get(Device, device_id)
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
+    if device.mdm_provider == MdmProvider.addigy.value:
+        raise HTTPException(
+            status_code=409,
+            detail="Updating one Addigy Mac is not available yet. Run the connection's device sweep on Settings › Connections.",
+        )
     if device.mdm_provider != "jamf" or device.platform != "macos" or device.mdm_connection_id is None:
         raise HTTPException(status_code=409, detail="This device has no supported Jamf connection.")
     connection = await db.get(MdmConnection, device.mdm_connection_id)
     if connection is None or not connection.is_active:
-        raise HTTPException(status_code=409, detail="The Jamf connection is unavailable or inactive.")
+        retired = connection is not None and connection.retired_at is not None
+        detail = RETIRED_NEEDS_CREDENTIALS if retired else "The Jamf connection is unavailable or inactive."
+        raise HTTPException(status_code=409, detail=detail)
     audit(AuditAction.DEVICE_REFRESH_REQUESTED, target_type="device", target_id=device_id, connection_id=connection.id)
     try:
         return await refresh_device(db, connection, device.external_id, actor_label=principal.account.email)
@@ -165,16 +174,23 @@ async def _org_unit_where(db: AsyncSession, kind: str, column: ColumnElement[str
     return or_(tuple_(Device.mdm_connection_id, column).in_(pairs), by_id)
 
 
-def _stamped(out: _DeviceOutT, device: Device, names: OrgUnitNames, departed: Mapping[tuple[int, str], datetime]) -> _DeviceOutT:
+def _stamped(
+    out: _DeviceOutT,
+    device: Device,
+    names: OrgUnitNames,
+    departed: Mapping[tuple[int, str], datetime],
+    retired: Mapping[int, datetime],
+) -> _DeviceOutT:
     """Stamp the per-request lookups onto a serialized device: the resolved department and building,
-    and the census that first did not name this Mac (#183). One dict lookup each against tables of
-    tens of rows, rather than a join per device row."""
+    the census that first did not name this Mac (#183), and when its connection was retired. One dict
+    lookup each against tables of tens of rows, rather than a join per device row."""
     connection_id = device.mdm_connection_id
     return out.model_copy(
         update={
             "building": name_for(names, connection_id=connection_id, kind=BUILDING, external_id=device.building_id),
             "department": name_for(names, connection_id=connection_id, kind=DEPARTMENT, external_id=device.department_id),
             "departed_at": departed.get((connection_id, device.external_id)) if connection_id is not None else None,
+            "connection_retired_at": retired.get(connection_id) if connection_id is not None else None,
         }
     )
 
@@ -315,7 +331,7 @@ async def device_selection(
             alias="deviceScope",
             max_length=12000,
             description=(
-                "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, "
+                "JSON device scope to intersect with the list filters. A scope lists current Macs only, "
                 "whatever `includeDeparted` says."
             ),
         ),
@@ -454,6 +470,7 @@ async def list_devices(
 
     names = await load_names(db)
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER)
+    retired = await retired_connections(db)
     # Nothing answering, no column: the rollup is not computed, the rows carry no `vulnApps`
     # and `corpusAsOf` is null, which is how the page knows there is no column to render
     # rather than a row of zeros to explain away (§4a).
@@ -464,7 +481,7 @@ async def list_devices(
         values = {device_id: display_values(answer) for device_id, answer in await db.execute(query)}
     return DeviceListResponse(
         items=[
-            _stamped(DeviceListItemOut.model_validate(device), device, names, departed).model_copy(
+            _stamped(DeviceListItemOut.model_validate(device), device, names, departed, retired).model_copy(
                 update={"vuln_apps": rollup.get(device.id), "attribute_values": values.get(device.id)}
             )
             for device in devices
@@ -539,7 +556,6 @@ async def export_devices(
             span,
             and_(
                 Device.platform == "macos",
-                Device.mdm_provider == "jamf",
                 span.is_current,
                 span.subject_kind == SUBJECT_COMPUTER,
                 span.mdm_connection_id == Device.mdm_connection_id,
@@ -708,8 +724,13 @@ async def get_device(device_id: int, db: AsyncSession = Depends(get_vuln_read_db
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER)
-    detail = _stamped(DeviceDetailOut.model_validate(device), device, await load_names(db), departed)
-    base_url = await db.scalar(select(MdmConnection.base_url).where(MdmConnection.id == device.mdm_connection_id))
+    # One read for both: this page's statements are counted (`tests/test_vuln_answer_db.py`).
+    found = await db.execute(
+        select(MdmConnection.base_url, MdmConnection.retired_at).where(MdmConnection.id == device.mdm_connection_id)
+    )
+    base_url, retired_at = found.one_or_none() or (None, None)
+    retired = {} if retired_at is None else {device.mdm_connection_id: retired_at}
+    detail = _stamped(DeviceDetailOut.model_validate(device), device, await load_names(db), departed, retired)
     if device.mdm_provider == "jamf" and device.platform == "macos":
         detail.jamf_url = jamf_computer_url(base_url, device.external_id)
     # One read of this tenant's data-sharing tier for the whole response, not one per app:
