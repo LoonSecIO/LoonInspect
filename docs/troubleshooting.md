@@ -2429,6 +2429,13 @@ select Apple, enable summaries, and click **Save inventory settings**. The inven
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
 
+**Check requirements.** The button keeps its keyboard focus while the context window is
+being measured. Wait for *All three requirements are met* or *Not all requirements are
+met or verified* to be announced beside the button. In the latter case, read the reason
+and next check on the requirement's line above. If the check fails, its error is
+announced as an alert; follow the reason given, or reload the page and try again when
+it says the check did not finish.
+
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
 If the list is empty, check that the server has installed models and that its base URL

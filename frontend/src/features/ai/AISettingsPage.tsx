@@ -89,9 +89,9 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   // While a check runs, a read's answer is older than the check's will be, so it does not land.
   const checkRunning = useRef(false);
 
-  function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
+  function land(lands: boolean, body: unknown, fallback: string, checked = false): AppleRequirements | null {
     const requirements = isAppleRequirements(body) ? body : null;
-    if (lands) setReading(requirements ? { requirements } : { failure: fallback });
+    if (lands) setReading(requirements ? { requirements, checked } : { failure: fallback });
     return requirements;
   }
 
@@ -110,13 +110,14 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   }
 
   async function check(): Promise<void> {
+    if (checkRunning.current) return;
     checkRunning.current = true;
     setChecking(true);
     try {
       const body = await checkAppleRequirements();
       // A read still in flight was asked before this answer was made, so it is the older one.
       asks.current += 1;
-      land(true, body, copy.checkFailed);
+      land(true, body, copy.checkFailed, true);
     } catch (error) {
       asks.current += 1;
       fail(true, error, copy.checkFailed);
