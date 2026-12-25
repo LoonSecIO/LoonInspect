@@ -30,6 +30,9 @@ export interface MdmConnection {
   provider: MdmProviderType;
   baseUrl: string;
   isActive: boolean;
+  /** When it was retired: its MDM is not read, its credentials are gone, and its Macs are out of the fleet with their history
+   *  kept. Null for any other connection. Entering credentials reconnects it. */
+  retiredAt: string | null;
   patchManagementProvider: PatchManagementProvider;
   loonsecioDataSharingEnabled: boolean;
   credentialFieldsSet: string[];

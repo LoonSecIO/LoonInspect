@@ -19,6 +19,7 @@ from app.core.scheduling import KIND_CATALOG, KIND_DEVICE_SWEEP, KIND_RECENT, KI
 from app.core.tenancy import reset_tenant_id, set_tenant_id
 from app.mdm.collections import (
     LOCK_CLASS_FOR_KIND,
+    RETIRED_NEEDS_CREDENTIALS,
     apply_schedule,
     list_all_collections,
     list_collections,
@@ -430,7 +431,8 @@ async def run_collection_now(
         raise HTTPException(status_code=409, detail="A webhook collection is event-driven and cannot be run")
     connection = await _connection_or_404(row.mdm_connection_id, db)
     if not connection.is_active:
-        raise HTTPException(status_code=409, detail="Connection is not active")
+        detail = RETIRED_NEEDS_CREDENTIALS if connection.retired_at else "Connection is not active"
+        raise HTTPException(status_code=409, detail=detail)
 
     acquisition = await acquire(
         db,

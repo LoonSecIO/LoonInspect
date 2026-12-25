@@ -259,6 +259,7 @@ function DevicePageContent() {
           )}
         </p>
         {canSync &&
+          !device.connectionRetiredAt &&
           device.mdmProvider === "jamf" &&
           device.mdmConnectionId !== null &&
           device.platform === "macos" && (
@@ -288,7 +289,13 @@ function DevicePageContent() {
       </div>
 
       <AppliedScope />
-      <DepartureNote departedAt={device.departedAt} td={td} locale={locale} />
+      {device.connectionRetiredAt ? (
+        <p className="rounded-lg border border-dashed px-4 py-3 text-sm">
+          {td.departure.retired(new Date(device.connectionRetiredAt).toLocaleDateString(locale))}
+        </p>
+      ) : (
+        <DepartureNote departedAt={device.departedAt} td={td} locale={locale} />
+      )}
 
       {/* Four clocks, each labelled with whose clock it is. Stale data misread as current
           is the fastest route to a wrong conclusion, so this is the first band. A null

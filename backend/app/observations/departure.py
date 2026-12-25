@@ -21,6 +21,10 @@ Three rules, in the order they are applied:
   (#135 rider 4). Departure is a `subject_departures` row: derived, timestamped, and
   re-derivable from the spans and the census that found it. A return closes the row, and a return
   under a *new* id retires the old one (#475).
+
+A Mac also leaves the fleet when its **connection is retired** (`retired_connections`). That is an operator's word and
+not a census's, so it writes no departure row and has no tail: it holds from that instant, and ends when the connection
+is given new credentials.
 """
 
 from __future__ import annotations
@@ -34,8 +38,9 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.models.schema import ObservationSpan, SubjectDeparture
+from app.models.schema import MdmConnection, ObservationSpan, SubjectDeparture
 from app.observations.contract import SUBJECT_COMPUTER
 
 logger = logging.getLogger(__name__)
@@ -88,12 +93,15 @@ def still_gone_under_this_id() -> ColumnElement[bool]:
 
 
 def gone_for_good(connection_id: Any, external_id: Any, *, at: datetime) -> ColumnElement[bool]:
-    """EXISTS: this Mac's tail has run out, so it is no longer part of the fleet. Correlated
-    rather than `IN` over a tuple subquery: a device whose `mdm_connection_id` is NULL — its
-    connection deleted out from under it (#185) — makes `NOT IN` answer NULL and would vanish
-    the row from every list. An orphan has nobody to be absent from.
+    """EXISTS: this Mac's tail has run out, or its connection was retired, so it is no longer part of
+    the fleet. Correlated rather than `IN` over a tuple subquery: a device whose `mdm_connection_id`
+    is NULL — its connection deleted out from under it (#185) — makes `NOT IN` answer NULL and would
+    vanish the row from every list. An orphan has nobody to be absent from.
     """
-    return (
+    # An alias: a caller that joins mdm_connections itself must not have its row stand in for this one.
+    connection = aliased(MdmConnection)
+    retired = select(connection.id).where(connection.id == connection_id, connection.retired_at <= at).exists()
+    tail_ran_out = (
         select(SubjectDeparture.id)
         .where(
             SubjectDeparture.mdm_connection_id == connection_id,
@@ -104,6 +112,13 @@ def gone_for_good(connection_id: Any, external_id: Any, *, at: datetime) -> Colu
         )
         .exists()
     )
+    return or_(tail_ran_out, retired)
+
+
+async def retired_connections(db: AsyncSession) -> dict[int, datetime]:
+    """When each retired connection was retired, by its ID."""
+    rows = await db.execute(select(MdmConnection.id, MdmConnection.retired_at).where(MdmConnection.retired_at.is_not(None)))
+    return {row.id: row.retired_at for row in rows}
 
 
 @dataclass(frozen=True)
@@ -290,6 +305,19 @@ async def open_departures(
         query = query.where(SubjectDeparture.mdm_connection_id == connection_id)
     rows = (await db.scalars(query)).all()
     return {(row.mdm_connection_id, row.prior_jamf_pro_id or row.subject_id): row.departed_at for row in rows}
+
+
+async def gone_definitions(db: AsyncSession, *, subject_kind: str) -> dict[tuple[int, str], datetime]:
+    """`open_departures` for a list of groups or attribute definitions, plus every one a retired connection holds: nobody
+    reads that MDM again, so none of them is a live definition."""
+    span = ObservationSpan
+    held = await db.execute(
+        select(span.mdm_connection_id, span.subject_id, MdmConnection.retired_at)
+        .join(MdmConnection, MdmConnection.id == span.mdm_connection_id)
+        .where(span.subject_kind == subject_kind, span.is_current, MdmConnection.retired_at.is_not(None))
+    )
+    retired = {(connection_id, subject_id): retired_at for connection_id, subject_id, retired_at in held}
+    return retired | await open_departures(db, subject_kind=subject_kind)
 
 
 async def departure_windows(

@@ -62,12 +62,24 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def inactive_reason(connection_id: int) -> str:
+# What a retired connection answers when it is asked to run or to be made active.
+RETIRED_NEEDS_CREDENTIALS = (
+    "This connection was retired and its credentials were removed. Enter its credentials again to reconnect it."
+)
+
+
+def inactive_reason(connection_id: int, retired_at: datetime | None = None) -> str:
     """Why a collection did not run because its connection is inactive, in the words the
     operator has: the Connections settings page, which lists the connection as Inactive, and
-    the one switch that changes it (the API's `isActive`; the page has no toggle). Written on
+    the one switch that changes it (the API's `isActive`; the page has no toggle). A retired
+    connection is listed as Retired, and only new credentials change that. Written on
     the collection's row when the tick skips it, and onto a run that was requested and
     then could not start."""
+    if retired_at is not None:
+        return (
+            f"Not run: this collection's connection was retired on {retired_at:%Y-%m-%d}, so Jamf Pro is not contacted. "
+            "Settings › Connections lists it as Retired; to read it again, press Reconnect there and enter its credentials."
+        )
     return (
         "Not run: this collection's connection is inactive, so its schedule is paused and Jamf Pro is not "
         "contacted. Settings › Connections lists it as Inactive; to resume, set it active again "
@@ -84,6 +96,12 @@ async def _connection_is_active(db: AsyncSession, connection_id: int) -> bool:
     deactivation made in the meantime would not be seen."""
     active = await db.scalar(select(MdmConnection.is_active).where(MdmConnection.id == connection_id))
     return bool(active)
+
+
+async def _inactive_reason_now(db: AsyncSession, connection_id: int) -> str:
+    """`inactive_reason` by the row as the database holds it now, for the reason `_connection_is_active` gives."""
+    retired_at = await db.scalar(select(MdmConnection.retired_at).where(MdmConnection.id == connection_id))
+    return inactive_reason(connection_id, retired_at)
 
 
 async def _record_skip(db: AsyncSession, collection_id: int, reason: str) -> bool:
@@ -188,9 +206,15 @@ async def list_all_collections(db: AsyncSession) -> list[Collection]:
     No tenant predicate: the session is already scoped, so "every" means every one this
     tenant may see and a second connection's rows cannot appear here by accident.
     Exists so a caller asking a fleet-wide question — is anything overdue, is anything
-    stale — asks once instead of once per connection.
+    stale — asks once instead of once per connection. A retired connection's are left out:
+    nothing reads it again, so its last failure and the age of its inventory ask nothing of anybody.
     """
-    result = await db.execute(select(Collection).order_by(Collection.mdm_connection_id, Collection.id))
+    result = await db.execute(
+        select(Collection)
+        .join(MdmConnection, MdmConnection.id == Collection.mdm_connection_id)
+        .where(MdmConnection.retired_at.is_(None))
+        .order_by(Collection.mdm_connection_id, Collection.id)
+    )
     return list(result.scalars().all())
 
 
@@ -260,7 +284,10 @@ async def run_one_collection(
         # A run handed in was acquired for someone who asked while the connection was
         # active, and is the jobID they are watching: it closes failed, with the reason.
         return ConnectionSyncResult(
-            connection_id=connection.id, ok=False, error=inactive_reason(connection.id), collection_id=collection.id
+            connection_id=connection.id,
+            ok=False,
+            error=await _inactive_reason_now(db, connection.id),
+            collection_id=collection.id,
         )
 
     owned = run is None
@@ -461,7 +488,7 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
     now = now or _utcnow()
     candidates = (
         await db.execute(
-            select(Collection, MdmConnection.is_active)
+            select(Collection, MdmConnection.is_active, MdmConnection.retired_at)
             .join(MdmConnection, MdmConnection.id == Collection.mdm_connection_id)
             .where(
                 Collection.enabled.is_(True),
@@ -482,7 +509,7 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
     busy = await active_connection_ids(db, LOCK_DEVICE_SWEEP)
 
     claimed: list[tuple[Collection, datetime, datetime | None]] = []
-    for collection, connection_active in sorted(candidates, key=lambda row: (row[0].kind == KIND_RECENT, row[0].id)):
+    for collection, connection_active, retired_at in sorted(candidates, key=lambda row: (row[0].kind == KIND_RECENT, row[0].id)):
         # Busy matters only to a claim that will run; an inactive connection's is recorded
         # as skipped whatever is in flight.
         busy_here = collection.kind in (KIND_DEVICE_SWEEP, KIND_RECENT) and collection.mdm_connection_id in busy
@@ -504,7 +531,7 @@ async def claim_due(db: AsyncSession, now: datetime | None = None) -> list[tuple
         if won is None or due_at is None:
             continue
         if not connection_active:
-            written = await _record_skip(db, collection.id, inactive_reason(collection.mdm_connection_id))
+            written = await _record_skip(db, collection.id, inactive_reason(collection.mdm_connection_id, retired_at))
             logger.info(
                 "collection skipped: its connection is inactive; Settings › Connections lists it as Inactive, "
                 "and scheduled runs resume when it is set active again",

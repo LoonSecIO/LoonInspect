@@ -5715,6 +5715,18 @@
             ],
             "title": "Buildingid"
           },
+          "connectionRetiredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connectionretiredat"
+          },
           "corpusAsOf": {
             "anyOf": [
               {
@@ -5979,6 +5991,18 @@
               }
             ],
             "title": "Buildingid"
+          },
+          "connectionRetiredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connectionretiredat"
           },
           "departedAt": {
             "anyOf": [
@@ -9754,6 +9778,18 @@
           "provider": {
             "$ref": "#/components/schemas/MdmProvider"
           },
+          "retiredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retiredat"
+          },
           "sweepPageSize": {
             "anyOf": [
               {
@@ -9978,7 +10014,7 @@
                 "type": "null"
               }
             ],
-            "description": "Merged field by field: a field sent replaces the stored value, a field absent is kept. Cannot be cleared \u2014 an explicit null, or an empty value for any field, is refused with 422; delete the connection to remove its credentials.",
+            "description": "Merged field by field: a field sent replaces the stored value, a field absent is kept. Cannot be cleared \u2014 an explicit null, or an empty value for any field, is refused with 422; retire the connection to remove its credentials. On a retired connection, a full set of credentials reconnects it.",
             "title": "Credentials"
           },
           "isActive": {
@@ -23530,7 +23566,7 @@
     },
     "/api/mdm/connections/{connection_id}": {
       "delete": {
-        "description": "Remove a connection and everything collected through it.\n\n**Deleting a connection deletes its fleet.** Six of the eight foreign keys into\n`mdm_connections` already declare ON DELETE CASCADE \u2014 collections, runs and their\nlogs, observation spans, apertures, org units, change rows \u2014 so this has always\nbeen a history-destroying act, and `JamfOrgUnit`'s docstring says so outright. The\ntwo keys that did not were the accident, not the intent: `mdm_sync_state`'s plain\nFK turned every delete into a raw 500 the moment a connection had ever *started* a\nsync (`set_sync_status` writes that row before the first page is fetched), and\n`devices`' plain FK meant the ORM would have nullified the fleet instead \u2014\ndevice rows, apps, extension attributes and all, surviving forever attached to no\nconnection, in `/api/devices` but out of every `devices.*` posture key (#185).\n\nRefusing instead (409, \"delete its devices first\") was rejected because there is no\nendpoint that deletes a device: the instruction would name a step the operator\ncannot take. Marking the connection departed was rejected as front-running #135,\nwhich has not been ruled \u2014 and a departed connection still holds live credentials,\nwhich is not what \"delete\" was asked for.\n\nWhat survives, deliberately: `event_outbox` rows already emitted (the wire is an\nappend-only record of what was reported, and deleting a connection must not rewrite\nhistory a SIEM already indexed), `posture_snapshot` (tenant history; its run\nreference is ON DELETE SET NULL by design), `app_catalog`, and the content-addressed\n`observation_sections`/`observation_entries`, which are per-tenant and shared across\nconnections.\n\nThe child rows are removed with explicit statements rather than by adding ON DELETE\nCASCADE in a migration. Postgres runs a referential cascade as an internal RI action\nthat bypasses row-level security; these run on the request's tenant-scoped session,\nso RLS constrains them the way it constrains every other write in this router.",
+        "description": "Remove a connection and everything collected through it. To keep what it collected, retire it.\n\n**Deleting a connection deletes its fleet.** Six of the eight foreign keys into\n`mdm_connections` already declare ON DELETE CASCADE \u2014 collections, runs and their\nlogs, observation spans, apertures, org units, change rows \u2014 so this has always\nbeen a history-destroying act, and `JamfOrgUnit`'s docstring says so outright. The\ntwo keys that did not were the accident, not the intent: `mdm_sync_state`'s plain\nFK turned every delete into a raw 500 the moment a connection had ever *started* a\nsync (`set_sync_status` writes that row before the first page is fetched), and\n`devices`' plain FK meant the ORM would have nullified the fleet instead \u2014\ndevice rows, apps, extension attributes and all, surviving forever attached to no\nconnection, in `/api/devices` but out of every `devices.*` posture key (#185).\n\nRefusing instead (409, \"delete its devices first\") was rejected because there is no\nendpoint that deletes a device: the instruction would name a step the operator\ncannot take. Keeping the fleet and dropping only the credentials is a different act\nwith its own route, `POST /{id}/retire`.\n\nWhat survives, deliberately: `event_outbox` rows already emitted (the wire is an\nappend-only record of what was reported, and deleting a connection must not rewrite\nhistory a SIEM already indexed), `posture_snapshot` (tenant history; its run\nreference is ON DELETE SET NULL by design), `app_catalog`, and the content-addressed\n`observation_sections`/`observation_entries`, which are per-tenant and shared across\nconnections.\n\nThe child rows are removed with explicit statements rather than by adding ON DELETE\nCASCADE in a migration. Postgres runs a referential cascade as an internal RI action\nthat bypasses row-level security; these run on the request's tenant-scoped session,\nso RLS constrains them the way it constrains every other write in this router.",
         "operationId": "delete_connection_api_mdm_connections__connection_id__delete",
         "parameters": [
           {
@@ -23604,7 +23640,7 @@
         ]
       },
       "patch": {
-        "description": "Partial update: a field absent is left as it is.\n\n`credentials` are merged field by field and can be rotated but never cleared \u2014 an\nexplicit null, or an empty value for any field, is refused (422); delete the\nconnection to remove them. `webhookSecret` and `loonsecioLicenseKey` are the optional\nsecrets: an explicit null clears either. Moving `baseUrl` requires re-entering the\nsecret credential fields, because a stored credential is only ever sent to the URL it\nwas saved against.",
+        "description": "Partial update: a field absent is left as it is.\n\n`credentials` are merged field by field and can be rotated but never cleared \u2014 an\nexplicit null, or an empty value for any field, is refused (422); retire the\nconnection to remove them. `webhookSecret` and `loonsecioLicenseKey` are the optional\nsecrets: an explicit null clears either. Moving `baseUrl` requires re-entering the\nsecret credential fields, because a stored credential is only ever sent to the URL it\nwas saved against.\n\nA retired connection holds no credentials. A full set of them reconnects it, and until\nthen it can be renamed but not made active.",
         "operationId": "update_connection_api_mdm_connections__connection_id__patch",
         "parameters": [
           {
@@ -23806,6 +23842,49 @@
           }
         },
         "summary": "Trigger Re Emit",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/api/mdm/connections/{connection_id}/retire": {
+      "post": {
+        "description": "Stop using a connection and keep everything it collected: the end of a move to another MDM.\n\nIts MDM is not contacted again, by schedule, by hand or by webhook. Its saved credentials, webhook secret and license\nkey are removed. Its Macs leave the fleet at once, out of every current list and count, with their pages, changes and\nhistory kept. Their open alerts and findings are closed as *left the fleet*, which does not say fixed. Nothing is sent\nto a destination: no Mac was found missing.\n\nRetiring a retired connection changes nothing. Giving it credentials again (`PATCH`) reconnects it, and its Macs are\nback in the fleet.",
+        "operationId": "retire_connection_api_mdm_connections__connection_id__retire_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MdmConnectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Connection",
         "tags": [
           "connections"
         ]

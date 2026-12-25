@@ -41,7 +41,7 @@ from app.mdm.device_refresh import DeviceRefreshError, refresh_device
 from app.mdm.jamf.contract import SUBJECT_COMPUTER
 from app.mdm.org_units import BUILDING, DEPARTMENT, OrgUnitNames, ids_for_name, load_names, name_for
 from app.models.schema import Device, DeviceExtensionAttribute, InstalledApp, MdmConnection, ObservationSpan, Run
-from app.observations.departure import gone_for_good, open_departures
+from app.observations.departure import gone_for_good, open_departures, retired_connections
 from app.observations.read import device_observation
 from app.schemas.catalog import CatalogTitleRef, VulnTitleUpdateOut
 from app.schemas.devices import (
@@ -165,16 +165,23 @@ async def _org_unit_where(db: AsyncSession, kind: str, column: ColumnElement[str
     return or_(tuple_(Device.mdm_connection_id, column).in_(pairs), by_id)
 
 
-def _stamped(out: _DeviceOutT, device: Device, names: OrgUnitNames, departed: Mapping[tuple[int, str], datetime]) -> _DeviceOutT:
+def _stamped(
+    out: _DeviceOutT,
+    device: Device,
+    names: OrgUnitNames,
+    departed: Mapping[tuple[int, str], datetime],
+    retired: Mapping[int, datetime],
+) -> _DeviceOutT:
     """Stamp the per-request lookups onto a serialized device: the resolved department and building,
-    and the census that first did not name this Mac (#183). One dict lookup each against tables of
-    tens of rows, rather than a join per device row."""
+    the census that first did not name this Mac (#183), and when its connection was retired. One dict
+    lookup each against tables of tens of rows, rather than a join per device row."""
     connection_id = device.mdm_connection_id
     return out.model_copy(
         update={
             "building": name_for(names, connection_id=connection_id, kind=BUILDING, external_id=device.building_id),
             "department": name_for(names, connection_id=connection_id, kind=DEPARTMENT, external_id=device.department_id),
             "departed_at": departed.get((connection_id, device.external_id)) if connection_id is not None else None,
+            "connection_retired_at": retired.get(connection_id) if connection_id is not None else None,
         }
     )
 
@@ -454,6 +461,7 @@ async def list_devices(
 
     names = await load_names(db)
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER)
+    retired = await retired_connections(db)
     # Nothing answering, no column: the rollup is not computed, the rows carry no `vulnApps`
     # and `corpusAsOf` is null, which is how the page knows there is no column to render
     # rather than a row of zeros to explain away (§4a).
@@ -464,7 +472,7 @@ async def list_devices(
         values = {device_id: display_values(answer) for device_id, answer in await db.execute(query)}
     return DeviceListResponse(
         items=[
-            _stamped(DeviceListItemOut.model_validate(device), device, names, departed).model_copy(
+            _stamped(DeviceListItemOut.model_validate(device), device, names, departed, retired).model_copy(
                 update={"vuln_apps": rollup.get(device.id), "attribute_values": values.get(device.id)}
             )
             for device in devices
@@ -708,7 +716,8 @@ async def get_device(device_id: int, db: AsyncSession = Depends(get_vuln_read_db
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
     departed = await open_departures(db, subject_kind=SUBJECT_COMPUTER)
-    detail = _stamped(DeviceDetailOut.model_validate(device), device, await load_names(db), departed)
+    retired = await retired_connections(db)
+    detail = _stamped(DeviceDetailOut.model_validate(device), device, await load_names(db), departed, retired)
     base_url = await db.scalar(select(MdmConnection.base_url).where(MdmConnection.id == device.mdm_connection_id))
     if device.mdm_provider == "jamf" and device.platform == "macos":
         detail.jamf_url = jamf_computer_url(base_url, device.external_id)
