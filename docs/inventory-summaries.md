@@ -8,6 +8,11 @@ The master switch and inference consent are both required. The 500-character pre
 sets tone and emphasis. It grants no tools or action authority. Encrypted secrets stay
 server-side. Settings and metrics are available in English and German.
 
+A manual choice, consent, the master switch and the saved card are checked again after a
+summary has waited for its turn, before anything is sent. If one of them has changed, the
+summary is dropped with its reason. A request already on its way cannot be recalled; its
+answer is discarded.
+
 **Automatic** becomes available for summaries when two saved private services qualify.
 Cards with the same resolved address and port count once. If only one service still
 qualifies, Automatic stays selected and can use that service. If none qualify, jobs that

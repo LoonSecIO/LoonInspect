@@ -370,6 +370,21 @@ async def _recheck(db, job, settings, held):
         raise _NoLongerEligible("configuration_changed")
 
 
+async def _recheck_manual(db, job):
+    """The manual choice this job was queued under still stands: the same questions, in the same order, as
+    the check after the answer."""
+    settings = await db.scalar(select(Settings))
+    if not await db.scalar(select(DataSharingSettings.ai_inference)):
+        raise _NoLongerEligible("consent_missing")
+    if not settings or not settings.enabled or not await ai_features_enabled(db):
+        raise _NoLongerEligible("disabled")
+    if settings.automatic or config_key(settings, await saved_config(db, Provider(settings.provider))) != job.config_key:
+        raise _NoLongerEligible("configuration_changed")
+    # The call's own time limit stands still while a Mac sleeps. The deadline does not.
+    if now() >= as_utc(job.expires_at):
+        raise _NoLongerEligible("expired")
+
+
 async def _only_its_name_was_down(db, job):
     """A pinned retry whose card is unedited, but whose name did not resolve a moment ago. That is an outage to
     wait out: calling it a changed setting would send the administrator to look for an edit nobody made."""
@@ -592,6 +607,8 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
             await _hold(fresh, job.id, lease, lock=False)
             if target:
                 await _recheck(fresh, job, await fresh.scalar(select(Settings)), target)
+            else:
+                await _recheck_manual(fresh, job)
 
     switched = False
     while True:
@@ -612,7 +629,6 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                     carries_key=bool(config.api_key_encrypted),
                 )
 
-            guard = {"before_send": before_send} if target else {}
             pinned = {"connect_ip": target.connect_ip} if target else {}
             selection = await select_model(
                 db,
@@ -624,7 +640,12 @@ async def _exchange(db, job, settings, target, config, clock, alternative, answe
                 host=host,
                 key=config.api_key_encrypted,
                 transport=transport,
-                **({"gate_at_admission": True, "report_refusal": True, **pinned, **guard} if target else {}),
+                gate_at_admission=True,
+                before_send=before_send,
+                # A manual card's discovery keeps its place in the queue. Behind people's calls it could
+                # outwait its five seconds, and without a fallback model that fails the summary for good.
+                background=target is not None,
+                **({"report_refusal": True, **pinned} if target else {}),
             )
             await _hold(db, job_id, lease)
             # Discovery sends no inventory. Don't immediately dial the same
