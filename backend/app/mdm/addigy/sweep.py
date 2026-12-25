@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -266,7 +267,9 @@ async def _ask_for_the_unlisted(
     await db.commit()  # the reads below can take minutes, and no transaction waits on Addigy
     present = in_a_row = 0
     failures: list[tuple[str, str]] = []
-    for agent_id in unlisted[:_UNLISTED_ASKED_AT_MOST]:
+    # A new order each sweep, as for Jamf (#1376). In a fixed one, a few Macs Addigy always fails on would end every sweep's
+    # asking at the same place, and a deleted Mac behind them would stay listed for good.
+    for agent_id in random.sample(unlisted, min(len(unlisted), _UNLISTED_ASKED_AT_MOST)):
         note_progress()
         if run is not None:
             await beat(db, run)  # a mass deletion is a long run of these, and a silent run reads as a dead one

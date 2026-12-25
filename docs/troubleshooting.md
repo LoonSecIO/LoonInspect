@@ -2644,7 +2644,8 @@ change history stay, and **Show departed** in the filter bar (`includeDeparted=t
      the line says why. *Because a sweep asks for at most 500*: many computers left Jamf at once, and
      each sweep departs up to 500 more. Run the collection again to go on now, or let its schedule do
      it. *Because it stopped after 3 reads in a row had no usable answer*: the *Could not be checked*
-     line above it says what was wrong.
+     line above it says what was wrong. Each sweep asks in a new order, so computers Jamf always fails
+     on do not keep the others from being asked for.
    - *device census: …; N Macs on record that Jamf neither returned nor said are gone counted as
      present, not departed* → the total the last two lines left present (`unconfirmed`). With
      neither of those lines on the run, a webhook recorded the Mac while the sweep was closing, and
@@ -7641,7 +7642,8 @@ row on **Settings › Connections**, then the run's log: **Sync now**, then **Mo
      none. The line names the first one's agent ID, the reason and what to check. The next sweep asks again.
    - *Not asked for: N Macs …, because a sweep asks for at most 500* → many Macs left Addigy at once, and each sweep settles
      up to 500 more. *Because it stopped after 3 answers in a row were no use* → the *Could not be checked* line above it
-     says what was wrong.
+     says what was wrong. Each sweep asks in a new order, so Macs Addigy always fails on do not keep the others from being
+     asked for.
    - *device census refused: …* → Addigy's list came back empty or named under half the Macs on record, so nobody is counted
      as gone and none is asked for. Check in Addigy that the Macs are still there, then use **Sync now**.
 8. ***N devices of another organization, and none was recorded*** → Addigy returned rows this connection does not

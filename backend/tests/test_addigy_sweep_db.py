@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -475,8 +476,10 @@ async def test_asking_for_missing_macs_has_an_end(preview, monkeypatch, why) -> 
     answer = preview.fake.handler
     preview.fake.handler = lambda request: (seen.append(request.content), answer(request))[1]
     run = await preview.sweep()
-    assert run.status == "succeeded" and sum(b"filters" in body for body in seen) == asked
-    assert len(await preview.rows(s.SubjectDeparture)) == departed
+    asked_for = [json.loads(body)["query"]["filters"][0]["value"] for body in seen if b"filters" in body]
+    assert run.status == "succeeded" and len(set(asked_for)) == len(asked_for) == asked
+    left = sorted(row.subject_id for row in await preview.rows(s.SubjectDeparture))
+    assert left == sorted(asked_for)[:departed], "Addigy's answer departs a Mac; not having been asked for does not"
     (line,) = [line for line in await preview.said(run) if line.startswith("Not asked for:")]
     assert f"{5 - asked} Macs" in line and why in line
     # The rest are not lost: a sweep that may ask again settles them.
@@ -484,6 +487,33 @@ async def test_asking_for_missing_macs_has_an_end(preview, monkeypatch, why) -> 
     monkeypatch.setattr(sweep_module, "_UNLISTED_ASKED_AT_MOST", 500)
     await preview.sweep()
     assert len(await preview.rows(s.SubjectDeparture)) == 5
+
+
+async def test_macs_addigy_always_fails_on_do_not_hold_back_the_rest(preview, monkeypatch) -> None:
+    """Enough Macs to end the asking fail on every sweep, and their agent IDs sort first. Asked in that order each time, the
+    deleted Mac behind them would never be asked for and would stay listed for good."""
+    from app.mdm.addigy import sweep as sweep_module
+
+    for number in range(2, 14):
+        preview.fake.add_mac(number)
+    await preview.sweep()
+    missing = sorted(mac["agentid"] for mac in preview.fake.devices)[:6]
+    failing, deleted = missing[:-1], missing[-1]
+    assert len(failing) > sweep_module._UNLISTED_FAILURES_IN_A_ROW
+    preview.fake.devices = [mac for mac in preview.fake.devices if mac["agentid"] not in missing]
+    real = preview.fake.handler
+
+    def some_always_fail(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500) if any(agent.encode() in request.content for agent in failing) else real(request)
+
+    preview.fake.handler = some_always_fail
+    monkeypatch.setattr(sweep_module, "random", random.Random(0))
+    for _ in range(12):
+        run = await preview.sweep()
+        assert run.status == "succeeded", run.error
+        if left := await preview.rows(s.SubjectDeparture):
+            break
+    assert [row.subject_id for row in left] == [deleted], "and not one of those Addigy never answered for"
 
 
 async def test_a_throttle_while_asking_for_a_missing_mac_stops_at_once(preview) -> None:
