@@ -344,7 +344,8 @@ leaves exactly one process running any of these loops.
 The Jamf client's fetch surface (`client.py`) has grown since this was first surveyed —
 when this doc was written it was exactly one method, `fetch_devices()`. Now:
 `iter_computers()` pages `/api/v4/computers-inventory` with pages in flight,
-`fetch_computer_detail()` pulls one device's inventory by id (the webhook path), and
+`fetch_computer_detail()` pulls one device's inventory by id (the webhook path, and a
+sweep's question about a Mac on record that no page named, #1345), and
 `fetch_smart_groups()` fetches smart-group *definitions* from
 `/api/v3/computer-groups/smart-groups` — riding along with the device sweep, and
 observed *before* its device loop, so a membership change is judged against this

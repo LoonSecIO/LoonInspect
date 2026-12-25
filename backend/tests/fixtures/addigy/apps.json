@@ -1,0 +1,92 @@
+[
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "io.loonsec.looninspect",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "LoonInspect copy",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "1.3.0",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "1.3.0"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "com.apple.findmy",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "Find My",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "5.0",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "5.0"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "io.loonsec.looninspect",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "LoonInspect",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "1.7.0",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "1.7.0"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "com.apple.Safari",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "Safari",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "27.2",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "27.2"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "com.apple.Terminal",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "Terminal",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "2.15",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "2.15"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "com.apple.VoiceMemos",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "Voice Memos",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "4.0",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "4.0"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "org.wireshark.Wireshark",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "Wireshark",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "4.2.0",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": "4.2.0"
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "liquiddetectiond",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": ""
+ },
+ {
+  "agent_id": "aaaaaaaa-0001-4000-8000-000000000001",
+  "identifier": "auditor",
+  "last_updated": "2026-12-24T20:05:25.264Z",
+  "name": "auditor",
+  "orgid": "0f0f0f0f-1111-4222-8333-444444444444",
+  "short_version": "",
+  "udid": "BBBBBBBB-0001-4000-8000-000000000001",
+  "version": ""
+ }
+]

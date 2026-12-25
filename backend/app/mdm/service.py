@@ -59,6 +59,7 @@ from app.core.vuln import loaded_corpus
 from app.core.vuln_answer import stored_corpus
 from app.core.vuln_library import read_tenant_tier
 from app.core.wire import ENVELOPE, envelope, instance_label
+from app.core.wire_vocabulary import DEVICE_ID_KEYS
 from app.mdm.census import _log_collapsed_departures, _reconcile_departures, _reconcile_device_census
 from app.mdm.concurrency import IngestBusy, lock_device
 from app.mdm.credentials import CredentialUnusable
@@ -505,7 +506,7 @@ async def _stream_jamf_fleet(
     """The streaming device loop: one Jamf sweep, paged through and committed device by device.
 
     Captures the read aperture, reads the org-unit catalogs and — unless the collection asked for
-    devices only — the group and extension-attribute definitions, then streams `iter_computers`
+    devices only — the group and extension-attribute definitions, then streams every computer
     into `ingest_computer` one record at a time. A 40,000-device tenant is therefore never held in
     memory, and a failure on device 30,000 leaves 29,999 recorded. Failures are absorbed up to
     `sweep_failures_allowed` and then stop the sweep with `SweepFailureThresholdExceeded`.
@@ -590,8 +591,15 @@ async def _stream_jamf_fleet(
         # The collection's override wins, then the connection's setting, then the
         # default — the collection knows its sections, the connection its worst case.
         effective_page_size = page_size or connection.sweep_page_size or DEFAULT_SWEEP_PAGE_SIZE
-        async for raw in client.iter_computers(
-            http, sections, rsql_filter=selector, page_size=effective_page_size, inventory_version=inventory_version
+        async for raw in returned.every_computer(
+            db,
+            connection,
+            client,
+            http,
+            selector=selector,
+            page_size=effective_page_size,
+            inventory_version=inventory_version,
+            run=run,
         ):
             note_progress()
             device_count += 1
@@ -689,6 +697,7 @@ async def _stream_jamf_fleet(
         if run is not None:
             await _log_collapsed_departures(db, run, collapsed)
             await log_unanswered(db, run, returned.unanswered)
+            await returned.log_unlisted(db, run)
             if client.adaptive.changes:
                 await run_log(db, run, "warning", "throttled: sweep width reduced", reductions=client.adaptive.changes)
             if throttle:
@@ -714,6 +723,7 @@ async def _stream_jamf_fleet(
             observed_lineage=returned.lineage,
             selector=selector,
             devices_failed=devices_failed,
+            confirmed_gone=returned.unlisted.gone,
         )
 
     await sync_state(db, connection)
@@ -1075,7 +1085,8 @@ def _device_meta(existing: Device) -> dict[str, object]:
         # Jamf's own primary key, and the half of a deep link that cannot be
         # reconstructed. Emitted as the stored string, not coerced to an int: Splunk
         # searches both identically, and a sibling MDM's id need not be numeric.
-        "jamfProID": existing.external_id,
+        # An Addigy Mac's goes under a key of its own (`DEVICE_ID_KEYS`), and this one is then absent.
+        DEVICE_ID_KEYS[existing.mdm_provider]: existing.external_id,
         # The cross-tool identity. Every other sourcetype in a customer's Splunk — EDR,
         # DHCP, VPN, identity — keys on the hostname and none of them know a serial.
         "hostName": existing.hostname or None,
@@ -1346,7 +1357,12 @@ async def process_sync(
     # The envelope rides on each payload and is lifted off again at delivery
     # (app.core.wire) — `_build_body` can reach neither the run nor the connection, so
     # this is the only moment `source` and the occurrence time are both in hand.
-    hints = envelope(occurred_at=occurred_at, host=existing.hostname, source=instance_label(connection.base_url))
+    hints = envelope(
+        occurred_at=occurred_at,
+        host=existing.hostname,
+        source=instance_label(connection.base_url),
+        vendor=connection.provider,
+    )
 
     # The snapshot, first and unconditionally (#241). Enqueued in the same transaction as
     # the ledger write above and the row updates, before the delta's early return below,

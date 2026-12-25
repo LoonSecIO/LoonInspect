@@ -99,3 +99,50 @@ def test_the_opt_in_is_read_from_a_dotenv_in_the_working_directory(monkeypatch, 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ALLOW_INSECURE_MDM_BASE_URL", raising=False)
     assert Settings().allow_insecure_mdm_base_url is bool(line)
+
+
+def _addigy(base_url: str) -> SimpleNamespace:
+    row = _row(base_url)
+    row.provider = "addigy"
+    row.credentials_encrypted = json.dumps({"organization_id": "an-organization", "api_token": "not-a-real-token"})
+    return row
+
+
+@pytest.mark.parametrize(
+    ("url", "because"),
+    [
+        ("http://api.addigy.com", "Addigy's API token goes out with every request"),
+        ("HTTP://api.addigy.com", "Addigy's API token goes out with every request"),
+        ("https://169.254.169.254", "link-local"),
+        ("https://localhost:8443", "loopback name"),
+    ],
+)
+def test_security_an_addigy_connection_is_held_to_the_same_rule_in_its_own_words(url: str, because: str) -> None:
+    from app.mdm.addigy.connection import client_for_run
+
+    with pytest.raises(CredentialUnusable) as refused:
+        client_for_run(_addigy(url))
+    said = str(refused.value)
+    assert because in said and '"lab"' in said and "nothing is sent to Addigy" in said
+    assert "Jamf" not in said and "client secret" not in said and "not-a-real-token" not in said
+
+
+def test_an_addigy_connection_a_save_would_accept_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.mdm.addigy.connection import client_for_run
+
+    def no_lookup(*_args, **_kwargs):
+        raise AssertionError("a run never waits for the resolver")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_lookup)
+    assert client_for_run(_addigy("https://api.addigy.com")).host == "api.addigy.com"
+    monkeypatch.setattr(settings, "allow_insecure_mdm_base_url", True)
+    assert client_for_run(_addigy("http://lab.example.com")).host == "lab.example.com"
+
+
+def test_the_runbook_quotes_addigys_refusal() -> None:
+    from pathlib import Path
+
+    from app.mdm.addigy.connection import HTTP_REFUSED
+
+    runbook = " ".join((Path(__file__).parents[2] / "docs" / "troubleshooting.md").read_text().split())
+    assert HTTP_REFUSED.split(" Set ")[0] in runbook and "nothing is sent to Addigy" in runbook

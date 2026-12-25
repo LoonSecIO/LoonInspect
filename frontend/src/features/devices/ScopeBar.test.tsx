@@ -64,7 +64,7 @@ it("pages a near-limit Unicode link unchanged, then restores Show departed and t
   visit(new URLSearchParams({ deviceScope: raw, includeDeparted: "true" }), <DevicesPage />);
   await screen.findByText("51 matching Macs");
   expect(screen.getByText("connection 1")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Remove condition Jamf group connection ٧ is 12" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove condition Group connection ٧ is 12" })).toBeTruthy();
   expect(request().get("deviceScope")).toBe(raw);
   click("Next");
   await waitFor(() => expect(request().get("page")).toBe("2"));
@@ -74,7 +74,7 @@ it("pages a near-limit Unicode link unchanged, then restores Show departed and t
   expect(departed.disabled).toBe(true);
   expect(departed.checked).toBe(false);
   expect(document.getElementById(departed.getAttribute("aria-describedby")!)?.textContent).toBe("A device scope includes current Macs only. Clear the scope to use Show departed.");
-  click("Remove condition Jamf group connection ٧ is 12");
+  click("Remove condition Group connection ٧ is 12");
   await waitFor(() => expect(JSON.parse(request().get("deviceScope")!).rules).toHaveLength(19));
   expect(Array.from(request().get("deviceScope")!).length).toBeLessThanOrEqual(12000);
   vi.mocked(apiRequest).mockResolvedValue({ items: [], total: 0 });

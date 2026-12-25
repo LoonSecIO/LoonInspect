@@ -2,23 +2,36 @@
 
 app.mdm.service's device sweep and catalog refresh call these, and app.mdm.jamf.computer for one computer. They hold what
 only Jamf Pro has: the collection settings an aperture records, the filter and API version of a recent-activity read,
-which Macs a page returned and under which ids, a list section Jamf answered without, and the two catalogs behind a
-record's department and building ids. The run, its failure accounting and the ledger stay with the callers.
+which Macs a page returned and under which ids, the Macs on record that no page named, a list section Jamf answered
+without, and the two catalogs behind a record's department and building ids. The run, its failure accounting and the
+ledger stay with the callers.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.runs import beat
 from app.core.runs import log as run_log
 from app.mdm.jamf import contract as jamf_contract
 from app.mdm.jamf.client import JamfClient
 from app.mdm.jamf.contract import V0_SECTIONS, Aperture, build_aperture
+from app.mdm.jamf.errors import JamfSignInError, computer_read_error
 from app.mdm.org_units import BUILDING, DEPARTMENT, record_org_units
 from app.models.schema import MdmConnection, Run
+from app.observations.contract import SUBJECT_COMPUTER
+from app.observations.departure import absent_from
+
+# The most Macs one sweep asks Jamf for by ID because its pages did not name them (#1345), so a mass deletion does not
+# become a read per computer deleted. The smart groups of a large tenant already cost a sweep hundreds of reads. The rest
+# count as present and the next sweep goes on with them, so a larger deletion departs over several sweeps.
+UNLISTED_ASKED_AT_MOST = 500
+# Reads in a row without a usable answer, each already retried by the client, that end the asking: Jamf is not answering.
+UNLISTED_FAILURES_IN_A_ROW = 3
 
 
 async def capture_aperture(
@@ -87,6 +100,18 @@ async def _log_aperture(db: AsyncSession, run: Run, aperture_digest: str, sectio
         )
 
 
+@dataclass
+class UnlistedComputers:
+    """The Macs on record that a sweep's pages did not name, and what Jamf said when asked for each by its ID (#1345)."""
+
+    total: int = 0
+    asked: int = 0
+    gone: set[str] = field(default_factory=set)  # Jamf's 404: the only ones the census may depart
+    failed: int = 0
+    first_failure: tuple[str, str] = ("", "")  # Jamf ID, and why its read was no use
+    gave_up: bool = False
+
+
 class ReturnedComputers:
     """Which Macs Jamf returned to one sweep, noted before each is recorded: the census's evidence (#183)."""
 
@@ -98,6 +123,7 @@ class ReturnedComputers:
         # `hardware`: "a fleet with no serials" and "none were asked for" are different facts.
         self.lineage: dict[tuple[str, str], str] | None = {} if "hardware" in sections else None
         self.unanswered: dict[str, tuple[int, str]] = {}  # section -> computers answered without it, first Jamf ID (#1265)
+        self.unlisted = UnlistedComputers()
 
     def note(self, raw: Mapping) -> tuple[object, object]:
         """Count this record in; return its Jamf ID and serial number, as Jamf wrote them, for the run's own lines."""
@@ -109,6 +135,110 @@ class ReturnedComputers:
                 self.lineage[(str(serial), str(raw["udid"]))] = str(jamf_id)
         note_unanswered(self.unanswered, raw, self.sections)
         return jamf_id, serial
+
+    async def every_computer(
+        self,
+        db: AsyncSession,
+        connection: MdmConnection,
+        client: JamfClient,
+        http: httpx.AsyncClient,
+        *,
+        selector: str | None,
+        page_size: int,
+        inventory_version: int,
+        run: Run | None,
+    ) -> AsyncIterator[dict]:
+        """Each computer Jamf's pages name, then each one on record that they did not name and Jamf still has (#1345).
+
+        The pages are read by position. A computer deleted from a page already read moves every later row up by one, and
+        one that is still there lands on no page; a Mac a webhook records after the last page is on none either. So a
+        missing row is a question, asked by ID, and only Jamf's 404 answers that the computer is gone. The caller notes
+        each record before it asks for the next. A sweep with a selector takes no census and asks for nobody."""
+        async for raw in client.iter_computers(
+            http, self.sections, rsql_filter=selector, page_size=page_size, inventory_version=inventory_version
+        ):
+            yield raw
+        if selector is not None:
+            return
+        missing = await absent_from(db, connection_id=connection.id, subject_kind=SUBJECT_COMPUTER, listed=self.ids)
+        await db.commit()  # the reads below can take minutes, and no transaction waits on Jamf
+        unlisted, failures = self.unlisted, 0
+        unlisted.total = len(missing)
+        for jamf_id in missing[:UNLISTED_ASKED_AT_MOST]:
+            if run is not None:
+                await beat(db, run)
+            unlisted.asked += 1
+            try:
+                raw = await client.fetch_computer_detail(http, jamf_id)
+            except JamfSignInError:
+                raise
+            except (httpx.HTTPError, ValueError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
+                    unlisted.gone.add(jamf_id)
+                    failures = 0
+                    continue
+                unlisted.failed += 1
+                if unlisted.failed == 1:
+                    unlisted.first_failure = (jamf_id, computer_read_error(exc) or str(exc))
+                failures += 1
+                if failures == UNLISTED_FAILURES_IN_A_ROW:
+                    unlisted.gave_up = True
+                    return
+            else:
+                failures = 0
+                yield raw
+
+    async def log_unlisted(self, db: AsyncSession, run: Run) -> None:
+        """What became of the Macs on record that the pages did not name (#1345): the count, then what could not be
+        checked and what was not asked, each with the next check. Nothing when the pages named every one."""
+        unlisted = self.unlisted
+        if not unlisted.total:
+            return
+        not_asked = unlisted.total - unlisted.asked
+        present = unlisted.asked - len(unlisted.gone) - unlisted.failed
+        await run_log(
+            db,
+            run,
+            "info",
+            f"Jamf's inventory pages did not name {_macs(unlisted.total)} on record, so this sweep asked Jamf for "
+            f"{unlisted.asked} by Jamf ID: {len(unlisted.gone)} no longer in Jamf, {present} still there and read that way",
+            unlisted=unlisted.total,
+            asked=unlisted.asked,
+            gone=len(unlisted.gone),
+            present=present,
+            failed=unlisted.failed,
+            notAsked=not_asked,
+        )
+        if unlisted.failed:
+            jamf_id, why = unlisted.first_failure
+            await run_log(
+                db,
+                run,
+                "warning",
+                f"Could not be checked: {_macs(unlisted.failed)} that Jamf's inventory pages did not name. Counted as "
+                "present, not departed. The next device sweep with an empty Selector asks again. The first was Jamf ID "
+                f"{jamf_id}: {why}",
+                jamfId=jamf_id,
+            )
+        if not_asked:
+            why = (
+                f"it stopped after {UNLISTED_FAILURES_IN_A_ROW} reads in a row had no usable answer"
+                if unlisted.gave_up
+                else f"a sweep asks for at most {UNLISTED_ASKED_AT_MOST}"
+            )
+            await run_log(
+                db,
+                run,
+                "warning",
+                f"Not asked for: {_macs(not_asked)} that Jamf's inventory pages did not name, because {why}. Counted as "
+                "present, not departed. The next device sweep with an empty Selector goes on; run that collection again to "
+                "go on now (troubleshooting.md §16 step 1).",
+                notAsked=not_asked,
+            )
+
+
+def _macs(count: int) -> str:
+    return f"{count} Mac{'' if count == 1 else 's'}"
 
 
 async def _refresh_org_units(

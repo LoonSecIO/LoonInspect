@@ -157,7 +157,9 @@ async def sign_in_tick() -> None:
     for tenant_id in await operational_tenant_ids():
         keep: set[int] = set()
         async with tenant_job(tenant_id) as db:
-            connections = (await db.execute(select(MdmConnection).where(MdmConnection.is_active.is_(True)))).scalars().all()
+            # Jamf's sign-in only: an Addigy token is sent with each request, so there is nothing to hold.
+            jamf = select(MdmConnection).where(MdmConnection.is_active.is_(True), MdmConnection.provider == "jamf")
+            connections = (await db.execute(jamf)).scalars().all()
             for connection in connections:
                 if connection.token_cache_mode == MODE_NO_CACHE:
                     continue
