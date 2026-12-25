@@ -11,6 +11,7 @@ import { PERMISSIONS } from "@/features/auth/types";
 import { listDestinations } from "@/features/destinations/api";
 import type { Destination } from "@/features/destinations/types";
 import { deleteConnection, listConnections, listSyncStatus, reEmitConnection, retireConnection, syncConnection } from "@/features/mdm/api";
+import { mdmName } from "@/features/mdm/provider";
 import type { MdmConnection, MdmSyncStatus } from "@/features/mdm/types";
 import { useLocale } from "@/i18n/LocaleContext";
 
@@ -270,9 +271,25 @@ export function ConnectionsPage() {
                       {connection.credentialProblem}
                     </p>
                   )}
+                  {/* The preview's own switch, off on this server (#1228): the row says why nothing runs. */}
+                  {connection.unavailableReason && (
+                    <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                      <span className="font-medium">{t.settings.unavailable}</span> {connection.unavailableReason}
+                    </p>
+                  )}
                 </td>
-                <td className="px-4 py-2">{connection.provider}</td>
-                <td className="px-4 py-2">{connection.baseUrl}</td>
+                <td className="px-4 py-2">
+                  {mdmName(connection.provider)}
+                  {connection.provider === "addigy" && (
+                    <span className="ml-2 rounded border px-1.5 py-0.5 text-xs text-muted-foreground">{t.settings.preview}</span>
+                  )}
+                </td>
+                <td className="px-4 py-2">
+                  {connection.baseUrl}
+                  {connection.organizationId && (
+                    <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{t.settings.organization(connection.organizationId)}</p>
+                  )}
+                </td>
                 <td className="px-4 py-2">{connection.patchManagementProvider}</td>
                 <td className="px-4 py-2">
                   {connection.retiredAt
@@ -333,7 +350,8 @@ export function ConnectionsPage() {
                           disabled={
                             syncingId === connection.id ||
                             syncStatuses[connection.id]?.status === "syncing" ||
-                            !connection.isActive
+                            !connection.isActive ||
+                            Boolean(connection.unavailableReason)
                           }
                           onClick={() => handleSync(connection.id)}
                         >
@@ -358,8 +376,9 @@ export function ConnectionsPage() {
                         </Button>
                       )}
                       {/* A link, not a download (#536): the report is a page now, Download is on it, and the
-                          link carries this row's connection so the page opens on the one that was clicked. */}
-                      {canAudit && (
+                          link carries this row's connection so the page opens on the one that was clicked. The
+                          report's rules describe Jamf's own reporting, so only a Jamf row has one. */}
+                      {canAudit && connection.provider === "jamf" && (
                         <Link to={`/posture/compliance?connectionID=${connection.id}`} className="inline-flex h-9 items-center rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent hover:text-accent-foreground">
                           <FileText className="mr-1 h-3 w-3" />{t.settings.evidenceReport}
                         </Link>
@@ -395,7 +414,7 @@ export function ConnectionsPage() {
                   <td className="px-4 pb-3" colSpan={7}>
                     <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-sm">
                       <p className="font-medium">{t.settings.reEmitTitle}</p>
-                      <p className="text-muted-foreground">{t.settings.reEmitHelp(devices, megabytes)}</p>
+                      <p className="text-muted-foreground">{t.settings.reEmitHelp(mdmName(connection.provider), devices, megabytes)}</p>
                       <label className="flex flex-wrap items-center gap-2">
                         <span>{t.settings.reEmitDestination}</span>
                         <select
@@ -453,10 +472,10 @@ export function ConnectionsPage() {
         </table>
       </div>
 
-      {/* What each Jamf connection collects, and when (#27). The connection holds
+      {/* What each connection collects, and when (#27). The connection holds
           credentials; the pulls live here. */}
       {connections
-        .filter((connection) => connection.provider === "jamf" && !connection.retiredAt)
+        .filter((connection) => !connection.retiredAt)
         .map((connection) => (
           <CollectionsPanel
             key={connection.id}

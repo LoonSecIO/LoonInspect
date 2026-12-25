@@ -26,6 +26,7 @@ import { ObservationBlock } from "@/features/devices/ObservationBlock";
 import type { DeviceDetail, ExtensionAttribute } from "@/features/devices/types";
 import { AssessmentCell, CorpusBanner } from "@/features/vulnerabilities/AppAssessment";
 import { rollUpDeviceApps } from "@/features/vulnerabilities/deviceRollup";
+import { mdmName } from "@/features/mdm/provider";
 import { useLocale, type Locale } from "@/i18n/LocaleContext";
 import type { Translations } from "@/i18n/en";
 
@@ -222,6 +223,8 @@ function DevicePageContent() {
     );
   }
 
+  // Whose words these are: a Mac's page names the MDM that reported it.
+  const mdm = mdmName(device.mdmProvider);
   const filteredAttributes = device.extensionAttributes.filter((ea) =>
     `${ea.name ?? ""} ${ea.definitionId} ${ea.values.join(" ")}`.toLowerCase().includes(eaFilter.toLowerCase())
   );
@@ -252,10 +255,10 @@ function DevicePageContent() {
           {device.serialNumber} ·{" "}
           {device.jamfUrl ? (
             <ExternalLink href={device.jamfUrl}>
-              {td.jamfComputer(device.externalId)}
+              {td.computer(mdm, device.externalId)}
             </ExternalLink>
           ) : (
-            td.jamfComputer(device.externalId)
+            td.computer(mdm, device.externalId)
           )}
         </p>
         {canSync &&
@@ -294,15 +297,15 @@ function DevicePageContent() {
           {td.departure.retired(new Date(device.connectionRetiredAt).toLocaleDateString(locale))}
         </p>
       ) : (
-        <DepartureNote departedAt={device.departedAt} td={td} locale={locale} />
+        <DepartureNote departedAt={device.departedAt} mdm={mdm} td={td} locale={locale} />
       )}
 
       {/* Four clocks, each labelled with whose clock it is. Stale data misread as current
           is the fastest route to a wrong conclusion, so this is the first band. A null
           renders its sentence, never a dash. */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Clock label={td.clocks.inventory} value={formatInstant(device.lastInventoryAt)} none={td.clocks.inventoryNone} />
-        <Clock label={td.clocks.checkIn} value={formatInstant(device.lastCheckIn)} none={td.clocks.checkInNone} />
+        <Clock label={td.clocks.inventory(mdm)} value={formatInstant(device.lastInventoryAt)} none={td.clocks.inventoryNone(mdm)} />
+        <Clock label={td.clocks.checkIn(mdm)} value={formatInstant(device.lastCheckIn)} none={td.clocks.checkInNone(mdm)} />
         <Clock label={td.clocks.seen} value={formatInstant(device.lastSeenAt)} none={td.clocks.seenNone} />
         <Clock label={td.clocks.findings} value={formatInstant(device.findingsReconciledAt)} none={td.clocks.findingsNone} />
       </div>
@@ -411,7 +414,7 @@ function DevicePageContent() {
           <details className="text-sm">
             <summary className="cursor-pointer">{td.eas.columns}</summary>
             <div className="flex flex-wrap gap-3 py-2">
-              {([['id', 'ID'], ['source', td.eas.colSource], ['enabled', td.eas.colEnabled]] as const).map(([key, label]) => (
+              {([['id', 'ID'], ['source', td.eas.colSource], ['enabled', td.eas.colEnabled(mdm)]] as const).map(([key, label]) => (
                 <label key={key} className="flex items-center gap-1">
                   <input type="checkbox" checked={eaColumns[key]} onChange={(event) => setEaColumns((held) => ({...held, [key]: event.target.checked}))} />
                   {label}
@@ -428,7 +431,7 @@ function DevicePageContent() {
                 <th className="px-4 py-2 font-medium">{td.eas.colValues}</th>
                 {eaColumns.id && <th className="px-4 py-2 font-medium">ID</th>}
                 {eaColumns.source && <th className="px-4 py-2 font-medium">{td.eas.colSource}</th>}
-                {eaColumns.enabled && <th className="px-4 py-2 font-medium">{td.eas.colEnabled}</th>}
+                {eaColumns.enabled && <th className="px-4 py-2 font-medium">{td.eas.colEnabled(mdm)}</th>}
               </tr>
             </thead>
             <tbody>
@@ -502,7 +505,7 @@ function DevicePageContent() {
                     <ExplainRow target={{ kind: "change", subject: { changeId: row.id } }} key={row.id} className="border-b align-top last:border-0">{ask => <>
                       <td
                         className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground"
-                        title={td.changes.observedTitle(new Date(row.observedAt).toLocaleString(locale))}
+                        title={td.changes.observedTitle(mdm, new Date(row.observedAt).toLocaleString(locale))}
                       >
                         {new Date(row.collectedAt).toLocaleString(locale)}
                       {ask}</td>
@@ -556,7 +559,7 @@ function DevicePageContent() {
 /** "Not returned by Jamf since ⟨date⟩; leaves the fleet on ⟨date⟩" — the tail on the page it is about
  *  (#475), above the clocks. Nothing for the Macs Jamf still returns; past the tail the sentence
  *  changes rather than going, because this page is reachable by id whatever the list answers. */
-function DepartureNote({ departedAt, td, locale }: { departedAt: string | null; td: Translations["devices"]["detail"]; locale: Locale }) {
+function DepartureNote({ departedAt, mdm, td, locale }: { departedAt: string | null; mdm: string; td: Translations["devices"]["detail"]; locale: Locale }) {
   const state = departureState(departedAt, new Date());
   if (departedAt === null || state === "present") return null;
   // An instant this page cannot read is no sentence it can write — both halves are dates, and
@@ -567,7 +570,7 @@ function DepartureNote({ departedAt, td, locale }: { departedAt: string | null; 
   const leaves = leavesTheFleetAt(departedAt).toLocaleDateString(locale);
   return (
     <p className="rounded-lg border border-dashed px-4 py-3 text-sm">
-      {state === "left" ? td.departure.left(since) : td.departure.inTail(since, leaves)}
+      {state === "left" ? td.departure.left(mdm, since) : td.departure.inTail(mdm, since, leaves)}
     </p>
   );
 }
@@ -584,21 +587,23 @@ function Clock({ label, value, none }: { label: string; value: string | null; no
 /** The id-vs-name distinction the endpoint deliberately carries: the id is what Jamf put
  *  on the device, the name is resolved from the connection's catalog and is null until
  *  that catalog has been read — never the id in disguise. */
-function orgUnit(name: string | null, id: string | null, td: Translations["devices"]["detail"]): string {
+function orgUnit(name: string | null, id: string | null, absent: string, td: Translations["devices"]["detail"]): string {
   if (name) return name;
   if (id) return td.placement.nameNotRead(id);
-  return td.placement.notSet;
+  return absent;
 }
 
 function Placement({ device, td, t }: { device: DeviceDetail; td: Translations["devices"]["detail"]; t: Translations }) {
   const yesNo = (value: boolean | null) => (value === null ? td.placement.notRead : value ? t.devices.yes : t.devices.no);
+  // None of the three is read from Addigy, so for its Macs they are not read rather than not set.
+  const absent = device.mdmProvider === "jamf" ? td.placement.notSet(mdmName(device.mdmProvider)) : td.placement.notRead;
   const facts: [string, string, string][] = [
     ["field:general.remoteManagement.managed", td.placement.managed, yesNo(device.managed)],
     ["field:general.supervised", td.placement.supervised, yesNo(device.supervised)],
     ["field:operating_system.version", td.placement.osVersion, device.osVersion ?? td.placement.notRead],
-    ["field:general.site.id", td.placement.site, device.site ?? td.placement.notSet],
-    ["field:user_and_location.buildingId", td.placement.building, orgUnit(device.building, device.buildingId, td)],
-    ["field:user_and_location.departmentId", td.placement.department, orgUnit(device.department, device.departmentId, td)]
+    ["field:general.site.id", td.placement.site, device.site ?? absent],
+    ["field:user_and_location.buildingId", td.placement.building, orgUnit(device.building, device.buildingId, absent, td)],
+    ["field:user_and_location.departmentId", td.placement.department, orgUnit(device.department, device.departmentId, absent, td)]
   ];
   return (
     <section className="space-y-2">
@@ -631,7 +636,7 @@ function ExtensionAttributeRow({ ea, td, columns, device }: { device: DeviceDeta
       {columns.source && <td className="px-4 py-2 font-mono text-xs text-muted-foreground">{ea.source}</td>}
       {columns.enabled && <td className="px-4 py-2">
         {ea.enabled === false ? (
-          <span className="text-destructive">{td.eas.disabled}</span>
+          <span className="text-destructive">{td.eas.disabled(mdmName(device.mdmProvider))}</span>
         ) : ea.enabled === true ? (
           td.eas.enabled
         ) : (

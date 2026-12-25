@@ -4,8 +4,8 @@ Owns what an operator may do to a connection row and the refusals that go with i
 resolves somewhere it may not (app.core.egress), credentials that must be re-entered before that URL
 moves, a sync already running (app.core.runs). The work itself is elsewhere: the sweep is
 app.mdm.service, what to collect and when is app.api.collections over app.mdm.collections, and the
-request and response shapes are app.schemas.connections. The provider enum holds one value today
-(#79); a second MDM adds its credential schema and its test call behind this seam, not another router.
+request and response shapes are app.schemas.connections. Each MDM brings its credential schema and its
+test call behind app.mdm.factory, not another router.
 This module imports nothing from app.mdm.jamf: Test connection's Jamf half and the held sign-in go through
 app.mdm.factory (#1243). A sync still reaches Jamf through app.mdm.collections and app.mdm.service.
 """
@@ -54,7 +54,7 @@ from app.mdm.credentials import (
     fingerprint_field,
     secret_fields,
 )
-from app.mdm.factory import DETAIL_MAX_CHARS, check_connection, forget_sign_in, upstream_detail
+from app.mdm.factory import DETAIL_MAX_CHARS, check_connection, forget_sign_in, unavailable_reason, upstream_detail
 from app.mdm.reemit import re_emit_connection
 from app.mdm.service import set_sync_status, sync_result_kwargs
 from app.models.schema import (
@@ -153,6 +153,8 @@ def _to_out(conn: MdmConnection) -> MdmConnectionOut:
         name=conn.name,
         provider=conn.provider,
         base_url=conn.base_url,
+        organization_id=credentials.get("organization_id"),
+        unavailable_reason=unavailable_reason(conn.provider),
         is_active=conn.is_active,
         retired_at=conn.retired_at,
         patch_management_provider=conn.patch_management_provider,
@@ -216,6 +218,8 @@ async def _get_or_404(connection_id: int, db: AsyncSession, *, for_update: bool 
     dependencies=[Depends(require(Permission.CONNECTION_WRITE))],
 )
 async def create_connection(payload: MdmConnectionCreate, db: AsyncSession = Depends(get_db)) -> MdmConnectionOut:
+    if unavailable := unavailable_reason(payload.provider):
+        raise HTTPException(status_code=422, detail=unavailable)
     await _refuse_blocked_destination(payload.base_url)
     validated_credentials = _validate_credentials(payload.provider, payload.credentials)
 
@@ -294,7 +298,13 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
 
     # Recorded because it's the case where the caller exercised a credential they were
     # never shown — the reason this endpoint sits behind CONNECTION_CREDENTIAL_READ.
-    used_stored_secret = not payload.client_secret
+    # A Jamf form's own two fields win over the same names inside `credentials`: one request, one meaning.
+    own = {"client_id": payload.client_id, "client_secret": payload.client_secret}
+    supplied = _normalize_credential_keys(payload.provider, payload.credentials)
+    supplied |= {name: value for name, value in own.items() if value}
+    secret_name = fingerprint_field(payload.provider) or "client_secret"
+    noun = "client secret" if payload.provider is MdmProvider.jamf else "API token"
+    used_stored_secret = not supplied.get(secret_name)
 
     def _audit_test(outcome: str, **extra: object) -> None:
         audit(
@@ -309,6 +319,10 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
             used_stored_secret=used_stored_secret,
             **extra,
         )
+
+    if unavailable := unavailable_reason(payload.provider):
+        _audit_test("refused", reason="preview_off")
+        return MdmConnectionTestResult(success=False, message=unavailable)
 
     # Before the stored secret is so much as read: this endpoint dials whatever it is
     # given and reports what came back, which is a read primitive against anything the
@@ -325,12 +339,13 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
         _audit_test("refused", reason="blocked_base_url")
         return MdmConnectionTestResult(success=False, message=str(exc))
 
-    client_secret = payload.client_secret
     base_url = payload.base_url
 
-    stored_secret = _credentials_dict(existing).get("client_secret") if existing else None
+    # Another MDM's stored secret is not this one's to try: a row and a request that disagree read as nothing stored.
+    stored = _credentials_dict(existing) if existing and existing.provider == payload.provider.value else {}
+    stored_secret = stored.get(secret_name)
 
-    if not client_secret and existing is not None and stored_secret:
+    if not supplied.get(secret_name) and existing is not None and stored_secret:
         # The stored secret goes to the stored URL or it goes nowhere. Accepting the
         # payload's base_url here made this endpoint the read path the product
         # otherwise refuses to have: name an existing connection, omit the secret,
@@ -349,29 +364,35 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
             return MdmConnectionTestResult(
                 success=False,
                 message=(
-                    "The stored client secret can only be tested against this connection's "
-                    "saved URL. Save the new URL first, or enter the client secret to test it."
+                    f"The stored {noun} can only be tested against this connection's "
+                    f"saved URL. Save the new URL first, or enter the {noun} to test it."
                 ),
             )
-        client_secret = stored_secret
+        # A field the form left blank is the stored one: an organization is not re-typed to test a token.
+        supplied = {**stored, **{name: value for name, value in supplied.items() if value}}
         base_url = existing.base_url
 
-    if not client_secret:
-        return MdmConnectionTestResult(success=False, message="Enter a client secret to test.")
+    if not supplied.get(secret_name):
+        article = "a" if payload.provider is MdmProvider.jamf else "an"
+        return MdmConnectionTestResult(success=False, message=f"Enter {article} {noun} to test.")
 
     user_agent_override = payload.user_agent_override or (existing.user_agent_override if existing else None)
-    # The sentence, the detail and the audit reason for each failure are Jamf's (app.mdm.jamf.connection).
-    check = await check_connection(base_url, payload.client_id, client_secret, user_agent_override)
+    # The sentence, the detail and the audit reason for each failure are the MDM's own (app.mdm.factory.check_connection).
+    check = await check_connection(payload.provider, base_url, supplied, user_agent_override)
     if not check.success:
         _audit_test("failure", **check.audit_fields)
-        return MdmConnectionTestResult(success=False, message=check.message, detail=check.detail)
+        return MdmConnectionTestResult(
+            success=False, message=check.message, detail=check.detail, organization_id=check.organization_id
+        )
 
     if existing is not None:
         existing.last_successful_auth_at = _utcnow()
         await db.commit()
 
     _audit_test("success")
-    return MdmConnectionTestResult(success=True, message=check.message, detail=check.detail)
+    return MdmConnectionTestResult(
+        success=True, message=check.message, detail=check.detail, organization_id=check.organization_id
+    )
 
 
 @router.get(
@@ -456,6 +477,26 @@ def _require_credential_re_entry_to_move(connection: MdmConnection, data: dict) 
     )
 
 
+def _refuse_another_fleet(connection: MdmConnection, data: dict) -> None:
+    """A connection is one fleet's history. Pointing it at another MDM or another Addigy organization would record those
+    Macs as this one's and this one's as gone, so each is a connection of its own."""
+    if data.get("provider", connection.provider) != connection.provider:
+        raise HTTPException(
+            status_code=422, detail="A connection's MDM cannot be changed. Add a new connection for the other MDM instead."
+        )
+    chosen = _credentials_dict(connection).get("organization_id")
+    supplied = _normalize_credential_keys(MdmProvider(connection.provider), data.get("credentials") or {})
+    asked = (supplied.get("organization_id") or "").strip()
+    if chosen and asked and asked.casefold() != chosen.casefold():
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"This connection reads Addigy organization {chosen}, and its history is that organization's. Add a new "
+                f"connection to read {asked}."
+            ),
+        )
+
+
 def _refuse_cleared_credentials(credentials: dict[str, str] | None) -> None:
     """PATCH rotates credentials and never clears them (#137). Before this the difference
     was silent: `webhookSecret: null` cleared the secret while `credentials: null` — or a
@@ -506,6 +547,7 @@ async def update_connection(
     data = payload.model_dump(exclude_unset=True, mode="json")
     connection = await _get_or_404(connection_id, db, for_update=True)
 
+    _refuse_another_fleet(connection, data)
     if "credentials" in data:
         _refuse_cleared_credentials(data["credentials"])
     reconnecting = connection.retired_at is not None and bool(data.get("credentials"))
@@ -578,6 +620,7 @@ async def update_connection(
             MdmProvider(connection.provider),
             PatchManagementProvider(connection.patch_management_provider),
             connection.capability_jamf_pro,
+            connection.capability_webhooks,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -723,6 +766,8 @@ async def trigger_sync(
     if not connection.is_active:
         detail = RETIRED_NEEDS_CREDENTIALS if connection.retired_at else "Connection is not active"
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    if unavailable := unavailable_reason(connection.provider):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=unavailable)
 
     # Acquiring here, in the request, is what closes the race the old check-then-set
     # left open: two clicks arriving together both INSERT, the index rejects one, and
@@ -840,8 +885,12 @@ async def retire_connection(connection_id: int, db: AsyncSession = Depends(get_d
         .select_from(Device)
         .where(Device.mdm_connection_id == connection_id, ~gone_for_good(Device.mdm_connection_id, Device.external_id, at=at))
     )
+    # Which Addigy organization this was is not a secret, and stays: its history is that organization's, so a reconnect
+    # has to be too (`_refuse_another_fleet`).
+    organization = {key: value for key, value in _credentials_dict(connection).items() if key == "organization_id"}
     connection.retired_at, connection.is_active = at, False
-    connection.credentials_encrypted = connection.credentials_fingerprint = connection.credentials_rotated_at = None
+    connection.credentials_encrypted = json.dumps(organization) if organization else None
+    connection.credentials_fingerprint = connection.credentials_rotated_at = None
     connection.webhook_secret_encrypted = connection.loonsecio_license_key_encrypted = None
     await db.flush()
     await close_departed_device_latches(db, connection_id=connection_id, at=at, run_id=None)

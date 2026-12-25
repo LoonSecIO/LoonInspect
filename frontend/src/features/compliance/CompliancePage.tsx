@@ -54,8 +54,11 @@ export function CompliancePage() {
   useEffect(() => {
     let cancelled = false;
     listConnections()
-      .then((rows) => {
+      .then((all) => {
         if (cancelled) return;
+        // The report's rules describe how Jamf reports each setting, so only a Jamf connection has one. An address that
+        // names another is asked all the same: the server's sentence says why there is no report.
+        const rows = all.filter((row) => row.provider === "jamf" || row.id === sent);
         setConnections(rows);
         // The connection we were sent to, else the first, at the endpoint's default window: a page that
         // opened empty and waited for a click would be a step 3 on the way to what the reader came for.

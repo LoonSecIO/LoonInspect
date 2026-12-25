@@ -17,6 +17,7 @@ from app.core.permissions import Permission
 from app.core.runs import RunReclaimed, acquire, ends_at_stop, entered, finish
 from app.core.scheduling import KIND_CATALOG, KIND_DEVICE_SWEEP, KIND_RECENT, KIND_WEBHOOK, ScheduleError, stale_after
 from app.core.tenancy import reset_tenant_id, set_tenant_id
+from app.mdm.addigy.contract import SECTIONS as ADDIGY_SECTIONS
 from app.mdm.collections import (
     LOCK_CLASS_FOR_KIND,
     RETIRED_NEEDS_CREDENTIALS,
@@ -26,6 +27,7 @@ from app.mdm.collections import (
     run_one_collection,
     schedule_of,
 )
+from app.mdm.factory import unavailable_reason
 from app.mdm.jamf.contract import EXTENSION_ATTRIBUTE_CARRIERS, SECTIONS, with_extension_attribute_carriers
 from app.mdm.service import TRIGGER_MANUAL, sync_result_kwargs
 from app.models.schema import Collection, MdmConnection, Run
@@ -130,8 +132,22 @@ def _validate_scope(collection: Collection) -> None:
     ]
 
 
-def _finalize(collection: Collection) -> None:
-    _validate_scope(collection)
+def _finalize(collection: Collection, provider: str) -> None:
+    if provider == MdmProvider.addigy.value:
+        # An Addigy sweep reads one fixed set, so the schedule is what there is to choose. A choice it would not honor is
+        # refused rather than saved and ignored.
+        other_sections = collection.sections and set(collection.sections) != set(ADDIGY_SECTIONS)
+        filtered = collection.selector or collection.quarantined_extension_attributes
+        if collection.kind != KIND_DEVICE_SWEEP or filtered or other_sections or collection.page_size is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="An Addigy connection has one kind of collection, a full device sweep: its schedule can be changed, "
+                "and a device filter, an attribute quarantine, a choice of sections or a page size is not available yet.",
+            )
+        collection.sections = list(ADDIGY_SECTIONS)
+        collection.page_size = None
+    else:
+        _validate_scope(collection)
     try:
         apply_schedule(collection, datetime.now(UTC))
     except ScheduleError as exc:
@@ -213,9 +229,6 @@ async def list_connection_collections(connection_id: int, db: AsyncSession = Dep
 )
 async def create_collection(connection_id: int, payload: CollectionCreate, db: AsyncSession = Depends(get_db)) -> CollectionOut:
     connection = await _connection_or_404(connection_id, db)
-    if connection.provider != MdmProvider.jamf.value:
-        raise HTTPException(status_code=422, detail="Collections are available for Jamf Pro connections")
-
     row = Collection(
         mdm_connection_id=connection.id,
         name=payload.name,
@@ -232,7 +245,7 @@ async def create_collection(connection_id: int, payload: CollectionCreate, db: A
         weekday=payload.weekday,
         timezone=payload.timezone,
     )
-    _finalize(row)
+    _finalize(row, connection.provider)
     db.add(row)
     try:
         await db.commit()
@@ -270,6 +283,7 @@ async def get_collection(collection_id: int, db: AsyncSession = Depends(get_db))
 )
 async def update_collection(collection_id: int, payload: CollectionUpdate, db: AsyncSession = Depends(get_db)) -> CollectionOut:
     row = await _collection_or_404(collection_id, db)
+    connection = await _connection_or_404(row.mdm_connection_id, db)
     data = payload.model_dump(exclude_unset=True, mode="json")
 
     for key in (
@@ -289,7 +303,7 @@ async def update_collection(collection_id: int, payload: CollectionUpdate, db: A
         if key in data:
             setattr(row, key, data[key])
 
-    _finalize(row)
+    _finalize(row, connection.provider)
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -433,6 +447,8 @@ async def run_collection_now(
     if not connection.is_active:
         detail = RETIRED_NEEDS_CREDENTIALS if connection.retired_at else "Connection is not active"
         raise HTTPException(status_code=409, detail=detail)
+    if unavailable := unavailable_reason(connection.provider):
+        raise HTTPException(status_code=409, detail=unavailable)
 
     acquisition = await acquire(
         db,

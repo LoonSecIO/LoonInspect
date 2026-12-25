@@ -504,7 +504,7 @@ export const en = {
     unique: "Identifier and personal attributes show per-device values only.", empty: "No Macs match this scope.",
     noValue: "No value", notReported: "Not reported", multi: "A Mac with two values is counted under both.",
     other: (n: number) => "Other (" + n + " values)", unparsed: "Unparsed", noExact: "This count has no exact filter in this scope.",
-    departed: "This definition has departed. Check its connection in Jamf.", breakdown: "Value breakdown",
+    departed: "This definition has departed. Check its connection.", breakdown: "Value breakdown",
     off: "Value charts are off. Ask an admin to review Allow value charts for this definition and connection.",
     unavailable: "Attribute unavailable. Check its registry key, connection and collection quarantine.",
     failed: "Could not load the breakdown. Check the device scope and reload.", pie: "Show pie chart", bars: "Show bars",
@@ -515,7 +515,7 @@ export const en = {
     search: "Search by label", origin: "Origin", section: "Section", allOrigins: "All origins", allSections: "All sections",
     label: "Label", type: "Type", tracking: "Tracking", trackedOnly: "Tracked only", tracked: "Tracked", untracked: "Not tracked",
     allowCharts: "Allow value charts", chartLabel: (label: string, key: string) => `Allow value charts for ${label} (${key})`,
-    origins: { jamf_group: "Jamf group membership", jamf_inventory: "Jamf inventory", jamf_extension_attribute: "Jamf extension attribute" },
+    origins: { jamf_group: "Group membership", jamf_inventory: "Inventory", jamf_extension_attribute: "Extension attribute" },
     types: { date_time: "Date and time", string: "Text", boolean: "Boolean", integer: "Integer", date: "Date" } as Record<string, string>,
     unknown: "Unknown", departed: "Departed", empty: "No attributes match these filters.",
     loadError: "Could not load attributes. Reload the page to retry.",
@@ -524,8 +524,9 @@ export const en = {
   groupDetail: {
     ambiguous: "The same ID appeared in both Jamf group catalogs. Check the group types in Jamf and rerun the catalog.",
     empty: "The last complete catalog returned no groups of this kind. This is the retained definition.", unreadable: "The last catalog read was incomplete. Check the collection run.",
-    jamf: "Open in Jamf Pro", manual: "Static group membership is assigned by hand.", all: "All Macs in scope",
-    denied: "Jamf denied a group catalog read. Check the API role on this connection.", help: "Group collection troubleshooting (§15)",
+    jamf: "Open in Jamf Pro", manual: "Static group membership is assigned by hand.", policy: "This is an Addigy policy. A Mac is a member while Addigy assigns the policy to it.", all: "All Macs in scope",
+    denied: "Jamf denied a group catalog read. Check the API role on this connection.",
+    policyDenied: "Addigy denied the last read of its policies. Check the permissions of this connection's API token.", help: "Group collection troubleshooting (§15)",
     unavailable: "Group unavailable. Check the connection and group ID.", failed: "Could not load the group. Reload and check the device scope.",
     limit: "This scope cannot include another membership condition. Simplify the scope to view these Macs.",
     join: "And/or", noSite: "No site",
@@ -1410,7 +1411,8 @@ export const en = {
     // catalog is silent, never a dash: "Reported with no value" ≠ "no EAs" ≠ "not read".
     detail: {
       back: "All devices",
-      jamfComputer: (externalId: string) => `Jamf computer ${externalId}`,
+      // `mdm` is the MDM that reported this Mac, by name (features/mdm/provider.ts).
+      computer: (mdm: string, externalId: string) => `${mdm} computer ${externalId}`,
       updateDevice: "Update this device",
       updating: "Updating from Jamf…",
       updateHint: "Read this computer’s latest saved inventory from Jamf.",
@@ -1421,18 +1423,18 @@ export const en = {
       notFound: "No device has this id.",
       errorLoading: "Could not load this device.",
       clocks: {
-        inventory: "Inventory reported by Jamf",
-        inventoryNone: "Jamf has not reported an inventory for this Mac",
-        checkIn: "Jamf last heard from the Mac",
-        checkInNone: "Jamf has not heard from this Mac",
+        inventory: (mdm: string) => `Inventory reported by ${mdm}`,
+        inventoryNone: (mdm: string) => `${mdm} has not reported an inventory for this Mac`,
+        checkIn: (mdm: string) => `${mdm} last heard from the Mac`,
+        checkInNone: (mdm: string) => `${mdm} has not heard from this Mac`,
         seen: "LoonInspect last read it",
         seenNone: "LoonInspect has not read this Mac yet",
         findings: "Findings first checked",
         findingsNone: "LoonInspect has not checked findings for this Mac yet"
       },
       departure: {
-        inTail: (since: string, leaves: string) => `Not returned by Jamf since ${since}; leaves the fleet on ${leaves}.`,
-        left: (since: string) => `Left the fleet — not returned by Jamf since ${since}. Nothing was deleted: this record, its observations and its whole change history are kept, and a sweep that names this Mac again puts it straight back.`,
+        inTail: (mdm: string, since: string, leaves: string) => `Not returned by ${mdm} since ${since}; leaves the fleet on ${leaves}.`,
+        left: (mdm: string, since: string) => `Left the fleet — not returned by ${mdm} since ${since}. Nothing was deleted: this record, its observations and its whole change history are kept, and a sweep that names this Mac again puts it straight back.`,
         retired: (when: string) =>
           `This Mac's connection was retired on ${when}, so it is no longer part of the fleet. This page is what LoonInspect last read, and nothing here is updated.`
       },
@@ -1448,7 +1450,7 @@ export const en = {
         site: "Site",
         building: "Building",
         department: "Department",
-        notSet: "Not set in Jamf",
+        notSet: (mdm: string) => `Not set in ${mdm}`,
         notRead: "Not read",
         nameNotRead: (id: string) => `${id} (name not read yet)`
       },
@@ -1477,11 +1479,11 @@ export const en = {
         columns: "Columns",
         colValues: "Values",
         colSource: "Source",
-        colEnabled: "Enabled in Jamf",
+        colEnabled: (mdm: string) => `Enabled in ${mdm}`,
         noValue: "Reported with no value",
         noName: "name not read yet",
         enabled: "Enabled",
-        disabled: "Disabled in Jamf",
+        disabled: (mdm: string) => `Disabled in ${mdm}`,
         unknownEnabled: "Not read",
         empty: "No extension attributes reported for this Mac"
       },
@@ -1491,7 +1493,7 @@ export const en = {
           "Every recorded change, including levels muted on the fleet feed, dated by when LoonInspect collected it. The Mac's own report time is in each row's tooltip and in the Observed column of the Changes page.",
         // #645: the row's date is the collection clock; the report clock stays one hover away.
         colCollected: "Collected",
-        observedTitle: (when: string) => `Observed (the Mac's report time in Jamf): ${when}`,
+        observedTitle: (mdm: string, when: string) => `Observed (the Mac's report time in ${mdm}): ${when}`,
         all: "All changes on this Mac",
         loading: "Loading changes…",
         errorLoading: "Could not load the changes for this Mac.",
@@ -2394,12 +2396,17 @@ export const en = {
     // #393: the label only. The sentence after it is the server's, names this connection
     // and the field that is missing, and is the same text the failed run carries.
     credentialProblem: "Credential problem:",
+    // Which one organization an Addigy connection reads (#1228), so two rows cannot be confused.
+    organization: (id: string) => `Organization ${id}`,
+    // The label only, like the one above: the sentence is the server's.
+    unavailable: "Not contacted:",
+    preview: "Preview",
     // The re-emit (#356): the half of an outage a redrive cannot reach. The help names
     // the volume before the click, because the button's cost is the fleet's inventory.
     reEmit: "Re-emit inventory",
     reEmitTitle: "Re-emit every device's current inventory?",
-    reEmitHelp: (devices: number, megabytes: number) =>
-      `Sends the current inventory snapshot of every device on this connection regardless of change — ${devices} device${devices === 1 ? "" : "s"}, about ${megabytes} MB, paced by the outbox. For the events an outage lost after the dead letters were purged; a redrive covers the rest. Nothing is read from Jamf.`,
+    reEmitHelp: (mdm: string, devices: number, megabytes: number) =>
+      `Sends the current inventory snapshot of every device on this connection regardless of change — ${devices} device${devices === 1 ? "" : "s"}, about ${megabytes} MB, paced by the outbox. For the events an outage lost after the dead letters were purged; a redrive covers the rest. Nothing is read from ${mdm}.`,
     reEmitDestination: "Send to",
     reEmitEveryDestination: "Every enabled destination",
     reEmitConfirm: "Re-emit",
@@ -2472,6 +2479,8 @@ export const en = {
     allSections: "All sections",
     selectorLabel: "Filter",
     noSelector: "All devices",
+    // An Addigy connection has one collection, and only its schedule can be changed (#1228).
+    addigyIntro: "One sweep reads every Mac in this organization: its facts, installed apps, custom facts, policies and profiles. Choose when it runs.",
     quarantineCount: (n: number) => `${n} EA${n === 1 ? "" : "s"} quarantined`,
     catalogWhat: "Smart and static group definitions, including smart group criteria",
     webhookWhat: "Scope of the fetch a webhook triggers",
@@ -2628,7 +2637,7 @@ export const en = {
       fileVault: "FileVault state",
       site: "Site ID",
       department: "Department ID",
-      managed: "Managed by Jamf",
+      managed: "Managed by MDM",
       user: "Assigned user contains",
       any: "Any",
       yes: "Yes",
@@ -2659,7 +2668,7 @@ export const en = {
     description:
       "The change log for each device, between observation periods. Every row is one your change-tracking policy decided mattered.",
     search: "Device search",
-    searchPlaceholder: "Device name, serial, or Jamf id",
+    searchPlaceholder: "Device name, serial, or MDM id",
     artifact: "Named-entry search",
     artifactPlaceholder: "App name, bundle id, username, group…",
     // What the parameter accepts, and what it refuses. `artifact` matches four
@@ -2684,8 +2693,8 @@ export const en = {
       site: (id: string) => `Jamf site ${id}`,
       department: (id: string) => `Jamf department ${id}`,
       departmentNamed: (name: string) => `Department “${name}”`,
-      managed: "Managed by Jamf",
-      unmanaged: "Not managed by Jamf",
+      managed: "Managed by MDM",
+      unmanaged: "Not managed by MDM",
       // A person filter reads as a person (#446); `unresolved` is a token nothing matched.
       person: {
         named: (name: string) => `Assigned user ${name}`,
@@ -2743,7 +2752,7 @@ export const en = {
     recordedAddition: "Recorded addition.",
     recordedRemoval: "Recorded removal.",
     listedBoth: "Both observations listed the Mac in this group.",
-    unidentifiedGroup: "The entry has no usable Jamf group ID. Which group it refers to is unknown.",
+    unidentifiedGroup: "The entry has no usable group ID. Which group it refers to is unknown.",
     previousMembershipUnknown: "The Mac was listed as a member. Earlier membership is unverified.",
     currentMembershipUnknown: "The Mac was previously listed as a member. Membership at this observation is unverified.",
     changeKinds: { changed: "Changed", added: "Added", removed: "Removed", updated: "Updated" } as Record<string, string>,
@@ -2844,8 +2853,8 @@ export const en = {
       readbackOsVersion: (version: string) => `on Macs observed on OS ${version}`,
       readbackDepartment: (id: string) => `on Macs in Jamf department ${id}`,
       readbackDepartmentNamed: (name: string) => `on Macs in department “${name}”`,
-      readbackManaged: "on Macs Jamf manages",
-      readbackUnmanaged: "on Macs Jamf does not manage",
+      readbackManaged: "on Macs managed by MDM",
+      readbackUnmanaged: "on Macs not managed by MDM",
       observedTime: (iso: string) => new Date(iso).toLocaleString("en"),
       readbackSince: (start: string) => `observed since ${start}`,
       answerNone: "No changes match.",
@@ -2860,8 +2869,8 @@ export const en = {
       answerWindowDevice: (previous: string) =>
         `The inventory before it, ${previous}, did not show this change, so it happened between the two.`,
       answerWindowOurs: (from: string, to: string) =>
-        `Its inventory time did not move, so this came from Jamf's copy or from what LoonInspect reads: seen here between ${from} and ${to}.`,
-      answerJamfId: (id: string) => `Jamf ID ${id}`,
+        `Its inventory time did not move, so this came from the MDM's copy or from what LoonInspect reads: seen here between ${from} and ${to}.`,
+      answerDeviceId: (id: string) => `Device ID ${id}`,
       answerMore: (n: number) => `+${n} more`,
       answerOther: (n: number) => `Plus ${n} change${n === 1 ? "" : "s"} on groups or definitions.`,
       answerOtherOnly: (n: number) => `${n} change${n === 1 ? "" : "s"} on groups or definitions, none on computers.`,
@@ -3154,6 +3163,17 @@ export const en = {
     provider: "Provider",
     baseUrl: "Base URL",
     baseUrlPlaceholder: "https://your-org.jamfcloud.com",
+    // The Addigy preview (#1228). Permission names and menu names are Addigy's own.
+    addigy: {
+      scope: "Preview. Reads the Macs of one Addigy organization; add another connection for another organization. iPhones and iPads are not collected.",
+      token: "In Addigy, open Account › Integrations and create an API token. Test connection shows which organization the token belongs to and fills in the Organization ID.",
+      showPermissions: "Which Addigy permissions does this need?",
+      hidePermissions: "Hide permissions",
+      permissionsIntro: "The token needs these two permissions, and no permission that creates, edits or deletes. LoonInspect only reads.",
+      testProves: "Test connection asks Addigy whose token this is. It does not check the two permissions; the first sweep does, and its log names a missing one.",
+      userAgentHint: 'Sent as the product name in the User-Agent header on every request to Addigy (e.g. "LoonSecIO/0.1.0 sync"). Leave blank to use the instance default.',
+      organizationFixed: "This connection reads this organization only. To read another, add a new connection."
+    },
     credentials: "Credentials",
     pasteJson: "Paste JSON instead",
     enterManually: "Enter fields manually",
@@ -3197,7 +3217,7 @@ export const en = {
     testConnection: "Test connection",
     testing: "Testing...",
     testRequestFailed: "Test request failed.",
-    viewRawResponse: "View the raw response from Jamf",
+    viewRawResponse: "View the raw response",
     patchManagement: "Patch management",
     patchProviderLabels: { none: "None", jamf: "Jamf", loonsecio: "LoonSecIO" },
     loonsecioComingSoon: "(coming soon)",

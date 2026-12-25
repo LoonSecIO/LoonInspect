@@ -1,6 +1,6 @@
-// Jamf only, deliberately (#79) — this union mirrors the backend's MdmProvider enum,
-// which is the seam a second provider plugs into.
-export type MdmProviderType = "jamf";
+// Mirrors the backend's MdmProvider enum. Addigy is a preview (#1228): the server lists it among the
+// providers only while ADDIGY_PREVIEW is on, and a saved connection keeps the value while it is off.
+export type MdmProviderType = "jamf" | "addigy";
 // "loonsecio" still arrives from the server on rows that stored it before the value
 // was closed off; it can be displayed but no longer selected (see ConnectionForm).
 export type PatchManagementProvider = "none" | "jamf" | "loonsecio";
@@ -29,6 +29,10 @@ export interface MdmConnection {
   name: string;
   provider: MdmProviderType;
   baseUrl: string;
+  /** The one Addigy organization this connection reads; null on a Jamf connection. */
+  organizationId: string | null;
+  /** Why this server does not contact the connection's MDM at all: the server's own sentence, null when it does. */
+  unavailableReason: string | null;
   isActive: boolean;
   /** When it was retired: its MDM is not read, its credentials are gone, and its Macs are out of the fleet with their history
    *  kept. Null for any other connection. Entering credentials reconnects it. */
@@ -81,8 +85,11 @@ export interface MdmConnectionTestInput {
   connectionId?: number;
   provider: MdmProviderType;
   baseUrl: string;
+  /** Jamf's; the request asks for it whatever the provider, so another's sends it empty. */
   clientId: string;
   clientSecret?: string;
+  /** Any other provider's fields, keyed as `credentialFields` names them. */
+  credentials?: Record<string, string>;
   userAgentOverride?: string;
 }
 
@@ -90,6 +97,8 @@ export interface MdmConnectionTestResult {
   success: boolean;
   message: string;
   detail?: string;
+  /** Which Addigy organization the tested token belongs to, by Addigy's own answer. */
+  organizationId?: string | null;
 }
 
 export type SyncStatusValue = "idle" | "syncing" | "failed";

@@ -43,6 +43,7 @@ def validate_jamf_specific_fields(
     mdm_provider: MdmProvider,
     patch_management_provider: PatchManagementProvider,
     capability_jamf_pro: bool,
+    capability_webhooks: bool = False,
 ) -> None:
     if mdm_provider == MdmProvider.jamf:
         return
@@ -50,6 +51,8 @@ def validate_jamf_specific_fields(
         raise ValueError("Jamf patch management requires the connection's provider to be Jamf")
     if capability_jamf_pro:
         raise ValueError("The Jamf Pro capability requires the connection's provider to be Jamf")
+    if capability_webhooks:
+        raise ValueError("Receiving webhooks requires the connection's provider to be Jamf")
 
 
 class MdmConnectionCreate(BaseModel):
@@ -78,7 +81,9 @@ class MdmConnectionCreate(BaseModel):
     @model_validator(mode="after")
     def _check_patch_management(self) -> MdmConnectionCreate:
         validate_patch_provider_available(self.patch_management_provider)
-        validate_jamf_specific_fields(self.provider, self.patch_management_provider, self.capability_jamf_pro)
+        validate_jamf_specific_fields(
+            self.provider, self.patch_management_provider, self.capability_jamf_pro, self.capability_webhooks
+        )
         return self
 
 
@@ -131,8 +136,11 @@ class MdmConnectionTestRequest(BaseModel):
     # of request validation reaches the form as the generic "could not test" — the one
     # place the reason is worth carrying is the one place it would be thrown away.
     base_url: str
+    # Jamf's two, as this request has always spelled them; empty for any other provider.
     client_id: str
     client_secret: str | None = None
+    # Any other provider's, keyed as `credentials` is on a create: the fields the connection form was told to draw.
+    credentials: dict[str, str] = {}
     user_agent_override: str | None = None
 
 
@@ -164,6 +172,8 @@ class MdmConnectionTestResult(BaseModel):
     success: bool
     message: str
     detail: str | None = None
+    # Which Addigy organization the token belongs to, by Addigy's own answer, so the form can show it before it is saved.
+    organization_id: str | None = None
 
 
 class MdmConnectionOut(BaseModel):
@@ -173,6 +183,10 @@ class MdmConnectionOut(BaseModel):
     name: str
     provider: MdmProvider
     base_url: str
+    # The one organization an Addigy connection reads (#1228). Not a secret: Addigy prints it in the console's addresses.
+    organization_id: str | None = None
+    # Why this server does not contact the connection's MDM at all, whatever `is_active` says. Null for every Jamf one.
+    unavailable_reason: str | None = None
     is_active: bool
     # When it was retired: not read again, its credentials removed, its Macs out of the fleet with their history kept.
     retired_at: datetime | None = None

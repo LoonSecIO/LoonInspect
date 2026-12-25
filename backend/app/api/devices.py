@@ -55,6 +55,7 @@ from app.schemas.devices import (
     ExtensionAttributeFilter,
     VersionOperator,
 )
+from app.schemas.payload import MdmProvider
 
 # Applied at router level rather than per route: every endpoint here reads device
 # inventory, so a route added later inherits the requirement instead of needing it
@@ -90,6 +91,11 @@ async def update_device_from_jamf(
     device = await db.get(Device, device_id)
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
+    if device.mdm_provider == MdmProvider.addigy.value:
+        raise HTTPException(
+            status_code=409,
+            detail="Updating one Addigy Mac is not available yet. Run the connection's device sweep on Settings › Connections.",
+        )
     if device.mdm_provider != "jamf" or device.platform != "macos" or device.mdm_connection_id is None:
         raise HTTPException(status_code=409, detail="This device has no supported Jamf connection.")
     connection = await db.get(MdmConnection, device.mdm_connection_id)
@@ -325,7 +331,7 @@ async def device_selection(
             alias="deviceScope",
             max_length=12000,
             description=(
-                "JSON device scope to intersect with the list filters. A scope lists current Jamf Macs only, "
+                "JSON device scope to intersect with the list filters. A scope lists current Macs only, "
                 "whatever `includeDeparted` says."
             ),
         ),
@@ -550,7 +556,6 @@ async def export_devices(
             span,
             and_(
                 Device.platform == "macos",
-                Device.mdm_provider == "jamf",
                 span.is_current,
                 span.subject_kind == SUBJECT_COMPUTER,
                 span.mdm_connection_id == Device.mdm_connection_id,
