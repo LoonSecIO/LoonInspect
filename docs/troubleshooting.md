@@ -282,10 +282,19 @@ sweeps nothing ([README §3](../README.md)).
    - `webhook` → one device per Jamf event; go to §2, step 1.
    - `device_sweep` → continue.
 2. **Read `status` and `error` on the run.**
-   - `failed`, and the error mentions **401** → the Client ID or Client Secret is wrong or
-     was rotated in Jamf. Settings › Connections › Edit, re-enter the secret, Sync now.
-   - `failed`, and the error mentions **403** → the API Role lacks **Read Computers**.
-     Step 3.
+   - `failed`, and the error mentions **401 on /api/oauth/token** → the Client ID or Client
+     Secret is wrong or was rotated in Jamf. Settings › Connections › Edit, re-enter the
+     secret, Sync now.
+   - `failed`, and the error is *Jamf Pro refused to read computer inventory (403): the
+     connection's API Role needs Read Computers. In Jamf Pro, open Settings → System → API
+     roles and clients, add it to the role, then try again.* → the sign-in worked, and the
+     API Role lacks **Read Computers**. Step 3; to try again, Sync now.
+   - `failed`, and the error is *Jamf Pro refused to read computer inventory (401), although
+     it accepted the sign-in. Check that no proxy in front of Jamf Pro drops the Authorization
+     header, and that the connection's API client is still enabled.* → Jamf Pro accepted the
+     Client ID and Client Secret, so re-entering them changes nothing. Something in front of
+     Jamf Pro, such as a proxy, is most likely dropping the Authorization header. Otherwise the
+     API client was disabled or changed while the sweep ran: check it in Jamf Pro, then Sync now.
    - `failed`, and the error begins **reclaimed: no heartbeat** → step 7.
    - `interrupted`, and the error begins **interrupted:** → step 8.
    - `failed` with another error → reportable state **A**.
@@ -1679,7 +1688,16 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    run's error names the operation and the next check:
    - anything on `/api/oauth/token` → the connection's credentials or base URL; **Test
      connection** on the connection checks both;
-   - `403` → the connection's API Role, which needs `Read Computers` ([README §3](../README.md));
+   - *Jamf Pro refused to read the computer a webhook named (403): the connection's API Role
+     needs Read Computers. In Jamf Pro, open Settings → System → API roles and clients, add it
+     to the role, then try again.* → the role your client is assigned to lacks `Read Computers`
+     ([README §3](../README.md)). To try again, fire the webhook again (`sudo jamf recon` on a
+     test Mac, as above) or Sync now;
+   - *Jamf Pro refused to read the computer a webhook named (401), although it accepted the
+     sign-in. Check that no proxy in front of Jamf Pro drops the Authorization header, and that
+     the connection's API client is still enabled.* → Jamf Pro accepted the credentials.
+     Something in front of Jamf Pro, such as a proxy, is most likely dropping the header;
+     otherwise the API client was disabled or changed while the read ran;
    - `404` on the computer's own inventory → a computer deleted since the event;
    - a timeout or connection error → Jamf Pro unreachable from this container;
    - an invalid token or computer response → check the base URL and any intervening
