@@ -38,11 +38,7 @@ async def scope_options(
     scope = parse_scope(device_scope)
     await prepare_scope(db, scope)
     population = scoped_devices(scope)
-    sources = (
-        await db.execute(
-            select(MdmConnection.id, MdmConnection.name).where(MdmConnection.provider == "jamf").order_by(MdmConnection.name)
-        )
-    ).all()
+    sources = (await db.execute(select(MdmConnection.id, MdmConnection.name).order_by(MdmConnection.name))).all()
     groups = (
         await db.execute(
             select(ObservationSpan.mdm_connection_id, ObservationSpan.subject_id, ObservationSpan.label)
@@ -54,7 +50,7 @@ async def scope_options(
     attribute_query = (
         select(DeviceExtensionAttribute.definition_id, DeviceExtensionAttribute.name)
         .join(Device, Device.id == DeviceExtensionAttribute.device_id)
-        .where(Device.mdm_provider == "jamf", Device.platform == "macos")
+        .where(Device.platform == "macos")
         .distinct()
         .order_by(DeviceExtensionAttribute.name)
         .limit(1500)

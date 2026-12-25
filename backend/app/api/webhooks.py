@@ -65,6 +65,10 @@ REJECTIONS: dict[str, str] = {
         "no connection has this id. The address in Jamf Pro must be the one shown under Set up "
         "on the connection's Webhook collection (Settings › Connections)"
     ),
+    "not_a_jamf_connection": (
+        "the connection reads another MDM, and only Jamf Pro sends webhooks here. Remove this address from the sender; "
+        "the connection's device sweep collects its Macs on a schedule"
+    ),
     "connection_inactive": (
         "the connection is inactive, and an inactive connection refuses every webhook. Settings › Connections shows its status"
     ),
@@ -174,6 +178,8 @@ def rejection_reason(connection: MdmConnection | None, expected: str | None, pre
     """
     if connection is None:
         return "unknown_connection"
+    if connection.provider != "jamf":
+        return "not_a_jamf_connection"
     if not connection.is_active:
         return "connection_inactive"
     if not connection.capability_webhooks:
@@ -220,7 +226,7 @@ async def jamf_webhook(
     # cannot name a connection, and follows the same refusal as an unknown one.
     connection = await db.get(MdmConnection, connection_id) if -(2**31) <= connection_id < 2**31 else None
 
-    usable = connection is not None and connection.is_active and connection.capability_webhooks
+    usable = connection is not None and connection.provider == "jamf" and connection.is_active and connection.capability_webhooks
     expected = connection.webhook_secret_encrypted if usable else None
     presented = extract_presented_secret(x_api_key, authorization)
 
@@ -290,9 +296,10 @@ async def jamf_webhook(
         # failure path was given words to avoid. `503`, not the `502` below: nothing was
         # asked of Jamf Pro, so naming it as a bad gateway would point the reader at the
         # wrong host. The refusal is already recorded on the webhook's own run, and the
-        # alarm behind it is rationed to one a day (docs/troubleshooting.md §12).
+        # alarm behind it is rationed to one a day (docs/troubleshooting.md §12). A base URL
+        # no save would accept now (`BaseUrlRefused`) is answered here too.
         logger.warning(
-            "jamf webhook refused: the stored credential is not a credential. %s",
+            "jamf webhook refused: %s",
             exc,
             extra={"connection_id": connection_id},
         )

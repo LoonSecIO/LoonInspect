@@ -127,6 +127,7 @@ def _client(connection: MdmConnection | None, monkeypatch: pytest.MonkeyPatch) -
 def _connection(**overrides) -> MdmConnection:
     fields = {
         "id": 1,
+        "provider": "jamf",
         "is_active": True,
         "capability_webhooks": True,
         "webhook_secret_encrypted": _SECRET,
@@ -258,6 +259,7 @@ class TestRejectionReason:
         explain."""
         reasons = {
             rejection_reason(None, None, None),
+            rejection_reason(_connection(provider="addigy"), _SECRET, _SECRET),
             rejection_reason(_connection(is_active=False), None, None),
             rejection_reason(_connection(capability_webhooks=False), None, None),
             rejection_reason(_connection(webhook_secret_encrypted=None), None, None),

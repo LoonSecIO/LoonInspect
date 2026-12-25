@@ -46,12 +46,14 @@ become one there. A build with no row reads `unknown_app`.
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import io
+import ipaddress
 import json
 import logging
+import re
 import tarfile
+import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -64,7 +66,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.egress import BlockedCorpusUrl, corpus_url_for_log, validate_corpus_url
+from app.core.egress import (
+    UNPARSEABLE_URL,
+    BlockedCorpusUrl,
+    blocked_address_reason,
+    corpus_url_for_log,
+    refuse_blocked_resolution,
+    validate_corpus_url,
+)
 from app.core.tenancy import get_tenant_id
 from app.core.user_agent import build_user_agent
 from app.core.vuln import (
@@ -107,8 +116,8 @@ EPOCH_FORMAT = "epoch/1"
 # an operator should be able to see (the epoch contract, §3).
 #
 # The path rules are still enforced whatever the member is called — one top-level
-# directory named by the epoch id, no absolute path, no `..`, regular files only, the
-# per-member size cap — because this arrives over a link and `tarfile` writes outside its
+# directory named by the epoch id, no absolute path, no `..`, regular files only, the size
+# ceilings below — because this arrives over a link and `tarfile` writes outside its
 # destination happily if asked.
 MANIFEST_NAME = "manifest.json"
 ROWS_NAME = "rows.jsonl.gz"
@@ -117,12 +126,39 @@ _MEMBERS = (MANIFEST_NAME, ROWS_NAME, TITLES_NAME)
 
 # Ceilings, not budgets. The bundle is gzip over tar and the objects are gzip over JSON
 # Lines, so a small download can decompress into an arbitrarily large one; a cap is the
-# only thing between a hostile or broken publisher and this container's memory. Generous
-# enough that a real epoch — the Jamf catalog's assessed builds — is nowhere near them.
+# only thing between a hostile or broken publisher and this container's memory. So each is
+# checked before the thing it covers is held. Generous enough that a real epoch — the Jamf
+# catalog's assessed builds — is nowhere near them: 32,326 rows download as about 5 MB.
 _MAX_BUNDLE_BYTES = 64 * 1024 * 1024
-_MAX_OBJECT_BYTES = 256 * 1024 * 1024
+# The bundle unpacked, every member of it. The objects are gzip already, so a real bundle
+# unpacks to about what it weighed on the wire.
+_MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+# The part of it that names the members: 512 bytes each, more for a long name. A cap of its
+# own, because `tarfile` keeps every header and copies a shared one onto each member.
+_MAX_HEADER_BYTES = 64 * 1024
+# One object inflated: room for `_MAX_ROWS` rows at the 1.6 KB one takes today. It is read a
+# line at a time and never held whole, so this bounds the work rather than the memory.
+_MAX_OBJECT_BYTES = 160 * 1024 * 1024
+# One JSON text, the manifest or a line: `json.loads` can build twenty times what it reads.
+_MAX_JSON_BYTES = 1024 * 1024
+# What an epoch may have this container keep, now and again at every start: the lines of one
+# object, and the ids its rows name. About three and five times what a real epoch holds.
+_MAX_ROWS = 100_000
+_MAX_IDS = 2_000_000
+# The other strings it keeps, held to ASCII as well as to their columns: one character past
+# that makes Python spend up to four bytes on every character of the string. A key is held to
+# the format's own shape. A title is only coverage metadata, so not to how Jamf spells one.
+_KEY = re.compile(r"v1:[0-9a-f]{64}")
+_TITLE_TEXT = re.compile(r"[ -~]{0,64}")
+# The most a count may say. A larger one fails the pages that read a row's counts in SQL
+# (`vuln_answer.counted`), and Python keeps an integer of any size: `1e308` takes 164 bytes.
+_MAX_COUNT = 2**31 - 1
+_INFLATE_STEP = 64 * 1024
 _DOWNLOAD_TIMEOUT_SECONDS = 60.0
 _MAX_REDIRECTS = 3
+
+# Where a DNS64 resolver puts an IPv4 address for a network that has only IPv6 (RFC 6052).
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 # Rows are written in chunks for the same reason `app.catalog.index` writes its index in
 # chunks: one statement per epoch would build a parameter list the driver has to hold
@@ -366,6 +402,7 @@ async def download_signed(
     what: str,
     max_bytes: int,
     transport: httpx.AsyncBaseTransport | None = None,
+    resolve: bool | None = None,
 ) -> bytes:
     """One object behind a signed link the exchange named: the corpus bundle, or LoonSec's
     patch-policy document (#614, `app.core.patch_policy_feed`).
@@ -374,10 +411,15 @@ async def download_signed(
     download…`) and the User-Agent's comment; `max_bytes` is its ceiling. Everything else is one
     rule for both: a capped stream, redirects followed by hand with every hop validated, and no
     part of a signed URL in any refusal.
+
+    `resolve` asks where each hop's name goes before it is dialled. A `transport` that is handed
+    in answers for every name itself, so there it is off unless a test asks for it.
     """
-    headers = {"User-Agent": build_user_agent(what)}
-    link = f"the {what} link"
+    headers = {"User-Agent": build_user_agent(what), "Accept-Encoding": "identity"}
+    link, went = f"the {what} link", "points"
+    resolve = transport is None if resolve is None else resolve
     try:
+        url = await _dialable(url, link, resolve=resolve)
         async with httpx.AsyncClient(timeout=_DOWNLOAD_TIMEOUT_SECONDS, transport=transport, follow_redirects=False) as client:
             # Redirects are followed by hand, and **every hop is validated like the first**.
             # `follow_redirects=True` would hand the egress rules a one-hop guarantee: the
@@ -386,7 +428,8 @@ async def download_signed(
             for _ in range(_MAX_REDIRECTS + 1):
                 async with client.stream("GET", url, headers=headers) as response:
                     if response.is_redirect and response.has_redirect_location:
-                        url = validate_corpus_url(str(response.next_request.url), name=link)
+                        went = "redirected"
+                        url = await _dialable(str(response.next_request.url), link, resolve=resolve)
                         continue
                     response.raise_for_status()
                     data = await _read_capped(response, what=what, max_bytes=max_bytes)
@@ -394,13 +437,43 @@ async def download_signed(
             else:
                 raise CorpusRefused("download_failed", f"{link} redirected more than {_MAX_REDIRECTS} times")
     except BlockedCorpusUrl as exc:
-        raise CorpusRefused("download_failed", f"{link} redirected somewhere this container refuses: {exc}") from exc
-    except (httpx.HTTPError, ValueError) as exc:
+        raise CorpusRefused("download_failed", f"{link} {went} somewhere this container refuses: {exc}") from exc
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        # `InvalidURL` is neither of the others: httpx raises it while it reads a redirect that leads to no web address
+        # (`javascript:`, `mailto:`), before the hop can be judged here.
         # HTTP errors can include the complete presigned URL. Keep only a safe category.
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
         reason = f"HTTP {status}" if status is not None else type(exc).__name__
         raise CorpusRefused("download_failed", f"the {what} download did not complete ({reason})", http_status=status) from None
     return data
+
+
+async def _dialable(url: str, link: str, *, resolve: bool) -> str:
+    """One hop's URL, or `BlockedCorpusUrl` when this container should not dial where it goes.
+
+    Judged by the host httpx will dial, which is not always the one `urlsplit` reads: httpx
+    takes an ideographic full stop for a dot, and `localhost.` is `localhost`. Then by where
+    that name resolves, asked about exactly as it will be dialled, its last dot included. A
+    name can still move between this answer and the dial (`refuse_blocked_resolution`).
+    """
+    url = validate_corpus_url(url, name=link)
+    try:
+        host = httpx.URL(url).raw_host.decode("ascii")
+        dialled, unrooted = (str(httpx.URL(scheme="https", host=name)) for name in (host, host.rstrip(".")))
+    except httpx.InvalidURL:
+        raise BlockedCorpusUrl(f"{link} is not a URL this server can parse: {UNPARSEABLE_URL}") from None
+    validate_corpus_url(unrooted, name=link)
+    if resolve:
+        await refuse_blocked_resolution(dialled, field=link, refusal=BlockedCorpusUrl, reason_for=_store_address_reason)
+    return url
+
+
+def _store_address_reason(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+    """`blocked_address_reason`, asked about the IPv4 address inside a DNS64 answer. The answer
+    itself reads as reserved, which would refuse every store that has no IPv6 address."""
+    if address in _NAT64:
+        address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return blocked_address_reason(address)
 
 
 async def _read_capped(response: httpx.Response, *, what: str, max_bytes: int) -> bytes:
@@ -411,10 +484,15 @@ async def _read_capped(response: httpx.Response, *, what: str, max_bytes: int) -
     untouched and arrives as the named state rather than as "the download did not
     complete", which would be the wrong sentence for a publisher that answered perfectly
     well with far too much.
+
+    Counted as sent. `aiter_bytes` inflates a Content-Encoding first, so the ceiling would see
+    a small body only once it was a large one. Asked for `identity`, an answer has none.
     """
     chunks: list[bytes] = []
     size = 0
-    async for chunk in response.aiter_bytes():
+    # A transport that answers from memory, as the test suite's does, has nothing left to stream.
+    body = response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw()
+    async for chunk in body:
         size += len(chunk)
         if size > max_bytes:
             raise CorpusRefused(
@@ -448,8 +526,8 @@ def read_bundle(data: bytes, *, signature: str) -> Epoch:
     are ones the format licenses; the manifest inside the bundle is the one the pointer
     signed; the manifest is a format this container knows; **the objects this container
     reads** are present, are the length they claim and hash to the digest they claim;
-    each holds the number of lines it claims; and every line is a row this container can
-    store. Only then does the caller touch the database.
+    every line is a row this container can store; and each holds the number of lines it
+    claims. Only then does the caller touch the database.
 
     An object neither in that list is passed over and named, not refused (see `_MEMBERS`).
     """
@@ -476,23 +554,31 @@ def read_bundle(data: bytes, *, signature: str) -> Epoch:
     if not isinstance(objects, Mapping):
         raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s manifest does not list its objects")
 
-    payloads: dict[str, list[Mapping[str, object]]] = {}
+    stated: dict[str, object] = {}
     for name in (ROWS_NAME, TITLES_NAME):
         described = objects.get(name)
         if not isinstance(described, Mapping):
             raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s manifest does not describe {name}")
-        payloads[name] = _verified_lines(epoch_id, name, members[name], described)
+        _verify_stored(epoch_id, name, members[name], described)
+        stated[name] = described.get("rows")
 
     # Everything else the epoch carries, whether the manifest listed it, the bundle held
     # it, or both. Sorted so the log line reads the same on every container.
     ignored = tuple(sorted((set(objects) | set(members)) - set(_MEMBERS)))
 
     rows: dict[str, AssessedBuild] = {}
-    for index, line in enumerate(payloads[ROWS_NAME], start=1):
+    named = 0
+    for index, line in _json_lines(epoch_id, ROWS_NAME, members[ROWS_NAME], stated[ROWS_NAME]):
         key_full, row = _row(epoch_id, index, line)
         rows[key_full] = row
+        named += len(row.ids)
+        if named > _MAX_IDS:
+            raise CorpusRefused(
+                "epoch_malformed",
+                f"epoch {epoch_id}'s rows name more than {_MAX_IDS} vulnerability ids, the most this container accepts",
+            )
     titles: dict[str, TitleCoverage] = {}
-    for index, line in enumerate(payloads[TITLES_NAME], start=1):
+    for index, line in _json_lines(epoch_id, TITLES_NAME, members[TITLES_NAME], stated[TITLES_NAME]):
         coverage = _title(epoch_id, index, line)
         titles[coverage.title_id] = coverage
 
@@ -518,36 +604,43 @@ def _bundle_members(data: bytes) -> tuple[str, dict[str, bytes]]:
     a safety property of unpacking something that arrived over a link; *what* an epoch may
     contain is the format's additive-only clause and grows without this container.
     """
+    members: dict[str, bytes] = {}
+    top: str | None = None
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as bundle:
-            members: dict[str, bytes] = {}
-            top: str | None = None
-            for member in bundle.getmembers():
+        unpacked = b"".join(_inflated(data, _MAX_UNPACKED_BYTES))
+        with tarfile.open(fileobj=_TarHeaders(unpacked), mode="r:") as bundle:
+            for member in bundle:
                 name = member.name
+                shown = name if len(name) <= 200 else f"{name[:200]}…"
                 if not member.isreg():
-                    raise CorpusRefused("bundle_malformed", f"the corpus bundle carries {name!r}, which is not a regular file")
+                    raise CorpusRefused("bundle_malformed", f"the corpus bundle carries {shown!r}, which is not a regular file")
+                if member.issparse():  # regular to `tarfile`, with a size its bytes need not back
+                    raise CorpusRefused(
+                        "bundle_malformed", f"the corpus bundle carries {shown!r} as a sparse file, which the format does not use"
+                    )
                 if name.startswith("/") or ".." in name.split("/"):
-                    raise CorpusRefused("bundle_malformed", f"the corpus bundle carries {name!r}, a path outside the epoch")
+                    raise CorpusRefused("bundle_malformed", f"the corpus bundle carries {shown!r}, a path outside the epoch")
                 parts = name.split("/")
                 if len(parts) != 2 or not parts[1]:
                     raise CorpusRefused(
                         "bundle_malformed",
-                        f"the corpus bundle carries {name!r}, and the format puts every member directly under one directory "
+                        f"the corpus bundle carries {shown!r}, and the format puts every member directly under one directory "
                         "named by the epoch id",
                     )
                 if top is not None and parts[0] != top:
                     raise CorpusRefused("bundle_malformed", "the corpus bundle carries more than one top-level directory")
                 top = parts[0]
-                if member.size > _MAX_OBJECT_BYTES:
+                if parts[1] == MANIFEST_NAME and member.size > _MAX_JSON_BYTES:
                     raise CorpusRefused(
                         "bundle_malformed",
-                        f"the corpus bundle's {name!r} unpacks to {member.size} bytes, past the ceiling this container accepts",
+                        f"the corpus bundle's {shown!r} is {member.size} bytes, past the {_MAX_JSON_BYTES}-byte ceiling this "
+                        "container accepts",
                     )
-                handle = bundle.extractfile(member)
-                if handle is None:
-                    raise CorpusRefused("bundle_malformed", f"the corpus bundle's {name!r} could not be read")
-                members[parts[1]] = handle.read()
-    except tarfile.TarError as exc:
+                payload = unpacked[member.offset_data : member.offset_data + member.size]
+                if len(payload) != member.size:
+                    raise CorpusRefused("bundle_malformed", f"the corpus bundle ends inside {shown!r}")
+                members[parts[1]] = payload
+    except (tarfile.TarError, ValueError, OverflowError) as exc:
         raise CorpusRefused("bundle_malformed", f"the corpus download is not a readable bundle: {exc}") from exc
     missing = [name for name in _MEMBERS if name not in members]
     if missing:
@@ -555,10 +648,50 @@ def _bundle_members(data: bytes) -> tuple[str, dict[str, bytes]]:
     return str(top), members
 
 
+class _TarHeaders(io.BytesIO):
+    """The unpacked bundle as `tarfile` reads it: its headers, and no more than
+    `_MAX_HEADER_BYTES` of them. The members' own bytes are sliced by the caller instead."""
+
+    _taken = 0
+
+    def read(self, size: int = -1) -> bytes:
+        self._taken += size
+        if self._taken > _MAX_HEADER_BYTES:
+            raise CorpusRefused(
+                "bundle_malformed",
+                f"the corpus bundle takes more than {_MAX_HEADER_BYTES} bytes to name its members, the most this container reads",
+            )
+        return super().read(size)
+
+
+def _inflated(raw: bytes, ceiling: int) -> Iterator[bytes]:
+    """One gzip stream, a piece at a time, refused at the ceiling rather than measured after it.
+
+    A `ValueError` finishes the caller's sentence. A second stream is refused, not read:
+    `gzip.decompress` joins any number of them, at a cost that grows with the square of how
+    many there are, and the publisher writes one.
+    """
+    inflater, source, size = zlib.decompressobj(zlib.MAX_WBITS | 16), io.BytesIO(raw), 0
+    while not inflater.eof:
+        fed = inflater.unconsumed_tail or source.read(_INFLATE_STEP)
+        try:
+            piece = inflater.decompress(fed, _INFLATE_STEP)
+        except zlib.error as exc:
+            raise ValueError(f"it is not gzip this container can read ({exc})") from None
+        if not fed and not piece:
+            raise ValueError("its gzip stream is cut short")
+        size += len(piece)
+        if size > ceiling:
+            raise ValueError(f"it decompresses past the {ceiling}-byte ceiling this container accepts")
+        yield piece
+    if inflater.unused_data.strip(b"\0") or source.read().strip(b"\0"):
+        raise ValueError("it carries more than one gzip stream")
+
+
 def _manifest(raw: bytes) -> Mapping[str, object]:
     try:
         manifest = json.loads(raw)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise CorpusRefused("epoch_malformed", f"the corpus manifest is not JSON: {exc}") from exc
     if not isinstance(manifest, Mapping):
         raise CorpusRefused("epoch_malformed", "the corpus manifest is not an object")
@@ -574,8 +707,8 @@ def _manifest(raw: bytes) -> Mapping[str, object]:
     return manifest
 
 
-def _verified_lines(epoch_id: str, name: str, raw: bytes, described: Mapping[str, object]) -> list[Mapping[str, object]]:
-    """One object's stored bytes checked against the manifest, then decompressed and read.
+def _verify_stored(epoch_id: str, name: str, raw: bytes, described: Mapping[str, object]) -> None:
+    """One object's stored bytes checked against the manifest, before anything inflates them.
 
     The digest is over the object **exactly as stored** — the compressed bytes — which the
     format says out loud because it is the one place two implementations pick differently,
@@ -595,25 +728,48 @@ def _verified_lines(epoch_id: str, name: str, raw: bytes, described: Mapping[str
             f"epoch {epoch_id}'s {name} does not match the digest its manifest states; nothing was imported and the library "
             "still answers from the epoch it had",
         )
-    lines = list(_json_lines(epoch_id, name, raw))
-    if described.get("rows") != len(lines):
-        raise CorpusRefused(
-            "digest_mismatch",
-            f"epoch {epoch_id}'s {name} holds {len(lines)} rows and its manifest states {described.get('rows')}",
-        )
-    return lines
 
 
-def _json_lines(epoch_id: str, name: str, raw: bytes) -> Iterator[Mapping[str, object]]:
+def _json_lines(epoch_id: str, name: str, raw: bytes, stated: object) -> Iterator[tuple[int, Mapping[str, object]]]:
+    """One object's rows and the line each is on, read a line at a time: the caller checks one
+    before the next is parsed, so the first line this container refuses is the last it holds."""
+    rows = 0
     try:
-        decompressed = gzip.decompress(raw)
-    except (OSError, EOFError) as exc:
+        for index, line in enumerate(_lines(raw), start=1):
+            if index > _MAX_ROWS:
+                raise CorpusRefused(
+                    "epoch_malformed",
+                    f"epoch {epoch_id}'s {name} holds more than {_MAX_ROWS} lines, the most this container accepts",
+                )
+            if len(line) > _MAX_JSON_BYTES:
+                raise CorpusRefused(
+                    "epoch_malformed",
+                    f"epoch {epoch_id}'s {name} line {index} runs past the {_MAX_JSON_BYTES}-byte ceiling this container accepts",
+                )
+            if not line.strip():
+                continue
+            rows += 1
+            yield index, _json_line(epoch_id, name, index, line)
+    except ValueError as exc:
         raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s {name} could not be decompressed: {exc}") from exc
-    if len(decompressed) > _MAX_OBJECT_BYTES:
-        raise CorpusRefused(
-            "epoch_malformed",
-            f"epoch {epoch_id}'s {name} decompresses to {len(decompressed)} bytes, past the ceiling this container accepts",
-        )
+    if stated != rows:
+        raise CorpusRefused("digest_mismatch", f"epoch {epoch_id}'s {name} holds {rows} rows and its manifest states {stated}")
+
+
+def _lines(raw: bytes) -> Iterator[bytes]:
+    """The object's lines, holding one of them and one inflated piece. A line past
+    `_MAX_JSON_BYTES` is handed over unfinished, and is the last: the caller refuses it."""
+    held = b""
+    for piece in _inflated(raw, _MAX_OBJECT_BYTES):
+        *whole, held = (held + piece).split(b"\n")
+        yield from whole
+        if len(held) > _MAX_JSON_BYTES:
+            break
+    if held:
+        yield held
+
+
+def _json_line(epoch_id: str, name: str, index: int, line: bytes) -> Mapping[str, object]:
     try:
         # Inside the guard, not outside it. An object can pass its digest and still not be
         # text — a publisher that wrote a binary object under a `.jsonl.gz` name digests
@@ -621,23 +777,18 @@ def _json_lines(epoch_id: str, name: str, raw: bytes) -> Iterator[Mapping[str, o
         # travelling out of the import, past `load_epoch_if_new`'s `except CorpusRefused`,
         # into the exchange tick's blanket handler, where the operator gets a traceback
         # under "sharing exchange tick failed" instead of the named state §5 promises.
-        text = decompressed.decode("utf-8")
+        parsed = json.loads(line.decode("utf-8"))
     except UnicodeDecodeError as exc:
         raise CorpusRefused(
             "object_not_utf8",
             f"epoch {epoch_id}'s {name} matches the digest its manifest states but is not UTF-8 text ({exc}); the format "
             "states gzip over UTF-8 JSON Lines, so nothing was imported and the library still answers from the epoch it had",
         ) from exc
-    for index, line in enumerate(text.splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            parsed = json.loads(line)
-        except ValueError as exc:
-            raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s {name} line {index} is not JSON: {exc}") from exc
-        if not isinstance(parsed, Mapping):
-            raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s {name} line {index} is not an object")
-        yield parsed
+    except (ValueError, RecursionError) as exc:
+        raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s {name} line {index} is not JSON: {exc}") from exc
+    if not isinstance(parsed, Mapping):
+        raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s {name} line {index} is not an object")
+    return parsed
 
 
 def _row(epoch_id: str, index: int, line: Mapping[str, object]) -> tuple[str, AssessedBuild]:
@@ -649,7 +800,7 @@ def _row(epoch_id: str, index: int, line: Mapping[str, object]) -> tuple[str, As
     describes (docs/vulnerabilities.md §5).
     """
     key_full = line.get("key_full")
-    if not isinstance(key_full, str) or not key_full.startswith("v1:"):
+    if not isinstance(key_full, str) or not _KEY.fullmatch(key_full):
         raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s rows line {index} carries no v1 content key")
     counts = line.get("counts")
     oldest = line.get("oldest_published")
@@ -666,7 +817,9 @@ def _row(epoch_id: str, index: int, line: Mapping[str, object]) -> tuple[str, As
             ids=tuple(str(value) for value in ids),
             truncated=bool(line.get("truncated")),
         )
-    except (KeyError, TypeError, ValueError) as exc:
+        if max(row.total, row.kev, *row.severity.values()) > _MAX_COUNT:
+            raise ValueError(f"it carries a count past {_MAX_COUNT}, the most this container accepts")
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s rows line {index} was refused: {exc}") from exc
     return key_full, row
 
@@ -696,10 +849,15 @@ def _title(epoch_id: str, index: int, line: Mapping[str, object]) -> TitleCovera
             "epoch_malformed",
             f"epoch {epoch_id}'s titles line {index} carries no `title_id`, which is what the object is unique on",
         )
-    if not isinstance(key_title, str) or not key_title.startswith("v1:"):
+    if not isinstance(key_title, str) or not _KEY.fullmatch(key_title):
         raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s titles line {index} carries no v1 content key")
-    if not isinstance(stamp, str) or not isinstance(compiled, int):
+    if not isinstance(stamp, str) or not isinstance(compiled, int) or not 0 <= compiled <= _MAX_COUNT:
         raise CorpusRefused("epoch_malformed", f"epoch {epoch_id}'s titles line {index} is not the shape the format states")
+    if not _TITLE_TEXT.fullmatch(title_id) or not _TITLE_TEXT.fullmatch(stamp):
+        raise CorpusRefused(
+            "epoch_malformed",
+            f"epoch {epoch_id}'s titles line {index} carries a value that is not 64 or fewer plain ASCII characters",
+        )
     return TitleCoverage(title_id=title_id, key_title=key_title, catalog_last_modified=stamp, versions_compiled=compiled)
 
 
@@ -855,7 +1013,8 @@ async def _library_from_rows(db: AsyncSession, epoch_row: VulnLibraryEpoch) -> V
 
     Every row was validated when it was imported, so a refusal here means the store itself
     moved underneath us — which is why the caller names it rather than letting a
-    `ValueError` out of startup.
+    `ValueError` out of startup. Read a batch at a time, because every start pays for what
+    this holds: a library that was stored has to be one the container can start with.
     """
     rows = {
         row.key_full: AssessedBuild(
@@ -867,7 +1026,7 @@ async def _library_from_rows(db: AsyncSession, epoch_row: VulnLibraryEpoch) -> V
             ids=tuple(row.ids or ()),
             truncated=bool(row.truncated),
         )
-        for row in (await db.execute(select(VulnLibraryRow))).scalars()
+        async for row in await db.stream_scalars(select(VulnLibraryRow).execution_options(yield_per=_CHUNK))
     }
     titles = {
         row.title_id: TitleCoverage(
@@ -876,7 +1035,7 @@ async def _library_from_rows(db: AsyncSession, epoch_row: VulnLibraryEpoch) -> V
             catalog_last_modified=row.catalog_last_modified,
             versions_compiled=row.versions_compiled,
         )
-        for row in (await db.execute(select(VulnLibraryTitle))).scalars()
+        async for row in await db.stream_scalars(select(VulnLibraryTitle).execution_options(yield_per=_CHUNK))
     }
     return VulnLibrary(
         epoch_id=epoch_row.epoch_id,
@@ -921,8 +1080,9 @@ async def load_epoch_if_new(
             if current == pointer.signature:
                 logger.debug("vulnerability library unchanged (signature %s…)", pointer.signature[:12])
                 return None
-        data = await download_bundle(pointer.url, transport=transport)
-        epoch = read_bundle(data, signature=pointer.signature)
+        # The download is given no name here: it would be held while the rows are stored, which is
+        # when an import holds the most.
+        epoch = read_bundle(await download_bundle(pointer.url, transport=transport), signature=pointer.signature)
         library = await store_epoch(db, epoch)
     except CorpusRefused as exc:
         logger.warning(
