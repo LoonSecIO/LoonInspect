@@ -347,6 +347,12 @@ export const en = {
     signIn: "Sign in",
     signingIn: "Signing in…",
     signOut: "Sign out",
+    // A sign-out the server did not confirm (docs/troubleshooting.md §58). The session cookie keeps its own lifetime,
+    // so closing the browser is not offered as a way out.
+    signOutUnconfirmed:
+      "The server did not confirm the sign-out, so this browser may still be signed in, even after you close it. Try signing out again. If that keeps failing, delete this site's cookies in the browser's settings.",
+    signOutAgain: "Try signing out again",
+    signingOut: "Signing out…",
     invalidCredentials: "Invalid email or password.",
     lockedOut: "Too many failed attempts. Wait a few minutes and try again.",
     genericError: "Something went wrong. Please try again.",

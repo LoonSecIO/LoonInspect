@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§57, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§58, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -108,6 +108,8 @@ they were written — §9 ends by saying the paths continue at §10.
   answer](#56-a-question-to-the-agent-is-refused-or-its-run-ends-without-an-answer)
 - **§57** [A standing order is not kept or renewed, or cannot be read or
   stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
+- **§58** ["The sign-in page says *The server did not confirm the
+  sign-out*"](#58-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -220,6 +222,7 @@ words nobody sees.
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
 | *No passkey can be added or used at …* under My Account › Passkeys | §52 step 1 |
+| *The server did not confirm the sign-out* on the sign-in page | §58 |
 
 ### The front page is not the same for every role
 
@@ -7430,3 +7433,41 @@ who kept it (step 7). What stops an order's run is §55 steps 11 and 12.
       refused (`already_kept`), so it cannot make two orders.
     - The lists are read when the page opens and after a press, and never on a clock. Reload the page
       to see a run that ended since.
+
+## 58. "The sign-in page says *The server did not confirm the sign-out*"
+
+**Sign out** ends the session on the server, whose answer removes the session's cookie from the
+browser. No such answer came within ten seconds, and LoonInspect could not see either that the session
+was over, so it may still be live. Until the server confirms the sign-out, or somebody signs in here,
+the address you signed out at does not let this browser back into the app: each page load there asks for
+the sign-out again. At another port of the same host LoonInspect still opens signed in (step 6). A
+LoonInspect tab that was already open stays signed in until it is reloaded, so close it.
+
+1. **Press *Try signing out again*.** The message goes away: the session is over. It stays: step 2.
+2. **Is the app answering?** `curl -s $BASE/api/health` is `{"status":"ok"}` → step 3.
+   `{"status":"unavailable","reason":"database"}`: check `docker compose ps db`, then §4. No answer:
+   the app is down (§4), or this network does not reach it. The session is kept in the database, so it
+   is live again when the app is.
+3. **Did the sign-out reach it?** `docker compose logs app --since 30m | grep /api/auth/logout` has one
+   line for each that did.
+   - No line: something in between answered instead, such as a proxy that asks for a sign-in of its
+     own first ([a proxy in front](#a-proxy-in-front-answers-for-itself)).
+   - `"status_code": 204`: the session was ended and the answer was lost. Step 1 confirms it.
+   - 500 or more: the app failed. Step 1 again, now that step 2 says it is well; still failing: report
+     those lines (§8).
+4. **You have to leave this browser first.** Delete this site's cookies in the browser's settings:
+   nothing in it can use the session after that. Closing the browser is not enough. It keeps the cookie
+   for the session's idle limit, an hour unless `SESSION_LIFETIME_SECONDS` says otherwise. With `0`
+   there is no limit, and a browser that reopens its last windows can bring the cookie back. The session
+   itself ends at that limit, or as soon as you change your password in another browser (**My Account ›
+   Change password**) or an administrator resets it (**Settings › Accounts**).
+5. **In LoonInspect.app**, **View › Reload Window** asks for the sign-out again. Still not confirmed: the
+   local service is not answering, §25. The app keeps the cookie too, it has no settings to delete it in,
+   and quitting it does not end the session. To end it on the server, take either way at the end of
+   step 4, in the browser that **LoonInspect › Open in Browser** opens.
+6. **LoonInspect opened signed in after this message, and nobody had signed in.** The browser remembers
+   the sign-out for the address you signed out at, and the cookie works at every port of that host. Either
+   LoonInspect was opened at another port (a tunnel's, a second proxy's, or the new one LoonInspect.app
+   takes when its last one is busy), or the browser could not remember, most often because its storage for
+   this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
+   for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.

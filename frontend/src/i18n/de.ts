@@ -322,6 +322,10 @@ export const de: Translations = {
     signIn: "Anmelden",
     signingIn: "Anmeldung läuft…",
     signOut: "Abmelden",
+    signOutUnconfirmed:
+      "Der Server hat die Abmeldung nicht bestätigt. Dieser Browser ist daher möglicherweise noch angemeldet, auch nachdem Sie ihn geschlossen haben. Melden Sie sich erneut ab. Schlägt das weiter fehl, löschen Sie in den Einstellungen des Browsers die Cookies dieser Website.",
+    signOutAgain: "Erneut abmelden",
+    signingOut: "Abmeldung läuft…",
     invalidCredentials: "E-Mail oder Passwort ist ungültig.",
     lockedOut: "Zu viele Fehlversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
     genericError: "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
