@@ -1215,8 +1215,12 @@ async def discover_ollama(
     preview=False,
     admit_metadata=None,
     before_send=None,
+    background=None,
 ):
-    """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin."""
+    """Ollama control-plane calls share inference's bounded, no-redirect transport and optional DNS pin.
+
+    ``background`` is whether they wait behind people's calls. Unsaid, a call with a ``before_send`` does."""
+    low_priority = before_send is not None if background is None else background
     root = base_url.rstrip("/").removesuffix("/v1")
     headers = _headers(Wire.openai_chat, api_key, host)
 
@@ -1231,7 +1235,7 @@ async def discover_ollama(
             connect_ip=connect_ip,
             admit_metadata=admit_metadata,
             before_send=before_send,
-            background=before_send is not None,
+            background=low_priority,
         )
         payload = _json_or_raise(reply)
         if not isinstance(payload, dict):

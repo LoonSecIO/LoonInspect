@@ -50,6 +50,7 @@ from app.core.runs import (
 )
 from app.core.runs import set_run as _set_run
 from app.core.wire import ENVELOPE
+from app.core.wire_vocabulary import DEVICE_ID_KEYS
 from app.mdm.jamf.contract import (
     SUBJECT_COMPUTER,
     SUBJECT_COMPUTER_GROUP,
@@ -149,6 +150,7 @@ def _device(**overrides) -> Device:
     """A device with every ruled key's source populated, so the emitted set is the whole
     shipped eleven rather than whatever survived the null drop."""
     fields = {
+        "mdm_provider": "jamf",
         "external_id": "1743",
         # The ID space the id lives in (#233); a row always carries one, and a Python-side
         # `Device()` gets the column default only at INSERT, so it is set here.
@@ -212,6 +214,19 @@ def test_the_cap_holds_with_room_for_the_open_slot(run: RunContext) -> None:
     assert len(RULED_TWELVE) == 12
     assert len(_device_meta(_device())) == 11
     assert len(_device_meta(_device())) <= 13
+
+
+def test_an_addigy_mac_takes_the_thirteenth_key_in_place_of_jamfs(run: RunContext) -> None:
+    """Kyle, 2026-12-24 (#1228): the ID goes under a key of its own and `jamfProID` is absent, never both. That is the
+    last slot, so the next key anyone proposes has to displace a ruling. A policy is not an agent and carries neither."""
+    jamf, addigy = _device_meta(_device()), _device_meta(_device(mdm_provider="addigy"))
+    assert set(addigy) == set(jamf) - {"jamfProID"} | {"addigyAgentID"} and addigy["addigyAgentID"] == jamf["jamfProID"]
+    assert len({*RULED_TWELVE, *DEVICE_ID_KEYS.values()}) == 13
+    change = _change_device_meta(_observation(), "addigy")
+    assert set(change) == set(_change_device_meta(_observation())) - {"jamfProID"} | {"addigyAgentID"}
+    assert change["eventID"] == _change_device_meta(_observation())["eventID"]
+    policy = _change_device_meta(_observation(subject_kind=SUBJECT_COMPUTER_GROUP), "addigy")
+    assert not set(policy) & set(DEVICE_ID_KEYS.values())
 
 
 def test_nulls_are_dropped_rather_than_shipped(run: RunContext) -> None:
@@ -416,7 +431,7 @@ def test_the_docs_name_the_same_keys() -> None:
 # `_event_payload` reads two attributes off the connection and nothing else, so the row
 # is stood up in hand here exactly as tests/test_wire.py does — this file stays pure
 # logic, no database.
-_CONNECTION = SimpleNamespace(id=1, base_url="https://acme.jamfcloud.com")
+_CONNECTION = SimpleNamespace(id=1, provider="jamf", base_url="https://acme.jamfcloud.com")
 
 
 def _change_row(**overrides) -> DeviceChange:

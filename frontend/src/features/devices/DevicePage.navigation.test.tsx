@@ -32,7 +32,7 @@ const editor = { id: 5, name: "Editor.app", bundleId: "com.example.editor", vers
   eaAssumed: null, referenceTitleId: null, sentenceTitleId: null, daysSincePatchAvailable: null, vuln: { assessment: "off" }, vulnUpdate: null };
 const assetTag = { definitionId: "5", name: "Asset tag", values: ["A1"], source: "jamf", enabled: true };
 
-function serve(record: { apps?: unknown[]; extensionAttributes?: unknown[]; departedAt?: string } = {}, observation: Partial<DeviceObservation> = {}) {
+function serve(record: { apps?: unknown[]; extensionAttributes?: unknown[]; departedAt?: string; connectionRetiredAt?: string } = {}, observation: Partial<DeviceObservation> = {}) {
   vi.mocked(apiRequest).mockImplementation(async (path: string) => {
     if (path.startsWith("/devices?")) return { items: [mac], total: 120, corpusAsOf: null };
     if (path === "/devices/1") return { ...mac, corpusAsOf: null, apps: [], extensionAttributes: [], ...record };
@@ -72,7 +72,7 @@ it.each([["en", en], ["de", de]] as const)("dates a Mac’s departure and ledger
   serve({ departedAt }, { observed: true, observedAt: departedAt, groups: [{ groupId: "7", name: null, smart: true, departedAt }] });
   window.history.replaceState(null, "", "/devices/1");
   app();
-  expect(await screen.findByText(departure.inTail(date, leavesTheFleetAt(departedAt).toLocaleDateString(locale)))).toBeTruthy();
+  expect(await screen.findByText(departure.inTail("Jamf", date, leavesTheFleetAt(departedAt).toLocaleDateString(locale)))).toBeTruthy();
   fireEvent.click(screen.getByText(observation.heading, { selector: "summary" }));
   expect(await screen.findByText(observation.observedAt(since.toLocaleString(locale)))).toBeTruthy();
   expect(screen.getByText(observation.gone(date))).toBeTruthy();
@@ -277,4 +277,38 @@ it("takes a press again after a Back that lands before the router has rendered t
   expect(window.location.search).toBe("?historyPage=2");
   fireEvent.click(box());
   await waitFor(() => expect(window.location.search).toBe("?historyPage=2&appsOrder=patch"));
+});
+
+it("names the MDM that reported the Mac, and leaves a Jamf Mac's words as they were (#1228)", async () => {
+  const words = en.devices.detail;
+  for (const [mdmProvider, own, other] of [["addigy", "Addigy", "Jamf"], ["jamf", "Jamf", "Addigy"]]) {
+    serve({ mdmProvider, extensionAttributes: [assetTag] } as never);
+    window.history.replaceState(null, "", "/devices/1");
+    useAuthStore.setState({ user: { permissions: Object.values(PERMISSIONS) } as AuthUser });
+    render(<LocaleProvider><BrowserRouter><Routes><Route path="/devices/:deviceId" element={<DevicePage />} /></Routes></BrowserRouter></LocaleProvider>);
+    expect(await screen.findByText(`Inventory reported by ${own}`)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`${own} computer 23`))).toBeTruthy();
+    // Whose words these are, one by one: "Jamf Patch" stays on both, because that catalog is Jamf's whoever reported the app.
+    for (const said of [words.clocks.inventory(other), words.clocks.checkIn(other), words.clocks.inventoryNone(other), words.clocks.checkInNone(other)])
+      expect(screen.queryAllByText(said)).toEqual([]);
+    expect(screen.getAllByText(words.eas.colEnabled(own)).length).toBeGreaterThan(0);
+    // Only Jamf can be asked for one Mac, and only from Jamf are the site, building and department read.
+    expect(screen.queryByRole("button", { name: words.updateDevice }) !== null).toBe(mdmProvider === "jamf");
+    expect(screen.queryAllByText("Not set in Jamf").length).toBe(mdmProvider === "jamf" ? 3 : 0);
+    cleanup();
+  }
+});
+
+it.each([["en", en], ["de", de]] as const)("says a retired connection's Mac is a record and no longer updated, in %s", async (locale, t) => {
+  localStorage.setItem("locale", locale);
+  const connectionRetiredAt = "2026-12-24T12:00:00Z", departedAt = "2026-12-23T12:00:00Z";
+  useAuthStore.setState({ user: { permissions: [PERMISSIONS.DEVICE_SYNC] } as unknown as AuthUser });
+  serve({ connectionRetiredAt, departedAt });
+  window.history.replaceState(null, "", "/devices/1");
+  app();
+  const { departure } = t.devices.detail;
+  const day = (at: string) => new Date(at).toLocaleDateString(locale);
+  expect(await screen.findByText(departure.retired(day(connectionRetiredAt)))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t.devices.detail.updateDevice })).toBeNull();
+  expect(screen.queryByText(departure.inTail("Jamf", day(departedAt), leavesTheFleetAt(departedAt).toLocaleDateString(locale)))).toBeNull();
 });

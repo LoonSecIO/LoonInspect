@@ -46,9 +46,7 @@ async def resolve_attributes(db, keys):
 
 
 def device_answers(key, device_ids=None):
-    population = select(Device.id, Device.mdm_connection_id, Device.external_id).where(
-        Device.mdm_provider == "jamf", Device.platform == "macos"
-    )
+    population = select(Device.id, Device.mdm_connection_id, Device.external_id).where(Device.platform == "macos")
     if device_ids is not None:
         population = population.where(Device.id.in_(device_ids))
     if key.startswith(("ea:", "group:")):
