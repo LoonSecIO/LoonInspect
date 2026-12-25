@@ -915,6 +915,16 @@ async def test_the_download_is_let_go_before_its_rows_are_stored(monkeypatch) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("location", ["javascript:alert(1)", "mailto:someone@example.com"])
+async def test_a_redirect_to_no_web_address_is_a_refusal_and_not_a_crash(location) -> None:
+    """httpx refuses these itself, with an error that is not one of its HTTP errors: uncaught, it ended the whole exchange."""
+    answer = httpx.MockTransport(lambda _: httpx.Response(302, headers={"Location": location}))
+    with pytest.raises(CorpusRefused) as refused:
+        await download_bundle(CORPUS_URL, transport=answer)
+    assert refused.value.state == "download_failed" and "did not complete" in str(refused.value)
+    assert location not in str(refused.value)
+
+
 async def test_a_redirect_loop_ends_rather_than_spins() -> None:
     circular = httpx.MockTransport(lambda r: httpx.Response(302, headers={"Location": str(r.url)}))
     with pytest.raises(CorpusRefused) as refused:

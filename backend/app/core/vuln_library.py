@@ -438,7 +438,9 @@ async def download_signed(
                 raise CorpusRefused("download_failed", f"{link} redirected more than {_MAX_REDIRECTS} times")
     except BlockedCorpusUrl as exc:
         raise CorpusRefused("download_failed", f"{link} {went} somewhere this container refuses: {exc}") from exc
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        # `InvalidURL` is neither of the others: httpx raises it while it reads a redirect that leads to no web address
+        # (`javascript:`, `mailto:`), before the hop can be judged here.
         # HTTP errors can include the complete presigned URL. Keep only a safe category.
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
         reason = f"HTTP {status}" if status is not None else type(exc).__name__
