@@ -142,3 +142,56 @@ it("says the list was not refreshed, never that the delete failed, when only the
   expect(screen.getByText("Groups")).toBeTruthy();
   expect(screen.queryByRole("button", { name: en.settings.confirm })).toBeNull();
 });
+
+const daily = { id: 7, name: "Daily", kind: "device_sweep", enabled: true, frequency: "daily", atHour: 3, atMinute: 15, timezone: "UTC", pageSize: 100, quarantinedExtensionAttributes: ["Badge"], sections: ["general"] };
+const weekly = { ...daily, id: 8, name: "Weekly", enabled: false, selector: "general.site.name==HQ", timezone: "Europe/Berlin", frequency: "weekly", weekday: 4, atHour: 22, atMinute: 45, pageSize: 250, quarantinedExtensionAttributes: [], sections: ["hardware"] };
+/** The Edit button of each row, in the rows' order. */
+const edits = () => screen.getAllByRole<HTMLButtonElement>("button", { name: words.edit });
+const pressEdit = async (at: number) => { fireEvent.click(edits()[at]); await settle(); };
+const nameField = () => screen.getByLabelText<HTMLInputElement>(words.form.name);
+const patches = () => vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === "PATCH");
+
+// #1348: the form is about the row whose Edit was pressed, whatever it held before that.
+it.each([
+  ["another row's Edit", () => pressEdit(0)],
+  ["a half-filled Add", () => press(words.add)]
+])("Edit shows its own row after %s", async (_what, first) => {
+  answers.GET = () => [daily, weekly];
+  await open();
+  await first();
+  fireEvent.change(nameField(), { target: { value: "Typed before" } });
+  await pressEdit(1);
+  expect.soft(nameField().value).toBe("Weekly");
+  await press(words.form.save);
+  expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([]);
+  expect(patches()).toHaveLength(1);
+  const [path, options] = patches()[0];
+  expect(path).toBe("/mdm/collections/8");
+  expect(options?.json).toMatchObject({
+    name: "Weekly", kind: "device_sweep", enabled: false, sections: ["hardware"], selector: "general.site.name==HQ", pageSize: 250,
+    quarantinedExtensionAttributes: [], frequency: "weekly", weekday: 4, atHour: 22, atMinute: 45, timezone: "Europe/Berlin"
+  });
+});
+
+// While a save is on its way no other form can take its place: a late one would close that form over what was
+// typed in it, and a refused one would have nowhere to say so.
+it.each([
+  ["an edit", "saved"], ["an edit", "refused"], ["an add", "saved"], ["an add", "refused"]
+])("holds Edit and Cancel until %s is %s", async (what, how) => {
+  answers.GET = () => [daily, weekly];
+  await open();
+  await (what === "an add" ? press(words.add) : pressEdit(0));
+  fireEvent.change(nameField(), { target: { value: "Typed name" } });
+  let answer = () => {};
+  answers.PATCH = answers.POST = () => new Promise((resolve, reject) => {
+    answer = () => (how === "saved" ? resolve(daily) : reject(new ApiError(409, "That name is taken")));
+  });
+  await press(words.form.save);
+  const cancel = () => screen.queryByRole<HTMLButtonElement>("button", { name: words.form.cancel });
+  expect([...edits(), cancel()!].map((each) => each.disabled)).toEqual([true, true, true]);
+  answer();
+  await settle();
+  expect(edits().map((each) => each.disabled)).toEqual([false, false]);
+  expect(screen.queryByText("That name is taken") !== null).toBe(how === "refused");
+  expect(cancel()?.disabled).toBe(how === "refused" ? false : undefined);
+});
