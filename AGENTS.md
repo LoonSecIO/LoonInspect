@@ -26,6 +26,14 @@ vocabulary, and the step-through lands in [docs/troubleshooting.md](docs/trouble
 in the same pull request. A diagnostic that would need source code is a defect to file,
 not a line to write. Read it before adding a way for something to go wrong.
 
+**A new feature needs four yeses.** LoonInspect does four jobs, for Jamf and Addigy: it
+records what changed on every Mac, shows drift from a rule, answers questions about both,
+and briefs a person each morning. Build a feature only when (1) someone outside LoonSec
+asked for it and the issue links the request, (2) it improves one of those jobs for both
+vendors, (3) it fits on a page that exists, or replaces one, and (4) it is in the one open
+release milestone. Otherwise label it `future` and stop. Security and bug fixes are
+exempt. PazDak can overrule this by naming what comes out instead.
+
 **Release scope lives in GitHub milestones.** Read
 [the release planning policy](docs/BRANCHING.md#11-release-planning-milestones-labels-and-tags).
 `future` (formerly `v5`) means planned but unscheduled: do not build it until explicitly
