@@ -63,6 +63,9 @@ from app.schemas.destinations import DestinationCreate, DestinationUpdate
         ("https://169.254.170.2/v2/credentials", "link-local"),
         ("https://[fe80::1]", "link-local"),
         ("https://[fd00:ec2::254]/latest/meta-data/", "cloud service address"),
+        ("https://[fd20:ce::254]/computeMetadata/v1", "cloud service address"),
+        ("https://[fd00:c1::a9fe:a9fe]/opc/v2/", "cloud service address"),
+        ("https://100.100.100.200/latest/meta-data/", "cloud service address"),
         ("https://0.0.0.0", "unspecified"),
         ("https://224.0.0.1", "multicast"),
         ("https://240.0.0.1", "reserved"),
@@ -312,7 +315,20 @@ async def test_allowlist_rejects_unlisted_hosts_at_save_and_delivery(host, monke
     assert "DESTINATION_ALLOWED_HOSTS" in await blocked_delivery_reason(_destination(f"https://{host}"))
 
 
-@pytest.mark.parametrize("address", ["169.254.169.254", "169.254.170.2", "fe80::1", "fd00:ec2::254", "0.0.0.0", "224.0.0.1"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "169.254.169.254",
+        "169.254.170.2",
+        "fe80::1",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "fd00:c1::a9fe:a9fe",
+        "100.100.100.200",
+        "0.0.0.0",
+        "224.0.0.1",
+    ],
+)
 async def test_local_and_allowlisted_hosts_cannot_reach_unsafe_addresses(address, monkeypatch):
     monkeypatch.setattr(settings, "destination_allowed_hosts", ["siem.example.com", address])
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to(address))

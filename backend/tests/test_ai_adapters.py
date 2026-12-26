@@ -415,6 +415,9 @@ def test_accepted_inference_urls(url, carries_key):
         ("http://169.254.169.254/v1", False, "link-local"),
         ("http://[::ffff:169.254.169.254]/v1", False, "link-local"),
         ("http://[fd00:ec2::254]/v1", False, "cloud service address"),
+        ("http://[fd20:ce::254]/v1", False, "cloud service address"),
+        ("http://[fd00:c1::a9fe:a9fe]/v1", False, "cloud service address"),
+        ("http://100.100.100.200/v1", False, "cloud service address"),
         ("http://0.0.0.0/v1", False, "unspecified"),
         # The one place this rule is stricter than the MDM rule: a key in clear to a
         # host that is not local.
