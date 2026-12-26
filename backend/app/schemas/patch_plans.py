@@ -15,6 +15,14 @@ class ReportModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
+# The fields whose value is a number one Jamf server gave a department or a building. A rule's `key` says which server.
+ORG_UNIT_FIELDS = frozenset({"department", "building"})
+
+
+def _is_connection_id(text: str) -> bool:
+    return text.isdigit() and 1 <= int(text) <= 2147483647
+
+
 class ScopeRule(ReportModel):
     model_config = ConfigDict(extra="forbid")
     field: Literal[
@@ -77,8 +85,15 @@ class ScopeRule(ReportModel):
             raise ValueError("Select an inventory attribute from the registry.")
         if self.field in {"ea", "group"} and not self.key.strip():
             raise ValueError("Select an extension attribute or the group's Jamf connection.")
-        if self.field == "group" and (not self.key.isdigit() or not 1 <= int(self.key) <= 2147483647):
+        if self.field == "group" and not _is_connection_id(self.key):
             raise ValueError("A group needs its Jamf connection ID.")
+        if self.field in ORG_UNIT_FIELDS and self.key:
+            if self.operator == "unknown":
+                raise ValueError("An unknown department or building has no Jamf connection. Leave the connection ID out.")
+            if not _is_connection_id(self.key):
+                raise ValueError(
+                    "Give a department or building its Jamf connection ID, or leave it out to match the ID on every connection."
+                )
         return self
 
 

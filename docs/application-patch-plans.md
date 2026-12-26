@@ -82,7 +82,21 @@ indented bracket has a vertical line and its own AND/OR selector:
 - Last contact or inventory within/older than 1–3650 days, before/after a calendar date, or unknown/future dates.
 - Observed smart/static group membership, keyed by connection ID and Jamf group ID.
 - EA name/definition ID with is, is not, like, not like, matches regex, does not match regex, or unknown.
-- Site, department/building IDs and macOS version.
+- Department or building, keyed by connection ID and the ID Jamf gave it.
+- Site and macOS version.
+
+Two Jamf servers can use one ID for different departments or buildings, so a condition
+names both: *Department ID is 7 (connection 3)*. The device filter on **Installed Apps**
+lists the names it knows with their Jamf connection and fills in both IDs. For a department
+that exists on two servers, add one condition for each inside an **OR** group. *Is not*
+keeps every Mac whose department is known and is not that one, including Macs on other
+connections. *Is unknown* takes no connection ID. An Addigy Mac reports no department or
+building, so it is unknown.
+
+Without a connection ID, and with no connection chosen for the whole filter, the condition
+matches the ID on every connection and says so: *Department ID is 7 (any connection)*.
+Links, saved filters and saved plans from before connection IDs were asked for read this
+way and still select the same Macs. In JSON the connection ID is the condition's `key`.
 
 **Advanced search** includes managed and unmanaged Macs unless a Managed rule narrows it.
 **Smart group style** (`mode: "smart_group"`) implicitly requires Managed = Yes outside

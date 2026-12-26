@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeScope, defaultScope, newRule, readScope, scopeSize, type ScopeNode } from "./deviceScope";
+import { changeComparison, changeScope, defaultScope, newRule, readScope, scopeSize, type ScopeNode } from "./deviceScope";
 
 describe("nested device scope JSON", () => {
   it("retains a registry key and rejects missing keys and range comparisons", () => {
@@ -12,6 +12,20 @@ describe("nested device scope JSON", () => {
     }
     expect(read("", "is")).toBeNull();
     expect(read("ea:7:19", "before")).toBeNull();
+  });
+
+  it("reads a department or building with its Jamf connection, or with none", () => {
+    for (const field of ["department", "building"] as const) {
+      const read = (parts: object) => readScope(JSON.stringify({ rules: [{ field, operator: "is", value: "7", ...parts }] }));
+      expect(read({ key: "3" })?.rules[0]).toEqual({ field, operator: "is", value: "7", key: "3" });
+      // A link from before connections were asked for.
+      expect(read({})?.rules[0]).toEqual({ field, operator: "is", value: "7", key: "" });
+      for (const key of ["Finance", " ", "0", "-3", "3.0", "2147483648"]) expect(read({ key })).toBeNull();
+      expect(read({ operator: "unknown", value: "", key: "3" })).toBeNull();
+      expect(changeComparison({ field, operator: "is", value: "7", key: "3" }, "unknown")).toEqual({ field, operator: "unknown", value: "", key: "" });
+      expect(changeComparison({ field, operator: "is", value: "7", key: "3" }, "is_not").key).toBe("3");
+    }
+    expect(changeComparison({ field: "ea", operator: "is", value: "Pilot", key: "Ring" }, "unknown").key).toBe("Ring");
   });
 
   it("round trips old flat scopes and nested AND/OR without losing connection", () => {

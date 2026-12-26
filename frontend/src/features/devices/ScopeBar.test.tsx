@@ -92,3 +92,29 @@ it("names a registry chip from its URL key, comparison and value", () => {
   click("Remove condition Attribute ea:7:19 is not Pilot");
   expect(scopeFromSearchParams(url())?.rules ?? []).toEqual([]);
 });
+
+it("says which Jamf server a department chip was read on, and that an old link names none", () => {
+  const rules = [{ field: "department", value: "7", key: "3" }, { field: "department", operator: "is_not", value: "7" },
+    { field: "building", operator: "unknown" }];
+  visit(new URLSearchParams({ deviceScope: JSON.stringify({ rules }) }));
+  for (const name of ["Department ID is 7 (connection 3)", "Department ID is not 7 (any connection)", "Building ID is unknown"]) {
+    expect(screen.getByRole("button", { name: `Remove condition ${name}` })).toBeTruthy();
+  }
+  click("Add condition");
+  fireEvent.change(screen.getByLabelText("Condition 4 field"), { target: { value: "department" } });
+  expect(screen.getByText(/Without a connection ID, this matches the ID on every connection/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Condition 4 Connection ID"), { target: { value: "9" } });
+  fireEvent.change(screen.getByLabelText("Condition 4 Department ID"), { target: { value: "12" } });
+  expect(screen.queryByText(/Without a connection ID/)).toBeNull();
+  click("Apply condition");
+  expect(scopeFromSearchParams(url())?.rules.at(-1)).toEqual({ field: "department", operator: "is", key: "9", value: "12" });
+});
+
+it("leaves the connection to the filter where the whole filter is on one", () => {
+  visit(new URLSearchParams({ deviceScope: JSON.stringify({ connectionId: 3, rules: [{ field: "department", value: "7" }] }) }));
+  expect(screen.getByText("connection 3")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove condition Department ID is 7" })).toBeTruthy();
+  click("Add condition");
+  fireEvent.change(screen.getByLabelText("Condition 2 field"), { target: { value: "building" } });
+  expect(screen.queryByText(/Without a connection ID/)).toBeNull();
+});

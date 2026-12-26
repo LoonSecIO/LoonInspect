@@ -24,6 +24,8 @@ export const de: Translations = {
     removeCondition: (id: string) => `Bedingung ${id} entfernen`, remove: "Entfernen", field: "Feld", comparison: "Vergleich",
     attribute: "Attribut", group: "Gruppe", value: "Wert", yes: "Ja", no: "Nein", days: "Tage",
     connectionId: "Verbindungs-ID", groupId: "Gruppen-ID", eaKey: "Attributname oder Definitions-ID", selectGroup: "Beobachtete Gruppe auswählen",
+    anyConnection: "beliebige Verbindung", unitName: "Name", selectUnit: { department: "Abteilung auswählen", building: "Gebäude auswählen" },
+    unitHelp: "Ohne Verbindungs-ID gilt die ID für jede Verbindung. Zwei Jamf-Server können dieselbe ID für verschiedene Abteilungen oder Gebäude verwenden.",
     dateHelp: "UTC-Kalenderdatum. Der gewählte Tag ist ausgeschlossen.", regexHelp: "Groß- und Kleinschreibung wird ignoriert. Mit ^ und $ prüfen Sie den ganzen Wert.",
     likeHelp: "Teilzeichenfolge ohne Beachtung der Groß- und Kleinschreibung. % und _ sind gewöhnliche Zeichen.",
   },

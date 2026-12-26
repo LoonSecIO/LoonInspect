@@ -1,7 +1,7 @@
 import { en } from "@/i18n/en";
 import { useLocale } from "@/i18n/LocaleContext";
 import { Button } from "@/components/ui/button";
-import { changeComparison, isDateOperator, isScopeGroup, newRule, operators, scopeFields, type ScopeMode, type ScopeField, type ScopeGroup, type ScopeNode, type ScopeOperator, type ScopeRule } from "./deviceScope";
+import { changeComparison, isDateOperator, isOrgUnit, isScopeGroup, newRule, operators, scopeFields, type ScopeMode, type ScopeField, type ScopeGroup, type ScopeNode, type ScopeOperator, type ScopeRule } from "./deviceScope";
 import type { ScopeOptions } from "./patchPlanTypes";
 import { scopeEditorCopy } from "./scopeEditorCopy";
 
@@ -46,6 +46,9 @@ export function ScopeRuleEditor({ id, node, mode, connectionId, options, words =
   words?: typeof en.scopeBar; onChange: (rule: ScopeRule) => void; onRemove?: () => void;
 }) {
   const update = (change: Partial<ScopeRule>) => onChange({ ...node, ...change });
+  const units = isOrgUnit(node.field) ? options?.orgUnits.filter(unit => unit.kind === node.field && (!connectionId || unit.connectionId === connectionId)) : [];
+  // One connection leaves nothing to confuse: the filter's own, or the only one there is.
+  const anyConnection = isOrgUnit(node.field) && node.operator !== "unknown" && !node.key && !connectionId && options?.connections.length !== 1;
   return <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-card p-2">
     <select aria-label={words.condition(id, words.field)} className={scopeInput} value={node.field} onChange={e => onChange(newRule(e.target.value as ScopeField))}>
       {node.field === "attribute" && <option value="attribute">{node.key}</option>}
@@ -63,10 +66,21 @@ export function ScopeRuleEditor({ id, node, mode, connectionId, options, words =
       </select>}
       <input className={`${scopeInput} w-28`} aria-label={words.condition(id, words.connectionId)} placeholder={words.connectionId} value={node.key} onChange={e => update({ key: e.target.value })} />
       <input className={`${scopeInput} w-24`} aria-label={words.condition(id, words.groupId)} placeholder={words.groupId} value={node.value} onChange={e => update({ value: e.target.value })} />
+    </> : isOrgUnit(node.field) ? <>
+      {!!units?.length && node.operator !== "contains" && <select aria-label={words.condition(id, words.unitName)} className={scopeInput}
+        value={`${node.key || connectionId || ""}:${node.value}`}
+        onChange={e => { const [key, ...value] = e.target.value.split(":"); update({ key, value: value.join(":") }); }}>
+        <option value=":">{words.selectUnit[node.field]}</option>{units.map(unit =>
+          <option key={`${unit.connectionId}:${unit.id}`} value={`${unit.connectionId}:${unit.id}`}>
+            {unit.name} · {options?.connections.find(c => c.id === unit.connectionId)?.name ?? words.connection(unit.connectionId)} · #{unit.id}</option>)}
+      </select>}
+      <input className={`${scopeInput} w-40`} aria-label={words.condition(id, words.connectionId)} placeholder={words.connectionId} value={node.key} onChange={e => update({ key: e.target.value })} />
+      <input className={`${scopeInput} w-40`} aria-label={words.condition(id, words.fields[node.field])} placeholder={words.fields[node.field]} value={node.value} maxLength={255} onChange={e => update({ value: e.target.value })} />
     </> : (node.field === "managed" || node.field === "supervised") ? <select aria-label={words.condition(id, words.value)} className={scopeInput} value={node.value} onChange={e => update({ value: e.target.value })}>
       <option value="true">{words.yes}</option><option value="false">{words.no}</option>
     </select> : <input className={`${scopeInput} min-w-24 flex-1 basis-36`} aria-label={words.condition(id, words.value)} type={isDateOperator(node.operator) ? "date" : node.field === "contact" || node.field === "inventory" ? "number" : "text"} min={isDateOperator(node.operator) ? "0001-01-01" : 1} max={isDateOperator(node.operator) ? "9999-12-31" : 3650} placeholder={node.field === "contact" || node.field === "inventory" ? words.days : words.value} value={node.value} maxLength={510} onChange={e => update({ value: Array.from(e.target.value).slice(0, 255).join("") })} />)}
     {onRemove && <Button variant="ghost" size="sm" aria-label={words.removeCondition(id)} onClick={() => onRemove()}>{words.remove}</Button>}
+    {anyConnection && <span className="w-full text-xs text-muted-foreground">{words.unitHelp}</span>}
     {isDateOperator(node.operator) && <span className="w-full text-xs text-muted-foreground">{words.dateHelp}</span>}
     {node.field === "ea" && ["like", "not_like", "matches_regex", "does_not_match_regex"].includes(node.operator) && <span className="w-full text-xs text-muted-foreground">{node.operator.includes("regex") ? words.regexHelp : words.likeHelp}</span>}
   </div>;

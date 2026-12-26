@@ -20,7 +20,15 @@ from app.core.patch_plan_pdf import render_pdf
 from app.core.patch_plan_research import run_research
 from app.core.patch_plans import build_snapshot, plan_output
 from app.core.permissions import Permission
-from app.models.schema import ApplicationPatchPlan, Device, DeviceExtensionAttribute, MdmConnection, ObservationSpan, Tenant
+from app.models.schema import (
+    ApplicationPatchPlan,
+    Device,
+    DeviceExtensionAttribute,
+    JamfOrgUnit,
+    MdmConnection,
+    ObservationSpan,
+    Tenant,
+)
 from app.schemas.patch_plans import BuildPlan, ProposeScope, ResearchPlan, ReviewPlan
 
 router = APIRouter(
@@ -58,11 +66,19 @@ async def scope_options(
     if scope.connection_id is not None:
         attribute_query = attribute_query.where(Device.mdm_connection_id == scope.connection_id)
     attributes = (await db.execute(attribute_query)).all()
+    units = (
+        await db.execute(
+            select(JamfOrgUnit.kind, JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id, JamfOrgUnit.name)
+            .order_by(JamfOrgUnit.name, JamfOrgUnit.mdm_connection_id, JamfOrgUnit.external_id)
+            .limit(3000)
+        )
+    ).all()
     return {
         "devices": await db.scalar(select(func.count()).select_from(population)),
         "connections": [{"id": row.id, "name": row.name} for row in sources],
         "groups": [{"connectionId": row[0], "id": row[1], "name": row[2] or row[1]} for row in groups],
         "attributes": [{"id": row[0], "name": row[1] or row[0]} for row in attributes],
+        "orgUnits": [{"kind": row[0], "connectionId": row[1], "id": row[2], "name": row[3] or row[2]} for row in units],
     }
 
 

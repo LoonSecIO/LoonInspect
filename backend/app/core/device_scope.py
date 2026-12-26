@@ -10,7 +10,7 @@ from app.core.attribute_scope import attribute_predicate
 from app.core.group_membership import current_memberships
 from app.models.schema import Device, DeviceExtensionAttribute
 from app.observations.departure import gone_for_good
-from app.schemas.patch_plans import DeviceScope, ScopeGroup
+from app.schemas.patch_plans import ORG_UNIT_FIELDS, DeviceScope, ScopeGroup
 
 
 def parse_scope(raw: str | None) -> DeviceScope:
@@ -18,6 +18,26 @@ def parse_scope(raw: str | None) -> DeviceScope:
         return DeviceScope.model_validate_json(raw) if raw else DeviceScope()
     except (ValidationError, ValueError) as exc:
         raise HTTPException(422, "The device filter is invalid. Check each condition or clear the filter and try again.") from exc
+
+
+def _org_unit_predicate(rule):
+    """A department or building on the Jamf connection the rule names: the pair, never the number alone, because two
+    Jamf servers can use one number for different departments (`app.mdm.org_units`).
+
+    A Mac has one department, so `is_not` is every Mac whose department is known and is not this pair. That includes a
+    Mac on another connection, whatever its number. A group condition differs: a Mac's membership of a group is known
+    only on the group's own connection.
+
+    A rule with no connection never reaches here. Links and filters from before connections were asked for hold one,
+    and it still matches the number on every connection.
+    """
+    column = Device.department_id if rule.field == "department" else Device.building_id
+    connection = int(rule.key)
+    if rule.operator == "is_not":
+        elsewhere = Device.mdm_connection_id.is_distinct_from(connection)
+        return and_(column.is_not(None), column != "", or_(elsewhere, column != rule.value))
+    match = column.icontains(rule.value, autoescape=True) if rule.operator == "contains" else column == rule.value
+    return and_(Device.mdm_connection_id == connection, match)
 
 
 def rule_predicate(rule, now):
@@ -74,6 +94,8 @@ def rule_predicate(rule, now):
             )
             .exists(),
         )
+    if rule.field in ORG_UNIT_FIELDS and rule.key:
+        return _org_unit_predicate(rule)
     column = {
         "site": Device.site,
         "department": Device.department_id,
@@ -147,6 +169,10 @@ def scope_description(scope: DeviceScope, attributes=None) -> list[str]:
             lines.append(f"{indent})")
             return
         key = f" [{rule.key}]" if rule.key else ""
+        if rule.field in ORG_UNIT_FIELDS and rule.operator != "unknown":
+            # The number means nothing without its connection, so the line says which one it was read on.
+            connection = rule.key or scope.connection_id
+            key = f" ID [Jamf connection {connection}]" if connection else " ID [any Jamf connection]"
         if rule.field == "attribute" and attributes:
             key = f" [{attributes[rule.key].label}]"
         suffix = (

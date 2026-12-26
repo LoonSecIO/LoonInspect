@@ -38,6 +38,8 @@ def test_nested_proposal_preserves_brackets_and_connection():
         {"connectionId": 7, "rules": [{"field": "group", "key": "7", "value": "invented"}]},
         {"connectionId": 7, "rules": [{"field": "ea", "key": "Secret", "value": "Pilot"}]},
         {"connectionId": 7, "rules": [{"field": "attribute", "key": "field:user_and_location.email", "value": "invented"}]},
+        {"connectionId": 7, "rules": [{"field": "department", "key": "8", "value": "5"}]},
+        {"connectionId": 7, "rules": [{"field": "building", "key": "Finance", "value": "5"}]},
         {"connectionId": 7, "rules": [{"field": "shell", "value": "anything"}]},
         {"connectionId": 7, "rules": [{"match": "any", "rules": []}]},
     ],
@@ -45,6 +47,16 @@ def test_nested_proposal_preserves_brackets_and_connection():
 def test_unavailable_or_invalid_references_never_become_filters(scope):
     with pytest.raises(ValueError):
         read_proposal(json.dumps({"scope": scope, "unsupported": []}), OPTIONS, 7)
+
+
+def test_a_department_keeps_its_supplied_connection_or_names_none():
+    for connection, key in [(7, "7"), (7, ""), (None, "7"), (None, "")]:
+        scope = {"connectionId": connection, "rules": [{"field": "department", "key": key, "value": "5"}]}
+        parsed, _ = read_proposal(json.dumps({"scope": scope, "unsupported": []}), OPTIONS, connection)
+        assert parsed.rules[0].key == key
+    unsupplied = {"connectionId": None, "rules": [{"field": "department", "key": "8", "value": "5"}]}
+    with pytest.raises(ValueError, match="outside the supplied Jamf scope"):
+        read_proposal(json.dumps({"scope": unsupplied, "unsupported": []}), OPTIONS, None)
 
 
 def test_partial_answer_is_rejected_even_when_it_contains_a_valid_scope():
@@ -61,8 +73,11 @@ def test_metadata_budget_prefers_named_group_and_selected_connection():
         "attributes": [{"id": str(n), "name": "x" * 255} for n in range(200)],
     }
     options["groups"].append(OPTIONS["groups"][0])
+    options["orgUnits"] = [{"kind": "department", "connectionId": 7, "id": "5", "name": "Finance"}]
     context = proposal_context(options, DeviceScope(connectionId=7), "Pilot")
     assert len(json.dumps(context)) < 11000 and context["metadataLimited"]
+    # Department and building names are for the builder. The disclosure does not list them, so the model gets none.
+    assert "Finance" not in json.dumps(context)
     assert context["groups"][0]["name"] == "Pilot" and context["connections"][0]["id"] == 7
 
 
