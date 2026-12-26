@@ -574,6 +574,12 @@ directly.*
      on each delivering container; an explicit choice avoids differences between workers.
      Test again after saving. Refused attempts can dead-letter; **Redrive** (step 4)
      returns them after the fix.
+   - **`url is not a URL this server can parse`** → nothing was sent, because this server
+     cannot use it. Look for a character that only resembles a letter, a digit or a hyphen,
+     such as a dash pasted from a document; an IP address with a leading zero (`010.0.5.20`);
+     two dots in a row; more than 63 characters between two dots; a port above 65535; or a
+     line break anywhere in the URL. Edit the destination, type the address again, with its
+     secret if it has one, save, and test again.
    - **host is not in `DESTINATION_ALLOWED_HOSTS`** → the deployment administrator must
      add the exact hostname or IP to that JSON array and recreate every delivering
      container. No scheme, port, path, or wildcard belongs in an entry. `*.internal`,

@@ -190,6 +190,62 @@ async def test_security_delivery_to_a_row_that_resolves_somewhere_blocked_is_ref
             await db.commit()
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://xn--a.example/hook",
+        "https://\ufb00.example/hook",
+        "https://10.0.5.20/ho\nok",
+        "https://[fd00::5/hook",
+        "https://10.0.5.20:99999/hook",
+    ],
+)
+async def test_a_destination_no_request_can_go_to_does_not_hold_up_the_others(accounts, resolver, monkeypatch, url) -> None:
+    """A row saved before this rule can hold such a URL, and using it raises something that is no
+    transport error. Refused like any other bad address, it fails alone and the pass goes on."""
+    from app.core import outbox
+    from app.core.database import session_for_tenant
+    from app.core.outbox import deliver_pending, enqueue_event, fan_out_pending
+    from app.models.schema import Destination, EventOutbox, OutboxDelivery
+
+    resolver["siem.example.com"] = "203.0.113.10"
+    dialled: list[str] = []
+
+    class _Recording(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(lambda request: (dialled.append(request.url.host), httpx.Response(200))[1])
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(outbox.httpx, "AsyncClient", _Recording)
+
+    async with session_for_tenant(TENANT_ID) as db:
+        rows = [
+            Destination(name=name, type="generic_webhook", url=address, auth_type="none", enabled=True)
+            for name, address in (("unusable", url), ("healthy", "https://siem.example.com/hook"))
+        ]
+        db.add_all(rows)
+        event = await enqueue_event(db, "device.change", {"event": "device.change", "probe": uuidlib.uuid4().hex})
+        await db.commit()
+        (unusable, healthy), event_id = [row.id for row in rows], event.id
+        try:
+            await fan_out_pending(db)
+            await deliver_pending(db)
+            await db.rollback()
+
+            found = await db.execute(select(OutboxDelivery).where(OutboxDelivery.outbox_event_id == event_id))
+            by_destination = {delivery.destination_id: delivery for delivery in found.scalars()}
+            assert by_destination[healthy].status == "delivered" and dialled == ["siem.example.com"]
+            failed = by_destination[unusable]
+            assert (failed.status, failed.attempt_count) == ("pending", 1)
+            assert failed.last_error.startswith("url is not a URL this server can parse")
+        finally:
+            await db.rollback()
+            await db.execute(delete(OutboxDelivery).where(OutboxDelivery.destination_id.in_([unusable, healthy])))
+            await db.execute(delete(EventOutbox).where(EventOutbox.id == event_id))
+            await db.execute(delete(Destination).where(Destination.id.in_([unusable, healthy])))
+            await db.commit()
+
+
 async def test_security_the_test_button_names_the_setting_when_plain_http_is_no_longer_allowed(
     client, resolver, monkeypatch
 ) -> None:

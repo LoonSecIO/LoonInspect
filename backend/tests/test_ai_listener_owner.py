@@ -19,6 +19,7 @@ import json
 import socket
 import subprocess
 import sys
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -268,6 +269,49 @@ async def test_a_name_for_loopback_is_dialled_at_the_address_proved(mac_app, mon
     ((request,),) = [provider.requests]
     assert request.url.host == "127.0.0.1", "pinned to the proved address, not whichever localhost answers first"
     assert request.headers["host"] == f"localhost:{port}"
+
+
+async def test_a_name_is_looked_up_as_it_will_be_dialled_before_it_is_taken_for_another_machine(mac_app, monkeypatch):
+    """`fa\u00df.example` is dialled as `xn--fa-hia.example`. Python would look up `fass.example`."""
+
+    async def lookup(name, port, **kwargs):
+        address = {"fass.example": "203.0.113.7", "xn--fa-hia.example": "127.0.0.1"}[name.decode()]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+    async def nobody(address, port):
+        return False
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+    monkeypatch.setattr(host_detect, "listening_in_this_account", nobody)
+    provider = Recorder()
+    with pytest.raises(AdapterError) as refused:
+        await complete(Wire.openai_chat, _request("https://fa\u00df.example/v1"), transport=httpx.MockTransport(provider))
+    assert refused.value.kind == LISTENER_UNVERIFIED and "fa\u00df.example:443" in refused.value.message
+    assert provider.requests == []
+
+
+async def test_a_loopback_address_written_as_one_long_number_is_still_loopback(mac_app, monkeypatch):
+    """The C library reads it as 127.0.0.1. Python will not ask it about a label that long as a `str`."""
+
+    async def nobody(address, port):
+        return False
+
+    monkeypatch.setattr(host_detect, "listening_in_this_account", nobody)
+    provider = Recorder()
+    with pytest.raises(AdapterError) as refused:
+        await complete(Wire.openai_chat, _request(f"https://0x{'0' * 54}7f000001/v1"), transport=httpx.MockTransport(provider))
+    assert refused.value.kind == LISTENER_UNVERIFIED and provider.requests == []
+
+
+async def test_an_address_already_pinned_is_kept_whatever_its_name_says_now(mac_app, monkeypatch):
+    async def lookup(name, port, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+    provider = Recorder()
+    pinned = replace(_request("https://model.internal/v1"), connect_ip="10.1.2.3")
+    await complete(Wire.openai_chat, pinned, transport=httpx.MockTransport(provider))
+    assert [request.url.host for request in provider.requests] == ["10.1.2.3"]
 
 
 async def test_a_destination_that_is_not_loopback_is_not_asked_about(mac_app, monkeypatch):
