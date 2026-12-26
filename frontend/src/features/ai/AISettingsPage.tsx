@@ -74,24 +74,37 @@ const SETTLE_MS = 5000;
 /**
  * The saved Apple card's three requirements (#1185), read while the card is on screen and again
  * whenever what is saved for it changes (`stamp`). `check` asks the server to measure the window.
- * `settle` is what Save calls: it reads, and measures only when the window has no measurement for
- * the card as it now stands, so a Save that changed nothing about the endpoint sends fm serve
- * nothing. A failure replaces the last verdict; nothing reads as met after one. A check's answer
- * always lands: it is the card as the server holds it when the check ends, so it is newer than
- * any read that started while the check ran, and such a read does not put back what it found.
+ * One measurement is out at a time: a press while one is out sends nothing (#1326).
+ * `settle` is what Save calls: it waits for a measurement that is out, reads, and measures only
+ * when the window has no measurement for the card as it now stands and `mayMeasure` still holds,
+ * so a Save that changed nothing about the endpoint sends fm serve nothing. A failure replaces
+ * the last verdict; nothing reads as met after one. A check's answer is the card as the server
+ * held it when the check ended, so it is newer than any read that started while the check ran,
+ * and such a read does not put back what it found. The answer lands unless the card was saved
+ * again while the check ran: it can then be about the card as it was, so nothing of it is shown
+ * and the card is read as it stands. Either way the press has its answer, and the reading says
+ * so (`checked`) for as long as the saved card is the one that answer is about.
  */
-function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
+function useAppleRequirements(shown: boolean, stamp: string, mayMeasure: boolean, locale: Locale) {
   const copy = appleRequirementsCopy(locale);
   const [reading, setReading] = useState<AppleReading>(null);
   const [checking, setChecking] = useState(false);
+  // The saved card, by its stamp, that the last press of Check requirements was answered for.
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
   // Only the newest answer lands: a slow first read must not put back what a newer one replaced.
   const asks = useRef(0);
-  // While a check runs, a read's answer is older than the check's will be, so it does not land.
-  const checkRunning = useRef(false);
+  // The measurement that is out. While it runs, a read's answer is older than the check's will
+  // be, so it does not land.
+  const checkRunning = useRef<Promise<boolean> | null>(null);
+  // The card as saved and the switches as they stand, for code that runs after an await.
+  const latest = useRef({ stamp, mayMeasure });
+  useLayoutEffect(() => {
+    latest.current = { stamp, mayMeasure };
+  });
 
-  function land(lands: boolean, body: unknown, fallback: string, checked = false): AppleRequirements | null {
+  function land(lands: boolean, body: unknown, fallback: string): AppleRequirements | null {
     const requirements = isAppleRequirements(body) ? body : null;
-    if (lands) setReading(requirements ? { requirements, checked } : { failure: fallback });
+    if (lands) setReading(requirements ? { requirements } : { failure: fallback });
     return requirements;
   }
 
@@ -109,27 +122,43 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
     );
   }
 
-  async function check(): Promise<void> {
-    if (checkRunning.current) return;
-    checkRunning.current = true;
+  /** One measurement. True when it was of the card as it stands at the end, so its answer landed. */
+  async function measure(): Promise<boolean> {
+    const asked = latest.current.stamp;
     setChecking(true);
+    setAnsweredFor(null);
+    let answer: () => void;
     try {
       const body = await checkAppleRequirements();
-      // A read still in flight was asked before this answer was made, so it is the older one.
-      asks.current += 1;
-      land(true, body, copy.checkFailed, true);
+      answer = () => void land(true, body, copy.checkFailed);
     } catch (error) {
-      asks.current += 1;
-      fail(true, error, copy.checkFailed);
-    } finally {
-      checkRunning.current = false;
-      setChecking(false);
+      answer = () => void fail(true, error, copy.checkFailed);
     }
+    checkRunning.current = null;
+    setChecking(false);
+    // A read still in flight was asked before this answer was made, so it is the older one.
+    asks.current += 1;
+    const same = asked === latest.current.stamp;
+    if (same) answer();
+    else await read();
+    // Unless that read gave way to a newer press, which says when it has its own answer.
+    if (!checkRunning.current) setAnsweredFor(latest.current.stamp);
+    return same;
   }
 
-  async function settle(mayCheck: boolean): Promise<void> {
+  function check(): Promise<boolean> {
+    checkRunning.current ??= measure();
+    return checkRunning.current;
+  }
+
+  async function settle(): Promise<void> {
+    // A measurement that is out was asked about the card as it was before this Save, or of the
+    // card as it now stands. Its end is waited for, so two never overlap; the second kind has
+    // just measured this card, and it is not measured again.
+    if (await checkRunning.current) return;
     const now = await read();
-    if (mayCheck && now?.saved && now.checks.some((entry) => entry.code === "window_not_measured")) await check();
+    const unmeasured = now?.saved && now.checks.some((entry) => entry.code === "window_not_measured");
+    if (latest.current.mayMeasure && unmeasured) await check();
   }
 
   useEffect(() => {
@@ -139,7 +168,8 @@ function useAppleRequirements(shown: boolean, stamp: string, locale: Locale) {
   }, [shown, stamp]);
 
   const met = reading !== null && "requirements" in reading && reading.requirements.met;
-  return { reading, met, checking, check, settle };
+  const checked = answeredFor !== null && answeredFor === stamp;
+  return { reading: reading && { ...reading, checked }, met, checking, check, settle };
 }
 
 /** A call's failure as one line. A refusal by the service already starts with its status, so nothing is put before it. */
@@ -308,6 +338,7 @@ export function AISettingsPage() {
   const apple = useAppleRequirements(
     appleShown,
     appleSaved ? [appleSaved.baseUrl, appleSaved.model, appleSaved.hostReach, appleSaved.updatedAt].join(" ") : "",
+    canWrite && flagOn && consent === true,
     locale
   );
   const [automaticOffered, setAutomaticOffered] = useState(false);
@@ -523,8 +554,9 @@ export function AISettingsPage() {
     }
     // The Save sent nothing. The window is then measured for the card as it now stands, when it
     // has no measurement and the flag and the consent allow a call; the button does the same on
-    // request. After the Save has let go of the page: a measurement can take a minute.
-    if (appleSavedNow) await apple.settle(canWrite && flagOn && consent === true);
+    // request. After the Save has let go of the page: a measurement can take a minute, and one
+    // that was already out is waited for first.
+    if (appleSavedNow) await apple.settle();
   }
 
   // The transitions live in savedState.ts, where the test lane holds them to the rule:

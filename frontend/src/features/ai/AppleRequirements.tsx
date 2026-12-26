@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Locale } from "@/i18n/LocaleContext";
 import type { AppleCheck, AppleRequirements } from "./api";
@@ -11,8 +12,13 @@ import { BUSY } from "./pressResult";
 // met; this block is where an administrator reads which one, and what to do about it.
 
 /** The read, or the sentence for why there is none: one value, so a verdict that was true before
- *  a failed check can never sit beside the failure. */
-export type AppleReading = { requirements: AppleRequirements; checked?: boolean } | { failure: string } | null;
+ *  a failed check can never sit beside the failure. `checked` says the last press of Check
+ *  requirements has its answer and the saved card is still the one it was answered for: the
+ *  verdict is then said beside the button (#1326), and a press that failed can be made again. */
+export type AppleReading =
+  | { requirements: AppleRequirements; checked?: boolean }
+  | { failure: string; checked?: boolean }
+  | null;
 
 const TONE: Record<AppleCheck["state"], string> = {
   pass: "bg-primary/10 text-primary",
@@ -40,11 +46,19 @@ export function AppleRequirementsBlock({
   const copy = appleRequirementsCopy(locale);
   const requirements = reading && "requirements" in reading ? reading.requirements : null;
   const failure = reading && "failure" in reading ? reading.failure : null;
-  const available = canCheck && requirements?.saved === true;
+  // A check that failed can be chosen again, and the button under the keyboard stays a button:
+  // the card was saved when it was pressed, and is still that card. A read that failed with no
+  // press before it says nothing about the card.
+  const retry = failure !== null && reading?.checked === true;
+  const available = canCheck && (requirements?.saved === true || retry);
   // Said only where it is the reason: a read that failed has its own line above the button.
   const unavailable = !canCheck || requirements?.saved === false;
-  const verdict = reading && "requirements" in reading && reading.checked && !reading.requirements.measurementError
-    ? (reading.requirements.met ? copy.checkMet : copy.checkUnmet)
+  // What a press came to is said by the block that showed it being measured. A block shown again
+  // later starts with nothing to say: a status region made with its words in it is not announced.
+  const [watched, setWatched] = useState(checking);
+  if (checking && !watched) setWatched(true);
+  const verdict = watched && requirements && reading?.checked && !requirements.measurementError
+    ? (requirements.met ? copy.checkMet : copy.checkUnmet)
     : null;
   return (
     <div className="space-y-3 rounded-lg border bg-card p-4">
@@ -62,12 +76,14 @@ export function AppleRequirementsBlock({
           ))}
         </ul>
       )}
-      {requirements?.measurementError && (
+      {/* Neither alert is on the page while a check is out. An alert is announced as it appears,
+          so a second failure with the same words is said again only if the first one has gone. */}
+      {!checking && requirements?.measurementError && (
         <p role="alert" className="text-sm text-destructive">
           {copy.measurementError(requirements.measurementError)}
         </p>
       )}
-      {failure && (
+      {!checking && failure && (
         <p role="alert" className="text-sm text-destructive">
           {failure}
         </p>

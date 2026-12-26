@@ -2429,12 +2429,23 @@ select Apple, enable summaries, and click **Save inventory settings**. The inven
 form uses the saved connection. On v1.5.0, a fresh native installation can show Apple
 in the inventory selector while hiding its Endpoint card.
 
-**Check requirements.** The button keeps its keyboard focus while the context window is
-being measured. Wait for *All three requirements are met* or *Not all requirements are
-met or verified* to be announced beside the button. In the latter case, read the reason
-and next check on the requirement's line above. If the check fails, its error is
-announced as an alert; follow the reason given, or reload the page and try again when
-it says the check did not finish.
+**Check requirements.** The button keeps the keyboard's place while the context window
+is measured, and a second press while it measures sends nothing. *Measuring the context
+window…* is said beside the button, then *All three requirements are met for the saved
+card* or *Not all requirements are met or verified for the saved card*. For the second,
+read the reason and the next check on that requirement's line above. Both are about the
+card as saved, so save a changed card before checking it.
+
+A measurement that could not finish, and a check that was refused, are each said as an
+alert with the reason, every time it happens. The button stays available: fix what the
+reason names and choose **Check requirements** again. If it says the check did not
+finish and a second press says the same, reload the page.
+
+A **Save** pressed while the window is being measured waits for that measurement to end,
+then measures the card as it was saved if it has no measurement. If the page says *The
+card was saved with other settings while the measurement ran*, that result was for the
+card as it was and nothing was kept; choose **Check requirements** again if the page is
+not already measuring.
 
 **OpenAI-compatible model list.** Grant AI-inference consent, then click **Load models**.
 Choose a name under **Models from this endpoint**, or type a model ID in **Model**.
