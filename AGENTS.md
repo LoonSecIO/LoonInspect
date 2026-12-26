@@ -31,8 +31,9 @@ records what changed on every Mac, shows drift from a rule, answers questions ab
 and briefs a person each morning. Build a feature only when (1) someone outside LoonSec
 asked for it and the issue links the request, (2) it improves one of those jobs for both
 vendors, (3) it fits on a page that exists, or replaces one, and (4) it is in the one open
-release milestone. Otherwise label it `future` and stop. Security and bug fixes are
-exempt. PazDak can overrule this by naming what comes out instead.
+release milestone. Otherwise label it `future` and stop. If it already has a milestone,
+ask PazDak first; once deferred, it takes the label and leaves the milestone. Security
+and bug fixes are exempt. PazDak can overrule this by naming what comes out instead.
 
 **Release scope lives in GitHub milestones.** Read
 [the release planning policy](docs/BRANCHING.md#11-release-planning-milestones-labels-and-tags).
