@@ -25268,6 +25268,109 @@
         ]
       }
     },
+    "/api/shell/hold-new-runs": {
+      "delete": {
+        "description": "End that hold now. Schedules pick up at the next minute.",
+        "operationId": "release_new_runs_api_shell_hold_new_runs_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-LoonInspect-Shell-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Looninspect-Shell-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only LoonInspect.app's own shell asks this, with the token it gave this server when it started it."
+          },
+          "404": {
+            "description": "Not LoonInspect.app: a container has no shell to ask."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release New Runs",
+        "tags": [
+          "system"
+        ]
+      },
+      "post": {
+        "description": "Hold new collection runs, scheduled and started by hand, for the next 30 seconds, and answer\nwith the ones still in progress. For LoonInspect.app's shell while a managed update waits: it\nasks again every few seconds, and a hold it stops renewing ends by itself.\n\nRead from the runs' own rows, so a run that was committed and has not begun is named. The answer\nalso names a re-emit and one computer's update, which a quit would end as well. A webhook run,\nwhich takes seconds, is not. 503 when a run is still being started, or the hold ran out: ask again.",
+        "operationId": "hold_new_runs_api_shell_hold_new_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-LoonInspect-Shell-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Looninspect-Shell-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShellRunsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only LoonInspect.app's own shell asks this, with the token it gave this server when it started it."
+          },
+          "404": {
+            "description": "Not LoonInspect.app: a container has no shell to ask."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hold New Runs",
+        "tags": [
+          "system"
+        ]
+      }
+    },
     "/api/shell/runs-in-progress": {
       "get": {
         "description": "The collection runs this server is performing now (each device sweep and catalog refresh that\na stop would end as interrupted), for LoonInspect.app's shell before it installs an update.\n\nSession-less, and refused without the shell's token for this start of the server: a signed-in\npage is refused too, since it reads runs from `/api/runs` with its own permissions. An empty\nlist is the answer for no run, never a refusal.",

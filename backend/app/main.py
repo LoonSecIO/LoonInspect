@@ -94,6 +94,7 @@ from app.api.webhooks import router as webhooks_router
 from app.catalog.index import rebuild_index
 from app.catalog.service import refresh_tenant
 from app.changes.retention import purge_changes
+from app.core import work_hold
 from app.core.audit import configure_audit_logging
 from app.core.auth import authenticate, public_page
 from app.core.bootstrap import bootstrap_accounts, bootstrap_tenants, migrate_legacy_siem_webhook
@@ -114,7 +115,7 @@ from app.core.middleware import (
 from app.core.outbox import PURGE_HOUR, PURGE_MINUTE, deliver_pending, fan_out_pending, outbox_tick_lock, purge_delivered_events
 from app.core.patch_policy_feed import load_feed_file as load_patch_policy_feed_file
 from app.core.rekey import rekey_stored_values
-from app.core.runs import AcquisitionBusy, ends_at_stop, purge_runs, stop_held_runs
+from app.core.runs import AcquisitionBusy, NewRunsHeld, ends_at_stop, purge_runs, stop_held_runs
 from app.core.sharing import deliver_corpus, exchange_due, exchange_lock, run_exchange
 from app.core.submissions import forget_closed
 from app.core.tenancy import OPERATIONAL_TENANT_ID
@@ -197,6 +198,8 @@ async def collections_tick() -> None:
     delays the next tick rather than doubling up. A tick the process's stop cancels mid-sweep
     ends there; the stop closes its run as interrupted (`ends_at_stop`, #1089).
     """
+    if work_hold.held():  # a managed update of the Mac app is waiting (#1116); what is due stays due
+        return
     for tenant_id in await operational_tenant_ids():
         async with tenant_job(tenant_id) as db:
             try:
@@ -922,7 +925,9 @@ _unreadable_reported = False
 @app.exception_handler(AcquisitionBusy)
 @app.exception_handler(IngestBusy)
 async def _ingest_busy(request: Request, exc: RuntimeError) -> JSONResponse:
-    return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "1"})
+    # A lost race is over in a second. A managed update's hold (#1116) lasts until somebody answers it.
+    wait = "60" if isinstance(exc, NewRunsHeld) else "1"
+    return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": wait})
 
 
 @app.exception_handler(StoredValueUnreadable)

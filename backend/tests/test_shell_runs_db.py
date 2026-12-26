@@ -16,13 +16,13 @@ import json
 import os
 import uuid as uuidlib
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.api.shell import REFUSED
 from tests.jamf_fake import HOST, FakeJamf
@@ -101,13 +101,13 @@ def mac_app(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(SHELL_TOKEN_VARIABLE, TOKEN)
 
 
-async def ask(token: str | None) -> httpx.Response:
+async def ask(token: str | None, method: str = "GET", path: str = "runs-in-progress") -> httpx.Response:
     from app.api.shell import SHELL_TOKEN_HEADER
     from app.main import app
 
     headers = {} if token is None else {SHELL_TOKEN_HEADER: token}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
-        return await client.get("/api/shell/runs-in-progress", headers=headers)
+        return await client.request(method, f"/api/shell/{path}", headers=headers)
 
 
 async def test_the_shell_is_told_the_run_and_its_connection_and_nobody_else_is(db, connection, holding, mac_app) -> None:
@@ -175,6 +175,10 @@ async def test_one_computers_update_is_not_a_collection_run(db, connection, hold
     updating = asyncio.create_task(update())
     await asyncio.wait_for(holding.held.wait(), 30)
     assert (await ask(TOKEN)).json() == {"runs": []}
+    # A managed update waits for it, since a quit would end it (#1116).
+    waited = await ask(TOKEN, "POST", "hold-new-runs")
+    assert [(run["lockClass"], run["connectionName"]) for run in waited.json()["runs"]] == [("device_refresh", connection.name)]
+    assert (await ask(TOKEN, "DELETE", "hold-new-runs")).status_code == 204
     await stop_held_runs(last=True)
     with pytest.raises(asyncio.CancelledError):
         await updating
@@ -186,3 +190,88 @@ async def test_a_container_answers_as_if_there_were_no_such_route(connection, mo
     monkeypatch.setenv(SHELL_TOKEN_VARIABLE, TOKEN)  # even with the variable set: a container has no shell
     absent = await ask(TOKEN)
     assert (absent.status_code, absent.json()) == (404, {"detail": "Not Found"})
+
+
+async def test_what_falls_due_under_a_hold_is_still_due_after_it(db, connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tick hands back what it claimed when its run is refused."""
+    from app.core import work_hold
+    from app.core.scheduling import KIND_DEVICE_SWEEP
+    from app.mdm.collections import tick_tenant
+    from app.models.schema import Collection, Run
+
+    connection_id = connection.id  # read once: a rollback below expires the row
+    due = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
+    mine = Collection.mdm_connection_id == connection_id
+    await db.execute(update(Collection).where(mine).values(next_due_at=None))
+    await db.execute(update(Collection).where(mine, Collection.kind == KIND_DEVICE_SWEEP).values(next_due_at=due, enabled=True))
+    await db.commit()
+
+    async def still_due() -> bool:
+        await db.rollback()
+        at = (await db.execute(select(Collection.next_due_at).where(mine, Collection.kind == KIND_DEVICE_SWEEP))).scalar_one()
+        started = (await db.execute(select(Run.id).where(Run.mdm_connection_id == connection_id))).all()
+        return at == due and not started
+
+    monkeypatch.setattr(work_hold, "held", lambda: True)
+    (result,) = [r for r in await tick_tenant(db) if r.connection_id == connection_id]
+    assert not result.ok and result.error.startswith("Nothing was started")
+    assert await still_due()
+
+
+async def test_a_run_that_is_committed_and_has_not_begun_is_named(db, connection, mac_app) -> None:
+    """Sync now commits its run in the request, and the sweep begins after the answer. A quit in between would end it."""
+    from app.core.runs import LOCK_DEVICE_SWEEP, TRIGGER_MANUAL, acquire, entered, finish, held_collection_runs
+
+    acquired = await acquire(db, connection, trigger=TRIGGER_MANUAL, lock_class=LOCK_DEVICE_SWEEP)
+    assert acquired.started and not held_collection_runs()
+    waited = await ask(TOKEN, "POST", "hold-new-runs")
+    assert [(run["jobId"], run["connectionName"]) for run in waited.json()["runs"]] == [(str(acquired.run.id), connection.name)]
+    # A row whose process is long gone is not waited for: the next acquisition reclaims it.
+    acquired.run.heartbeat_at = datetime.now(UTC) - timedelta(days=1)
+    await db.commit()
+    assert (await ask(TOKEN, "POST", "hold-new-runs")).json() == {"runs": []}
+    # But one this process performs is: its heartbeat is as old as the sleep the Mac woke from.
+    async with entered(acquired.run):
+        assert len((await ask(TOKEN, "POST", "hold-new-runs")).json()["runs"]) == 1
+    assert (await ask(TOKEN, "DELETE", "hold-new-runs")).status_code == 204
+    await finish(db, acquired.run, ok=False, error="the test's own run")
+
+
+async def test_a_run_being_started_as_the_hold_is_taken_is_named(
+    db, connection, mac_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hold comes after the run was let through and before its row exists: the answer waits for the row."""
+    import app.main  # noqa: F401  its first import takes longer than the wait this test is about
+    from app.core import runs
+
+    reached, go_on, comparison = asyncio.Event(), asyncio.Event(), runs._comparison_for
+
+    async def slowly(*args):
+        reached.set()
+        await go_on.wait()
+        return await comparison(*args)
+
+    monkeypatch.setattr(runs, "_comparison_for", slowly)
+    starting = asyncio.create_task(runs.acquire(db, connection, trigger=runs.TRIGGER_MANUAL, lock_class=runs.LOCK_RE_EMIT))
+    await asyncio.wait_for(reached.wait(), 10)
+    asked = asyncio.create_task(ask(TOKEN, "POST", "hold-new-runs"))
+    await asyncio.sleep(0.3)
+    assert not asked.done(), "answered while a run was being started"
+    go_on.set()
+    run = (await starting).run
+    assert [(told["jobId"], told["lockClass"]) for told in (await asked).json()["runs"]] == [(str(run.id), "re_emit")]
+    assert (await ask(TOKEN, "DELETE", "hold-new-runs")).status_code == 204
+    await runs.finish(db, run, ok=False, error="the test's own run")
+
+
+async def test_run_now_under_a_hold_answers_with_the_reason(connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import Request
+
+    from app.core.runs import LOCK_DEVICE_SWEEP, NewRunsHeld
+    from app.main import app
+
+    # Found as Starlette finds it: by the exception's own ancestry.
+    handler = next(app.exception_handlers[kind] for kind in NewRunsHeld.__mro__ if kind in app.exception_handlers)
+    answer = await handler(Request({"type": "http"}), NewRunsHeld(connection.id, LOCK_DEVICE_SWEEP))
+    assert (answer.status_code, answer.headers["retry-after"]) == (503, "60")
+    assert json.loads(answer.body)["detail"].startswith("Nothing was started: your organization has an update")

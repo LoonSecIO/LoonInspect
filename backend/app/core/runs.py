@@ -49,6 +49,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from app.core import work_hold
 from app.core.config import settings
 from app.core.context import get_request_id
 from app.core.outbox import enqueue_event
@@ -928,6 +929,17 @@ class AcquisitionBusy(RuntimeError):
         )
 
 
+class NewRunsHeld(AcquisitionBusy):
+    """LoonInspect.app is waiting to quit for a managed update, and starts nothing new (#1116)."""
+
+    def __init__(self, connection_id: int, lock_class: str) -> None:
+        super().__init__(connection_id, lock_class)
+        self.args = (
+            "Nothing was started: your organization has an update for LoonInspect on this Mac. Runs in progress finish "
+            "first, and then LoonInspect asks you to quit. Try again once the update is installed or put off.",
+        )
+
+
 def fence_write(db: AsyncSession) -> None:
     """Require this run to still own its observations when their transaction commits."""
     context = get_run()
@@ -1018,6 +1030,39 @@ async def acquire(
     # stale reclaim may retain a row lock even when its UPDATE matched no rows.
     await _reclaim_stale(db)
 
+    # A webhook is let through a hold, and waited for by none: Jamf sends it once, and it takes seconds.
+    webhook = lock_class == LOCK_WEBHOOK
+    if not webhook and work_hold.held():
+        # Joining the run in progress starts nothing new, and is what Run now promises.
+        if (holder := await active_run(db, connection.id, lock_class)) is not None:
+            return Acquisition(run=holder, started=False)
+        raise NewRunsHeld(connection.id, lock_class)
+    # Nothing is awaited between that look and this: a hold taken from here on waits for this run's row.
+    with contextlib.nullcontext() if webhook else work_hold.starting():
+        return await _insert(
+            db,
+            connection,
+            trigger=trigger,
+            lock_class=lock_class,
+            collection_id=collection_id,
+            due_at=due_at,
+            actor_label=actor_label,
+            on_acquired=on_acquired,
+        )
+
+
+async def _insert(
+    db: AsyncSession,
+    connection: MdmConnection,
+    *,
+    trigger: str,
+    lock_class: str,
+    collection_id: int | None,
+    due_at: datetime | None,
+    actor_label: str | None,
+    on_acquired: Callable[[Run], None] | None,
+) -> Acquisition:
+    """The INSERT that is the lock (`acquire`)."""
     for attempt in range(2):
         now = _utcnow()
         run = Run(
@@ -1169,6 +1214,11 @@ def held_collection_runs() -> dict[uuid.UUID, list[uuid.UUID]]:
         if run.lock_class in (LOCK_DEVICE_SWEEP, LOCK_CATALOG) and run.tenant_id is not None and run_id not in _ending:
             held.setdefault(run.tenant_id, []).append(run_id)
     return held
+
+
+def performed_runs() -> list[uuid.UUID]:
+    """Every run this process is performing, of any kind (#1116)."""
+    return list(_held)
 
 
 def interrupted_error(lock_class: str) -> str:
