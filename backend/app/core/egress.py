@@ -16,7 +16,7 @@ refused is the narrower set nothing legitimate is served from and an attacker wa
 most: loopback (the app's own container, and anything sharing its network namespace),
 link-local (169.254.169.254 on AWS/Azure/GCP, and the ECS task credential endpoint at
 169.254.170.2 — the reason this is HIGH on a pod rather than a lab curiosity), the places
-outside link-local where four clouds serve such things (`_CLOUD_SERVICES`), and the
+outside link-local where five clouds serve such things (`_CLOUD_SERVICES`), and the
 unspecified/multicast/reserved space.
 
 Destinations have separate transport and host choices: local exceptions and an optional
@@ -60,6 +60,7 @@ _CLOUD_SERVICES = (
     (ipaddress.ip_network("fd00:ec2::/32"), "Amazon serves instance metadata over IPv6 from fd00:ec2::/32"),
     (ipaddress.ip_network("fd20:ce::254"), "Google serves instance metadata over IPv6 at fd20:ce::254"),
     (ipaddress.ip_network("fd00:c1::a9fe:a9fe"), "Oracle serves instance metadata over IPv6 at fd00:c1::a9fe:a9fe"),
+    (ipaddress.ip_network("fd00:a9fe:a9fe::1"), "Akamai serves instance metadata over IPv6 at fd00:a9fe:a9fe::1"),
     (ipaddress.ip_network("100.100.100.200"), "Alibaba serves instance metadata at 100.100.100.200"),
 )
 

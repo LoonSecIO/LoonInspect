@@ -80,6 +80,7 @@ def test_only_loopback_and_private_networks_are_local(address):
         "fd00:ec2::254",
         "fd20:ce::254",
         "fd00:c1::a9fe:a9fe",
+        "fd00:a9fe:a9fe::1",
         "100.100.100.200",
         "0.0.0.0",
         "::",

@@ -93,11 +93,13 @@ from app.schemas.connections import MdmConnectionCreate, MdmConnectionUpdate
         ("https://[FD00:0EC2:0:0::254%eth0]", "cloud service address"),
         ("https://[fd00:ec2::23]/v1/credentials", "cloud service address"),
         ("https://[fd00:ec2:ffff:ffff:ffff:ffff:ffff:ffff]", "from fd00:ec2::/32"),
-        # The other three have one address each outside link-local, and are named by it.
+        # The other four have one address each outside link-local, and are named by it.
         ("https://[fd20:ce::254]/computeMetadata/v1", "Google serves instance metadata over IPv6 at fd20:ce::254"),
         ("https://[FD20:00CE:0:0::254%eth0]", "Google serves"),
         ("https://[fd00:c1::a9fe:a9fe]/opc/v2/", "Oracle serves instance metadata over IPv6 at fd00:c1::a9fe:a9fe"),
         ("https://[fd00:c1::169.254.169.254]", "Oracle serves"),
+        ("https://[fd00:a9fe:a9fe::1]/v1/token", "Akamai serves instance metadata over IPv6 at fd00:a9fe:a9fe::1"),
+        ("https://[FD00:A9FE:A9FE:0::0001%eth0]", "Akamai serves"),
         ("https://100.100.100.200/latest/meta-data/", "Alibaba serves instance metadata at 100.100.100.200"),
         ("https://100.100.100.200.", "Alibaba serves"),
         ("https://[::ffff:100.100.100.200]", "Alibaba serves"),
@@ -142,6 +144,8 @@ def test_a_refused_base_url_says_which_rule_refused_it(url: str, because: str) -
         "https://[fd20:ce::255]",
         "https://[fd00:c1::a9fe:a9fd]",
         "https://[fd00:c1::a9fe:a9ff]",
+        "https://[fd00:a9fe:a9fe::]",
+        "https://[fd00:a9fe:a9fe::2]",
         "https://100.100.100.199",
         "https://100.100.100.201",
         # Carrier-grade NAT: where a Tailscale or similar overlay puts the host.
