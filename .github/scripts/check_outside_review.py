@@ -233,8 +233,14 @@ def read_reviews(repo: str, number: int) -> list[dict]:
 
 
 def _show(name: str) -> str:
-    """A contributor-written name as one line of plain characters, so it cannot begin a workflow command or end a line."""
-    return json.dumps(str(name), ensure_ascii=True)[1:-1].replace("%", "%25").replace("::", ":\\u003a")
+    """A contributor-written name as one line of plain characters that the runner reads as text and nothing more.
+
+    The runner takes a workflow command from a line that starts with `::`, and the older `##[name]` form from anywhere in a
+    line. So a name printed here keeps no line break or control character, no `%` the runner would decode into one, and
+    neither `::` nor `##`.
+    """
+    plain = json.dumps(str(name), ensure_ascii=True)[1:-1]
+    return plain.replace("%", "%25").replace("::", ":\\u003a").replace("##", "#\\u0023")
 
 
 def _annotate(level: str, text: str) -> None:
@@ -302,6 +308,14 @@ def run(event: dict) -> int:
             "where to look.",
         )
         return 1 if blocks else 0
+    except Exception as exc:  # the error's kind and no more: its text could carry a name the contributor wrote
+        _annotate(
+            "error",
+            f"{cid}: this pull request comes from a fork, and the check stopped on an error it does not know "
+            f"({exc.__class__.__name__}), so it does not pass. Nothing was judged about the change itself. That is a fault "
+            "in the check, not in the pull request: report it with a link to this run.",
+        )
+        return 1
     print(f"read: {len(files)} changed files, {len(reviews)} reviews, at commit {head[:12]}")
     for shown, group in hits:
         print(f"listed: {shown} ({group})")

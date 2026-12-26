@@ -301,6 +301,17 @@ def test_a_pull_request_that_moved_while_it_was_read_fails_this_run(github, caps
     assert f"this run read commit {HEAD[:12]}, and the pull request has moved to {EARLIER[:12]}" in said
 
 
+def test_an_error_the_check_does_not_know_fails_it_and_prints_only_its_kind(monkeypatch, github, capsys):
+    def stopped(repo, number):
+        raise RuntimeError("macos/##[error]forged\n::notice::x")
+
+    monkeypatch.setattr(review, "read_files", stopped)
+    assert review.run(_event()) == 1
+    (said,) = capsys.readouterr().out.splitlines()
+    assert said.startswith("::error title=Outside review::PR-11: ") and "(RuntimeError), so it does not pass" in said
+    assert "forged" not in said and "##" not in said
+
+
 def test_a_register_that_cannot_be_read_holds_back_the_outside_pull_request(monkeypatch, github, capsys):
     def broken():
         raise review.Unreadable("docs/controls.yml could not be read (ScannerError)")
@@ -358,6 +369,11 @@ def test_warn_in_the_register_annotates_and_passes(monkeypatch, github, capsys):
         "macos/::stop-commands::t",
         "macos/\u2028::notice::u",
         'macos/"quoted" `tick`',
+        # the older command form, which the runner takes from anywhere in a line
+        "macos/##[error]forged",
+        "macos/x ##[add-mask]y",
+        "macos/###[stop-commands]t",
+        "macos/#%23[warning]z",
     ],
 )
 def test_a_file_name_cannot_start_a_line_or_a_workflow_command(github, capsys, name):
@@ -368,4 +384,5 @@ def test_a_file_name_cannot_start_a_line_or_a_workflow_command(github, capsys, n
     assert len(lines) == 3  # what was read, the one listed file, the one annotation
     shown = review._show(name)
     assert shown.isascii() and shown.isprintable() and "::" not in shown and "%0A" not in shown
+    assert "##" not in shown and not any("##" in line for line in lines)
     assert all(line.count("::") == 2 for line in lines if line.startswith("::"))
