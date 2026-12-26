@@ -7082,15 +7082,32 @@ and register the key again on the upgraded instance.
    (64), review the tool's `--help`. For an unknown inventory result, retry after startup and
    check for an older or unresponsive session. For JSON encoding failure (70), retry plain output.
 3. **Running or maintenance in progress (75).** Save work and quit in every login session.
-   Closing a window leaves services running. Wait for any active installer and retry. If the
-   workspace still says it cannot open during maintenance, ask IT to inspect
-   `/var/log/install.log` for the package identifier. An interrupted install between scripts can
-   leave the maintenance reservation behind. After confirming the install has stopped, restart
-   the Mac and verify the receipt and app. If still blocked, report the installer result under §8.
+   Closing a window leaves services running. Wait for any active installer and retry. An
+   installation that stopped between its scripts leaves the maintenance reservation behind. For half
+   an hour, everything treats it as an installation still under way. The half hour starts again each
+   time the Mac sleeps. After it:
+   - LoonInspect opens again if every file of the app is as it was signed. `shell.log` then says
+     *opened past a maintenance reservation*, with its age.
+   - The next `looninspect-mgmt prepare-update`, managed installation or managed removal releases
+     the reservation once LoonInspect is closed, and says so: *Released the maintenance reservation
+     of an installation that did not finish.*
+
+   To release it sooner, confirm in `/var/log/install.log` that the installation has stopped,
+   restart the Mac, then verify the receipt and app. Restart too if LoonInspect still cannot open
+   during maintenance after the half hour. If it then does not open, or `verify` answers 65, go to
+   step 4. *LoonInspect was opened while they were being replaced* means the files are in place under
+   the earlier receipt: quit it in every session and install the same package again. If still
+   blocked, report the installer result under §8.
 4. **Wrong build, unmanaged path or failed verification (65).** Check the installed app and
    both helper paths against the package receipt. Move a closed personal copy aside with its
    owner's approval. Keep its database and Keychain. Check the expected signing team, package
    signature, notarization and checksum before retrying. Never force a downgrade.
+   After an installation that did not finish, `verify` answers 65 because macOS writes the receipt
+   last. Installing the same package again repairs it if the app there is whole. If the package
+   refuses with 65 as well, something there is damaged or another build: move aside what the message
+   names, as an administrator, then install again. After *This installation's maintenance reservation
+   is gone*, look in `/var/log/install.log` for another installation or removal at the same time, and
+   install the package again.
 5. **Partial removal or I/O failure (74).** Review the named path and free space. If the
    receipt and managed tool remain, preview again and retry managed removal. If verification
    still fails, record the package build, tool output and installer error for §8. Preserve

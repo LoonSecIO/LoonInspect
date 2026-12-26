@@ -1,9 +1,29 @@
 import AppKit
 
+/// Minutes since an installation that never finished reserved maintenance, when this app may open past it (#1116):
+/// after half an hour without a sleep, which no installation needs, and only if every file of this app is as it
+/// was signed. Both are the rule of macos/mgmt/main.swift. Anything that cannot be told is a reservation that holds.
+func strandedMinutes(_ gate: stat) -> Int? {
+    var woke = timeval(), size = MemoryLayout<timeval>.size
+    guard sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0 else { return nil }
+    let now = Date().timeIntervalSince1970, made = TimeInterval(gate.st_mtimespec.tv_sec)
+    let age = now - max(made, TimeInterval(woke.tv_sec))
+    guard gate.st_uid == 0, gate.st_mode & S_IFMT == S_IFDIR, gate.st_mode & 0o022 == 0, age >= 30 * 60 else { return nil }
+    var running: SecCode?, onDisk: SecStaticCode?
+    guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+          SecCodeCopyStaticCode(running, [], &onDisk) == errSecSuccess, let onDisk,
+          SecStaticCodeCheckValidity(onDisk, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode
+              | kSecCSCheckAllArchitectures), nil) == errSecSuccess else { return nil }
+    return Int((now - made) / 60)
+}
+
 // The installer places this gate before checking every session. A new process either
-// sees the gate here or is already visible to the check. Never start services under it.
+// sees the gate here or is already visible to the check. Never start services under it,
+// unless the installation that placed it is long gone.
 var maintenance = stat()
-if lstat("/private/var/run/io.loonsec.looninspect.maintenance", &maintenance) == 0 || errno != ENOENT {
+let looked = lstat("/private/var/run/io.loonsec.looninspect.maintenance", &maintenance), reason = errno
+let openedPast = looked == 0 ? strandedMinutes(maintenance) : nil
+if looked == 0 ? openedPast == nil : reason != ENOENT {
     let message = "LoonInspect is waiting for Mac maintenance to finish. Retry after installation or removal. If this persists, ask IT to check the installer log."
     if CommandLine.arguments.count == 1 {
         let alert = NSAlert()
@@ -23,6 +43,11 @@ MCPCommand.handleIfRequested()
 let supervisor = Supervisor()
 // A closed stderr pipe must not kill the shell and orphan its children; the write just fails.
 signal(SIGPIPE, SIG_IGN)
+if let openedPast {
+    supervisor.log.info("opened past a maintenance reservation \(openedPast) minutes old: an installation or removal "
+        + "of LoonInspect began and did not finish. Every file of this app is as it was signed. The next "
+        + "managed installation releases the reservation, and so does a restart (docs/troubleshooting.md §53)")
+}
 
 // Start only in an app session. The CLI reads an activity summary, never the shell token or run list.
 let inventoryListener = InventorySocket.serve {

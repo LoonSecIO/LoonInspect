@@ -16,6 +16,10 @@ let ctl = bin + "/looninspectctl"
 let mgmt = bin + "/looninspect-mgmt"
 let gate = volume + "/private/var/run/io.loonsec.looninspect.maintenance"
 let package = "io.loonsec.looninspect.managed"
+/// How long a reservation is taken at its word, counted again after each sleep: an installation sleeps with the Mac.
+/// Installer needs seconds between the package's two scripts, so one this old was left by an installation that
+/// ended between them. The app holds the same number (its main.swift).
+let strandedAfter: TimeInterval = 30 * 60
 
 /// A payload as inspect() found it: its path, and the file that path named when it was checked.
 struct Checked {
@@ -82,6 +86,10 @@ func inspect(_ expected: String?, partial: Bool = false) throws -> [Checked] {
 }
 
 func stopped() throws {
+    if try running() { throw Failure("LoonInspect or a bundled service is running. Save work and quit in every session, then retry.", 75) }
+}
+
+func running() throws -> Bool {
     // Full executable paths also catch orphaned Python, PostgreSQL and update processes.
     guard let output = try? run("/bin/ps", ["-axww", "-o", "comm="]) else {
         throw Failure("Cannot check all sessions. Check process visibility and retry.", 75)
@@ -89,8 +97,9 @@ func stopped() throws {
     let paths = String(decoding: output, as: UTF8.self).split(separator: "\n")
     guard !paths.isEmpty else { throw Failure("Cannot check sessions. Check process visibility and retry.", 75) }
     for path in paths where path == "LoonInspect" || path.hasSuffix("/LoonInspect") || path.contains("/LoonInspect.app/Contents/") {
-        throw Failure("LoonInspect or a bundled service is running. Save work and quit in every session, then retry.", 75)
+        return true
     }
+    return false
 }
 
 func begin() throws {
@@ -105,6 +114,33 @@ func end() throws {
     }
 }
 
+/// The reservation an installation left behind: made by the management owner, and older than any installation.
+/// One dated in the future stays, since this Mac's clock then says nothing about its age.
+func stranded() -> stat? {
+    var s = stat()
+    guard lstat(gate, &s) == 0, s.st_uid == owner, s.st_mode & S_IFMT == S_IFDIR, s.st_mode & 0o022 == 0, let woke = lastWake(),
+          Date().timeIntervalSince1970 - max(TimeInterval(s.st_mtimespec.tv_sec), woke) >= strandedAfter else { return nil }
+    return s
+}
+
+/// Releases a stranded reservation once nothing of LoonInspect runs in any session.
+func releaseStranded() throws {
+    guard let left = stranded() else { return }
+    try stopped()
+    guard let now = stranded(), now.st_dev == left.st_dev, now.st_ino == left.st_ino else { return }
+    try end()
+    fputs("looninspect-mgmt: Released the maintenance reservation of an installation that did not finish. Check /var/log/install.log for that one.\n", stderr)
+}
+
+/// The installed payload, by its receipt; or this package's own, whole and signed, under an earlier receipt or
+/// none. Installer writes the receipt after the last script, so that is what an installation leaves when it stops
+/// before then, and installing this package again is what repairs it. Another build is still refused.
+func inspectReplaceable(_ receipt: String?) throws {
+    do { _ = try inspect(receipt) } catch {
+        guard let left = try? inspect(packageBuild, partial: true), !left.isEmpty else { throw error }
+    }
+}
+
 func checkPlatform() throws {
     guard [26, 27].contains(systemMajor) else {
         throw Failure("Unsupported macOS release. Scope this package to Apple silicon Macs on macOS 26 or 27.", 69)
@@ -114,7 +150,7 @@ func checkPlatform() throws {
 func preflight() throws {
     try checkPlatform()
     let previous = try receipt()
-    _ = try inspect(previous)
+    try inspectReplaceable(previous)
     if let previous, previous.compare(packageBuild, options: .numeric) == .orderedDescending {
         throw Failure("The installed build is newer. Select a newer LoonInspect PKG.")
     }
@@ -248,6 +284,7 @@ func main(_ args: [String]) throws {
         print("installed \(version)")
     case ["preflight"], ["prepare-update"], ["uninstall"], ["uninstall", "--dry-run"]:
         guard geteuid() == owner else { throw Failure("This action requires IT deployment privileges. Run through the managed policy.", 77) }
+        if args[0] != "preflight" && !args.contains("--dry-run") { try releaseStranded() }
         if args == ["uninstall"] {
             try begin()
             try releasingGate { try uninstall(preview: false) }
@@ -259,11 +296,22 @@ func main(_ args: [String]) throws {
         print("ready")
     #if PACKAGE_SCRIPT
     case ["begin"]:
+        try releaseStranded()
         try begin()
         do { try preflight() } catch { try end(); throw error }
     case ["finish"]:
+        guard try exists(gate) else {
+            throw Failure("This installation's maintenance reservation is gone. Another installation, removal or prepare-update may have released it. Check the installer log, quit LoonInspect in every session, then install this package again.")
+        }
         try protected(gate, directory: true)
-        try releasingGate { _ = try inspect(packageBuild) }
+        try releasingGate {
+            _ = try inspect(packageBuild)
+            // LoonInspect opens past a reservation only once it is this old. Under a younger one, a process of its
+            // name is a launch that was refused, still showing why.
+            if stranded() != nil, try running() {
+                throw Failure("The files are installed, but LoonInspect was opened while they were being replaced. Quit it in every session, then install this package again.", 75)
+            }
+        }
     #endif
     default: throw Failure(usage, 64)
     }

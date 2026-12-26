@@ -12,6 +12,7 @@ import Foundation
 let volume = FileManager.default.currentDirectoryPath
 let owner = getuid()
 let systemMajor = FileManager.default.fileExists(atPath: "unsupported") ? 25 : 26
+func lastWake() -> TimeInterval? { 0 }
 func run(_ path: String, _ args: [String]) throws -> Data {
     let fm = FileManager.default
     let receipt = URL(fileURLWithPath: volume + "/receipt")
