@@ -385,6 +385,22 @@ An EA defined on the server but unanswered by the device is still an entry —
 `{"definitionId": "2"}` — so a first value later is a change, not an appearance. The view
 keeps it too, as an item with an empty `values`.
 
+**A list Jamf did not answer** (#1320). The section is read only when every list it is
+gathered from came back as a list: the top-level one, and the one inside each display
+section the read asked for. `null`, no key, any other value, or a display section that is
+itself not an object, and the list was not answered; `[]` is an answer. One list short, the
+whole section was not read for that Mac (`unanswered_sections`, the test #1265 set for the
+other list sections): the observation carries no `extension_attributes` section, the view
+carries `None`, the Mac's rows stand, the snapshot has no `ea` wrapper, and the run log names
+the list. Whole, not list by list, because of what records it. A span holds one digest for
+the section and the contract does not keep which list an entry came from (`source`, above),
+so the entries that did arrive, recorded as the section, would read as every other attribute
+removed; and the wire has two things to say about a section, its whole list or no wrapper,
+and nothing for a list that is only part of one. The cost is that a change in a list that
+did arrive waits for the next read that gets all of them, where it is compared with the
+last read that held the section and recorded once. Before this, a missing list was passed
+over without a word and its attributes were recorded as removed.
+
 **Quarantine.** EAs that report uptime, battery, or free disk change on every recon and
 would open a new span per device per sweep. The quarantine is applied inside the hoist,
 so a quarantined definition id is absent from the ledger, the current-state rows and the
@@ -478,7 +494,8 @@ row, and one that is still there lands on no page. Jamf's 404 is the only answer
 One Jamf returns is ingested like any other; one whose read fails, or that was not asked for, counts as
 present, and the run says how many. One sweep asks for at most 500, and stops after three reads in a
 row with no usable answer, so a mass deletion departs over several sweeps rather than costing a read
-per computer in one. When the breaker would refuse the listing, the sweep asks for nobody. A census
+per computer in one. It asks in a new order each time, so a few computers Jamf always fails on cannot
+hold back the rest. When the breaker would refuse the listing, the sweep asks for nobody. A census
 logs *device census: N observed, D departed, R returned (M by serial, under a new Jamf id), T in their
 seven-day tail, L left the fleet; matched by …*, plus *N Macs Jamf returned but this sweep failed to
 record counted as present* when any did, and *N Macs on record that Jamf neither returned nor said are

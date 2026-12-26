@@ -26,7 +26,15 @@ from pydantic import ValidationError
 
 from app.api.connections import _DETAIL_MAX_CHARS, _upstream_detail
 from app.core.config import settings
-from app.core.egress import BlockedBaseUrl, refuse_blocked_resolution, validate_mdm_base_url
+from app.core.egress import (
+    BlockedBaseUrl,
+    blocked_address_reason,
+    dialled_host,
+    inference_blocked_reason,
+    refuse_blocked_resolution,
+    validate_inference_base_url,
+    validate_mdm_base_url,
+)
 from app.schemas.connections import MdmConnectionCreate, MdmConnectionUpdate
 
 # --- the refused classes, each answering with the reason ------------------------------
@@ -48,6 +56,7 @@ from app.schemas.connections import MdmConnectionCreate, MdmConnectionUpdate
         ("https://jamf.example.com/#fragment", "fragment"),
         ("https://jamf.example.com:notaport", "not a URL this server can parse"),
         ("https://", "must name a host"),
+        ("https://.", "must name a host"),
         # Loopback, by literal and by every spelling of it.
         ("https://127.0.0.1:8443", "loopback address"),
         ("https://127.16.3.4", "loopback address"),
@@ -55,12 +64,49 @@ from app.schemas.connections import MdmConnectionCreate, MdmConnectionUpdate
         ("https://[::ffff:127.0.0.1]", "loopback address"),
         ("https://localhost:8443", "loopback name"),
         ("https://jamf.localhost", "loopback name"),
+        # The same places with a last dot, or with another script's full stops.
+        ("https://localhost.:8443", "loopback name"),
+        ("https://jamf.localhost.", "loopback name"),
+        ("https://127.0.0.1.", "loopback address"),
+        ("https://169.254.169.254./latest/meta-data/", "link-local"),
+        ("https://jamf\u3002localhost", "loopback name"),
+        ("https://localhost\uff61", "loopback name"),
+        ("https://127\u30020\u30020\u30021", "loopback address"),
+        ("https://169\uff0e254\uff0e169\uff0e254", "link-local"),
+        ("https://%6c.LOCALHOST", "loopback name"),
+        # A zone id made of dots does not turn an address into a name.
+        ("https://[::1%.]", "loopback address"),
+        ("https://[::ffff:169.254.169.254%.]", "link-local"),
+        ("https://[fe80::1%\u3002]", "link-local"),
+        # And as an IPv6-only network writes them.
+        ("https://[64:ff9b::7f00:1]", "loopback address"),
+        ("https://[64:ff9b::a9fe:a9fe]", "link-local"),
         # The point of the finding: cloud instance metadata and the ECS task
         # credential endpoint are both link-local.
         ("https://169.254.169.254/latest/meta-data/", "link-local"),
         ("https://169.254.170.2/v2/credentials", "link-local"),
         ("https://[fe80::1]", "link-local"),
         ("https://[::ffff:169.254.169.254]", "link-local"),
+        # Over IPv6, Amazon's metadata and the EKS pod credentials have unique-local addresses,
+        # so the range they are in is refused, up to its last address.
+        ("https://[fd00:ec2::254]/latest/meta-data/", "cloud service address"),
+        ("https://[FD00:0EC2:0:0::254%eth0]", "cloud service address"),
+        ("https://[fd00:ec2::23]/v1/credentials", "cloud service address"),
+        ("https://[fd00:ec2:ffff:ffff:ffff:ffff:ffff:ffff]", "from fd00:ec2::/32"),
+        # The other four have one address each outside link-local, and are named by it.
+        ("https://[fd20:ce::254]/computeMetadata/v1", "Google serves instance metadata over IPv6 at fd20:ce::254"),
+        ("https://[FD20:00CE:0:0::254%eth0]", "Google serves"),
+        ("https://[fd00:c1::a9fe:a9fe]/opc/v2/", "Oracle serves instance metadata over IPv6 at fd00:c1::a9fe:a9fe"),
+        ("https://[fd00:c1::169.254.169.254]", "Oracle serves"),
+        ("https://[fd00:a9fe:a9fe::1]/v1/token", "Akamai serves instance metadata over IPv6 at fd00:a9fe:a9fe::1"),
+        ("https://[FD00:A9FE:A9FE:0::0001%eth0]", "Akamai serves"),
+        ("https://100.100.100.200/latest/meta-data/", "Alibaba serves instance metadata at 100.100.100.200"),
+        ("https://100.100.100.200.", "Alibaba serves"),
+        ("https://[::ffff:100.100.100.200]", "Alibaba serves"),
+        ("https://[64:ff9b::6464:64c8]", "Alibaba serves"),
+        # An IPv4 address inside a 6to4 one.
+        ("https://[2002:6464:64c8::]", "Alibaba serves"),
+        ("https://[2002:a9fe:a9fe::]", "link-local"),
         ("https://0.0.0.0", "unspecified"),
         ("https://224.0.0.1", "multicast"),
         ("https://240.0.0.1", "reserved"),
@@ -90,9 +136,29 @@ def test_a_refused_base_url_says_which_rule_refused_it(url: str, because: str) -
         "https://192.168.1.50",
         # IPv6 unique-local is the same case as 10/8.
         "https://[fd00:1234::20]:8443",
+        # Right beside that range, on either side.
+        "https://[fd00:ec1:ffff:ffff:ffff:ffff:ffff:ffff]",
+        "https://[fd00:ec3::]",
+        # And beside the single addresses, where customers' own networks are.
+        "https://[fd20:ce::253]",
+        "https://[fd20:ce::255]",
+        "https://[fd00:c1::a9fe:a9fd]",
+        "https://[fd00:c1::a9fe:a9ff]",
+        "https://[fd00:a9fe:a9fe::]",
+        "https://[fd00:a9fe:a9fe::2]",
+        "https://100.100.100.199",
+        "https://100.100.100.201",
         # Carrier-grade NAT: where a Tailscale or similar overlay puts the host.
         "https://100.64.0.20",
         "https://jamf.example.com/context/path",
+        # A name written to its root, and names the spelling rules must leave alone.
+        "https://jamf.corp.internal.:8443",
+        "https://m\u00fcnchen.example",
+        "https://jamf\u3002example\u3002com",
+        "https://localhost.example.com",
+        "https://notlocalhost",
+        # 10.0.5.20 behind a translator: private, so allowed as it is by itself.
+        "https://[64:ff9b::a00:514]:8443",
     ],
 )
 def test_a_legitimate_jamf_url_is_accepted(url: str) -> None:
@@ -194,6 +260,165 @@ async def test_an_address_literal_is_not_sent_to_the_resolver(monkeypatch: pytes
 
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _explodes)
     await refuse_blocked_resolution("https://10.0.5.20:8443")
+
+
+@pytest.mark.parametrize("reason_for", [blocked_address_reason, inference_blocked_reason])
+@pytest.mark.parametrize("host", ["169.254.169.254.", "169\u3002254\u3002169\u3002254"])
+async def test_another_spelling_of_an_address_is_judged_here_with_no_resolver_to_ask(
+    monkeypatch: pytest.MonkeyPatch, host: str, reason_for
+) -> None:
+    """Not left to the caller, which may have judged only the plain spelling, nor to a
+    resolver, whose silence would allow it."""
+
+    async def _explodes(host, port, **kwargs):
+        raise AssertionError(f"resolved {host}, which is already an address")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _explodes)
+    with pytest.raises(BlockedBaseUrl, match="link-local"):
+        await refuse_blocked_resolution(f"https://{host}/", reason_for=reason_for)
+
+
+@pytest.mark.parametrize(
+    ("host", "reason_for"),
+    [
+        ("10.0.5.20.", blocked_address_reason),
+        ("10.0.5.20.", inference_blocked_reason),
+        ("127.0.0.1.", inference_blocked_reason),
+        ("localhost.", inference_blocked_reason),
+    ],
+)
+async def test_an_allowed_address_with_a_last_dot_is_still_looked_up(
+    monkeypatch: pytest.MonkeyPatch, host: str, reason_for
+) -> None:
+    """With the dot it is a name: the C library asks DNS, which may answer with anything, and
+    so will the request."""
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to("169.254.169.254"))
+    with pytest.raises(BlockedBaseUrl, match="which is a link-local address"):
+        await refuse_blocked_resolution(f"https://{host}/", reason_for=reason_for)
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to("10.0.5.20"))
+    await refuse_blocked_resolution(f"https://{host}/", reason_for=reason_for)
+
+
+@pytest.mark.parametrize(
+    ("host", "dialled"),
+    [
+        # The last dot decides whether the resolver tries its search domains.
+        ("jamf.example.com.", "jamf.example.com."),
+        ("10.0.5.20.", "10.0.5.20."),
+        ("jamf\u3002example\u3002com", "jamf.example.com"),
+        ("m\u00fcnchen.example", "xn--mnchen-3ya.example"),
+        # Python's own rules make `fass.example` of the first, somebody else's name, and cannot
+        # write the second at all.
+        ("fa\u00df.example", "xn--fa-hia.example"),
+        ("\u05d01.example", "xn--1-zhc.example"),
+        ("xn--fa-hia.example", "xn--fa-hia.example"),
+    ],
+)
+async def test_a_name_is_looked_up_as_the_request_will_look_it_up(
+    monkeypatch: pytest.MonkeyPatch, host: str, dialled: str
+) -> None:
+    """Asked about in any other spelling, it could be a different host from the one dialled. The
+    request here is httpx's own, up to its lookup."""
+    asked: list[str] = []
+
+    async def _notes(name, port, **kwargs):
+        # The resolver writes a `str` for DNS itself, and takes bytes as they are.
+        asked.append((name if isinstance(name, bytes) else name.encode("idna")).decode())
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _notes)
+    await refuse_blocked_resolution(f"https://{host}/")
+    assert asked == [dialled]
+
+    async with httpx.AsyncClient(trust_env=False) as client:
+        with pytest.raises(httpx.ConnectError):
+            await client.get(f"https://{host}/")
+    assert asked == [dialled, dialled]
+
+
+@pytest.mark.parametrize("reason_for", [blocked_address_reason, inference_blocked_reason])
+@pytest.mark.parametrize("host", ["fa\u00df.example", "\u05d01.example"])
+async def test_security_a_name_is_judged_by_where_the_request_would_go(
+    monkeypatch: pytest.MonkeyPatch, host: str, reason_for
+) -> None:
+    """SECURITY: the harmless name beside it says nothing about this one, and neither does a
+    name Python cannot write."""
+    leads = {"fass.example": "203.0.113.10", "xn--fa-hia.example": "169.254.169.254", "xn--1-zhc.example": "169.254.169.254"}
+
+    async def _getaddrinfo(name, port, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (leads[name.encode("idna").decode()], 0))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _getaddrinfo)
+    with pytest.raises(BlockedBaseUrl) as refusal:
+        await refuse_blocked_resolution(f"https://{host}/", reason_for=reason_for)
+    assert f"may not point at {host}: it resolves to 169.254.169.254, which is a link-local" in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        # Python reads each of these as a name or an address. httpx takes none of them.
+        "\ufb00.example",
+        "\u24dbocalhost",
+        "\uff11\uff12\uff17.0.0.1",
+        "010.0.5.20",
+        # httpx reads this one, and then cannot build a request from it.
+        "xn--a.example",
+        # A good host is no use with a line break after it, and nor is an address with a zone id
+        # that cannot be sent.
+        "10.0.5.20/a\nb",
+        "jamf.example.com/a\nb",
+        "[fd12::1%\u3002]",
+    ],
+)
+async def test_a_host_no_request_can_go_to_is_refused_and_not_looked_up(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    async def _explodes(host, port, **kwargs):
+        raise AssertionError(f"resolved {host}, which httpx will not dial")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _explodes)
+    with pytest.raises(BlockedBaseUrl, match="baseUrl is not a URL this server can parse: check the host"):
+        await refuse_blocked_resolution(f"https://{host}/")
+    with pytest.raises((httpx.InvalidURL, UnicodeError)):
+        httpx.Request("GET", f"https://{host}/")
+
+
+@pytest.mark.parametrize("host", ["a..example", "a" * 64 + ".example", "0x" + "0" * 54 + "a9fea9fe"])
+async def test_a_name_python_will_not_ask_about_is_refused_rather_than_allowed(host: str) -> None:
+    """The loop's own lookup, which refuses these before it asks anybody. The request's would
+    not, so it is no "no answer"."""
+    with pytest.raises(BlockedBaseUrl, match="baseUrl is not a URL this server can parse"):
+        await refuse_blocked_resolution(f"https://{host}/")
+
+
+def test_the_dialled_host_is_none_where_httpx_has_none() -> None:
+    assert dialled_host("https://[::1]:8443/v1") == "::1"
+    for nowhere in ("https://\ufb00.example", "https://xn--a.example", " https://jamf.example.com", "https:///v1", ""):
+        assert dialled_host(nowhere) is None, nowhere
+
+
+async def test_an_ipv4_only_host_on_an_ipv6_only_network_is_judged_by_its_ipv4_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DNS64 answers with the IPv4 address inside 64:ff9b::/96, a range Python calls reserved.
+    Judged whole, every IPv4-only Jamf Pro is refused there; allowed whole, so is the
+    metadata address."""
+    for ordinary in ("64:ff9b::5db8:d822", "64:ff9b::a00:514"):
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to(ordinary))
+        await refuse_blocked_resolution("https://jamf.example.com")
+    for blocked, because in (("64:ff9b::a9fe:a9fe", "link-local"), ("64:ff9b::7f00:1", "loopback"), ("64:ff9b::", "unspecified")):
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _resolves_to(blocked))
+        with pytest.raises(BlockedBaseUrl, match=because):
+            await refuse_blocked_resolution("https://jamf.example.com")
+
+
+def test_an_ai_endpoint_may_be_this_machine_with_a_last_dot_and_never_a_translated_loopback() -> None:
+    """The AI rule allows loopback because the model runs on the operator's own machine.
+    127.0.0.1 behind an IPv6 translator is the translator."""
+    for url in ("http://localhost.:11434/v1", "http://127.0.0.1.:11434/v1"):
+        assert validate_inference_base_url(url, carries_key=False) == url
+    for url, because in (("https://169.254.169.254./v1", "link-local"), ("http://[64:ff9b::7f00:1]:11434/v1", "loopback")):
+        with pytest.raises(BlockedBaseUrl, match=because):
+            validate_inference_base_url(url, carries_key=False)
 
 
 # --- what may come back ---------------------------------------------------------------

@@ -9,7 +9,7 @@ it was filed.
 Each path is ordered — *check this; if X, then that* — and ends in a fix or in a **named,
 reportable state**. When you reach a reportable state, §8 says what to include.
 
-**What is in here.** The paths run §1–§7 and §10–§58, in the order they were written
+**What is in here.** The paths run §1–§7 and §10–§59, in the order they were written
 rather than in order of likelihood. §0 is what you can read before you start; §8 and §9 are
 about the paths rather than about a symptom, and they sit mid-file because that is where
 they were written — §9 ends by saying the paths continue at §10.
@@ -110,6 +110,8 @@ they were written — §9 ends by saying the paths continue at §10.
   stopped](#57-a-standing-order-is-not-kept-or-renewed-or-cannot-be-read-or-stopped)
 - **§58** [An Addigy connection reads nothing, or its installed apps stand
   still](#58-an-addigy-connection-reads-nothing-or-its-installed-apps-stand-still)
+- **§59** ["The sign-in page says *The server did not confirm the
+  sign-out*"](#59-the-sign-in-page-says-the-server-did-not-confirm-the-sign-out)
 
 **The reportable states**, lettered in the order they were written, so they do not run in
 section order and never will — code, tests and the README cite them where they are. When a
@@ -225,6 +227,7 @@ words nobody sees.
 | *Version history: … read* not climbing, or a line under it that begins "Paused until" | §27 step 8 |
 | *The last version history read, … did not finish.* above the Fleet catalog table | §27 step 9 |
 | *No passkey can be added or used at …* under My Account › Passkeys | §52 step 1 |
+| *The server did not confirm the sign-out* on the sign-in page | §59 |
 
 ### The front page is not the same for every role
 
@@ -279,10 +282,19 @@ sweeps nothing ([README §3](../README.md)).
    - `webhook` → one device per Jamf event; go to §2, step 1.
    - `device_sweep` → continue.
 2. **Read `status` and `error` on the run.**
-   - `failed`, and the error mentions **401** → the Client ID or Client Secret is wrong or
-     was rotated in Jamf. Settings › Connections › Edit, re-enter the secret, Sync now.
-   - `failed`, and the error mentions **403** → the API Role lacks **Read Computers**.
-     Step 3.
+   - `failed`, and the error mentions **401 on /api/oauth/token** → the Client ID or Client
+     Secret is wrong or was rotated in Jamf. Settings › Connections › Edit, re-enter the
+     secret, Sync now.
+   - `failed`, and the error is *Jamf Pro refused to read computer inventory (403): the
+     connection's API Role needs Read Computers. In Jamf Pro, open Settings → System → API
+     roles and clients, add it to the role, then try again.* → the sign-in worked, and the
+     API Role lacks **Read Computers**. Step 3; to try again, Sync now.
+   - `failed`, and the error is *Jamf Pro refused to read computer inventory (401), although
+     it accepted the sign-in. Check that no proxy in front of Jamf Pro drops the Authorization
+     header, and that the connection's API client is still enabled.* → Jamf Pro accepted the
+     Client ID and Client Secret, so re-entering them changes nothing. Something in front of
+     Jamf Pro, such as a proxy, is most likely dropping the Authorization header. Otherwise the
+     API client was disabled or changed while the sweep ran: check it in Jamf Pro, then Sync now.
    - `failed`, and the error begins **reclaimed: no heartbeat** → step 7.
    - `interrupted`, and the error begins **interrupted:** → step 8.
    - `failed` with another error → reportable state **A**.
@@ -395,11 +407,29 @@ sweeps nothing ([README §3](../README.md)).
    has none to keep), nothing is recorded or sent as removed, and the Mac's **What the ledger
    holds** block reads *In the sweep, not yet observed on this Mac* for that section. An
    empty list (`[]`) is still a read, and still removes every entry.
+
+   **Or it says *Jamf answered 2 computers with an extension attribute list missing*.** Jamf
+   answers a Mac's extension attributes in six lists: a top-level one, and one inside each of
+   general, hardware, operating_system, user_and_location and purchasing, holding the
+   attributes whose definition displays them under that section. The line names each list
+   that was missing for one or more computers (*the top-level list*, *the list under
+   purchasing*). Its `lists` field gives each one's place in Jamf's answer and how many
+   computers lacked it: `lists={"extensionAttributes":1,"purchasing.extensionAttributes":1}`.
+   A list is missing when it is `null`, has no key, or its section came back with nothing.
+   With one list missing, LoonInspect reads none of that Mac's extension attributes from that
+   answer, the lists that did arrive included: what it holds for a Mac is one set of
+   attributes, and a set short of a list would read as every attribute of that list removed.
+   The Mac keeps the values it had, nothing about its extension attributes is recorded or
+   sent, and its **What the ledger holds** block reads *In the sweep, not yet observed on this
+   Mac* for extension_attributes. An empty list (`[]`) is an answer, and removes the
+   attributes that were in it.
    1. In Jamf Pro, Computers → Search Inventory, open the computer with that Jamf ID and look
-      at the same section.
+      at the same section. For extension attributes, look at the attributes shown under each
+      section the line names.
    2. On that Mac's page in LoonInspect, **Update this device**. Its run log carries the same
-      line if Jamf answers that read without the list too. A read that gets the list records
-      only what changed since the section was last read; nothing that stayed is added again.
+      line if Jamf answers that read without the list too. A read that gets the list (for
+      extension attributes, all six) records only what changed since the section was last
+      read; nothing that stayed is added again.
    3. Jamf Pro lists entries for the computer, and every read still comes back without them →
       report it (§8) with the run's `jobID` and the line.
 10. **After Re-emit inventory the panel reads *Failed*, with *1 failed* beside the counts, and
@@ -544,11 +574,19 @@ directly.*
      on each delivering container; an explicit choice avoids differences between workers.
      Test again after saving. Refused attempts can dead-letter; **Redrive** (step 4)
      returns them after the fix.
+   - **`url is not a URL this server can parse`** → nothing was sent, because this server
+     cannot use it. Look for a character that only resembles a letter, a digit or a hyphen,
+     such as a dash pasted from a document; an IP address with a leading zero (`010.0.5.20`);
+     two dots in a row; more than 63 characters between two dots; a port above 65535; or a
+     line break anywhere in the URL. Edit the destination, type the address again, with its
+     secret if it has one, save, and test again.
    - **host is not in `DESTINATION_ALLOWED_HOSTS`** → the deployment administrator must
      add the exact hostname or IP to that JSON array and recreate every delivering
      container. No scheme, port, path, or wildcard belongs in an entry. `*.internal`,
      `localhost`, `127.0.0.1`, and `::1` are built-in exceptions. A list entry permits
-     loopback resolution but never link-local metadata addresses. See
+     loopback resolution but never a link-local metadata address, nor one of these outside
+     link-local: `fd00:ec2::/32` (Amazon), `fd20:ce::254` (Google), `fd00:c1::a9fe:a9fe`
+     (Oracle), `fd00:a9fe:a9fe::1` (Akamai, formerly Linode) or `100.100.100.200` (Alibaba). See
      [`splunk-setup.md`](splunk-setup.md) §3 for the configuration example.
    - **`host.docker.internal` fails** → read the reason before changing its name. An HTTP
      refusal needs Allow HTTP; a connection refusal needs the receiver's listening port
@@ -1085,6 +1123,20 @@ and step 2 ends with what to check when exchanges complete and none arrives.
    build, a hand-edited row). The app reads **outside the corpus** until the next judge pass
    rewrites it, which the *Refresh* button above does immediately. If it comes back after a
    refresh, that is reportable state **H**, and include the line — it names the build key.
+
+   **No such line, and the app was renamed or is a second copy** ("Google Chrome 2.app", or the
+   old name of an app its vendor renamed). A changed name does not lose the answer: the container
+   also looks the build up by its bundle ID and version, under the names Jamf lists for them. To
+   see why this one still has none, open Devices › Applications › **Jamf Patch**, search for the
+   app's bundle ID, and open every title that shows it. On each, find the installed version in the
+   version table and read its **Vulnerability** column:
+   - **No title lists that exact version**: there is nothing to match it to, and amber is the
+     answer. Compare the whole version, not only its first numbers.
+   - **One title has an answer and another says the version is not in the corpus, or their answers
+     differ**: two products share the bundle ID, and the container does not guess which one this
+     Mac has. Amber is deliberate here.
+   - **Every title that lists the version gives the same answer**, and the app still reads amber
+     after *Refresh*: that is reportable state **H**. Include the app's name, bundle ID and version.
 5. **The date on the banner is old.** The container **reports** the corpus generation
    date; it does not judge it. There is no staleness threshold to fail — the published
    format does not set a cadence, so any number this container invented would be a
@@ -1136,7 +1188,11 @@ and step 2 ends with what to check when exchanges complete and none arrives.
      instance with sharing on reads this every day, and that is a supported configuration.
    - `<host> answered 200 with a body that is not JSON …`, or `answered HTTP 302`
      (*Something other than the collector answered …*) → a proxy or a captive portal.
-     The probe above shows who.
+     The probe above shows who. An answer that arrives compressed reads as not JSON too:
+     the container asks for a plain one and never unpacks it.
+   - `<host> answered with more than 8 MiB …` → usually the same, and the probe above shows
+     who. The container stops reading there and keeps none of it. If the probe gets the
+     collector's own `400`, this is reportable state **M**.
    Response text, redirect targets and raw transport exceptions are withheld from the
    share log, because they can echo what was sent. The probe above prints what answers
    at that address to a body of `{}`, which carries nothing of the fleet.
@@ -1222,10 +1278,11 @@ describes, and a `null` there with the tier on is the defect. A `null` with the 
 exchanges read `sent`. Report the exact log line if there is one (it names the epoch and
 the state), the build, and roughly when it started.
 **M.** The exchange reads `failed` for a reason on the collector's side: a `400` or `413`,
-a `429` or `5xx` for more than a day, or a `403`/`404` from `api.next.loonsec.io`, the
-production collector. Report the reason printed under *Last exchange* (the same sentence is
-the `error` field of that row in the share-log download), when it started, the probe's
-answer from step 6, and the build (Settings › Support).
+a `429` or `5xx` for more than a day, a `403`/`404` from `api.next.loonsec.io`, the
+production collector, or more than 8 MiB where step 6's probe gets the collector's own
+answer. Report the reason printed under *Last exchange* (the same sentence is the `error`
+field of that row in the share-log download), when it started, the probe's answer from
+step 6, and the build (Settings › Support).
 
 ### Development preview: tenant-selected intelligence (#621)
 
@@ -1656,7 +1713,16 @@ docker compose logs app --since 30m | grep -E 'webhooks/jamf|jamf webhook'
    run's error names the operation and the next check:
    - anything on `/api/oauth/token` → the connection's credentials or base URL; **Test
      connection** on the connection checks both;
-   - `403` → the connection's API Role, which needs `Read Computers` ([README §3](../README.md));
+   - *Jamf Pro refused to read the computer a webhook named (403): the connection's API Role
+     needs Read Computers. In Jamf Pro, open Settings → System → API roles and clients, add it
+     to the role, then try again.* → the role your client is assigned to lacks `Read Computers`
+     ([README §3](../README.md)). To try again, fire the webhook again (`sudo jamf recon` on a
+     test Mac, as above) or Sync now;
+   - *Jamf Pro refused to read the computer a webhook named (401), although it accepted the
+     sign-in. Check that no proxy in front of Jamf Pro drops the Authorization header, and that
+     the connection's API client is still enabled.* → Jamf Pro accepted the credentials.
+     Something in front of Jamf Pro, such as a proxy, is most likely dropping the header;
+     otherwise the API client was disabled or changed while the read ran;
    - `404` on the computer's own inventory → a computer deleted since the event;
    - a timeout or connection error → Jamf Pro unreachable from this container;
    - an invalid token or computer response → check the base URL and any intervening
@@ -2389,7 +2455,10 @@ one of these events per connection per UTC day**, on purpose: before that rule t
 carried one identical alarm per tick — 144 a day for a single unattended connection — to
 every destination. Every refusal is still recorded on its run, and the run whose alarm was
 withheld says so in its own log (*run.failed not emitted: this connection already reported
-this failure today*). So the silence after the first alarm is not the problem clearing:
+this failure today*). **Sync now** and **Update this device** count as one more of them, so pressing
+either does not send the alert again: read the run it starts. A read that Jamf Pro refuses, such as
+one without **Read Computers** (§1 step 2), is held to the same one a day, for sweeps, webhooks and
+both buttons together. So the silence after the first alarm is not the problem clearing:
 the connection's row is what says whether it is fixed.
 
 **Webhooks refuse in the same words, and each refusal is its own run.** While the
@@ -2641,7 +2710,8 @@ change history stay, and **Show departed** in the filter bar (`includeDeparted=t
      the line says why. *Because a sweep asks for at most 500*: many computers left Jamf at once, and
      each sweep departs up to 500 more. Run the collection again to go on now, or let its schedule do
      it. *Because it stopped after 3 reads in a row had no usable answer*: the *Could not be checked*
-     line above it says what was wrong.
+     line above it says what was wrong. Each sweep asks in a new order, so computers Jamf always fails
+     on do not keep the others from being asked for.
    - *device census: …; N Macs on record that Jamf neither returned nor said are gone counted as
      present, not departed* → the total the last two lines left present (`unconfirmed`). With
      neither of those lines on the run, a webhook recorded the Mac while the sweep was closing, and
@@ -3199,7 +3269,7 @@ line's `cause` names it. Find the sentence:
 8. **“Another device update is running on this connection”, “Another inventory read is still being
    saved for this Mac”**, or **“A run could not be started for connection N”.** Nothing is wrong.
    Retry when that one finishes.
-9. **“The Jamf connection's credentials need attention in Settings › Connections.”** What is stored
+9. **“Re-enter the Jamf API client for … on Settings › Connections”.** What is stored
    is not a usable credential, so nothing was sent to Jamf → §12. **“The Base URL saved for … cannot
    be used, so nothing is sent to Jamf Pro.”** → §12 step 6. **“Stored credentials cannot be
    read”** is not the connection: this server has the wrong encryption key, or runs an image older
@@ -7239,11 +7309,15 @@ beside each status here.
      with must be loopback, in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, or in
      `fc00::/7`. A name that answers with any other address, that does not resolve, or whose
      lookup takes more than two seconds is refused with this same sentence, and so is a
-     link-local address such as `169.254.169.254`. The run then dials the one address the name
-     answered with, for every model call, with the card's name still sent as `Host`; what the
-     name answers later changes nothing for that run. A call to that address uses no proxy named
+     link-local address such as `169.254.169.254`, or one of these inside `fc00::/7`, where a
+     cloud serves metadata: `fd00:ec2::/32` (Amazon), `fd20:ce::254` (Google),
+     `fd00:c1::a9fe:a9fe` (Oracle) or `fd00:a9fe:a9fe::1` (Akamai, formerly Linode).
+     The run then dials the one address the name answered
+     with, for every model call, with the card's name still sent as `Host`; what the name
+     answers later changes nothing for that run. A call to that address uses no proxy named
      in the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), so a model server that is
-     reachable only through one is not reached. Save the card with the model server's IP address.
+     reachable only through one is not reached. Save the card with the model server's IP
+     address.
    - *Your last question is still being answered…* (429, `own_run`): one run for a person at a
      time. Wait for it, or stop it. When that run was asked in this organization, the refusal
      names it in `runId`, so a page can show it and stop it.
@@ -7638,7 +7712,8 @@ row on **Settings › Connections**, then the run's log: **Sync now**, then **Mo
      none. The line names the first one's agent ID, the reason and what to check. The next sweep asks again.
    - *Not asked for: N Macs …, because a sweep asks for at most 500* → many Macs left Addigy at once, and each sweep settles
      up to 500 more. *Because it stopped after 3 answers in a row were no use* → the *Could not be checked* line above it
-     says what was wrong.
+     says what was wrong. Each sweep asks in a new order, so Macs Addigy always fails on do not keep the others from being
+     asked for.
    - *device census refused: …* → Addigy's list came back empty or named under half the Macs on record, so nobody is counted
      as gone and none is asked for. Check in Addigy that the Macs are still there, then use **Sync now**.
 8. ***N devices of another organization, and none was recorded*** → Addigy returned rows this connection does not
@@ -7646,3 +7721,41 @@ row on **Settings › Connections**, then the run's log: **Sync now**, then **Mo
 
 **AK.** A run failed with a sentence this path does not list, or step 8 → report it (§8), with the sentence and the
 run's ID.
+
+## 59. "The sign-in page says *The server did not confirm the sign-out*"
+
+**Sign out** ends the session on the server, whose answer removes the session's cookie from the
+browser. No such answer came within ten seconds, and LoonInspect could not see either that the session
+was over, so it may still be live. Until the server confirms the sign-out, or somebody signs in here,
+the address you signed out at does not let this browser back into the app: each page load there asks for
+the sign-out again. At another port of the same host LoonInspect still opens signed in (step 6). A
+LoonInspect tab that was already open stays signed in until it is reloaded, so close it.
+
+1. **Press *Try signing out again*.** The message goes away: the session is over. It stays: step 2.
+2. **Is the app answering?** `curl -s $BASE/api/health` is `{"status":"ok"}` → step 3.
+   `{"status":"unavailable","reason":"database"}`: check `docker compose ps db`, then §4. No answer:
+   the app is down (§4), or this network does not reach it. The session is kept in the database, so it
+   is live again when the app is.
+3. **Did the sign-out reach it?** `docker compose logs app --since 30m | grep /api/auth/logout` has one
+   line for each that did.
+   - No line: something in between answered instead, such as a proxy that asks for a sign-in of its
+     own first ([a proxy in front](#a-proxy-in-front-answers-for-itself)).
+   - `"status_code": 204`: the session was ended and the answer was lost. Step 1 confirms it.
+   - 500 or more: the app failed. Step 1 again, now that step 2 says it is well; still failing: report
+     those lines (§8).
+4. **You have to leave this browser first.** Delete this site's cookies in the browser's settings:
+   nothing in it can use the session after that. Closing the browser is not enough. It keeps the cookie
+   for the session's idle limit, an hour unless `SESSION_LIFETIME_SECONDS` says otherwise. With `0`
+   there is no limit, and a browser that reopens its last windows can bring the cookie back. The session
+   itself ends at that limit, or as soon as you change your password in another browser (**My Account ›
+   Change password**) or an administrator resets it (**Settings › Accounts**).
+5. **In LoonInspect.app**, **View › Reload Window** asks for the sign-out again. Still not confirmed: the
+   local service is not answering, §25. The app keeps the cookie too, it has no settings to delete it in,
+   and quitting it does not end the session. To end it on the server, take either way at the end of
+   step 4, in the browser that **LoonInspect › Open in Browser** opens.
+6. **LoonInspect opened signed in after this message, and nobody had signed in.** The browser remembers
+   the sign-out for the address you signed out at, and the cookie works at every port of that host. Either
+   LoonInspect was opened at another port (a tunnel's, a second proxy's, or the new one LoonInspect.app
+   takes when its last one is busy), or the browser could not remember, most often because its storage for
+   this site is full. Sign out there, and take step 4 if the message returns. The first address still asks
+   for its sign-out at its next page load, which signs out anyone who has signed in at the other port since.

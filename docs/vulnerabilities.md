@@ -463,6 +463,28 @@ vulnerability matching (`docs/data-sharing.md`, "The key scheme"), and it is why
 `backend/tests/test_vuln_library.py` asserts the fixture epoch's keys against this
 repository's own `content_keys` rather than trusting them.
 
+**A build carried under another name is the same build.** Ruled 2026-12-25. The key hashes the
+app's name, so a copy named "Wireshark 2.app" asked about a key nobody publishes and read
+`unknown_app` for a build the corpus holds, and so did every Mac still carrying an app's old
+name after Jamf renamed its title. The name was never part of the corpus's claim: an epoch is
+compiled per bundle ID, and every name Jamf lists for a bundle ID and version gets the row that
+bundle ID and version earned. So where a build's own key has no row, the join looks for one
+under the names `app_catalog_versions` lists for its exact bundle ID and exact version
+(`app/core/vuln_names.py`). Four limits keep that a lookup and not a guess:
+
+- **A build's own row always answers first.**
+- **Every listed name must have a row, and the rows must agree.** One bundle ID can carry two
+  products. A listed name with no row, or two rows that differ, leaves the build `unknown_app`.
+- **Mac builds read by their short version only.** That is what Jamf's catalog lists. A row for
+  another platform, or one carrying both version strings, is asked under its own key and no other.
+- **An exact version, never a near one.** A version Jamf does not list stays `unknown_app`.
+
+R-D stands: a row is still the only thing that means "assessed". The app's own keys do not change,
+on the row or on the wire. The same lookup answers for the release an update would install, below,
+and for a [Fleet target version](fleet-catalog.md#migration-detail). Because Jamf's list of names
+can now move an answer while the epoch stands still, an installed row's copy is compared on the
+whole answer, not on its epoch.
+
 **Where the answer lives, and when it is judged** (#381, built 2026-09-11). The join runs
 **once per distinct build** and the answer is a column, not a lookup: `app_catalog` carries
 `vuln_assessment` and the four aggregates, and every `installed_apps` row carrying that

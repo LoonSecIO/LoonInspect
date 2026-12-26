@@ -18,8 +18,6 @@ from app.schemas.payload import MdmProvider
 DETAIL_MAX_CHARS = jamf_connection.DETAIL_MAX_CHARS
 upstream_detail = jamf_connection.upstream_detail
 
-# A saved base URL no save would accept now: a run refuses it, and the Connections page says so in the same words.
-BaseUrlRefused = jamf_connection.BaseUrlRefused
 
 # One computer, for a webhook or Update this device (#1245): each is app.mdm.jamf.computer's own, under its own name.
 warrants_a_read = jamf_computer.warrants_a_read
@@ -31,6 +29,9 @@ log_unanswered_sections = jamf_computer.log_unanswered_sections
 refresh_failure = jamf_computer.refresh_failure
 webhook_failure = jamf_computer.webhook_failure
 network_cause = jamf_errors.network_cause
+refused_read_sentences = jamf_errors.refused_read_sentences
+# What a failed sweep says when Jamf refused its read of computer inventory, else None (#1378).
+sweep_failure = jamf_errors.inventory_read_error
 
 
 def address_refusal(provider: MdmProvider, base_url: str, refused: BlockedBaseUrl) -> str:

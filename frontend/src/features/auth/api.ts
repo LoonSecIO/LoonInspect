@@ -1,8 +1,8 @@
 import { apiRequest } from "@/config/api";
 import type { AuthStatusResponse, AuthUser, LoginAnswer, MfaChallenge, SetupInput } from "@/features/auth/types";
 
-export function getAuthStatus(): Promise<AuthStatusResponse> {
-  return apiRequest<AuthStatusResponse>("/auth/status");
+export function getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
+  return apiRequest<AuthStatusResponse>("/auth/status", { signal });
 }
 
 export function getCurrentUser(): Promise<AuthUser> {
@@ -48,8 +48,8 @@ export function completeSetup(input: SetupInput): Promise<AuthUser> {
   });
 }
 
-export function logout(): Promise<void> {
-  return apiRequest<void>("/auth/logout", { method: "POST" });
+export function logout(signal?: AbortSignal): Promise<void> {
+  return apiRequest<void>("/auth/logout", { method: "POST", signal });
 }
 
 /** Act for another tenant the account holds a membership in (#36). The server revokes

@@ -15,12 +15,12 @@ from app.mdm.census import _log_collapsed_departures
 from app.mdm.concurrency import IngestBusy
 from app.mdm.credentials import CredentialUnusable
 from app.mdm.factory import (
-    BaseUrlRefused,
     get_mdm_client,
     log_unanswered_sections,
     network_cause,
     read_computer,
     refresh_failure,
+    refused_read_sentences,
 )
 from app.mdm.service import ingest_computer, webhook_scope
 from app.models.schema import MdmConnection, Run
@@ -93,10 +93,10 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
                 error = exc
             elif isinstance(exc, TimeoutError):
                 error = DeviceRefreshError(504, "Jamf did not finish the device update within 60 seconds. Try again.")
-            elif isinstance(exc, BaseUrlRefused):
-                error = DeviceRefreshError(409, str(exc))
             elif isinstance(exc, CredentialUnusable):
-                error = DeviceRefreshError(409, "The Jamf connection's credentials need attention in Settings › Connections.")
+                # Its own sentence, as a sweep records it: it names the connection and what to change, and the day's one
+                # alarm is found by this text. A Base URL no save would accept (`BaseUrlRefused`) is one of these.
+                error = DeviceRefreshError(409, str(exc))
             elif isinstance(exc, CorpusSelectionRefused):
                 # Not Jamf's: the selected intelligence this read binds first (#932). Its own
                 # sentence and status, as every other route answers it.
@@ -125,7 +125,17 @@ async def refresh_device(db: AsyncSession, connection: MdmConnection, external_i
             await db.rollback()
             reloaded = await db.get(Run, job_id)
             if reloaded is not None:
-                await finish(db, reloaded, ok=False, device_count=1, devices_failed=1, error=str(error))
+                await finish(
+                    db,
+                    reloaded,
+                    ok=False,
+                    device_count=1,
+                    devices_failed=1,
+                    error=str(error),
+                    # The same on every press until a person changes it (#393).
+                    standing=isinstance(exc, CredentialUnusable) or bool(refused_read_sentences(exc)),
+                    also_said_as=refused_read_sentences(exc),
+                )
             if error is exc:
                 raise
             raise error from exc

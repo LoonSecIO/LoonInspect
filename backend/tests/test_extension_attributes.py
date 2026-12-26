@@ -8,7 +8,8 @@ to the product and to the wire while the ledger recorded it changing. One hoist 
 now serves both, and these tests pin what it promises: every source with its `source`,
 no stray array left behind, every value of a multi-value EA, an identity a rename cannot
 move, a quarantine that holds on every path, and the aperture closure that stops the
-section picker being a hidden EA picker. Pure; no database.
+section picker being a hidden EA picker. And what a list Jamf did not answer means
+(#1320): the section was not read, by either reader. Pure; no database.
 """
 
 from __future__ import annotations
@@ -258,3 +259,99 @@ def test_the_view_under_a_closed_aperture_carries_every_nested_ea(raw: dict) -> 
     hoist = c.hoist_extension_attributes(raw, sections=("applications", "extension_attributes"))
     assert {hoisted.item["definitionId"] for hoisted in hoist.items} == {"5", "27"}
     assert set(hoist.unadmitted) == {"general", "hardware", "operatingSystem", "userAndLocation", "purchasing"}
+
+
+# --- a list Jamf did not answer (#1320) ----------------------------------------------
+
+# Where Jamf's answer keeps each of the six lists, as the run log names it.
+SIX_LISTS = ("extensionAttributes", *(f"{section}.extensionAttributes" for section in NESTED))
+
+
+def _leave_out(computer: dict, path: str, how: str) -> None:
+    """Take one list out of the answer: `null`, `absent` (no key), `text` (some other value), or `section`, the
+    display section itself answered null."""
+    holder, _, key = path.rpartition(".")
+    if how == "section":
+        computer[holder] = None
+        return
+    target = computer[holder] if holder else computer
+    if how == "absent":
+        del target[key]
+    else:
+        target[key] = None if how == "null" else "not a list"
+
+
+@pytest.mark.parametrize("path", SIX_LISTS)
+@pytest.mark.parametrize("how", ["null", "absent", "text"])
+def test_one_list_left_out_and_the_section_was_not_read(raw: dict, path: str, how: str) -> None:
+    """Whichever of the six lists Jamf's answer lacks, and however it lacks it, neither reader takes the lists
+    that did arrive for the whole section: the ledger has no extension_attributes section and the view carries
+    None, the value that leaves the Mac's rows alone. Every other section reads as it did."""
+    complete = c.canonicalize_computer(raw)
+    _leave_out(raw, path, how)
+    observation, view = interpret_computer(raw, c.V0_SECTIONS, ())
+    view = view()
+    assert c.unanswered_extension_attribute_lists(raw, c.V0_SECTIONS) == (path,)
+    assert c.unanswered_sections(raw, c.V0_SECTIONS) == ("extension_attributes",)
+    assert "extension_attributes" not in observation.sections
+    assert view.extension_attributes is None and not view.observed("extension_attributes")
+    others = {name: content.digest for name, content in complete.sections.items() if name != "extension_attributes"}
+    assert {name: content.digest for name, content in observation.sections.items()} == others
+
+
+@pytest.mark.parametrize("path", SIX_LISTS[1:])
+def test_a_display_section_answered_null_left_its_list_out(raw: dict, path: str) -> None:
+    """The display section itself answered null is its list left out too, so the ledger does not take the other five
+    lists for the section. (What the view makes of a section answered null is not this rule's.)"""
+    _leave_out(raw, path, "section")
+    assert c.unanswered_extension_attribute_lists(raw, c.V0_SECTIONS) == (path,)
+    assert "extension_attributes" not in c.canonicalize_computer(raw).sections
+
+
+def test_an_empty_list_is_an_answer(raw: dict) -> None:
+    """`[]` in all six places is a read of a Mac with no extension attributes, the read that removes."""
+    raw["extensionAttributes"] = []
+    for section in NESTED:
+        raw[section]["extensionAttributes"] = []
+    observation, view = interpret_computer(raw, c.V0_SECTIONS, ())
+    assert c.unanswered_extension_attribute_lists(raw, c.V0_SECTIONS) == ()
+    assert observation.sections["extension_attributes"].entries == () and view().extension_attributes == []
+
+
+def test_every_list_left_out_is_named_top_level_first(raw: dict) -> None:
+    del raw["extensionAttributes"]
+    for section in NESTED:
+        raw[section]["extensionAttributes"] = None
+    assert c.unanswered_extension_attribute_lists(raw, c.V0_SECTIONS) == (
+        "extensionAttributes",
+        *(f"{c.SECTIONS[name].response_key}.extensionAttributes" for name in c.EXTENSION_ATTRIBUTE_CARRIERS),
+    )
+
+
+def test_only_the_lists_a_read_asked_for_can_be_left_out(raw: dict) -> None:
+    """A read that did not ask for extension attributes left none unanswered. One that asked for them without a
+    display section did not ask for that section's list, as before (a collection always asks for all five)."""
+    del raw["extensionAttributes"]
+    del raw["purchasing"]["extensionAttributes"]
+    assert c.unanswered_extension_attribute_lists(raw, ("general", "applications")) == ()
+    assert c.unanswered_extension_attribute_lists(raw, ("extension_attributes", "general")) == ("extensionAttributes",)
+    raw["extensionAttributes"] = []
+    observation = c.canonicalize_computer(raw, ("extension_attributes", "general"))
+    assert [entry.body["definitionId"] for entry in observation.sections["extension_attributes"].entries] == ["12"]
+
+
+def test_a_list_under_another_section_counts_once_jamf_names_it(raw: dict) -> None:
+    """The hoist also takes a list from any other section the read asked for. There, no key is no list to expect,
+    which is every answer today; a key that holds no list is one more list left out."""
+    assert "extensionAttributes" not in raw["security"]
+    assert c.unanswered_extension_attribute_lists(raw, c.V0_SECTIONS) == ()
+    raw["security"]["extensionAttributes"] = None
+    assert c.unanswered_extension_attribute_lists(raw, c.V0_SECTIONS) == ("security.extensionAttributes",)
+    assert "extension_attributes" not in c.canonicalize_computer(raw).sections
+
+
+def test_the_recorded_jamf_pro_answer_carries_all_six_lists(real: dict) -> None:
+    """The one recorded Jamf Pro answer (11.31.1) has every list, four of them empty, so it reads as it did."""
+    assert [len(real[section]["extensionAttributes"]) for section in NESTED] == [1, 0, 0, 0, 0]
+    assert c.unanswered_extension_attribute_lists(real, c.V0_SECTIONS) == ()
+    assert len(c.canonicalize_computer(real).sections["extension_attributes"].entries) == 3
