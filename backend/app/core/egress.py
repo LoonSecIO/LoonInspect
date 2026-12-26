@@ -35,6 +35,8 @@ import socket
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+import httpx
+
 from app.core.config import settings
 
 # mdm_connections.base_url is String(512); a longer value reaches the database as an
@@ -178,11 +180,29 @@ def _judged_host(host: str) -> str:
     address is left as it is: a dot in its zone id ends no label, and without it the address
     would read as a name.
 
-    Only for refusing. What is stored, looked up and dialled stays as typed, and passing here
-    does not say where a host leads: with a last dot even an address is a name to look up.
+    Only for refusing. What is stored stays as typed, what is looked up is `dialled_host`, and
+    passing here does not say where a host leads: with a last dot even an address is a name to
+    look up.
     """
     # `urlsplit` leaves whatever follows a "%" in the case it was typed in.
     return host if ":" in host else host.translate(_FULL_STOPS).rstrip(".").lower()
+
+
+def dialled_host(url: str) -> str | None:
+    """The host httpx will connect to, spelled as it will look it up, or None for a URL it cannot
+    send a request to.
+
+    Python's resolver and httpx write a name with letters outside ASCII for DNS by different
+    rules (IDNA 2003 and IDNA 2008). `faß.example` is `fass.example` under one and
+    `xn--fa-hia.example` under the other, which can be two owners' names, and some names only
+    one of them can write at all. So whatever looks a name up for a request asks about this one.
+    """
+    try:
+        parsed = httpx.URL(url)
+        _ = parsed.host  # Every request reads it, and not every `xn--` name can be read back.
+        return parsed.raw_host.decode("ascii") or None
+    except (httpx.InvalidURL, UnicodeError):
+        return None
 
 
 def _allowed_schemes() -> tuple[str, ...]:
@@ -266,7 +286,11 @@ def _destination_address_policy(host: str) -> Callable[[_IpAddress], str | None]
 
 async def refuse_destination_resolution(url: str) -> None:
     """Apply the deployment host policy and DNS safety at save and every delivery."""
-    host = urlsplit(url).hostname
+    try:
+        parsed = urlsplit(url)
+        _, host = parsed.port, parsed.hostname
+    except ValueError as exc:  # A row the schema never judged can hold one.
+        raise BlockedDestinationUrl(f"url is not a URL this server can parse: {UNPARSEABLE_URL}") from exc
     if not host:
         raise BlockedDestinationUrl("url must name a host")
     await refuse_blocked_resolution(
@@ -386,16 +410,17 @@ async def refuse_blocked_resolution(
     a connection before the name resolves from inside the container — split-horizon
     DNS, a VPN that is not up yet, an air-gapped install with no resolver at all — and
     refusing to save a Jamf URL because DNS is down is an outage this product should
-    not cause on its own.
+    not cause on its own. A URL httpx cannot send a request to is another matter, and refused.
 
     `field` and `refusal` name the sink in the message and the exception (#131 covers
     two). `judge_literals` is for the outbox: at write time a literal was already judged
     by the schema, but a destination row stored before the rule existed can still carry
     one, and delivery is the only place left to refuse it.
     """
-    host = urlsplit(url).hostname
-    if host is None:
-        return
+    unusable = f"{field} is not a URL this server can parse: {UNPARSEABLE_URL}"
+    host, dialled = urlsplit(url).hostname, dialled_host(url)
+    if host is None or dialled is None:
+        raise refusal(unusable)
     name = _judged_host(host)
     if _as_ip(name) is not None or name == "localhost" or name.endswith(".localhost"):
         # A caller may only have judged the plain spelling, so another one is judged here for all.
@@ -408,10 +433,13 @@ async def refuse_blocked_resolution(
 
     loop = asyncio.get_running_loop()
     try:
-        infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), _RESOLVE_TIMEOUT_SECONDS)
-    except (OSError, UnicodeError):
-        # gaierror and TimeoutError are both OSError; UnicodeError is what an
-        # undecodable IDNA label raises. All of them mean "no answer", not "blocked".
+        infos = await asyncio.wait_for(loop.getaddrinfo(dialled, None, type=socket.SOCK_STREAM), _RESOLVE_TIMEOUT_SECONDS)
+    except UnicodeError as exc:
+        # Python will not ask about a label DNS cannot carry: an empty one, or one of more than 63
+        # characters. The request would, so this is no answer to go by.
+        raise refusal(unusable) from exc
+    except OSError:
+        # gaierror and TimeoutError are both OSError. They mean "no answer", not "blocked".
         return
 
     for info in infos:

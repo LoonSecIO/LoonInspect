@@ -81,6 +81,7 @@ from app.ai.providers import Wire
 from app.ai.status_words import ai_listing_message, ai_status_message
 from app.core.ai_model_names import MAX_MODEL_ID_CHARS, valid_ollama_name
 from app.core.context import get_actor
+from app.core.egress import dialled_host
 from app.core.outbound_errors import transport_failure
 
 logger = logging.getLogger(__name__)
@@ -728,7 +729,8 @@ async def _loopback_addresses(host: str, port: int) -> list[str]:
     except ValueError:
         try:
             async with asyncio.timeout(_RESOLVE_SECONDS):
-                infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                # Bytes, as the request's own lookup sends them: Python refuses some of these as a `str`.
+                infos = await asyncio.get_running_loop().getaddrinfo(host.encode("ascii"), port, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError, TimeoutError):
             return []
         candidates = []
@@ -753,7 +755,7 @@ async def _proven_listener(url: str, connect_ip: str | None) -> str | None:
         return connect_ip
     target = httpx.URL(url)
     port = target.port or (443 if target.scheme == "https" else 80)
-    addresses = await _loopback_addresses(connect_ip or target.host, port)
+    addresses = await _loopback_addresses(connect_ip or dialled_host(url) or target.host, port)
     if not addresses:
         return connect_ip
     unchecked = False

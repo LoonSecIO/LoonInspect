@@ -29,6 +29,7 @@ from app.core.config import settings
 from app.core.egress import (
     BlockedBaseUrl,
     blocked_address_reason,
+    dialled_host,
     inference_blocked_reason,
     refuse_blocked_resolution,
     validate_inference_base_url,
@@ -294,19 +295,101 @@ async def test_an_allowed_address_with_a_last_dot_is_still_looked_up(
     await refuse_blocked_resolution(f"https://{host}/", reason_for=reason_for)
 
 
-@pytest.mark.parametrize("host", ["jamf.example.com.", "jamf\u3002example\u3002com", "10.0.5.20."])
-async def test_a_name_is_looked_up_as_it_was_typed(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
-    """The last dot decides whether the resolver tries its search domains, so a name asked
-    about without it could be a different host from the one dialled."""
+@pytest.mark.parametrize(
+    ("host", "dialled"),
+    [
+        # The last dot decides whether the resolver tries its search domains.
+        ("jamf.example.com.", "jamf.example.com."),
+        ("10.0.5.20.", "10.0.5.20."),
+        ("jamf\u3002example\u3002com", "jamf.example.com"),
+        ("m\u00fcnchen.example", "xn--mnchen-3ya.example"),
+        # Python's own rules make `fass.example` of the first, somebody else's name, and cannot
+        # write the second at all.
+        ("fa\u00df.example", "xn--fa-hia.example"),
+        ("\u05d01.example", "xn--1-zhc.example"),
+        ("xn--fa-hia.example", "xn--fa-hia.example"),
+    ],
+)
+async def test_a_name_is_looked_up_as_the_request_will_look_it_up(
+    monkeypatch: pytest.MonkeyPatch, host: str, dialled: str
+) -> None:
+    """Asked about in any other spelling, it could be a different host from the one dialled. The
+    request here is httpx's own, up to its lookup."""
     asked: list[str] = []
 
     async def _notes(name, port, **kwargs):
-        asked.append(name)
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.10", 0))]
+        # The resolver writes a `str` for DNS itself, and takes bytes as they are.
+        asked.append((name if isinstance(name, bytes) else name.encode("idna")).decode())
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _notes)
     await refuse_blocked_resolution(f"https://{host}/")
-    assert asked == [host]
+    assert asked == [dialled]
+
+    async with httpx.AsyncClient(trust_env=False) as client:
+        with pytest.raises(httpx.ConnectError):
+            await client.get(f"https://{host}/")
+    assert asked == [dialled, dialled]
+
+
+@pytest.mark.parametrize("reason_for", [blocked_address_reason, inference_blocked_reason])
+@pytest.mark.parametrize("host", ["fa\u00df.example", "\u05d01.example"])
+async def test_security_a_name_is_judged_by_where_the_request_would_go(
+    monkeypatch: pytest.MonkeyPatch, host: str, reason_for
+) -> None:
+    """SECURITY: the harmless name beside it says nothing about this one, and neither does a
+    name Python cannot write."""
+    leads = {"fass.example": "203.0.113.10", "xn--fa-hia.example": "169.254.169.254", "xn--1-zhc.example": "169.254.169.254"}
+
+    async def _getaddrinfo(name, port, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (leads[name.encode("idna").decode()], 0))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _getaddrinfo)
+    with pytest.raises(BlockedBaseUrl) as refusal:
+        await refuse_blocked_resolution(f"https://{host}/", reason_for=reason_for)
+    assert f"may not point at {host}: it resolves to 169.254.169.254, which is a link-local" in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        # Python reads each of these as a name or an address. httpx takes none of them.
+        "\ufb00.example",
+        "\u24dbocalhost",
+        "\uff11\uff12\uff17.0.0.1",
+        "010.0.5.20",
+        # httpx reads this one, and then cannot build a request from it.
+        "xn--a.example",
+        # A good host is no use with a line break after it, and nor is an address with a zone id
+        # that cannot be sent.
+        "10.0.5.20/a\nb",
+        "jamf.example.com/a\nb",
+        "[fd12::1%\u3002]",
+    ],
+)
+async def test_a_host_no_request_can_go_to_is_refused_and_not_looked_up(monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+    async def _explodes(host, port, **kwargs):
+        raise AssertionError(f"resolved {host}, which httpx will not dial")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _explodes)
+    with pytest.raises(BlockedBaseUrl, match="baseUrl is not a URL this server can parse: check the host"):
+        await refuse_blocked_resolution(f"https://{host}/")
+    with pytest.raises((httpx.InvalidURL, UnicodeError)):
+        httpx.Request("GET", f"https://{host}/")
+
+
+@pytest.mark.parametrize("host", ["a..example", "a" * 64 + ".example", "0x" + "0" * 54 + "a9fea9fe"])
+async def test_a_name_python_will_not_ask_about_is_refused_rather_than_allowed(host: str) -> None:
+    """The loop's own lookup, which refuses these before it asks anybody. The request's would
+    not, so it is no "no answer"."""
+    with pytest.raises(BlockedBaseUrl, match="baseUrl is not a URL this server can parse"):
+        await refuse_blocked_resolution(f"https://{host}/")
+
+
+def test_the_dialled_host_is_none_where_httpx_has_none() -> None:
+    assert dialled_host("https://[::1]:8443/v1") == "::1"
+    for nowhere in ("https://\ufb00.example", "https://xn--a.example", " https://jamf.example.com", "https:///v1", ""):
+        assert dialled_host(nowhere) is None, nowhere
 
 
 async def test_an_ipv4_only_host_on_an_ipv6_only_network_is_judged_by_its_ipv4_address(

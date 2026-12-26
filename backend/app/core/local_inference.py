@@ -10,10 +10,9 @@ import asyncio
 import ipaddress
 import socket
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 from app.ai.providers import Provider
-from app.core.egress import BlockedBaseUrl, inference_blocked_reason
+from app.core.egress import BlockedBaseUrl, dialled_host, inference_blocked_reason
 
 LOCAL_ONLY = (
     "Exclusion ranking sends candidates only to Apple Foundation Models or an OpenAI-compatible endpoint at a "
@@ -35,7 +34,7 @@ def local_address(value: str) -> bool:
 
 
 async def pinned_address(url: str) -> str:
-    host = urlsplit(url).hostname
+    host = dialled_host(url)
     if not host:
         raise BlockedBaseUrl(LOCAL_ONLY)
     try:

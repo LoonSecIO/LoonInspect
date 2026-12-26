@@ -343,13 +343,13 @@ async def test_connection(payload: MdmConnectionTestRequest, db: AsyncSession = 
     # A result, not the schema's 422: "why did this fail" is the entire product of this
     # endpoint, and the form renders a 422 as a generic failure.
     try:
-        validate_mdm_base_url(payload.base_url)
-        await refuse_blocked_resolution(payload.base_url)
+        # Trimmed here, as a save trims it. A client trims too, and would dial another host than an
+        # untrimmed one judged here.
+        base_url = validate_mdm_base_url(payload.base_url)
+        await refuse_blocked_resolution(base_url)
     except BlockedBaseUrl as exc:
         _audit_test("refused", reason="blocked_base_url")
         return MdmConnectionTestResult(success=False, message=address_refusal(payload.provider, payload.base_url, exc))
-
-    base_url = payload.base_url
 
     # Another MDM's stored secret is not this one's to try: a row and a request that disagree read as nothing stored.
     stored = _credentials_dict(existing) if existing and existing.provider == payload.provider.value else {}

@@ -251,6 +251,49 @@ async def test_security_the_test_endpoint_refuses_a_blocked_destination_without_
     assert attempts == []
 
 
+@pytest.fixture
+def addigy_attempts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """As `attempts`, for the MDM whose client trims the address it is given."""
+    from app.core.config import settings
+    from app.mdm.addigy.client import AddigyClient, TokenIdentity
+
+    recorded: list[str] = []
+
+    async def _record(self: AddigyClient, http: httpx.AsyncClient) -> TokenIdentity:
+        recorded.append(self.base_url)
+        return TokenIdentity("an-organization", "a token")
+
+    monkeypatch.setattr(settings, "addigy_preview", True)
+    monkeypatch.setattr(AddigyClient, "identify", _record)
+    return recorded
+
+
+@pytest.mark.parametrize("typed", ["{}", " {}", "{} ", "\u00a0{}", "{}\u00a0", "\n{}", "{}/\t"])
+async def test_security_the_test_endpoint_judges_the_address_it_dials(
+    client, resolver, attempts, addigy_attempts, typed: str
+) -> None:
+    """SECURITY: a space pasted around the address is not part of it. Judged with the space and
+    dialled without, the check would be about another host, or about none."""
+    resolver["metadata.attacker.example"], resolver["mdm.example.com"] = "169.254.169.254", "203.0.113.10"
+    for provider in (
+        {"provider": "jamf", "clientId": "id", "clientSecret": "typed"},
+        {"provider": "addigy", "clientId": "", "credentials": {"apiToken": "typed"}},
+    ):
+
+        async def tested(address: str, provider: dict = provider) -> dict:
+            body = provider | {"baseUrl": typed.format(address)}
+            return (await client.post("/api/mdm/connections/test", json=body)).json()
+
+        refused = await tested("https://metadata.attacker.example")
+        assert refused["success"] is False and "link-local" in refused["message"], refused
+        assert attempts == addigy_attempts == []
+
+        assert (await tested("https://mdm.example.com"))["success"] is True
+        assert attempts + addigy_attempts == ["https://mdm.example.com"]
+        attempts.clear()
+        addigy_attempts.clear()
+
+
 async def test_the_test_endpoint_still_dials_a_legitimate_on_premises_jamf(client, attempts) -> None:
     """The other side of the refusal above: an internal Jamf Pro is still testable."""
     response = await client.post(
